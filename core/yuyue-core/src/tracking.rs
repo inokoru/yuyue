@@ -172,11 +172,11 @@ impl YuyueCore {
 
     /// 简介: what the book says about itself, when it says something (EPUB only).
     pub fn book_description(&self, book: String) -> Result<Option<String>> {
-        let path = self.book_dir(&book)?.join("original.epub");
-        if !path.is_file() {
+        if !self.manifest(&book).is_ok_and(|m| m.format == crate::book::Format::Epub) {
             return Ok(None);
         }
-        Ok(crate::epub::description(&path).unwrap_or(None))
+        let Ok(path) = self.original_file(book) else { return Ok(None) };
+        Ok(crate::epub::description(std::path::Path::new(&path)).unwrap_or(None))
     }
 
     /// 你的评分: 1–5 stars, or none.

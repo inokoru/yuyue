@@ -616,21 +616,33 @@ public sealed partial class SettingsView
         var impDictBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("选择文件…") };
         impDictBtn.Click += async (_, _) =>
         {
-            string? path = await NativePickerHelper.PickSingleFileAsync(_ownerWindow, [".mdx"]);
-            if (!string.IsNullOrEmpty(path))
+            var files = await NativePickerHelper.PickMultipleFilesAsync(_ownerWindow, [".mdx", ".css"]);
+            var dictionaries = files.Where(p => Path.GetExtension(p).Equals(".mdx", StringComparison.OrdinalIgnoreCase)).ToArray();
+            var styles = files.Where(p => Path.GetExtension(p).Equals(".css", StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (dictionaries.Length == 0) return;
+            impDictBtn.IsEnabled = false;
+            try
             {
-                try
+                foreach (string path in dictionaries)
                 {
-                    _library.ImportDictionary(path);
-                    RenderActivePage();
-                    _ownerWindow.ShowToast("已导入 MDict 词典");
+                    string? css = styles.FirstOrDefault(p => string.Equals(
+                        Path.GetFileNameWithoutExtension(p), Path.GetFileNameWithoutExtension(path), StringComparison.OrdinalIgnoreCase));
+                    if (css is null && styles.Length == 1 && dictionaries.Length == 1)
+                        css = styles[0];
+                    await Task.Run(() => _library.ImportDictionary(path, css));
                 }
-                catch (Exception ex) { _ownerWindow.ShowToast($"导入词典失败：{ex.Message}"); }
+                _ownerWindow.ShowToast("已导入 MDict 词典");
+            }
+            catch (Exception ex) { _ownerWindow.ShowToast($"导入词典失败：{ex.Message}"); }
+            finally
+            {
+                impDictBtn.IsEnabled = true;
+                RenderActivePage();
             }
         };
         var dicts = _library.GetDictionaries();
         PageBodyStack.Children.Add(new FluentSettingsCard(
-            "导入词典（.mdx）",
+            "导入词典（.mdx / .css）",
             dicts.Count == 0 ? "导入牛津、朗文等 .mdx 词典后优先展示完整词条" : $"已导入 {dicts.Count} 本 · 按列表顺序优先查词，可调整先后或移除",
             "char-book",
             impDictBtn,

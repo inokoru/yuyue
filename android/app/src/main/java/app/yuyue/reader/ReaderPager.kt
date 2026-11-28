@@ -24,9 +24,11 @@ import android.widget.TextView
 import app.yuyue.BuildConfig
 import app.yuyue.t
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.yuyue_core.LayoutMode
 import uniffi.yuyue_core.PageGeometry
 import uniffi.yuyue_core.Paging
@@ -1259,9 +1261,9 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
 
     // MARK: 外文原著
 
-    /** Taps on words look them up (点词). */
-    var lookup = false
-        set(v) { if (v != field) { field = v; slots.forEach(::sendForeign) } }
+    /** All text can contain foreign words. A foreign chapter also translates on double tap. */
+    var foreignSection: ((Int) -> Boolean)? = null
+        set(value) { field = value; slots.forEach(::sendForeign) }
     /** 生词: dotted wherever they turn up. */
     private var vocab: List<String> = emptyList()
     /** The word being looked up. */
@@ -1277,6 +1279,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     /** 难词注释: the harder words of a section and their meanings, from the core. */
     var glosser: ((Int) -> List<Pair<String, String>>)? = null
     private val glossed = mutableMapOf<Int, List<Pair<String, String>>>()
+    private val glossing = mutableSetOf<Int>()
+    private var glossRevision = 0
     /** 沉浸阅读 can hide 难词注释 too. */
     var glossesHidden = false
         set(value) {
@@ -1287,6 +1291,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
 
     fun refreshGlosses() {
         if (glosser == null) return
+        ++glossRevision
+        glossing.clear()
         glossed.clear()
         slots.forEach(::sendGlosses)
     }
@@ -1368,8 +1374,9 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     }
 
     private fun sendForeign(page: SectionPage) {
-        if (page.section == null) return
-        page.call("yy.setLookup($lookup)")
+        val section = page.section ?: return
+        val foreign = foreignSection?.invoke(section)
+        page.call("yy.setLookup(${foreign != null}, ${foreign == true})")
         if (vocab.isNotEmpty()) page.call("yy.setVocab(${org.json.JSONArray(vocab)})")
         sendGlosses(page)
         sendLooking(page)
@@ -1420,7 +1427,19 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         val section = page.section ?: return
         val g = glosser ?: return
         if (glossesHidden) return page.call("yy.setGlosses(null)")
-        val list = glossed.getOrPut(section) { g(section) }
+        val list = glossed[section]
+        if (list == null) {
+            if (!glossing.add(section)) return
+            val revision = glossRevision
+            scope.launch {
+                val result = withContext(Dispatchers.IO) { g(section) }
+                if (revision != glossRevision) return@launch
+                glossing.remove(section)
+                glossed[section] = result
+                slots.filter { it.section == section }.forEach(::sendGlosses)
+            }
+            return
+        }
         page.call("yy.setGlosses(${org.json.JSONArray(list.map { org.json.JSONObject().put("form", it.first).put("gloss", it.second) })})")
     }
 

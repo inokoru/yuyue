@@ -305,27 +305,19 @@ impl YuyueCore {
 
     /// Imports an EPUB or TXT file. Importing the same file again returns the same book.
     pub fn import_book(&self, path: String) -> Result<BookSummary> {
-        let p = Path::new(&path);
-        let manifest = book::import(&self.books_dir, p)?;
-        let id = manifest.id.clone();
-        let epub = manifest.format == book::Format::Epub;
-        self.record_import(&manifest)?;
-        lock(&self.manifests).insert(id.clone(), Arc::new(manifest));
-        // A book with its own reading brings the recording in with it, laid out already.
-        if epub && self.audio_recording(id.clone()).is_err() {
-            let _ = self.audiobook_import_overlays(id.clone());
-        }
-        self.summary(&id)
+        self.finish_book_import(book::import(&self.books_dir, Path::new(&path))?)
+    }
+
+    /// Adds a desktop file in place, with only generated reader data kept in the library.
+    pub fn link_book(&self, path: String) -> Result<BookSummary> {
+        self.finish_book_import(book::link(&self.books_dir, Path::new(&path))?)
     }
 
     /// The file a book was imported from, as kept here. 同步 · 书文件 puts it in the shared
     /// folder; importing it on another device gives the same book, since ids are the file's hash.
     pub fn original_file(&self, book_id: String) -> Result<String> {
         let manifest = self.manifest(&book_id)?;
-        let path = self.book_dir(&book_id)?.join(format!("original.{}", manifest.format.extension()));
-        if !path.is_file() {
-            return Err(CoreError::not_found("original file"));
-        }
+        let path = book::original_path(&self.book_dir(&book_id)?, manifest.format)?;
         Ok(path.to_string_lossy().into_owned())
     }
 
@@ -577,6 +569,18 @@ impl YuyueCore {
 }
 
 impl YuyueCore {
+    fn finish_book_import(&self, manifest: book::Manifest) -> Result<BookSummary> {
+        let id = manifest.id.clone();
+        let epub = manifest.format == book::Format::Epub;
+        self.record_import(&manifest)?;
+        lock(&self.manifests).insert(id.clone(), Arc::new(manifest));
+        // A book with its own reading brings the recording in with it, laid out already.
+        if epub && self.audio_recording(id.clone()).is_err() {
+            let _ = self.audiobook_import_overlays(id.clone());
+        }
+        self.summary(&id)
+    }
+
     fn settings_at(&self, entity: &str) -> Result<ReaderSettings> {
         let fields = lock(&self.store).fields(entity)?;
         let d = ReaderSettings::default();

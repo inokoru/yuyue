@@ -75,6 +75,45 @@ const restoreTop = async (page: Page, s: number): Promise<number> => {
   return page.evaluate(() => scrollY);
 };
 
+test('continuous chapter previews meet both seams without changing chapter-local page positions', async ({ page }) => {
+  await open(page, 'pride/s/3.html?mode=scrolled');
+  const original = await page.evaluate(() => ({ pageCount: window.yy.geometry().pageCount, sentence: window.yy.currentSentence() }));
+  await page.evaluate(() => window.yy.setContinuousNeighbors('1.html?yy-preview=1', '4.html?yy-preview=1'));
+  await expect(page.frameLocator('.yy-continuous-preview iframe').last().locator('html')).toHaveAttribute('data-yy-ready', '');
+  expect(await page.evaluate(() => ({ pageCount: window.yy.geometry().pageCount, sentence: window.yy.currentSentence() }))).toEqual(original);
+  expect(await page.evaluate(() => scrollY)).toBe(await page.evaluate(() => innerHeight));
+
+  await clearMessages(page);
+  await page.evaluate(() => {
+    const next = document.querySelectorAll('.yy-continuous-preview')[1] as HTMLElement;
+    scrollTo(0, next.offsetTop);
+  });
+  expect(await waitMessages(page, 'continuousEdge')).toEqual([expect.objectContaining({ deltaY: 1, offset: 0 })]);
+
+  await page.evaluate(() => window.yy.scrollToSectionEdge('start'));
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await clearMessages(page);
+  await page.evaluate(() => scrollBy(0, -30));
+  expect(await waitMessages(page, 'continuousEdge')).toEqual([expect.objectContaining({ deltaY: -1, offset: 30 })]);
+
+  await page.evaluate(() => window.yy.applySettings({ mode: 'paginated' }));
+  await expect(page.locator('.yy-continuous-preview')).toHaveCount(0);
+});
+
+test('scrolled TOC targets resolve named and encoded anchors in the current chapter', async ({ page }) => {
+  await open(page, 'pride/s/4.html?mode=scrolled');
+  const hit = await page.evaluate(() => {
+    const p = document.querySelectorAll('#yy-content p')[8];
+    const a = document.createElement('a');
+    a.name = '第八段';
+    p.prepend(a);
+    return window.yy.scrollToAnchor(encodeURIComponent(a.name), false, { align: 'top' });
+  });
+  expect(hit).toBeGreaterThanOrEqual(0);
+  expect(await page.evaluate(() => scrollY)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.yy.scrollToAnchor('missing', false))).toBe(-1);
+});
+
 // A size change in paginated mode can leave the sticky anchor anywhere on the page; carried into
 // scrolled mode, it went to the top of the band and the page's own top text scrolled out of view.
 test('paginated -> scrolled starts the band with the top of the page', async ({ page }) => {

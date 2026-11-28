@@ -7,7 +7,7 @@ import { bubbleHit } from './bubbles';
 import { post, Link } from './bridge';
 import { sentenceOf } from './layout';
 import { markAt, pointOf } from './marks';
-import { isLookup, wordAt } from './foreign';
+import { translatesOnDoubleTap, wordAt } from './foreign';
 
 interface Down {
   id: number;
@@ -174,7 +174,7 @@ function onUp(e: PointerEvent): void {
   };
   // Touch taps fire at once unless foreign-language lookup is active (where double-tapping a
   // sentence translates it); mouse taps on sentences wait out double-click word selection.
-  if (!link && msg.sentence != null && (d.type === 'mouse' || isLookup())) {
+  if (!link && msg.sentence != null && (d.type === 'mouse' || translatesOnDoubleTap())) {
     pending = window.setTimeout(() => {
       pending = null;
       if (!hasSelection()) post(msg);

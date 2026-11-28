@@ -52,14 +52,17 @@ export type Message =
   | { type: 'scroll'; sentence: number | null; progress: number }
   | { type: 'log'; level: 'debug' | 'info' | 'warn' | 'error'; message: string };
 
+type WindowsMessage = { type: 'continuousEdge'; deltaY: 1 | -1; offset: number };
+
 interface BridgeWindow {
   webkit?: { messageHandlers?: { yy?: { postMessage(m: unknown): void } } };
   yyNative?: { postMessage(s: string): void };
   chrome?: { webview?: { postMessage(m: unknown): void } };
-  yyOutbox?: Message[];
+  yyOutbox?: (Message | WindowsMessage)[];
 }
 
-export function post(msg: Message): void {
+export function post(msg: Message | WindowsMessage): void {
+  if (previewDocument) return;
   const w = window as unknown as BridgeWindow;
   try {
     const apple = w.webkit && w.webkit.messageHandlers && w.webkit.messageHandlers.yy;
@@ -88,6 +91,8 @@ export function post(msg: Message): void {
     }
   }
 }
+
+const previewDocument = window.parent !== window && new URLSearchParams(location.search).has('yy-preview');
 
 export function log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void {
   post({ type: 'log', level, message });

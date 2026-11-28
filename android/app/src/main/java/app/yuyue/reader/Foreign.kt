@@ -517,10 +517,15 @@ private fun phrase(l: WordLookup): String? {
 
 /** Read in a language other than Chinese, Japanese or Korean: words can be looked up. */
 val ReaderModel.isForeign: Boolean
-    get() {
-        val language = detail?.summary?.language?.lowercase() ?: return false
-        return language.isNotEmpty() && listOf("zh", "ja", "ko", "und").none { language.startsWith(it) }
-    }
+    get() = isForeignLanguage(detail?.summary?.language)
+
+private fun isForeignLanguage(language: String?): Boolean =
+    !language.isNullOrEmpty() && listOf("zh", "ja", "ko", "und").none { language.startsWith(it, ignoreCase = true) }
+
+private fun ReaderModel.languageAt(section: Int): String? =
+    detail?.sections?.getOrNull(section)?.lang?.takeUnless { it.isBlank() || it.startsWith("und") } ?: detail?.summary?.language
+
+fun ReaderModel.isForeignSection(section: Int): Boolean = isForeignLanguage(languageAt(section))
 
 /** Shows the word's card and says it. */
 suspend fun ReaderModel.look(word: org.json.JSONObject) {
@@ -529,18 +534,22 @@ suspend fun ReaderModel.look(word: org.json.JSONObject) {
     val text = word.optString("text").ifEmpty { return }
     val rect = word.optJSONObject("rect")?.let { TextRect(it.optDouble("x"), it.optDouble("y"), it.optDouble("width"), it.optDouble("height")) }
     dismissCards()
+    val tappedSection = section
     // The dictionaries the reader imported first, then the one built in.
-    val entry = withContext(Dispatchers.IO) { runCatching { core.lookUp(text) }.getOrNull() }
+    val (entry, words) = withContext(Dispatchers.IO) {
+        runCatching { core.lookUp(text) }.getOrNull() to runCatching { core.words() }.getOrDefault(emptyList())
+    }
     val definition = entry?.let { WordDefinition(it.headword, null, listOf(it.summary)) } ?: Dictionary.define(context, text)
-    var l = WordLookup(text, section, start, end, word.optString("sentence"), rect, definition, dictionary = entry?.dictionary, html = entry?.html)
-    val words = runCatching { core.words() }.getOrDefault(emptyList())
-    l = l.copy(
-        kept = words.any { it.word.equals(l.headword, true) && !it.known },
-        count = runCatching { core.bookWordCount(bookID, l.headword).toInt() }.getOrNull(),
-    )
+    if (section != tappedSection) return
+    val hit = WordLookup(text, tappedSection, start, end, word.optString("sentence"), rect, definition, dictionary = entry?.dictionary, html = entry?.html)
+    val l = hit.copy(kept = words.any { it.word.equals(hit.headword, true) && !it.known })
     lookup = l
-    pager.setLooking(section, start, end)
+    pager.setLooking(tappedSection, start, end)
     if (ForeignPrefs.speaks) say(text)
+    val count = withContext(Dispatchers.IO) { runCatching { core.bookWordCount(bookID, l.headword).toInt() }.getOrNull() }
+    lookup?.takeIf { it.section == tappedSection && it.start == start && it.end == end && it.word == text }?.let {
+        lookup = it.copy(count = count)
+    }
 }
 
 fun ReaderModel.closeLookup() {
@@ -549,7 +558,8 @@ fun ReaderModel.closeLookup() {
     pager.setLooking(null, null, null)
 }
 
-fun ReaderModel.say(text: String) = WordVoice.say(context, text, detail?.summary?.language ?: "en")
+fun ReaderModel.say(text: String) =
+    WordVoice.say(context, text, languageAt(section)?.takeIf(::isForeignLanguage) ?: "en")
 
 /** 加入生词本, or out of it again. */
 fun ReaderModel.keep(on: Boolean) {
@@ -675,8 +685,8 @@ fun ReaderModel.setUpForeign() {
         val aiReady = (ForeignPrefs.aiTranslate || !isForeign) && CompanionConfig.current?.isReady == true
         if (aiReady) setTranslateMode(savedMode)
     }
+    pager.foreignSection = this::isForeignSection
     if (!isForeign) return
-    pager.lookup = true
     if (detail?.summary?.language?.lowercase()?.startsWith("en") == true) {
         pager.glosser = { section ->
             if (!ForeignPrefs.glosses) emptyList()
@@ -690,7 +700,7 @@ fun ReaderModel.setUpForeign() {
 @Composable
 fun DictEntryWeb(html: String, modifier: Modifier = Modifier) {
     val dark = YY.c.t1.luminance() > 0.5f
-    val page = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    val page = """<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><meta name="viewport" content="width=device-width, initial-scale=1">
         <style>body{margin:0;padding:2px 2px 12px;font:14px/1.6 sans-serif;color:${if (dark) "#E8E6E1" else "#2A2B2E"};background:transparent;overflow-wrap:anywhere}
         img{max-width:100%;height:auto}a{color:${if (dark) "#8FB0E0" else "#2B4C7E"};pointer-events:none;text-decoration:none}</style></head><body>$html</body></html>"""
     androidx.compose.ui.viewinterop.AndroidView(

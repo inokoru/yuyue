@@ -5,7 +5,9 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!-- Windows 11 原生书库工作区：左 Warm Mica 可折叠导航轨 + 右左上单角 10px 无缝贴边画布 -->
-    <Grid x:Name="RootGrid" Background="Transparent">
+    <Grid x:Name="RootGrid" Background="Transparent" AllowDrop="True"
+          DragEnter="LibraryFileDrag_Over" DragOver="LibraryFileDrag_Over"
+          DragLeave="LibraryFileDrag_Leave" Drop="LibraryFileDrag_Drop">
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="NavColumn" Width="214" />
             <ColumnDefinition Width="*" />

@@ -932,39 +932,45 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
 
     private void RootGrid_DragOver(object sender, DragEventArgs e)
     {
-        if (e.DataView.Contains(StandardDataFormats.StorageItems))
+        if (!e.Handled && e.DataView.Contains(StandardDataFormats.StorageItems))
         {
             e.AcceptedOperation = DataPackageOperation.Copy;
-            string? colName = _activeTab is Yuyue.UI.Library.LibraryView lv ? lv.ActiveCollectionName : null;
-            DropOverlayText.Text = !string.IsNullOrWhiteSpace(colName)
-                ? L10n.T($"松开即可导入「{colName}」")
-                : L10n.T("松开即可导入书库");
-            DropOverlay.Visibility = Visibility.Visible;
+            ShowFileDropHint(_activeTab is Yuyue.UI.Library.LibraryView lv ? lv.ActiveCollectionName : null);
         }
     }
 
-    private void RootGrid_DragLeave(object sender, DragEventArgs e)
+    internal void ShowFileDropHint(string? collection)
     {
-        DropOverlay.Visibility = Visibility.Collapsed;
+        DropOverlayText.Text = !string.IsNullOrWhiteSpace(collection)
+            ? L10n.T($"松开即可导入「{collection}」")
+            : L10n.T("松开即可导入书库");
+        DropOverlay.Visibility = Visibility.Visible;
     }
+
+    internal void HideFileDropHint() => DropOverlay.Visibility = Visibility.Collapsed;
+
+    private void RootGrid_DragLeave(object sender, DragEventArgs e) => HideFileDropHint();
 
     private async void RootGrid_Drop(object sender, DragEventArgs e)
     {
         DropOverlay.Visibility = Visibility.Collapsed;
-        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        if (e.Handled || !e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.Handled = true;
         var deferral = e.GetDeferral();
+        List<string> paths;
         try
         {
             var items = await e.DataView.GetStorageItemsAsync();
-            var paths = items.Select(it => it.Path).Where(p => !string.IsNullOrEmpty(p)).ToList();
-            if (paths.Count > 0 && FilesDroppedHandler is not null)
-                await FilesDroppedHandler(paths);
+            paths = items.Select(it => it.Path).Where(p => !string.IsNullOrEmpty(p)).ToList();
         }
-        catch { }
+        catch { return; }
         finally
         {
             deferral.Complete();
         }
+        if (paths.Count > 0 && FilesDroppedHandler is not null)
+            await FilesDroppedHandler(paths);
     }
 
     private void FullScreenPeek_Entered(object sender, PointerRoutedEventArgs e)

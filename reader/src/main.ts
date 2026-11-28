@@ -11,6 +11,7 @@ import { fitCompression } from './compress';
 import * as marks from './marks';
 import * as foreign from './foreign';
 import * as bubbles from './bubbles';
+import * as continuous from './continuous';
 
 const VERSION = '0.1.0';
 
@@ -118,9 +119,9 @@ function postPageIfChanged(): void {
 }
 
 function scrollProgress(): number {
-  const el = document.scrollingElement || root;
-  const max = el.scrollHeight - window.innerHeight;
-  return max > 0 ? Math.max(0, Math.min(1, window.pageYOffset / max)) : 0;
+  const start = continuous.start();
+  const max = continuous.end() - start - window.innerHeight;
+  return max > 0 ? Math.max(0, Math.min(1, (window.pageYOffset - start) / max)) : 0;
 }
 
 function postScroll(final: boolean): void {
@@ -153,6 +154,7 @@ function onScroll(): void {
   if (settleTimer) clearTimeout(settleTimer);
   settleTimer = window.setTimeout(onSettle, 120);
   if (L.mode() !== 'scrolled') return;
+  continuous.onScroll();
   // Throttled: at most one `scroll` message per 150ms while scrolling, plus one when it settles.
   const since = performance.now() - lastScrollPost;
   if (since >= 150) postScroll(false);
@@ -198,17 +200,41 @@ const api = {
   version: VERSION,
   applySettings(s: Settings): void {
     if (!s || typeof s !== 'object') return;
+    if (continuous.isPreview) {
+      if (applyToRoot(s)) fitCompression(content);
+      return;
+    }
     const before = L.mode();
     // What is on screen now. Leaving it for scrolled mode would put the sticky anchor (which a size
     // change can leave anywhere on the page) at the top of the band and hide the text above it.
     const onScreen = before === 'paginated' ? L.pageTopAnchor() : L.captureAnchor();
     const kept = lastAnchor && document.contains(lastAnchor.node) ? lastAnchor : onScreen;
-    applyToRoot(s);
+    const changed = applyToRoot(s);
     const mode = L.mode();
+    if (mode === 'paginated' && document.documentElement.hasAttribute('data-yy-continuous'))
+      continuous.configure(content, null, null);
+    if (changed) continuous.applySettings(s);
     relayout(mode !== before ? onScreen : kept, true);
     // Into paginated mode: from here on the position is the page's (its first sentence start), as
     // after a page turn, so it names the sentence native will save for this page.
     if (mode !== before && mode === 'paginated') lastAnchor = L.captureAnchor();
+  },
+  setContinuousNeighbors(previous: string | null, next: string | null): void {
+    if (L.mode() !== 'scrolled') return;
+    const anchor = anchorNow();
+    if (continuous.configure(content, previous, next)) relayout(anchor, true);
+  },
+  scrollToSectionEdge(edge: 'start' | 'end', carry?: number): void {
+    if (L.mode() === 'paginated') {
+      navigated(L.scrollToPage(edge === 'start' ? 0 : L.state.pageCount - 1, false));
+      return;
+    }
+    L.clearTarget();
+    continuous.join(edge, carry ?? (edge === 'end' ? window.innerHeight : 0));
+    navigated(undefined);
+  },
+  currentSentence(): number | null {
+    return L.firstVisibleSentence();
   },
   scrollToPage(p: number, animated?: boolean): number {
     return navigated(L.scrollToPage(p, !!animated));
@@ -262,8 +288,8 @@ const api = {
     document.documentElement.setAttribute('data-yy-ui', ui === 'en' ? 'en' : 'zh');
     marks.placeSource();
   },
-  setLookup(on: boolean): void {
-    foreign.setLookup(on);
+  setLookup(on: boolean, translate?: boolean): void {
+    foreign.setLookup(on, translate);
   },
   setLooking(start: marks.Point | null, end: marks.Point | null): void {
     foreign.setLooking(start, end);
@@ -404,10 +430,16 @@ function boot(): void {
   const kind = content.getAttribute('data-kind');
   if (kind) root.setAttribute('data-yy-kind', kind);
   classify(content);
+  window.yy = api;
+  if (continuous.isPreview) {
+    applyToRoot({ mode: 'scrolled' });
+    fitCompression(content);
+    root.setAttribute('data-yy-ready', '');
+    return;
+  }
   L.initLayout(content);
   initTaps(content, L.animating);
   marks.initSelection();
-  window.yy = api;
   // Lay out once now: it starts the web-font loads and lets early API calls work.
   measure();
   lastGeometry = JSON.stringify(geometry());

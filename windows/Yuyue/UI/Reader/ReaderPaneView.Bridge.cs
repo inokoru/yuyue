@@ -25,13 +25,18 @@ public sealed partial class ReaderPaneView
     private int _wheelAccum;
     private bool _ttsFollowPage = true;
     private int? _autoTurnTargetPage;
-    private DispatcherTimer? _scrollEdgeCueTimer;
 
     private PageGeometry BuildGeometry()
     {
         double width = BookStage.ActualWidth > 0 ? BookStage.ActualWidth : 940;
         byte cols = EffectiveColumnCount();
         double measure = _settings.FontSize * 31.0;
+        if (_settings.Mode == LayoutMode.Scrolled)
+        {
+            cols = 1;
+            if (_library.Prefs.ReaderScrollWidth is > 0 and <= 100)
+                measure = width * _library.Prefs.ReaderScrollWidth / 100.0;
+        }
         double margin = Math.Round(Math.Max(width < 520 ? 22 : 38, (width / cols - measure) / 2.0));
         return new PageGeometry(
             Paging: Paging.Snap,
@@ -42,23 +47,76 @@ public sealed partial class ReaderPaneView
             ReducedMotion: _library.Prefs.ImmersiveNoAnimation || _library.Prefs.GlobalEinkMode);
     }
 
-    private void LoadSection(uint section, bool forceReload = false)
+    private void LoadSection(uint section, bool forceReload = false, int? continuousCarry = null)
     {
+        ++_sectionNavigation;
+        if (_pendingTocTarget is { } target && target.Section != section)
+            _pendingTocTarget = null;
+        _pendingContinuousCarry = continuousCarry;
         _currentSection = section;
         _currentPage = 0;
         _currentSentence = 0;
         _scrollProgress = 0;
         _autoTurnTargetPage = null;
         _layout = null;
-        _scrollEdgeCueTimer?.Stop();
-        ScrollEdgeCue.Visibility = Visibility.Collapsed;
-        try { _currentSentences = _library.GetSpokenSentences(_bookId, section); }
-        catch { _currentSentences = []; }
+        _currentSentences = [];
+        _ = LoadSpokenSentencesAsync(section, _sectionNavigation);
 
         DismissOverlays();
         UpdateHeaderAndStatus();
-        _pager.OpenSection(section, forceReload, joinAtEnd: _pendingEndOfSection);
+        _pager.OpenSection(section, forceReload, joinAtEnd: _pendingEndOfSection, continuousCarry: continuousCarry);
         if (_leftPaneOpen && _leftPaneTab == "toc") RenderLeftPane();
+    }
+
+    private async Task LoadSpokenSentencesAsync(uint section, long navigation)
+    {
+        try
+        {
+            var sentences = await Task.Run(() => _library.GetSpokenSentences(_bookId, section));
+            if (!_disposed && navigation == _sectionNavigation)
+                _currentSentences = sentences;
+        }
+        catch { }
+    }
+
+    private async Task JumpToTocAsync(uint section, string? anchor)
+    {
+        if (!_pager.IsInitialized) return;
+        _pendingJumpSentence = null;
+        _pendingSearchHighlight = null;
+        _pendingEndOfSection = false;
+        _pendingTocTarget = (section, anchor);
+        long target = ++_tocNavigation;
+        if (section != _currentSection || _pager.CurrentSection != section || !_pager.CurrentIsReady)
+        {
+            if (section != _currentSection)
+                LoadSection(section);
+            return;
+        }
+
+        long navigation = _sectionNavigation;
+        var host = _pager.Current;
+        _pendingTocTarget = null;
+        DismissOverlays();
+        await ScrollToTocTargetAsync(host, anchor, navigation, target);
+    }
+
+    private async Task ScrollToTocTargetAsync(ReaderWebViewHost host, string? anchor, long navigation, long target)
+    {
+        bool StillCurrent() => !_disposed && navigation == _sectionNavigation && target == _tocNavigation && host == _pager.Current;
+
+        bool found = !string.IsNullOrEmpty(anchor) && await host.ScrollToAnchorAsync(anchor, align: "top");
+        if (!StillCurrent()) return;
+        if (!found)
+            await host.ScrollToStartOfSectionAsync();
+        if (!StillCurrent()) return;
+        int page = _settings.Mode == LayoutMode.Paginated ? await host.CurrentPageAsync() : 0;
+        int? sentence = await host.CurrentSentenceAsync();
+        if (!StillCurrent()) return;
+        _currentPage = page;
+        _currentSentence = sentence ?? _layout?.FirstSentenceOn(page) ?? 0;
+        UpdateHeaderAndStatus();
+        SaveCurrentProgress();
     }
 
     private void PushGeometryToReader()
@@ -264,7 +322,7 @@ public sealed partial class ReaderPaneView
                 catch { }
             }
 
-            var marks = _library.GetMarks(_bookId).Where(m => m.Section == section).ToList();
+            var marks = await Task.Run(() => _library.GetMarks(_bookId).Where(m => m.Section == section).ToList());
             await host.SetMarksAsync(marks);
 
             bool isForeign = IsForeignBook();
@@ -279,7 +337,9 @@ public sealed partial class ReaderPaneView
                 if (_library.Prefs.ForeignGlossEnabled && (_library.Prefs.GlossLevel > 0 || _library.Prefs.GlossVocabOnly))
                 {
                     byte lvl = _library.Prefs.GlossLevel > 0 ? _library.Prefs.GlossLevel : (byte)3;
-                    await host.SetGlossesAsync(_library.GetGlosses(_bookId, section, lvl, _library.Prefs.GlossVocabOnly));
+                    bool vocabularyOnly = _library.Prefs.GlossVocabOnly;
+                    var glosses = await Task.Run(() => _library.GetGlosses(_bookId, section, lvl, vocabularyOnly));
+                    await host.SetGlossesAsync(glosses);
                 }
                 else
                 {
@@ -336,21 +396,9 @@ public sealed partial class ReaderPaneView
         return true;
     }
 
-    private void RestartScrollEdgeCueHideTimer()
-    {
-        _scrollEdgeCueTimer?.Stop();
-        _scrollEdgeCueTimer = new DispatcherTimer { Interval = System.TimeSpan.FromMilliseconds(950) };
-        _scrollEdgeCueTimer.Tick += (_, _) =>
-        {
-            _scrollEdgeCueTimer.Stop();
-            if (!_disposed) ScrollEdgeCue.Visibility = Visibility.Collapsed;
-        };
-        _scrollEdgeCueTimer.Start();
-    }
-
     private async void OnReaderMessage(ReaderMessage msg)
     {
-        if (_disposed) return;
+        if (_disposed || _pager.CurrentSection != _currentSection) return;
 
         try
         {
@@ -365,26 +413,33 @@ public sealed partial class ReaderPaneView
                     if (msg.Type == "ready")
                     {
                         uint sectionAtStart = _currentSection;
+                        long navigation = _sectionNavigation;
+                        var host = _pager.Current;
+                        if (msg.Section != sectionAtStart) return;
                         await PushSettingsToReaderAsync(save: false);
-                        if (_disposed || _currentSection != sectionAtStart) return;
-                        await DecorateSectionHostAsync(_pager.Current, _currentSection);
-                        if (_disposed || _currentSection != sectionAtStart) return;
-
-                        if (!string.IsNullOrEmpty(_pendingJumpAnchor))
+                        if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return;
+                        if (_pendingTocTarget is { } target && target.Section == sectionAtStart)
                         {
-                            string anchor = _pendingJumpAnchor;
-                            _pendingJumpAnchor = null;
-                            await _pager.Current.ScrollToAnchorAsync(anchor, animated: false, align: "top");
-                            if (_disposed || _currentSection != sectionAtStart) return;
-                            _currentPage = _settings.Mode == LayoutMode.Paginated ? await _pager.Current.CurrentPageAsync() : 0;
-                            _currentSentence = _layout?.FirstSentenceOn(_currentPage) ?? 0;
+                            _pendingTocTarget = null;
+                            _pendingContinuousCarry = null;
+                            await ScrollToTocTargetAsync(host, target.Anchor, navigation, _tocNavigation);
+                            if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return;
+                        }
+                        else if (_pendingContinuousCarry is int carry)
+                        {
+                            _pendingContinuousCarry = null;
+                            bool fromEnd = _pendingEndOfSection;
+                            _pendingEndOfSection = false;
+                            await host.ScrollToSectionEdgeAsync(fromEnd, carry);
+                            if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return;
+                            _currentSentence = await host.CurrentSentenceAsync() ?? 0;
                         }
                         else if (_pendingEndOfSection)
                         {
                             _pendingEndOfSection = false;
                             int pageCount = _layout?.PageCount ?? 1;
                             _currentPage = Math.Max(0, pageCount - 1);
-                            await _pager.Current.ScrollToEndOfSectionAsync(pageCount);
+                            await _pager.Current.ScrollToSectionEdgeAsync(atEnd: true);
                             if (_disposed || _currentSection != sectionAtStart) return;
                             _currentSentence = _layout?.FirstSentenceOn(_currentPage) ?? Math.Max(0, _currentSentences.Count - 1);
                             if (_settings.Mode == LayoutMode.Scrolled) _scrollProgress = 1.0;
@@ -400,6 +455,10 @@ public sealed partial class ReaderPaneView
                                 ? await _pager.Current.CurrentPageAsync()
                                 : (_layout?.PageOf(clampedS) ?? 0);
                         }
+
+                        _ = _pager.PreloadNeighborsAsync(_currentSection);
+                        await DecorateSectionHostAsync(host, sectionAtStart);
+                        if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return;
 
                         if (!string.IsNullOrWhiteSpace(_pendingSearchHighlight))
                         {
@@ -431,7 +490,6 @@ public sealed partial class ReaderPaneView
                             _ = ApplyCurrentSectionTranslationsAsync();
                         }
 
-                        _ = _pager.PreloadNeighborsAsync(_currentSection);
                     }
                     UpdateHeaderAndStatus();
                     break;
@@ -468,11 +526,7 @@ public sealed partial class ReaderPaneView
                         else if (msg.Progress is double sp2)
                             _currentPage = Math.Clamp((int)Math.Round(sp2 * Math.Max(0, _layout.PageCount - 1)), 0, Math.Max(0, _layout.PageCount - 1));
                     }
-                    if (ScrollEdgeCue.Visibility == Visibility.Visible)
-                    {
-                        _scrollEdgeCueTimer?.Stop();
-                        ScrollEdgeCue.Visibility = Visibility.Collapsed;
-                    }
+
                     UpdateHeaderAndStatus();
                     SaveCurrentProgress();
                     if (_settings.Mode == LayoutMode.Scrolled
@@ -578,42 +632,20 @@ public sealed partial class ReaderPaneView
                     }
                     break;
 
-                case "edge":
-                case "scrollEdge":
+                case "continuousEdge":
                 {
-                    double? edgeDir = msg.DeltaY ?? msg.Offset;
-                    if (edgeDir is double dir && Math.Abs(dir) > 0.001)
+                    if (_settings.Mode != LayoutMode.Scrolled || msg.DeltaY is not double direction) break;
+                    bool backward = direction < 0;
+                    uint? target = backward ? _library.PreviousSection(_bookId, _currentSection) : _library.NextSection(_bookId, _currentSection);
+                    if (target is uint chapter)
                     {
-                        if (dir < 0 && _library.PreviousSection(_bookId, _currentSection) is null)
-                        {
-                            _scrollEdgeCueTimer?.Stop();
-                            ScrollEdgeCue.Visibility = Visibility.Collapsed;
-                            break;
-                        }
-                        if (msg.Armed == true)
-                        {
-                            _scrollEdgeCueTimer?.Stop();
-                            ScrollEdgeCue.Visibility = Visibility.Collapsed;
-                            if (dir > 0) MoveToNextSection();
-                            else MoveToPreviousSection(joinAtEnd: true);
-                        }
-                        else
-                        {
-                            ScrollEdgeCueText.Text = L10n.T(dir > 0 ? "继续下拉进入下一章" : "继续上拉返回上一章");
-                            ScrollEdgeCue.VerticalAlignment = dir > 0 ? VerticalAlignment.Bottom : VerticalAlignment.Top;
-                            ScrollEdgeCue.Margin = dir > 0 ? new Thickness(0, 0, 0, 20) : new Thickness(0, 20, 0, 0);
-                            ScrollEdgeCue.Visibility = Visibility.Visible;
-                            RestartScrollEdgeCueHideTimer();
-                        }
-                    }
-                    else
-                    {
-                        _scrollEdgeCueTimer?.Stop();
-                        ScrollEdgeCue.Visibility = Visibility.Collapsed;
+                        _pendingTocTarget = null;
+                        _pendingJumpSentence = null;
+                        _pendingEndOfSection = backward;
+                        LoadSection(chapter, continuousCarry: msg.Offset ?? 0);
                     }
                     break;
                 }
-
                 case "doubleTap":
                     if (IsForeignBook() && msg.Sentence is int tappedSentence)
                     {
@@ -1033,6 +1065,7 @@ public sealed partial class ReaderPaneView
         string link = dark ? "#8FB0E0" : "#2B4C7E";
         return $$"""
             <!doctype html><html><head><meta charset="utf-8">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <style>
             :root { color-scheme: {{(dark ? "dark" : "light")}}; }
@@ -1073,20 +1106,7 @@ public sealed partial class ReaderPaneView
                 PushHistoryPoint();
                 RecordReturnOrigin();
                 string? anchor = parts.Length > 1 ? parts[1] : null;
-                if (sec == _currentSection && _pager.IsInitialized)
-                {
-                    DismissOverlays();
-                    if (!string.IsNullOrEmpty(anchor))
-                        _ = _pager.Current.ScrollToAnchorAsync(anchor, animated: false, align: "top");
-                    else
-                        _ = _pager.Current.ScrollToStartOfSectionAsync();
-                }
-                else
-                {
-                    _pendingJumpAnchor = anchor;
-                    _pendingEndOfSection = false;
-                    LoadSection(sec);
-                }
+                _ = JumpToTocAsync(sec, anchor);
             }
         }
     }

@@ -1120,6 +1120,8 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     private val sleepKey get() = "sleepFrom.$bookID"
 
     fun close() {
+        wordLookupJob?.cancel()
+        selectionContextJob?.cancel()
         guideWatch.cancel()
         polishWatch.cancel()
         dramaWatch.cancel()
@@ -1205,6 +1207,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     }
 
     override fun tapped(m: ReaderMessage) {
+        wordLookupJob?.cancel()
         if (selection != null || openMark != null) return dismissCards()
         if (lookup != null) return closeLookup()
         if (chromeShown) {
@@ -1212,7 +1215,10 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             return
         }
         m.mark?.let { id -> marks.firstOrNull { it.id == id }?.let { openMark = OpenMark(it, m.x ?: 0.0, m.y ?: 0.0); return } }
-        m.word?.takeIf { isForeign && m.link == null }?.let { w -> library.scope.launch { look(w) }; return }
+        m.word?.takeIf { m.link == null }?.let { w ->
+            wordLookupJob = library.scope.launch { look(w) }
+            return
+        }
         m.link?.let { link ->
             link.optString("target").takeIf { it.isNotEmpty() }?.let { return follow(it) }
             link.optString("external").takeIf { it.isNotEmpty() }?.let { url ->
@@ -1258,22 +1264,35 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         if (following && isPlaying) pager.showPage(page, animated = true)
     }
 
+    private var selectionContextJob: Job? = null
+    private var wordLookupJob: Job? = null
+
     override fun selected(m: ReaderMessage) {
+        selectionContextJob?.cancel()
         val start = m.start
         val end = m.end
         val text = m.text
+        val selected = if (start != null && end != null && !text.isNullOrBlank()) TextSelection(section, start, end, text, m.rect) else null
+        selection = selected
+        if (selected != null) openMark = null
         // 正文模式: words chosen inside a quote offer 谁说的 on the card.
         contextLine = null
-        if (start != null && !bubbles) {
-            val lines = runCatching { core.sectionBubbles(bookID, section.toUInt()) }.getOrDefault(emptyList())
+        if (selected == null || start == null || bubbles) return
+        selectionContextJob = library.scope.launch {
+            delay(75)
+            val selectedSection = selected.section.toUInt()
             val s = start.s.toUInt()
             val o = start.o.toUInt()
-            lines.firstOrNull { l ->
-                (s > l.first || (s == l.first && o >= l.lineStart)) && (s < l.last || (s == l.last && o < l.end))
-            }?.let { contextLine = SpeakerPick(section.toUInt(), it, (m.rect?.x ?: 0.0) + (m.rect?.width ?: 0.0) / 2, (m.rect?.y ?: 0.0) + (m.rect?.height ?: 0.0)) }
+            val line = withContext(Dispatchers.IO) {
+                runCatching { core.sectionBubbles(bookID, selectedSection) }.getOrDefault(emptyList()).firstOrNull { l ->
+                    (s > l.first || (s == l.first && o >= l.lineStart)) && (s < l.last || (s == l.last && o < l.end))
+                }
+            }
+            if (line != null && selection === selected && !bubbles) {
+                val rect = m.rect
+                contextLine = SpeakerPick(selectedSection, line, (rect?.x ?: 0.0) + (rect?.width ?: 0.0) / 2, (rect?.y ?: 0.0) + (rect?.height ?: 0.0))
+            }
         }
-        selection = if (start != null && end != null && !text.isNullOrBlank()) TextSelection(section, start, end, text, m.rect) else null
-        if (selection != null) openMark = null
     }
 
     /** 循环到这: from the sentence being read to this one, over and over. */
@@ -1317,7 +1336,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
         val sentence = m.sentence ?: return
         val section = pager.current?.section ?: return
-        if (!isForeign) return
+        if (!isForeignSection(section)) return
         dismissCards()
         closeLookup()
         val sentences = runCatching { core.sentences(bookID, section.toUInt()) }.getOrDefault(emptyList())

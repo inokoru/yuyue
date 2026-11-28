@@ -75,8 +75,8 @@ impl YuyueCore {
 
     /// What a choice would make of the file, without changing the book.
     pub fn txt_layout(&self, book_id: String, choice: TxtChoice) -> Result<TxtLayout> {
-        let dir = self.txt_dir(&book_id)?;
-        let bytes = std::fs::read(dir.join("original.txt"))?;
+        self.txt_dir(&book_id)?;
+        let bytes = std::fs::read(self.original_file(book_id.clone())?)?;
         let detected = txt::encoding_name(txt::decode_as(&bytes, None).encoding);
         let encoding = encoding(&choice)?;
         let mut layout = TxtLayout {

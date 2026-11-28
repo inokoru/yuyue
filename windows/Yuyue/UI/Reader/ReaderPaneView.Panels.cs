@@ -267,13 +267,11 @@ public sealed partial class ReaderPaneView
             UseSystemFocusVisuals = false,
             Content = rowHost,
         };
-        btn.Click += (_, _) =>
+        btn.Click += async (_, _) =>
         {
             PushHistoryPoint();
             RecordReturnOrigin();
-            _pendingJumpAnchor = anchor;
-            _pendingEndOfSection = false;
-            LoadSection(section);
+            await JumpToTocAsync(section, anchor);
         };
         host.Children.Add(btn);
         return btn;

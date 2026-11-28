@@ -264,6 +264,27 @@ fn files_in(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
+fn is_local_source(path: &Path) -> bool {
+    path.components().next().is_some_and(|c| {
+        let name = c.as_os_str().to_string_lossy().to_ascii_lowercase();
+        let name = name.trim_end_matches(['.', ' ']);
+        name == crate::book::LOCAL_SOURCE || name.starts_with(".local-source-")
+    })
+}
+
+fn book_file_bytes(dir: &Path) -> u64 {
+    let cache = dir_size(dir);
+    let local = dir.join(crate::book::LOCAL_SOURCE);
+    if !local.is_file() {
+        return cache;
+    }
+    let original = crate::book::load(dir)
+        .and_then(|m| crate::book::original_path(dir, m.format))
+        .and_then(|p| Ok(std::fs::metadata(p)?.len()))
+        .unwrap_or(0);
+    cache.saturating_sub(local.metadata().map(|m| m.len()).unwrap_or(0)) + original
+}
+
 /// `books/<id>/<path>` inside the zip, checked so it can't land outside that book's folder.
 fn book_entry(name: &Path) -> Option<(String, PathBuf)> {
     let mut parts = name.components();
@@ -276,7 +297,7 @@ fn book_entry(name: &Path) -> Option<(String, PathBuf)> {
         return None;
     }
     let rest: PathBuf = parts.clone().collect();
-    if rest.as_os_str().is_empty() || !parts.all(|c| matches!(c, Component::Normal(_))) {
+    if rest.as_os_str().is_empty() || is_local_source(&rest) || !parts.all(|c| matches!(c, Component::Normal(_))) {
         return None;
     }
     Some((id.to_string(), rest))
@@ -348,7 +369,7 @@ impl YuyueCore {
         let ops = self.snapshot_ops(&all)?;
         let mut counts = counts_of(&state_of(&ops));
         counts.data_bytes = serde_json::to_vec(&ops)?.len() as u64;
-        counts.file_bytes = self.live_books()?.iter().map(|id| dir_size(&self.books_dir.join(id))).sum();
+        counts.file_bytes = self.live_books()?.iter().map(|id| book_file_bytes(&self.books_dir.join(id))).sum();
         Ok(counts)
     }
 
@@ -358,7 +379,7 @@ impl YuyueCore {
         let mut counts = counts_of(&state_of(&ops));
         counts.data_bytes = serde_json::to_vec(&ops)?.len() as u64;
         let books = if parts.files { self.live_books()? } else { Vec::new() };
-        counts.file_bytes = books.iter().map(|id| dir_size(&self.books_dir.join(id))).sum();
+        counts.file_bytes = books.iter().map(|id| book_file_bytes(&self.books_dir.join(id))).sum();
         let (device, device_name, platform) = {
             let store = lock(&self.store);
             let me = store.device().to_string();
@@ -393,9 +414,17 @@ impl YuyueCore {
                 files_in(&dir, &mut files)?;
                 for file in files {
                     let Ok(rel) = file.strip_prefix(&dir) else { continue };
+                    if is_local_source(rel) { continue; }
                     let name = Path::new("books").join(id).join(rel);
                     zip.start_file(name.to_string_lossy().replace('\\', "/"), stored)?;
                     std::io::copy(&mut File::open(&file)?, &mut zip)?;
+                }
+                if dir.join(crate::book::LOCAL_SOURCE).is_file() {
+                    let manifest = crate::book::load(&dir)?;
+                    let name = format!("books/{id}/original.{}", manifest.format.extension());
+                    let file = crate::book::original_path(&dir, manifest.format)?;
+                    zip.start_file(name, stored)?;
+                    std::io::copy(&mut File::open(file)?, &mut zip)?;
                 }
             }
             if parts.progress {
@@ -629,6 +658,40 @@ mod tests {
         let books = b.books().unwrap();
         assert!(books[0].available);
         assert_eq!(b.sentences(book.id.clone(), 0).unwrap(), a.sentences(book.id, 0).unwrap());
+    }
+
+    #[test]
+    fn linked_pdf_survives_relocation_and_keeps_its_source_out_of_snapshot_metadata() {
+        let dir = temp("linked");
+        let source = dir.join("my scanned book.pdf");
+        std::fs::copy(fixture("sample.pdf"), &source).unwrap();
+        let a = core(&dir, "a");
+        let book = a.link_book(source.to_string_lossy().into_owned()).unwrap();
+        let cached = a.books_dir.join(&book.id);
+        assert_eq!(a.original_file(book.id.clone()).unwrap(), source.to_string_lossy());
+        assert!(!cached.join("original.pdf").exists());
+
+        let moved = dir.join("moved book.pdf");
+        std::fs::rename(&source, &moved).unwrap();
+        assert!(a.original_file(book.id.clone()).is_err());
+        assert_eq!(a.link_book(moved.to_string_lossy().into_owned()).unwrap().id, book.id);
+        assert_eq!(a.original_file(book.id.clone()).unwrap(), moved.to_string_lossy());
+
+        let backup = dir.join("backup.yuyue");
+        let backup_path = backup.to_string_lossy().into_owned();
+        a.make_snapshot(backup_path.clone(), SnapshotParts { files: true, ..ALL }).unwrap();
+        let zip = ZipArchive::new(File::open(backup).unwrap()).unwrap();
+        let names = zip.file_names().collect::<std::result::Result<Vec<_>, _>>().unwrap();
+        assert!(names.iter().any(|name| name.ends_with("/original.pdf")));
+        assert!(!names.iter().any(|name| name.contains(crate::book::LOCAL_SOURCE)));
+        assert!(book_entry(&Path::new("books").join(&book.id).join(".LOCAL-SOURCE")).is_none());
+
+        let b = core(&dir, "b");
+        b.restore_snapshot(backup_path, false).unwrap();
+        let restored = b.original_file(book.id.clone()).unwrap();
+        assert_eq!(std::fs::read(restored).unwrap(), std::fs::read(&moved).unwrap());
+        a.delete_book(book.id).unwrap();
+        assert!(moved.is_file());
     }
 
     #[test]

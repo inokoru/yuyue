@@ -43,7 +43,10 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private IReadOnlyList<string> _currentSentences = [];
     private bool _pendingEndOfSection;
     private int? _pendingJumpSentence;
-    private string? _pendingJumpAnchor;
+    private (uint Section, string? Anchor)? _pendingTocTarget;
+    private long _tocNavigation;
+    private int? _pendingContinuousCarry;
+    private long _sectionNavigation;
     private string? _pendingSearchHighlight;
     private bool _autoListenOnReady;
     private bool _isFullScreen;
@@ -1563,6 +1566,19 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                 v => { _settings = _settings with { Mode = v == "scroll" ? LayoutMode.Scrolled : LayoutMode.Paginated }; PushSettingsToReader(save: true); UpdateHeaderAndStatus(); RebuildTypographyKeepingScroll(); },
                 dark, fontSize: 11.5, height: 28)));
 
+            if (_settings.Mode == LayoutMode.Scrolled)
+            {
+                root.Children.Add(MakeOptionRow("正文宽度", YYChrome.MakeSegmentedBar(
+                    [("0", "默认"), ("65", "65%"), ("80", "80%"), ("100", "全宽")],
+                    _library.Prefs.ReaderScrollWidth.ToString("0", System.Globalization.CultureInfo.InvariantCulture),
+                    v =>
+                    {
+                        _library.Prefs.ReaderScrollWidth = int.Parse(v, System.Globalization.CultureInfo.InvariantCulture);
+                        _library.SavePrefs();
+                        PushGeometryToReader();
+                    }, dark, fontSize: 11.5, height: 28)));
+            }
+
             if (_settings.Mode == LayoutMode.Paginated)
             {
                 var typoSfxPickerWrap = new Border
@@ -1951,7 +1967,6 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         if (_disposed) return;
         _timeTracker.Stop();
         _alertTimer?.Stop();
-        _scrollEdgeCueTimer?.Stop();
         try { _translateCts?.Cancel(); _translateCts?.Dispose(); } catch { }
         try { _sentenceTransCts?.Cancel(); _sentenceTransCts?.Dispose(); } catch { }
         FlushReadingTime(includePartial: true);

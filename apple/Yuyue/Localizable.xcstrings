@@ -20527,6 +20527,16 @@
         }
       }
     },
+    "导入词典（.mdx / .css）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import Dictionary (.mdx / .css)"
+          }
+        }
+      }
+    },
     "导入词典（.mdx）" : {
       "localizations" : {
         "en" : {

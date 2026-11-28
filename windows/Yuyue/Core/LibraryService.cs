@@ -224,6 +224,7 @@ public sealed class DevicePrefs
     public string ReaderSpaceAction { get; set; } = "smart"; // smart (静读翻页/听书暂停) | listen (始终朗读暂停)
     public bool UseWarmMica { get; set; } = true;
     public double ReaderLeftPaneWidth { get; set; } = 260.0;
+    public double ReaderScrollWidth { get; set; } = 0;
     public bool ReaderLeftPaneOpen { get; set; } = false;
     public string ReaderLeftPaneTab { get; set; } = "toc"; // toc | bookmarks | search
     public int MainWindowWidth { get; set; } = 1240;
@@ -598,7 +599,7 @@ public sealed class LibraryService : IDisposable
     public Dictionary<string, uint> GetMarkCounts() => Core.MarkCounts();
     public BookSummary ImportBook(string filePath) => Core.ImportBook(filePath);
 
-    public async Task<BookSummary> ImportBookWithExtrasAsync(string filePath, string? fallbackTitle = null, string? fallbackAuthor = null, byte[]? fallbackCover = null)
+    public async Task<BookSummary> ImportBookWithExtrasAsync(string filePath, string? fallbackTitle = null, string? fallbackAuthor = null, byte[]? fallbackCover = null, bool linkSource = false)
     {
         string stem = Path.GetFileNameWithoutExtension(filePath);
         string? cleanTitle = string.IsNullOrWhiteSpace(fallbackTitle) ? null : fallbackTitle.Trim();
@@ -606,7 +607,7 @@ public sealed class LibraryService : IDisposable
             ? []
             : fallbackAuthor.Split(['、', ',', '，', ';', '；', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        var summary = await Task.Run(() => Core.ImportBook(filePath));
+        var summary = await Task.Run(() => linkSource ? Core.LinkBook(filePath) : Core.ImportBook(filePath));
         if (summary.Format == BookFormat.Pdf)
         {
             if (summary.ReadMinutes != 0) return summary;
@@ -704,7 +705,7 @@ public sealed class LibraryService : IDisposable
     public void RestoreWord(string word) => Core.RestoreWord(word);
     public uint GetBookWordCount(string bookId, string word) => Core.BookWordCount(bookId, word);
     public IReadOnlyList<DictionaryInfo> GetDictionaries() => Core.Dictionaries();
-    public DictionaryInfo ImportDictionary(string path) => Core.ImportDictionary(path);
+    public DictionaryInfo ImportDictionary(string path, string? css = null) => Core.ImportDictionaryWithCss(path, css);
     public void SetDictionaryEnabled(string id, bool enabled) => Core.SetDictionary(id, enabled);
     public void OrderDictionaries(string[] ids) => Core.OrderDictionaries(ids);
     public void RemoveDictionary(string id) => Core.RemoveDictionary(id);

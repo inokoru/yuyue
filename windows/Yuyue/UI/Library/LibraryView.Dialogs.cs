@@ -4,6 +4,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.UI;
 using Yuyue.Audiobook;
 using Yuyue.Core;
@@ -87,7 +88,7 @@ public sealed partial class LibraryView
         public string? Detail { get; set; }
     }
 
-    public async Task ImportPathsAsync(IReadOnlyList<string> rawPaths, bool openFirst = false, string source = "picker", string? targetCollectionId = null)
+    public async Task ImportPathsAsync(IReadOnlyList<string> rawPaths, bool openFirst = false, string source = "picker", string? targetCollectionId = null, bool linkSource = false)
     {
         if (rawPaths.Count == 0) return;
 
@@ -258,7 +259,7 @@ public sealed partial class LibraryView
             RenderImportProgressCard(rows, done: i, total: bookFiles.Count, newlyImported, alreadyExisted, failures.Count, targetColName, targetCollectionId, revealBook: null, finished: false);
             try
             {
-                var imported = await _library.ImportBookWithExtrasAsync(bookFiles[i]);
+                var imported = await _library.ImportBookWithExtrasAsync(bookFiles[i], linkSource: linkSource);
                 bool existed = !existingIds.Add(imported.Id);
                 if (!string.IsNullOrWhiteSpace(targetCollectionId))
                 {
@@ -515,15 +516,51 @@ public sealed partial class LibraryView
         ImportProgressCard.Visibility = Visibility.Visible;
     }
 
-    private async Task PickAndImportBooksAsync()
+    private void LibraryFileDrag_Over(object sender, DragEventArgs e)
+    {
+        if (e.Handled || !e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        _ownerWindow.ShowFileDropHint(ActiveCollectionName);
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.Handled = true;
+    }
+
+    private void LibraryFileDrag_Leave(object sender, DragEventArgs e) => _ownerWindow.HideFileDropHint();
+
+    private async void LibraryFileDrag_Drop(object sender, DragEventArgs e)
+    {
+        _ownerWindow.HideFileDropHint();
+        if (e.Handled || !e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.Handled = true;
+        var deferral = e.GetDeferral();
+        var collection = ActiveCollectionId;
+        IReadOnlyList<string> paths;
+        try
+        {
+            var items = await e.DataView.GetStorageItemsAsync();
+            paths = items.Select(item => item.Path).Where(path => !string.IsNullOrWhiteSpace(path)).ToArray();
+        }
+        catch (Exception ex)
+        {
+            ShowToast(L10n.T($"导入失败：{FormatImportError(ex)}"));
+            return;
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+        await ImportPathsAsync(paths, source: "drag_drop", targetCollectionId: collection);
+    }
+
+    private async Task PickAndImportBooksAsync(bool linkSource = false)
     {
         try
         {
-            var files = await NativePickerHelper.PickMultipleFilesAsync(
-                _ownerWindow,
-                [".epub", ".pdf", ".txt", ".mobi", ".azw3", ".azw", ".prc", ".mp3", ".m4b", ".m4a", ".zip"]);
+            var files = await NativePickerHelper.PickMultipleFilesAsync(_ownerWindow, linkSource
+                ? [".epub", ".pdf", ".txt", ".mobi", ".azw3", ".azw", ".prc"]
+                : [".epub", ".pdf", ".txt", ".mobi", ".azw3", ".azw", ".prc", ".mp3", ".m4b", ".m4a", ".zip"]);
             if (files.Count > 0)
-                await ImportPathsAsync(files, openFirst: false, targetCollectionId: ActiveCollectionId);
+                await ImportPathsAsync(files, openFirst: false, targetCollectionId: ActiveCollectionId, linkSource: linkSource);
         }
         catch (Exception ex)
         {

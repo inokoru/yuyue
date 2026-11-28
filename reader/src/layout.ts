@@ -7,6 +7,7 @@
 // engine does with the trailing column padding, and they are the scroll-snap targets.
 
 import { log } from './bridge';
+import * as continuous from './continuous';
 
 export type Mode = 'paginated' | 'scrolled';
 
@@ -156,7 +157,7 @@ export function measure(): void {
     state.pageCount = n;
   } else {
     setMarkers(0, W);
-    const sh = scroller().scrollHeight;
+    const sh = continuous.end() - continuous.start();
     state.pageCount = Math.max(1, Math.ceil((sh - 1) / H));
   }
   computeGeometry();
@@ -167,7 +168,7 @@ export function pageOfRect(r: { left: number; top: number; width: number; height
   const p =
     mode() === 'paginated'
       ? Math.floor((r.left + window.pageXOffset + r.width / 2) / state.W)
-      : Math.floor((r.top + window.pageYOffset + r.height / 2) / state.H);
+      : Math.floor((r.top + window.pageYOffset - continuous.start() + r.height / 2) / state.H);
   return p < 0 ? 0 : p >= state.pageCount ? state.pageCount - 1 : p;
 }
 
@@ -218,14 +219,14 @@ const clampPage = (p: number): number => (p < 0 ? 0 : p >= state.pageCount ? sta
 
 export function currentPage(): number {
   return clampPage(
-    mode() === 'paginated' ? Math.round(window.pageXOffset / state.W) : Math.floor((window.pageYOffset + 1) / state.H),
+    mode() === 'paginated' ? Math.round(window.pageXOffset / state.W) : Math.floor((window.pageYOffset - continuous.start() + 1) / state.H),
   );
 }
 
 /** Page the reader is on or is animating to. */
 export function logicalPage(): number {
   if (targetPage != null) return targetPage;
-  if (targetY != null) return clampPage(Math.floor((targetY + 1) / state.H));
+  if (targetY != null) return clampPage(Math.floor((targetY - continuous.start() + 1) / state.H));
   return currentPage();
 }
 
@@ -268,7 +269,7 @@ export function scrollToPage(p: number, animated: boolean): number {
     scrollTo(p * state.W, 0, animated);
     targetPage = smooth(animated) && p !== currentPage() ? p : null;
   } else {
-    scrollToY(p * state.H, animated);
+    scrollToY(continuous.start() + p * state.H, animated);
   }
   return p;
 }
@@ -422,7 +423,14 @@ export function scrollToSentence(s: number, animated: boolean, align: Align = 't
 }
 
 export function scrollToAnchor(id: string, animated: boolean, align: Align = 'third'): number {
-  const el = id ? document.getElementById(id) : null;
+  if (!id) return -1;
+  let el = document.getElementById(id) || document.getElementsByName(id)[0];
+  if (!el && id.includes('%')) {
+    try {
+      const decoded = decodeURIComponent(id);
+      el = document.getElementById(decoded) || document.getElementsByName(decoded)[0];
+    } catch { /* An unescaped percent can be part of an EPUB identifier. */ }
+  }
   if (!el) return -1;
   const r = firstRectOf(el);
   if (!r) return -1;

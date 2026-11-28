@@ -44,6 +44,21 @@ impl YuyueCore {
     /// Reads a `.mdx` file into the library's dictionaries. Can take a while for a big one; call
     /// it off the main thread.
     pub fn import_dictionary(&self, path: String) -> Result<DictionaryInfo> {
+        self.import_dictionary_with_css(path, None)
+    }
+
+    /// Import an optional stylesheet selected with the dictionary. Desktop callers can also
+    /// pick only the MDX when its same-named CSS is in the same folder.
+    pub fn import_dictionary_with_css(&self, path: String, css_path: Option<String>) -> Result<DictionaryInfo> {
+        let sibling = Path::new(&path).with_extension("css");
+        let css = if let Some(file) = css_path.as_deref().map(Path::new).or_else(|| sibling.is_file().then_some(sibling.as_path())) {
+            let bytes = std::fs::read(file)?;
+            let (encoding, bom) = encoding_rs::Encoding::for_bom(&bytes).unwrap_or((encoding_rs::UTF_8, 0));
+            let (text, _) = encoding.decode_without_bom_handling(&bytes[bom..]);
+            Some(text.into_owned())
+        } else {
+            None
+        };
         let dir = self.dicts_dir()?;
         let id = format!("{:016x}", now_ms() as u64 ^ blake3::hash(path.as_bytes()).as_bytes()[0] as u64);
         let db_path = dir.join(format!("{id}.sqlite"));
@@ -51,7 +66,8 @@ impl YuyueCore {
             let mut conn = Connection::open(&db_path)?;
             conn.execute_batch(
                 "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
-                 CREATE TABLE entry (word TEXT NOT NULL, lower TEXT NOT NULL, body TEXT NOT NULL);",
+                 CREATE TABLE entry (word TEXT NOT NULL, lower TEXT NOT NULL, body TEXT NOT NULL);
+                 CREATE TABLE stylesheet (css TEXT NOT NULL);",
             )?;
             let tx = conn.transaction()?;
             let header = {
@@ -62,6 +78,9 @@ impl YuyueCore {
                 })?
             };
             tx.execute_batch("CREATE INDEX entry_lower ON entry (lower);")?;
+            if let Some(css) = css {
+                tx.execute("INSERT INTO stylesheet (css) VALUES (?1)", [css])?;
+            }
             tx.commit()?;
             let count: i64 = conn.query_row("SELECT count(*) FROM entry", [], |r| r.get(0))?;
             let count = count as u64;
@@ -131,12 +150,33 @@ impl YuyueCore {
             for c in &candidates {
                 if let Some((headword, html)) = find(&conn, c)? {
                     let summary = summarize(&html, &headword);
+                    let has_css = conn.query_row(
+                        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'stylesheet')",
+                        [],
+                        |r| r.get::<_, bool>(0),
+                    )?;
+                    let html = if has_css {
+                        let css: Option<String> = conn.query_row("SELECT css FROM stylesheet LIMIT 1", [], |r| r.get(0)).optional()?;
+                        match css {
+                            Some(css) => styled_entry(&css, &html),
+                            None => html,
+                        }
+                    } else {
+                        html
+                    };
                     return Ok(Some(DictEntry { dictionary: d.title.clone(), headword, html, summary }));
                 }
             }
         }
         Ok(None)
     }
+}
+
+fn styled_entry(css: &str, html: &str) -> String {
+    // Keep closing tags in CSS from ending the raw-text HTML element.
+    static END_STYLE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new("(?i)</style").unwrap());
+    format!("<style>{}</style>{html}", END_STYLE.replace_all(css, r"\3c /style"))
 }
 
 impl YuyueCore {
@@ -424,7 +464,8 @@ pub(crate) fn read_mdx(path: &Path, mut each: impl FnMut(&str, &str) -> Result<(
     let mut key_i = 0usize;
     let mut stream_start = 0u64;
     let mut carry: Vec<u8> = Vec::new();
-    for (packed, unpacked) in blocks {
+    let mut blocks = blocks.into_iter().peekable();
+    while let Some((packed, unpacked)) = blocks.next() {
         let raw = unpack(r.take(packed)?, Some(unpacked))?;
         let mut buf = std::mem::take(&mut carry);
         let buf_start = stream_start.saturating_sub(buf.len() as u64);
@@ -432,7 +473,11 @@ pub(crate) fn read_mdx(path: &Path, mut each: impl FnMut(&str, &str) -> Result<(
         stream_start = stream_start.checked_add(raw.len() as u64).ok_or_else(|| bad("record stream overflows"))?;
         while key_i < keys.len() {
             let (offset, ref word) = keys[key_i];
-            let end = keys.get(key_i + 1).map(|k| k.0).unwrap_or(stream_start);
+            let end = match keys.get(key_i + 1) {
+                Some(key) => key.0,
+                None if blocks.peek().is_some() => break,
+                None => stream_start,
+            };
             if end > stream_start {
                 break;
             }
@@ -713,6 +758,30 @@ mod tests {
         assert_eq!(summarize("k中文", "K"), "中文");
         assert_eq!(summarize("ß中", "ẞ"), "中");
         assert_eq!(summarize("i\u{0307} 释义", "İ"), "释义");
+    }
+
+    #[test]
+    fn imported_mdict_styles_remain_with_the_dictionary() {
+        let dir = std::env::temp_dir().join(format!("yuyue-mdict-css-{}-{}", std::process::id(), now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mdx = dir.join("T.mdx");
+        let css = dir.join("T.css");
+        write_mdx(&mdx, &[("zebra", "<div class='example'>zebra n. 斑马</div>")]);
+        std::fs::write(&css, ".example { font-weight: bold; } /* </STYLE> */").unwrap();
+        let core = YuyueCore::open(dir.join("lib").to_string_lossy().into(), "test".into(), "test".into()).unwrap();
+        let info = core.import_dictionary(mdx.to_string_lossy().into()).unwrap();
+        std::fs::remove_file(css).unwrap();
+        let entry = core.look_up("zebra".into()).unwrap().unwrap();
+        assert!(entry.html.starts_with(r"<style>.example { font-weight: bold; } /* \3c /style> */</style>"));
+        assert_eq!(entry.summary, "n. 斑马");
+        core.remove_dictionary(info.id).unwrap();
+
+        let other_css = dir.join("selected.css");
+        std::fs::write(&other_css, ".example { display: block; }").unwrap();
+        core.import_dictionary_with_css(mdx.to_string_lossy().into(), Some(other_css.to_string_lossy().into())).unwrap();
+        assert!(core.look_up("zebra".into()).unwrap().unwrap().html.contains("display: block"));
+        drop(core);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

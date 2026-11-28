@@ -13,6 +13,7 @@ const IS_LETTER = new RegExp('[' + LETTER + ']');
 const HAS_WORD = /[\p{L}\p{N}]/u;
 
 let lookupOn = false;
+let translateOnDoubleTap = false;
 
 export interface WordHit {
   text: string;
@@ -22,19 +23,20 @@ export interface WordHit {
   rect: { x: number; y: number; width: number; height: number };
 }
 
-export function setLookup(on: boolean): void {
+export function setLookup(on: boolean, translate: boolean = on): void {
   lookupOn = !!on;
+  translateOnDoubleTap = lookupOn && translate;
 }
 
-export function isLookup(): boolean {
-  return lookupOn;
+export function translatesOnDoubleTap(): boolean {
+  return translateOnDoubleTap;
 }
 
 // A double click translates the sentence there, so it must not also select a word.
 document.addEventListener(
   'mousedown',
   (e) => {
-    if (lookupOn && e.detail >= 2) e.preventDefault();
+    if (translateOnDoubleTap && e.detail >= 2) e.preventDefault();
   },
   true,
 );

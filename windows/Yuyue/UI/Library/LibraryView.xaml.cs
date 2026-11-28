@@ -1921,6 +1921,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         }
 
         Add("从文件导入…", () => _ = PickAndImportBooksAsync(), "Ctrl+O");
+        Add("关联原文件…", () => _ = PickAndImportBooksAsync(linkSource: true));
         Add("导入有声书…", () => _ = PickAndImportAudiobookAsync());
         flyout.Items.Add(new MenuFlyoutSeparator());
         Add("Wi‑Fi 传书…", ShowWifiTransfer);

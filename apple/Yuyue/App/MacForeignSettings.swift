@@ -179,7 +179,7 @@ private struct MDictList: View {
                     }
                 }
             }
-            SettingsRow(importing.map { String(localized: "正在导入 \($0)…") } ?? String(localized: "导入词典（.mdx）"),
+            SettingsRow(importing.map { String(localized: "正在导入 \($0)…") } ?? String(localized: "导入词典（.mdx / .css）"),
                         detail: failed ?? String(localized: "按列表顺序优先查词，右键可调整先后或移除")) {
                 if importing != nil {
                     ProgressView().controlSize(.small)
@@ -190,7 +190,7 @@ private struct MDictList: View {
             }
         }
         .onAppear(perform: reload)
-        .fileImporter(isPresented: $picking, allowedContentTypes: [UTType(filenameExtension: "mdx") ?? .data], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $picking, allowedContentTypes: [UTType(filenameExtension: "mdx") ?? .data, UTType(filenameExtension: "css") ?? .text], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
             Task { await add(urls) }
         }
@@ -211,12 +211,21 @@ private struct MDictList: View {
 
     private func add(_ urls: [URL]) async {
         failed = nil
-        for url in urls {
+        let styles = urls.filter { $0.pathExtension.lowercased() == "css" }
+        let dictionaries = urls.filter { $0.pathExtension.lowercased() == "mdx" }
+        for url in dictionaries {
             importing = url.deletingPathExtension().lastPathComponent
             let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let name = url.deletingPathExtension().lastPathComponent
+            let css = styles.first { $0.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(name) == .orderedSame }
+                ?? (dictionaries.count == 1 && styles.count == 1 ? styles.first : nil)
+            let cssScoped = css?.startAccessingSecurityScopedResource() == true
+            defer {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                if cssScoped { css?.stopAccessingSecurityScopedResource() }
+            }
             do {
-                try await Self.importDictionary(core, path: url.path(percentEncoded: false))
+                try await Self.importDictionary(core, path: url.path(percentEncoded: false), cssPath: css?.path(percentEncoded: false))
             } catch {
                 failed = Library.message(for: error)
             }
@@ -225,8 +234,8 @@ private struct MDictList: View {
         importing = nil
     }
 
-    @concurrent nonisolated private static func importDictionary(_ core: YuyueCore, path: String) async throws {
-        _ = try core.importDictionary(path: path)
+    @concurrent nonisolated private static func importDictionary(_ core: YuyueCore, path: String, cssPath: String?) async throws {
+        _ = try core.importDictionaryWithCss(path: path, cssPath: cssPath)
     }
 }
 #endif

@@ -156,6 +156,26 @@ html[data-yy-mode="scrolled"] body {
 }
 html[data-yy-mode="scrolled"] yy-pages { display: none !important; }
 
+html[data-yy-mode="scrolled"][data-yy-continuous] body {
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+#yy-continuous-chapter {
+  display: flow-root;
+  padding: var(--yy-top) 0 var(--yy-bottom);
+}
+#yy-continuous-chapter.yy-continuous-last {
+  box-sizing: border-box;
+  min-height: var(--yy-ph, 100vh);
+}
+.yy-continuous-preview {
+  height: var(--yy-ph, 100vh);
+  margin-inline: calc(-1 * var(--yy-margin));
+  overflow: hidden;
+  pointer-events: none;
+}
+.yy-continuous-preview iframe { display: block; width: 100%; height: 100%; border: 0; }
+
 /* Page markers: one per page, absolutely placed at p*W. They make the scroll width exactly
    pageCount*W (engines disagree about trailing column padding) and are the snap targets. */
 yy-pages {

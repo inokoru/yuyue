@@ -17,6 +17,7 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -171,22 +172,97 @@ pub fn import(books_dir: &Path, source: &Path) -> Result<Manifest> {
     })
 }
 
+pub(crate) const LOCAL_SOURCE: &str = ".local-source";
+
+/// Builds the reader cache while leaving the source file in its original location.
+pub(crate) fn link(books_dir: &Path, source: &Path) -> Result<Manifest> {
+    let source = std::path::absolute(source)?;
+    if source.canonicalize()?.starts_with(books_dir.canonicalize()?) {
+        return Err(CoreError::bad_book("the source is already inside the library"));
+    }
+    let mut file = std::io::BufReader::new(fs::File::open(&source)?);
+    let mut header = Vec::new();
+    (&mut file).take(8192).read_to_end(&mut header)?;
+    if header.is_empty() {
+        return Err(CoreError::bad_book("empty"));
+    }
+    let format = detect(&header).map_err(|e| match e {
+        CoreError::Unsupported if is_book_extension(&source) => CoreError::bad_book("unreadable"),
+        e => e,
+    })?;
+    file.rewind()?;
+    let mut hash = blake3::Hasher::new();
+    hash.update_reader(&mut file)?;
+    let id = hash.finalize().to_hex()[..32].to_string();
+    let dir = books_dir.join(&id);
+    if let Ok(existing) = load(&dir)
+        && existing.version == FORMAT_VERSION
+    {
+        if dir.join(LOCAL_SOURCE).is_file() {
+            write_source(&dir, &source)?;
+        }
+        return Ok(existing);
+    }
+    let title = source.file_stem().and_then(|s| s.to_str()).unwrap_or("").trim();
+    build_into(books_dir, &id, |tmp| {
+        write_source(tmp, &source)?;
+        match format {
+            Format::Pdf => build_pdf(tmp, &id, title),
+            Format::Epub => build_epub(tmp, &id, &source, title, Format::Epub),
+            Format::Mobi => build_mobi(tmp, &id, &fs::read(&source)?, title),
+            Format::Txt => build_txt(tmp, &id, &fs::read(&source)?, title, &TxtOptions::default()),
+            Format::Audio | Format::Podcast => Err(CoreError::bad_book("not a book file")),
+        }
+    })
+}
+
+fn write_source(dir: &Path, source: &Path) -> Result<()> {
+    let temporary = dir.join(format!("{LOCAL_SOURCE}-{:016x}", getrandom::u64().unwrap_or_else(|_| std::process::id() as u64)));
+    fs::write(&temporary, serde_json::to_vec(source)?)?;
+    if let Err(e) = fs::rename(&temporary, dir.join(LOCAL_SOURCE)) {
+        let _ = fs::remove_file(&temporary);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+pub(crate) fn original_path(dir: &Path, format: Format) -> Result<PathBuf> {
+    let managed = dir.join(format!("original.{}", format.extension()));
+    if managed.is_file() {
+        return Ok(managed);
+    }
+    let linked = fs::read(dir.join(LOCAL_SOURCE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<PathBuf>(&bytes).ok())
+        .filter(|path| path.is_absolute() && path.is_file());
+    linked.ok_or_else(|| CoreError::not_found(crate::i18n::tr(
+        "源文件已移走或不可访问。可从原位置重新添加这本书。",
+        "The source file moved or is unavailable. Add the book again from its current location.",
+    )))
+}
+
 /// Rebuilds a book from its original file, after the importer changed, or to read a TXT in
 /// another encoding or with another chapter rule (`txt`; none keeps how it was read).
 pub fn reimport(books_dir: &Path, id: &str, txt: Option<&TxtOptions>) -> Result<Manifest> {
     let dir = books_dir.join(id);
     let manifest = load(&dir)?;
     let options = txt.cloned().unwrap_or_else(|| txt_options(&dir));
-    let original = dir.join(format!("original.{}", manifest.format.extension()));
-    let bytes = fs::read(&original)?;
+    let original = original_path(&dir, manifest.format)?;
+    let linked = dir.join(LOCAL_SOURCE).is_file();
     let title = manifest.title.clone();
     build_into(books_dir, id, |tmp| {
-        let copy = tmp.join(format!("original.{}", manifest.format.extension()));
-        fs::write(&copy, &bytes)?;
+        let copy = if linked {
+            write_source(tmp, &original)?;
+            original.clone()
+        } else {
+            let copy = tmp.join(format!("original.{}", manifest.format.extension()));
+            fs::copy(&original, &copy)?;
+            copy
+        };
         let built = match manifest.format {
             Format::Epub => build_epub(tmp, id, &copy, &title, Format::Epub),
-            Format::Mobi => build_mobi(tmp, id, &bytes, &title),
-            Format::Txt => build_txt(tmp, id, &bytes, &title, &options),
+            Format::Mobi => build_mobi(tmp, id, &fs::read(&copy)?, &title),
+            Format::Txt => build_txt(tmp, id, &fs::read(&copy)?, &title, &options),
             // What the app read from the PDF is kept; there is nothing of ours to rebuild.
             Format::Pdf => {
                 if let Some(cover) = &manifest.cover {

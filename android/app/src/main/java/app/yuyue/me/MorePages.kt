@@ -343,15 +343,37 @@ private fun MDictList(core: uniffi.yuyue_core.YuyueCore) {
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         scope.launch {
             failed = null
-            for (uri in uris) {
-                val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "MDict"
+            val files = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                uris.map { uri ->
+                    val name = runCatching {
+                        context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/').orEmpty()
+                    name to uri
+                }
+            }
+            val styles = files.filter { (name, _) -> name.endsWith(".css", ignoreCase = true) }
+            for ((fileName, uri) in files.filter { (name, _) -> name.endsWith(".mdx", ignoreCase = true) }) {
+                val name = fileName.substringBeforeLast('.')
                 importing = name
                 val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     runCatching {
-                        // A copy the core can read by path; gone once it has been read in.
-                        val file = java.io.File(context.cacheDir, "import-$name.mdx")
-                        context.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
-                        try { core.importDictionary(file.path) } finally { file.delete() }
+                        val dir = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "mdict-").toFile()
+                        try {
+                            val file = dir.resolve(fileName.substringAfterLast('/').substringAfterLast('\\'))
+                            fun copy(source: android.net.Uri, target: java.io.File) {
+                                requireNotNull(context.contentResolver.openInputStream(source)).use { input ->
+                                    target.outputStream().use { input.copyTo(it) }
+                                }
+                            }
+                            copy(uri, file)
+                            val css = styles.firstOrNull { it.first.substringBeforeLast('.').equals(name, ignoreCase = true) }
+                                ?: styles.singleOrNull()?.takeIf { files.size == 2 }
+                            val cssFile = css?.let { dir.resolve("stylesheet.css").also { target -> copy(it.second, target) } }
+                            core.importDictionaryWithCss(file.path, cssFile?.path)
+                        } finally {
+                            dir.deleteRecursively()
+                        }
                     }
                 }
                 result.exceptionOrNull()?.let { failed = it.message }
@@ -390,7 +412,7 @@ private fun MDictList(core: uniffi.yuyue_core.YuyueCore) {
         row {
             Row(Modifier.fillMaxWidth().clickable(enabled = importing == null) { picker.launch(arrayOf("*/*")) }.padding(vertical = YY.s(10)),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text(importing?.let { t("正在导入 %@…", it) } ?: t("导入词典（.mdx）"), style = YY.font(11.5f), color = YY.tint.accent)
+                Text(importing?.let { t("正在导入 %@…", it) } ?: t("导入词典（.mdx / .css）"), style = YY.font(11.5f), color = YY.tint.accent)
             }
         }
         failed?.let { f -> row { Text(f, style = YY.font(10.5f), color = YY.c.danger, modifier = Modifier.padding(vertical = YY.s(6))) } }

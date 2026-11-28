@@ -108,7 +108,7 @@ public sealed class ReaderWebViewHost : IDisposable
         core.Settings.AreDevToolsEnabled = false;
 #endif
 
-        core.AddWebResourceRequestedFilter($"{Origin}/*", CoreWebView2WebResourceContext.All);
+        core.AddWebResourceRequestedFilter($"{Origin}/*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.Document);
         core.WebResourceRequested += OnWebResourceRequested;
         core.WebMessageReceived += OnWebMessageReceived;
         core.NewWindowRequested += OnNewWindowRequested;
@@ -120,24 +120,7 @@ public sealed class ReaderWebViewHost : IDisposable
         await core.AddScriptToExecuteOnDocumentCreatedAsync(@"
             (() => {
                 let lastWheel = 0;
-                let lastWheelAt = -1000;
-                let lastScrollMove = -1000;
-                let wheelQuietSinceScroll = true;
-                let lastEdgeDir = 0;
-                let lastEdgeTime = 0;
-                let edgeAccum = 0;
-                let lastCross = 0;
-                let edgeReleaseTimer = 0;
-                function clearEdgePull() {
-                    edgeAccum = 0;
-                    lastEdgeDir = 0;
-                    if (edgeReleaseTimer) { clearTimeout(edgeReleaseTimer); edgeReleaseTimer = 0; }
-                }
-                window.addEventListener('scroll', () => {
-                    lastScrollMove = performance.now();
-                    wheelQuietSinceScroll = false;
-                    clearEdgePull();
-                }, { passive: true });
+                if (window.top !== window) return;
                 window.addEventListener('wheel', (e) => {
                     if (e.ctrlKey) {
                         e.preventDefault();
@@ -152,53 +135,6 @@ public sealed class ReaderWebViewHost : IDisposable
                         lastWheel = now;
                         window.chrome?.webview?.postMessage({ type: 'wheel', deltaY: e.deltaY, ctrl: false });
                         return;
-                    }
-                    const now = performance.now();
-                    const wheelGap = now - lastWheelAt;
-                    lastWheelAt = now;
-                    if (wheelGap > 180) wheelQuietSinceScroll = true;
-
-                    const el = document.scrollingElement || document.documentElement;
-                    const maxY = Math.max(0, el.scrollHeight - window.innerHeight);
-                    const y = window.pageYOffset;
-                    const forward = e.deltaY > 0;
-                    const atEdge = forward ? (maxY <= 1 || y >= maxY - 2) : (y <= 2);
-                    if (!atEdge) {
-                        wheelQuietSinceScroll = false;
-                        clearEdgePull();
-                        return;
-                    }
-                    // Require an explicit >180ms wheel quiet gap after scrolling hits 0/maxY so touchpad inertia never false-triggers chapter cross.
-                    if (edgeAccum === 0 && (!wheelQuietSinceScroll || now - lastScrollMove < 180)) return;
-                    const dir = forward ? 1 : -1;
-                    if (dir !== lastEdgeDir || now - lastEdgeTime > 900) {
-                        clearEdgePull();
-                        lastEdgeDir = dir;
-                    }
-                    lastEdgeTime = now;
-                    const rawMag = e.deltaMode === 1 ? Math.abs(e.deltaY) * 40 : (e.deltaMode === 2 ? 200 : Math.abs(e.deltaY));
-                    edgeAccum += Math.min(rawMag, 110);
-                    if (edgeReleaseTimer) { clearTimeout(edgeReleaseTimer); edgeReleaseTimer = 0; }
-                    if (edgeAccum >= 220 && now - lastCross > 500) {
-                        clearEdgePull();
-                        lastCross = now;
-                        wheelQuietSinceScroll = false;
-                        window.chrome?.webview?.postMessage({ type: 'scrollEdge', deltaY: dir, armed: true, progress: 1 });
-                    } else if (now - lastCross > 500) {
-                        const prog = Math.min(1, edgeAccum / 220);
-                        window.chrome?.webview?.postMessage({ type: 'scrollEdge', deltaY: dir, armed: false, progress: prog });
-                        if (prog >= 0.65) {
-                            edgeReleaseTimer = setTimeout(() => {
-                                edgeReleaseTimer = 0;
-                                const curNow = performance.now();
-                                if (edgeAccum >= 143 && lastEdgeDir === dir && curNow - lastCross > 500) {
-                                    clearEdgePull();
-                                    lastCross = curNow;
-                                    wheelQuietSinceScroll = false;
-                                    window.chrome?.webview?.postMessage({ type: 'scrollEdge', deltaY: dir, armed: true, progress: 1 });
-                                }
-                            }, 160);
-                        }
                     }
                 }, { passive: false });
                 window.addEventListener('contextmenu', (e) => {
@@ -281,30 +217,18 @@ public sealed class ReaderWebViewHost : IDisposable
     public Task ScrollToPageAsync(int page, bool animated = false) =>
         CallAsync($"window.yy && window.yy.scrollToPage({page}, {(animated ? "true" : "false")});");
 
-    public Task ScrollToStartOfSectionAsync() =>
-        CallAsync(@"(() => {
-            if (document.documentElement.dataset.yyMode === 'scrolled') {
-                window.scrollTo(0, 0);
-            } else if (window.yy) {
-                window.yy.scrollToPage(0, false);
-            }
-        })();");
-
-    public Task ScrollToEndOfSectionAsync(int? pageCount = null)
+    public Task SetContinuousNeighborsAsync(uint? previous, uint? next)
     {
-        int lastPage = Math.Max(0, (pageCount ?? 1) - 1);
-        return CallAsync($@"(() => {{
-            if (document.documentElement.dataset.yyMode === 'scrolled') {{
-                const jumpBottom = () => {{
-                    const el = document.scrollingElement || document.documentElement;
-                    window.scrollTo(0, Math.max(0, el.scrollHeight));
-                }};
-                jumpBottom();
-                requestAnimationFrame(jumpBottom);
-            }} else if (window.yy) {{
-                window.yy.scrollToPage({lastPage}, false);
-            }}
-        }})();");
+        static string Url(uint? section) => section is uint n ? $"'{n}.html?yy-preview=1'" : "null";
+        return CallAsync($"window.yy?.setContinuousNeighbors({Url(previous)}, {Url(next)})");
+    }
+
+    public Task ScrollToStartOfSectionAsync() => ScrollToSectionEdgeAsync(atEnd: false);
+
+    public Task ScrollToSectionEdgeAsync(bool atEnd, int? carry = null)
+    {
+        string offset = carry?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "undefined";
+        return CallAsync($"window.yy?.scrollToSectionEdge('{(atEnd ? "end" : "start")}', {offset})");
     }
 
     public Task ClearTransientOverlaysAsync() =>
@@ -323,11 +247,18 @@ public sealed class ReaderWebViewHost : IDisposable
         return CallAsync($"window.yy && window.yy.scrollToSentence({sentence}, {(animated ? "true" : "false")}{opts});");
     }
 
-    public Task ScrollToAnchorAsync(string anchor, bool animated = false, string? align = null)
+    public async Task<bool> ScrollToAnchorAsync(string anchor, bool animated = false, string? align = null)
     {
         var escaped = JsonSerializer.Serialize(anchor);
         string opts = align is "top" or "third" ? $", {{ align: '{align}' }}" : "";
-        return CallAsync($"window.yy && window.yy.scrollToAnchor({escaped}, {(animated ? "true" : "false")}{opts});");
+        var result = await CallAsync($"window.yy ? window.yy.scrollToAnchor({escaped}, {(animated ? "true" : "false")}{opts}) : -1;");
+        return double.TryParse(result, System.Globalization.CultureInfo.InvariantCulture, out double offset) && offset >= 0;
+    }
+
+    public async Task<int?> CurrentSentenceAsync()
+    {
+        var raw = await CallAsync("window.yy ? window.yy.currentSentence() : null");
+        return int.TryParse(raw, out int sentence) ? sentence : null;
     }
 
     public async Task<int> CurrentPageAsync()
@@ -516,7 +447,7 @@ public sealed class ReaderWebViewHost : IDisposable
         catch { }
     }
 
-    private void OnWebResourceRequested(CoreWebView2 sender, CoreWebView2WebResourceRequestedEventArgs args)
+    private async void OnWebResourceRequested(CoreWebView2 sender, CoreWebView2WebResourceRequestedEventArgs args)
     {
         if (!Uri.TryCreate(args.Request.Uri, UriKind.Absolute, out var uri)) return;
         var path = uri.AbsolutePath;
@@ -571,20 +502,32 @@ public sealed class ReaderWebViewHost : IDisposable
         // 3. Book section HTML & embedded resources (/book/<id>/s/<n>.html, /book/<id>/r/<path>)
         if (path.StartsWith("/book/", StringComparison.Ordinal))
         {
-            var served = _library.Serve(path, _geometryProvider());
-            switch (served)
+            var deferral = args.GetDeferral();
+            try
             {
-                case Served.Html html:
-                    string body = BuildSectionHtml(path, html.Body);
-                    args.Response = FromBytes(env, Encoding.UTF8.GetBytes(body), "text/html; charset=utf-8");
-                    return;
-                case Served.File file when File.Exists(file.Path):
-                    args.Response = FromBytes(env, File.ReadAllBytes(file.Path), file.Mime);
-                    return;
-                default:
-                    args.Response = NotFound(env);
-                    return;
+                var geometry = _geometryProvider();
+                var served = await Task.Run(() => _library.Serve(path, geometry));
+                switch (served)
+                {
+                    case Served.Html html:
+                        string body = BuildSectionHtml(path, html.Body);
+                        args.Response = FromBytes(env, Encoding.UTF8.GetBytes(body), "text/html; charset=utf-8");
+                        break;
+                    case Served.File file:
+                        args.Response = FromBytes(env, await File.ReadAllBytesAsync(file.Path), file.Mime);
+                        break;
+                    default:
+                        args.Response = NotFound(env);
+                        break;
+                }
             }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[Reader WebView] {path}: {ex.Message}");
+                args.Response = NotFound(env);
+            }
+            finally { deferral.Complete(); }
+            return;
         }
 
         args.Response = NotFound(env);

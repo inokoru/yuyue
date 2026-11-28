@@ -232,22 +232,6 @@
                 <!-- 3 槽预加载 WebView2 宿主 -->
                 <Grid x:Name="WebViewSlotHost" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
 
-                <!-- 滚动切章边缘提示 -->
-                <Border
-                    x:Name="ScrollEdgeCue"
-                    Visibility="Collapsed"
-                    IsHitTestVisible="False"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Bottom"
-                    Margin="0,0,0,20"
-                    Padding="14,6"
-                    CornerRadius="8"
-                    Background="{ThemeResource YYCardBrush}"
-                    BorderBrush="{ThemeResource YYLineBrush}"
-                    BorderThickness="1">
-                    <TextBlock x:Name="ScrollEdgeCueText" FontSize="12" Foreground="{ThemeResource YYText2Brush}" />
-                </Border>
-
                 <!-- 纯听模式覆盖层 -->
                 <Grid x:Name="ListenOnlyCover" Visibility="Collapsed">
                     <StackPanel Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="360">

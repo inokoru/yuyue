@@ -157,6 +157,30 @@ test('a non-primary second finger still cancels the active tap', async ({ page }
   expect(await tapsAfter(page, 150)).toEqual([]);
 });
 
+test('touch word lookup works in a chapter declared Chinese without waiting for double tap', async ({ page }) => {
+  await open(page, 'pride/s/4.html', { lang: 'zh-CN' });
+  await page.evaluate(() => {
+    window.yy.setLookup(true, false);
+    const walker = document.createTreeWalker(document.getElementById('yy-content')!, NodeFilter.SHOW_TEXT);
+    for (let text = walker.nextNode() as Text | null; text; text = walker.nextNode() as Text | null) {
+      const node = text.parentElement?.closest('.s');
+      const at = text.data.search(/[A-Za-z]{2}/);
+      if (!node || at < 0) continue;
+      const range = document.createRange();
+      range.setStart(text, at);
+      range.setEnd(text, at + 2);
+      const rect = range.getBoundingClientRect();
+      if (rect.left < 0 || rect.right > innerWidth || rect.top < 0 || rect.bottom > innerHeight || rect.width === 0) continue;
+      const options = { bubbles: true, pointerId: 1, isPrimary: true, pointerType: 'touch', clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
+      node.dispatchEvent(new PointerEvent('pointerdown', options));
+      node.dispatchEvent(new PointerEvent('pointerup', options));
+      return;
+    }
+    throw new Error('No foreign word visible in the fixture');
+  });
+  expect(await messages(page, 'tap')).toEqual([expect.objectContaining({ word: expect.objectContaining({ text: expect.stringMatching(/^[A-Za-z]/) }) })]);
+});
+
 test('touch selectionchange reports selection even if pointerup is suppressed by WebKit', async ({ page }) => {
   await open(page, 'beiying/s/0.html');
   const p = await pointOfSentence(page, 1);

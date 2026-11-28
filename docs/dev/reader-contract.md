@@ -113,15 +113,17 @@ paper default in the reader CSS: `auto` or an absent variable means "use the pap
 | `scrollToPage(p, animated)` | go to page `p`. In `native` paging always instant (native animates by itself) |
 | `nextPage(animated)` / `prevPage(animated)` | returns `false` (and does nothing) at the last/first page, so native can move to the next/previous section |
 | `scrollToSentence(s, animated)` | go to the page where sentence `s` starts (scrolled mode: bring it to the top third); returns the page |
-| `scrollToAnchor(id, animated)` | same for an element id; returns the page or `-1` |
-| `currentPage()` | current page index |
+| `scrollToAnchor(id, animated)` | go to an element ID or named anchor and return the page, or `-1` when missing |
+| `currentPage()` / `currentSentence()` | active section's page index / first visible sentence index (or null) |
+| `setContinuousNeighbors(previous, next)` | Windows scrolled mode: mount previews from the adjacent section URLs, using null for a missing neighbor |
+| `scrollToSectionEdge(edge, carry?)` | go to the chapter's start or end. During a continuous handoff, keep `carry` CSS pixels of movement from the seam |
 | `setActive(s, {durationMs, elapsedMs, playing})` | draw the ink line under sentence `s`; `s = null` clears it |
 | `setPlaying(playing)` | pause/resume the ink line |
 | `setMarks(list)` | draw the section's highlights (§8): `[{id, start: {s, o}, end: {s, o}, style, note}]` |
 | `setHits(query, current)` | mark every place `query` turns up; `current` (`{s, nth}`) gets the solid colour; returns the count. `null` clears |
 | `setSource(s)` | highlight the cited source sentence `s` jumped from Book Companion; `null` clears |
 | `setUi(ui)` | set reader UI language (`'zh'` or `'en'`) for reader-rendered labels |
-| `setLookup(on)` / `setLooking(start, end)` | toggle tap-to-look-up mode / highlight the currently looked-up word span |
+| `setLookup(on, translate = on)` / `setLooking(start, end)` | toggle word lookup and double-tap translation / highlight the currently looked-up word span |
 | `setFlag(first, last)` | audiobook alignment: draw an amber marker beside paragraphs spanning sentences `first..last` (`null` clears) |
 | `setUnread(list, tag)` | audiobook alignment: dim sentences not spoken in the recording and show `tag` after each run (`null` clears) |
 | `setVocab(words)` / `setGlosses(list)` | underline saved vocabulary words / render interlinear glosses (`[{form, gloss}]`) |
@@ -159,6 +161,10 @@ payload fixtures in `fixtures/conformance/reader-messages.json`.
 - `sentencePages[s]`: page where sentence `s` starts.
 - `pageFirstSentence[p]`: first sentence visible on page `p` (may have started on `p-1`); `-1` if
   the page has no text.
+
+Windows also receives `continuousEdge` in scrolled mode when the viewport enters a neighboring section.
+Its `deltaY` is -1 toward the previous section or 1 toward the next, and `offset` gives the
+number of CSS pixels past the section boundary.
 
 ## 6. Page geometry (paginated mode)
 
