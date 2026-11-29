@@ -48,6 +48,10 @@ struct PhoneWordCard: View {
                     .accessibilityLabel(Text("关闭"))
                 }
                 meaning
+                if let gloss = lookup.readingGloss, lookup.definition != nil {
+                    Text("难词注释").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
+                    glossText(gloss)
+                }
             }
             .contentShape(.rect)
             .gesture(dismissDrag)
@@ -91,8 +95,8 @@ struct PhoneWordCard: View {
             (Text(d.partOfSpeech.map { $0 + " " } ?? "").font(.custom("Georgia", fixedSize: YYUI.s(13) * TextScale.shared.factor)).italic().foregroundStyle(YYColor.t3)
                 + Text(d.meaning).font(YYUI.font(13)).foregroundStyle(YYColor.t1))
                 .fixedSize(horizontal: false, vertical: true)
-        } else if let gloss = lookup.gloss {
-            Text(gloss).font(YYUI.font(13)).foregroundStyle(YYColor.t1)
+        } else if let gloss = lookup.readingGloss ?? lookup.gloss {
+            glossText(gloss)
         } else {
             Text("未查到释义，可在「我的 › 外文」中导入 MDict 词典。")
                 .font(YYUI.font(12)).foregroundStyle(YYColor.t2)
@@ -100,8 +104,16 @@ struct PhoneWordCard: View {
         }
     }
 
+    private func glossText(_ gloss: String) -> some View {
+        Text(gloss).font(YYUI.font(13)).foregroundStyle(YYColor.t1)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
     private var source: String {
-        let from = lookup.dictionary ?? (lookup.gloss != nil ? String(localized: "系统翻译") : String(localized: "词典"))
+        let from = lookup.dictionary ?? (
+            lookup.definition == nil && lookup.readingGloss != nil ? String(localized: "难词注释")
+            : lookup.gloss != nil ? String(localized: "系统翻译") : String(localized: "词典")
+        )
         guard let n = lookup.count, n > 0 else { return from }
         return n == 1
             ? String(localized: "\(from) · 本书只出现这一次")

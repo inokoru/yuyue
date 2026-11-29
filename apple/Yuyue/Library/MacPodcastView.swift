@@ -101,9 +101,9 @@ struct MacPodcastView: View {
                 PodcastReaderView(
                     library: library,
                     issueID: openedIssueID,
-                    onOpenBook: { bookID in
-                        if let book = library.book(bookID), library.open(book, nil) {
-                            openWindow(id: "reader", value: bookID)
+                    onOpenBook: { source in
+                        if source.open(in: library) {
+                            openWindow(id: "reader", value: source.bookID)
                         }
                     },
                     onSelectIssue: { nextID in

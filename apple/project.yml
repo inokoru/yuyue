@@ -60,6 +60,8 @@ targets:
       # Wi‑Fi 传书's page for the computer, shared with Android.
       - path: ../shared/wifi-page.html
         buildPhase: resources
+      - path: ../core/yuyue-core/data/hardwords-full.tsv
+        buildPhase: resources
       # 更新日志 in 关于, parsed offline by `parseChangelog`.
       - path: ../CHANGELOG.md
         buildPhase: resources

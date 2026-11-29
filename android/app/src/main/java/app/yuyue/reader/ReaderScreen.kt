@@ -1304,6 +1304,15 @@ private fun MarkStyle.swatch(paper: YYPaper): Color = when (this) {
 fun ThoughtDialog(initial: String, quote: String? = null, done: (String?) -> Unit) {
     var text by remember(initial) { mutableStateOf(initial) }
     val focus = remember { FocusRequester() }
+    var confirmingDelete by remember(initial) { mutableStateOf(false) }
+    if (confirmingDelete) {
+        app.yuyue.me.ConfirmDialog(
+            t("删掉想法？"), t("这条划线会保留。"), t("删掉想法"),
+            confirm = { done("") },
+            dismiss = { confirmingDelete = false },
+        )
+        return
+    }
     LaunchedEffect(initial) { focus.requestFocus() }
     AlertDialog(
         onDismissRequest = { done(null) },
@@ -1323,13 +1332,17 @@ fun ThoughtDialog(initial: String, quote: String? = null, done: (String?) -> Uni
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 )
                 if (initial.isNotEmpty()) {
-                    TextButton({ done("") }, modifier = Modifier.align(Alignment.Start)) {
+                    TextButton({ confirmingDelete = true }, modifier = Modifier.align(Alignment.Start)) {
                         Text(t("删掉想法"), color = YY.c.danger)
                     }
                 }
             }
         },
-        confirmButton = { TextButton({ done(text) }) { Text(t("完成"), color = YY.tint.accent) } },
+        confirmButton = {
+            TextButton({ if (initial.isNotBlank() && text.isBlank()) confirmingDelete = true else done(text) }) {
+                Text(t("完成"), color = YY.tint.accent)
+            }
+        },
         dismissButton = { TextButton({ done(null) }) { Text(t("取消"), color = YY.c.t2) } },
     )
 }

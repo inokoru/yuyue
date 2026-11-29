@@ -1932,7 +1932,8 @@ class PodcastHub(
                 .setSubtitle(sentenceLine ?: cur.showTitle)
                 .apply { cur.artworkUrl?.takeIf { it.isNotBlank() }?.let { setArtworkUri(Uri.parse(it)) } }
                 .build()
-            val durUs = if (duration > 0) (duration * 1_000_000.0).roundToLong() else C.TIME_UNSET
+            val episodeDuration = this@PodcastHub.duration
+            val durUs = if (episodeDuration > 0) (episodeDuration * 1_000_000.0).roundToLong() else C.TIME_UNSET
             val item = MediaItemData.Builder(cur.id)
                 .setMediaItem(MediaItem.Builder().setMediaId(cur.id).setMediaMetadata(meta).build())
                 .setMediaMetadata(meta)
@@ -1946,7 +1947,7 @@ class PodcastHub(
                 .setContentPositionMs(posMs)
                 .setPlaybackParameters(PlaybackParameters(rate))
                 .setPlaybackState(STATE_READY)
-                .setPlayWhenReady(isPlaying, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                .setPlayWhenReady(this@PodcastHub.isPlaying, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
                 .build()
         }
 

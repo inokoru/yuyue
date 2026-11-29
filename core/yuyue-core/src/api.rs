@@ -430,6 +430,29 @@ impl YuyueCore {
         Ok(())
     }
 
+    /// Books in the local trash, newest deletion first. Tombstones without local files
+    /// cannot be restored here.
+    pub fn deleted_books(&self) -> Result<Vec<BookSummary>> {
+        let mut deleted: Vec<_> = lock(&self.store)
+            .entities("book/")?
+            .into_iter()
+            .filter(|(_, fields)| fields.get("deleted") == Some(&json!(true)))
+            .filter_map(|(entity, fields)| {
+                let id = entity.strip_prefix("book/")?.to_string();
+                let when = fields.get("deletedAt").and_then(Value::as_i64).unwrap_or(0);
+                Some((id, when))
+            })
+            .collect();
+        deleted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut books = Vec::new();
+        for (id, _) in deleted {
+            if self.book_dir(&id)?.join("book.json").is_file() {
+                books.push(self.summary(&id)?);
+            }
+        }
+        Ok(books)
+    }
+
     /// Undoes `delete_book`, while the files are still here.
     pub fn restore_book(&self, id: String) -> Result<BookSummary> {
         if !self.book_dir(&id)?.exists() {

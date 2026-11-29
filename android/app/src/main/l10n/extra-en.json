@@ -1,4 +1,13 @@
 {
+  "恢复": "Restore",
+  "%@：%@": "%@: %@",
+  "无法导入": "Couldn’t import",
+  "删掉想法？": "Delete this thought?",
+  "这条划线会保留。": "The highlight will stay.",
+  "活跃 1 天": "1 active day",
+  "活跃 %lld 天": "%lld active days",
+  "最长连续 %lld 天": "Longest streak: %lld days",
+  "最长连续 1 天": "Longest streak: 1 day",
   "%lld 小时前": "%lld h ago",
   "存到…": "Save to…",
   "密码存在这台设备上，加密保存。": "The password stays on this device, encrypted.",

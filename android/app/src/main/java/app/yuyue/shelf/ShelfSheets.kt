@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,7 +62,6 @@ import app.yuyue.t
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.yuyue_core.BookFormat
-import uniffi.yuyue_core.ReadingStatus
 import java.io.ByteArrayOutputStream
 
 /** 看哪些书: all, a status the app keeps, or one of your 合集 — which can be made, renamed and deleted here. */
@@ -137,6 +137,7 @@ fun BookInfoSheet(library: Library, book: uniffi.yuyue_core.BookSummary, dismiss
     var title by remember { mutableStateOf(book.title) }
     var author by remember { mutableStateOf(book.authors.joinToString(t("、"))) }
     var picking by remember { mutableStateOf(false) }
+    var statusShown by remember { mutableStateOf(false) }
     var txtLayoutShown by remember { mutableStateOf(false) }
     var txtDoubt by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -173,8 +174,10 @@ fun BookInfoSheet(library: Library, book: uniffi.yuyue_core.BookSummary, dismiss
             YYLabel(t("这本书"))
             YYGroup {
                 row {
-                    val finished = current.status == ReadingStatus.FINISHED
-                    YYRow(t("状态"), value = current.status.title, chevron = false, onClick = { library.setFinished(current, !finished) })
+                    Box {
+                        YYRow(t("状态"), value = current.status.title, chevron = true, onClick = { statusShown = true })
+                        StatusMenu(statusShown, { statusShown = false }, current, library, pick = null, delete = null)
+                    }
                 }
                 row {
                     val names = library.collections.filter { it.id in current.collections }.joinToString(t("、")) { it.name }
