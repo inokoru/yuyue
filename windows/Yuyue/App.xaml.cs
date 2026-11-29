@@ -283,6 +283,7 @@ public partial class App : Application
         string? debugTheme = null;
         string? debugSettingsDialog = null;
         uint? debugSection = null;
+        string? tocBenchPath = null;
 #endif
         for (int i = 1; i < cliArgs.Length; i++)
         {
@@ -304,6 +305,7 @@ public partial class App : Application
             if (cliArgs[i] == "--settings-dialog" && i + 1 < cliArgs.Length) { debugSettingsDialog = cliArgs[++i]; continue; }
             if (cliArgs[i] == "--dark") { debugTheme = "dark"; continue; }
             if (cliArgs[i] == "--light") { debugTheme = "light"; continue; }
+            if (cliArgs[i] == "--toc-bench" && i + 1 < cliArgs.Length) { tocBenchPath = cliArgs[++i]; continue; }
 #endif
             if (cliArgs[i] == "--settings")
             {
@@ -337,6 +339,14 @@ public partial class App : Application
         if (seedDemo) SeedDemoLibrary();
 #endif
 
+#if DEBUG
+        if (!string.IsNullOrEmpty(tocBenchPath))
+        {
+            _ = RunTocBenchLaunchAsync(tocBenchPath, files.ToList());
+            files.Clear();
+        }
+        else
+#endif
         if (files.Count > 0 && _libraryView is not null)
         {
             _ = _libraryView.ImportPathsAsync(files, openFirst: true, source: "share_in");
@@ -450,6 +460,41 @@ public partial class App : Application
         {
             await Task.Delay(120);
             ExitApplicationCleanly();
+        }
+    }
+
+    private async Task RunTocBenchLaunchAsync(string outputPath, List<string> importFiles)
+    {
+        try
+        {
+            await Task.Delay(400);
+            if (importFiles.Count == 0)
+                throw new InvalidOperationException("--toc-bench requires an EPUB path to import");
+            var book = Library.ImportBook(importFiles[0]);
+            OpenBook(book.Id, section: 0);
+            ReaderTabView? rtab = null;
+            for (int i = 0; i < 150; i++)
+            {
+                rtab = _mainWindow?.FindTabByBookId(book.Id) as ReaderTabView;
+                if (rtab is not null) break;
+                await Task.Delay(100);
+            }
+            if (rtab is null)
+                throw new TimeoutException("reader tab did not open for TOC bench");
+            await rtab.PrimaryPane.RunTocBenchAsync(outputPath);
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
+                await File.WriteAllTextAsync(outputPath, System.Text.Json.JsonSerializer.Serialize(new { error = ex.ToString() }));
+            }
+            catch { }
+        }
+        finally
+        {
+            try { ExitApplicationCleanly(); } catch { Environment.Exit(0); }
         }
     }
 

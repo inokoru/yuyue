@@ -26,6 +26,14 @@ public sealed partial class ReaderPaneView
     private bool _ttsFollowPage = true;
     private int? _autoTurnTargetPage;
 
+    partial void TocProbeOnJumpStart(uint section, string? anchor);
+    partial void TocProbeOnLoadSectionReturned();
+    partial void TocProbeOnReady();
+    partial void TocProbeOnNeighborsDone();
+    partial void TocProbeOnLanded();
+    partial void TocProbeOnDecorated();
+    partial void TocProbeOnInitialReady();
+
     private PageGeometry BuildGeometry()
     {
         double width = BookStage.ActualWidth > 0 ? BookStage.ActualWidth : 940;
@@ -83,6 +91,7 @@ public sealed partial class ReaderPaneView
     private async Task JumpToTocAsync(uint section, string? anchor)
     {
         if (!_pager.IsInitialized) return;
+        TocProbeOnJumpStart(section, anchor);
         _pendingJumpSentence = null;
         _pendingSearchHighlight = null;
         _pendingEndOfSection = false;
@@ -92,6 +101,7 @@ public sealed partial class ReaderPaneView
         {
             if (section != _currentSection)
                 LoadSection(section);
+            TocProbeOnLoadSectionReturned();
             return;
         }
 
@@ -100,6 +110,7 @@ public sealed partial class ReaderPaneView
         _pendingTocTarget = null;
         DismissOverlays();
         await ScrollToTocTargetAsync(host, anchor, navigation, target);
+        TocProbeOnLanded();
     }
 
     private async Task ScrollToTocTargetAsync(ReaderWebViewHost host, string? anchor, long navigation, long target)
@@ -419,13 +430,16 @@ public sealed partial class ReaderPaneView
                         if (msg.Section != sectionAtStart) return;
                         // Do not re-apply typography here: core already wrote it into the HTML, and
                         // applySettings used to force a full relayout before the TOC/search jump.
+                        TocProbeOnReady();
                         await _pager.SyncContinuousNeighborsAsync();
+                        TocProbeOnNeighborsDone();
                         if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return;
                         if (_pendingTocTarget is { } target && target.Section == sectionAtStart)
                         {
                             _pendingTocTarget = null;
                             _pendingContinuousCarry = null;
                             await ScrollToTocTargetAsync(host, target.Anchor, navigation, _tocNavigation);
+                            TocProbeOnLanded();
                             if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return;
                         }
                         else if (_pendingContinuousCarry is int carry)
@@ -461,6 +475,8 @@ public sealed partial class ReaderPaneView
 
                         _ = _pager.PreloadNeighborsAsync(_currentSection);
                         await DecorateSectionHostAsync(host, sectionAtStart);
+                        TocProbeOnDecorated();
+                        TocProbeOnInitialReady();
                         if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return;
 
                         if (!string.IsNullOrWhiteSpace(_pendingSearchHighlight))

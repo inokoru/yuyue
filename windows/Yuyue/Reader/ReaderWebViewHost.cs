@@ -11,13 +11,15 @@ namespace Yuyue.Reader;
 
 /// <summary>
 /// Hosts the shared TypeScript reader bundle inside WinUI 3's <see cref="WebView2"/>.
-/// Serves <c>https://yuyue.local/app/*</c> from bundled reader assets and
-/// <c>https://yuyue.local/book/*</c> directly from <see cref="YuyueCore.Serve"/> (zero temp files).
+/// Serves <c>https://yuyue.test/app/*</c> from bundled reader assets and
+/// <c>https://yuyue.test/book/*</c> directly from <see cref="YuyueCore.Serve"/> (zero temp files).
+/// <c>.test</c> is a reserved TLD. <c>yuyue.local</c> triggered a ~2s mDNS wait before
+/// the WebView requested <c>reader.css</c>/<c>reader.js</c> on every chapter navigation.
 /// Shares one prewarmed <see cref="CoreWebView2Environment"/> across all reader &amp; dictionary WebViews.
 /// </summary>
 public sealed class ReaderWebViewHost : IDisposable
 {
-    public const string Origin = "https://yuyue.local";
+    public const string Origin = "https://yuyue.test";
     public const string WebView2DownloadUrl = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 
     private static readonly object EnvLock = new();
@@ -81,6 +83,37 @@ public sealed class ReaderWebViewHost : IDisposable
 
     public event Action<ReaderMessage>? MessageReceived;
 
+    /// <summary>Milliseconds spent building the last section HTML (core Serve + wrappers).</summary>
+    public static long LastSectionHtmlMs { get; private set; }
+
+    /// <summary>Resource + boot trace for the most recent <see cref="LoadSection"/>.</summary>
+    public static string LastNavigationTrace { get; private set; } = "";
+
+    private static readonly System.Text.StringBuilder NavigationTrace = new();
+    private static readonly System.Diagnostics.Stopwatch NavigationWatch = new();
+    private static readonly object NavTraceLock = new();
+
+    private static void ResetNavTrace()
+    {
+        lock (NavTraceLock)
+        {
+            NavigationTrace.Clear();
+            LastNavigationTrace = "";
+            LastSectionHtmlMs = 0;
+            NavigationWatch.Restart();
+        }
+    }
+
+    private static void TraceNav(string line)
+    {
+        lock (NavTraceLock)
+        {
+            if (NavigationTrace.Length > 4000) return;
+            NavigationTrace.Append(NavigationWatch.ElapsedMilliseconds).Append(' ').AppendLine(line);
+            LastNavigationTrace = NavigationTrace.ToString();
+        }
+    }
+
     public ReaderWebViewHost(WebView2 webView, LibraryService library, Func<PageGeometry> geometryProvider)
     {
         _webView = webView;
@@ -108,7 +141,9 @@ public sealed class ReaderWebViewHost : IDisposable
         core.Settings.AreDevToolsEnabled = false;
 #endif
 
-        core.AddWebResourceRequestedFilter($"{Origin}/*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.Document);
+        // Intercept every source kind (document, script, stylesheet, iframe, …). The
+        // Document-only filter still left subresource requests to do a host lookup first.
+        core.AddWebResourceRequestedFilter($"{Origin}/*", CoreWebView2WebResourceContext.All);
         core.WebResourceRequested += OnWebResourceRequested;
         core.WebMessageReceived += OnWebMessageReceived;
         core.NewWindowRequested += OnNewWindowRequested;
@@ -180,6 +215,8 @@ public sealed class ReaderWebViewHost : IDisposable
     {
         if (!_initialized) return;
         _generation++;
+        ResetNavTrace();
+        TraceNav($"navigate book/{bookId}/s/{section}");
         _webView.CoreWebView2.Navigate($"{Origin}/book/{bookId}/s/{section}.html?g={_generation}");
     }
 
@@ -453,6 +490,7 @@ public sealed class ReaderWebViewHost : IDisposable
         if (!Uri.TryCreate(args.Request.Uri, UriKind.Absolute, out var uri)) return;
         var path = uri.AbsolutePath;
         var env = sender.Environment;
+        var reqSw = System.Diagnostics.Stopwatch.StartNew();
 
         // 1. Reader bundle (/app/reader.js, /app/reader.css)
         if (path.StartsWith("/app/", StringComparison.Ordinal))
@@ -468,9 +506,11 @@ public sealed class ReaderWebViewHost : IDisposable
                         ? "text/css; charset=utf-8"
                         : "application/octet-stream";
                 args.Response = FromBytes(env, File.ReadAllBytes(full), mime);
+                TraceNav($"app {path} {reqSw.ElapsedMilliseconds}ms");
                 return;
             }
             args.Response = NotFound(env);
+            TraceNav($"app-miss {path} {reqSw.ElapsedMilliseconds}ms");
             return;
         }
 
@@ -494,9 +534,11 @@ public sealed class ReaderWebViewHost : IDisposable
                             ? "font/collection"
                             : "font/ttf";
                 args.Response = FromBytes(env, File.ReadAllBytes(full), mime);
+                TraceNav($"font {path} {reqSw.ElapsedMilliseconds}ms");
                 return;
             }
             args.Response = NotFound(env);
+            TraceNav($"font-miss {path} {reqSw.ElapsedMilliseconds}ms");
             return;
         }
 
@@ -507,12 +549,15 @@ public sealed class ReaderWebViewHost : IDisposable
             try
             {
                 var geometry = _geometryProvider();
+                var htmlSw = System.Diagnostics.Stopwatch.StartNew();
                 var served = await Task.Run(() => _library.Serve(path, geometry));
                 switch (served)
                 {
                     case Served.Html html:
                         string body = BuildSectionHtml(path, html.Body);
                         args.Response = FromBytes(env, Encoding.UTF8.GetBytes(body), "text/html; charset=utf-8");
+                        LastSectionHtmlMs = htmlSw.ElapsedMilliseconds;
+                        TraceNav($"html {path} serve={LastSectionHtmlMs}ms total={reqSw.ElapsedMilliseconds}ms");
                         break;
                     case Served.File file:
                         args.Response = FromBytes(env, await File.ReadAllBytesAsync(file.Path), file.Mime);
@@ -639,6 +684,8 @@ public sealed class ReaderWebViewHost : IDisposable
         if (msg.Type == "log")
         {
             System.Diagnostics.Debug.WriteLine($"[ReaderJS/{msg.Level}] {msg.Message}");
+            if (msg.Message is string bootMsg && bootMsg.StartsWith("boot ", StringComparison.Ordinal))
+                TraceNav("js " + bootMsg);
             return;
         }
         MessageReceived?.Invoke(msg);

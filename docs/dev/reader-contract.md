@@ -21,7 +21,7 @@ Everything is served from one origin so relative URLs and fonts work without COR
 |---|---|
 | Apple | `yuyue://local` (a `WKURLSchemeHandler`) |
 | Android | `https://appassets.androidplatform.net` (`shouldInterceptRequest`) |
-| Windows | `https://yuyue.local` (WebView2 `WebResourceRequested`) |
+| Windows | `https://yuyue.test` (WebView2 `WebResourceRequested`) |
 
 | Path | Content |
 |---|---|
