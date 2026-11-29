@@ -48,7 +48,9 @@ final class ReaderModel {
     @ObservationIgnored let translator = Translator()
     @ObservationIgnored var speaker: AVSpeechSynthesizer?
     /// 只听: the text hidden while the voice reads.
-    var listenOnly = false
+    var listenOnly = false {
+        didSet { syncBottomClearance() }
+    }
     /// 沉浸阅读: only the words on the page.
     var immersive = false {
         didSet {
@@ -66,13 +68,23 @@ final class ReaderModel {
         if immersive { panel = nil }
     }
 
+    #if os(iOS)
+    var canTuckPlaybackCapsule: Bool { !listenOnly && capsuleAlert == nil }
+
+    var showsFullBottomCapsule: Bool {
+        if capsuleAlert != nil && !immersive && !barsAway { return true }
+        if playerTucked && !listenOnly { return false }
+        return chromeShown || (!immersive && listenOnly)
+    }
+    #endif
+
     private func syncBottomClearance() {
         #if os(iOS)
         if lookup != nil {
             pager.bottomClearance = 16
-        } else if searchShown || chromeShown || (capsuleAlert != nil && !immersive && !barsAway) {
+        } else if searchShown || showsFullBottomCapsule {
             pager.bottomClearance = 66
-        } else if !immersive && isPlaying {
+        } else if (playerTucked && !listenOnly) || (isPlaying && barsAway && !listenOnly) {
             pager.bottomClearance = 48
         } else if !immersive && !barsAway {
             pager.bottomClearance = 28
@@ -96,17 +108,19 @@ final class ReaderModel {
             syncBottomClearance()
         }
     }
-    /// User swiped the mini listening pill down into a compact corner orb while reading along.
+    /// User collapsed the playback capsule into a corner orb while reading along.
     var playerTucked = false {
         didSet { syncBottomClearance() }
     }
+    /// Screen side the tucked orb sits on. Swiping the capsule left or right sets this.
+    var playerTuckOnRight = true
     /// Scrolling down the page sent the controls away, and the top bar if it was up.
     private(set) var barsAway = false {
         didSet { syncBottomClearance() }
     }
     func expandListenBar() {
         playerTucked = false
-        barsAway = false
+        chromeShown = true
     }
     var tocShown = false
     /// Initial tab when opening TOC sheet: 0 = 目录, 1 = 书签, 2 = 笔记.
@@ -741,7 +755,6 @@ final class ReaderModel {
 
     /// Lets the shelf show 听中 on this book.
     private func setListening(_ playing: Bool) {
-        if !playing && playerTucked { playerTucked = false }
         syncBottomClearance()
         guard let library else { return }
         if playing {

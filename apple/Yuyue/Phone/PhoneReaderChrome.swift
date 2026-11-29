@@ -20,9 +20,9 @@ enum ReaderBrightness {
 
 /// The phone's page: only the words and a quiet single-line footer at the bottom. A tap in the
 /// middle floats 返回, the book's name and page, 搜索, 书签 and 更多 along the top together with
-/// the full glass capsule at the bottom (目录, where the reader is, ‹ 朗读 ›, Aa). While reading
-/// aloud with the chrome tucked away, a slim mini listening pill (swipe down to fold into a corner
-/// orb) stays clear of the text. 书内搜索 takes over both; 沉浸阅读 leaves only a hairline.
+/// the glass capsule at the bottom (目录, where the reader is, ‹ 朗读 ›, Aa). While reading aloud,
+/// the capsule can also be collapsed into a corner orb. 书内搜索 takes over both bars;
+/// 沉浸阅读 leaves only a hairline.
 struct PhoneReaderChrome: View {
     @Bindable var model: ReaderModel
     let close: () -> Void
@@ -35,6 +35,7 @@ struct PhoneReaderChrome: View {
     @State private var moreShown = false
     @State private var pendingMoreAction: (() -> Void)?
     @State private var chromeActivity = 0
+    @Namespace private var listenTuck
     @AppStorage(ImmersivePrefs.progressKey) private var hidesProgress = true
     @State private var exported: URL?
     @FocusState private var typing: Bool
@@ -48,24 +49,22 @@ struct PhoneReaderChrome: View {
     private var paper: YYPaper { model.paperTokens }
 
     private enum BottomBarMode: Equatable {
-        case search, morphCapsule, fullCapsule, miniListen, miniOrb, footer, none
+        case search, morphCapsule, fullCapsule, miniOrb, footer, none
     }
 
     /// Mutually exclusive bottom chrome state:
     /// - 书内搜索 → searchCapsule
     /// - 灵动胶囊展开（改读音 / 记下这句 / 智能回退） → morphCapsule
-    /// - 点中央唤出 / 有重要录音提示 → fullCapsule (float over bottom margin without reflow)
-    /// - 听书中（或只听模式）且收起顶栏 → slim miniListen (or corner miniOrb when tucked / scrolling down)
+    /// - 点中央唤出 / 有重要录音提示 / 只听模式 → fullCapsule unless manually tucked
+    /// - 手动收起 / 朗读中滚动收起 → corner miniOrb
     /// - 纯看书（非沉浸、非双页） → quiet single-line footer clear of the text
     private var bottomMode: BottomBarMode {
         if model.searchShown { return .search }
         if model.capsuleMode != .idle { return .morphCapsule }
         guard model.lookup == nil else { return .none }
-        if model.chromeShown || (model.capsuleAlert != nil && !model.immersive && !model.barsAway) {
-            return .fullCapsule
-        }
-        if !model.immersive && (model.isPlaying || model.listenOnly) {
-            return (!model.listenOnly && (model.playerTucked || model.barsAway)) ? .miniOrb : .miniListen
+        if model.showsFullBottomCapsule { return .fullCapsule }
+        if !model.listenOnly, model.playerTucked || (model.isPlaying && model.barsAway) {
+            return .miniOrb
         }
         if !model.immersive && !model.barsAway && !InnerDisplay.isOn(sizeClass) {
             return .footer
@@ -89,6 +88,8 @@ struct PhoneReaderChrome: View {
 
     /// The bars and cards: quick, no overshoot; with 减弱动态效果 they only fade.
     private static var barMotion: Animation { YYMotion.reduce ? .easeOut(duration: 0.15) : .spring(duration: 0.22, bounce: 0) }
+    /// Capsule shrinking into the corner orb, and the reverse expand.
+    private static var tuckMotion: Animation { YYMotion.reduce ? .easeOut(duration: 0.2) : .spring(duration: 0.38, bounce: 0.06) }
     private static func slide(_ edge: Edge) -> AnyTransition { YYMotion.reduce ? .opacity : .move(edge: edge).combined(with: .opacity) }
 
     var body: some View {
@@ -191,7 +192,7 @@ struct PhoneReaderChrome: View {
             )
         }
         .sheet(isPresented: $listenShown) {
-            ScrollView { ListenCard(model: model) }
+            ScrollView { ListenCard(model: model, dismiss: { listenShown = false }) }
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(YYColor.card)
@@ -364,7 +365,7 @@ struct PhoneReaderChrome: View {
         .animation(YYMotion.standard, value: model.recap)
     }
 
-    /// The bottom control surface (quiet footer, mini listen pill/orb, full capsule or search),
+    /// The bottom control surface (quiet footer, listening orb, full capsule or search),
     /// plus transient cards and pills stacked cleanly above it.
     private var bottom: some View {
         let pillsAllowed = !model.barsAway && !model.immersive && !model.searchShown && model.lookup == nil
@@ -422,20 +423,27 @@ struct PhoneReaderChrome: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
             case .fullCapsule:
                 capsule
-                    .transition(Self.slide(.bottom))
-            case .miniListen:
-                miniListenPill
-                    .transition(Self.slide(.bottom))
+                    .matchedGeometryEffect(id: "listenDock", in: listenTuck)
+                    .transition(.opacity)
             case .miniOrb:
                 HStack {
-                    Spacer(minLength: 0)
+                    if model.playerTuckOnRight { Spacer(minLength: 0) }
                     PhoneMiniListenOrb(
                         paper: paper,
                         progress: model.chapterProgress,
-                        onExpand: { model.expandListenBar() }
+                        onExpand: {
+                            chromeActivity &+= 1
+                            withAnimation(Self.tuckMotion) {
+                                model.expandListenBar()
+                            }
+                        }
                     )
+                    .matchedGeometryEffect(id: "listenDock", in: listenTuck)
+                    if !model.playerTuckOnRight { Spacer(minLength: 0) }
                 }
-                .transition(YYMotion.reduce ? .opacity : .scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
+                // Left/right here means the screen side, even in RTL.
+                .environment(\.layoutDirection, .leftToRight)
+                .transition(.opacity)
             case .footer:
                 readingFooter
                     .transition(.opacity)
@@ -495,30 +503,6 @@ struct PhoneReaderChrome: View {
         }
         .frame(maxWidth: 420)
         .glass(paper, in: shape)
-    }
-
-    private var miniListenPill: some View {
-        let n = model.sentenceCount
-        let label = n > 0
-            ? String(localized: "第 \(min(model.sentence + 1, n)) / \(n) 句")
-            : (model.chapterTitle ?? model.detail?.summary.title ?? "")
-        let rateBadge: String? = abs(model.rate - 1.0) >= 0.05
-            ? "\(model.rate.formatted(.number.precision(.fractionLength(0...1))))×"
-            : nil
-        return PhoneMiniListenPill(
-            paper: paper,
-            label: label,
-            rateBadge: rateBadge,
-            isPlaying: model.isPlaying,
-            progress: model.chapterProgress,
-            onOpenListen: { listenShown = true },
-            onMarkHeard: { model.markCurrentHeard() },
-            onFixPronunciation: { model.promptPronunciation() },
-            onPrevious: { model.stepSentence(forward: false) },
-            onPause: { model.togglePlay() },
-            onNext: { model.stepSentence(forward: true) },
-            onTuck: { model.playerTucked = true }
-        )
     }
 
     /// 沉浸, with the capsule away: the progress line, or the hairline.
@@ -616,6 +600,7 @@ struct PhoneReaderChrome: View {
     private var capsule: some View {
         let reading = model.player?.spot != nil
         let n = model.sentenceCount
+        let onCollapse: ((Bool) -> Void)? = model.listenOnly || model.capsuleAlert != nil ? nil : { collapseCapsule(toRight: $0) }
         return PhoneReaderCapsule(
             paper: paper,
             title: model.capsuleAlert?.title ?? (reading && n > 0 ? String(localized: "第 \(min(model.sentence + 1, n)) / \(n) 句") : (model.chapterTitle ?? model.detail?.summary.title ?? "")),
@@ -636,21 +621,24 @@ struct PhoneReaderChrome: View {
                 step(forward: false)
             },
             onPlay: {
-                let starting = !model.isPlaying
+                chromeActivity &+= 1
                 model.togglePlay()
-                if starting {
-                    // Collapse full chrome immediately into the slim mini listening pill.
-                    model.chromeShown = false
-                } else {
-                    chromeActivity &+= 1
-                }
             },
             onNext: {
                 chromeActivity &+= 1
                 step(forward: true)
             },
-            onTypeset: { model.settingsShown = true }
+            onTypeset: { model.settingsShown = true },
+            onCollapse: onCollapse
         )
+    }
+
+    private func collapseCapsule(toRight: Bool? = nil) {
+        withAnimation(Self.tuckMotion) {
+            if let toRight { model.playerTuckOnRight = toRight }
+            if model.canTuckPlaybackCapsule { model.playerTucked = true }
+            model.chromeShown = false
+        }
     }
 
     private func capButton(_ name: String) -> some View {
@@ -986,6 +974,9 @@ struct PhoneReaderCapsule: View {
     var onPlay: () -> Void
     var onNext: () -> Void
     var onTypeset: () -> Void
+    var onCollapse: ((Bool) -> Void)? = nil
+
+    @State private var collapseDrag: CGFloat = 0
 
     var body: some View {
         let accentColor = paper.isEink ? paper.ink : YYTint.standard.accent
@@ -1084,6 +1075,43 @@ struct PhoneReaderCapsule: View {
             .frame(height: 2)
             .padding(.horizontal, 24)
         }
+        .offset(x: YYMotion.reduce ? 0 : collapseDrag)
+        .opacity(YYMotion.reduce ? 1 : 1 - min(0.25, Double(abs(collapseDrag)) / 176))
+        .highPriorityGesture(collapseSwipe, including: onCollapse != nil ? .all : .subviews)
+        .onAppear { collapseDrag = 0 }
+        .modifier(CollapseAccess(playing: playing, action: onCollapse.map { callback in
+            { callback(true) }
+        }))
+    }
+
+    private var collapseSwipe: some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .onChanged { value in
+                guard onCollapse != nil, !YYMotion.reduce else { return }
+                let travel = horizontalTravel(value.translation)
+                let magnitude = abs(travel)
+                let rubber = min(magnitude, 44) + max(0, magnitude - 44) * 0.15
+                collapseDrag = rubber * (travel == 0 ? 0 : (travel > 0 ? 1 : -1))
+            }
+            .onEnded { value in
+                guard let onCollapse else {
+                    collapseDrag = 0
+                    return
+                }
+                let travel = horizontalTravel(value.translation)
+                let projected = horizontalTravel(value.predictedEndTranslation)
+                if abs(travel) >= 40 || (abs(travel) >= 16 && abs(projected) >= 80) {
+                    onCollapse(travel > 0)
+                } else {
+                    withAnimation(YYMotion.quick) { collapseDrag = 0 }
+                }
+            }
+    }
+
+    /// Signed horizontal travel (positive is to the right). Vertical movement is ignored
+    /// so a swipe near the home indicator is left to the system.
+    private func horizontalTravel(_ translation: CGSize) -> CGFloat {
+        abs(translation.width) > abs(translation.height) * 1.25 ? translation.width : 0
     }
 
     private func capButton(_ name: String, width: CGFloat = 38) -> some View {
@@ -1094,165 +1122,23 @@ struct PhoneReaderCapsule: View {
     }
 }
 
-/// Slim 34pt listening pill shown while reading aloud with top chrome dismissed.
-/// Fits strictly below `--yy-bottom` (`safeArea + 44`), so it never covers the last line of text.
-/// Swipe down or tap the trailing chevron to tuck into `PhoneMiniListenOrb`.
-struct PhoneMiniListenPill: View {
-    var paper: YYPaper
-    var label: String
-    var rateBadge: String?
-    var isPlaying: Bool = true
-    var progress: Double
-    var onOpenListen: () -> Void
-    var onMarkHeard: () -> Void
-    var onFixPronunciation: () -> Void
-    var onPrevious: () -> Void
-    var onPause: () -> Void
-    var onNext: () -> Void
-    var onTuck: () -> Void
+private struct CollapseAccess: ViewModifier {
+    var playing: Bool
+    var action: (() -> Void)?
 
-    @State private var dragY: CGFloat = 0
-
-    private var accentColor: Color {
-        paper.isEink ? paper.ink : YYTint.standard.accent
-    }
-
-    var body: some View {
-        let clampedProgress = min(1, max(0, progress))
-        HStack(spacing: 2) {
-            Button(action: onOpenListen) {
-                HStack(spacing: 5) {
-                    SpeakingBars(paused: !isPlaying)
-                        .frame(width: 13, height: 12)
-                    Text(label)
-                        .font(.yy(size: 11.5, weight: .medium))
-                        .foregroundStyle(paper.ink)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                    if let rateBadge {
-                        Text(rateBadge)
-                            .font(.yy(size: 10, weight: .medium))
-                            .foregroundStyle(paper.ink2)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                    }
-                    Image(systemName: "chevron.up")
-                        .font(.yy(size: 8.5, weight: .semibold))
-                        .foregroundStyle(paper.ink2.opacity(0.75))
-                }
-                .padding(.leading, 10)
-                .padding(.trailing, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 36)
-                .contentShape(Rectangle().inset(by: -5))
+    func body(content: Content) -> some View {
+        if let action {
+            content.accessibilityAction(named: playing ? String(localized: "收起播放条") : String(localized: "收起")) {
+                action()
             }
-            .buttonStyle(YYPressStyle(scale: 0.97))
-            .accessibilityLabel(label)
-            .accessibilityHint(String(localized: "听书：声音、速度、睡眠定时"))
-
-            Button(action: onMarkHeard) {
-                Image(systemName: "bookmark")
-                    .font(.yy(size: 11.5, weight: .medium))
-                    .foregroundStyle(paper.ink2)
-                    .frame(width: 28, height: 34)
-                    .contentShape(Rectangle().inset(by: -4))
-            }
-            .buttonStyle(YYPressStyle(scale: 0.9))
-            .accessibilityLabel("记下这句")
-
-            Button(action: onFixPronunciation) {
-                Image(systemName: "waveform")
-                    .font(.yy(size: 11.5, weight: .semibold))
-                    .foregroundStyle(accentColor)
-                    .frame(width: 26, height: 26)
-                    .background(accentColor.opacity(paper.isDark ? 0.18 : 0.10), in: .circle)
-                    .contentShape(Circle().inset(by: -6))
-            }
-            .buttonStyle(YYPressStyle(scale: 0.9))
-            .accessibilityLabel("纠正读音")
-
-            Rectangle()
-                .fill(paper.line)
-                .frame(width: 0.5, height: 14)
-                .padding(.horizontal, 2)
-
-            Button(action: onPrevious) {
-                Image(systemName: "chevron.left")
-                    .font(.yy(size: 11.5, weight: .semibold))
-                    .foregroundStyle(paper.ink)
-                    .frame(width: 24, height: 34)
-                    .contentShape(Rectangle().inset(by: -4))
-            }
-            .buttonStyle(YYPressStyle(scale: 0.9))
-            .accessibilityLabel("上一句")
-
-            Button(action: onPause) {
-                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .font(.yy(size: 11, weight: .semibold))
-                    .foregroundStyle(paper.onMain)
-                    .frame(width: 28, height: 28)
-                    .background(YYTint.standard.play(on: paper), in: .circle)
-                    .contentShape(Circle().inset(by: -8))
-            }
-            .buttonStyle(YYPressStyle(scale: 0.9))
-            .accessibilityLabel(isPlaying ? "暂停" : "播放")
-
-            Button(action: onNext) {
-                Image(systemName: "chevron.right")
-                    .font(.yy(size: 11.5, weight: .semibold))
-                    .foregroundStyle(paper.ink)
-                    .frame(width: 24, height: 34)
-                    .contentShape(Rectangle().inset(by: -4))
-            }
-            .buttonStyle(YYPressStyle(scale: 0.9))
-            .accessibilityLabel("下一句")
-
-            Button(action: onTuck) {
-                Image(systemName: "chevron.down")
-                    .font(.yy(size: 10.5, weight: .semibold))
-                    .foregroundStyle(paper.ink2)
-                    .frame(width: 24, height: 34)
-                    .contentShape(Rectangle().inset(by: -4))
-            }
-            .buttonStyle(YYPressStyle(scale: 0.9))
-            .accessibilityLabel("收起播放条")
+        } else {
+            content
         }
-        .padding(.trailing, 4)
-        .frame(height: 38)
-        .frame(maxWidth: 360)
-        .glass(paper, in: Capsule())
-        .overlay(alignment: .bottom) {
-            GeometryReader { g in
-                Capsule().fill(paper.line)
-                Capsule().fill(accentColor).frame(width: g.size.width * clampedProgress)
-            }
-            .animation(YYMotion.standard, value: clampedProgress)
-            .frame(height: 1.5)
-            .padding(.horizontal, 18)
-        }
-        .offset(y: YYMotion.reduce ? 0 : (dragY >= 0 ? dragY : dragY * 0.18))
-        .opacity(YYMotion.reduce ? 1 : max(0.35, 1.0 - Double(max(0, dragY)) / 80.0))
-        .gesture(
-            DragGesture(minimumDistance: 8)
-                .onChanged { value in
-                    guard !YYMotion.reduce else { return }
-                    guard abs(value.translation.height) >= abs(value.translation.width) else { return }
-                    dragY = value.translation.height
-                }
-                .onEnded { value in
-                    if value.translation.height > 28 || value.predictedEndTranslation.height > 72 {
-                        dragY = 0
-                        withAnimation(YYMotion.standard) { onTuck() }
-                    } else {
-                        withAnimation(YYMotion.quick) { dragY = 0 }
-                    }
-                }
-        )
     }
 }
 
-/// Compact 36pt corner listening orb shown when the user tucks `PhoneMiniListenPill` or scrolls down
-/// while listening. Displays a hairline progress ring; tapping expands back to the mini pill.
+/// Compact 36pt corner listening orb shown when the user tucks the capsule or scrolls down
+/// while listening. Displays a hairline progress ring; tapping expands back to the playback capsule.
 struct PhoneMiniListenOrb: View {
     var paper: YYPaper
     var progress: Double

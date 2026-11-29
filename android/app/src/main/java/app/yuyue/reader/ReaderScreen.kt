@@ -4,12 +4,18 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.rememberCoroutineScope
 import app.yuyue.design.pressable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.runtime.mutableFloatStateOf
@@ -61,6 +67,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +82,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -434,9 +442,10 @@ private fun Modifier.glass(paper: YYPaper, @Suppress("UNUSED_PARAMETER") haze: H
 }
 
 private enum class BottomBarMode {
-    Search, FullCapsule, MiniListen, MiniOrb, Footer, None
+    Search, FullCapsule, MiniOrb, Footer, None
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun Chrome(
     model: ReaderModel,
@@ -506,23 +515,37 @@ private fun Chrome(
                 }
             }
         }
-        Column(
+        SharedTransitionLayout(
             Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal = 12.dp).padding(bottom = 4.dp).widthIn(max = 560.dp),
+        ) {
+        val sharedScope = this@SharedTransitionLayout
+        val listenDock = rememberSharedContentState(key = "listenDock")
+        Column(
+            Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // Mutually exclusive bottom chrome state:
             // - Search → SearchCapsule
-            // - Center tap / actionable recording alert → FullCapsule
-            // - Reading aloud with chrome tucked → slim 34dp MiniListenPill (or corner MiniListenOrb)
+            // - Center tap / actionable recording alert / reading aloud (unless tucked) → single unified FullCapsule
+            // - Manual tuck / scrolling while listening → corner MiniListenOrb
             // - Pure reading (non-immersive) → quiet single-line ReadingFooter clear of text
             val bottomMode = when {
                 popupOpen -> BottomBarMode.None
                 model.searchShown -> BottomBarMode.Search
+                model.playerTucked && model.capsuleAlert == null -> BottomBarMode.MiniOrb
                 model.chromeShown || (model.capsuleAlert != null && !model.immersive && !model.barsAway) -> BottomBarMode.FullCapsule
-                !model.immersive && model.isPlaying -> if (model.playerTucked || model.barsAway) BottomBarMode.MiniOrb else BottomBarMode.MiniListen
+                !model.immersive && model.isPlaying -> if (model.barsAway) BottomBarMode.MiniOrb else BottomBarMode.FullCapsule
                 !model.immersive && !model.barsAway -> BottomBarMode.Footer
                 else -> BottomBarMode.None
             }
+            var lastBottomMode by remember { mutableStateOf(bottomMode) }
+            val fromOrb = lastBottomMode == BottomBarMode.MiniOrb
+            val toOrb = bottomMode == BottomBarMode.MiniOrb
+            SideEffect { lastBottomMode = bottomMode }
+            val tuckBounds = spring<Rect>(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = 380f,
+            )
             val pillsAllowed = !model.barsAway && !model.immersive && !model.searchShown && !popupOpen
             val back = model.returnTo?.takeIf { pillsAllowed }
             var lastBack by remember { mutableStateOf(back) }
@@ -596,31 +619,54 @@ private fun Chrome(
             }
             model.pager.bottomClearanceDp = when (bottomMode) {
                 BottomBarMode.Search, BottomBarMode.FullCapsule -> 68f
-                BottomBarMode.MiniListen, BottomBarMode.MiniOrb -> 48f
+                BottomBarMode.MiniOrb -> 48f
                 BottomBarMode.Footer -> 28f
                 BottomBarMode.None -> 16f
             }
             AnimatedVisibility(
                 bottomMode == BottomBarMode.Search || bottomMode == BottomBarMode.FullCapsule,
-                enter = YYMotion.barIn(fromTop = false, reduce),
-                exit = YYMotion.barOut(toTop = false, reduce),
+                enter = if (fromOrb) fadeIn(YYMotion.standard()) else YYMotion.barIn(fromTop = false, reduce),
+                exit = if (toOrb) fadeOut(YYMotion.standard()) else YYMotion.barOut(toTop = false, reduce),
             ) {
-                if (model.searchShown) SearchCapsule(model, paper, haze) else Capsule(model, paper, haze, openToc, onChromeActivity)
-            }
-            AnimatedVisibility(
-                bottomMode == BottomBarMode.MiniListen,
-                enter = YYMotion.barIn(fromTop = false, reduce),
-                exit = YYMotion.barOut(toTop = false, reduce),
-            ) {
-                MiniListenPill(model, paper, haze, reduce)
+                if (model.searchShown) {
+                    SearchCapsule(model, paper, haze)
+                } else {
+                    Box(
+                        if (reduce) Modifier else with(sharedScope) {
+                            Modifier.sharedBounds(
+                                listenDock,
+                                animatedVisibilityScope = this@AnimatedVisibility,
+                                enter = fadeIn(YYMotion.standard()),
+                                exit = fadeOut(YYMotion.standard()),
+                                boundsTransform = { _, _ -> tuckBounds },
+                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                            )
+                        }
+                    ) {
+                        Capsule(model, paper, haze, reduce, openToc, onChromeActivity)
+                    }
+                }
             }
             AnimatedVisibility(
                 bottomMode == BottomBarMode.MiniOrb,
-                modifier = Modifier.align(Alignment.End),
-                enter = if (reduce) fadeIn(YYMotion.standard()) else fadeIn(YYMotion.standard()) + scaleIn(YYMotion.standard(), initialScale = 0.85f, transformOrigin = TransformOrigin(1f, 1f)),
-                exit = if (reduce) fadeOut(YYMotion.exit()) else fadeOut(YYMotion.exit()) + scaleOut(YYMotion.exit(), targetScale = 0.85f, transformOrigin = TransformOrigin(1f, 1f)),
+                modifier = Modifier.align(if (model.playerTuckOnRight) Alignment.End else Alignment.Start),
+                enter = fadeIn(YYMotion.standard()),
+                exit = fadeOut(YYMotion.exit()),
             ) {
-                MiniListenOrb(model, paper, haze)
+                Box(
+                    if (reduce) Modifier else with(sharedScope) {
+                        Modifier.sharedBounds(
+                            listenDock,
+                            animatedVisibilityScope = this@AnimatedVisibility,
+                            enter = fadeIn(YYMotion.standard()),
+                            exit = fadeOut(YYMotion.standard()),
+                            boundsTransform = { _, _ -> tuckBounds },
+                            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                        )
+                    }
+                ) {
+                    MiniListenOrb(model, paper, haze)
+                }
             }
             AnimatedVisibility(
                 bottomMode == BottomBarMode.Footer,
@@ -640,6 +686,7 @@ private fun Chrome(
                     })
                 }
             }
+        }
         }
     }
 }
@@ -705,40 +752,115 @@ private fun Glyph(icon: ImageVector, label: String, tint: Color, onClick: () -> 
 
 /** 平时只有一条胶囊: 目录, where the reader is, ‹ 朗读 ›, Aa, and how far into the chapter. */
 @Composable
-private fun Capsule(model: ReaderModel, paper: YYPaper, haze: HazeState, openToc: () -> Unit, onChromeActivity: () -> Unit) {
+private fun Capsule(model: ReaderModel, paper: YYPaper, haze: HazeState, reduce: Boolean, openToc: () -> Unit, onChromeActivity: () -> Unit) {
     val alert = model.capsuleAlert
     val reading = model.player?.spot != null
     val n = model.sentenceCount
-    ReaderCapsuleBar(
-        paper, haze,
-        title = alert?.title ?: if (reading && n > 0) t("第 %lld / %lld 句", minOf(model.sentence + 1, n), n) else model.chapterTitle ?: model.detail?.summary?.title ?: "",
-        note = if (alert != null) alert.note else model.capsuleNote,
-        noteAccent = alert != null,
-        playing = model.isPlaying,
-        progress = model.chapterProgress.toFloat().coerceIn(0f, 1f),
-        playEnabled = model.player != null,
-        sentenceStep = reading,
-        onToc = openToc,
-        onCenter = { if (alert != null) alert.action() else model.listenShown = true },
-        onPrevious = {
-            onChromeActivity()
-            model.step(false)
-        },
-        onPlay = {
-            val starting = !model.isPlaying
-            model.togglePlay()
-            if (starting) {
-                model.chromeShown = false
-            } else {
+    // Horizontal swipe tucks to that side; downward swipe keeps the last side.
+    // Vertical-only movement near system bars is not treated as a horizontal tuck.
+    val canTuck = model.capsuleAlert == null
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val dragX = remember { Animatable(0f) }
+    val dragY = remember { Animatable(0f) }
+    val downThresholdPx = with(density) { 28.dp.toPx() }
+    val sideThresholdPx = with(density) { 40.dp.toPx() }
+    val fadeRangePx = with(density) { 176.dp.toPx() }
+    val offsetX = if (reduce) 0f else {
+        val v = dragX.value
+        val mag = abs(v)
+        val rubber = minOf(mag, 44f) + maxOf(0f, mag - 44f) * 0.15f
+        rubber * if (v >= 0f) 1f else -1f
+    }
+    val offsetY = if (reduce) 0f else if (dragY.value >= 0f) dragY.value else dragY.value * 0.18f
+    val dragAlpha = if (reduce) 1f else {
+        val travel = maxOf(abs(dragX.value), dragY.value.coerceAtLeast(0f))
+        (1f - (travel / fadeRangePx)).coerceIn(0.75f, 1f)
+    }
+
+    fun resetDrag() {
+        scope.launch { dragX.animateTo(0f, YYMotion.quick()) }
+        scope.launch { dragY.animateTo(0f, YYMotion.quick()) }
+    }
+
+    Box(
+        Modifier
+            .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
+            .alpha(dragAlpha)
+            .pointerInput(canTuck, reduce) {
+                if (!canTuck) return@pointerInput
+                var totalX = 0f
+                var totalY = 0f
+                detectDragGestures(
+                    onDragStart = { totalX = 0f; totalY = 0f },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        totalX += amount.x
+                        totalY += amount.y
+                        if (!reduce) {
+                            val horizontal = abs(totalX) > abs(totalY) * 1.25f
+                            scope.launch {
+                                if (horizontal) {
+                                    dragX.snapTo(totalX)
+                                    dragY.snapTo(0f)
+                                } else {
+                                    dragX.snapTo(0f)
+                                    dragY.snapTo(totalY)
+                                }
+                            }
+                        }
+                    },
+                    onDragEnd = {
+                        val horizontal = abs(totalX) > abs(totalY) * 1.25f
+                        when {
+                            horizontal && abs(totalX) > sideThresholdPx -> {
+                                model.playerTuckOnRight = totalX > 0f
+                                model.chromeShown = false
+                                model.playerTucked = true
+                            }
+                            totalY > downThresholdPx && totalY > abs(totalX) -> {
+                                model.chromeShown = false
+                                model.playerTucked = true
+                            }
+                            else -> resetDrag()
+                        }
+                    },
+                    onDragCancel = { resetDrag() },
+                )
+            },
+    ) {
+        ReaderCapsuleBar(
+            paper, haze,
+            title = alert?.title ?: if (reading && n > 0) t("第 %lld / %lld 句", minOf(model.sentence + 1, n), n) else model.chapterTitle ?: model.detail?.summary?.title ?: "",
+            note = if (alert != null) alert.note else model.capsuleNote,
+            noteAccent = alert != null,
+            playing = model.isPlaying,
+            progress = model.chapterProgress.toFloat().coerceIn(0f, 1f),
+            playEnabled = model.player != null,
+            sentenceStep = reading,
+            onToc = openToc,
+            onCenter = { if (alert != null) alert.action() else model.listenShown = true },
+            onPrevious = {
                 onChromeActivity()
-            }
-        },
-        onNext = {
-            onChromeActivity()
-            model.step(true)
-        },
-        onTypeset = { model.settingsShown = true },
-    )
+                model.step(false)
+            },
+            onPlay = {
+                val starting = !model.isPlaying
+                model.togglePlay()
+                if (starting && model.isPlaying) {
+                    model.playerTucked = false
+                    model.chromeShown = false
+                } else {
+                    onChromeActivity()
+                }
+            },
+            onNext = {
+                onChromeActivity()
+                model.step(true)
+            },
+            onTypeset = { model.settingsShown = true },
+        )
+    }
 }
 
 /** The capsule under the page. [Capsule] fills it from the reader; the snapshot fills it from a fixture. */
@@ -872,135 +994,8 @@ private fun ReadingFooter(model: ReaderModel, paper: YYPaper) {
     }
 }
 
-/** Slim 34dp listening pill shown while reading aloud with top chrome dismissed.
- *  Fits strictly below `--yy-bottom` (`navBar + 44dp`), so it never overlaps the last line of text.
- *  Swipe down or tap the trailing chevron to tuck into [MiniListenOrb]. */
-@Composable
-private fun MiniListenPill(model: ReaderModel, paper: YYPaper, haze: HazeState, reduce: Boolean) {
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    val dragY = remember { Animatable(0f) }
-    val tuckThresholdPx = with(density) { 28.dp.toPx() }
-    val fadeRangePx = with(density) { 80.dp.toPx() }
-    val accentColor = if (EInk.on) paper.ink else YY.tint.accent
-    val n = model.sentenceCount
-    val label = if (n > 0) t("第 %lld / %lld 句", minOf(model.sentence + 1, n), n) else (model.chapterTitle ?: model.detail?.summary?.title ?: "")
-    val rate = model.player?.rate ?: 1f
-    val rateBadge = if (abs(rate - 1f) >= 0.05f) {
-        if (rate == rate.roundToInt().toFloat()) "${rate.roundToInt()}×" else "%.1f×".format(rate)
-    } else null
-    val share = model.chapterProgress.toFloat().coerceIn(0f, 1f)
-
-    val offsetPx = if (reduce) 0f else if (dragY.value >= 0f) dragY.value else dragY.value * 0.18f
-    val dragAlpha = if (reduce) 1f else (1f - (dragY.value.coerceAtLeast(0f) / fadeRangePx)).coerceIn(0.35f, 1f)
-
-    Box(
-        Modifier
-            .widthIn(max = 340.dp)
-            .fillMaxWidth()
-            .height(34.dp)
-            .offset { IntOffset(0, offsetPx.roundToInt()) }
-            .alpha(dragAlpha)
-            .pointerInput(reduce) {
-                var totalY = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { totalY = 0f },
-                    onVerticalDrag = { _, dragAmount ->
-                        totalY += dragAmount
-                        if (!reduce) {
-                            scope.launch { dragY.snapTo(totalY) }
-                        }
-                    },
-                    onDragEnd = {
-                        if (totalY > tuckThresholdPx) {
-                            scope.launch { dragY.snapTo(0f) }
-                            model.playerTucked = true
-                        } else {
-                            scope.launch { dragY.animateTo(0f, YYMotion.quick()) }
-                        }
-                    },
-                    onDragCancel = {
-                        scope.launch { dragY.animateTo(0f, YYMotion.quick()) }
-                    },
-                )
-            }
-            .glass(paper, haze),
-    ) {
-        Row(
-            Modifier.fillMaxSize().padding(end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Row(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clickable { model.listenShown = true }
-                    .padding(start = 10.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Icon(Icons.waveform, null, tint = accentColor, modifier = Modifier.size(13.dp))
-                Text(
-                    label,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = paper.ink,
-                    style = YY.tnum,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (rateBadge != null) {
-                    Text(
-                        rateBadge,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = paper.ink2,
-                        style = YY.tnum,
-                        maxLines = 1,
-                    )
-                }
-                Icon(Icons.chevronUp, null, tint = paper.ink2.copy(alpha = 0.75f), modifier = Modifier.size(10.dp))
-            }
-            Box(
-                Modifier.size(width = 28.dp, height = 34.dp).clip(CircleShape).pressable(label = t("上一句"), scale = 0.9f) { model.step(false) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.chevronLeft, t("上一句"), tint = paper.ink, modifier = Modifier.size(14.dp))
-            }
-            Box(
-                Modifier.size(26.dp).clip(CircleShape).background(LocalTint.current.play(paper)).pressable(label = t("暂停"), scale = 0.9f) { model.togglePlay() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.pause, t("暂停"), tint = paper.onMain, modifier = Modifier.size(13.dp))
-            }
-            Box(
-                Modifier.size(width = 28.dp, height = 34.dp).clip(CircleShape).pressable(label = t("下一句"), scale = 0.9f) { model.step(true) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.chevronRight, t("下一句"), tint = paper.ink, modifier = Modifier.size(14.dp))
-            }
-            Box(
-                Modifier.size(width = 26.dp, height = 34.dp).clip(CircleShape).pressable(label = t("收起播放条"), scale = 0.9f) { model.playerTucked = true },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.chevronDown, t("收起播放条"), tint = paper.ink2, modifier = Modifier.size(13.dp))
-            }
-        }
-        val trackColor = paper.line
-        Box(
-            Modifier.align(Alignment.BottomCenter).padding(horizontal = 18.dp).fillMaxWidth().height(1.5.dp).drawBehind {
-                val r = CornerRadius(size.height / 2f)
-                drawRoundRect(trackColor, cornerRadius = r)
-                if (share > 0f) drawRoundRect(accentColor, size = Size(size.width * share, size.height), cornerRadius = r)
-            },
-        )
-    }
-}
-
-/** Compact 36dp corner listening orb shown when the user tucks [MiniListenPill] or scrolls down
- *  while listening. Displays a hairline progress ring; tapping expands back to the mini pill. */
+/** Compact 36dp corner listening orb shown when the user tucks the capsule or scrolls down
+ *  while listening. Displays a hairline progress ring; tapping expands back to the playback capsule. */
 @Composable
 private fun MiniListenOrb(model: ReaderModel, paper: YYPaper, haze: HazeState) {
     val accentColor = if (EInk.on) paper.ink else YY.tint.accent

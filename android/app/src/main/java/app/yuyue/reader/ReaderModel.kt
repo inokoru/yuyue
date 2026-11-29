@@ -56,12 +56,15 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     var chromeShown by mutableStateOf(false)
     /** User tucked the slim listening pill into a corner orb while reading along. */
     var playerTucked by mutableStateOf(false)
+    /** Screen side the tucked orb sits on. Swiping the capsule left or right sets this. */
+    var playerTuckOnRight by mutableStateOf(true)
     /** Scrolling down the page sent the controls away, and the top bar if it was up. */
     var barsAway by mutableStateOf(false)
         private set
     fun expandListenBar() {
         playerTucked = false
         barsAway = false
+        chromeShown = true
     }
     var tocShown by mutableStateOf(false)
     var settingsShown by mutableStateOf(false)
@@ -414,7 +417,6 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     }
 
     private fun setListening(playing: Boolean) {
-        if (!playing && playerTucked) playerTucked = false
         if (playing) { if (library.listening != bookID) library.listening = bookID }
         else if (library.listening == bookID) library.listening = null
     }
