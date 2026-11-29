@@ -4,6 +4,22 @@
 
 Each version has a section, newest first. The app's changelog page and update notices come from here.
 
+## 0.1.9 · 2026-11-29
+
+### zh
+- 听书播放条可手势收起成角落小圆点：滑向哪边就停在哪边，暂停时也能收起，展开时由圆点平滑回到整条；「记下这句」「纠正读音」移入听书面板「更多」。
+- 自定义翻页音效设置与迷你试翻预览对齐，并改善连点试翻时的卡顿。
+- 睡眠定时改为独立子页；语音试听补齐加载、播放与失败状态，可点按停止；有声书空状态改为更开阔的布局。
+- 朗读更连贯：缩短离线与合成朗读的句间空白，息屏或锁屏时继续播放，并减轻 EPUB 翻页时的多余工作。
+- 跟读与书内工具：改进词典导入（.mdx 与同目录样式）、PDF 阅读，以及滚动模式下跨章阅读等体验。
+
+### en
+- Listen bar tucks into a corner orb by gesture: swipe toward a side to park the orb there, including while paused, and expand by morphing back into the full capsule. “Mark this line” and “Fix pronunciation” move into the listen panel’s More menu.
+- Custom page-turn sound settings and the mini preview are aligned with the prototype, and rapid preview taps are smoother.
+- The sleep timer is now its own subpage; voice previews have loading, playing, and failed states and can be stopped with a tap; the empty audiobook state uses a more open layout.
+- Smoother read-aloud: shorter gaps between offline and synthesized sentences, playback continues with the screen off or locked, and less extra work during EPUB page turns.
+- Reading tools: improved dictionary import (.mdx plus a same-folder stylesheet), PDF reading, and scrolled reading across chapter boundaries.
+
 ## 0.1.8 · 2026-11-27
 
 ### zh
