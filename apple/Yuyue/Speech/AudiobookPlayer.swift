@@ -361,6 +361,8 @@ final class AudiobookPlayer {
         #endif
         guard let recording, !recording.files.isEmpty, !isPlaying else { return }
         #if os(iOS)
+        // Closing the previous reader can deactivate the shared session.
+        if let held = library.nowPlaying, held !== self { library.nowPlaying = nil; held.stopAndClose() }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
@@ -369,10 +371,6 @@ final class AudiobookPlayer {
             failure = String(localized: "没法播放声音（\(error.localizedDescription)）")
             return
         }
-        #endif
-        #if os(iOS)
-        // One voice at a time.
-        if let held = library.nowPlaying, held !== self { library.nowPlaying = nil; held.stopAndClose() }
         #endif
         // Picked up after a while: back to the sentence's start, the one before or the
         // paragraph's, by how long it's been; a few seconds when it isn't laid out.

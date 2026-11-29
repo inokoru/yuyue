@@ -701,7 +701,7 @@ final class Audiobooks {
         let started = Date()
         #if os(iOS)
         // A little longer when the app is left; past that it waits until it's back.
-        let background = BackgroundTime()
+        let background = BackgroundTime(name: String(localized: "有声书合成"))
         defer { background.end() }
         UIApplication.shared.isIdleTimerDisabled = true
         defer { UIApplication.shared.isIdleTimerDisabled = false }
@@ -929,13 +929,15 @@ extension Timings {
 }
 
 #if os(iOS)
-/// The extra time iOS gives when the app is left mid-合成, ended when it runs out.
-private final class BackgroundTime {
+/// A finite extension for work already in progress when iOS suspends the app.
+final class BackgroundTime {
     private var id = UIBackgroundTaskIdentifier.invalid
 
-    init() {
-        id = UIApplication.shared.beginBackgroundTask(withName: String(localized: "有声书合成")) { [weak self] in self?.end() }
+    init(name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in self?.end() }
     }
+
+    isolated deinit { end() }
 
     func end() {
         guard id != .invalid else { return }

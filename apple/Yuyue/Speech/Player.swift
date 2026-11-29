@@ -33,7 +33,20 @@ final class Player {
         var last: Int
     }
 
-    private(set) var state = State.stopped
+    private(set) var state = State.stopped {
+        didSet {
+            #if os(iOS)
+            guard state != oldValue else { return }
+            if state == .loading {
+                // Let in-flight speech finish preparing while the audio queue is empty.
+                loadingTime = BackgroundTime(name: "Prepare spoken audio")
+            } else {
+                loadingTime?.end()
+                loadingTime = nil
+            }
+            #endif
+        }
+    }
     /// The sentence being read or paused on.
     private(set) var spot: Spot?
     /// Speed, 0.5–3.
@@ -193,6 +206,7 @@ final class Player {
     @ObservationIgnored private var remoteTargets: [(MPRemoteCommand, Any)] = []
     #if os(iOS)
     @ObservationIgnored private var resumeAfterInterruption = false
+    @ObservationIgnored private var loadingTime: BackgroundTime?
     #endif
     private static weak var remoteOwner: Player?
     private static let ahead = 2
@@ -424,7 +438,9 @@ final class Player {
         spot = nil
         engine.stop()
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if Self.remoteOwner === self {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
         #endif
         updateNowPlaying()
         if !wasStopped { onStop?() }
@@ -1040,6 +1056,7 @@ final class Player {
 
     private func began() {
         guard let line = queued.first else { return }
+        let resumedPlayback = state != .playing
         let newSection = spot?.section != line.spot.section
         if extraPlaying != line.extra { extraPlaying = line.extra }
         if line.extra == nil, skippedHead != nil, spot != nil, spot != line.spot { skippedHead = nil }
@@ -1057,7 +1074,7 @@ final class Player {
         resumedAt = Date()
         state = .playing
         report()
-        if newSection { updateNowPlaying() }
+        if newSection || resumedPlayback { updateNowPlaying() }
     }
 
     private func failed(_ message: String) {
@@ -1378,6 +1395,7 @@ final class Player {
     // MARK: Lock screen
 
     private func updateNowPlaying() {
+        guard Self.remoteOwner === self else { return }
         let center = MPNowPlayingInfoCenter.default()
         guard state != .stopped, let spot else {
             center.nowPlayingInfo = nil

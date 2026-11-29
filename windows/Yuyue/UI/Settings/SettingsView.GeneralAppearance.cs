@@ -158,7 +158,12 @@ public sealed partial class SettingsView
             dark: dark));
 
         var awakeSw = new ToggleSwitch { IsOn = _library.Prefs.KeepAwakeWhileListening };
-        awakeSw.Toggled += (_, _) => { _library.Prefs.KeepAwakeWhileListening = awakeSw.IsOn; _library.SavePrefs(); };
+        awakeSw.Toggled += (_, _) =>
+        {
+            _library.Prefs.KeepAwakeWhileListening = awakeSw.IsOn;
+            _library.SystemIntegration.ApplyPowerStayAwake();
+            _library.SavePrefs();
+        };
         PageBodyStack.Children.Add(new FluentSettingsCard(
             "朗读时防止系统休眠",
             "朗读或播放有声书期间保持电脑唤醒",

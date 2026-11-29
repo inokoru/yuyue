@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -228,17 +229,46 @@ object Session {
 @UnstableApi
 class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
+    private lateinit var playbackWakeLock: PowerManager.WakeLock
+    private val playbackListener = object : Media3Player.Listener {
+        override fun onEvents(player: Media3Player, events: Media3Player.Events) {
+            if (player === session?.player) updatePlaybackWakeLock(player)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
+        val power = getSystemService(POWER_SERVICE) as PowerManager
+        playbackWakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:Playback")
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         session = MediaLibrarySession.Builder(this, Session.sessionPlayer, Library()).setSessionActivity(open).build().also {
             // Started by the player, not by a controller: the notification needs the session added.
             addSession(it)
         }
-        Session.onPlayerChanged = { session?.let { if (it.player !== Session.sessionPlayer) it.player = Session.sessionPlayer } }
+        Session.sessionPlayer.addListener(playbackListener)
+        updatePlaybackWakeLock(Session.sessionPlayer)
+        Session.onPlayerChanged = {
+            session?.let {
+                val player = Session.sessionPlayer
+                if (it.player !== player) {
+                    it.player.removeListener(playbackListener)
+                    it.player = player
+                    player.addListener(playbackListener)
+                    updatePlaybackWakeLock(player)
+                }
+            }
+        }
         Session.onStopService = { stopSelf() }
         Session.isServiceRunning = true
+    }
+
+    private fun updatePlaybackWakeLock(player: Media3Player) {
+        // Keep the CPU awake through buffering and synthesis without keeping the screen on.
+        val playing = player.playWhenReady &&
+            (player.playbackState == Media3Player.STATE_READY || player.playbackState == Media3Player.STATE_BUFFERING) &&
+            player.playbackSuppressionReason == Media3Player.PLAYBACK_SUPPRESSION_REASON_NONE
+        if (playing && !playbackWakeLock.isHeld) playbackWakeLock.acquire()
+        if (!playing && playbackWakeLock.isHeld) playbackWakeLock.release()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -282,6 +312,8 @@ class PlaybackService : MediaLibraryService() {
         Session.isServiceRunning = false
         Session.onStopService = null
         Session.onPlayerChanged = null
+        session?.player?.removeListener(playbackListener)
+        if (playbackWakeLock.isHeld) playbackWakeLock.release()
         session?.release()
         session = null
         super.onDestroy()

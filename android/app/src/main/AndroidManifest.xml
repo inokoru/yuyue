@@ -10,6 +10,7 @@
     <!-- 听书: the voice carries on with the screen off; the notification shows what is read. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 沉浸阅读 turns on Do Not Disturb while reading, when allowed. -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
