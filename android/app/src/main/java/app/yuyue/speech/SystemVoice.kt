@@ -30,6 +30,17 @@ import java.util.UUID
  *  all play through the same `Player`. */
 class Speech(val samples: ShortArray, val rate: Int) {
     val seconds: Double get() = samples.size.toDouble() / rate
+
+    /** Shortens long, quiet tails from synthesized voices before playback. */
+    internal fun trimmingExcessTrailingSilence(): Speech {
+        val maximumTail = (rate * 0.35).toInt()
+        if (rate <= 0 || samples.size <= maximumTail) return this
+        // About −54 dBFS. Keep a margin for quiet final consonants and natural pauses.
+        val lastAudible = samples.indexOfLast { it <= -66 || it >= 66 }
+        if (lastAudible < 0 || samples.lastIndex - lastAudible <= maximumTail) return this
+        val length = lastAudible + 1 + (rate * 0.15).toInt()
+        return Speech(samples.copyOf(length), rate)
+    }
 }
 
 /** Something that reads a sentence aloud: the system's voices now, the cloud ones too. */

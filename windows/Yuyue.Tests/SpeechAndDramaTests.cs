@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Xunit;
 using Yuyue.Core;
 using Yuyue.Speech;
@@ -73,6 +74,37 @@ public sealed class SpeechAndDramaTests : IDisposable
         Assert.Equal(sr, outInfo.SampleRate);
         Assert.Equal(1, outInfo.Channels);
         Assert.Equal(sr, outInfo.SampleCount);
+    }
+
+    [Fact]
+    public void AudioPlayer_TrimsLongPcmTailsAndPreservesQuietSpeechAndWavChunks()
+    {
+        const int rate = 24_000;
+        short[] samples = new short[rate * 3];
+        samples.AsSpan(0, rate / 4).Fill(6500);
+        samples.AsSpan(rate * 9 / 10, rate / 10).Fill(-98);
+        byte[] pcm = new byte[samples.Length * 2];
+        Buffer.BlockCopy(samples, 0, pcm, 0, pcm.Length);
+        byte[] padded = CloudVoiceService.WrapPcm16MonoInWav(pcm, rate);
+        ReadOnlySpan<byte> metadata = "JUNK\u0002\0\0\0ok"u8;
+        byte[] withMetadata = [..padded, ..metadata];
+        BinaryPrimitives.WriteInt32LittleEndian(withMetadata.AsSpan(4), withMetadata.Length - 8);
+
+        byte[] trimmed = AudioPlayer.TrimExcessTrailingSilence(withMetadata);
+        using var stream = new MemoryStream(trimmed);
+        Assert.True(Aligner.TryReadWavInfo(stream, out var wav));
+        Assert.Equal(rate * 115 / 100, wav.SampleCount);
+        var (heard, _) = AudioPlayer.DecodeWavPcm16Mono(trimmed);
+        Assert.Equal((short)0, heard[rate / 2]);
+        Assert.Equal((short)-98, heard[rate - 1]);
+        Assert.True(trimmed.AsSpan(trimmed.Length - metadata.Length).SequenceEqual(metadata));
+        Assert.Equal(trimmed.Length - 8, BinaryPrimitives.ReadInt32LittleEndian(trimmed.AsSpan(4)));
+        Assert.Equal(pcm.Length, BinaryPrimitives.ReadInt32LittleEndian(withMetadata.AsSpan(40)));
+
+        byte[] natural = CloudVoiceService.WrapPcm16MonoInWav(pcm[..(rate * 5 / 2)], rate);
+        Assert.Same(natural, AudioPlayer.TrimExcessTrailingSilence(natural));
+        byte[] silent = CloudVoiceService.WrapPcm16MonoInWav(new byte[rate * 2], rate);
+        Assert.Same(silent, AudioPlayer.TrimExcessTrailingSilence(silent));
     }
 
     [Fact]

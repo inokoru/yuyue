@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Media;
@@ -152,6 +153,7 @@ public sealed class AudioPlayer : IDisposable
     public int CurrentSentence => _currentIndex;
     public double Rate => _rate;
     public string VoiceName => IsUsingPairedRecording ? "原声录音" : _voiceDisplayName;
+    private int CurrentSentenceDurationMs => Math.Max(1, (int)Math.Round(_currentRawDurationMs / _rate));
 
     public string ActiveTtsEngineKey
     {
@@ -1432,9 +1434,9 @@ public sealed class AudioPlayer : IDisposable
     {
         _rate = Math.Clamp(rate, 0.5, 3.0);
         _player.PlaybackSession.PlaybackRate = _rate;
-        if (_playing && !IsUsingPairedRecording && _currentIndex >= 0 && _currentRawDurationMs > 50)
+        if (_playing && !IsUsingPairedRecording && _currentIndex >= 0 && _currentRawDurationMs > 0)
         {
-            int totalMs = Math.Max(200, (int)(_currentRawDurationMs / _rate));
+            int totalMs = CurrentSentenceDurationMs;
             int elapsedMs = Math.Clamp((int)(_player.PlaybackSession.Position.TotalMilliseconds / _rate), 0, totalMs);
             SentenceProgressSynced?.Invoke(_currentIndex, totalMs, elapsedMs, true);
         }
@@ -1550,9 +1552,9 @@ public sealed class AudioPlayer : IDisposable
         }
         _player.PlaybackSession.PlaybackRate = _rate;
         _player.Play();
-        if (_currentRawDurationMs > 50)
+        if (_currentRawDurationMs > 0)
         {
-            int totalMs = Math.Max(200, (int)(_currentRawDurationMs / _rate));
+            int totalMs = CurrentSentenceDurationMs;
             int elapsedMs = Math.Clamp((int)(_player.PlaybackSession.Position.TotalMilliseconds / _rate), 0, totalMs);
             SentenceProgressSynced?.Invoke(_currentIndex, totalMs, elapsedMs, true);
         }
@@ -1880,7 +1882,7 @@ public sealed class AudioPlayer : IDisposable
                 return null;
             }
             await src.OpenAsync().AsTask(ct);
-            double rawMs = src.Duration is { } d && d.TotalMilliseconds > 50
+            double rawMs = src.Duration is { } d && d > TimeSpan.Zero
                 ? d.TotalMilliseconds
                 : Math.Max(800, text.Length * 180.0);
             if (ct.IsCancellationRequested)
@@ -2260,30 +2262,73 @@ public sealed class AudioPlayer : IDisposable
         return (outSamples, rate);
     }
 
+    internal static byte[] TrimExcessTrailingSilence(byte[] wav)
+    {
+        using var stream = new MemoryStream(wav, writable: false);
+        if (!Aligner.TryReadWavInfo(stream, out var info) ||
+            info.AudioFormat != 1 || info.BitsPerSample != 16 || info.Channels == 0)
+            return wav;
+
+        int frameBytes = info.Channels * sizeof(short);
+        int dataStart = (int)info.DataOffset;
+        int dataBytes = (int)info.DataBytes;
+        int frames = dataBytes / frameBytes;
+        int maximumTail = (int)(info.SampleRate * 0.35);
+        if (frames <= maximumTail || dataBytes % frameBytes != 0) return wav;
+        var pcm = wav.AsSpan(dataStart, dataBytes);
+        // About −54 dBFS. Retain the whole frame if any channel is audible.
+        int sampleOffset = pcm.Length - sizeof(short);
+        for (; sampleOffset >= 0; sampleOffset -= sizeof(short))
+        {
+            short sample = BinaryPrimitives.ReadInt16LittleEndian(pcm[sampleOffset..]);
+            if (sample is <= -66 or >= 66) break;
+        }
+        if (sampleOffset < 0) return wav;
+        int spokenFrames = sampleOffset / frameBytes + 1;
+        if (frames - spokenFrames <= maximumTail) return wav;
+
+        int keptBytes = (spokenFrames + (int)(info.SampleRate * 0.15)) * frameBytes;
+        int keptEnd = dataStart + keptBytes;
+        byte[] shortened = new byte[wav.Length - (dataBytes - keptBytes)];
+        wav.AsSpan(0, keptEnd).CopyTo(shortened);
+        wav.AsSpan(dataStart + dataBytes).CopyTo(shortened.AsSpan(keptEnd));
+        BinaryPrimitives.WriteInt32LittleEndian(shortened.AsSpan(4), shortened.Length - 8);
+        BinaryPrimitives.WriteInt32LittleEndian(shortened.AsSpan(dataStart - 4), keptBytes);
+        return shortened;
+    }
+
+    private static async Task<MediaSource> CreateWavSourceAsync(byte[] wav, CancellationToken ct,
+        bool trimTrailingSilence = true, string contentType = "audio/wav")
+    {
+        if (trimTrailingSilence) wav = TrimExcessTrailingSilence(wav);
+        var stream = new InMemoryRandomAccessStream();
+        try
+        {
+            await stream.WriteAsync(wav.AsBuffer()).AsTask(ct);
+            stream.Seek(0);
+            return MediaSource.CreateFromStream(stream, contentType);
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
     private async Task<MediaSource?> SynthesizeMediaSourceAsync(int sentenceIdx, string text, CancellationToken ct, bool isLookahead = false)
     {
         if (!_singleSentenceMode && _dramaMode)
         {
             var mixedWav = await TrySynthesizeDramaMixedWavAsync(sentenceIdx, ct);
             if (mixedWav is { Length: > 44 })
-            {
-                var mem = new InMemoryRandomAccessStream();
-                await mem.WriteAsync(mixedWav.AsBuffer()).AsTask(ct);
-                mem.Seek(0);
-                return MediaSource.CreateFromStream(mem, "audio/wav");
-            }
+                return await CreateWavSourceAsync(mixedWav, ct, trimTrailingSilence: false);
         }
 
         if (!_singleSentenceMode)
         {
             var roleWav = await TrySynthesizeRoleSegmentedWavAsync(sentenceIdx, ct);
             if (roleWav is { Length: > 44 })
-            {
-                var mem = new InMemoryRandomAccessStream();
-                await mem.WriteAsync(roleWav.AsBuffer()).AsTask(ct);
-                mem.Seek(0);
-                return MediaSource.CreateFromStream(mem, "audio/wav");
-            }
+                return await CreateWavSourceAsync(roleWav, ct);
         }
 
         var acting = GetDramaActForSentence(sentenceIdx);
@@ -2321,10 +2366,7 @@ public sealed class AudioPlayer : IDisposable
                         }
                     }
                 }
-                var mem = new InMemoryRandomAccessStream();
-                await mem.WriteAsync(wav.AsBuffer()).AsTask(ct);
-                mem.Seek(0);
-                return MediaSource.CreateFromStream(mem, "audio/wav");
+                return await CreateWavSourceAsync(wav, ct);
             }
             throw new InvalidOperationException("云端语音未返回有效音频，已暂停朗读");
         }
@@ -2333,12 +2375,7 @@ public sealed class AudioPlayer : IDisposable
         {
             byte[]? wav = await SynthesizeSingleWavBytesAsync(text, _selectedKokoroId, acting, ct, reportErrors: !isLookahead);
             if (wav is { Length: > 44 })
-            {
-                var mem = new InMemoryRandomAccessStream();
-                await mem.WriteAsync(wav.AsBuffer()).AsTask(ct);
-                mem.Seek(0);
-                return MediaSource.CreateFromStream(mem, "audio/wav");
-            }
+                return await CreateWavSourceAsync(wav, ct);
             throw new InvalidOperationException("Kokoro 离线语音这一句合成失败，请重试或换一个声音");
         }
 
@@ -2346,12 +2383,7 @@ public sealed class AudioPlayer : IDisposable
         {
             byte[]? wav = await SynthesizeSingleWavBytesAsync(text, _selectedCardId, acting, ct, reportErrors: !isLookahead);
             if (wav is { Length: > 44 })
-            {
-                var mem = new InMemoryRandomAccessStream();
-                await mem.WriteAsync(wav.AsBuffer()).AsTask(ct);
-                mem.Seek(0);
-                return MediaSource.CreateFromStream(mem, "audio/wav");
-            }
+                return await CreateWavSourceAsync(wav, ct);
             throw new InvalidOperationException("本机声音卡这一句合成失败，请重试或换一个声音");
         }
 
@@ -2371,7 +2403,12 @@ public sealed class AudioPlayer : IDisposable
         {
             _synthLock.Release();
         }
-        return MediaSource.CreateFromStream(stream, stream.ContentType);
+        using (stream)
+        {
+            byte[] wav = new byte[stream.Size];
+            await stream.ReadAsync(wav.AsBuffer(), (uint)wav.Length, InputStreamOptions.None).AsTask(synthCts.Token);
+            return await CreateWavSourceAsync(wav, synthCts.Token, contentType: stream.ContentType);
+        }
     }
 
     private async Task SpeakCurrentAsync()
@@ -2417,13 +2454,12 @@ public sealed class AudioPlayer : IDisposable
 
                 _currentRawDurationMs = clip.RawDurationMs;
                 _sentenceStartedUtc = DateTime.UtcNow;
-                int estMs = Math.Max(300, (int)(clip.RawDurationMs / _rate));
 
                 _player.Source = clip.Source;
                 _player.PlaybackSession.PlaybackRate = _rate;
                 UpdateSmtcMetadata();
                 _player.Play();
-                SentenceStarted?.Invoke(_currentIndex, estMs, true);
+                SentenceStarted?.Invoke(_currentIndex, CurrentSentenceDurationMs, true);
                 ScheduleLookahead(_currentIndex + 1);
                 return;
             }

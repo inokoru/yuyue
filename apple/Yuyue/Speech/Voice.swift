@@ -31,6 +31,28 @@ nonisolated final class Speech: @unchecked Sendable {
 
     var seconds: Double { Double(buffer.frameLength) / buffer.format.sampleRate }
 
+    /// Shortens long, quiet tails from synthesized voices before the sentence enters playback.
+    func trimmingExcessTrailingSilence() -> Speech {
+        let frames = Int(buffer.frameLength)
+        let rate = buffer.format.sampleRate
+        let maximumTail = Int(rate * 0.35)
+        guard frames > maximumTail, buffer.format.channelCount == 1,
+              let samples = buffer.floatChannelData?.pointee else { return self }
+
+        let pcm = UnsafeBufferPointer(start: samples, count: frames)
+        // About −54 dBFS. Keep a margin for quiet final consonants and natural pauses.
+        guard let lastAudible = pcm.lastIndex(where: { abs($0) >= 0.002 }),
+              frames - lastAudible - 1 > maximumTail else { return self }
+        let length = AVAudioFrameCount(lastAudible + 1 + Int(rate * 0.15))
+        guard let shortened = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: length),
+              let destination = shortened.floatChannelData?.pointee else { return self }
+        shortened.frameLength = length
+        withExtendedLifetime(buffer) {
+            destination.update(from: samples, count: Int(length))
+        }
+        return Speech(buffer: shortened)
+    }
+
     /// Joins a voice's buffers and converts them to `format`.
     static func make(from buffers: [AVAudioPCMBuffer]) -> Speech? {
         guard let first = buffers.first else { return nil }

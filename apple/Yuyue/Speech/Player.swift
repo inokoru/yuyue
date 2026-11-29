@@ -167,6 +167,8 @@ final class Player {
         let speech: Speech
         /// The recording's own talk after `spot`, not in the book.
         var extra: ExtraSpan? = nil
+        /// The ink finishes at the end of speech, before any requested pause.
+        var spokenSeconds: Double? = nil
     }
 
     /// Bumped whenever the queue is thrown away, so late callbacks for it are ignored.
@@ -812,6 +814,7 @@ final class Player {
                             return
                         }
                     }
+                    speech = speech?.trimmingExcessTrailingSilence()
                 }
                 guard self.generation == generation, self.renderToken == token else { return }
                 self.nextToRender = self.after(spot)
@@ -905,7 +908,11 @@ final class Player {
             fallAsleep(at: line.spot)
             return
         }
-        let line = line.extra == nil ? Line(spot: line.spot, speech: paced(line.speech), extra: nil) : line
+        let line = if line.extra == nil, pauseAfter != .off {
+            Line(spot: line.spot, speech: paced(line.speech), spokenSeconds: line.speech.seconds)
+        } else {
+            line
+        }
         staged.append(line)
         let wasEmpty = queued.isEmpty
         feedNode()
@@ -1116,7 +1123,9 @@ final class Player {
         if started, let line = queued.first {
             guard line.extra == nil else { return }
             let rate = Double(rate)
-            onSentence?(line.spot, line.speech.seconds / rate * 1000, heardNow() / rate * 1000, state == .playing)
+            let duration = line.spokenSeconds ?? line.speech.seconds
+            let elapsed = min(duration, heardNow())
+            onSentence?(line.spot, duration / rate * 1000, elapsed / rate * 1000, state == .playing)
         } else if state == .paused, let spot, extraPlaying == nil {
             onSentence?(spot, 0, 0, false)
         }

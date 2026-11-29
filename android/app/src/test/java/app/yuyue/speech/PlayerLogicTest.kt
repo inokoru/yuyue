@@ -3,10 +3,31 @@ package app.yuyue.speech
 import android.media.AudioManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayerLogicTest {
+
+    @Test
+    fun trimsOnlyExcessSilenceFromSynthesizedSentence() {
+        val rate = 24_000
+        val samples = ShortArray(rate * 3)
+        samples.fill(6500, toIndex = rate / 4)
+        samples.fill(-98, fromIndex = rate * 9 / 10, toIndex = rate)
+        val padded = Speech(samples, rate)
+        val trimmed = padded.trimmingExcessTrailingSilence()
+
+        assertEquals(rate * 115 / 100, trimmed.samples.size)
+        assertEquals(0, trimmed.samples[rate / 2].toInt())
+        assertEquals(-98, trimmed.samples[rate - 1].toInt())
+        assertEquals(rate * 3, padded.samples.size)
+
+        val natural = Speech(samples.copyOf(rate * 5 / 4), rate)
+        assertSame(natural, natural.trimmingExcessTrailingSilence())
+        val silent = Speech(ShortArray(rate), rate)
+        assertSame(silent, silent.trimmingExcessTrailingSilence())
+    }
 
     @Test
     fun sleepTakesPriorityOverSingleSentenceLoop() {

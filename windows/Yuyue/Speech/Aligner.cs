@@ -426,54 +426,60 @@ public static class Aligner
         try
         {
             using var fs = new FileStream(wavPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (fs.Length < 44) return false;
-            Span<byte> hdr = stackalloc byte[12];
-            if (fs.Read(hdr) < 12) return false;
-            if (hdr[0] != 'R' || hdr[1] != 'I' || hdr[2] != 'F' || hdr[3] != 'F' ||
-                hdr[8] != 'W' || hdr[9] != 'A' || hdr[10] != 'V' || hdr[11] != 'E')
-                return false;
-
-            ushort format = 0, channels = 0, bps = 0;
-            int rate = 0;
-            long dataOffset = -1, dataBytes = 0;
-
-            Span<byte> chunkHdr = stackalloc byte[8];
-            Span<byte> fmt = stackalloc byte[16];
-            while (fs.Position + 8 <= fs.Length)
-            {
-                if (fs.Read(chunkHdr) < 8) break;
-                uint chunkSize = BinaryPrimitives.ReadUInt32LittleEndian(chunkHdr.Slice(4, 4));
-                long nextPos = fs.Position + chunkSize + (chunkSize & 1);
-
-                if (chunkHdr[0] == 'f' && chunkHdr[1] == 'm' && chunkHdr[2] == 't' && chunkHdr[3] == ' ' && chunkSize >= 16)
-                {
-                    if (fs.Read(fmt) == 16)
-                    {
-                        format = BinaryPrimitives.ReadUInt16LittleEndian(fmt.Slice(0, 2));
-                        channels = BinaryPrimitives.ReadUInt16LittleEndian(fmt.Slice(2, 2));
-                        rate = BinaryPrimitives.ReadInt32LittleEndian(fmt.Slice(4, 4));
-                        bps = BinaryPrimitives.ReadUInt16LittleEndian(fmt.Slice(14, 2));
-                    }
-                }
-                else if (chunkHdr[0] == 'd' && chunkHdr[1] == 'a' && chunkHdr[2] == 't' && chunkHdr[3] == 'a')
-                {
-                    dataOffset = fs.Position;
-                    dataBytes = Math.Min(chunkSize, fs.Length - fs.Position);
-                    break;
-                }
-
-                if (nextPos > fs.Length) break;
-                fs.Seek(nextPos, SeekOrigin.Begin);
-            }
-
-            if (dataOffset < 0 || rate <= 0) return false;
-            info = new WavInfo(format, channels, rate, bps, dataOffset, dataBytes);
-            return true;
+            return TryReadWavInfo(fs, out info);
         }
         catch
         {
             return false;
         }
+    }
+
+    internal static bool TryReadWavInfo(Stream fs, out WavInfo info)
+    {
+        info = default;
+        if (fs.Length < 44) return false;
+        Span<byte> hdr = stackalloc byte[12];
+        if (fs.Read(hdr) < 12) return false;
+        if (hdr[0] != 'R' || hdr[1] != 'I' || hdr[2] != 'F' || hdr[3] != 'F' ||
+            hdr[8] != 'W' || hdr[9] != 'A' || hdr[10] != 'V' || hdr[11] != 'E')
+            return false;
+
+        ushort format = 0, channels = 0, bps = 0;
+        int rate = 0;
+        long dataOffset = -1, dataBytes = 0;
+
+        Span<byte> chunkHdr = stackalloc byte[8];
+        Span<byte> fmt = stackalloc byte[16];
+        while (fs.Position + 8 <= fs.Length)
+        {
+            if (fs.Read(chunkHdr) < 8) break;
+            uint chunkSize = BinaryPrimitives.ReadUInt32LittleEndian(chunkHdr.Slice(4, 4));
+            long nextPos = fs.Position + chunkSize + (chunkSize & 1);
+
+            if (chunkHdr[0] == 'f' && chunkHdr[1] == 'm' && chunkHdr[2] == 't' && chunkHdr[3] == ' ' && chunkSize >= 16)
+            {
+                if (fs.Read(fmt) == 16)
+                {
+                    format = BinaryPrimitives.ReadUInt16LittleEndian(fmt.Slice(0, 2));
+                    channels = BinaryPrimitives.ReadUInt16LittleEndian(fmt.Slice(2, 2));
+                    rate = BinaryPrimitives.ReadInt32LittleEndian(fmt.Slice(4, 4));
+                    bps = BinaryPrimitives.ReadUInt16LittleEndian(fmt.Slice(14, 2));
+                }
+            }
+            else if (chunkHdr[0] == 'd' && chunkHdr[1] == 'a' && chunkHdr[2] == 't' && chunkHdr[3] == 'a')
+            {
+                dataOffset = fs.Position;
+                dataBytes = Math.Min(chunkSize, fs.Length - fs.Position);
+                break;
+            }
+
+            if (nextPos > fs.Length) break;
+            fs.Seek(nextPos, SeekOrigin.Begin);
+        }
+
+        if (dataOffset < 0 || rate <= 0) return false;
+        info = new WavInfo(format, channels, rate, bps, dataOffset, dataBytes);
+        return true;
     }
 
     private static int ReadExactOrAvailable(Stream stream, byte[] buffer, int count)

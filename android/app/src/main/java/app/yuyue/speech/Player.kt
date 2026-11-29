@@ -166,7 +166,15 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     private val main = Handler(Looper.getMainLooper())
     private var generation = 0
     private var renderToken = 0
-    private class Line(val spot: Spot, val speech: Speech, var startFrame: Long = 0, var endFrame: Long = 0, val extra: uniffi.yuyue_core.ExtraSpan? = null)
+    private class Line(
+        val spot: Spot,
+        val speech: Speech,
+        val extra: uniffi.yuyue_core.ExtraSpan? = null,
+        val spokenFrames: Int = speech.samples.size,
+    ) {
+        var startFrame = 0L
+        var endFrame = 0L
+    }
     /** Sentences handed to the track, in order; the first is the one playing. */
     private val queued = ArrayDeque<Line>()
     /** Sentences rendered ahead in memory, waiting to be handed to the track. */
@@ -767,7 +775,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                                 "reader",
                             )
                         }
-                        schedule(Line(s, speech))
+                        schedule(Line(s, speech.trimmingExcessTrailingSilence()))
                     }
                     continue
                 }
@@ -813,7 +821,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                             "reader",
                         )
                     }
-                    schedule(Line(s, speech))
+                    schedule(Line(s, speech.trimmingExcessTrailingSilence()))
                 }
             }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -844,7 +852,11 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     }
 
     private fun schedule(line: Line) {
-        val l = if (line.extra == null && pauseAfter != 0.0) Line(line.spot, paced(line.speech)) else line
+        val l = if (line.extra == null && pauseAfter != 0.0) {
+            Line(line.spot, paced(line.speech), spokenFrames = line.spokenFrames)
+        } else {
+            line
+        }
         staged.addLast(l)
         val wasEmpty = queued.isEmpty()
         feedTrack()
@@ -1077,8 +1089,9 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             val t = track
             if (t != null) {
                 val head = runCatching { t.playbackHeadPosition.toLong() and 0xffffffffL }.getOrDefault(0)
-                val heard = ((head - l.startFrame).coerceIn(0, l.speech.samples.size.toLong())).toDouble() / l.speech.rate
-                onSentence?.invoke(l.spot, l.speech.seconds / rate * 1000, heard / rate * 1000, state == State.Playing)
+                val heard = (head - l.startFrame).coerceIn(0, l.spokenFrames.toLong())
+                val millisecondsPerFrame = 1000.0 / l.speech.rate / rate
+                onSentence?.invoke(l.spot, l.spokenFrames * millisecondsPerFrame, heard * millisecondsPerFrame, state == State.Playing)
                 return
             }
         }

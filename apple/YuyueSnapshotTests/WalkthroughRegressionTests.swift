@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import SwiftUI
 import Testing
@@ -5,6 +6,34 @@ import YuyueCore
 @testable import Yuyue
 
 struct WalkthroughRegressionTests {
+    @Test func `synthesized speech keeps natural pauses and drops excess tail silence`() throws {
+        let rate = Int(Speech.format.sampleRate)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: Speech.format, frameCapacity: AVAudioFrameCount(rate * 3)))
+        let samples = try #require(buffer.floatChannelData?.pointee)
+        let spokenFrames = rate
+        let shortTailFrames = rate / 4
+        buffer.frameLength = buffer.frameCapacity
+        samples.update(repeating: 0, count: Int(buffer.frameLength))
+        samples.update(repeating: 0.2, count: rate / 4)
+        // A quiet syllable after an internal pause still belongs to the sentence.
+        samples.advanced(by: spokenFrames - rate / 10).update(repeating: 0.003, count: rate / 10)
+
+        let padded = Speech(buffer: buffer)
+        let shortened = padded.trimmingExcessTrailingSilence()
+        let shortenedSamples = try #require(shortened.buffer.floatChannelData?.pointee)
+        #expect(shortened.buffer.frameLength == AVAudioFrameCount(spokenFrames + rate * 15 / 100))
+        #expect(shortenedSamples[rate / 2] == 0)
+        #expect(shortenedSamples[spokenFrames - 1] == 0.003)
+        #expect(padded.buffer.frameLength == AVAudioFrameCount(rate * 3))
+
+        let brief = try #require(AVAudioPCMBuffer(pcmFormat: Speech.format, frameCapacity: AVAudioFrameCount(spokenFrames + shortTailFrames)))
+        brief.frameLength = brief.frameCapacity
+        let briefSamples = try #require(brief.floatChannelData?.pointee)
+        briefSamples.update(from: samples, count: Int(brief.frameLength))
+        let natural = Speech(buffer: brief)
+        #expect(natural.trimmingExcessTrailingSilence() === natural)
+    }
+
     @Test func `iPad portrait stays single column while landscape uses two columns`() {
         // iPad Pro 13" portrait: 1032 x 1376 (>= 880 wide, but taller than wide) -> 1 column
         #expect(
