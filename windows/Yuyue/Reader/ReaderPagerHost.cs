@@ -229,6 +229,18 @@ public sealed class ReaderPagerHost : IDisposable
     }
 
     /// <summary>
+    /// Wires prev/next preview chapters for scrolled continuous reading on the active slot.
+    /// Typography is already baked into the section HTML, so this is the only post-ready
+    /// work a freshly loaded chapter still needs before jumping to an anchor.
+    /// </summary>
+    public Task SyncContinuousNeighborsAsync()
+    {
+        if (_disposed || _current is not { Section: uint section } slot)
+            return Task.CompletedTask;
+        return ConfigureContinuousNeighborsAsync(slot.Host, section);
+    }
+
+    /// <summary>
     /// Preloads <c>previousSection</c> (joined to its last page) and <c>nextSection</c> (joined to page 0)
     /// into idle pooled WebView2 slots after the current section settles.
     /// </summary>

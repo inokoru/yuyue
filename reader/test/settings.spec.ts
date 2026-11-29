@@ -81,6 +81,16 @@ test('font size steps keep the reading position on screen and come back to the s
   expect(await currentPage(page)).toBe(5);
 });
 
+test('reapplying the same settings does not force another layout', async ({ page }) => {
+  await open(page, 'hlm/s/2.html');
+  await apply(page, { fontSize: 20, margin: 32 });
+  await clearMessages(page);
+  await apply(page, { fontSize: 20, margin: 32 });
+  expect((await messages(page, 'layout')).length).toBe(0);
+  await apply(page, { fontSize: 24 });
+  expect((await messages(page, 'layout')).length).toBe(1);
+});
+
 test.describe('wide', () => {
   test.use({ viewport: { width: 1180, height: 820 } });
   test('paper, font, columns, margins and spacing keep it too', async ({ page }) => {

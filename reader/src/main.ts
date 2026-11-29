@@ -211,9 +211,15 @@ const api = {
       : anchorNow();
     const changed = applyToRoot(s);
     const mode = L.mode();
+    // Already paginated but still showing a continuous neighbour strip: take it down.
+    // configure() is a no-op when the strip is already gone.
+    let toreDownContinuous = false;
     if (mode === 'paginated' && document.documentElement.hasAttribute('data-yy-continuous'))
-      continuous.configure(content, null, null);
+      toreDownContinuous = !!continuous.configure(content, null, null);
     if (changed) continuous.applySettings(s);
+    // Section HTML already carries typography from core. Native often re-applies the same
+    // payload on ready; skip the forced relayout when nothing actually changed.
+    if (!changed && !toreDownContinuous) return;
     relayout(anchor, true);
     // Into paginated mode: from here on the position is the page's (its first sentence start), as
     // after a page turn, so it names the sentence native will save for this page.

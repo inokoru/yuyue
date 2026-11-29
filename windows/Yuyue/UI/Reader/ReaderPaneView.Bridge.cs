@@ -65,7 +65,8 @@ public sealed partial class ReaderPaneView
         DismissOverlays();
         UpdateHeaderAndStatus();
         _pager.OpenSection(section, forceReload, joinAtEnd: _pendingEndOfSection, continuousCarry: continuousCarry);
-        if (_leftPaneOpen && _leftPaneTab == "toc") RenderLeftPane();
+        // Rebuilding the whole TOC tree here froze the UI on large books. Just move the current mark.
+        if (_leftPaneOpen && _leftPaneTab == "toc") UpdateTocCurrentHighlight();
     }
 
     private async Task LoadSpokenSentencesAsync(uint section, long navigation)
@@ -416,7 +417,9 @@ public sealed partial class ReaderPaneView
                         long navigation = _sectionNavigation;
                         var host = _pager.Current;
                         if (msg.Section != sectionAtStart) return;
-                        await PushSettingsToReaderAsync(save: false);
+                        // Do not re-apply typography here: core already wrote it into the HTML, and
+                        // applySettings used to force a full relayout before the TOC/search jump.
+                        await _pager.SyncContinuousNeighborsAsync();
                         if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return;
                         if (_pendingTocTarget is { } target && target.Section == sectionAtStart)
                         {

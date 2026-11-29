@@ -22,6 +22,7 @@ namespace Yuyue.UI.Reader;
 public sealed partial class ReaderPaneView
 {
     private string _tocFilterQuery = "";
+    private StackPanel? _tocListStack;
     private string _inBookSearchQuery = "";
     private IReadOnlyList<SearchHit> _searchHits = [];
     private int _activeSearchHitIdx = -1;
@@ -166,6 +167,7 @@ public sealed partial class ReaderPaneView
         filterBox.Margin = new Thickness(10, 0, 10, 8);
         filterBox.Padding = new Thickness(9, 0, 4, 0);
         var listStack = new StackPanel { Spacing = 2, Padding = new Thickness(8, 2, 8, 24) };
+        _tocListStack = listStack;
 
         void PopulateToc(string q)
         {
@@ -193,21 +195,7 @@ public sealed partial class ReaderPaneView
                 }
             }
 
-            if (activeBtn is not null)
-            {
-                activeBtn.Loaded += (_, _) =>
-                {
-                    try
-                    {
-                        activeBtn.StartBringIntoView(new BringIntoViewOptions
-                        {
-                            AnimationDesired = false,
-                            VerticalAlignmentRatio = 0.35,
-                        });
-                    }
-                    catch { }
-                };
-            }
+            BringTocButtonIntoView(activeBtn, whenLoaded: true);
         }
 
         filterBox.TextChanged += (_, _) =>
@@ -230,28 +218,20 @@ public sealed partial class ReaderPaneView
         return g;
     }
 
+    private sealed class TocRowState
+    {
+        public required uint Section { get; init; }
+        public required string? Anchor { get; init; }
+        public bool IsCurrent { get; set; }
+    }
+
     private Button AddTocButton(StackPanel host, string title, ushort depth, uint section, string? anchor, bool isCur, YYPalette p, YYTintColors tc)
     {
         var rowHost = new Grid();
-        if (isCur)
-        {
-            rowHost.Children.Add(new Border
-            {
-                Width = 3,
-                Height = 14,
-                CornerRadius = new CornerRadius(1.5),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(-8, 0, 0, 0),
-                Background = ThemeHelper.Brush(tc.Accent),
-            });
-        }
         rowHost.Children.Add(L10n.Skip(new TextBlock
         {
             Text = title,
             FontSize = 12.5,
-            FontWeight = isCur ? FontWeights.SemiBold : FontWeights.Normal,
-            Foreground = ThemeHelper.Brush(isCur ? tc.Accent : p.T1),
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
         }));
@@ -263,10 +243,11 @@ public sealed partial class ReaderPaneView
             Padding = new Thickness(12 + Math.Min(3, (int)depth) * 14, 7, 10, 7),
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(0),
-            Background = isCur ? ThemeHelper.Brush(tc.Soft) : new SolidColorBrush(Colors.Transparent),
             UseSystemFocusVisuals = false,
             Content = rowHost,
+            Tag = new TocRowState { Section = section, Anchor = anchor, IsCurrent = isCur },
         };
+        ApplyTocButtonStyle(btn, isCur, p, tc);
         btn.Click += async (_, _) =>
         {
             PushHistoryPoint();
@@ -275,6 +256,99 @@ public sealed partial class ReaderPaneView
         };
         host.Children.Add(btn);
         return btn;
+    }
+
+    private static void ApplyTocButtonStyle(Button btn, bool isCur, YYPalette p, YYTintColors tc)
+    {
+        btn.Background = isCur ? ThemeHelper.Brush(tc.Soft) : new SolidColorBrush(Colors.Transparent);
+        if (btn.Content is not Grid rowHost) return;
+
+        Border? bar = null;
+        TextBlock? title = null;
+        foreach (var child in rowHost.Children)
+        {
+            if (child is Border b) bar = b;
+            else if (child is TextBlock t) title = t;
+        }
+
+        if (title is not null)
+        {
+            title.FontWeight = isCur ? FontWeights.SemiBold : FontWeights.Normal;
+            title.Foreground = ThemeHelper.Brush(isCur ? tc.Accent : p.T1);
+        }
+
+        if (isCur)
+        {
+            if (bar is null)
+            {
+                bar = new Border
+                {
+                    Width = 3,
+                    Height = 14,
+                    CornerRadius = new CornerRadius(1.5),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(-8, 0, 0, 0),
+                };
+                rowHost.Children.Insert(0, bar);
+            }
+            bar.Background = ThemeHelper.Brush(tc.Accent);
+        }
+        else if (bar is not null)
+        {
+            rowHost.Children.Remove(bar);
+        }
+    }
+
+    private static void BringTocButtonIntoView(Button? btn, bool whenLoaded = false)
+    {
+        if (btn is null) return;
+        void Go()
+        {
+            try
+            {
+                btn.StartBringIntoView(new BringIntoViewOptions
+                {
+                    AnimationDesired = false,
+                    VerticalAlignmentRatio = 0.35,
+                });
+            }
+            catch { }
+        }
+        if (whenLoaded)
+            btn.Loaded += (_, _) => Go();
+        else
+            Go();
+    }
+
+    /// <summary>
+    /// Moves the current-chapter mark without tearing down the TOC tree. Building a Button
+    /// per chapter on every jump was the main UI hitch on long tables of contents.
+    /// </summary>
+    private void UpdateTocCurrentHighlight()
+    {
+        if (_tocListStack is null || _tocListStack.Parent is null)
+        {
+            RenderLeftPane();
+            return;
+        }
+
+        bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var p = ThemeHelper.Palette(dark);
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        Button? firstCurrent = null;
+        foreach (var child in _tocListStack.Children)
+        {
+            if (child is not Button btn || btn.Tag is not TocRowState state) continue;
+            bool isCur = state.Section == _currentSection;
+            if (state.IsCurrent != isCur)
+            {
+                state.IsCurrent = isCur;
+                ApplyTocButtonStyle(btn, isCur, p, tc);
+            }
+            if (isCur && firstCurrent is null) firstCurrent = btn;
+        }
+        BringTocButtonIntoView(firstCurrent);
     }
 
     private Grid BuildBookmarksPane(bool dark)
