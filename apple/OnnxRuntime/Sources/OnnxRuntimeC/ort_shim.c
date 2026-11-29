@@ -1,5 +1,6 @@
 #include "ort_shim.h"
 
+#include <TargetConditionals.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,7 +10,6 @@
 struct YYOrtZipVoice {
     const OrtApi *api;
     OrtEnv *env;
-    OrtSessionOptions *opts;
     OrtSession *enc;
     OrtSession *dec;
     OrtSession *voc;
@@ -22,6 +22,40 @@ static int check_ok(const OrtApi *api, OrtStatus *st) {
         return 0;
     }
     return 1;
+}
+
+static int open_voice_session(const OrtApi *api, OrtEnv *env, const char *path,
+                              int32_t num_threads, int prefer_xnnpack, OrtSession **session) {
+    OrtSessionOptions *options = NULL;
+    if (!check_ok(api, api->CreateSessionOptions(&options))) return 0;
+
+    int32_t threads = num_threads > 0 ? num_threads : 2;
+    (void)check_ok(api, api->SetIntraOpNumThreads(options, threads));
+    (void)check_ok(api, api->SetInterOpNumThreads(options, 1));
+    (void)check_ok(api, api->DisableCpuMemArena(options));
+    (void)check_ok(api, api->DisableMemPattern(options));
+    (void)check_ok(api, api->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL));
+
+    int opened = 0;
+#if TARGET_OS_IOS
+    OrtSessionOptions *accelerated = NULL;
+    if (prefer_xnnpack && check_ok(api, api->CloneSessionOptions(options, &accelerated))) {
+        char thread_count[16];
+        snprintf(thread_count, sizeof(thread_count), "%d", threads);
+        const char *keys[] = {"intra_op_num_threads"};
+        const char *values[] = {thread_count};
+        // CPU nodes still use the ORT pool. Keep that pool idle while XNNPACK is running.
+        opened = check_ok(api, api->AddSessionConfigEntry(accelerated, "session.intra_op.allow_spinning", "0")) &&
+                 check_ok(api, api->SessionOptionsAppendExecutionProvider(accelerated, "XNNPACK", keys, values, 1)) &&
+                 check_ok(api, api->CreateSession(env, path, accelerated, session));
+        api->ReleaseSessionOptions(accelerated);
+    }
+#else
+    (void)prefer_xnnpack;
+#endif
+    if (!opened) opened = check_ok(api, api->CreateSession(env, path, options, session));
+    api->ReleaseSessionOptions(options);
+    return opened;
 }
 
 static uint64_t splitmix64(uint64_t *state) {
@@ -63,21 +97,10 @@ YYOrtZipVoice *yy_ort_open(const char *encoder_path,
         yy_ort_close(h);
         return NULL;
     }
-    if (!check_ok(api, api->CreateSessionOptions(&h->opts))) {
-        yy_ort_close(h);
-        return NULL;
-    }
-    int32_t threads = num_threads > 0 ? num_threads : 2;
-    (void)check_ok(api, api->SetIntraOpNumThreads(h->opts, threads));
-    (void)check_ok(api, api->SetInterOpNumThreads(h->opts, 1));
-    (void)check_ok(api, api->DisableCpuMemArena(h->opts));
-    (void)check_ok(api, api->DisableMemPattern(h->opts));
-    (void)check_ok(api, api->SetSessionGraphOptimizationLevel(h->opts, ORT_ENABLE_ALL));
-
     if (!check_ok(api, api->CreateCpuMemoryInfo(OrtDeviceAllocator, OrtMemTypeDefault, &h->mem)) ||
-        !check_ok(api, api->CreateSession(h->env, encoder_path, h->opts, &h->enc)) ||
-        !check_ok(api, api->CreateSession(h->env, decoder_path, h->opts, &h->dec)) ||
-        !check_ok(api, api->CreateSession(h->env, vocos_path, h->opts, &h->voc))) {
+        !open_voice_session(api, h->env, encoder_path, num_threads, 0, &h->enc) ||
+        !open_voice_session(api, h->env, decoder_path, num_threads, 1, &h->dec) ||
+        !open_voice_session(api, h->env, vocos_path, num_threads, 0, &h->voc)) {
         yy_ort_close(h);
         return NULL;
     }
@@ -92,7 +115,6 @@ void yy_ort_close(YYOrtZipVoice *h) {
         if (h->dec) api->ReleaseSession(h->dec);
         if (h->enc) api->ReleaseSession(h->enc);
         if (h->mem) api->ReleaseMemoryInfo(h->mem);
-        if (h->opts) api->ReleaseSessionOptions(h->opts);
         if (h->env) api->ReleaseEnv(h->env);
     }
     free(h);
@@ -281,7 +303,6 @@ void yy_ort_free_spec(YYVocosSpec *spec) {
 struct YYOrtKokoro {
     const OrtApi *api;
     OrtEnv *env;
-    OrtSessionOptions *opts;
     OrtSession *sess;
     OrtMemoryInfo *mem;
     char *voices_path;
@@ -306,19 +327,8 @@ YYOrtKokoro *yy_ort_kokoro_open(const char *model_path,
     }
 
     if (!check_ok(api, api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "yuyue-kokoro", &h->env)) ||
-        !check_ok(api, api->CreateSessionOptions(&h->opts))) {
-        yy_ort_kokoro_close(h);
-        return NULL;
-    }
-    int32_t threads = num_threads > 0 ? num_threads : 2;
-    (void)check_ok(api, api->SetIntraOpNumThreads(h->opts, threads));
-    (void)check_ok(api, api->SetInterOpNumThreads(h->opts, 1));
-    (void)check_ok(api, api->DisableCpuMemArena(h->opts));
-    (void)check_ok(api, api->DisableMemPattern(h->opts));
-    (void)check_ok(api, api->SetSessionGraphOptimizationLevel(h->opts, ORT_ENABLE_ALL));
-
-    if (!check_ok(api, api->CreateCpuMemoryInfo(OrtDeviceAllocator, OrtMemTypeDefault, &h->mem)) ||
-        !check_ok(api, api->CreateSession(h->env, model_path, h->opts, &h->sess))) {
+        !check_ok(api, api->CreateCpuMemoryInfo(OrtDeviceAllocator, OrtMemTypeDefault, &h->mem)) ||
+        !open_voice_session(api, h->env, model_path, num_threads, 0, &h->sess)) {
         yy_ort_kokoro_close(h);
         return NULL;
     }
@@ -331,7 +341,6 @@ void yy_ort_kokoro_close(YYOrtKokoro *h) {
     if (api) {
         if (h->sess) api->ReleaseSession(h->sess);
         if (h->mem) api->ReleaseMemoryInfo(h->mem);
-        if (h->opts) api->ReleaseSessionOptions(h->opts);
         if (h->env) api->ReleaseEnv(h->env);
     }
     free(h->voices_path);

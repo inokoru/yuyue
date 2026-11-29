@@ -3,11 +3,9 @@ package app.yuyue.speech
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
-import android.os.Process
 import app.yuyue.YuyueApp
 import app.yuyue.t
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -23,7 +21,6 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
 import java.security.MessageDigest
-import java.util.concurrent.Executors
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -184,12 +181,7 @@ class CardVoice(
             }
         }
 
-        internal val dispatcher = Executors.newSingleThreadExecutor { r ->
-            Thread({
-                runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
-                r.run()
-            }, "yuyue-cardvoice").apply { isDaemon = true }
-        }.asCoroutineDispatcher()
+        internal val dispatcher = OfflineVoiceInference.dispatcher("yuyue-cardvoice")
 
         private val inferLock = Mutex()
         private var loaded: Sessions? = null
@@ -209,21 +201,18 @@ class CardVoice(
             loaded?.let { if (it.dirPath == dir.path) return it }
             loaded?.close()
             loaded = null
+            val opened = mutableListOf<OrtSession>()
             return runCatching {
                 val env = OrtEnvironment.getEnvironment()
-                // Keep intra-op threads capped so UI and WebView rendering stay responsive on mobile/tablets.
-                val threads = minOf(2, maxOf(1, Runtime.getRuntime().availableProcessors() / 2))
-                fun makeOptions() = OrtSession.SessionOptions().apply {
-                    setCPUArenaAllocator(false)
-                    setMemoryPatternOptimization(false)
-                    runCatching { addConfigEntry("session.use_env_allocators", "0") }
-                    setIntraOpNumThreads(threads)
+                fun open(name: String, accelerate: Boolean = false): OrtSession {
+                    return OfflineVoiceInference.openSession(env, File(dir, name), accelerate).also { opened.add(it) }
                 }
-                val enc = makeOptions().use { env.createSession(File(dir, "encoder.int8.onnx").path, it) }
-                val dec = makeOptions().use { env.createSession(File(dir, "decoder.int8.onnx").path, it) }
-                val voc = makeOptions().use { env.createSession(File(dir, "vocos_24khz.onnx").path, it) }
+                val enc = open("encoder.int8.onnx")
+                val dec = open("decoder.int8.onnx", accelerate = true)
+                val voc = open("vocos_24khz.onnx")
                 Sessions(dir.path, enc, dec, voc)
             }.onFailure {
+                opened.forEach { session -> runCatching { session.close() } }
                 android.util.Log.e("CardVoice", "Failed to open ZipVoice ONNX sessions", it)
             }.getOrNull()?.also { loaded = it }
         }

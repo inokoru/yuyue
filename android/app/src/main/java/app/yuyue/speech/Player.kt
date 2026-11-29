@@ -29,9 +29,9 @@ import uniffi.yuyue_core.YuyueCore
 /**
  * Reads a book aloud one sentence at a time, for every voice alike, as on
  * Apple. A sentence is rendered to audio before it plays, so its length is known exactly and the
- * ink line keeps pace with the voice. Two sentences are kept rendered ahead, so sentences and
- * chapters follow one another without a gap. Speed is applied while playing (pitch kept). The
- * notification and lock screen show the book and take play, pause, next and previous sentence.
+ * ink line keeps pace with the voice. The player prepares upcoming sentences while the current
+ * one plays, with extra buffering for on-device neural voices. Speed is applied while playing
+ * (pitch kept). The notification and lock screen show the book and take playback controls.
  */
 class Player(private val context: Context, private val core: YuyueCore, val detail: BookDetail, script: Script? = null) {
     /** What is read, one section after another: a book's chapters from the core, or a PDF's
@@ -202,7 +202,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     private var chapterLayer: Pair<Int, uniffi.yuyue_core.DramaLayer>? = null
     private var chapterLiveAllMade: Pair<Int, Boolean>? = null
     private var lastRenderedSection: Int? = null
-    private var lastUsingCardVoice = false
+    private var lastUsingNeuralVoice = false
     private var ttsTrackedForSession = false
 
     /** Starts reading at `position`, or at the first sentence after it with something to read.
@@ -546,7 +546,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         chapterLayer = null
         chapterLiveAllMade = null
         lastRenderedSection = null
-        lastUsingCardVoice = false
+        lastUsingNeuralVoice = false
         runCatching { app.yuyue.YuyueApp.instance.library.recordingFetch.applyPendingCards(detail.summary.id) }
             .getOrNull()?.let { if (it) roles?.reload() }
         track?.let {
@@ -596,11 +596,15 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     private fun shouldKeepRendering(g: Int, token: Int): Boolean {
         if (generation != g || renderToken != token || state == State.Paused || state == State.Stopped) return false
         val buffered = queued.size + staged.size
-        if (buffered == 0) return true
-        if (!lastUsingCardVoice) return buffered <= AHEAD
-        if (buffered >= CARD_AHEAD_MAX) return false
-        val target = targetAheadSeconds(currentThermalStatus())
-        return if (target <= 0.0) buffered <= AHEAD else queuedAheadSeconds() < target
+        if (buffered <= AHEAD) return true
+        if (!lastUsingNeuralVoice || buffered >= NEURAL_AHEAD_MAX) return false
+        return queuedAheadSeconds() < targetAheadSeconds(currentThermalStatus())
+    }
+
+    private fun usesNeuralVoice(voice: BookVoice): Boolean = when (voice) {
+        is KokoroVoice, is CardVoice -> true
+        is TunedVoice -> usesNeuralVoice(voice.base)
+        else -> false
     }
 
     /** Renders sentences until enough are queued. */
@@ -646,7 +650,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                 }
                 // 听读书: the narrator's own voice where the recording has the sentence.
                 narrator?.takeIf { it.has(s.section, s.sentence) }?.let { n ->
-                    lastUsingCardVoice = false
+                    lastUsingNeuralVoice = false
                     val word = startWord?.takeIf { it.first == s }?.second
                     startWord = null
                     val speech = kotlinx.coroutines.withContext(Dispatchers.IO) { n.speech(s.section, s.sentence, word) }
@@ -680,7 +684,9 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                         l
                     }
                     val chosenNarrator = savedVoiceId(language).ifEmpty { null }
-                    lastUsingCardVoice = (layer == uniffi.yuyue_core.DramaLayer.LIVE) && LiveVoiceModel.canRun(lib.dataDir)
+                    val usesLiveModel = layer == uniffi.yuyue_core.DramaLayer.LIVE && LiveVoiceModel.canRun(lib.dataDir)
+                    lastUsingNeuralVoice = layer == uniffi.yuyue_core.DramaLayer.LIVE &&
+                        (usesLiveModel || chosenNarrator?.startsWith("kokoro.") == true)
                     val played: Speech? = try {
                         when (layer) {
                             uniffi.yuyue_core.DramaLayer.STUDIO -> {
@@ -710,7 +716,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                     if (played != null) {
                         if (!ttsTrackedForSession) {
                             ttsTrackedForSession = true
-                            val engine = if (lastUsingCardVoice) "other" else app.yuyue.analytics.AirTraffic.ttsEngineForVoiceId(chosenNarrator)
+                            val engine = if (usesLiveModel) "other" else app.yuyue.analytics.AirTraffic.ttsEngineForVoiceId(chosenNarrator)
                             app.yuyue.analytics.AirTraffic.trackTtsStarted(engine, "reader")
                         }
                         nextToRender = after(s)
@@ -731,7 +737,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                     return@launch
                 }
                 if (segPlan != null) {
-                    lastUsingCardVoice = segPlan.any { seg -> seg.voice is CardVoice || (seg.voice is TunedVoice && seg.voice.base is CardVoice) }
+                    lastUsingNeuralVoice = segPlan.any { usesNeuralVoice(it.voice) }
                     val speech = try {
                         roles?.renderSegments(segPlan, language)
                     } catch (e: kotlinx.coroutines.CancellationException) {
@@ -780,8 +786,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                     missingVoice = name
                     return@launch
                 }
-                val isCard = voice is CardVoice || (voice is TunedVoice && voice.base is CardVoice)
-                lastUsingCardVoice = isCard
+                lastUsingNeuralVoice = usesNeuralVoice(voice)
                 if (voice is CloudVoice && roles?.any != true) fetchAhead(voice, s, language)
                 val speech = try {
                     voice.render(text(s), language)
@@ -1238,7 +1243,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         /** The timer's fade, in ms. */
         const val FADE_MS = 20_000L
         private const val AHEAD = 2
-        private const val CARD_AHEAD_MAX = 3
+        private const val NEURAL_AHEAD_MAX = 8
         private const val NODE_AHEAD = 2
         internal const val THERMAL_SEVERE = 3
         internal const val THERMAL_CRITICAL = 4

@@ -186,8 +186,7 @@ final class Player {
     @ObservationIgnored private var resumedAt: Date?
     /// Timestamp when playback was paused, used for Smart Rewind on resume after a long break.
     @ObservationIgnored private var pausedAt: Date?
-    /// Offline/Kokoro pre-render window: deeper than cloud to keep multi-character dialogue gapless.
-    private static let offlineAhead = 5
+    @ObservationIgnored private var buffering = Buffering.standard
     /// Pause duration (seconds) after which Smart Rewind gently replays/backs up one sentence.
     private static let smartRewindThreshold: TimeInterval = 90
     @ObservationIgnored private var texts: [UInt32: [String]] = [:]
@@ -209,10 +208,7 @@ final class Player {
     @ObservationIgnored private var loadingTime: BackgroundTime?
     #endif
     private static weak var remoteOwner: Player?
-    private static let ahead = 2
     private static let nodeAhead = 2
-    private static let liveAheadNormalSeconds: Double = 60
-    private static let liveAheadSeriousSeconds: Double = 15
     private static let studioEngineID = "studio-qwen3tts-1.7b-1"
 
     /// For 听成一部剧's clips.
@@ -363,6 +359,7 @@ final class Player {
         #endif
         guard state == .playing || state == .loading else { return }
         // 暂停即停预合成与云端预取，不继续在后台占算力、电量或额度。
+        renderToken += 1
         rendering?.cancel()
         rendering = nil
         cancelFetchAhead()
@@ -530,6 +527,35 @@ final class Player {
 
     // MARK: The queue
 
+    nonisolated enum Buffering: Int {
+        case standard, system, kokoro, voiceCard
+
+        init(voice: any Voice) {
+            switch voice {
+            case let tuned as TunedVoice: self.init(voice: tuned.base)
+            case is CardVoice: self = .voiceCard
+            case is KokoroVoice: self = .kokoro
+            case is SystemVoice: self = .system
+            default: self = .standard
+            }
+        }
+
+        func wantsMore(count: Int, seconds: @autoclosure () -> Double, thermal: ProcessInfo.ThermalState) -> Bool {
+            if count <= 2 { return true }
+            if thermal == .critical { return false }
+            switch self {
+            case .standard:
+                return false
+            case .system:
+                return count <= 5
+            case .kokoro:
+                return count < 12 && seconds() < (thermal == .serious ? 8 : 20)
+            case .voiceCard:
+                return count < 40 && seconds() < (thermal == .serious ? 15 : 60)
+            }
+        }
+    }
+
     private func cancelFetchAhead() {
         fetchingAhead?.task.cancel()
         fetchingAhead = nil
@@ -545,6 +571,7 @@ final class Player {
         node.stop()
         queued = []
         staged = []
+        buffering = .standard
         started = false
         nextToRender = nil
         heard = 0
@@ -577,32 +604,10 @@ final class Player {
         return (firstLeft + rest) / Double(max(rate, 0.5))
     }
 
-    private func wantsMoreBuffered(at spot: Spot) -> Bool {
-        if state == .paused || state == .stopped { return false }
-        let buffered = queued.count + staged.count
-        if buffered == 0 { return true }
-        if buffered >= 40 { return false }
-        if narrated { return buffered <= Self.ahead }
-        if thermalState == .critical {
-            return buffered <= Self.ahead
-        }
-        let lang = language(of: spot.section)
-        let usesLiveModel: Bool
-        let usesLocalOffline: Bool
-        if DramaSynth.isDramaActive(core, detail.summary.id) {
-            usesLiveModel = dramaLayer(for: spot.section) == .live && LiveVoiceModel.isInstalled
-            usesLocalOffline = KokoroModel.isInstalled || LiveVoiceModel.isInstalled
-        } else {
-            let v = voice(for: lang, section: spot.section)
-            usesLiveModel = v is CardVoice
-            usesLocalOffline = v is KokoroVoice || v is SystemVoice
-        }
-        guard usesLiveModel else {
-            let limit = usesLocalOffline ? Self.offlineAhead : Self.ahead
-            return buffered <= limit
-        }
-        let target = thermalState == .serious ? Self.liveAheadSeriousSeconds : Self.liveAheadNormalSeconds
-        return queuedAheadSeconds() < target
+    private func wantsMoreBuffered() -> Bool {
+        guard state != .paused, state != .stopped else { return false }
+        let policy = narrated ? Buffering.standard : buffering
+        return policy.wantsMore(count: queued.count + staged.count, seconds: queuedAheadSeconds(), thermal: thermalState)
     }
 
     private func thermalChanged() {
@@ -664,9 +669,9 @@ final class Player {
         guard rendering == nil, state != .paused, state != .stopped else { return }
         let generation = generation
         let token = renderToken
-        rendering = Task { [weak self] in
+        rendering = Task(priority: .userInitiated) { [weak self] in
             while let self, self.generation == generation, self.renderToken == token, let spot = self.nextToRender {
-                guard self.wantsMoreBuffered(at: spot) else { break }
+                guard self.wantsMoreBuffered() else { break }
                 let language = self.language(of: spot.section)
                 if self.thermalState == .critical {
                     if self.thermalNotice == nil {
@@ -712,11 +717,19 @@ final class Player {
                     do {
                         switch layer {
                         case .studio:
+                            self.buffering = KokoroModel.isInstalled || LiveVoiceModel.isInstalled ? .system : .standard
                             speech = await Self.play(self.core, dir, book: self.detail.summary.id, spot)
                             if speech == nil, hasSpoken {
                                 throw DramaSynth.PlaybackError.studioClipMissing
                             }
                         case .live:
+                            if LiveVoiceModel.isInstalled {
+                                self.buffering = .voiceCard
+                            } else if chosenNarrator?.hasPrefix("kokoro.") == true || (chosenNarrator == nil && KokoroModel.isInstalled) {
+                                self.buffering = .kokoro
+                            } else {
+                                self.buffering = .standard
+                            }
                             speech = try await Self.playLive(self.core, dir, book: self.detail.summary.id, spot, language: language, narrator: chosenNarrator)
                         }
                     } catch {
@@ -750,6 +763,8 @@ final class Player {
                         return
                     }
                     if let segPlan {
+                        self.buffering = segPlan.map { Buffering(voice: $0.voice) }
+                            .max(by: { $0.rawValue < $1.rawValue }) ?? .standard
                         do {
                             speech = try await BookRoles.renderSegments(segPlan, language: language)
                             if !self.ttsTrackedForRun {
@@ -778,6 +793,7 @@ final class Player {
                             self.failed(String(localized: "这台设备还没有\(name)声音。在设置的“辅助功能 › 朗读内容”里可以下载一个。"))
                             return
                         }
+                        self.buffering = Buffering(voice: voice)
                         if let cloud = voice as? CloudVoice { self.fetchAhead(cloud, from: spot, language: language) }
                         do {
                             speech = try await voice.render(self.text(at: spot), language: language)

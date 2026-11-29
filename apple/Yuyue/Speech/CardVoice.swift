@@ -190,10 +190,21 @@ nonisolated struct CardVoice: Voice {
 actor LiveVoiceEngine {
     static let shared = LiveVoiceEngine()
 
-    private struct PromptKey: Hashable {
+    private struct PromptKey: Equatable {
         let cardID: String
         let version: UInt32
         let style: CardStyle
+        let path: String
+        let modifiedAt: Date?
+        let text: String
+        let language: String
+    }
+
+    private struct SentenceKey: Equatable {
+        let prompt: PromptKey
+        let language: String
+        let text: String
+        let expectedRate: Float
     }
 
     private static let numSteps: Int32 = 3
@@ -201,11 +212,14 @@ actor LiveVoiceEngine {
     private static let guidanceScale: Float = 3.0
     private static let clauseGapSamples = Int(0.12 * 24_000) // 段间留 0.12 秒静音
     private static let maxCachedPrompts = 16
+    private static let maxCachedSentences = 16
+    private static let maxCachedSentenceSamples = 12 * 24_000
 
     private var openDir: URL?
     private nonisolated(unsafe) var handle: OpaquePointer?
     private var timesteps: [Float] = []
     private var promptLRU: [(key: PromptKey, prompt: ZipVoicePrompt)] = []
+    private var sentenceLRU: [(key: SentenceKey, samples: [Float])] = []
 
     deinit {
         if let handle {
@@ -228,13 +242,19 @@ actor LiveVoiceEngine {
               let resolved = core.cardClipResolved(bookId: bookID, id: card.id, style: style) else {
             return nil
         }
-        let prompt = try cachedPrompt(
-            core: core,
-            key: PromptKey(cardID: card.id, version: card.version, style: resolved.style),
-            path: resolved.file,
-            text: resolved.text,
-            lang: card.lang
+        let reference = URL(filePath: resolved.file)
+        let modifiedAt = (try? reference.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        let promptKey = PromptKey(
+            cardID: card.id, version: card.version, style: resolved.style, path: resolved.file,
+            modifiedAt: modifiedAt, text: resolved.text, language: card.lang
         )
+        let sentenceKey = SentenceKey(prompt: promptKey, language: language, text: text, expectedRate: card.rate)
+        if let index = sentenceLRU.firstIndex(where: { $0.key == sentenceKey }) {
+            let entry = sentenceLRU.remove(at: index)
+            sentenceLRU.insert(entry, at: 0)
+            return entry.samples
+        }
+        let prompt = try cachedPrompt(core: core, key: promptKey)
         let baseSeed = Self.seed(for: card.id, version: card.version, style: resolved.style, text: text)
         var bestAudible: [Float]?
         for attempt in 0 ..< 3 {
@@ -255,8 +275,14 @@ actor LiveVoiceEngine {
                 lang: language,
                 expectedRate: card.rate
             ) {
+                if modifiedAt != nil, samples.count <= Self.maxCachedSentenceSamples {
+                    sentenceLRU.insert((sentenceKey, samples), at: 0)
+                    if sentenceLRU.count > Self.maxCachedSentences { sentenceLRU.removeLast() }
+                }
+                try Task.checkCancellation()
                 return samples
             }
+            try Task.checkCancellation()
             if bestAudible == nil, Self.isAudible(samples) {
                 bestAudible = samples
             }
@@ -332,6 +358,8 @@ actor LiveVoiceEngine {
             self.handle = nil
             openDir = nil
         }
+        promptLRU.removeAll()
+        sentenceLRU.removeAll()
         let enc = dir.appending(path: "encoder.int8.onnx").path(percentEncoded: false)
         let dec = dir.appending(path: "decoder.int8.onnx").path(percentEncoded: false)
         let voc = dir.appending(path: "vocos_24khz.onnx").path(percentEncoded: false)
@@ -355,19 +383,13 @@ actor LiveVoiceEngine {
         return opened
     }
 
-    private func cachedPrompt(
-        core: YuyueCore,
-        key: PromptKey,
-        path: String,
-        text: String,
-        lang: String
-    ) throws -> ZipVoicePrompt {
+    private func cachedPrompt(core: YuyueCore, key: PromptKey) throws -> ZipVoicePrompt {
         if let idx = promptLRU.firstIndex(where: { $0.key == key }) {
             let entry = promptLRU.remove(at: idx)
             promptLRU.insert(entry, at: 0)
             return entry.prompt
         }
-        let built = try core.liveVoicePrompt(path: path, text: text, lang: lang)
+        let built = try core.liveVoicePrompt(path: key.path, text: key.text, lang: key.language)
         promptLRU.insert((key, built), at: 0)
         if promptLRU.count > Self.maxCachedPrompts {
             promptLRU.removeLast(promptLRU.count - Self.maxCachedPrompts)

@@ -500,12 +500,11 @@ actor KokoroEngine {
         language: String
     ) throws -> [Float]? {
         try Task.checkCancellation()
-        guard let ort = ensureSession(core: core, dataDir: dataDir) else { return nil }
-
         let cacheURL = Self.cacheFile(speakerID: speaker.id, lang: language, text: text)
         if let cached = Self.readPCM(cacheURL) {
             return cached
         }
+        guard let ort = ensureSession(core: core, dataDir: dataDir) else { return nil }
 
         let clauses = core.kokoroClauses(text: text, lang: language)
         guard !clauses.isEmpty else { return nil }

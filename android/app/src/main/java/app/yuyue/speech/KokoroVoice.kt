@@ -10,7 +10,6 @@ import android.net.NetworkCapabilities
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import android.os.Process
 import app.yuyue.YuyueApp
 import app.yuyue.t
 import kotlinx.coroutines.CancellationException
@@ -18,7 +17,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -34,7 +32,6 @@ import java.nio.FloatBuffer
 import java.nio.LongBuffer
 import java.nio.channels.FileChannel
 import java.security.MessageDigest
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 
@@ -394,12 +391,7 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
             }
         }
 
-        internal val dispatcher = Executors.newSingleThreadExecutor { r ->
-            Thread({
-                runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
-                r.run()
-            }, "yuyue-kokoro").apply { isDaemon = true }
-        }.asCoroutineDispatcher()
+        internal val dispatcher = OfflineVoiceInference.dispatcher("yuyue-kokoro")
 
         private val lock = Mutex()
         private var loaded: Loaded? = null
@@ -420,15 +412,6 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
             loaded?.close()
             loaded = null
             return runCatching {
-                val env = OrtEnvironment.getEnvironment()
-                val threads = minOf(2, maxOf(1, Runtime.getRuntime().availableProcessors() / 2))
-                val session = OrtSession.SessionOptions().apply {
-                    setCPUArenaAllocator(false)
-                    setMemoryPatternOptimization(false)
-                    runCatching { addConfigEntry("session.use_env_allocators", "0") }
-                    setIntraOpNumThreads(threads)
-                }.use { env.createSession(File(dir, "model.int8.onnx").path, it) }
-
                 val voicesFile = File(dir, "voices.bin")
                 val mapped = RandomAccessFile(voicesFile, "r").use { raf ->
                     raf.channel.map(FileChannel.MapMode.READ_ONLY, 0L, voicesFile.length())
@@ -437,10 +420,10 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
                 val floats = mapped.asFloatBuffer()
                 val stride = STYLE_MAX_LEN * STYLE_DIM
                 val count = floats.capacity() / stride
-                if (count <= 0) {
-                    session.close()
-                    return null
-                }
+                if (count <= 0) return null
+                val session = OfflineVoiceInference.openSession(
+                    OrtEnvironment.getEnvironment(), File(dir, "model.int8.onnx"), accelerate = true,
+                )
                 Loaded(dir.path, session, floats, count)
             }.getOrNull()?.also { loaded = it }
         }

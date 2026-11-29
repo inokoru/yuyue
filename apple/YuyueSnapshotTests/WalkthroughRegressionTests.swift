@@ -602,6 +602,17 @@ struct WalkthroughRegressionTests {
 
     // MARK: - #59 Sleep timer precedence over single and range loop
 
+    @Test func `local speech lookahead covers short lines and shrinks when the device heats up`() {
+        let kokoro = Player.Buffering.kokoro
+        #expect(kokoro.wantsMore(count: 6, seconds: 6, thermal: .nominal))
+        #expect(!kokoro.wantsMore(count: 12, seconds: 6, thermal: .nominal))
+        #expect(!kokoro.wantsMore(count: 6, seconds: 20, thermal: .nominal))
+        #expect(!kokoro.wantsMore(count: 6, seconds: 8, thermal: .serious))
+        #expect(!kokoro.wantsMore(count: 6, seconds: 6, thermal: .critical))
+        #expect(Player.Buffering.voiceCard.wantsMore(count: 1, seconds: 21, thermal: .serious))
+        #expect(!Player.Buffering.standard.wantsMore(count: 3, seconds: 1, thermal: .nominal))
+    }
+
     @Test func `Player sleep timer takes precedence over single and range loops`() {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let expired = now.addingTimeInterval(-1)
