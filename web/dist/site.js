@@ -1185,27 +1185,80 @@
     }).join('\n\n');
   }
 
-  function replaceChangelogSections(html) {
-    const sections = Array.from(document.querySelectorAll('section[data-release]'));
-    if (!sections.length || !html) return false;
-    const first = sections[0];
-    const marker = document.createElement('div');
-    first.parentNode.insertBefore(marker, first);
-    sections.forEach((sec) => sec.remove());
-    marker.insertAdjacentHTML('afterend', html);
-    marker.remove();
+  function getChangelogHost() {
+    return document.querySelector('[data-changelog-list]');
+  }
+
+  function clearChangelogReleases() {
+    document.querySelectorAll('section[data-release]').forEach((sec) => sec.remove());
+  }
+
+  function ensureChangelogHost() {
+    const existing = getChangelogHost();
+    if (existing) return existing;
+    const first = document.querySelector('section[data-release]');
+    if (!first || !first.parentNode) return null;
+    const host = document.createElement('div');
+    host.setAttribute('data-changelog-list', '');
+    first.parentNode.insertBefore(host, first);
+    return host;
+  }
+
+  function changelogStatusCopy(kind) {
+    if (kind === 'loading') {
+      return '<span class="i18n-zh">正在加载更新记录…</span><span class="i18n-en">Loading updates…</span>';
+    }
+    return '<span class="i18n-zh">暂时无法加载更新记录，请稍后再试。</span><span class="i18n-en">Updates couldn’t be loaded right now. Please try again later.</span>';
+  }
+
+  function showChangelogStatus(kind) {
+    const host = ensureChangelogHost();
+    if (!host) return;
+    clearChangelogReleases();
+    let status = host.querySelector('[data-changelog-status]');
+    if (!status) {
+      status = document.createElement('p');
+      status.className = 'changelog-status';
+      status.setAttribute('data-changelog-status', '');
+      status.setAttribute('aria-live', 'polite');
+      host.appendChild(status);
+    }
+    status.hidden = false;
+    status.setAttribute('data-changelog-state', kind);
+    status.innerHTML = changelogStatusCopy(kind);
+  }
+
+  function setChangelogReleases(html) {
+    const host = ensureChangelogHost();
+    if (!host || !html) return false;
+    clearChangelogReleases();
+    const status = host.querySelector('[data-changelog-status]');
+    if (status) status.remove();
+    host.insertAdjacentHTML('beforeend', html);
     return true;
   }
 
-  function updateDownloadReleasePill(release) {
-    if (!release) return;
+  function clearDownloadReleasePill() {
     const ver = document.querySelector('.dl-release-ver');
     const date = document.querySelector('.dl-release-date');
-    if (ver) {
-      const raw = String(release.version || '').replace(/^v/i, '');
-      if (raw) ver.textContent = `v${raw}`;
+    const dot = document.querySelector('.dl-release-dot');
+    if (ver) ver.textContent = '';
+    if (date) date.textContent = '';
+    if (dot) dot.hidden = true;
+  }
+
+  function updateDownloadReleasePill(release) {
+    if (!release) {
+      clearDownloadReleasePill();
+      return;
     }
-    if (date && release.date) date.textContent = release.date;
+    const ver = document.querySelector('.dl-release-ver');
+    const date = document.querySelector('.dl-release-date');
+    const dot = document.querySelector('.dl-release-dot');
+    const raw = String(release.version || '').replace(/^v/i, '');
+    if (ver) ver.textContent = raw ? `v${raw}` : '';
+    if (date) date.textContent = release.date || '';
+    if (dot) dot.hidden = !(raw && release.date);
   }
 
   let changelogFilterCat = 'all';
@@ -1267,27 +1320,43 @@
   }
 
   async function loadOfficialChangelog() {
-    const hasReleases = Boolean(document.querySelector('section[data-release]'));
     const hasPill = Boolean(document.querySelector('.dl-release-ver, .dl-release-date'));
-    if (!hasReleases && !hasPill) return;
-    let markdown = null;
-    for (let i = 0; i < CHANGELOG_SOURCES.length; i += 1) {
-      try {
-        markdown = await fetchChangelogText(CHANGELOG_SOURCES[i]);
-        break;
-      } catch (_) {}
-    }
-    if (!markdown) return;
-    const releases = parseOfficialChangelog(markdown);
-    if (!releases.length) return;
-    if (hasReleases) {
-      const html = renderChangelogReleases(releases);
-      if (html) {
-        replaceChangelogSections(html);
+    const listHost = ensureChangelogHost();
+    if (!listHost && !hasPill) return false;
+
+    if (listHost) showChangelogStatus('loading');
+    if (hasPill) clearDownloadReleasePill();
+
+    try {
+      let markdown = null;
+      for (let i = 0; i < CHANGELOG_SOURCES.length; i += 1) {
+        try {
+          markdown = await fetchChangelogText(CHANGELOG_SOURCES[i]);
+          break;
+        } catch (_) {}
+      }
+      const releases = markdown ? parseOfficialChangelog(markdown) : [];
+      if (!releases.length) {
+        if (listHost) showChangelogStatus('failure');
+        if (hasPill) clearDownloadReleasePill();
+        return false;
+      }
+      if (listHost) {
+        const html = renderChangelogReleases(releases);
+        if (!html || !setChangelogReleases(html)) {
+          showChangelogStatus('failure');
+          if (hasPill) clearDownloadReleasePill();
+          return false;
+        }
         applyChangelogFilter(changelogFilterCat);
       }
+      if (hasPill) updateDownloadReleasePill(releases[0]);
+      return true;
+    } catch (_) {
+      if (listHost) showChangelogStatus('failure');
+      if (hasPill) clearDownloadReleasePill();
+      return false;
     }
-    if (hasPill) updateDownloadReleasePill(releases[0]);
   }
 
   initChangelogFilter();
