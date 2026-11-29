@@ -7,18 +7,16 @@ Each version has a section, newest first. The app's changelog page and update no
 ## 0.1.9 · 2026-11-29
 
 ### zh
-- 听书播放条可手势收起成角落小圆点：滑向哪边就停在哪边，暂停时也能收起，展开时由圆点平滑回到整条；「记下这句」「纠正读音」移入听书面板「更多」。
-- 自定义翻页音效设置与迷你试翻预览对齐，并改善连点试翻时的卡顿。
-- 睡眠定时改为独立子页；语音试听补齐加载、播放与失败状态，可点按停止；有声书空状态改为更开阔的布局。
-- 朗读更连贯：缩短离线与合成朗读的句间空白，息屏或锁屏时继续播放，并减轻 EPUB 翻页时的多余工作。
-- 跟读与书内工具：改进词典导入（.mdx 与同目录样式）、PDF 阅读，以及滚动模式下跨章阅读等体验。
+- 听书播放条可手势收起成角落小圆点（iOS / Android）：iOS 仅左右横滑，圆点停在滑向的那一侧；Android 可左右滑到对应一侧，也可下滑收起并停在上次的位置；暂停时也能收起，展开时由圆点平滑回到整条。
+- 朗读更连贯：全端（iOS / Android / macOS / Windows）缩短合成朗读的句间空白，iOS / macOS / Android 另缩短离线朗读间隙；iOS / Android 息屏或锁屏时继续播放，Windows 在相关设置变更后立即阻止系统休眠；并减轻 EPUB 翻页时的多余工作。
+- 词典与 Android 阅读：全端改进词典导入（.mdx 与同目录样式）；Android 的 PDF 支持双指缩放，大书里点词、长按选词也不容易卡住或没反应。
+- Windows 导入与阅读：滚动模式下可跨章阅读，并可设置正文宽度（默认 / 65% / 80% / 全宽）；目录跳转会落到正确的章节和锚点（含命名锚点与编码过的地址），也修了跳到其他章节后仍停在原章的问题；书架支持把书拖进去导入，也可在导入菜单里用「关联原文件…」引用原文件、不复制（默认「从文件导入…」仍会复制到书库）。
 
 ### en
-- Listen bar tucks into a corner orb by gesture: swipe toward a side to park the orb there, including while paused, and expand by morphing back into the full capsule. “Mark this line” and “Fix pronunciation” move into the listen panel’s More menu.
-- Custom page-turn sound settings and the mini preview are aligned with the prototype, and rapid preview taps are smoother.
-- The sleep timer is now its own subpage; voice previews have loading, playing, and failed states and can be stopped with a tap; the empty audiobook state uses a more open layout.
-- Smoother read-aloud: shorter gaps between offline and synthesized sentences, playback continues with the screen off or locked, and less extra work during EPUB page turns.
-- Reading tools: improved dictionary import (.mdx plus a same-folder stylesheet), PDF reading, and scrolled reading across chapter boundaries.
+- Listen bar tucks into a corner orb by gesture (iOS / Android): on iOS, only a horizontal swipe parks the orb on that side; on Android, a sideways swipe does the same, and a downward swipe tucks it to the last side used. The gesture works while paused, and the orb morphs back into the full capsule.
+- Smoother read-aloud: shorter gaps between synthesized sentences on all platforms (iOS / Android / macOS / Windows), and shorter offline read-aloud gaps on iOS, macOS, and Android; playback continues on iOS and Android with the screen off or locked, and Windows applies sleep prevention immediately when that setting changes; less extra work during EPUB page turns across platforms.
+- Dictionaries and Android reading: improved dictionary import (.mdx plus a same-folder stylesheet) on all platforms; Android PDFs can be pinched to zoom, and tapping or long-pressing a word in a large book is less likely to freeze or do nothing.
+- Windows import and reading: scrolled mode can read across chapter boundaries, and body width can be set to Default, 65%, 80%, or Full; table-of-contents jumps land on the right chapter and anchor, including named and encoded anchors, and a later jump no longer stays on the previous chapter; books can be imported by dragging them onto the shelf, or linked in place with “Link original file…” in the import menu (the default “Import from files…” still copies into the library).
 
 ## 0.1.8 · 2026-11-27
 
