@@ -4,6 +4,16 @@
 
 Each version has a section, newest first. The app's changelog page and update notices come from here.
 
+## 0.1.10 · 2026-11-29
+
+### zh
+- Windows 目录与章节跳转更快：跳到其他章节时不再重建目录、也不再重复套用排版，打开新章也会更快落到正文。
+- 导入词典的完整释义现在可以滚动查看（iOS / Android / macOS / Windows）。
+
+### en
+- Windows table-of-contents and chapter jumps are much faster: jumping to another chapter no longer rebuilds the contents list or reapplies typography, and a new chapter opens more quickly.
+- Full definitions in imported dictionaries can now be scrolled on all platforms (iOS / Android / macOS / Windows).
+
 ## 0.1.9 · 2026-11-29
 
 ### zh
