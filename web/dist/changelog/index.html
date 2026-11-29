@@ -100,8 +100,86 @@
     <section class="doc" data-release style="padding-bottom:24px">
       <div class="release-meta">
         <span class="release-ver">
-          <span>0.1.7</span>
+          <span>0.1.9</span>
           <span class="release-latest"><span class="i18n-zh">最新</span><span class="i18n-en">Latest</span></span>
+        </span>
+        <span class="release-date">2026-11-29</span>
+      </div>
+      <ul class="change-list">
+        <li class="change-item" data-cat="ios android">
+          <span class="change-cat">iOS / Android</span>
+          <div class="change-text">
+            <span class="i18n-zh"><strong>听书播放条可手势收起</strong>：可收起成角落小圆点。iOS 仅左右横滑，圆点停在滑向的那一侧；Android 可左右滑到对应一侧，也可下滑收起并停在上次的位置。暂停时也能收起，展开时由圆点平滑回到整条。</span>
+            <span class="i18n-en"><strong>Listen bar tucks into a corner orb</strong>: on iOS, only a horizontal swipe parks the orb on that side; on Android, a sideways swipe does the same, and a downward swipe tucks it to the last side used. The gesture works while paused, and the orb morphs back into the full capsule.</span>
+          </div>
+        </li>
+        <li class="change-item" data-cat="mac ios android windows">
+          <span class="change-cat"><span class="i18n-zh">全平台</span><span class="i18n-en">All</span></span>
+          <div class="change-text">
+            <span class="i18n-zh"><strong>朗读更连贯</strong>：全端（iOS / Android / macOS / Windows）缩短合成朗读的句间空白，iOS / macOS / Android 另缩短离线朗读间隙；iOS / Android 息屏或锁屏时继续播放，Windows 在相关设置变更后立即阻止系统休眠；并减轻 EPUB 翻页时的多余工作。</span>
+            <span class="i18n-en"><strong>Smoother read-aloud</strong>: shorter gaps between synthesized sentences on all platforms (iOS / Android / macOS / Windows), and shorter offline read-aloud gaps on iOS, macOS, and Android; playback continues on iOS and Android with the screen off or locked, and Windows applies sleep prevention immediately when that setting changes; less extra work during EPUB page turns across platforms.</span>
+          </div>
+        </li>
+        <li class="change-item" data-cat="mac ios android windows">
+          <span class="change-cat"><span class="i18n-zh">全平台</span><span class="i18n-en">All</span></span>
+          <div class="change-text">
+            <span class="i18n-zh"><strong>词典导入</strong>：全端改进词典导入（.mdx 与同目录样式）。</span>
+            <span class="i18n-en"><strong>Dictionary import</strong>: improved dictionary import (.mdx plus a same-folder stylesheet) on all platforms.</span>
+          </div>
+        </li>
+        <li class="change-item" data-cat="android">
+          <span class="change-cat">Android</span>
+          <div class="change-text">
+            <span class="i18n-zh"><strong>Android PDF 与点词</strong>：PDF 支持双指缩放，大书里点词、长按选词也不容易卡住或没反应。</span>
+            <span class="i18n-en"><strong>Android PDF zoom and word lookup</strong>: PDFs can be pinched to zoom, and tapping or long-pressing a word in a large book is less likely to freeze or do nothing.</span>
+          </div>
+        </li>
+        <li class="change-item" data-cat="windows">
+          <span class="change-cat">Windows</span>
+          <div class="change-text">
+            <span class="i18n-zh"><strong>Windows 导入与阅读</strong>：滚动模式下可跨章阅读，并可设置正文宽度（默认 / 65% / 80% / 全宽）；目录跳转会落到正确的章节和锚点（含命名锚点与编码过的地址），也修了跳到其他章节后仍停在原章的问题；书架支持把书拖进去导入，也可在导入菜单里用「关联原文件…」引用原文件、不复制（默认「从文件导入…」仍会复制到书库）。</span>
+            <span class="i18n-en"><strong>Windows import and reading</strong>: scrolled mode can read across chapter boundaries, and body width can be set to Default, 65%, 80%, or Full; table-of-contents jumps land on the right chapter and anchor, including named and encoded anchors, and a later jump no longer stays on the previous chapter; books can be imported by dragging them onto the shelf, or linked in place with “Link original file…” in the import menu (the default “Import from files…” still copies into the library).</span>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <section class="doc" data-release style="padding-bottom:24px">
+      <div class="release-meta">
+        <span class="release-ver">
+          <span>0.1.8</span>
+        </span>
+        <span class="release-date">2026-11-27</span>
+      </div>
+      <ul class="change-list">
+        <li class="change-item" data-cat="mac ios android windows">
+          <span class="change-cat"><span class="i18n-zh">全平台</span><span class="i18n-en">All</span></span>
+          <div class="change-text">
+            <span class="i18n-zh"><strong>翻页稳定性与启动续读</strong>：修复 Android 分页模式跨章后点击翻页卡死与连击误丢，加固 iOS 跨章预加载与点击排队；全端（iOS / Android / macOS / Windows）默认开启「启动时继续上次阅读」，退出时停留在阅读页则重启直接回到上次书籍。</span>
+            <span class="i18n-en"><strong>Page-turn reliability and reopen-last-book</strong>: fixed Android paginated tap page turns getting stuck after chapter crossings and dropping rapid taps, hardened iOS chapter-edge preloading and tap queuing, and enabled “Continue last book on launch” by default across iOS, Android, macOS, and Windows so relaunching from a book returns directly to it.</span>
+          </div>
+        </li>
+        <li class="change-item" data-cat="android">
+          <span class="change-cat">Android</span>
+          <div class="change-text">
+            <span class="i18n-zh"><strong>Android 离线语音与系统 TTS</strong>：在线声音断网出错时改为友好提示并优先引导一键「换成离线声音」，修复点击下载系统语音无响应的问题；Kokoro 离线语音详情页补齐当前朗读来源状态与一键切换入口，并修复分角色朗读出错时的音色归因与精准恢复。</span>
+            <span class="i18n-en"><strong>Android offline TTS and system voices</strong>: replaced raw offline network errors with friendly guidance that offers one-tap switching to a downloaded offline voice, fixed broken system TTS download navigation, added active-voice status and a one-tap switch banner on the Kokoro offline voice page, and fixed per-segment failure attribution and recovery in manual character-voice mode.</span>
+          </div>
+        </li>
+        <li class="change-item" data-cat="windows">
+          <span class="change-cat">Windows</span>
+          <div class="change-text">
+            <span class="i18n-zh"><strong>Windows 交互修复</strong>：修复关于页签名点击绘制与弹窗按 Esc 关闭等细节问题。</span>
+            <span class="i18n-en"><strong>Windows interaction fixes</strong>: fixed click-to-draw signature behavior on the About page and Esc key dismissal for modals.</span>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <section class="doc" data-release style="padding-bottom:24px">
+      <div class="release-meta">
+        <span class="release-ver">
+          <span>0.1.7</span>
         </span>
         <span class="release-date">2026-11-27</span>
       </div>
@@ -417,6 +495,6 @@
     </div>
   </footer>
 
-  <script src="/site.js?v=20261125d" defer></script>
+  <script src="/site.js?v=20261129a" defer></script>
 </body>
 </html>

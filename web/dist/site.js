@@ -1065,29 +1065,231 @@
     });
   });
 
-  const filterBtns = Array.from(document.querySelectorAll('[data-filter]'));
-  const changeItems = Array.from(document.querySelectorAll('[data-cat]'));
-  const releaseSections = Array.from(document.querySelectorAll('[data-release]'));
-  const emptyFilters = Array.from(document.querySelectorAll('[data-empty-filter]'));
-  if (filterBtns.length && changeItems.length) {
+  /* ------------------------------------------------------------------------
+     Official changelog (CHANGELOG.md)
+     ------------------------------------------------------------------------ */
+  const CHANGELOG_SOURCES = [
+    'https://raw.githubusercontent.com/inokoru/yuyue/main/CHANGELOG.md',
+    'https://cdn.jsdelivr.net/gh/inokoru/yuyue@main/CHANGELOG.md',
+  ];
+  const CHANGELOG_TIMEOUT_MS = 8000;
+  const CHANGELOG_PLATFORMS = ['mac', 'ios', 'android', 'windows'];
+  const CHANGELOG_PLATFORM_LABELS = { mac: 'Mac', ios: 'iOS', android: 'Android', windows: 'Windows' };
+
+  function escapeChangelogHtml(text) {
+    return String(text)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function formatChangelogInline(text) {
+    return escapeChangelogHtml(text).replace(/`([^`]+)`/g, '<code>$1</code>');
+  }
+
+  function emphasizeChangelogTitle(text) {
+    const match = String(text).match(/^([^:：]+)([:：])([\s\S]*)$/);
+    if (!match) return formatChangelogInline(text);
+    return `<strong>${formatChangelogInline(match[1].trim())}</strong>${formatChangelogInline(match[2] + match[3])}`;
+  }
+
+  function inferChangelogPlatforms(...texts) {
+    const text = texts.filter(Boolean).join(' ');
+    if (/全端|全平台|各端|all platforms|across platforms|every platform/i.test(text)) {
+      return CHANGELOG_PLATFORMS.slice();
+    }
+    const found = [];
+    if (/\bmacOS\b|\bMacintosh\b|\bMac\b/i.test(text)) found.push('mac');
+    if (/\biOS\b|\biPadOS\b|\biPhone\b|\biPad\b/i.test(text)) found.push('ios');
+    if (/\bAndroid\b/i.test(text)) found.push('android');
+    if (/\bWindows\b/i.test(text)) found.push('windows');
+    return found.length ? found : CHANGELOG_PLATFORMS.slice();
+  }
+
+  function formatChangelogCatLabel(platforms) {
+    if (CHANGELOG_PLATFORMS.every((p) => platforms.includes(p))) {
+      return '<span class="i18n-zh">全平台</span><span class="i18n-en">All</span>';
+    }
+    if (platforms.length === 2 && platforms.includes('ios') && platforms.includes('android')) {
+      return 'iOS / Android';
+    }
+    return platforms.map((p) => CHANGELOG_PLATFORM_LABELS[p] || p).join(' · ');
+  }
+
+  function parseOfficialChangelog(markdown) {
+    const source = String(markdown || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+    const releases = [];
+    let current = null;
+    let lang = null;
+    source.split('\n').forEach((line) => {
+      const heading = line.match(/^##\s+(\S+)\s+·\s+(\d{4}-\d{2}-\d{2})\s*$/);
+      if (heading) {
+        current = { version: heading[1], date: heading[2], zh: [], en: [] };
+        releases.push(current);
+        lang = null;
+        return;
+      }
+      if (!current) return;
+      const section = line.match(/^###\s+(zh|en)\s*$/i);
+      if (section) {
+        lang = section[1].toLowerCase();
+        return;
+      }
+      const bullet = line.match(/^- (.+)$/);
+      if (bullet && (lang === 'zh' || lang === 'en')) {
+        current[lang].push(bullet[1].trim());
+      }
+    });
+    return releases.filter((rel) => rel.version && rel.date && (rel.zh.length || rel.en.length));
+  }
+
+  function renderChangelogItem(zh, en) {
+    const platforms = inferChangelogPlatforms(zh, en);
+    const cat = platforms.join(' ');
+    const label = formatChangelogCatLabel(platforms);
+    return [
+      `        <li class="change-item" data-cat="${cat}">`,
+      `          <span class="change-cat">${label}</span>`,
+      '          <div class="change-text">',
+      `            <span class="i18n-zh">${emphasizeChangelogTitle(zh || '')}</span>`,
+      `            <span class="i18n-en">${emphasizeChangelogTitle(en || '')}</span>`,
+      '          </div>',
+      '        </li>',
+    ].join('\n');
+  }
+
+  function renderChangelogReleases(releases) {
+    return releases.map((rel, index) => {
+      const count = Math.max(rel.zh.length, rel.en.length);
+      const items = [];
+      for (let i = 0; i < count; i += 1) {
+        items.push(renderChangelogItem(rel.zh[i] || '', rel.en[i] || ''));
+      }
+      const latest = index === 0
+        ? '\n          <span class="release-latest"><span class="i18n-zh">最新</span><span class="i18n-en">Latest</span></span>'
+        : '';
+      return [
+        '    <section class="doc" data-release style="padding-bottom:24px">',
+        '      <div class="release-meta">',
+        '        <span class="release-ver">',
+        `          <span>${escapeChangelogHtml(rel.version)}</span>${latest}`,
+        '        </span>',
+        `        <span class="release-date">${escapeChangelogHtml(rel.date)}</span>`,
+        '      </div>',
+        '      <ul class="change-list">',
+        items.join('\n'),
+        '      </ul>',
+        '    </section>',
+      ].join('\n');
+    }).join('\n\n');
+  }
+
+  function replaceChangelogSections(html) {
+    const sections = Array.from(document.querySelectorAll('section[data-release]'));
+    if (!sections.length || !html) return false;
+    const first = sections[0];
+    const marker = document.createElement('div');
+    first.parentNode.insertBefore(marker, first);
+    sections.forEach((sec) => sec.remove());
+    marker.insertAdjacentHTML('afterend', html);
+    marker.remove();
+    return true;
+  }
+
+  function updateDownloadReleasePill(release) {
+    if (!release) return;
+    const ver = document.querySelector('.dl-release-ver');
+    const date = document.querySelector('.dl-release-date');
+    if (ver) {
+      const raw = String(release.version || '').replace(/^v/i, '');
+      if (raw) ver.textContent = `v${raw}`;
+    }
+    if (date && release.date) date.textContent = release.date;
+  }
+
+  let changelogFilterCat = 'all';
+  let changelogFilterBound = false;
+
+  function applyChangelogFilter(cat) {
+    const filterBtns = Array.from(document.querySelectorAll('[data-filter]'));
+    const changeItems = Array.from(document.querySelectorAll('[data-cat]'));
+    const releaseSections = Array.from(document.querySelectorAll('[data-release]'));
+    const emptyFilters = Array.from(document.querySelectorAll('[data-empty-filter]'));
+    if (!filterBtns.length) return;
+    if (cat) changelogFilterCat = cat;
+    const active = changelogFilterCat;
     filterBtns.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const cat = btn.dataset.filter;
-        filterBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
-        changeItems.forEach((item) => {
-          const cats = (item.dataset.cat || '').split(/\s+/).filter(Boolean);
-          item.hidden = cat !== 'all' && !cats.includes(cat);
-        });
-        let visibleReleases = 0;
-        releaseSections.forEach((sec) => {
-          const items = Array.from(sec.querySelectorAll('[data-cat]'));
-          sec.hidden = items.length > 0 && items.every((it) => it.hidden);
-          if (!sec.hidden) visibleReleases += 1;
-        });
-        emptyFilters.forEach((el) => {
-          el.hidden = !(visibleReleases === 0 && el.dataset.emptyFilter === cat);
-        });
-      });
+      btn.setAttribute('aria-pressed', String(btn.dataset.filter === active));
+    });
+    changeItems.forEach((item) => {
+      const cats = (item.dataset.cat || '').split(/\s+/).filter(Boolean);
+      item.hidden = active !== 'all' && !cats.includes(active);
+    });
+    let visibleReleases = 0;
+    releaseSections.forEach((sec) => {
+      const items = Array.from(sec.querySelectorAll('[data-cat]'));
+      sec.hidden = items.length > 0 && items.every((it) => it.hidden);
+      if (!sec.hidden) visibleReleases += 1;
+    });
+    emptyFilters.forEach((el) => {
+      el.hidden = !(visibleReleases === 0 && el.dataset.emptyFilter === active);
     });
   }
+
+  function initChangelogFilter() {
+    const filterBtns = Array.from(document.querySelectorAll('[data-filter]'));
+    if (!filterBtns.length) return;
+    if (!changelogFilterBound) {
+      changelogFilterBound = true;
+      filterBtns.forEach((btn) => {
+        btn.addEventListener('click', () => applyChangelogFilter(btn.dataset.filter));
+      });
+    }
+    const pressed = filterBtns.find((btn) => btn.getAttribute('aria-pressed') === 'true');
+    applyChangelogFilter((pressed && pressed.dataset.filter) || changelogFilterCat || 'all');
+  }
+
+  async function fetchChangelogText(url) {
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), CHANGELOG_TIMEOUT_MS);
+    try {
+      const res = await fetch(url, { signal: ctrl.signal, cache: 'no-cache' });
+      if (!res.ok) throw new Error('changelog fetch failed');
+      const text = await res.text();
+      if (!text || !/^##\s+\S+\s+·\s+\d{4}-\d{2}-\d{2}/m.test(text)) {
+        throw new Error('changelog empty');
+      }
+      return text;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  async function loadOfficialChangelog() {
+    const hasReleases = Boolean(document.querySelector('section[data-release]'));
+    const hasPill = Boolean(document.querySelector('.dl-release-ver, .dl-release-date'));
+    if (!hasReleases && !hasPill) return;
+    let markdown = null;
+    for (let i = 0; i < CHANGELOG_SOURCES.length; i += 1) {
+      try {
+        markdown = await fetchChangelogText(CHANGELOG_SOURCES[i]);
+        break;
+      } catch (_) {}
+    }
+    if (!markdown) return;
+    const releases = parseOfficialChangelog(markdown);
+    if (!releases.length) return;
+    if (hasReleases) {
+      const html = renderChangelogReleases(releases);
+      if (html) {
+        replaceChangelogSections(html);
+        applyChangelogFilter(changelogFilterCat);
+      }
+    }
+    if (hasPill) updateDownloadReleasePill(releases[0]);
+  }
+
+  initChangelogFilter();
+  loadOfficialChangelog().catch(() => {});
 })();
