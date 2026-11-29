@@ -22,10 +22,9 @@ const section = parseInt(content.getAttribute('data-section') || '0', 10) || 0;
 let ready = false;
 let lastGeometry = '';
 
-// Reading position kept across relayouts. Captured when a scroll settles; cleared by programmatic
-// navigation (the next settle or relayout captures a fresh one). Reusing it, rather than capturing
-// again on every relayout, stops the position from creeping backwards over a series of font-size
-// steps or resize events.
+// Reading position kept across relayouts. For programmatic page turns, keep the destination
+// offset and resolve its text anchor only when needed. Reuse the resolved anchor across
+// subsequent relayouts so font-size steps and resize events do not drift across the text.
 let lastAnchor: L.Anchor | null = null;
 let settled = { x: 0, y: 0 };
 
@@ -43,6 +42,7 @@ function geometry(): Geometry {
 
 function anchorNow(): L.Anchor | null {
   if (lastAnchor && document.contains(lastAnchor.node)) return lastAnchor;
+  if (ready && L.mode() === 'paginated') return L.captureAnchor(Math.round(settled.x / L.state.W));
   return L.captureAnchor();
 }
 
@@ -174,17 +174,15 @@ function onScrollEnd(): void {
 
 // ---------- public API (contract §4) ----------
 
-// After programmatic navigation the anchor is the target page's first character (captured now,
-// even while a smooth scroll is still on its way), so a relayout that was already pending (a
-// late image) cannot pull the reader back. Scrolled mode waits for the scroll to settle.
+// Record the destination even while a smooth scroll is on its way, so a pending relayout
+// (a late image) can resolve the anchor on the new page. Scrolled mode waits for the scroll
+// to settle.
 function navigated<T>(v: T): T {
+  lastAnchor = null;
   if (L.mode() === 'paginated') {
-    lastAnchor = L.captureAnchor();
     settled = { x: L.logicalPage() * L.state.W, y: 0 };
-  } else {
-    lastAnchor = null;
   }
-  if (pendingTimer) pendingAnchor = lastAnchor || undefined;
+  if (pendingTimer) pendingAnchor = undefined;
   return v;
 }
 
@@ -205,16 +203,18 @@ const api = {
       return;
     }
     const before = L.mode();
-    // What is on screen now. Leaving it for scrolled mode would put the sticky anchor (which a size
-    // change can leave anywhere on the page) at the top of the band and hide the text above it.
-    const onScreen = before === 'paginated' ? L.pageTopAnchor() : L.captureAnchor();
-    const kept = lastAnchor && document.contains(lastAnchor.node) ? lastAnchor : onScreen;
+    // A mode change follows what is on screen. A sticky anchor from a size change can be
+    // anywhere on the page, and starting scrolled mode there could hide the text above it.
+    const changingMode = 'mode' in s && (s.mode === 'scrolled') !== (before === 'scrolled');
+    const anchor = changingMode
+      ? (before === 'paginated' ? L.pageTopAnchor() : L.captureAnchor())
+      : anchorNow();
     const changed = applyToRoot(s);
     const mode = L.mode();
     if (mode === 'paginated' && document.documentElement.hasAttribute('data-yy-continuous'))
       continuous.configure(content, null, null);
     if (changed) continuous.applySettings(s);
-    relayout(mode !== before ? onScreen : kept, true);
+    relayout(anchor, true);
     // Into paginated mode: from here on the position is the page's (its first sentence start), as
     // after a page turn, so it names the sentence native will save for this page.
     if (mode !== before && mode === 'paginated') lastAnchor = L.captureAnchor();
@@ -380,7 +380,7 @@ const api = {
     return foreign.wordAt(x, y || 0);
   },
   anchor(): { s: number; offset: number; dy: number | null; page: number } | null {
-    const a = lastAnchor || L.captureAnchor();
+    const a = anchorNow();
     return a ? { s: a.s, offset: a.offset, dy: a.dy == null ? null : a.dy, page: L.pageOfAnchor(a) } : null;
   },
   geometry,

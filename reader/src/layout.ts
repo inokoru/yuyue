@@ -558,12 +558,12 @@ function firstInBand(): { node: Text; offset: number; r: ClientRect; s: number }
  *  with sentencePages[s] == p), so a relayout cannot leave reader and saved position on different
  *  pages. The cost: when the layout changes, the tail of the sentence before can move off the top of
  *  the screen. A page on which no sentence starts (a long one fills it) keeps its first character. */
-export function captureAnchor(): Anchor | null {
+export function captureAnchor(page?: number): Anchor | null {
   if (mode() !== 'paginated') {
     const c = firstInBand();
     return c ? anchorOfChar(c) : null;
   }
-  const p = logicalPage();
+  const p = page ?? logicalPage();
   const first = state.pageFirstSentence[p];
   for (let s = first == null ? -1 : first; s >= 0 && s < state.sentenceCount; s++) {
     const sp = state.sentencePages[s];

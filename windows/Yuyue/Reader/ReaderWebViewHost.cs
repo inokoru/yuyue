@@ -202,15 +202,16 @@ public sealed class ReaderWebViewHost : IDisposable
         return CallAsync($"window.yy && window.yy.applySettings({json});");
     }
 
-    public async Task<bool> NextPageAsync(bool animated = true)
-    {
-        var result = await CallAsync($"window.yy ? window.yy.nextPage({(animated ? "true" : "false")}) : false");
-        return result.Trim() == "true";
-    }
+    private const string ClearReaderSelectionScript = "window.yy.clearSelection(); window.yy.setLooking(null, null);";
 
-    public async Task<bool> PrevPageAsync(bool animated = true)
+    public async Task<bool> TurnPageAsync(bool forward, bool animated)
     {
-        var result = await CallAsync($"window.yy ? window.yy.prevPage({(animated ? "true" : "false")}) : false");
+        string method = forward ? "nextPage" : "prevPage";
+        var result = await CallAsync($@"(() => {{
+            if (!window.yy) return false;
+            {ClearReaderSelectionScript}
+            return window.yy.{method}({(animated ? "true" : "false")});
+        }})();");
         return result.Trim() == "true";
     }
 
@@ -352,8 +353,8 @@ public sealed class ReaderWebViewHost : IDisposable
         return CallAsync($"window.yy && window.yy.setHits({q}, {cur});");
     }
 
-    public Task ClearSelectionAsync() =>
-        CallAsync("window.yy && window.yy.clearSelection();");
+    public Task ClearReaderSelectionAsync() =>
+        CallAsync($"if (window.yy) {{ {ClearReaderSelectionScript} }}");
 
     public Task SelectRangeAsync(ReaderPoint start, ReaderPoint end) =>
         CallAsync($"window.yy && window.yy.select({{ s: {start.S}, o: {start.O} }}, {{ s: {end.S}, o: {end.O} }});");

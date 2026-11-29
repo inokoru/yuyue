@@ -113,6 +113,46 @@ test('snap paging: animated page turns post `page`; currentPage reports the targ
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollSnapType)).toContain('x');
 });
 
+test('rapid snap page turns defer measuring the reading anchor until relayout', async ({ page }) => {
+  await page.setViewportSize({ width: 940, height: 680 });
+  await open(page, 'hlm/s/2.html', { paging: 'snap' });
+  const result = await page.evaluate(() => {
+    const y = window.yy;
+    const getClientRects = Range.prototype.getClientRects;
+    let measurements = 0;
+    Range.prototype.getClientRects = function () {
+      measurements++;
+      return getClientRects.call(this);
+    };
+    try {
+      const turns = [y.nextPage(true), y.nextPage(true), y.nextPage(true), y.prevPage(true)];
+      const target = y.currentPage();
+      const turnMeasurements = measurements;
+      const { sentencePages } = y.geometry();
+      const sentence = sentencePages.indexOf(target);
+      y.applySettings({ fontSize: 26 });
+      const anchor = y.anchor();
+      return {
+        turns,
+        target,
+        turnMeasurements,
+        sentence,
+        anchorSentence: anchor?.s,
+        page: y.currentPage(),
+        sentencePage: y.geometry().sentencePages[sentence],
+      };
+    } finally {
+      Range.prototype.getClientRects = getClientRects;
+    }
+  });
+  expect(result.turns).toEqual([true, true, true, true]);
+  expect(result.target).toBe(2);
+  expect(result.turnMeasurements).toBe(0);
+  expect(result.sentence).toBeGreaterThanOrEqual(0);
+  expect(result.anchorSentence).toBe(result.sentence);
+  expect(result.page).toBe(result.sentencePage);
+});
+
 test('native paging: no snapping, page turns are always instant, no `page` messages', async ({ page }) => {
   await open(page, 'hlm/s/2.html', { paging: 'native' });
   await clearMessages(page);

@@ -813,46 +813,33 @@ public sealed partial class ReaderPaneView
         SaveCurrentProgress();
     }
 
-    private async Task NextPageOrSectionAsync()
-    {
-        if (!_pager.IsInitialized) return;
-        DismissOverlays();
-        bool readingAloud = _audio.IsPlaying;
-        if (readingAloud)
-        {
-            _autoTurnTargetPage = null;
-            _ttsFollowPage = false;
-        }
-        bool moved = await _pager.Current.NextPageAsync(animated: !_library.Prefs.ImmersiveNoAnimation);
-        if (moved)
-        {
-            _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
-        }
-        else if (_library.NextSection(_bookId, _currentSection) is not null)
-        {
-            _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
-            MoveToNextSection();
-        }
-        else
-        {
-            MoveToNextSection();
-        }
-    }
+    private Task NextPageOrSectionAsync() => TurnPageOrSectionAsync(forward: true);
 
-    private async Task PrevPageOrSectionAsync()
+    private Task PrevPageOrSectionAsync() => TurnPageOrSectionAsync(forward: false);
+
+    private async Task TurnPageOrSectionAsync(bool forward)
     {
-        if (!_pager.IsInitialized) return;
-        DismissOverlays();
+        if (_disposed || !_pager.CurrentIsReady || _pager.CurrentSection != _currentSection) return;
+        long navigation = _sectionNavigation;
+        var host = _pager.Current;
+        DismissOverlays(clearReaderSelection: false);
         bool readingAloud = _audio.IsPlaying;
         if (readingAloud)
         {
             _autoTurnTargetPage = null;
             _ttsFollowPage = false;
         }
-        bool moved = await _pager.Current.PrevPageAsync(animated: !_library.Prefs.ImmersiveNoAnimation);
+        bool moved = await host.TurnPageAsync(forward, animated: !_library.Prefs.ImmersiveNoAnimation);
+        if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return;
         if (moved)
         {
             _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
+        }
+        else if (forward)
+        {
+            if (_library.NextSection(_bookId, _currentSection) is not null)
+                _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
+            MoveToNextSection();
         }
         else if (_library.PreviousSection(_bookId, _currentSection) is not null)
         {
@@ -929,7 +916,7 @@ public sealed partial class ReaderPaneView
         || SentenceCard.Visibility == Visibility.Visible
         || InfoPopupCard.Visibility == Visibility.Visible;
 
-    private void DismissOverlays()
+    private void DismissOverlays(bool clearReaderSelection = true)
     {
         SelectionCard.Visibility = Visibility.Collapsed;
         WordCard.Visibility = Visibility.Collapsed;
@@ -940,11 +927,8 @@ public sealed partial class ReaderPaneView
         _activeSelection = null;
         _editingMark = null;
         try { _sentenceTransCts?.Cancel(); } catch { }
-        if (_pager.IsInitialized)
-        {
-            _ = _pager.Current.ClearSelectionAsync();
-            _ = _pager.Current.SetLookingAsync(null, null);
-        }
+        if (clearReaderSelection && _pager.IsInitialized)
+            _ = _pager.Current.ClearReaderSelectionAsync();
     }
 
     private void PositionOverlayCard(Border card, ReaderRect rect, double cardWidth, double estHeight)
