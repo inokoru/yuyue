@@ -1059,7 +1059,7 @@ public sealed partial class ReaderPaneView
             body { margin: 0; padding: 2px 4px 12px; font: 13px/1.6 "Segoe UI", "Microsoft YaHei UI", sans-serif; color: {{fg}}; background: transparent; overflow-wrap: anywhere; }
             img { max-width: 100%; height: auto; }
             a { color: {{link}}; pointer-events: none; text-decoration: none; }
-            </style></head><body>{{rawHtml}}</body></html>
+            </style></head><body>{{rawHtml}}<style>html,body{height:auto!important;max-height:none!important;min-height:0!important;overflow:visible!important;position:static!important}body *{max-height:none!important;overflow:visible!important;-webkit-overflow-scrolling:auto!important}</style></body></html>
             """;
     }
 

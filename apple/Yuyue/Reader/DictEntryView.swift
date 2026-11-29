@@ -21,7 +21,7 @@ struct DictEntryView: View {
         @media (prefers-color-scheme: dark) { body { color: #E8E6E1; } a { color: #8FB0E0; } }
         img { max-width: 100%; height: auto; }
         a { color: #2B4C7E; pointer-events: none; text-decoration: none; }
-        </style></head><body>\(html)</body></html>
+        </style></head><body>\(html)<style>html,body{height:auto!important;max-height:none!important;min-height:0!important;overflow:visible!important;position:static!important}body *{max-height:none!important;overflow:visible!important;-webkit-overflow-scrolling:auto!important}</style></body></html>
         """
     }
 }
@@ -56,6 +56,13 @@ private struct EntryWeb: UIViewRepresentable {
         web.isOpaque = false
         web.backgroundColor = .clear
         web.scrollView.backgroundColor = .clear
+        web.scrollView.isScrollEnabled = true
+        web.scrollView.alwaysBounceVertical = false
+        web.scrollView.alwaysBounceHorizontal = false
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.scrollView.showsVerticalScrollIndicator = true
+        web.scrollView.delaysContentTouches = false
+        web.scrollView.canCancelContentTouches = true
         web.loadHTMLString(page, baseURL: nil)
         return web
     }

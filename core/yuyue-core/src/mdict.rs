@@ -164,7 +164,7 @@ impl YuyueCore {
                     } else {
                         html
                     };
-                    return Ok(Some(DictEntry { dictionary: d.title.clone(), headword, html, summary }));
+                    return Ok(Some(DictEntry { dictionary: d.title.clone(), headword, html: unlock_entry_scroll(&html), summary }));
                 }
             }
         }
@@ -177,6 +177,21 @@ fn styled_entry(css: &str, html: &str) -> String {
     static END_STYLE: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new("(?i)</style").unwrap());
     format!("<style>{}</style>{html}", END_STYLE.replace_all(css, r"\3c /style"))
+}
+
+/// Imported MDict styles often pin `html`/`body` to the web view (`height: 100%`,
+/// `overflow: hidden`) or add a second scroller inside the entry. Either way, a finger
+/// on 完整释义 only moves a few pixels. These rules come last so scrolling stays with
+/// the host web view.
+fn unlock_entry_scroll(html: &str) -> String {
+    const RULES: &str = concat!(
+        "<style>",
+        "html,body{height:auto!important;max-height:none!important;min-height:0!important;",
+        "overflow:visible!important;position:static!important}",
+        "body *{max-height:none!important;overflow:visible!important;-webkit-overflow-scrolling:auto!important}",
+        "</style>",
+    );
+    format!("{html}{RULES}")
 }
 
 impl YuyueCore {
@@ -780,6 +795,33 @@ mod tests {
         std::fs::write(&other_css, ".example { display: block; }").unwrap();
         core.import_dictionary_with_css(mdx.to_string_lossy().into(), Some(other_css.to_string_lossy().into())).unwrap();
         assert!(core.look_up("zebra".into()).unwrap().unwrap().html.contains("display: block"));
+        drop(core);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn imported_styles_cannot_lock_the_entry_to_the_viewport() {
+        let dir = std::env::temp_dir().join(format!("yuyue-mdict-scroll-{}-{}", std::process::id(), now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mdx = dir.join("T.mdx");
+        let css = dir.join("T.css");
+        write_mdx(&mdx, &[("zebra", "<div class='wrap'>zebra n. 斑马 and a long entry</div>")]);
+        std::fs::write(
+            &css,
+            "html, body { height: 100%; overflow: hidden; } .wrap { height: 100%; overflow: auto; }",
+        )
+        .unwrap();
+        let core = YuyueCore::open(dir.join("lib").to_string_lossy().into(), "test".into(), "test".into()).unwrap();
+        core.import_dictionary(mdx.to_string_lossy().into()).unwrap();
+        let html = core.look_up("zebra".into()).unwrap().unwrap().html;
+        assert!(html.contains("height: 100%"));
+        assert!(html.contains("overflow: hidden"));
+        let unlock = html.rfind("<style>").expect("unlock style");
+        let tail = &html[unlock..];
+        assert!(tail.contains("html,body{height:auto!important"));
+        assert!(tail.contains("overflow:visible!important"));
+        assert!(tail.ends_with("</style>"));
+        assert!(unlock_entry_scroll("<p>plain</p>").starts_with("<p>plain</p><style>"));
         drop(core);
         let _ = std::fs::remove_dir_all(dir);
     }

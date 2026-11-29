@@ -367,7 +367,6 @@ private struct ReaderContent: View {
                 // 点词 / 双击一句 in a foreign book.
                 if let lookup = model.lookup {
                     PhoneWordCard(model: model, lookup: lookup)
-                        .modifier(SwipeDownDismiss(resetKey: lookup.word) { model.closeLookup() })
                         .padding(.horizontal, 12)
                         .padding(.bottom, 12)
                         .transition(YYMotion.reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity))
@@ -1015,39 +1014,6 @@ private struct PageTapHint: View {
             }
         }
         .containerRelativeFrame(.horizontal) { w, _ in w * share }
-    }
-}
-
-/// 1:1 downward finger tracking with upward rubber-band for bottom lookup/sentence cards.
-private struct SwipeDownDismiss: ViewModifier {
-    let resetKey: String
-    let dismiss: () -> Void
-    @State private var dragY: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        content
-            .offset(y: YYMotion.reduce ? 0 : (dragY >= 0 ? dragY : dragY * 0.18))
-            .onChange(of: resetKey) { dragY = 0 }
-            .gesture(
-                DragGesture(minimumDistance: 12)
-                    .onChanged { value in
-                        guard !YYMotion.reduce else { return }
-                        dragY = value.translation.height
-                    }
-                    .onEnded { value in
-                        guard !YYMotion.reduce else {
-                            if value.translation.height > 64 {
-                                withAnimation(YYMotion.exit) { dismiss() }
-                            }
-                            return
-                        }
-                        if value.translation.height > 64 || value.predictedEndTranslation.height > 140 {
-                            withAnimation(YYMotion.exit) { dismiss() }
-                        } else {
-                            withAnimation(YYMotion.standard) { dragY = 0 }
-                        }
-                    }
-            )
     }
 }
 #endif

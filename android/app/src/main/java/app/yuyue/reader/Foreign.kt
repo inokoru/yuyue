@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ResolveInfo
 import android.speech.tts.TextToSpeech
+import android.view.MotionEvent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.yuyue.companion.Companion
@@ -385,6 +387,7 @@ fun WordCardHost(model: ReaderModel) {
             WordCardBody(
                 model,
                 lookup,
+                maxHeight = maxCardHeight,
                 modifier = Modifier
                     .heightIn(max = maxCardHeight)
                     .onSizeChanged {
@@ -417,6 +420,7 @@ fun WordCard(model: ReaderModel, lookup: WordLookup) {
             WordCardBody(
                 model,
                 lookup,
+                maxHeight = maxCardHeight,
                 modifier = Modifier
                     .heightIn(max = maxCardHeight)
                     .onSizeChanged { cardHeightPx = it.height },
@@ -426,12 +430,14 @@ fun WordCard(model: ReaderModel, lookup: WordLookup) {
 }
 
 @Composable
-private fun WordCardBody(model: ReaderModel, lookup: WordLookup, modifier: Modifier = Modifier) {
+private fun WordCardBody(model: ReaderModel, lookup: WordLookup, maxHeight: Dp, modifier: Modifier = Modifier) {
     val tint = YY.tint
     val shape = RoundedCornerShape(14.dp)
     var full by remember(lookup.word) { mutableStateOf(false) }
+    val expand = full && lookup.html != null
     Column(
         Modifier.padding(horizontal = 16.dp).widthIn(max = 340.dp).fillMaxWidth()
+            .then(if (expand) Modifier.height(maxHeight) else Modifier)
             .then(modifier)
             .shadow(16.dp, shape).clip(shape).background(YY.c.card).border(0.5.dp, YY.c.line, shape)
             .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
@@ -454,7 +460,7 @@ private fun WordCardBody(model: ReaderModel, lookup: WordLookup, modifier: Modif
                 }
             }
         }
-        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+        val meaning: @Composable () -> Unit = {
             val d = lookup.definition
             if (d != null) {
                 Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -472,8 +478,18 @@ private fun WordCardBody(model: ReaderModel, lookup: WordLookup, modifier: Modif
             } else {
                 Text(t("词典里没有这个词。"), fontSize = 12.sp, color = YY.c.t2, modifier = Modifier.padding(top = 6.dp))
             }
-            if (full && lookup.html != null) DictEntryWeb(lookup.html, Modifier.padding(top = 8.dp).fillMaxWidth().height(240.dp))
+        }
+        if (expand) {
+            // A short meaning can scroll on its own; the WebView is not inside that
+            // scroll, so a finger on 完整释义 is not stolen after a few pixels.
+            Column(Modifier.heightIn(max = 88.dp).verticalScroll(rememberScrollState())) { meaning() }
+            DictEntryWeb(lookup.html!!, Modifier.padding(top = 8.dp).fillMaxWidth().weight(1f))
             phrase(lookup)?.let { Text(it, fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontSize = 11.5.sp, color = YY.c.t1, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
+        } else {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                meaning()
+                phrase(lookup)?.let { Text(it, fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontSize = 11.5.sp, color = YY.c.t1, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
+            }
         }
         Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(0.5.dp).background(YY.c.line))
         Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -702,13 +718,32 @@ fun DictEntryWeb(html: String, modifier: Modifier = Modifier) {
     val dark = YY.c.t1.luminance() > 0.5f
     val page = """<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><meta name="viewport" content="width=device-width, initial-scale=1">
         <style>body{margin:0;padding:2px 2px 12px;font:14px/1.6 sans-serif;color:${if (dark) "#E8E6E1" else "#2A2B2E"};background:transparent;overflow-wrap:anywhere}
-        img{max-width:100%;height:auto}a{color:${if (dark) "#8FB0E0" else "#2B4C7E"};pointer-events:none;text-decoration:none}</style></head><body>$html</body></html>"""
+        img{max-width:100%;height:auto}a{color:${if (dark) "#8FB0E0" else "#2B4C7E"};pointer-events:none;text-decoration:none}</style></head><body>$html<style>html,body{height:auto!important;max-height:none!important;min-height:0!important;overflow:visible!important;position:static!important}body *{max-height:none!important;overflow:visible!important;-webkit-overflow-scrolling:auto!important}</style></body></html>"""
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { c ->
             android.webkit.WebView(c).apply {
                 settings.javaScriptEnabled = false
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                isVerticalScrollBarEnabled = true
+                isNestedScrollingEnabled = true
+                overScrollMode = android.view.View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                setOnTouchListener { v, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                            v.parent?.requestDisallowInterceptTouchEvent(false)
+                    }
+                    false
+                }
+                tag = page
                 loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
+            }
+        },
+        update = { web ->
+            if (web.tag != page) {
+                web.tag = page
+                web.loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
             }
         },
         modifier = modifier,

@@ -10,6 +10,8 @@ struct PhoneWordCard: View {
     @State private var full = false
     private let tint = YYTint.standard
 
+    @State private var dismissY: CGFloat = 0
+
     var body: some View {
         let head = Text(lookup.definition?.headword ?? lookup.word)
             .font(.custom("Georgia", fixedSize: YYUI.s(20) * TextScale.shared.factor).weight(.bold))
@@ -17,58 +19,71 @@ struct PhoneWordCard: View {
         let pron = lookup.definition?.phonetic.map {
             Text("  " + $0).font(YYUI.font(11)).foregroundStyle(YYColor.t2)
         } ?? Text("")
+        // Pull-down to dismiss stays on the heading and the buttons, not on 完整释义:
+        // a parent DragGesture was taking the finger after a few points and leaving
+        // the entry almost unmoved.
+        let dismissDrag = PhoneCardDismiss.gesture(dragY: $dismissY, dismiss: { model.closeLookup() })
         VStack(alignment: .leading, spacing: YYUI.s(6)) {
-            HStack(alignment: .top, spacing: YYUI.s(8)) {
-                (head + pron)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, YYUI.s(2))
-                Spacer(minLength: YYUI.s(8))
-                Button { model.say(lookup.word) } label: {
-                    Image(systemName: "headphones").font(YYUI.font(12, .medium)).foregroundStyle(YYColor.t1)
-                        .frame(width: YYUI.s(32), height: YYUI.s(32))
-                        .background(YYColor.inset, in: .circle)
-                        .contentShape(Circle().inset(by: -6))
+            VStack(alignment: .leading, spacing: YYUI.s(6)) {
+                HStack(alignment: .top, spacing: YYUI.s(8)) {
+                    (head + pron)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, YYUI.s(2))
+                    Spacer(minLength: YYUI.s(8))
+                    Button { model.say(lookup.word) } label: {
+                        Image(systemName: "headphones").font(YYUI.font(12, .medium)).foregroundStyle(YYColor.t1)
+                            .frame(width: YYUI.s(32), height: YYUI.s(32))
+                            .background(YYColor.inset, in: .circle)
+                            .contentShape(Circle().inset(by: -6))
+                    }
+                    .buttonStyle(YYPressStyle(scale: 0.92))
+                    .accessibilityLabel(Text("再读一遍"))
+                    Button { model.closeLookup() } label: {
+                        Image(systemName: "xmark").font(YYUI.font(11, .semibold)).foregroundStyle(YYColor.t2)
+                            .frame(width: YYUI.s(32), height: YYUI.s(32))
+                            .background(YYColor.inset, in: .circle)
+                            .contentShape(Circle().inset(by: -6))
+                    }
+                    .buttonStyle(YYPressStyle(scale: 0.92))
+                    .accessibilityLabel(Text("关闭"))
                 }
-                .buttonStyle(YYPressStyle(scale: 0.92))
-                .accessibilityLabel(Text("再读一遍"))
-                Button { model.closeLookup() } label: {
-                    Image(systemName: "xmark").font(YYUI.font(11, .semibold)).foregroundStyle(YYColor.t2)
-                        .frame(width: YYUI.s(32), height: YYUI.s(32))
-                        .background(YYColor.inset, in: .circle)
-                        .contentShape(Circle().inset(by: -6))
-                }
-                .buttonStyle(YYPressStyle(scale: 0.92))
-                .accessibilityLabel(Text("关闭"))
+                meaning
             }
-            meaning
+            .contentShape(.rect)
+            .gesture(dismissDrag)
             if full, let html = lookup.html {
                 DictEntryView(html: html).frame(height: YYUI.s(260))
                     .transition(.opacity)
             }
-            Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.top, YYUI.s(4))
-            HStack(spacing: YYUI.s(8)) {
-                Text(source).font(YYUI.font(10).monospacedDigit()).foregroundStyle(YYColor.t3).lineLimit(1)
-                Spacer(minLength: YYUI.s(4))
-                if lookup.html != nil {
-                    Button(full ? String(localized: "收起释义") : String(localized: "完整释义")) {
-                        withAnimation(YYMotion.layout) { full.toggle() }
+            VStack(alignment: .leading, spacing: YYUI.s(6)) {
+                Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.top, YYUI.s(4))
+                HStack(spacing: YYUI.s(8)) {
+                    Text(source).font(YYUI.font(10).monospacedDigit()).foregroundStyle(YYColor.t3).lineLimit(1)
+                    Spacer(minLength: YYUI.s(4))
+                    if lookup.html != nil {
+                        Button(full ? String(localized: "收起释义") : String(localized: "完整释义")) {
+                            withAnimation(YYMotion.layout) { full.toggle() }
+                        }
+                        .buttonStyle(YYButtonStyle(kind: .soft, size: .small))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(1)
                     }
-                    .buttonStyle(YYButtonStyle(kind: .soft, size: .small))
+                    Button { model.keep(!lookup.kept) } label: {
+                        Label(lookup.kept ? String(localized: "在生词本里") : String(localized: "加入生词本"), systemImage: lookup.kept ? "checkmark" : "plus")
+                    }
+                    .buttonStyle(YYButtonStyle(kind: lookup.kept ? .soft : .main, size: .small))
                     .fixedSize(horizontal: true, vertical: false)
                     .layoutPriority(1)
                 }
-                Button { model.keep(!lookup.kept) } label: {
-                    Label(lookup.kept ? String(localized: "在生词本里") : String(localized: "加入生词本"), systemImage: lookup.kept ? "checkmark" : "plus")
-                }
-                .buttonStyle(YYButtonStyle(kind: lookup.kept ? .soft : .main, size: .small))
-                .fixedSize(horizontal: true, vertical: false)
-                .layoutPriority(1)
             }
+            .contentShape(.rect)
+            .gesture(dismissDrag)
         }
         .padding(YYUI.s(16))
+        .offset(y: PhoneCardDismiss.offset(dismissY))
         .yyFloatCard(.rect(cornerRadius: YYUI.s(18)),
                      shadow: [YYShadowLayer(x: 0, y: 8, blur: 36, spread: 0, color: YYRGBA(0, 0, 0, 0.16))])
-        .onChange(of: lookup.word) { full = false }
+        .onChange(of: lookup.word) { full = false; dismissY = 0 }
     }
 
     @ViewBuilder private var meaning: some View {
@@ -143,6 +158,42 @@ struct PhoneSentenceCard: View {
         .padding(YYUI.s(16))
         .yyFloatCard(.rect(cornerRadius: YYUI.s(18)),
                      shadow: [YYShadowLayer(x: 0, y: 8, blur: 36, spread: 0, color: YYRGBA(0, 0, 0, 0.16))])
+    }
+}
+
+/// Pull down to put a card away. Used on the sentence card as a whole, and on the
+/// word card everywhere except 完整释义.
+enum PhoneCardDismiss {
+    static func offset(_ dragY: CGFloat) -> CGFloat {
+        YYMotion.reduce ? 0 : (dragY >= 0 ? dragY : dragY * 0.18)
+    }
+
+    static func gesture(dragY: Binding<CGFloat>, dismiss: @escaping () -> Void) -> some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                guard !YYMotion.reduce else { return }
+                dragY.wrappedValue = value.translation.height
+            }
+            .onEnded { value in
+                if value.translation.height > 64 || value.predictedEndTranslation.height > 140 {
+                    withAnimation(YYMotion.exit) { dismiss() }
+                } else if !YYMotion.reduce {
+                    withAnimation(YYMotion.standard) { dragY.wrappedValue = 0 }
+                }
+            }
+    }
+}
+
+struct SwipeDownDismiss: ViewModifier {
+    let resetKey: String
+    let dismiss: () -> Void
+    @State private var dragY: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: PhoneCardDismiss.offset(dragY))
+            .onChange(of: resetKey) { dragY = 0 }
+            .gesture(PhoneCardDismiss.gesture(dragY: $dragY, dismiss: dismiss))
     }
 }
 #endif
