@@ -3,6 +3,7 @@ package app.yuyue.reader
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Matrix
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -18,16 +19,16 @@ import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,39 +65,51 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import app.yuyue.design.Icons
 import app.yuyue.design.Prefs
 import app.yuyue.design.YY
+import app.yuyue.design.YYMotion
 import app.yuyue.design.YYSheetDragHandle
 import app.yuyue.design.pressable
 import app.yuyue.design.rememberPref
@@ -123,6 +136,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -1415,6 +1429,7 @@ private fun CustomPageTurnSoundSheet(
     val focusManager = LocalFocusManager.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val reduceMotion = YYMotion.isReduceMotion()
     val customVersion = CustomPageTurnSounds.version
     val customs = remember(customVersion) { CustomPageTurnSounds.list(context) }
 
@@ -1451,17 +1466,20 @@ private fun CustomPageTurnSoundSheet(
 
     fun flipAndAudition(item: ProcessedCustomSound, animatePage: Boolean = true) {
         playJob?.cancel()
-        PageTurnSound.previewWavBytes(item.wavData)
+        val liftsPaper = animatePage && !reduceMotion
         if (animatePage) {
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            pageFlipping = liftsPaper
+            if (!liftsPaper) flipQuoteIndex++
         }
+        val volume = PageTurnPrefs.soundVolume
         playJob = scope.launch {
+            launch(Dispatchers.IO) { PageTurnSound.previewWavBytes(item.wavData, volume) }
             playingDraft = true
             playProgress.snapTo(0f)
-            if (animatePage) {
-                pageFlipping = true
+            if (liftsPaper) {
                 launch {
-                    delay(190)
+                    delay(PREVIEW_PAPER_LIFT_MS)
                     flipQuoteIndex++
                     pageFlipping = false
                 }
@@ -1670,7 +1688,7 @@ private fun CustomPageTurnSoundSheet(
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp)
-                    .padding(bottom = 26.dp),
+                    .padding(top = if (currentDraft != null) 14.dp else 0.dp, bottom = 26.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 errorMsg?.let { msg -> CustomPageTurnErrorBanner(msg) }
@@ -1684,8 +1702,8 @@ private fun CustomPageTurnSoundSheet(
                         previewQuotes = previewQuotes,
                         flipQuoteIndex = flipQuoteIndex,
                         pageFlipping = pageFlipping,
-                        playingDraft = playingDraft,
-                        playProgress = playProgress.value,
+                        reduceMotion = reduceMotion,
+                        playProgress = { if (playingDraft) playProgress.value else null },
                         onClearFocus = { focusManager.clearFocus() },
                         onFlipAndAudition = { flipAndAudition(currentDraft) },
                     )
@@ -1743,8 +1761,7 @@ private fun CustomPageTurnDraftHeader(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp)
-            .padding(bottom = 14.dp),
+            .padding(horizontal = 18.dp),
     ) {
         Row(
             modifier = Modifier
@@ -1828,6 +1845,9 @@ private fun CustomPageTurnErrorBanner(message: String) {
     }
 }
 
+private const val PREVIEW_PAPER_LIFT_MS = 230L
+private val previewPaperEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
 @Composable
 private fun CustomPageTurnDraftContent(
     currentDraft: ProcessedCustomSound,
@@ -1837,8 +1857,8 @@ private fun CustomPageTurnDraftContent(
     previewQuotes: List<String>,
     flipQuoteIndex: Int,
     pageFlipping: Boolean,
-    playingDraft: Boolean,
-    playProgress: Float,
+    reduceMotion: Boolean,
+    playProgress: () -> Float?,
     onClearFocus: () -> Unit,
     onFlipAndAudition: () -> Unit,
 ) {
@@ -1846,86 +1866,88 @@ private fun CustomPageTurnDraftContent(
     val paperBg = if (isDark) Color(0xFF26231F) else Color(0xFFF4EFE6)
     val paperEdge = if (isDark) Color(0xFF38332C) else Color(0xFFE5DEC9)
     val paperInk = if (isDark) Color(0xFFEAE4DA) else Color(0xFF2C2925)
+    val paperShade = Color(0xFF8A653F)
+    val paperShape = RoundedCornerShape(16.dp)
     val currentQuote = previewQuotes[flipQuoteIndex % previewQuotes.size]
-    val nextQuote = previewQuotes[(flipQuoteIndex + 1) % previewQuotes.size]
-    val rotY by animateFloatAsState(
-        targetValue = if (pageFlipping) -22f else 0f,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
-        label = "pageFlipRotY",
+    val lift by animateFloatAsState(
+        targetValue = if (pageFlipping && !reduceMotion) 1f else 0f,
+        animationSpec = if (reduceMotion) snap() else tween(360, easing = previewPaperEasing),
+        label = "previewPaperLift",
     )
-    val shiftX by animateFloatAsState(
-        targetValue = if (pageFlipping) -10f else 0f,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
-        label = "pageFlipShiftX",
-    )
+    val activate by rememberUpdatedState {
+        onClearFocus()
+        onFlipAndAudition()
+    }
 
-    // Style 3: Miniature stacked flippable book page
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .pointerInput(currentDraft) {
-                detectTapGestures {
-                    onClearFocus()
-                    onFlipAndAudition()
-                }
-            }
+            .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = activate)
             .pointerInput(currentDraft) {
                 var dragTotal = 0f
                 detectHorizontalDragGestures(
                     onDragStart = { dragTotal = 0f },
                     onHorizontalDrag = { _, dragAmount -> dragTotal += dragAmount },
-                    onDragEnd = {
-                        if (dragTotal < -36f) {
-                            onClearFocus()
-                            onFlipAndAudition()
-                        }
-                    },
+                    onDragEnd = { if (dragTotal < -36f) activate() },
                 )
             },
     ) {
-        // Underlying next page peek
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 5.dp, start = 7.dp)
-                .heightIn(min = 172.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(paperBg.copy(alpha = 0.92f))
-                .border(0.8.dp, paperEdge, RoundedCornerShape(16.dp))
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            contentAlignment = Alignment.CenterStart,
+                .matchParentSize()
+                .padding(top = 4.dp, start = 8.dp, end = 2.dp)
+                .graphicsLayer { alpha = 0.85f }
+                .background(paperBg, paperShape)
+                .border(0.8.dp, paperEdge, paperShape)
+                .padding(horizontal = 20.dp, vertical = 18.dp),
         ) {
             Text(
-                nextQuote,
-                fontSize = 14.sp,
+                t("纸页落下，静气自生。下一段文字正在温柔等待。"),
+                fontSize = 13.sp,
                 lineHeight = 24.sp,
                 fontFamily = FontFamily.Serif,
-                color = paperInk.copy(alpha = 0.32f),
-                maxLines = 2,
+                color = paperInk.copy(alpha = 0.45f),
+                modifier = Modifier.clearAndSetSemantics {},
             )
         }
 
-        // Front flippable book page
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = 7.dp, bottom = 5.dp)
-                .graphicsLayer {
-                    rotationY = rotY
-                    translationX = shiftX
-                    transformOrigin = TransformOrigin(0f, 0.5f)
-                    cameraDistance = 14f * density
-                }
-                .heightIn(min = 172.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .padding(end = 6.dp, bottom = 4.dp)
+                .previewPaperProjection { lift }
+                .graphicsLayer()
+                .dropShadow(
+                    paperShape,
+                    Shadow(
+                        radius = 12.dp,
+                        color = Color(0xFF372A1A).copy(alpha = if (isDark) 0.28f else 0.10f),
+                        offset = DpOffset(0.dp, 8.dp),
+                    ),
+                )
+                .clip(paperShape)
                 .background(paperBg)
-                .border(0.8.dp, paperEdge, RoundedCornerShape(16.dp)),
+                .border(0.8.dp, paperEdge, paperShape),
         ) {
+            Box(
+                modifier = Modifier.align(Alignment.CenterEnd).matchParentSize().drawWithCache {
+                    val start = size.width - 32.dp.toPx()
+                    val shade = Brush.horizontalGradient(
+                        colors = listOf(Color.Transparent, paperShade.copy(alpha = 0.04f)),
+                        startX = start,
+                        endX = size.width,
+                    )
+                    onDrawBehind {
+                        drawRect(shade, topLeft = Offset(start, 0f), size = Size(size.width - start, size.height))
+                    }
+                },
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .heightIn(min = 172.dp)
+                    .padding(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1948,14 +1970,16 @@ private fun CustomPageTurnDraftContent(
                     )
                 }
 
+                Spacer(Modifier.weight(1f))
                 Text(
                     currentQuote,
                     fontSize = 15.sp,
                     lineHeight = 25.sp,
                     fontFamily = FontFamily.Serif,
                     color = paperInk,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 )
+                Spacer(Modifier.weight(1f))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1966,8 +1990,8 @@ private fun CustomPageTurnDraftContent(
                         waveform = currentDraft.waveform,
                         trimStart = currentDraft.trimStart,
                         trimEnd = currentDraft.trimEnd,
-                        playProgress = if (playingDraft) playProgress else null,
-                        modifier = Modifier.width(118.dp).height(18.dp),
+                        playProgress = playProgress,
+                        modifier = Modifier.width(120.dp).height(18.dp),
                     )
 
                     Row(
@@ -1981,31 +2005,18 @@ private fun CustomPageTurnDraftContent(
                 }
             }
 
-            // Curled bottom-right paper corner
-            val cornerAccent = YY.tint.accent
-            Canvas(
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .size(28.dp),
-            ) {
-                val path = Path().apply {
-                    moveTo(0f, size.height)
-                    lineTo(size.width, 0f)
-                    lineTo(size.width, size.height)
-                    close()
-                }
-                drawPath(
-                    path = path,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            cornerAccent.copy(alpha = if (isDark) 0.24f else 0.14f),
-                            if (isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.72f),
+                    .size(30.dp)
+                    .background(
+                        Brush.linearGradient(
+                            0.48f to Color.Transparent,
+                            0.50f to paperShade.copy(alpha = 0.14f),
+                            1f to Color.White.copy(alpha = 0.65f),
                         ),
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width, size.height),
                     ),
-                )
-            }
+            )
         }
     }
 
@@ -2285,12 +2296,52 @@ private fun CustomPageTurnSavedSoundsSection(
     }
 }
 
+/** Projects the front sheet with a left-edge hinge and perspective centered on the stack. */
+private fun Modifier.previewPaperProjection(progress: () -> Float) = drawWithCache {
+    val matrix = Matrix()
+    val values = FloatArray(9)
+    val midY = size.height / 2
+    val centerX = (size.width + 6.dp.toPx()) / 2
+    val centerY = midY + 2.dp.toPx()
+    val distance = 900.dp.toPx()
+    onDrawWithContent {
+        val lift = progress()
+        if (lift == 0f) {
+            drawContent()
+        } else {
+            val angle = (28 * PI / 180 * lift).toFloat()
+            val scale = 1f - 0.015f * lift
+            val shift = -8.dp.toPx() * lift
+            val depthPerX = sin(angle) * scale / distance
+            val depthAtLeft = sin(angle) * shift / distance
+            values[Matrix.MSCALE_X] = scale * cos(angle) - centerX * depthPerX
+            values[Matrix.MTRANS_X] = shift * cos(angle) - centerX * depthAtLeft
+            values[Matrix.MSKEW_Y] = -centerY * depthPerX
+            values[Matrix.MSCALE_Y] = scale
+            values[Matrix.MTRANS_Y] = midY * (1f - scale) - centerY * depthAtLeft
+            values[Matrix.MPERSP_0] = -depthPerX
+            values[Matrix.MPERSP_2] = 1f - depthAtLeft
+            matrix.setValues(values)
+            drawIntoCanvas { canvas ->
+                val native = canvas.nativeCanvas
+                val saved = native.save()
+                try {
+                    native.concat(matrix)
+                    drawContent()
+                } finally {
+                    native.restoreToCount(saved)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun MiniPageWaveform(
     waveform: FloatArray,
     trimStart: Double,
     trimEnd: Double,
-    playProgress: Float?,
+    playProgress: () -> Float?,
     modifier: Modifier = Modifier,
 ) {
     val accent = YY.tint.accent
@@ -2301,7 +2352,7 @@ private fun MiniPageWaveform(
         } else {
             val n = waveform.size
             val s = (trimStart * n).toInt().coerceIn(0, n - 1)
-            val e = (trimEnd * n).toInt().coerceIn(s + 1, n)
+            val e = kotlin.math.ceil(trimEnd * n).toInt().coerceIn(s + 1, n)
             val sliceLen = (e - s).coerceAtLeast(1)
             FloatArray(outCount) { i ->
                 val idx = (s + (i * sliceLen) / outCount).coerceIn(0, n - 1)
@@ -2309,23 +2360,26 @@ private fun MiniPageWaveform(
             }
         }
     }
-    Canvas(modifier = modifier) {
+    Box(modifier.drawWithCache {
         val count = bars.size
         val step = size.width / count
         val barW = (step * 0.48f).coerceIn(1.8.dp.toPx(), 2.4.dp.toPx())
-        for (i in 0 until count) {
-            val pos = (i + 0.5) / count
-            val edge = sin(PI * pos)
-            val amp = bars[i] * (0.42 + 0.58 * edge).toFloat()
-            val bh = (amp * (size.height - 2.dp.toPx())).coerceAtLeast(3.dp.toPx())
-            val lit = playProgress != null && pos <= playProgress.toDouble()
-            val cx = ((i + 0.5f) * step)
-            drawRoundRect(
-                color = accent.copy(alpha = if (lit) 1f else 0.34f),
-                topLeft = Offset(cx - barW * 0.5f, (size.height - bh) * 0.5f),
-                size = Size(barW, bh),
-                cornerRadius = CornerRadius(barW * 0.5f, barW * 0.5f),
-            )
+        val radius = CornerRadius(barW / 2)
+        val path = Path().apply {
+            for (i in bars.indices) {
+                val pos = (i + 0.5) / count
+                val amp = bars[i] * (0.42 + 0.58 * sin(PI * pos)).toFloat()
+                val barHeight = (amp * (size.height - 2.dp.toPx())).coerceAtLeast(3.dp.toPx())
+                val topLeft = Offset((i + 0.5f) * step - barW / 2, (size.height - barHeight) / 2)
+                addRoundRect(RoundRect(Rect(topLeft, Size(barW, barHeight)), radius))
+            }
         }
-    }
+        onDrawBehind {
+            drawPath(path, accent.copy(alpha = 0.34f))
+            val litBars = ((playProgress() ?: 0f) * count).roundToInt()
+            if (litBars > 0) {
+                clipRect(right = litBars * step) { drawPath(path, accent) }
+            }
+        }
+    })
 }

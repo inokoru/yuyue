@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Observation
+import QuartzCore
 import SwiftUI
 import UniformTypeIdentifiers
 #if os(iOS)
@@ -589,11 +590,6 @@ final class PageTurnSound {
         playSelection(raw, volume: volume ?? PageTurnPrefs.soundVolume)
     }
 
-    /// Auditions an unsaved WAV buffer (used inside the custom sound recorder/importer sheet).
-    func previewData(_ wav: Data, volume: Double? = nil) {
-        playWav(wav, volume: volume ?? PageTurnPrefs.soundVolume)
-    }
-
     private func playSelection(_ raw: String, volume: Double) {
         if let customID = CustomPageTurnSounds.customID(from: raw),
            let data = CustomPageTurnSounds.shared.wavData(for: customID) {
@@ -619,20 +615,25 @@ final class PageTurnSound {
     }
 
     private func playWav(_ data: Data, volume: Double) {
-        #if os(iOS)
-        // Respect hardware mute switch and never interrupt other apps' audio.
-        try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
-        #endif
         players.removeAll { !$0.isPlaying }
         if players.count >= 4 {
             players.removeFirst().stop()
         }
-        guard let player = try? AVAudioPlayer(data: data) else { return }
+        guard let player = makeWavPlayer(data, volume: volume) else { return }
+        player.play()
+        players.append(player)
+    }
+
+    fileprivate func makeWavPlayer(_ data: Data, volume: Double) -> AVAudioPlayer? {
+        #if os(iOS)
+        // Respect hardware mute switch and never interrupt other apps' audio.
+        try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+        #endif
+        guard let player = try? AVAudioPlayer(data: data) else { return nil }
         let clamped = min(PageTurnPrefs.volumeRange.upperBound, max(PageTurnPrefs.volumeRange.lowerBound, volume))
         player.volume = Float(clamped * 0.80)
         player.prepareToPlay()
-        player.play()
-        players.append(player)
+        return player
     }
 
     // MARK: Acoustic Synthesis (mirrored in Android PageTurnSound)
@@ -1423,6 +1424,7 @@ struct CustomPageTurnSoundSheet: View {
     @State private var draftName = ""
     @State private var flipQuoteIndex = 0
     @State private var pageFlipping = false
+    @State private var draftPlayer: AVAudioPlayer?
     @State private var playStartTime: Date?
     @State private var playDurationSec: Double = 0.28
     @State private var playTask: Task<Void, Never>?
@@ -1431,6 +1433,8 @@ struct CustomPageTurnSoundSheet: View {
 
     private let store = CustomPageTurnSounds.shared
     private var tint: YYTint { YYTint.standard }
+    private static let pageFlipAnimation = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.36)
+    private static let pageLiftMilliseconds = 230
 
     private static let idleWaveHeights: [CGFloat] = [
         0.16, 0.22, 0.30, 0.24, 0.38, 0.52, 0.44, 0.64,
@@ -1465,7 +1469,6 @@ struct CustomPageTurnSoundSheet: View {
                 draftHeader(draft)
                     .padding(.horizontal, YYUI.s(18))
                     .padding(.top, YYUI.sheetGrabberTop)
-                    .padding(.bottom, YYUI.s(14))
             } else {
                 YYSheetHeader(title: String(localized: "自定义翻页音效")) {
                     cleanupAndDismiss()
@@ -1500,6 +1503,7 @@ struct CustomPageTurnSoundSheet: View {
                     }
                 }
                 .padding(.horizontal, YYUI.s(18))
+                .padding(.top, draft == nil ? 0 : YYUI.s(14))
                 .padding(.bottom, YYUI.s(20))
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -1528,6 +1532,7 @@ struct CustomPageTurnSoundSheet: View {
         }
         .onDisappear {
             playTask?.cancel()
+            draftPlayer?.stop()
             recorder.discard()
         }
     }
@@ -1543,6 +1548,8 @@ struct CustomPageTurnSoundSheet: View {
                 Button {
                     nameFocused = false
                     playTask?.cancel()
+                    draftPlayer?.stop()
+                    draftPlayer = nil
                     playStartTime = nil
                     pageFlipping = false
                     draft = nil
@@ -1754,107 +1761,108 @@ struct CustomPageTurnSoundSheet: View {
         let paperInk = scheme == .dark ? Color(yy: YYRGBA(234, 228, 218)) : Color(yy: YYRGBA(44, 41, 37))
         let quotes = previewQuotes
         let currentQuote = quotes[flipQuoteIndex % quotes.count]
-        let nextQuote = quotes[(flipQuoteIndex + 1) % quotes.count]
+        let paperShape = RoundedRectangle(cornerRadius: YYUI.s(16))
+        let paperShade = Color(yy: YYRGBA(138, 101, 63))
 
         return VStack(alignment: .leading, spacing: YYUI.s(14)) {
-            // Miniature stacked tactile book page — tap or swipe left to physically flip & hear your sound
-            ZStack {
-                // Underlying next page peeking gently at bottom-right
-                VStack(alignment: .leading) {
-                    Spacer(minLength: 0)
-                    Text(nextQuote)
-                        .font(YYUI.serif(14))
-                        .lineSpacing(7)
-                        .foregroundStyle(paperInk.opacity(0.32))
-                        .lineLimit(2)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, YYUI.s(18))
-                .padding(.vertical, YYUI.s(16))
-                .frame(maxWidth: .infinity, minHeight: 174, alignment: .leading)
-                .background(paperBg.opacity(0.92), in: RoundedRectangle(cornerRadius: YYUI.s(16), style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: YYUI.s(16), style: .continuous)
-                        .strokeBorder(paperEdge, lineWidth: 0.8)
-                )
-                .padding(.top, 5)
-                .padding(.leading, 7)
-
-                // Front flippable page
-                VStack(alignment: .leading, spacing: YYUI.s(12)) {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(tint.fill)
-                            .frame(width: 6, height: 6)
-                        Text(draftFromFile ? String(localized: "导入音频") : String(localized: "手边实录"))
-                            .font(YYUI.font(11, .semibold))
-                            .foregroundStyle(tint.accent)
-                        Spacer()
-                        Text(PageTurnSoundStyleGrid.durationLabel(item.durationMs))
-                            .font(YYUI.font(11))
-                            .monospacedDigit()
-                            .foregroundStyle(YYColor.t3)
-                    }
-
-                    Text(currentQuote)
-                        .font(YYUI.serif(15))
-                        .lineSpacing(8)
-                        .foregroundStyle(paperInk)
-                        .frame(maxWidth: .infinity, minHeight: 54, alignment: .topLeading)
-                        .contentTransition(.opacity)
-
-                    HStack(spacing: YYUI.s(10)) {
-                        MiniPageWaveformView(
-                            waveform: item.waveform,
-                            trimStart: item.trimStart,
-                            trimEnd: item.trimEnd,
-                            playStartTime: playStartTime,
-                            playDurationSec: playDurationSec,
-                            tint: tint
-                        )
-                        .frame(width: 118, height: 18)
-
-                        Spacer(minLength: 6)
-
-                        HStack(spacing: 3) {
-                            Text("点此试翻")
-                                .font(YYUI.font(11, .semibold))
-                            Image(systemName: "arrow.right")
-                                .font(YYUI.font(9.5, .semibold))
-                        }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(tint.fill)
+                        .frame(width: 6, height: 6)
+                    Text(draftFromFile ? String(localized: "导入音频") : String(localized: "手边实录"))
+                        .font(YYUI.font(11, .semibold))
                         .foregroundStyle(tint.accent)
-                        .padding(.trailing, 14)
+                    Spacer()
+                    Text(PageTurnSoundStyleGrid.durationLabel(item.durationMs))
+                        .font(YYUI.font(11))
+                        .monospacedDigit()
+                        .foregroundStyle(YYColor.t3)
+                }
+
+                Spacer(minLength: 4)
+                Text(currentQuote)
+                    .font(YYUI.serif(15))
+                    .lineSpacing(8)
+                    .foregroundStyle(paperInk)
+                    .contentTransition(.opacity)
+                Spacer(minLength: 4)
+
+                HStack(spacing: YYUI.s(10)) {
+                    MiniPageWaveformView(
+                        waveform: item.waveform,
+                        trimStart: item.trimStart,
+                        trimEnd: item.trimEnd,
+                        playStartTime: playStartTime,
+                        playDurationSec: playDurationSec,
+                        tint: tint
+                    )
+                    .frame(width: 120, height: 18)
+
+                    Spacer(minLength: 6)
+
+                    HStack(spacing: 3) {
+                        Text("点此试翻")
+                            .font(YYUI.font(11, .semibold))
+                        Image(systemName: "arrow.right")
+                            .font(YYUI.font(9.5, .semibold))
                     }
+                    .foregroundStyle(tint.accent)
+                    .padding(.trailing, 14)
                 }
-                .padding(.horizontal, YYUI.s(18))
-                .padding(.top, YYUI.s(16))
-                .padding(.bottom, YYUI.s(14))
-                .frame(maxWidth: .infinity, minHeight: 174, alignment: .leading)
-                .background(paperBg, in: RoundedRectangle(cornerRadius: YYUI.s(16), style: .continuous))
-                .overlay(alignment: .bottomTrailing) {
-                    PageCornerFold(size: 28, accent: tint.accent, dark: scheme == .dark)
-                        .clipShape(RoundedRectangle(cornerRadius: YYUI.s(16), style: .continuous))
-                        .allowsHitTesting(false)
-                }
-                .overlay(
-                    RoundedRectangle(cornerRadius: YYUI.s(16), style: .continuous)
-                        .strokeBorder(paperEdge, lineWidth: 0.8)
+            }
+            .frame(minHeight: 142)
+            .padding(.horizontal, YYUI.s(18))
+            .padding(.top, 16)
+            .padding(.bottom, 14)
+            .background {
+                paperShape
+                    .fill(paperBg)
+                    .shadow(color: Color(yy: YYRGBA(55, 42, 26, scheme == .dark ? 0.28 : 0.10)), radius: 12, y: 8)
+                    .overlay(alignment: .trailing) {
+                        LinearGradient(colors: [.clear, paperShade.opacity(0.04)], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: 32)
+                            .clipShape(paperShape)
+                    }
+            }
+            .overlay {
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.48),
+                        .init(color: paperShade.opacity(0.14), location: 0.5),
+                        .init(color: .white.opacity(0.65), location: 1),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
                 )
-                .shadow(
-                    color: Color(yy: YYRGBA(55, 42, 26, scheme == .dark ? 0.34 : (pageFlipping ? 0.16 : 0.08))),
-                    radius: pageFlipping ? 18 : 10,
-                    x: pageFlipping ? 8 : 0,
-                    y: pageFlipping ? 10 : 5
-                )
-                .rotation3DEffect(
-                    .degrees(pageFlipping && !YYMotion.reduce ? -22 : 0),
-                    axis: (x: 0, y: 1, z: 0),
-                    anchor: .leading,
-                    perspective: 0.48
-                )
-                .offset(x: pageFlipping && !YYMotion.reduce ? -5 : 0)
-                .padding(.trailing, 7)
-                .padding(.bottom, 5)
+                .frame(width: 30, height: 30)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .clipShape(paperShape)
+                .allowsHitTesting(false)
+            }
+            .overlay(
+                paperShape.strokeBorder(paperEdge, lineWidth: 0.8)
+            )
+            .animation(Self.pageFlipAnimation) { content in
+                content.modifier(PreviewPaperLift(progress: pageFlipping ? 1 : 0))
+            }
+            .padding(.trailing, 6)
+            .padding(.bottom, 4)
+            .background {
+                Text("纸页落下，静气自生。下一段文字正在温柔等待。")
+                    .font(YYUI.serif(13))
+                    .lineSpacing(6)
+                    .foregroundStyle(paperInk.opacity(0.45))
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 18)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(paperBg, in: paperShape)
+                    .overlay(paperShape.strokeBorder(paperEdge, lineWidth: 0.8))
+                    .opacity(0.85)
+                    .padding(.top, 4)
+                    .padding(.leading, 8)
+                    .padding(.trailing, 2)
+                    .accessibilityHidden(true)
             }
             .contentShape(.rect)
             .onTapGesture {
@@ -1982,7 +1990,8 @@ struct CustomPageTurnSoundSheet: View {
 
     private func flipAndAudition(_ item: ProcessedCustomSound, animatePage: Bool = true) {
         playTask?.cancel()
-        PageTurnSound.shared.previewData(item.wavData)
+        draftPlayer?.currentTime = 0
+        draftPlayer?.play()
         #if os(iOS)
         if animatePage {
             UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.65)
@@ -1992,23 +2001,22 @@ struct CustomPageTurnSoundSheet: View {
         playDurationSec = sec
         playStartTime = Date()
 
-        if animatePage {
-            withAnimation(.spring(duration: 0.24, bounce: 0.06)) {
-                pageFlipping = true
+        let liftsPaper = animatePage && !YYMotion.reduce
+        if liftsPaper {
+            pageFlipping = true
+        } else if animatePage {
+            withAnimation(YYMotion.quick) {
+                flipQuoteIndex += 1
             }
         }
         playTask = Task {
-            if animatePage {
-                try? await Task.sleep(for: .milliseconds(190))
+            if liftsPaper {
+                try? await Task.sleep(for: .milliseconds(Self.pageLiftMilliseconds))
                 guard !Task.isCancelled else { return }
-                withAnimation(YYMotion.quick) {
-                    flipQuoteIndex += 1
-                }
-                withAnimation(.spring(duration: 0.30, bounce: 0)) {
-                    pageFlipping = false
-                }
+                flipQuoteIndex += 1
+                pageFlipping = false
             }
-            let remain = max(60, item.durationMs + 80 - (animatePage ? 190 : 0))
+            let remain = max(0, Int(sec * 1_000) + 50 - (liftsPaper ? Self.pageLiftMilliseconds : 0))
             try? await Task.sleep(for: .milliseconds(remain))
             guard !Task.isCancelled else { return }
             playStartTime = nil
@@ -2075,6 +2083,7 @@ struct CustomPageTurnSoundSheet: View {
                 draftName = String(defaultName.prefix(16))
                 flipQuoteIndex = 0
                 pageFlipping = false
+                draftPlayer = PageTurnSound.shared.makeWavPlayer(processed.wavData, volume: PageTurnPrefs.soundVolume)
                 #if os(iOS)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 #endif
@@ -2088,6 +2097,38 @@ struct CustomPageTurnSoundSheet: View {
     }
 }
 
+/// Left-edge hinge viewed from the center of the two-sheet stack.
+private struct PreviewPaperLift: GeometryEffect {
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        let angle = 28 * CGFloat.pi / 180 * progress
+        let scale = 1 - 0.015 * progress
+        let shift = -8 * progress
+        let midY = size.height / 2
+        let centerX = (size.width + 6) / 2
+        let centerY = midY + 2
+        let depthPerX = sin(angle) * scale / 900
+        let depthAtLeft = sin(angle) * shift / 900
+
+        // Perspective divides each projected point by 1 - depth / 900.
+        var projection = CATransform3DIdentity
+        projection.m11 = scale * cos(angle) - centerX * depthPerX
+        projection.m12 = -centerY * depthPerX
+        projection.m14 = -depthPerX
+        projection.m22 = scale
+        projection.m41 = shift * cos(angle) - centerX * depthAtLeft
+        projection.m42 = midY * (1 - scale) - centerY * depthAtLeft
+        projection.m44 = 1 - depthAtLeft
+        return ProjectionTransform(projection)
+    }
+}
+
 /// Delicate 28-bar hairline waveform embedded on the miniature preview book page.
 private struct MiniPageWaveformView: View {
     let waveform: [Float]
@@ -2097,78 +2138,45 @@ private struct MiniPageWaveformView: View {
     let playDurationSec: Double
     let tint: YYTint
 
-    private var activeBars: [Float] {
-        guard !waveform.isEmpty else { return Array(repeating: 0.25, count: 28) }
-        let n = waveform.count
-        let s = max(0, min(n - 1, Int((trimStart * Double(n)).rounded(.down))))
-        let e = max(s + 1, min(n, Int((trimEnd * Double(n)).rounded(.up))))
-        let slice = Array(waveform[s ..< e])
-        let outCount = 28
-        return (0 ..< outCount).map { i in
-            let idx = min(slice.count - 1, (i * slice.count) / outCount)
-            return slice[idx]
-        }
-    }
+    private static let barCount = 28
+    private static let barStep: CGFloat = 4
 
     var body: some View {
-        let bars = activeBars
+        let count = waveform.count
+        let start = max(0, min(count - 1, Int((trimStart * Double(count)).rounded(.down))))
+        let end = max(start + 1, min(count, Int((trimEnd * Double(count)).rounded(.up))))
+        let bars = Path { path in
+            for i in 0 ..< Self.barCount {
+                let pos = (Double(i) + 0.5) / Double(Self.barCount)
+                let sample = waveform.isEmpty ? 0.25 : waveform[start + i * (end - start) / Self.barCount]
+                let height = max(3, CGFloat(sample) * CGFloat(0.42 + 0.58 * sin(Double.pi * pos)) * 16)
+                let rect = CGRect(x: CGFloat(i) * Self.barStep, y: (18 - height) / 2, width: 2, height: height)
+                path.addRoundedRect(in: rect, cornerSize: CGSize(width: 1, height: 1))
+            }
+        }
         if let playStartTime {
-            TimelineView(.animation) { context in
+            TimelineView(.animation(minimumInterval: 1.0 / 60)) { context in
                 let elapsed = context.date.timeIntervalSince(playStartTime)
                 let p = min(1.0, max(0.0, elapsed / max(0.06, playDurationSec)))
                 drawBars(bars, progress: p)
             }
         } else {
-            drawBars(bars, progress: nil)
+            drawBars(bars, progress: 0)
         }
     }
 
-    private func drawBars(_ bars: [Float], progress: Double?) -> some View {
-        let count = bars.count
-        return HStack(spacing: 2) {
-            ForEach(0 ..< count, id: \.self) { i in
-                let pos = (Double(i) + 0.5) / Double(count)
-                let edge = sin(Double.pi * pos)
-                let amp = CGFloat(bars[i]) * CGFloat(0.42 + 0.58 * edge)
-                let lit = progress.map { pos <= $0 } ?? false
-                Capsule()
-                    .fill(tint.accent.opacity(lit ? 1.0 : 0.34))
-                    .frame(width: 2, height: max(3, amp * 16))
+    private func drawBars(_ bars: Path, progress: Double) -> some View {
+        Canvas { context, size in
+            let origin = (size.width - (CGFloat(Self.barCount) * Self.barStep - 2)) / 2
+            var context = context
+            context.translateBy(x: origin, y: 0)
+            context.fill(bars, with: .color(tint.accent.opacity(0.34)))
+            let litWidth = (progress * Double(Self.barCount)).rounded(.toNearestOrAwayFromZero) * Self.barStep
+            if litWidth > 0 {
+                context.clip(to: Path(CGRect(x: 0, y: 0, width: litWidth, height: size.height)))
+                context.fill(bars, with: .color(tint.accent))
             }
         }
         .allowsHitTesting(false)
-    }
-}
-
-/// Subtle bottom-right curled page-corner hint for the miniature preview book page.
-private struct PageCornerFold: View {
-    let size: CGFloat
-    let accent: Color
-    let dark: Bool
-
-    var body: some View {
-        Canvas { ctx, canvasSize in
-            let w = canvasSize.width
-            let h = canvasSize.height
-            var fold = Path()
-            fold.move(to: CGPoint(x: w - size, y: h))
-            fold.addLine(to: CGPoint(x: w, y: h - size))
-            fold.addLine(to: CGPoint(x: w, y: h))
-            fold.closeSubpath()
-
-            let grad = Gradient(colors: [
-                accent.opacity(dark ? 0.24 : 0.14),
-                dark ? Color.white.opacity(0.08) : Color.white.opacity(0.72),
-            ])
-            ctx.fill(
-                fold,
-                with: .linearGradient(
-                    grad,
-                    startPoint: CGPoint(x: w - size, y: h - size),
-                    endPoint: CGPoint(x: w, y: h)
-                )
-            )
-        }
-        .frame(width: size, height: size)
     }
 }

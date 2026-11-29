@@ -40360,6 +40360,16 @@
         }
       }
     },
+    "纸页落下，静气自生。下一段文字正在温柔等待。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The page settles into silence. The next passage waits quietly."
+          }
+        }
+      }
+    },
     "纸页轻轻掠过指尖，声音恰到好处，不惊扰夜读。" : {
       "localizations" : {
         "en" : {
