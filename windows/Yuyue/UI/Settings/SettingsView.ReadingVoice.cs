@@ -617,8 +617,8 @@ public sealed partial class SettingsView
         impDictBtn.Click += async (_, _) =>
         {
             var files = await NativePickerHelper.PickMultipleFilesAsync(_ownerWindow, [".mdx", ".css"]);
-            var dictionaries = files.Where(p => Path.GetExtension(p).Equals(".mdx", StringComparison.OrdinalIgnoreCase)).ToArray();
-            var styles = files.Where(p => Path.GetExtension(p).Equals(".css", StringComparison.OrdinalIgnoreCase)).ToArray();
+            var dictionaries = files.Where(p => System.IO.Path.GetExtension(p).Equals(".mdx", StringComparison.OrdinalIgnoreCase)).ToArray();
+            var styles = files.Where(p => System.IO.Path.GetExtension(p).Equals(".css", StringComparison.OrdinalIgnoreCase)).ToArray();
             if (dictionaries.Length == 0) return;
             impDictBtn.IsEnabled = false;
             try
@@ -626,7 +626,7 @@ public sealed partial class SettingsView
                 foreach (string path in dictionaries)
                 {
                     string? css = styles.FirstOrDefault(p => string.Equals(
-                        Path.GetFileNameWithoutExtension(p), Path.GetFileNameWithoutExtension(path), StringComparison.OrdinalIgnoreCase));
+                        System.IO.Path.GetFileNameWithoutExtension(p), System.IO.Path.GetFileNameWithoutExtension(path), StringComparison.OrdinalIgnoreCase));
                     if (css is null && styles.Length == 1 && dictionaries.Length == 1)
                         css = styles[0];
                     await Task.Run(() => _library.ImportDictionary(path, css));

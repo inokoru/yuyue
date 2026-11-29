@@ -1882,7 +1882,7 @@ public sealed class AudioPlayer : IDisposable
                 return null;
             }
             await src.OpenAsync().AsTask(ct);
-            double rawMs = src.Duration is { } d && d > TimeSpan.Zero
+            double rawMs = src.Duration is { } d && d > System.TimeSpan.Zero
                 ? d.TotalMilliseconds
                 : Math.Max(800, text.Length * 180.0);
             if (ct.IsCancellationRequested)
