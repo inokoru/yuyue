@@ -74,8 +74,11 @@ paper default in the reader CSS: `auto` or an absent variable means "use the pap
 | `data-yy-indent` | `auto` `0` `1` | 首行缩进 2em |
 | `data-yy-compress` | `0` `1` | 中文标点挤压 (applies the `pz-*` classes below) |
 | `data-yy-motion` | `full` `reduced` | `reduced`: no ink-line animation (墨水屏模式, system reduced motion, 沉浸 option) |
+| `data-yy-ink-style` | `text` `fill` `sweep` `focus` `line` or absent | read-aloud sentence highlight style (文字变色、底色高亮、流光扫读、聚光专注、墨线; absent = `text`) |
 | `data-yy-tint` | `blue` `ink` or absent | accent ink palette override (墨蓝 / 墨黑) |
 | `data-yy-ui` | `zh` `zh-Hant` `en` | UI language used for reader-generated labels (set via `yy.setUi`) |
+| `--yy-read-l`, `--yy-read-d` | `#RRGGBB` | optional custom read-aloud highlight ink colour for light / dark papers |
+| `--yy-read-bg-l`, `--yy-read-bg-d` | `rgba(...)` | optional custom read-aloud highlight translucent fill for light / dark papers |
 | `--yy-fs` | px | font size (always set) |
 | `--yy-lh` | number | line height |
 | `--yy-ps` | em | paragraph spacing (margin after a paragraph) |
@@ -109,7 +112,7 @@ paper default in the reader CSS: `auto` or an absent variable means "use the pap
 
 | Call | Effect |
 |---|---|
-| `applySettings(s)` | `s` has the keys of §2 in camelCase (`paper`, `paperStyle`, `texture`, `eink`, `einkGray`, `tint`, `mode`, `paging`, `justify`, `indent`, `compress`, `motion`, `fontSize`, `lineHeight`, `paragraphSpacing`, `font`, `margin`, `top`, `bottom`, `cols`); missing keys keep their current value, `null` means paper default. Re-lays out, keeps the first visible sentence in view, posts `layout` |
+| `applySettings(s)` | `s` has the keys of §2 in camelCase (`paper`, `paperStyle`, `texture`, `eink`, `einkGray`, `tint`, `inkStyle`, `inkColors`, `mode`, `paging`, `justify`, `indent`, `compress`, `motion`, `fontSize`, `lineHeight`, `paragraphSpacing`, `font`, `margin`, `top`, `bottom`, `cols`); missing keys keep their current value, `null` means paper default. Re-lays out, keeps the first visible sentence in view, posts `layout` |
 | `scrollToPage(p, animated)` | go to page `p`. In `native` paging always instant (native animates by itself) |
 | `nextPage(animated)` / `prevPage(animated)` | returns `false` (and does nothing) at the last/first page, so native can move to the next/previous section |
 | `scrollToSentence(s, animated)` | go to the page where sentence `s` starts (scrolled mode: bring it to the top third); returns the page |
@@ -120,6 +123,7 @@ paper default in the reader CSS: `auto` or an absent variable means "use the pap
 | `setActive(s, {durationMs, elapsedMs, playing})` | draw the ink line under sentence `s`; `s = null` clears it |
 | `setPlaying(playing)` | pause/resume the ink line |
 | `setMarks(list)` | draw the section's highlights (§8): `[{id, start: {s, o}, end: {s, o}, style, note}]` |
+| `setColorLayers(list)` | render rule-based text coloring layers from core's `section_color_layers`: `[{id, light, dark, bgLight, bgDark, style, priority, spans: [{start: {s, o}, end: {s, o}}]}]` using CSS Custom Highlights (`yy-cr-*`, priority ≤ 40 so read-aloud always wins) and non-interactive `<yy-cr-fills>` backdrop boxes (`style: 'tint'`), with zero DOM mutation of book text |
 | `setHits(query, current)` | mark every place `query` turns up; `current` (`{s, nth}`) gets the solid colour; returns the count. `null` clears |
 | `setSource(s)` | highlight the cited source sentence `s` jumped from Book Companion; `null` clears |
 | `setUi(ui)` | set reader UI language (`'zh'`, `'zh-Hant'`, or `'en'`) for reader-rendered labels |
@@ -152,6 +156,8 @@ payload fixtures in `fixtures/conformance/reader-messages.json`.
 | `doubleTap` | `sentence` (index or null), `x`, `y` | double tap on a sentence (e.g. translate) |
 | `context` | `sentence`, `offset`, `x`, `y` | right-click / long-press before context menu opens |
 | `selection` | `start`, `end` (`{s, o}`), `text`, `rect` (the selected lines on this page, viewport coordinates); all null when the selection goes away | text selected, after the mouse or finger lets go |
+| `markDrag` | `id`, `dragging` (boolean) | active highlight boundary handle drag starts or ends |
+| `markRange` | `id`, `start`, `end` (`{s, o}`), `text`, `rect` | highlight boundary drag finishes or `expandMarkToSentence` expands the range |
 | `activePage` | `sentence`, `page` | the ink line starts, or enters a new page partway through a long sentence; native turns the page if it is following playback |
 | `bubble` | `line`, `choice` (string or null), `x`, `y` | bubble avatar/name clicked in 气泡模式 |
 | `page` | `page` | snap paging: the visible page changed |
@@ -177,13 +183,20 @@ number of CSS pixels past the section boundary.
 - Nothing may straddle two pages horizontally; images are limited to one column.
 - The document never scrolls vertically in paginated mode.
 
-## 7. The ink line (墨线)
+## 7. Read-aloud highlight (朗读高亮)
 
-A 1.5px line in `--yy-p-accent` under the sentence being read, growing from the
-start of the sentence to its end over the sentence's audio duration (`.s { padding-bottom: 2px }`).
-Fragments of one sentence grow one after another, each for its share of the characters.
-`setPlaying(false)` freezes it. With `data-yy-motion="reduced"` the full line is drawn at once
-(墨水屏模式 uses `#000000`).
+Controlled by `data-yy-ink-style` and optional `--yy-read-l`/`--yy-read-d`/`--yy-read-bg-l`/`--yy-read-bg-d`
+(resolved by core's `resolve_color_pair`, automatically adapting to light, dark, and e-ink papers):
+
+- `text` (default, 文字变色): colors the active sentence's text directly via `::highlight(yy-read-text)` (`priority = 50`, vivid cobalt `#1F5CC4` / `#7BB6FA` by default, overriding coloring rules cleanly with zero underline, background block, or layout shift).
+- `fill` (底色高亮): translucent letter-hugging rounded boxes behind the active sentence (`0.21–0.22` light / `0.28–0.30` dark) while keeping book ink crisp.
+- `sweep` (流光扫读): translucent fill sweeping smoothly across the active sentence in sync with audio progress over crisp book ink.
+- `focus` (聚光专注): gently dims surrounding sentences (`opacity: 0.34`) while framing the active sentence with a soft halo.
+- `line` (墨线): a 2px rounded line in `--yy-ink-fg` (`--yy-p-accent` when unset) under the sentence being read, growing fragment by fragment over the sentence's audio duration.
+
+`setPlaying(false)` freezes progress animations (`sweep` / `line`). With `data-yy-motion="reduced"`
+progress draws statically at full length (墨水屏模式 uses `#000000`). `yy-word` (`priority = 60`)
+adds subtle word underline in `line` mode when word timings are available without drawing full-line background blocks.
 
 ## 8. Highlights and search hits
 
@@ -195,3 +208,7 @@ Line-style highlights and search hits are drawn with the CSS Custom Highlight AP
 (`::highlight(yy-wave)`, `yy-underline`, `yy-dotted`, `yy-hit`, `yy-hit-now`), while background-fill
 highlights (`yy-yellow`, `yy-blue`, `yy-pink`) are rendered as non-interactive overlays inside
 `yy-fills` so they never shift layout. Colours follow the paper (`--yy-mk-*`).
+
+Calling `yy.setActiveMark(id, pulse?)` places draggable start/end handles (`yy-handles`) at the
+mark's first and last line boxes; dragging emits `markDrag` and commits via `markRange`.
+`yy.expandMarkToSentence(id)` expands the highlight to cover its full sentence(s) and emits `markRange`.

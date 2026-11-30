@@ -103,7 +103,7 @@ features:
           - reader:contract.spec.ts
           - reader:visual.spec.ts
           - apple:YuyueSnapshotTests/ReaderBridgeContractTests.swift::ReaderBridgeContractTests
-          - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::iPad portrait stays single column
+          - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::iPad portrait stays single column while landscape uses two columns
           - midscene:02-reading-and-typography.yaml
       ios:
         status: done
@@ -221,6 +221,39 @@ features:
           - rust:yuyue-core/src/rules.rs::converts_a_book_to_the_other_script
           - conformance:07-review-stats-undo-and-rules
 
+  - id: reading.color_rules
+    title: 文字着色规则（符号包裹/词句/正则、多句引号、日夜自动适配与实时预览）
+    owner_layer: core+reader+native
+    testing_ref: README.安静地读
+    platforms:
+      mac:
+        status: done
+        tests:
+          - rust:yuyue-core/src/color_rules.rs::pair_rule_matches_multi_sentence_quotes_and_respects_include_delimiters
+          - rust:yuyue-core/src/color_rules.rs::crud_priority_preview_and_section_layers_work_end_to_end
+          - reader:ink.spec.ts
+          - apple:YuyueSnapshotTests/MacSettingsSearchTests.swift::MacSettingsSearchTests
+      ios:
+        status: done
+        tests:
+          - rust:yuyue-core/src/color_rules.rs::pair_rule_matches_multi_sentence_quotes_and_respects_include_delimiters
+          - rust:yuyue-core/src/color_rules.rs::crud_priority_preview_and_section_layers_work_end_to_end
+          - reader:ink.spec.ts
+      android:
+        status: done
+        tests:
+          - rust:yuyue-core/src/color_rules.rs::pair_rule_matches_multi_sentence_quotes_and_respects_include_delimiters
+          - rust:yuyue-core/src/color_rules.rs::crud_priority_preview_and_section_layers_work_end_to_end
+          - reader:ink.spec.ts
+          - android:app/src/test/java/app/yuyue/reader/ReaderBridgeContractTest.kt::ReaderBridgeContractTest
+      windows:
+        status: done
+        tests:
+          - rust:yuyue-core/src/color_rules.rs::pair_rule_matches_multi_sentence_quotes_and_respects_include_delimiters
+          - rust:yuyue-core/src/color_rules.rs::crud_priority_preview_and_section_layers_work_end_to_end
+          - reader:ink.spec.ts
+          - windows:Yuyue.Tests/ReaderBridgeContractTests.cs::ReaderBridgeContractTests
+
   - id: reading.eink
     title: 墨水屏模式（去纹理/无动画/灰阶图片）
     owner_layer: reader+native
@@ -316,6 +349,38 @@ features:
         tests:
           - reader:taps.spec.ts
           - windows:Yuyue.Tests/SpeechAndDramaTests.cs::SpeechAndDramaTests
+
+  - id: listening.read_highlight
+    title: 朗读高亮样式与颜色（默认文字变色/底色高亮/流光扫读/聚光专注/墨线与日夜适配）
+    owner_layer: core+reader+native
+    testing_ref: 二.1
+    platforms:
+      mac:
+        status: done
+        tests:
+          - rust:yuyue-core/src/color_rules.rs::resolves_palette_and_custom_hex_day_night_pairs
+          - rust:yuyue-core/src/document.rs::settings_become_attributes
+          - reader:ink.spec.ts
+          - apple:YuyueSnapshotTests/MacSettingsSearchTests.swift::MacSettingsSearchTests
+      ios:
+        status: done
+        tests:
+          - rust:yuyue-core/src/color_rules.rs::resolves_palette_and_custom_hex_day_night_pairs
+          - rust:yuyue-core/src/document.rs::settings_become_attributes
+          - reader:ink.spec.ts
+      android:
+        status: done
+        tests:
+          - rust:yuyue-core/src/color_rules.rs::resolves_palette_and_custom_hex_day_night_pairs
+          - rust:yuyue-core/src/document.rs::settings_become_attributes
+          - reader:ink.spec.ts
+      windows:
+        status: done
+        tests:
+          - rust:yuyue-core/src/color_rules.rs::resolves_palette_and_custom_hex_day_night_pairs
+          - rust:yuyue-core/src/document.rs::settings_become_attributes
+          - reader:ink.spec.ts
+          - windows:Yuyue.Tests/ReaderBridgeContractTests.cs::ReaderBridgeContractTests
 
   - id: listening.sleep_timer
     title: 睡眠定时（本句/本章/定时）优先于单句与区间循环
@@ -528,7 +593,7 @@ features:
 
   # ==================== 六、笔记与导出 ====================
   - id: notes.highlights_and_thoughts
-    title: 多样式划线、想法、今日回顾与书摘卡片（阅读器笔记支持改样式、改想法与复制）
+    title: 多样式划线、想法、今日回顾与书摘卡片（支持拖点重划、专注长文编辑、多模式复制与撤销）
     owner_layer: core+reader+native
     testing_ref: 一.7-8
     platforms:
@@ -536,23 +601,27 @@ features:
         status: done
         tests:
           - rust:yuyue-core/src/notes.rs::marks_bookmarks_search_and_time
+          - reader:marks.spec.ts
           - conformance:03-marks-search-and-delete-undo
           - midscene:03-highlight-thought-and-export.yaml
       ios:
         status: done
         tests:
           - rust:yuyue-core/src/notes.rs::marks_bookmarks_search_and_time
+          - reader:marks.spec.ts
           - conformance:03-marks-search-and-delete-undo
           - midscene:03-highlight-thought-and-export.yaml
       android:
         status: done
         tests:
           - rust:yuyue-core/src/notes.rs::marks_bookmarks_search_and_time
+          - reader:marks.spec.ts
           - conformance:03-marks-search-and-delete-undo
           - midscene:03-highlight-thought-and-export.yaml
       windows:
         status: done
         tests:
+          - reader:marks.spec.ts
           - conformance:03-marks-search-and-delete-undo
           - windows:Yuyue.Tests/CoreServicesTests.cs::RustCore_ImportMarkAndSoundLibraryZip_SmokeTest
           - midscene:03-highlight-thought-and-export.yaml

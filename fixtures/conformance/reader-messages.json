@@ -113,6 +113,19 @@
       "type": "log",
       "level": "info",
       "message": "reader booted"
+    },
+    {
+      "type": "markDrag",
+      "id": "mark-123",
+      "dragging": true
+    },
+    {
+      "type": "markRange",
+      "id": "mark-123",
+      "start": { "s": 1, "o": 0 },
+      "end": { "s": 1, "o": 14 },
+      "text": "我与父亲不相见已二年余了",
+      "rect": { "x": 24.0, "y": 120.0, "width": 220.0, "height": 24.0 }
     }
   ],
   "invalid": [

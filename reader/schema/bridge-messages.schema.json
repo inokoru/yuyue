@@ -10,6 +10,8 @@
     "doubleTap",
     "layout",
     "log",
+    "markDrag",
+    "markRange",
     "page",
     "ready",
     "scroll",
@@ -197,6 +199,112 @@
             "type",
             "level",
             "message"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "markDrag"
+            },
+            "id": {
+              "type": "string"
+            },
+            "dragging": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "dragging"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "markRange"
+            },
+            "id": {
+              "type": "string"
+            },
+            "start": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "s": {
+                  "type": "number"
+                },
+                "o": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "s",
+                "o"
+              ]
+            },
+            "end": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "s": {
+                  "type": "number"
+                },
+                "o": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "s",
+                "o"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "rect": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "width": {
+                      "type": "number"
+                    },
+                    "height": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "width",
+                    "height"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "start",
+            "end",
+            "text",
+            "rect"
           ]
         },
         {
@@ -695,6 +803,18 @@
         "cols": {
           "type": [
             "number",
+            "string",
+            "null"
+          ]
+        },
+        "inkStyle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inkColors": {
+          "type": [
             "string",
             "null"
           ]

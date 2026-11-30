@@ -56,6 +56,10 @@ struct ReaderBridgeContractTests {
                 #expect(decoded.progress != nil)
             case .log:
                 #expect(decoded.level != nil && decoded.message != nil)
+            case .markDrag:
+                #expect(decoded.id != nil && decoded.dragging != nil)
+            case .markRange:
+                #expect(decoded.id != nil && decoded.start != nil && decoded.end != nil && decoded.text != nil)
             }
         }
 

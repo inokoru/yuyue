@@ -97,6 +97,16 @@ public sealed class ReaderBridgeContractTests
                     Assert.False(string.IsNullOrWhiteSpace(parsed.Level));
                     Assert.NotNull(parsed.Message);
                     break;
+                case "markDrag":
+                    Assert.False(string.IsNullOrWhiteSpace(parsed.Id));
+                    Assert.NotNull(parsed.Dragging);
+                    break;
+                case "markRange":
+                    Assert.False(string.IsNullOrWhiteSpace(parsed.Id));
+                    Assert.NotNull(parsed.Start);
+                    Assert.NotNull(parsed.End);
+                    Assert.False(string.IsNullOrWhiteSpace(parsed.Text));
+                    break;
                 default:
                     Assert.Fail($"Unexpected reader bridge message type '{parsed.Type}'");
                     break;

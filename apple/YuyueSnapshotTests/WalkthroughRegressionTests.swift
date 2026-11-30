@@ -381,6 +381,33 @@ struct WalkthroughRegressionTests {
         #expect(matched.first?.action == .custom("文言译白话"))
         let parsed = CompanionCommand.parse("/grammar 重点看从句", in: cmds)
         #expect(parsed?.command.question(argument: parsed?.argument ?? "", hasQuote: true, chapterTitle: nil) == "拆解这句长难句\n重点看从句")
+
+        // Long prompts (> 160 chars) are preserved without truncation and display via short title.
+        let longBody = String(repeating: "请逐句分析逻辑结构并结合上下文给出例证。", count: 20)
+        #expect(longBody.count > 300)
+        let titled = CompanionPrompts.upserting(
+            CompanionPrompts.Item(id: "long1", command: "deep", prompt: longBody, title: "深度精读"),
+            in: []
+        )
+        #expect(titled.count == 1)
+        #expect(titled[0].prompt == longBody)
+        #expect(titled[0].displayTitle == "深度精读")
+        let titledCmd = CompanionCommand.customCommands(from: titled).first
+        #expect(titledCmd?.title == "深度精读")
+
+        // Legacy persisted JSON without `title` decodes cleanly.
+        let legacyData = #"[{"id":"old","command":"ask1","prompt":"老提问"}]"#.data(using: .utf8)!
+        let decodedLegacy = try! JSONDecoder().decode([CompanionPrompts.Item].self, from: legacyData)
+        #expect(decodedLegacy.first?.title == "")
+        #expect(decodedLegacy.first?.displayTitle == "老提问")
+
+        // Selection action resolution and deterministic global prompt hashing.
+        #expect(CompanionPrompts.resolvedSelectionPrompt(action: "", items: titled) == nil)
+        #expect(CompanionPrompts.resolvedSelectionPrompt(action: "explain", items: titled)?.commandAction == .explain)
+        #expect(CompanionPrompts.resolvedSelectionPrompt(action: "prompt:long1", items: titled)?.displayTitle == "深度精读")
+        #expect(CompanionPrompts.resolvedSelectionPrompt(action: "prompt:missing", items: titled) == nil)
+        #expect(CompanionPrompts.globalPromptHash("分点回答") == CompanionPrompts.globalPromptHash("分点回答"))
+        #expect(CompanionPrompts.globalPromptHash("分点回答") != CompanionPrompts.globalPromptHash("简短回答"))
     }
 
     @Test func `annual reading heatmap aligns weeks to Monday and computes active days and longest streak`() {
