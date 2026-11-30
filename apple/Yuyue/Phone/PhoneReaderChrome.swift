@@ -34,6 +34,7 @@ struct PhoneReaderChrome: View {
     @State private var immersiveShown = false
     @State private var moreShown = false
     @State private var pendingMoreAction: (() -> Void)?
+    @State private var reopenTypeset = false
     @State private var chromeActivity = 0
     @Namespace private var listenTuck
     @AppStorage(ImmersivePrefs.progressKey) private var hidesProgress = true
@@ -180,7 +181,10 @@ struct PhoneReaderChrome: View {
                     }
                 },
                 openRules: {
-                    pendingMoreAction = { model.rulesShown = true }
+                    pendingMoreAction = {
+                        model.rulesFromSettings = false
+                        model.rulesShown = true
+                    }
                 },
                 openTxtLayout: {
                     pendingMoreAction = { model.txtShown = true }
@@ -203,7 +207,9 @@ struct PhoneReaderChrome: View {
         }) {
             readyVoicePickerSheet
         }
-        .sheet(isPresented: $model.settingsShown) {
+        .sheet(isPresented: $model.settingsShown, onDismiss: {
+            if model.rulesFromSettings { model.rulesShown = true }
+        }) {
             ScrollView { TypesetCard(model: model) }
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
@@ -212,10 +218,22 @@ struct PhoneReaderChrome: View {
         }
         .sheet(isPresented: $hitsShown) { hitList }
         .onReceive(NotificationCenter.default.publisher(for: Audiobooks.timingsChanged)) { _ in model.timingsChanged() }
-        .sheet(isPresented: $model.rulesShown) {
-            ReplaceRulesView(core: model.core, bookID: model.bookID, bookTitle: model.detail?.summary.title ?? "") {
-                model.rulesShown = false
+        .sheet(isPresented: $model.rulesShown, onDismiss: {
+            model.rulesFromSettings = false
+            if reopenTypeset {
+                reopenTypeset = false
+                model.settingsShown = true
             }
+        }) {
+            ReplaceRulesView(
+                core: model.core, bookID: model.bookID, bookTitle: model.detail?.summary.title ?? "",
+                back: model.rulesFromSettings ? {
+                    reopenTypeset = true
+                    model.rulesShown = false
+                } : nil,
+                done: { model.rulesShown = false }
+            )
+            .presentationDetents([.large])
         }
         .sheet(isPresented: $model.txtShown) {
             if let library = model.library {

@@ -42,7 +42,13 @@ class Library(private val context: Context) {
     var importing by mutableIntStateOf(0)
         private set
     /** 出了点问题: shown once, over every tab. */
-    var alert by mutableStateOf<String?>(null)
+    data class Alert(val message: String, val title: String? = null)
+
+    var currentAlert by mutableStateOf<Alert?>(null)
+        private set
+    var alert: String?
+        get() = currentAlert?.message
+        set(message) { currentAlert = message?.let { Alert(it) } }
     /** The note at the bottom after deleting or importing, with its undo. */
     var toast by mutableStateOf<Toast?>(null)
         private set
@@ -204,6 +210,8 @@ class Library(private val context: Context) {
         show(Toast(Toast.Icon.Delete, t("已删除《%@》", book.title), t("笔记和进度都留着"), danger = true) { run { core.restoreBook(book.id) } })
     }
 
+    fun restoreBook(id: String) = run { core.restoreBook(id) }
+
     /** Deletes a selection in one batch; Undo restores every deleted book. */
     fun deleteAll(books: List<BookSummary>) {
         if (books.isEmpty()) return
@@ -345,7 +353,7 @@ class Library(private val context: Context) {
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        failures += "$name：${message(e)}"
+                        failures += t("%@：%@", name, message(e))
                         continue
                     }
                 }
@@ -357,7 +365,7 @@ class Library(private val context: Context) {
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        failures += "$name：${message(e)}"
+                        failures += t("%@：%@", name, message(e))
                     }
                     continue
                 }
@@ -378,7 +386,7 @@ class Library(private val context: Context) {
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    failures += "$name：${message(e)}"
+                    failures += t("%@：%@", name, message(e))
                 }
                 reload()
             }
@@ -386,7 +394,7 @@ class Library(private val context: Context) {
             importing--
         }
         when {
-            failures.isNotEmpty() -> alert = failures.joinToString("\n")
+            failures.isNotEmpty() -> currentAlert = Alert(failures.joinToString("\n"), t("无法导入"))
             imported.isNotEmpty() -> {
                 val first = imported[0]
                 val title = when {
@@ -411,7 +419,7 @@ class Library(private val context: Context) {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                recordingFailures += "${recording.first().second}：${message(e)}"
+                recordingFailures += t("%@：%@", recording.first().second, message(e))
                 null
             } finally {
                 importing--
@@ -426,7 +434,10 @@ class Library(private val context: Context) {
             while (pendingRecording != null) delay(200)
             pendingRecording = pending
         }
-        if (recordingFailures.isNotEmpty()) alert = (listOfNotNull(alert) + recordingFailures).joinToString("\n")
+        if (recordingFailures.isNotEmpty()) {
+            val messages = (listOfNotNull(alert) + recordingFailures).joinToString("\n")
+            currentAlert = Alert(messages, t("无法导入"))
+        }
     }
 
     /** A recording read and waiting on 导入有声书: its name, author, cover

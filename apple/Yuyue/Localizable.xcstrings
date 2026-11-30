@@ -1,6 +1,56 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "这个引用没有可打开的原书链接。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This citation has no book link."
+          }
+        }
+      }
+    },
+    "这个引用没有精确位置。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This citation has no exact location."
+          }
+        }
+      }
+    },
+    "原书尚未导入这台设备。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The cited book hasn’t been imported on this device."
+          }
+        }
+      }
+    },
+    "查看原文 →" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View Passage →"
+          }
+        }
+      }
+    },
+    "没有标题里带“%@”的章节" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No chapter titles match “%@”"
+          }
+        }
+      }
+    },
     "" : {},
     "  书房电台" : {
       "localizations" : {
@@ -47037,7 +47087,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No definition found. Import an MDict dictionary in Me › Foreign."
+            "value" : "No definition found. Import an MDict dictionary in Me › Languages."
           }
         },
         "zh-Hant" : {

@@ -43,8 +43,7 @@ struct PhoneBookInfo: View {
                 groupLabel(String(localized: "这本书"))
                 YYGroup {
                     Menu {
-                        Toggle("在读", isOn: Binding(get: { current.status == .reading }, set: { if $0 { library.setFinished(current, false) } }))
-                        Toggle(String(localized: "读完了"), isOn: Binding(get: { current.status == .finished }, set: { if $0 { library.setFinished(current, true) } }))
+                        StatusMenuItems(book: current, library: library)
                     } label: {
                         YYRow(String(localized: "状态"), value: current.status.name, chevron: true)
                     }
@@ -56,6 +55,9 @@ struct PhoneBookInfo: View {
                     if current.format != .pdf {
                         NavigationLink {
                             ReplaceRulesView(core: library.core, bookID: book.id, bookTitle: current.title)
+                                .navigationTitle("替换规则")
+                                .navigationBarTitleDisplayMode(.inline)
+                                .toolbar(.visible, for: .navigationBar)
                         } label: {
                             YYRow(String(localized: "替换规则"), value: ruleCount == 0 ? String(localized: "没有") : String(localized: "\(ruleCount) 条"), chevron: true)
                         }

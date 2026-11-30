@@ -58,6 +58,29 @@ enum ForeignPrefs {
     }
 }
 
+#if os(iOS)
+@MainActor
+enum ReadingGlosses {
+    private static let entries: [String: String] = {
+        guard let url = Bundle.main.url(forResource: "hardwords-full", withExtension: "tsv"),
+              let text = try? String(contentsOf: url, encoding: .utf8)
+        else { return [:] }
+        var entries: [String: String] = [:]
+        for line in text.split(whereSeparator: \.isNewline) where !line.hasPrefix("#") {
+            let fields = line.split(separator: "\t", maxSplits: 1)
+            if fields.count == 2 {
+                entries[String(fields[0])] = fields[1].replacingOccurrences(of: "\\n", with: "\n")
+            }
+        }
+        return entries
+    }()
+
+    static func expanded(_ word: String, short: String) -> String {
+        entries[word.lowercased()] ?? short
+    }
+}
+#endif
+
 /// The word clicked, and what its card shows.
 struct WordLookup: Equatable {
     let word: String
@@ -71,6 +94,8 @@ struct WordLookup: Equatable {
     var definition: WordDefinition?
     /// From the translator, when the dictionary has nothing.
     var gloss: String?
+    /// The built-in annotation shown above the word.
+    var readingGloss: String?
     /// 本书出现 12 次.
     var count: Int?
     /// In the 生词本 already.
@@ -697,6 +722,11 @@ extension ReaderModel {
                            definition: definition)
         l.dictionary = entry?.dictionary
         l.html = entry?.html
+        #if os(iOS)
+        if let short = pager.displayedGloss(for: word.text, section: section) {
+            l.readingGloss = ReadingGlosses.expanded(word.text, short: short)
+        }
+        #endif
         let words = (try? core.words()) ?? []
         l.kept = words.contains { $0.word.lowercased() == l.headword.lowercased() && !$0.known }
         l.count = (try? core.bookWordCount(book: bookID, word: l.headword)).map(Int.init)

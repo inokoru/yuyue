@@ -208,9 +208,11 @@ struct TypesetCard: View {
             }
             if model.detail?.summary.format != .pdf {
                 Button {
-                    model.settingsShown = false
                     model.rulesFromSettings = true
+                    model.settingsShown = false
+                    #if os(macOS)
                     model.rulesShown = true
+                    #endif
                 } label: {
                     HStack {
                         Text("替换规则").font(.yy(size: 12.5)).foregroundStyle(YYColor.t1)

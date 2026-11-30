@@ -866,6 +866,12 @@ final class ReaderPager: PlatformView {
     var glosser: ((UInt32) -> [[String: String]])?
     private var glossed: [UInt32: [[String: String]]] = [:]
 
+    func displayedGloss(for word: String, section: UInt32) -> String? {
+        guard !glossesHidden else { return nil }
+        let form = word.lowercased().replacingOccurrences(of: "’", with: "'")
+        return glossed[section]?.first { $0["form"] == form }?["gloss"]
+    }
+
     /// The level or the 生词本 changed: work the meanings out again.
     func refreshGlosses() {
         guard glosser != nil else { return }

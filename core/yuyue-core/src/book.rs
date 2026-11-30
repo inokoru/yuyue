@@ -147,17 +147,13 @@ pub fn import(books_dir: &Path, source: &Path) -> Result<Manifest> {
     if bytes.is_empty() {
         return Err(CoreError::bad_book("empty"));
     }
+    let format = detect_source(source, &bytes)?;
     let id = book_id(&bytes);
     let dir = books_dir.join(&id);
     if let Ok(existing) = load(&dir)
         && existing.version == FORMAT_VERSION {
             return Ok(existing);
         }
-    let format = match detect(&bytes) {
-        Ok(f) => f,
-        Err(CoreError::Unsupported) if is_book_extension(source) => return Err(CoreError::bad_book("unreadable")),
-        Err(e) => return Err(e),
-    };
     let fallback_title = source.file_stem().and_then(|s| s.to_str()).unwrap_or("").trim().to_string();
     build_into(books_dir, &id, |tmp| {
         let original = tmp.join(format!("original.{}", format.extension()));
@@ -186,10 +182,7 @@ pub(crate) fn link(books_dir: &Path, source: &Path) -> Result<Manifest> {
     if header.is_empty() {
         return Err(CoreError::bad_book("empty"));
     }
-    let format = detect(&header).map_err(|e| match e {
-        CoreError::Unsupported if is_book_extension(&source) => CoreError::bad_book("unreadable"),
-        e => e,
-    })?;
+    let format = detect_source(&source, &header)?;
     file.rewind()?;
     let mut hash = blake3::Hasher::new();
     hash.update_reader(&mut file)?;
@@ -322,6 +315,16 @@ pub fn resource_path(dir: &Path, path: &str) -> Option<PathBuf> {
 fn is_book_extension(path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else { return false };
     matches!(ext.to_ascii_lowercase().as_str(), "epub" | "mobi" | "azw" | "azw3" | "azw4" | "pdf" | "txt" | "text")
+}
+
+fn detect_source(path: &Path, bytes: &[u8]) -> Result<Format> {
+    match detect(bytes) {
+        Ok(Format::Txt) if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("epub")) => {
+            Err(CoreError::bad_book("unreadable"))
+        }
+        Err(CoreError::Unsupported) if is_book_extension(path) => Err(CoreError::bad_book("unreadable")),
+        result => result,
+    }
 }
 
 fn detect(bytes: &[u8]) -> Result<Format> {
@@ -725,6 +728,10 @@ mod tests {
         let broken = books.join("broken.epub");
         fs::write(&broken, b"\x00not an epub at all").unwrap();
         assert!(matches!(import(&books, &broken), Err(CoreError::BadBook { .. })));
+        let mislabeled = books.join("mislabeled.EPUB");
+        fs::write(&mislabeled, b"UEsDBBQAAAAAAG92OV1v").unwrap();
+        assert!(matches!(import(&books, &mislabeled), Err(CoreError::BadBook { .. })));
+        assert!(matches!(link(&books, &mislabeled), Err(CoreError::BadBook { .. })));
         fs::remove_dir_all(&books).unwrap();
     }
 }

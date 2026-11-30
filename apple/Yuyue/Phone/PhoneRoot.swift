@@ -19,6 +19,7 @@ struct PhoneRoot: View {
     /// 重新导入 from the card when a book could not be opened.
     @State private var importing = false
     @State private var signClosed = false
+    @State private var podcastBookAfterDismiss: PodcastReaderView.BookSource?
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
     private var tint: YYTint { YYTint.all.first { $0.id == tintID } ?? .byDefault }
@@ -131,8 +132,16 @@ struct PhoneRoot: View {
         .fullScreenCover(item: Binding(
             get: { library.podcastHub.requestedOpenIssueID.map(Presented.init) },
             set: { library.podcastHub.requestedOpenIssueID = $0?.id }
-        )) { item in
-            PodcastReaderView(library: library, issueID: item.id) {
+        ), onDismiss: {
+            if let source = podcastBookAfterDismiss {
+                podcastBookAfterDismiss = nil
+                _ = source.open(in: library)
+            }
+        }) { item in
+            PodcastReaderView(library: library, issueID: item.id, onOpenBook: { source in
+                podcastBookAfterDismiss = source
+                library.podcastHub.requestedOpenIssueID = nil
+            }) {
                 library.podcastHub.requestedOpenIssueID = nil
             }
             .airTrafficScreen("Podcasts")
