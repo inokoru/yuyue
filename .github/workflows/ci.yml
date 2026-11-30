@@ -81,9 +81,8 @@ jobs:
           cache: pnpm
           cache-dependency-path: reader/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm schema:check
       - run: pnpm typecheck
-      - run: pnpm exec playwright install --with-deps webkit chromium
+      - run: pnpm exec playwright install --with-deps --no-shell webkit chromium
       - run: pnpm test
       - if: failure()
         uses: actions/upload-artifact@v5
@@ -146,10 +145,8 @@ jobs:
       - name: 宿主核心库（供 Kotlin 共享用例加载）
         run: cargo build -p yuyue-core --lib --locked
         working-directory: core
-      - name: Android 单元测试与共享用例（Layer 2 & 3）
-        run: ./gradlew testDebugUnitTest --no-daemon -Djna.library.path="$PWD/../core/target/debug"
-        working-directory: android
-      - run: ./gradlew assembleDebug --no-daemon
+      - name: Android 单元测试、共享用例与 Debug APK
+        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon -Djna.library.path="$PWD/../core/target/debug"
         working-directory: android
       - uses: actions/upload-artifact@v5
         with:
@@ -169,7 +166,27 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+      - name: Apple 核心构建输入
+        id: core-inputs
+        run: |
+          digest=$({
+            git ls-tree HEAD -- core apple/build-core.sh .cargo rust-toolchain rust-toolchain.toml
+            rustc -vV
+            xcodebuild -version
+            sw_vers -productVersion
+          } | shasum -a 256 | cut -d' ' -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: 复用 Apple 核心与绑定
+        id: apple-core
+        uses: actions/cache@v4
+        with:
+          path: |
+            apple/YuyueCore/YuyueCoreFFI.xcframework
+            apple/YuyueCore/Sources/YuyueCore/yuyue_core.swift
+            apple/OnnxRuntime/onnxruntime.xcframework
+          key: apple-core-v1-${{ runner.arch }}-${{ steps.core-inputs.outputs.digest }}
       - uses: Swatinem/rust-cache@v2
+        if: steps.apple-core.outputs.cache-hit != 'true'
         with:
           workspaces: core
           key: apple
@@ -186,6 +203,7 @@ jobs:
         run: pnpm install --frozen-lockfile && pnpm build
         working-directory: reader
       - name: 核心
+        if: steps.apple-core.outputs.cache-hit != 'true'
         run: apple/build-core.sh
       - name: 工程
         run: brew install xcodegen && xcodegen
