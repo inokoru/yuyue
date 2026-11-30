@@ -165,20 +165,28 @@ fun TocSheet(model: ReaderModel, initialTab: Int = 0, dismiss: () -> Unit) {
         )
     }
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = YY.c.bg, dragHandle = { YYSheetDragHandle() }) {
-        Column(Modifier.fillMaxSize().padding(top = YY.s(4)), verticalArrangement = Arrangement.spacedBy(YY.s(12))) {
-            Header(model, chapters, current, dismiss)
-            YYSegments(
-                listOf(0 to t("目录"), 1 to (if (model.bookmarks.isEmpty()) t("书签") else t("书签 %lld", model.bookmarks.size)), 2 to (if (model.marks.isEmpty()) t("笔记") else t("笔记 %lld", model.marks.size))),
-                tab, { tab = it }, modifier = Modifier.padding(horizontal = YY.s(14)).fillMaxWidth(),
-            )
-            // Another tab's list fades in where the last one was.
-            val reduce = app.yuyue.design.YYMotion.isReduceMotion()
-            androidx.compose.animation.AnimatedContent(tab, transitionSpec = { app.yuyue.design.YYMotion.swap(reduce) }, label = "tocTab") { shownTab ->
-                when (shownTab) {
-                    0 -> Chapters(model, chapters, current, dismiss)
-                    1 -> Bookmarks(model, dismiss)
-                    else -> Marks(model, ::openEdit, ::shareMark, dismiss)
+        Box(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().padding(top = YY.s(4)), verticalArrangement = Arrangement.spacedBy(YY.s(12))) {
+                Header(model, chapters, current, dismiss)
+                YYSegments(
+                    listOf(0 to t("目录"), 1 to (if (model.bookmarks.isEmpty()) t("书签") else t("书签 %lld", model.bookmarks.size)), 2 to (if (model.marks.isEmpty()) t("笔记") else t("笔记 %lld", model.marks.size))),
+                    tab, { tab = it }, modifier = Modifier.padding(horizontal = YY.s(14)).fillMaxWidth(),
+                )
+                // Another tab's list fades in where the last one was.
+                val reduce = app.yuyue.design.YYMotion.isReduceMotion()
+                androidx.compose.animation.AnimatedContent(tab, transitionSpec = { app.yuyue.design.YYMotion.swap(reduce) }, label = "tocTab") { shownTab ->
+                    when (shownTab) {
+                        0 -> Chapters(model, chapters, current, dismiss)
+                        1 -> Bookmarks(model, dismiss)
+                        else -> Marks(model, ::openEdit, ::shareMark, dismiss)
+                    }
                 }
+            }
+            model.toast?.let { toast ->
+                app.yuyue.shelf.UndoToast(
+                    toast, undo = model::undoToast,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = YY.s(16), vertical = YY.s(12)),
+                )
             }
         }
     }

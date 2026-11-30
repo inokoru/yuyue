@@ -196,7 +196,7 @@ internal val GLOSS_LEVELS = listOf(2 to "四级", 3 to "六级", 4 to "考研", 
 
 
 private class Usage(
-    val total: Long, val free: Long, val books: List<Pair<String, Long>>, val deleted: Int, val deletedBytes: Long,
+    val total: Long, val free: Long, val books: List<Pair<String, Long>>, val deleted: List<uniffi.yuyue_core.BookSummary>, val deletedBytes: Long,
     val audio: Long, val voiceModel: Long, val aligner: Long, val fonts: Long, val companion: Long,
 )
 
@@ -206,12 +206,15 @@ private fun measure(library: Library): Usage {
     val active = library.books.map { it.id }.toSet()
     val dirs = File(library.dataDir, "books").listFiles()?.filter { !it.name.startsWith(".") } ?: emptyList()
     val sizes = dirs.map { it.name to bytes(it) }
-    val (kept, gone) = sizes.partition { it.first in active }
+    val kept = sizes.filter { it.first in active }
+    val deleted = library.core.deletedBooks()
+    val deletedIds = deleted.map { it.id }.toSet()
+    val deletedBytes = sizes.filter { it.first in deletedIds }.sumOf { it.second }
     val alignerFile = app.yuyue.speech.Aligner.file(library.dataDir)
     val aligner = bytes(alignerFile) + bytes(File(alignerFile.parentFile, ".${alignerFile.name}.part"))
     val voiceModel = maxOf(0L, bytes(File(library.dataDir, "models")) - aligner)
     return Usage(
-        bytes(library.dataDir), StatFs(library.dataDir.path).availableBytes, kept.sortedByDescending { it.second }, gone.size, gone.sumOf { it.second },
+        bytes(library.dataDir), StatFs(library.dataDir.path).availableBytes, kept.sortedByDescending { it.second }, deleted, deletedBytes,
         audio = bytes(File(library.dataDir, "audiobooks")), voiceModel = voiceModel, aligner = aligner,
         fonts = bytes(File(library.dataDir, "fonts")),
         companion = bytes(File(library.dataDir, "companion")),
@@ -225,9 +228,18 @@ fun StoragePage(library: Library) {
     val context = LocalContext.current
     var version by remember { mutableIntStateOf(0) }
     var usage by remember { mutableStateOf<Usage?>(null) }
-    LaunchedEffect(version, library.books) { usage = withContext(Dispatchers.IO) { measure(library) } }
+    LaunchedEffect(version, library.books) {
+        try {
+            usage = withContext(Dispatchers.IO) { measure(library) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            library.alert = Library.message(e)
+        }
+    }
     fun size(b: Long) = Formatter.formatShortFileSize(context, b)
     val u = usage
+    val deleted = u?.deleted.orEmpty()
     val bookBytes = u?.books?.sumOf { it.second } ?: 0
     val audio = u?.audio ?: 0
     val voiceModel = u?.voiceModel ?: 0
@@ -286,8 +298,21 @@ fun StoragePage(library: Library) {
         // Each thing that can be thrown away is a card: what it is, then the red words that do it, after asking.
         var asking by remember { mutableStateOf<String?>(null) }
         YYGroup {
-            row { DetailRow(t("最近删除 · %lld 本（%@）", u?.deleted ?: 0, size(u?.deletedBytes ?: 0)), t("保留 30 天以便恢复，到期自动清理")) }
-            row { DestructiveRow(t("立即清空"), enabled = (u?.deleted ?: 0) > 0) { asking = "deleted" } }
+            row { DetailRow(t("最近删除 · %lld 本（%@）", deleted.size, size(u?.deletedBytes ?: 0)), t("保留 30 天以便恢复，到期自动清理")) }
+            deleted.forEach { book ->
+                row {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = YY.s(7)),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(YY.s(10)),
+                    ) {
+                        BookCover(book, Modifier.width(YY.s(24)))
+                        Text(book.title, color = YY.c.t1, style = YY.font(12f, FontWeight.SemiBold), modifier = Modifier.weight(1f))
+                        YYButton(t("恢复"), ButtonKind.Raised, ButtonSize.Small) { library.restoreBook(book.id) }
+                    }
+                }
+            }
+            row { DestructiveRow(t("立即清空"), enabled = deleted.isNotEmpty()) { asking = "deleted" } }
         }
         if (voiceModel > 0) {
             Spacer(Modifier.height(YY.s(12)))
@@ -309,7 +334,7 @@ fun StoragePage(library: Library) {
             row { DestructiveRow(t("清理"), enabled = (u?.companion ?: 0) > 0) { asking = "companion" } }
         }
         when (asking) {
-            "deleted" -> ConfirmDialog(t("清空最近删除的 %lld 本书？", u?.deleted ?: 0), t("清空后文件将彻底删除，无法恢复。"), t("立即清空"),
+            "deleted" -> ConfirmDialog(t("清空最近删除的 %lld 本书？", deleted.size), t("清空后文件将彻底删除，无法恢复。"), t("立即清空"),
                 { runCatching { library.core.purgeDeleted(0) }; version++ }) { asking = null }
             "voiceModel" -> ConfirmDialog(t("移除朗读模型与声音包？"), t("移除后将改用在线或系统声音朗读，随时可以在听书设置里重新下载。"), t("移除"), {
                 app.yuyue.speech.KokoroVoice.Engine.close()

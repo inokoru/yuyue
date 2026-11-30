@@ -15,7 +15,7 @@ struct PhoneSearch: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var tint: YYTint { YYTint.all.first { $0.id == tintID } ?? .byDefault }
 
-    enum Scope: Hashable { case all, books, lines, notes, words }
+    enum Scope: Hashable { case all, books, chapters, lines, notes, words }
 
     private var q: String { query.trimmingCharacters(in: .whitespaces) }
 
@@ -172,7 +172,8 @@ struct PhoneSearch: View {
         ScrollView(.horizontal) {
             HStack(spacing: YYUI.s(6)) {
                 chip(.all, String(localized: "全部"), nil)
-                chip(.books, String(localized: "书"), s.titles.count)
+                chip(.books, String(localized: "书"), s.titles.filter { $0.chapter == nil }.count)
+                chip(.chapters, String(localized: "章节"), s.titles.filter { $0.chapter != nil }.count)
                 chip(.lines, String(localized: "全文"), s.lineCount, capped: s.lineCapped)
                 chip(.notes, String(localized: "笔记"), s.noteCount)
                 chip(.words, String(localized: "生词"), s.words.count)
@@ -218,9 +219,15 @@ struct PhoneSearch: View {
                     }
                 } else {
                     if scope == .all, let book = askBook(s) { askCard(book) }
-                    if (scope == .all || scope == .books), !s.titles.isEmpty {
-                        label(String(localized: "书"), "\(s.titles.count)")
-                        card { ForEach(s.titles) { titleRow($0) } }
+                    let named = s.titles.filter { $0.chapter == nil }
+                    let chapters = s.titles.filter { $0.chapter != nil }
+                    if (scope == .all || scope == .books), !named.isEmpty {
+                        label(String(localized: "书"), "\(named.count)")
+                        card { ForEach(named) { titleRow($0) } }
+                    }
+                    if (scope == .all || scope == .chapters), !chapters.isEmpty {
+                        label(String(localized: "章节"), "\(chapters.count)")
+                        card { ForEach(chapters) { titleRow($0) } }
                     }
                     if (scope == .all || scope == .lines), !s.lines.isEmpty {
                         label(String(localized: "全文"), s.lineCapped
@@ -256,7 +263,8 @@ struct PhoneSearch: View {
     private func nothing(_ s: QuickSearch) -> String? {
         switch scope {
         case .all: s.titles.isEmpty && s.lines.isEmpty && s.notes.isEmpty && s.words.isEmpty ? String(localized: "书名、原文、笔记里都没有“\(q)”。可以问问书伴") : nil
-        case .books: s.titles.isEmpty ? String(localized: "没有书名里带“\(q)”的书") : nil
+        case .books: !s.titles.contains { $0.chapter == nil } ? String(localized: "没有书名里带“\(q)”的书") : nil
+        case .chapters: !s.titles.contains { $0.chapter != nil } ? String(localized: "没有标题里带“\(q)”的章节") : nil
         case .lines: s.lines.isEmpty ? String(localized: "书里的原文没有“\(q)”") : nil
         case .notes: s.notes.isEmpty ? String(localized: "划线和想法里没有“\(q)”") : nil
         case .words: s.words.isEmpty ? String(localized: "生词本里没有“\(q)”") : nil

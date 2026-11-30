@@ -208,8 +208,9 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     private var jumpHits = false
     private var jumpHitTurns = 0
     /** 计时: when time was last added, and when a page was last turned. */
-    private var since = System.currentTimeMillis()
-    private var lastTurn = System.currentTimeMillis()
+    private var since = android.os.SystemClock.elapsedRealtime()
+    private var lastTurn = since
+    private var listeningSection: Int? = null
     /** 文字版: made from a recording's words; the page says so. */
     val textVersion: Boolean by lazy { runCatching { core.audiobookIsTextVersion(bookID) }.getOrDefault(false) }
     /** 逐词跟读's word times, by section and sentence. */
@@ -271,7 +272,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             }
         }
         player?.let { p ->
-            p.onSentence = { spot, duration, elapsed, playing -> reading(spot, duration, elapsed, playing); setListening(playing) }
+            p.onSentence = { spot, duration, elapsed, playing -> setListening(playing, spot.section); reading(spot, duration, elapsed, playing) }
             p.onStop = { flush(); pager.clearInk(); setListening(false) }
             p.onSleep = { spot ->
                 rememberSleep(p.sleepFrom ?: spot)
@@ -431,7 +432,14 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         return settings.mode == LayoutMode.SCROLLED || layout.pageOf(spot.sentence) == cur.page
     }
 
-    private fun setListening(playing: Boolean) {
+    private fun setListening(playing: Boolean, section: Int = this.section) {
+        val nextSection = section.takeIf { playing }
+        if (listeningSection != nextSection ||
+            (playing && android.os.SystemClock.elapsedRealtime() - since >= 15_000)
+        ) {
+            tick()
+            listeningSection = nextSection
+        }
         if (playing) { if (library.listening != bookID) library.listening = bookID }
         else if (library.listening == bookID) library.listening = null
     }
@@ -488,7 +496,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     fun jump(section: Int, sentence: Int) {
         leaving()
-        lastTurn = System.currentTimeMillis()
+        lastTurn = android.os.SystemClock.elapsedRealtime()
         opened = true
         pager.show(section, Target.Sentence(sentence, "third"))
     }
@@ -682,10 +690,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     fun toggleBookmark() {
         val here = bookmarkHere
         if (here != null) {
-            run { core.deleteBookmark(bookID, here.id) }
-            show(Library.Toast(Library.Toast.Icon.Delete, t("书签拿掉了"), if (here.text.isEmpty()) t("这一页") else "“${here.text.take(16)}”") {
-                run { core.restoreBookmark(bookID, here.id) }
-            })
+            deleteBookmark(here)
         } else {
             val p = pager.here() ?: return
             run { core.addBookmark(bookID, p.section, p.sentence) }
@@ -693,7 +698,19 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
     }
 
-    fun deleteBookmark(b: Bookmark) = run { core.deleteBookmark(bookID, b.id) }
+    fun deleteBookmark(bookmark: Bookmark) {
+        try {
+            core.deleteBookmark(bookID, bookmark.id)
+        } catch (e: Exception) {
+            failure = Library.message(e)
+            return
+        }
+        reloadNotes()
+        val detail = if (bookmark.text.isEmpty()) t("这一页") else "“${bookmark.text.take(16)}”"
+        show(Library.Toast(Library.Toast.Icon.Delete, t("书签拿掉了"), detail) {
+            run { core.restoreBookmark(bookID, bookmark.id) }
+        })
+    }
 
     // MARK: Search
 
@@ -954,15 +971,17 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     // MARK: Time
 
-    /** Adds the time since the last tick to the section showing: reading while pages have been
-     *  turned in the last five minutes. */
+    /** Listening counts at the spoken location, even when the reader stays on one page. */
     fun tick() {
-        val now = System.currentTimeMillis()
+        val now = android.os.SystemClock.elapsedRealtime()
         val seconds = (now - since) / 1000
-        since = now
-        if (seconds <= 0 || seconds >= 3600) return
-        if (now - lastTurn >= 300_000) return
-        runCatching { core.addTime(bookID, section.toUInt(), seconds.toUInt(), 0u, LocalDate.now().toString()) }
+        if (seconds <= 0) return
+        since += seconds * 1000
+        val spoken = listeningSection
+        if (seconds >= 3600 || (spoken == null && now - lastTurn >= 300_000)) return
+        val read = if (spoken == null) seconds.toUInt() else 0u
+        val listen = if (spoken == null) 0u else seconds.toUInt()
+        runCatching { core.addTime(bookID, (spoken ?: section).toUInt(), read, listen, LocalDate.now().toString()) }
     }
 
     // MARK: Progress
@@ -1225,7 +1244,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     }
 
     override fun turnedByHand(pager: ReaderPager) {
-        lastTurn = System.currentTimeMillis()
+        lastTurn = android.os.SystemClock.elapsedRealtime()
         followFrom = System.currentTimeMillis() + 8000
         chromeShown = false
         dismissCards()

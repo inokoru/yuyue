@@ -1339,6 +1339,15 @@ fun ThoughtDialog(
     var activeStyle by remember(initial, currentStyle) { mutableStateOf(currentStyle ?: MarkStyle.YELLOW) }
     var showUnsavedGuard by remember(initial) { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
+    var confirmingDelete by remember(initial) { mutableStateOf(false) }
+    if (confirmingDelete) {
+        app.yuyue.me.ConfirmDialog(
+            t("删掉想法？"), t("这条划线会保留。"), t("删掉想法"),
+            confirm = { done("") },
+            dismiss = { confirmingDelete = false },
+        )
+        return
+    }
     val context = LocalContext.current
     val isDirty = text.trim() != initial.trim()
 
@@ -1393,7 +1402,7 @@ fun ThoughtDialog(
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                     )
                     TextButton({ requestCancel() }) { Text(t("取消"), color = YY.c.t3) }
-                    TextButton({ done(text) }) {
+                    TextButton({ if (initial.isNotBlank() && text.isBlank()) confirmingDelete = true else done(text) }) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Icon(Icons.check, null, tint = YY.c.ok, modifier = Modifier.size(14.dp))
                             Text(t("完成"), color = YY.c.ok, fontWeight = FontWeight.SemiBold)
@@ -1551,7 +1560,7 @@ fun ThoughtDialog(
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (initial.isNotEmpty()) {
-                            TextButton({ done("") }) { Text(t("删掉想法"), color = YY.c.danger) }
+                            TextButton({ confirmingDelete = true }) { Text(t("删掉想法"), color = YY.c.danger) }
                         }
                         if (text.isNotBlank()) {
                             TextButton({ copyValue(text.trim()) }) { Text(t("复制想法"), color = YY.c.t2) }
@@ -1564,7 +1573,6 @@ fun ThoughtDialog(
         }
         return
     }
-
     AlertDialog(
         onDismissRequest = { requestCancel() },
         containerColor = YY.c.card,
@@ -1615,7 +1623,7 @@ fun ThoughtDialog(
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (initial.isNotEmpty()) {
-                        TextButton({ done("") }) { Text(t("删掉想法"), color = YY.c.danger) }
+                        TextButton({ confirmingDelete = true }) { Text(t("删掉想法"), color = YY.c.danger) }
                     }
                     if (text.isNotBlank()) {
                         TextButton({ copyValue(text.trim()) }) { Text(t("复制想法"), color = YY.c.t2) }
@@ -1626,7 +1634,7 @@ fun ThoughtDialog(
             }
         },
         confirmButton = {
-            TextButton({ done(text) }) {
+            TextButton({ if (initial.isNotBlank() && text.isBlank()) confirmingDelete = true else done(text) }) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.check, null, tint = YY.c.ok, modifier = Modifier.size(14.dp))
                     Text(t("完成"), color = YY.c.ok, fontWeight = FontWeight.SemiBold)

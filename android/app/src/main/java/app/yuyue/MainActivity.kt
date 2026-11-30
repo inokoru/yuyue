@@ -516,12 +516,12 @@ fun Root(library: Library) {
     library.openedSnapshot?.let { (file, info) -> app.yuyue.me.SnapshotImportSheet(library, file, info) { library.openedSnapshot = null } }
     library.pendingRecording?.let { app.yuyue.shelf.AudiobookImportSheet(library, it) }
 
-    library.alert?.let { message ->
+    library.currentAlert?.let { alert ->
         AlertDialog(
             onDismissRequest = { library.alert = null },
             containerColor = YY.c.card,
-            title = { Text(t("出了点问题"), color = YY.c.t1) },
-            text = { Text(message, color = YY.c.t2) },
+            title = { Text(alert.title ?: t("出了点问题"), color = YY.c.t1) },
+            text = { Text(alert.message, color = YY.c.t2) },
             confirmButton = { TextButton({ library.alert = null }) { Text(t("好"), color = YY.tint.accent) } },
         )
     }

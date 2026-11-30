@@ -26,6 +26,7 @@ struct PhonePodcasts: View {
     @State private var showFilter: ShowFilter = .all
     @State private var searchQuery = ""
     @State private var openedIssueID: String?
+    @State private var bookAfterDismiss: PodcastReaderView.BookSource?
     @State private var adding = false
     @State private var addInitialQuery = ""
     @State private var studioKind: StudioKind?
@@ -129,8 +130,17 @@ struct PhonePodcasts: View {
                 openedIssueID = newBox?.id
                 externalOpenedIssueID?.wrappedValue = newBox?.id
             }
-        )) { box in
-            PodcastReaderView(library: library, issueID: box.id) {
+        ), onDismiss: {
+            if let source = bookAfterDismiss {
+                bookAfterDismiss = nil
+                _ = source.open(in: library)
+            }
+        }) { box in
+            PodcastReaderView(library: library, issueID: box.id, onOpenBook: { source in
+                bookAfterDismiss = source
+                openedIssueID = nil
+                externalOpenedIssueID?.wrappedValue = nil
+            }) {
                 openedIssueID = nil
                 externalOpenedIssueID?.wrappedValue = nil
             }

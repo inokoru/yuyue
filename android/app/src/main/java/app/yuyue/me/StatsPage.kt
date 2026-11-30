@@ -173,12 +173,12 @@ private fun heading(period: Period, days: List<LocalDate>, current: Boolean, wor
     if (!app.yuyue.L10n.chinese) return when (period) {
         Period.Week -> word to "${short(first)} ${first.dayOfMonth} – ${if (first.monthValue == last.monthValue) "" else short(last) + " "}${last.dayOfMonth}"
         Period.Month -> first.month.getDisplayName(TextStyle.FULL, Locale.getDefault()) to "${short(first)} 1 – ${end.dayOfMonth}"
-        Period.Year -> "${first.year}" to "${short(first)} – ${short(end)}"
+        Period.Year -> "${first.year}" to "${short(first)} – ${short(last)}"
     }
     return when (period) {
         Period.Week -> word to t("%@ – %@", monthDay(first), if (first.monthValue == last.monthValue) t("%lld 日", last.dayOfMonth) else monthDay(last))
         Period.Month -> t("%lld 月", first.monthValue) to t("1 日 – %lld 日", end.dayOfMonth)
-        Period.Year -> t("%lld 年", first.year) to t("1 – %lld 月", end.monthValue)
+        Period.Year -> t("%lld 年", first.year) to t("1 – %lld 月", last.monthValue)
     }
 }
 
@@ -394,14 +394,7 @@ private fun ReadingHeatmapSection(heatmap: ReadingHeatmap, modifier: Modifier = 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(YY.s(8))) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(6))) {
             Text(t("年度热力图"), style = YY.font(11.5f, FontWeight.SemiBold), color = YY.c.t1)
-            Text(
-                t("活跃 %lld 天 · 最长连续 %lld 天", heatmap.activeDays, heatmap.longestStreak),
-                style = YY.font(10f, tnum = true),
-                color = YY.c.t3,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            Spacer(Modifier.weight(1f))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(t("少"), style = YY.font(9.5f), color = YY.c.t3)
                 for (lv in 0..4) {
@@ -410,6 +403,10 @@ private fun ReadingHeatmapSection(heatmap: ReadingHeatmap, modifier: Modifier = 
                 Text(t("多"), style = YY.font(9.5f), color = YY.c.t3)
             }
         }
+
+        val active = if (heatmap.activeDays == 1) t("活跃 1 天") else t("活跃 %lld 天", heatmap.activeDays)
+        val streak = if (heatmap.longestStreak == 1) t("最长连续 1 天") else t("最长连续 %lld 天", heatmap.longestStreak)
+        Text("$active · $streak", style = YY.font(10f, tnum = true), color = YY.c.t3)
 
         Row(Modifier.fillMaxWidth().horizontalScroll(scroll)) {
             val stepDp = cellDp + gapDp

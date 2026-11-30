@@ -335,11 +335,14 @@ mod tests {
         // Deleting keeps the files until purged, so it can be undone; counts skip it meanwhile.
         core.delete_book(a.id.clone()).unwrap();
         assert_eq!(core.collections().unwrap()[1].count, 0);
+        assert_eq!(core.deleted_books().unwrap().into_iter().map(|b| b.id).collect::<Vec<_>>(), [a.id.clone()]);
         core.restore_book(a.id.clone()).unwrap();
+        assert!(core.deleted_books().unwrap().is_empty());
         assert_eq!(core.collections().unwrap()[1].count, 1);
         core.delete_book(a.id.clone()).unwrap();
         assert_eq!(core.purge_deleted(60_000).unwrap(), 0, "too recent");
         assert_eq!(core.purge_deleted(0).unwrap(), 1);
+        assert!(core.deleted_books().unwrap().is_empty());
         assert!(core.restore_book(a.id.clone()).is_err());
 
         let renamed = core.edit_book_info(b.id.clone(), " 背影  ".into(), vec!["朱自清".into(), " ".into()]).unwrap();

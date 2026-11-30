@@ -3891,26 +3891,6 @@
             "value" : "%#@n@ · %#@b@"
           },
           "substitutions" : {
-            "b" : {
-              "argNum" : 2,
-              "formatSpecifier" : "lld",
-              "variations" : {
-                "plural" : {
-                  "one" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg book"
-                    }
-                  },
-                  "other" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg books"
-                    }
-                  }
-                }
-              }
-            },
             "n" : {
               "argNum" : 1,
               "formatSpecifier" : "lld",
@@ -3926,6 +3906,26 @@
                     "stringUnit" : {
                       "state" : "translated",
                       "value" : "%arg places"
+                    }
+                  }
+                }
+              }
+            },
+            "b" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg book"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg books"
                     }
                   }
                 }
@@ -4699,26 +4699,6 @@
             "value" : "%#@n@ · from %#@b@"
           },
           "substitutions" : {
-            "b" : {
-              "argNum" : 2,
-              "formatSpecifier" : "lld",
-              "variations" : {
-                "plural" : {
-                  "one" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg book"
-                    }
-                  },
-                  "other" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg books"
-                    }
-                  }
-                }
-              }
-            },
             "n" : {
               "argNum" : 1,
               "formatSpecifier" : "lld",
@@ -4734,6 +4714,26 @@
                     "stringUnit" : {
                       "state" : "translated",
                       "value" : "%arg items"
+                    }
+                  }
+                }
+              }
+            },
+            "b" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg book"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg books"
                     }
                   }
                 }
@@ -10850,16 +10850,16 @@
     },
     "下次打开语阅换成繁體中文。想现在就换：从后台划掉语阅，再打开。" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The next time you open 语阅, it will be in Traditional Chinese. To switch now, swipe 语阅 away from the app switcher, then open it again."
-          }
-        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "下次打開語閱換成繁體中文。想現在就換：從背景滑掉語閱，再打開。"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The next time you open 语阅, it will be in Traditional Chinese. To switch now, swipe 语阅 away from the app switcher, then open it again."
           }
         }
       }
@@ -23275,16 +23275,16 @@
     },
     "即时切换简体中文、繁體中文与英文界面" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Switch instantly between Simplified Chinese, Traditional Chinese and English"
-          }
-        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "即時切換簡體中文、繁體中文與英文介面"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch instantly between Simplified Chinese, Traditional Chinese and English"
           }
         }
       }
@@ -23398,6 +23398,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "壓到 1.5 秒"
+          }
+        }
+      }
+    },
+    "原书尚未导入这台设备。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The cited book hasn’t been imported on this device."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原書尚未匯入這台裝置。"
           }
         }
       }
@@ -38130,80 +38146,80 @@
     },
     "当前：简体中文 · 切换需确认重开，并回到当前页" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Current: Simplified Chinese · switching asks to reopen, then returns here"
-          }
-        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前：簡體中文 · 切換需確認重開，並回到目前這頁"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current: Simplified Chinese · switching asks to reopen, then returns here"
           }
         }
       }
     },
     "当前：简体中文 · 切换需重新打开语阅" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Current: Simplified Chinese · switching requires reopening 语阅"
-          }
-        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前：簡體中文 · 切換需重新開啟語閱"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current: Simplified Chinese · switching requires reopening 语阅"
           }
         }
       }
     },
     "当前：繁體中文" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Current: Traditional Chinese"
-          }
-        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前：繁體中文"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current: Traditional Chinese"
           }
         }
       }
     },
     "当前：繁體中文 · 切换需确认重开，并回到当前页" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Current: Traditional Chinese · switching asks to reopen, then returns here"
-          }
-        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前：繁體中文 · 切換需確認重開，並回到目前這頁"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current: Traditional Chinese · switching asks to reopen, then returns here"
           }
         }
       }
     },
     "当前：繁體中文 · 切换需重新打开语阅" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Current: Traditional Chinese · switching requires reopening 语阅"
-          }
-        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前：繁體中文 · 切換需重新開啟語閱"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current: Traditional Chinese · switching requires reopening 语阅"
           }
         }
       }
@@ -51669,6 +51685,22 @@
         }
       }
     },
+    "查看原文 →" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View Passage →"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看原文 →"
+          }
+        }
+      }
+    },
     "查看多端同步状态、已连接设备或立即同步" : {
       "localizations" : {
         "en" : {
@@ -56059,6 +56091,22 @@
         }
       }
     },
+    "没有标题里带“%@”的章节" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No chapter titles match “%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有標題裡帶「%@」的章節"
+          }
+        }
+      }
+    },
     "没有检测到明显声音，再试一次" : {
       "localizations" : {
         "en" : {
@@ -58244,26 +58292,6 @@
             "value" : "Tapped %#@t@, %#@s@ settled"
           },
           "substitutions" : {
-            "s" : {
-              "argNum" : 2,
-              "formatSpecifier" : "lld",
-              "variations" : {
-                "plural" : {
-                  "one" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg sentence"
-                    }
-                  },
-                  "other" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg sentences"
-                    }
-                  }
-                }
-              }
-            },
             "t" : {
               "argNum" : 1,
               "formatSpecifier" : "lld",
@@ -58279,6 +58307,26 @@
                     "stringUnit" : {
                       "state" : "translated",
                       "value" : "%arg times"
+                    }
+                  }
+                }
+              }
+            },
+            "s" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg sentence"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg sentences"
                     }
                   }
                 }
@@ -64085,16 +64133,16 @@
     },
     "简体中文、繁體中文、English 或跟随系统" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Simplified Chinese, Traditional Chinese, English, or Follow System"
-          }
-        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "簡體中文、繁體中文、English 或跟隨系統"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Simplified Chinese, Traditional Chinese, English, or Follow System"
           }
         }
       }
@@ -65102,32 +65150,32 @@
     },
     "繁體中文" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Traditional Chinese"
-          }
-        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "繁體中文"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traditional Chinese"
           }
         }
       }
     },
     "繁體中文界面" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Traditional Chinese interface"
-          }
-        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "繁體中文介面"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traditional Chinese interface"
           }
         }
       }
@@ -76295,6 +76343,38 @@
         }
       }
     },
+    "这个引用没有可打开的原书链接。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This citation has no book link."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個引用沒有可開啟的原書連結。"
+          }
+        }
+      }
+    },
+    "这个引用没有精确位置。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This citation has no exact location."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個引用沒有精確位置。"
+          }
+        }
+      }
+    },
     "这个文件不是能用的字体" : {
       "localizations" : {
         "en" : {
@@ -82847,16 +82927,16 @@
     },
     "默认排版；单本书可在阅读页 Aa 中单独调整" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Default typography; override per book in Reader Aa"
-          }
-        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "預設排版；單本書可在閱讀頁 Aa 中單獨調整"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default typography; override per book in Reader Aa"
           }
         }
       }

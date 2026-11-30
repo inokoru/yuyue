@@ -22,7 +22,7 @@ import UIKit
 struct PodcastReaderView: View {
     let library: Library
     let issueID: String
-    var onOpenBook: ((String) -> Void)? = nil
+    var onOpenBook: ((BookSource) -> Void)? = nil
     var onSelectIssue: ((String) -> Void)? = nil
     let onClose: () -> Void
 
@@ -34,9 +34,20 @@ struct PodcastReaderView: View {
         let zhTerm: String?
     }
 
+    struct BookSource: Equatable {
+        let bookID: String
+        let position: Position?
+
+        func open(in library: Library) -> Bool {
+            if let position { return library.open(bookID, at: position) }
+            guard let book = library.book(bookID) else { return false }
+            return library.open(book, nil)
+        }
+    }
+
     enum InlinePopoverKind: Equatable {
         case vocab(VocabEntry)
-        case source(bookID: String?, bookTitle: String, lockNote: String, quote: String)
+        case source(book: BookSource?, bookTitle: String, lockNote: String, quote: String)
     }
 
     struct InlinePopoverState: Equatable {
@@ -1253,8 +1264,10 @@ struct PodcastReaderView: View {
             }
             return String(localized: "“所有引用均严格锁定在你已读到的章节进度之内。”")
         }()
+        let position = sent.bookSection.map { Position(section: $0, sentence: sent.bookSentence ?? 0) }
+        let book = sent.bookId.map { BookSource(bookID: $0, position: position) }
         let targetKind = InlinePopoverKind.source(
-            bookID: sent.bookId,
+            book: book,
             bookTitle: formatted,
             lockNote: lockNote,
             quote: quoteText
@@ -1344,7 +1357,7 @@ struct PodcastReaderView: View {
                     .buttonStyle(.plain)
                 }
 
-            case .source(let bookID, let bookTitle, let lockNote, let quote):
+            case .source(let source, let bookTitle, let lockNote, let quote):
                 Text("原书锚点 · \(bookTitle)")
                     .font(.yy(size: 12, weight: .semibold))
                     .foregroundStyle(tint.accent)
@@ -1367,19 +1380,30 @@ struct PodcastReaderView: View {
                         .font(.yy(size: 11.5))
                         .foregroundStyle(YYColor.t3)
                     Spacer()
-                    Button {
-                        withAnimation(YYMotion.quick) { activePopover = nil }
-                        if let bookID {
-                            onOpenBook?(bookID)
+                    if let source, let onOpenBook, library.book(source.bookID)?.available == true {
+                        Button {
+                            withAnimation(YYMotion.quick) { activePopover = nil }
+                            onOpenBook(source)
+                        } label: {
+                            Text(source.position == nil ? String(localized: "打开原书 →") : String(localized: "查看原文 →"))
+                                .font(.yy(size: 11.5, weight: .semibold))
+                                .foregroundStyle(tint.accent)
+                                .contentShape(.rect)
                         }
-                        showToast(String(localized: "已定位至原书对应页码"))
-                    } label: {
-                        Text("打开原书 →")
-                            .font(.yy(size: 11.5, weight: .semibold))
-                            .foregroundStyle(tint.accent)
-                            .contentShape(.rect)
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                }
+                if let source {
+                    if library.book(source.bookID)?.available != true {
+                        Text("原书尚未导入这台设备。")
+                            .font(.yy(size: 11.5)).foregroundStyle(YYColor.t3)
+                    } else if source.position == nil {
+                        Text("这个引用没有精确位置。")
+                            .font(.yy(size: 11.5)).foregroundStyle(YYColor.t3)
+                    }
+                } else {
+                    Text("这个引用没有可打开的原书链接。")
+                        .font(.yy(size: 11.5)).foregroundStyle(YYColor.t3)
                 }
             }
         }

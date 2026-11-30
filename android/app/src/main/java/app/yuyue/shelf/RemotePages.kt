@@ -161,17 +161,23 @@ private fun SourceForm(library: Library, source: RemoteSource?, dismiss: () -> U
     var password by remember { mutableStateOf(source?.password ?: "") }
     var checking by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
+    // An in-flight connection may finish after the user has started editing a different address.
+    var revision by remember { mutableIntStateOf(0) }
+    fun changed() {
+        revision++
+        problem = null
+    }
     val scope = rememberCoroutineScope()
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = YY.c.bg, dragHandle = { YYSheetDragHandle() }) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
             Text(if (source == null) t("添加书库") else t("修改书库"), style = YY.font(14f, FontWeight.Bold), color = YY.c.t1, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
-            YYSegments(listOf(RemoteSource.Kind.OPDS to "OPDS", RemoteSource.Kind.WEBDAV to "WebDAV"), kind, { kind = it }, modifier = Modifier.fillMaxWidth())
+            YYSegments(listOf(RemoteSource.Kind.OPDS to "OPDS", RemoteSource.Kind.WEBDAV to "WebDAV"), kind, { if (kind != it) changed(); kind = it }, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(12.dp))
             YYGroup {
-                row { YYField(t("名称"), 50f) { Field(name, if (kind == RemoteSource.Kind.OPDS) t("家里的 Calibre") else t("坚果云")) { name = it } } }
-                row { YYField(t("地址"), 50f) { Field(address, if (kind == RemoteSource.Kind.OPDS) "http://192.168.1.8:8080/opds" else "https://dav.jianguoyun.com/dav/") { address = it } } }
-                row { YYField(t("用户名"), 50f) { Field(user, t("没有就空着")) { user = it } } }
-                row { YYField(t("密码"), 50f) { Secret(password, if (kind == RemoteSource.Kind.WEBDAV) t("坚果云填应用密码") else t("没有就空着")) { password = it } } }
+                row { YYField(t("名称"), 50f) { Field(name, if (kind == RemoteSource.Kind.OPDS) t("家里的 Calibre") else t("坚果云")) { if (name != it) changed(); name = it } } }
+                row { YYField(t("地址"), 50f) { Field(address, if (kind == RemoteSource.Kind.OPDS) "http://192.168.1.8:8080/opds" else "https://dav.jianguoyun.com/dav/") { if (address != it) changed(); address = it } } }
+                row { YYField(t("用户名"), 50f) { Field(user, t("没有就空着")) { if (user != it) changed(); user = it } } }
+                row { YYField(t("密码"), 50f) { Secret(password, if (kind == RemoteSource.Kind.WEBDAV) t("坚果云填应用密码") else t("没有就空着")) { if (password != it) changed(); password = it } } }
             }
             YYNote(
                 problem ?: if (kind == RemoteSource.Kind.OPDS) t("Calibre：http://电脑地址:8080/opds\nKavita：设置里的 OPDS 地址，带着 API 密钥\nKomga：http://地址:25600/opds/v1.2/catalog")
@@ -186,19 +192,24 @@ private fun SourceForm(library: Library, source: RemoteSource?, dismiss: () -> U
                 val host = runCatching { java.net.URI(text).host }.getOrNull()
                 if (host == null) { problem = t("地址不对，像这样：http://192.168.1.8:8080/opds"); return@YYButton }
                 val made = (source ?: RemoteSource(name = "", kind = kind, url = text)).copy(kind = kind, url = text, user = user.trim(), name = name.trim().ifEmpty { host })
+                val requestedRevision = revision
+                val requestedPassword = password
                 checking = true
                 problem = null
                 scope.launch {
                     try {
-                        RemoteClient(made, password).feed()
-                        library.sources.save(made, password)
-                        dismiss()
+                        RemoteClient(made, requestedPassword).feed()
+                        if (revision == requestedRevision) {
+                            library.sources.save(made, requestedPassword)
+                            dismiss()
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        problem = e.message
+                        if (revision == requestedRevision) problem = e.message
+                    } finally {
+                        checking = false
                     }
-                    checking = false
                 }
             }
         }
