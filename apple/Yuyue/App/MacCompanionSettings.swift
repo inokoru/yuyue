@@ -103,6 +103,7 @@ final class CompanionFocus {
         case service(String)
         case models(String)
         case prompt(String)
+        case globalPrompt
     }
 
     /// nil: the service 书伴 uses.
@@ -126,7 +127,7 @@ final class CompanionFocus {
     var provider: CompanionProvider {
         switch page {
         case .service(let id), .models(let id): CompanionProvider.find(id) ?? choice.current.provider
-        case .prompt, nil: choice.current.provider
+        case .prompt, .globalPrompt, nil: choice.current.provider
         }
     }
 }
@@ -146,6 +147,8 @@ struct CompanionInspector: View {
                 ModelList(provider: p)
             case .prompt(let promptID):
                 CompanionPromptPanel(promptID: promptID)
+            case .globalPrompt:
+                CompanionGlobalPromptPanel()
             case .service, nil:
                 ServicePanel(provider: p)
             }
@@ -1770,12 +1773,91 @@ private struct DailyCapPills: View {
 /// 书伴's master-detail settings on macOS and NavigationStack on iOS.
 struct CompanionQuickPromptsSection: View {
     @State private var items = CompanionPrompts.items
+    @State private var globalPrompt = CompanionPrompts.globalPrompt
+    @State private var selectionAction = CompanionPrompts.selectionAction
     private var focus: CompanionFocus { .shared }
     private let tint = YYTint.standard
 
     var body: some View {
         let isDefault = items == CompanionPrompts.defaults
+        let gpTrimmed = globalPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let gpSummary: String = gpTrimmed.isEmpty
+            ? String(localized: "未设置 · 统一约束回答风格")
+            : String(localized: "已设 · \(gpTrimmed.count) 字")
+
         #if os(macOS)
+        SettingsHeading(String(localized: "提问与约束"))
+        SettingsCard {
+            GlobalPromptListRow(
+                selected: focus.page == .globalPrompt,
+                summary: gpSummary,
+                isSet: !gpTrimmed.isEmpty,
+                accent: tint.accent,
+                accentSoft: tint.accentSoft
+            ) {
+                focus.page = .globalPrompt
+            }
+            .settingsAnchor(.companionGlobalPrompt)
+
+            SettingsRow(
+                String(localized: "划词点「问书伴」"),
+                detail: String(localized: "选中正文点击「问书伴」时的默认行为")
+            ) {
+                Menu {
+                    Button {
+                        CompanionPrompts.selectionAction = ""
+                        selectionAction = ""
+                    } label: {
+                        HStack {
+                            Text(String(localized: "先放入输入框（默认）"))
+                            if selectionAction.isEmpty { Image(systemName: "checkmark") }
+                        }
+                    }
+                    Button {
+                        CompanionPrompts.selectionAction = CompanionPrompts.selectionActionExplain
+                        selectionAction = CompanionPrompts.selectionActionExplain
+                    } label: {
+                        HStack {
+                            Text(String(localized: "一键：结合前文解读"))
+                            if selectionAction == CompanionPrompts.selectionActionExplain { Image(systemName: "checkmark") }
+                        }
+                    }
+                    if !items.isEmpty {
+                        Divider()
+                        ForEach(items) { item in
+                            let tag = CompanionPrompts.selectionActionPromptPrefix + item.id
+                            Button {
+                                CompanionPrompts.selectionAction = tag
+                                selectionAction = tag
+                            } label: {
+                                HStack {
+                                    Text(String(localized: "一键：/\(item.command) · \(item.displayTitle)"))
+                                    if selectionAction == tag { Image(systemName: "checkmark") }
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(CompanionPrompts.selectionActionLabel(action: selectionAction, items: items))
+                            .font(.yy(size: 12, weight: .medium))
+                            .foregroundStyle(YYColor.t1)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.yy(size: 9.5, weight: .semibold))
+                            .foregroundStyle(YYColor.t3)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(YYColor.inset, in: .rect(cornerRadius: 7))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+            }
+            .settingsAnchor(.companionSelectionAction)
+        }
+        SettingsNote(String(localized: "全局 Prompt 会自动附在每次书伴对话的系统指令后，不占聊天气泡版面。"))
+
         HStack(alignment: .firstTextBaseline) {
             Text(String(localized: "常用提问"))
                 .font(.yy(size: 11.5, weight: .semibold))
@@ -1785,6 +1867,7 @@ struct CompanionQuickPromptsSection: View {
                 Button(String(localized: "恢复默认")) {
                     CompanionPrompts.resetDefaults()
                     items = CompanionPrompts.items
+                    selectionAction = CompanionPrompts.selectionAction
                     if case .prompt = focus.page { focus.page = nil }
                     focus.reload()
                 }
@@ -1798,7 +1881,7 @@ struct CompanionQuickPromptsSection: View {
                 PromptListRow(
                     selected: focus.page == .prompt(item.id),
                     command: item.command,
-                    prompt: item.prompt,
+                    prompt: item.displayTitle,
                     accent: tint.accent,
                     accentSoft: tint.accentSoft
                 ) {
@@ -1815,12 +1898,90 @@ struct CompanionQuickPromptsSection: View {
             }
         }
         .settingsAnchor(.companionQuickPrompts, card: true)
-        SettingsNote(String(localized: "点选右侧可修改 / 指令名与提问内容；同时出现在书伴底部建议栏与 / 快捷指令菜单中。"))
+        SettingsNote(String(localized: "点选右侧可修改 / 指令名、短名称与提问内容；正文不限字数，在书伴输入框输入 / 即可快速触发。"))
             .onReceive(NotificationCenter.default.publisher(for: CompanionPrompts.changed)) { _ in
                 items = CompanionPrompts.items
+                globalPrompt = CompanionPrompts.globalPrompt
+                selectionAction = CompanionPrompts.selectionAction
                 focus.tick &+= 1
             }
         #else
+        PhoneSettingsHeading(String(localized: "提问与约束"))
+        YYGroup {
+            NavigationLink {
+                PhoneCompanionGlobalPromptPage()
+            } label: {
+                HStack(spacing: YYUI.s(10)) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(YYUI.font(12, .semibold))
+                        .foregroundStyle(tint.accent)
+                        .frame(width: YYUI.s(26), height: YYUI.s(26))
+                        .background(tint.accentSoft, in: .rect(cornerRadius: YYUI.s(7)))
+                    VStack(alignment: .leading, spacing: YYUI.s(2)) {
+                        Text(String(localized: "全局 Prompt"))
+                            .font(YYUI.font(11.5, .medium))
+                            .foregroundStyle(YYColor.t1)
+                        Text(gpSummary)
+                            .font(YYUI.font(10))
+                            .foregroundStyle(YYColor.t3)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: YYUI.s(6))
+                    Image(systemName: "chevron.right")
+                        .font(YYUI.font(9, .semibold))
+                        .foregroundStyle(YYColor.t3)
+                }
+                .padding(.vertical, YYUI.s(9))
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+
+            HStack(spacing: YYUI.s(10)) {
+                Text(String(localized: "划词点「问书伴」"))
+                    .font(YYUI.font(11.5, .medium))
+                    .foregroundStyle(YYColor.t1)
+                Spacer(minLength: YYUI.s(6))
+                Menu {
+                    Button {
+                        CompanionPrompts.selectionAction = ""
+                        selectionAction = ""
+                    } label: {
+                        Label(String(localized: "先放入输入框（默认）"), systemImage: selectionAction.isEmpty ? "checkmark" : "")
+                    }
+                    Button {
+                        CompanionPrompts.selectionAction = CompanionPrompts.selectionActionExplain
+                        selectionAction = CompanionPrompts.selectionActionExplain
+                    } label: {
+                        Label(String(localized: "一键：结合前文解读"), systemImage: selectionAction == CompanionPrompts.selectionActionExplain ? "checkmark" : "")
+                    }
+                    if !items.isEmpty {
+                        Divider()
+                        ForEach(items) { item in
+                            let tag = CompanionPrompts.selectionActionPromptPrefix + item.id
+                            Button {
+                                CompanionPrompts.selectionAction = tag
+                                selectionAction = tag
+                            } label: {
+                                Label(String(localized: "一键：/\(item.command) · \(item.displayTitle)"), systemImage: selectionAction == tag ? "checkmark" : "")
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: YYUI.s(4)) {
+                        Text(CompanionPrompts.selectionActionLabel(action: selectionAction, items: items))
+                            .font(YYUI.font(11, .medium))
+                            .foregroundStyle(tint.accent)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(YYUI.font(9, .semibold))
+                            .foregroundStyle(YYColor.t3)
+                    }
+                }
+            }
+            .padding(.vertical, YYUI.s(9))
+        }
+        YYNote(String(localized: "全局 Prompt 会自动附在每次书伴对话的系统指令后，不占聊天气泡版面。"))
+
         HStack(alignment: .firstTextBaseline) {
             Text(String(localized: "常用提问"))
                 .font(YYUI.font(10.5, .semibold))
@@ -1830,6 +1991,7 @@ struct CompanionQuickPromptsSection: View {
                 Button(String(localized: "恢复默认")) {
                     CompanionPrompts.resetDefaults()
                     items = CompanionPrompts.items
+                    selectionAction = CompanionPrompts.selectionAction
                     focus.reload()
                 }
                 .font(YYUI.font(10.5))
@@ -1848,7 +2010,7 @@ struct CompanionQuickPromptsSection: View {
                 } label: {
                     HStack(spacing: YYUI.s(10)) {
                         PromptCommandBadge(command: item.command, accent: tint.accent, accentSoft: tint.accentSoft)
-                        Text(item.prompt)
+                        Text(item.displayTitle)
                             .font(YYUI.font(11.5, .medium))
                             .foregroundStyle(YYColor.t1)
                             .lineLimit(1)
@@ -1885,9 +2047,11 @@ struct CompanionQuickPromptsSection: View {
                 .buttonStyle(.plain)
             }
         }
-        YYNote(String(localized: "点进去可修改 / 指令名与提问内容；同时出现在书伴底部建议栏与 / 快捷指令菜单中。"))
+        YYNote(String(localized: "点进去可修改 / 指令名、短名称与提问内容；正文不限字数，在书伴输入框输入 / 即可快速触发。"))
             .onReceive(NotificationCenter.default.publisher(for: CompanionPrompts.changed)) { _ in
                 items = CompanionPrompts.items
+                globalPrompt = CompanionPrompts.globalPrompt
+                selectionAction = CompanionPrompts.selectionAction
                 focus.tick &+= 1
             }
         #endif
@@ -1912,6 +2076,50 @@ private struct PromptCommandBadge: View {
 }
 
 #if os(macOS)
+private struct GlobalPromptListRow: View {
+    let selected: Bool
+    let summary: String
+    let isSet: Bool
+    let accent: Color
+    let accentSoft: Color
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.yy(size: 12, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 24, height: 24)
+                    .background(accentSoft, in: .rect(cornerRadius: 6))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(localized: "全局 Prompt"))
+                        .font(.yy(size: 13, weight: .medium))
+                        .foregroundStyle(YYColor.t1)
+                    Text(summary)
+                        .font(.yy(size: 11))
+                        .foregroundStyle(isSet ? accent : YYColor.t3)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.yy(size: 10, weight: .semibold))
+                    .foregroundStyle(YYColor.t3)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(minHeight: 46)
+            .background(selected ? YYColor.t1.opacity(0.06) : hovering ? YYColor.t1.opacity(0.04) : .clear,
+                        in: .rect(cornerRadius: 9))
+            .padding(4)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
 private struct PromptListRow: View {
     let selected: Bool
     let command: String
@@ -1981,6 +2189,21 @@ private struct AddPromptListRow: View {
     }
 }
 #else
+struct PhoneCompanionGlobalPromptPage: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            CompanionGlobalPromptPanel(finished: { dismiss() })
+                .padding(.top, YYUI.s(10))
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(YYColor.bg)
+        .navigationTitle(String(localized: "全局 Prompt"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 struct PhoneCompanionPromptPage: View {
     let promptID: String
     @Environment(\.dismiss) private var dismiss
@@ -1998,19 +2221,133 @@ struct PhoneCompanionPromptPage: View {
 }
 #endif
 
+/// Right-column inspector (macOS) and pushed detail view (iOS) for editing the global system instruction.
+struct CompanionGlobalPromptPanel: View {
+    var finished: (() -> Void)? = nil
+
+    @State private var text = CompanionPrompts.globalPrompt
+    @State private var saveFeedback = YYSaveFeedback()
+    @FocusState private var focused: Bool
+    private var focus: CompanionFocus { .shared }
+    private let tint = YYTint.standard
+
+    private var trimmed: String {
+        String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(CompanionPrompts.maxLength))
+    }
+
+    private var hasChanges: Bool {
+        trimmed != CompanionPrompts.globalPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        let count = trimmed.count
+        let estTokens = count > 0 ? Companion.estimateTokens(trimmed) : 0
+        VStack(alignment: .leading, spacing: 10) {
+            PanelHeader(
+                title: String(localized: "全局 Prompt"),
+                detail: String(localized: "自动附在每次书伴对话的系统指令后")
+            ) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.yy(size: PanelScale.k * 13, weight: .semibold))
+                    .foregroundStyle(tint.accent)
+                    .frame(width: 28 * PanelScale.k, height: 28 * PanelScale.k)
+                    .background(tint.accentSoft, in: .rect(cornerRadius: 8))
+            }
+
+            PanelCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(String(localized: "回答风格与约束"))
+                            .font(.yy(size: PanelScale.k * 12.5))
+                            .foregroundStyle(YYColor.t1)
+                        Spacer(minLength: 8)
+                        if count > 0 {
+                            Text(String(localized: "\(count) 字 · 约 \(estTokens) tokens"))
+                                .font(.yy(size: PanelScale.k * 10.5))
+                                .monospacedDigit()
+                                .foregroundStyle(count > 2000 ? YYColor.warn : YYColor.t3)
+                        }
+                    }
+                    ZStack(alignment: .topLeading) {
+                        if text.isEmpty {
+                            Text(String(localized: "例如：直接给结论，不要寒暄客套；分要点阐述；遇到专有名词举生活例子；未提及的内容不要编造。"))
+                                .font(.yy(size: PanelScale.k * 12.5))
+                                .foregroundStyle(YYColor.t3)
+                                .padding(.top, 2)
+                                .allowsHitTesting(false)
+                        }
+                        TextEditor(text: $text)
+                            .font(.yy(size: PanelScale.k * 12.5))
+                            .foregroundStyle(YYColor.t1)
+                            .scrollContentBackground(.hidden)
+                            .frame(minHeight: 160 * PanelScale.k, maxHeight: 280 * PanelScale.k)
+                            .focused($focused)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if count > 2000 {
+                PanelHint(String(localized: "内容较长，每次书伴对话都会计入输入 Token。"))
+            } else {
+                PanelHint(String(localized: "不设低字数限制，也不会显示在聊天气泡里；修改后会自动避开旧的本地回答缓存。"))
+            }
+
+            Button {
+                CompanionPrompts.globalPrompt = trimmed
+                focus.reload()
+                if let finished {
+                    finished()
+                } else {
+                    saveFeedback.trigger()
+                }
+            } label: {
+                Text(hasChanges || saveFeedback.phase != .idle ? String(localized: "保存全局 Prompt") : String(localized: "已保存"))
+            }
+            .buttonStyle(YYButtonStyle(kind: .main, size: .large, wide: true, savePhase: finished == nil ? saveFeedback.phase : nil))
+            .disabled(!hasChanges)
+            .onChange(of: text) {
+                saveFeedback.reset()
+            }
+
+            if !CompanionPrompts.globalPrompt.isEmpty {
+                PanelDestructive(String(localized: "清空全局 Prompt")) {
+                    text = ""
+                    CompanionPrompts.globalPrompt = ""
+                    focus.reload()
+                    finished?()
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+        .onAppear { text = CompanionPrompts.globalPrompt }
+        .onDisappear {
+            if hasChanges {
+                CompanionPrompts.globalPrompt = trimmed
+                focus.reload()
+            }
+        }
+    }
+}
+
 /// Right-column inspector (macOS) and pushed detail view (iOS) for creating or editing a quick prompt.
 struct CompanionPromptPanel: View {
     let promptID: String
     var finished: (() -> Void)? = nil
 
     @State private var commandText = ""
+    @State private var titleText = ""
     @State private var promptText = ""
     @State private var deleted = false
+    @State private var saveFeedback = YYSaveFeedback()
     @FocusState private var focusedField: Field?
     private var focus: CompanionFocus { .shared }
     private let tint = YYTint.standard
 
-    private enum Field { case command, prompt }
+    private enum Field { case command, title, prompt }
 
     private var existing: CompanionPrompts.Item? {
         guard promptID != "new" else { return nil }
@@ -2032,6 +2369,10 @@ struct CompanionPromptPanel: View {
         )
     }
 
+    private var cleanTitle: String {
+        CompanionPrompts.sanitizeTitle(titleText)
+    }
+
     private var trimmedPrompt: String {
         String(promptText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(CompanionPrompts.maxLength))
     }
@@ -2046,10 +2387,12 @@ struct CompanionPromptPanel: View {
 
     private var hasChanges: Bool {
         guard let existing else { return !trimmedPrompt.isEmpty }
-        return trimmedPrompt != existing.prompt || resolvedCommand != existing.command
+        return trimmedPrompt != existing.prompt || resolvedCommand != existing.command || cleanTitle != existing.title
     }
 
     var body: some View {
+        let count = trimmedPrompt.count
+        let estTokens = count > 0 ? Companion.estimateTokens(trimmedPrompt) : 0
         VStack(alignment: .leading, spacing: 10) {
             PanelHeader(
                 title: isNew ? String(localized: "添加常用提问") : String(localized: "编辑常用提问"),
@@ -2084,7 +2427,7 @@ struct CompanionPromptPanel: View {
                             .focused($focusedField, equals: .command)
                             .frame(minWidth: 56, maxWidth: 132)
                             .onSubmit {
-                                if isNew { focusedField = .prompt } else { save(closeIfDone: false) }
+                                if isNew { focusedField = .title } else { save(closeIfDone: false) }
                             }
                     }
                     .padding(.horizontal, 9)
@@ -2096,22 +2439,60 @@ struct CompanionPromptPanel: View {
                 .contentShape(.rect)
                 .onTapGesture { focusedField = .command }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(String(localized: "提问内容"))
+                HStack(spacing: 10) {
+                    Text(String(localized: "短名称"))
                         .font(.yy(size: PanelScale.k * 12.5))
-                        .foregroundStyle(isDuplicatePrompt ? YYColor.danger : YYColor.t1)
-                    TextField(
-                        "",
-                        text: $promptText,
-                        prompt: Text(String(localized: "例如：拆解这句语法与长难句")).foregroundStyle(YYColor.t3),
-                        axis: .vertical
-                    )
-                    .textFieldStyle(.plain)
-                    .font(.yy(size: PanelScale.k * 12.5))
-                    .foregroundStyle(YYColor.t1)
-                    .lineLimit(3 ... 6)
-                    .focused($focusedField, equals: .prompt)
-                    .onSubmit { save(closeIfDone: true) }
+                        .foregroundStyle(YYColor.t1)
+                        .fixedSize()
+                    Spacer(minLength: 8)
+                    TextField("", text: $titleText, prompt: Text(String(localized: "可选 · 菜单与气泡显示")).foregroundStyle(YYColor.t3))
+                        .textFieldStyle(.plain)
+                        .font(.yy(size: PanelScale.k * 12.5))
+                        .foregroundStyle(YYColor.t1)
+                        .multilineTextAlignment(.trailing)
+                        .focused($focusedField, equals: .title)
+                        .onChange(of: titleText) { _, new in
+                            if new.count > CompanionPrompts.maxTitleLength {
+                                titleText = String(new.prefix(CompanionPrompts.maxTitleLength))
+                            }
+                        }
+                        .onSubmit {
+                            if isNew { focusedField = .prompt } else { save(closeIfDone: false) }
+                        }
+                }
+                .padding(.horizontal, 10)
+                .frame(minHeight: 40 * PanelScale.k)
+                .contentShape(.rect)
+                .onTapGesture { focusedField = .title }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(String(localized: "提问内容"))
+                            .font(.yy(size: PanelScale.k * 12.5))
+                            .foregroundStyle(isDuplicatePrompt ? YYColor.danger : YYColor.t1)
+                        Spacer(minLength: 8)
+                        if count > 0 {
+                            Text(String(localized: "\(count) 字 · 约 \(estTokens) tokens"))
+                                .font(.yy(size: PanelScale.k * 10.5))
+                                .monospacedDigit()
+                                .foregroundStyle(count > 2000 ? YYColor.warn : YYColor.t3)
+                        }
+                    }
+                    ZStack(alignment: .topLeading) {
+                        if promptText.isEmpty {
+                            Text(String(localized: "例如：拆解这句语法与长难句（可粘贴长模板，不限字数）"))
+                                .font(.yy(size: PanelScale.k * 12.5))
+                                .foregroundStyle(YYColor.t3)
+                                .padding(.top, 2)
+                                .allowsHitTesting(false)
+                        }
+                        TextEditor(text: $promptText)
+                            .font(.yy(size: PanelScale.k * 12.5))
+                            .foregroundStyle(YYColor.t1)
+                            .scrollContentBackground(.hidden)
+                            .frame(minHeight: 110 * PanelScale.k, maxHeight: 240 * PanelScale.k)
+                            .focused($focusedField, equals: .prompt)
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)
@@ -2122,22 +2503,22 @@ struct CompanionPromptPanel: View {
 
             if isDuplicatePrompt {
                 PanelHint(String(localized: "这条提问已经存在了。"))
+            } else if count > 2000 {
+                PanelHint(String(localized: "内容较长，触发时会按完整内容计入输入 Token；气泡默认只显示短名称。"))
             } else {
-                PanelHint(String(localized: "在书伴输入框输入 /\(resolvedCommand) 回车即可直接提问；留空时自动使用默认指令 /\(defaultCommand)。"))
+                PanelHint(String(localized: "在书伴输入框输入 /\(resolvedCommand) 回车即可触发；填了短名称后，长 Prompt 也不会撑爆对话界面。"))
             }
 
-            PanelCard {
-                PanelButton(
-                    systemImage: isNew ? "plus.circle.fill" : "checkmark.circle.fill",
-                    tint: canSave && hasChanges ? tint.accent : YYColor.t3
-                ) {
-                    Text(isNew ? String(localized: "添加到常用提问") : (hasChanges ? String(localized: "保存修改") : String(localized: "已保存")))
-                        .fontWeight(canSave && hasChanges ? .medium : .regular)
-                } action: {
-                    save(closeIfDone: true)
-                }
-                .disabled(!canSave || !hasChanges)
+            Button {
+                save(closeIfDone: true)
+            } label: {
+                Text(isNew ? String(localized: "添加到常用提问") : (hasChanges || saveFeedback.phase != .idle ? String(localized: "保存修改") : String(localized: "已保存")))
             }
+            .buttonStyle(YYButtonStyle(kind: .main, size: .large, wide: true, savePhase: finished == nil ? saveFeedback.phase : nil))
+            .disabled(!canSave || !hasChanges)
+            .onChange(of: commandText) { saveFeedback.reset() }
+            .onChange(of: titleText) { saveFeedback.reset() }
+            .onChange(of: promptText) { saveFeedback.reset() }
 
             if !isNew {
                 PanelDestructive(String(localized: "删除这条提问")) {
@@ -2155,7 +2536,7 @@ struct CompanionPromptPanel: View {
         .onChange(of: promptID) { _, _ in loadState() }
         .onDisappear {
             if !isNew, !deleted, canSave, hasChanges, CompanionPrompts.items.contains(where: { $0.id == promptID }) {
-                CompanionPrompts.upsert(CompanionPrompts.Item(id: promptID, command: resolvedCommand, prompt: trimmedPrompt))
+                CompanionPrompts.upsert(CompanionPrompts.Item(id: promptID, command: resolvedCommand, prompt: trimmedPrompt, title: cleanTitle))
                 focus.reload()
             }
         }
@@ -2163,11 +2544,14 @@ struct CompanionPromptPanel: View {
 
     private func loadState() {
         deleted = false
+        saveFeedback.reset()
         if let existing {
             commandText = existing.command
+            titleText = existing.title
             promptText = existing.prompt
         } else {
             commandText = CompanionPrompts.nextDefaultCommand()
+            titleText = ""
             promptText = ""
             focusedField = .prompt
         }
@@ -2176,7 +2560,7 @@ struct CompanionPromptPanel: View {
     private func save(closeIfDone: Bool) {
         guard canSave else { return }
         let targetID = existing?.id ?? UUID().uuidString
-        CompanionPrompts.upsert(CompanionPrompts.Item(id: targetID, command: resolvedCommand, prompt: trimmedPrompt))
+        CompanionPrompts.upsert(CompanionPrompts.Item(id: targetID, command: resolvedCommand, prompt: trimmedPrompt, title: cleanTitle))
         commandText = CompanionPrompts.items.first(where: { $0.id == targetID })?.command ?? resolvedCommand
         if isNew {
             #if os(macOS)
@@ -2184,7 +2568,11 @@ struct CompanionPromptPanel: View {
             #endif
         }
         focus.reload()
-        if closeIfDone { finished?() }
+        if closeIfDone, let finished {
+            finished()
+        } else {
+            saveFeedback.trigger()
+        }
     }
 }
 

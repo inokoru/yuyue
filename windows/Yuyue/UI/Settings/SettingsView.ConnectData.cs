@@ -425,6 +425,55 @@ public sealed partial class SettingsView
         };
         PageBodyStack.Children.Add(new FluentSettingsCard("检查连接", "发一条简短请求，确认密钥和模型可用", "check-circle", testBtn, dark: dark));
 
+        // 提问与约束 (Global Prompt + Selection "问书伴" behavior)
+        PageBodyStack.Children.Add(MakeSectionHeader("提问与约束", dark));
+
+        string curGlobalPrompt = CompanionPromptsHelper.GetGlobalPrompt(_library.Prefs);
+        string gpDesc = string.IsNullOrEmpty(curGlobalPrompt)
+            ? "未设置 · 自动附在每次书伴对话的系统指令后，不占聊天气泡版面"
+            : $"已设（{curGlobalPrompt.Length} 字 · 约 {CompanionClient.EstimateTokens(curGlobalPrompt)} tokens）· 自动附在每次书伴对话的系统指令后";
+        var editGpBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Content = L10n.T(string.IsNullOrEmpty(curGlobalPrompt) ? "设置…" : "编辑…"),
+        };
+        editGpBtn.Click += async (_, _) => await ShowCompanionGlobalPromptDialogAsync(dark);
+        PageBodyStack.Children.Add(new FluentSettingsCard("全局 Prompt", gpDesc, "sliders", editGpBtn, dark: dark));
+
+        var qpItems = CompanionPromptsHelper.GetItems(_library.Prefs);
+        var selActionCombo = new ComboBox { MinWidth = 200 };
+        var selActionOptions = new List<(string Tag, string Label)>
+        {
+            ("", L10n.T("先放入输入框（默认）")),
+            (CompanionPromptsHelper.SelectionActionExplain, L10n.T("一键：结合前文解读")),
+        };
+        foreach (var qp in qpItems)
+            selActionOptions.Add((CompanionPromptsHelper.SelectionActionPromptPrefix + qp.Id, L10n.T($"一键：/{qp.Command} · {qp.DisplayTitle}")));
+        string curSelAction = (_library.Prefs.CompanionSelectionAction ?? "").Trim();
+        int selActionIdx = 0;
+        for (int i = 0; i < selActionOptions.Count; i++)
+        {
+            selActionCombo.Items.Add(new ComboBoxItem { Content = selActionOptions[i].Label, Tag = selActionOptions[i].Tag });
+            if (string.Equals(selActionOptions[i].Tag, curSelAction, StringComparison.Ordinal))
+                selActionIdx = i;
+        }
+        selActionCombo.SelectedIndex = selActionIdx;
+        selActionCombo.SelectionChanged += (_, _) =>
+        {
+            if (selActionCombo.SelectedItem is ComboBoxItem ci && ci.Tag is string tag)
+            {
+                _library.Prefs.CompanionSelectionAction = tag;
+                _library.SavePrefs();
+                ShowSettingsSavedToast("已更新划词「问书伴」默认行为");
+            }
+        };
+        PageBodyStack.Children.Add(new FluentSettingsCard(
+            "划词点「问书伴」",
+            "选中正文点击「问书伴」时，选择先放入输入框或绑定一条提问一键触发",
+            "sparkle",
+            selActionCombo,
+            dark: dark));
+
         // 常用提问 (Custom quick prompts, max 8, 1:1 macOS CompanionQuickPromptsSection)
         var qpHeadRow = new Grid { Margin = new Thickness(2, 12, 0, 2) };
         qpHeadRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -460,7 +509,6 @@ public sealed partial class SettingsView
         }
         PageBodyStack.Children.Add(qpHeadRow);
 
-        var qpItems = CompanionPromptsHelper.GetItems(_library.Prefs);
         foreach (var qp in qpItems)
         {
             var qpCap = qp;
@@ -508,9 +556,16 @@ public sealed partial class SettingsView
             qpActs.Children.Add(editQpBtn);
             qpActs.Children.Add(delQpBtn);
 
+            string? subtitle = null;
+            if (!string.IsNullOrWhiteSpace(qpCap.Title) || qpCap.Prompt.Length > 24)
+            {
+                string oneLine = qpCap.Prompt.Replace("\r\n", " ").Replace('\n', ' ').Trim();
+                string preview = oneLine.Length > 52 ? oneLine[..52] + "…" : oneLine;
+                subtitle = qpCap.Prompt.Length > 100 ? $"{preview}（{qpCap.Prompt.Length} 字）" : preview;
+            }
             PageBodyStack.Children.Add(new FluentSettingsCard(
-                qpCap.Prompt,
-                null,
+                qpCap.DisplayTitle,
+                subtitle,
                 "bubble-lines",
                 qpActs,
                 dark: dark));
@@ -526,7 +581,7 @@ public sealed partial class SettingsView
             addQpBtn.Click += async (_, _) => await ShowCompanionPromptEditorAsync(null, dark);
             PageBodyStack.Children.Add(new FluentSettingsCard(
                 "添加常用提问",
-                $"最多 {CompanionPromptsHelper.MaxCount} 条 · 同时出现在书伴建议与 / 快捷指令菜单中",
+                $"最多 {CompanionPromptsHelper.MaxCount} 条 · 正文不限字数，出现在 / 快捷指令菜单中",
                 "plus",
                 addQpBtn,
                 dark: dark));
@@ -888,6 +943,94 @@ public sealed partial class SettingsView
             await AddCustomCompanionProviderAsync(dark);
     }
 
+    private async Task ShowCompanionGlobalPromptDialogAsync(bool dark)
+    {
+        if (RootGrid.XamlRoot is not { } xr) return;
+        var p = ThemeHelper.Palette(dark);
+        ContentDialog? dlgRef = null;
+
+        var box = new TextBox
+        {
+            Text = CompanionPromptsHelper.GetGlobalPrompt(_library.Prefs),
+            PlaceholderText = L10n.T("例如：直接给结论，不要寒暄客套；分要点阐述；遇到专有名词举生活例子；未提及的内容不要编造。"),
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            MinHeight = 160,
+            MaxHeight = 280,
+            MaxLength = CompanionPromptsHelper.MaxLength,
+        };
+        ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+
+        var statsTb = new TextBlock
+        {
+            FontSize = 11,
+            Foreground = ThemeHelper.Brush(p.T3),
+        };
+        void RefreshStats()
+        {
+            string trimmed = (box.Text ?? "").Trim();
+            if (trimmed.Length == 0)
+            {
+                statsTb.Text = L10n.T("不设低字数限制，不会显示在聊天气泡中；修改后会自动避开旧缓存。");
+                statsTb.Foreground = ThemeHelper.Brush(p.T3);
+            }
+            else
+            {
+                int est = CompanionClient.EstimateTokens(trimmed);
+                statsTb.Text = trimmed.Length > 2000
+                    ? L10n.T($"{trimmed.Length} 字 · 约 {est} tokens（内容较长，每次对话都会计入输入 Token）")
+                    : L10n.T($"{trimmed.Length} 字 · 约 {est} tokens · 自动附在每次书伴系统指令后");
+                statsTb.Foreground = ThemeHelper.Brush(trimmed.Length > 2000 ? p.Danger : p.T3);
+            }
+        }
+        box.TextChanged += (_, _) => RefreshStats();
+        RefreshStats();
+
+        var body = new StackPanel { Spacing = 10, Padding = new Thickness(20, 16, 20, 18) };
+        body.Children.Add(YYChrome.MakeDialogHeader(
+            "全局 Prompt",
+            "自动附在每次书伴对话的系统指令后，统一约束回答风格",
+            () => dlgRef?.Hide(),
+            dark));
+        body.Children.Add(box);
+        body.Children.Add(statsTb);
+
+        var foot = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        if (!string.IsNullOrEmpty(CompanionPromptsHelper.GetGlobalPrompt(_library.Prefs)))
+        {
+            var clearBtn = YYChrome.MakeDialogButton("清空", () =>
+            {
+                CompanionPromptsHelper.SetGlobalPrompt(_library.Prefs, "");
+                _library.SavePrefs();
+                dlgRef?.Hide();
+                ShowSettingsSavedToast("已清空全局 Prompt");
+                RenderActivePage();
+            }, dark, _library.Prefs.Tint, "secondary");
+            foot.Children.Add(clearBtn);
+        }
+
+        var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        rightBtns.Children.Add(YYChrome.MakeDialogButton("取消", () => dlgRef?.Hide(), dark, _library.Prefs.Tint, "secondary"));
+        rightBtns.Children.Add(YYChrome.MakeDialogButton("保存", () =>
+        {
+            CompanionPromptsHelper.SetGlobalPrompt(_library.Prefs, box.Text);
+            _library.SavePrefs();
+            dlgRef?.Hide();
+            ShowSettingsSavedToast("已保存全局 Prompt");
+            RenderActivePage();
+        }, dark, _library.Prefs.Tint, "primary"));
+        Grid.SetColumn(rightBtns, 2);
+        foot.Children.Add(rightBtns);
+        body.Children.Add(foot);
+
+        dlgRef = YYChrome.CreateFluentDialog(xr, dark, 480, body, tint: _library.Prefs.Tint);
+        await dlgRef.ShowSafeAsync(_library.Prefs.Tint);
+    }
+
     private async Task ShowCompanionPromptEditorAsync(CompanionPromptItem? existing, bool dark)
     {
         if (RootGrid.XamlRoot is not { } xr) return;
@@ -903,16 +1046,31 @@ public sealed partial class SettingsView
             PlaceholderText = fallbackCmd,
             MaxLength = CompanionPromptsHelper.MaxCommandLength,
         };
+        var titleBox = new TextBox
+        {
+            Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+            Text = existing?.Title ?? "",
+            PlaceholderText = L10n.T("可选 · 用于菜单与气泡展示，留空默认取提问前文"),
+            MaxLength = CompanionPromptsHelper.MaxTitleLength,
+        };
         var promptBox = new TextBox
         {
             Text = existing?.Prompt ?? "",
-            PlaceholderText = L10n.T("如：用通俗的话总结这段的核心观点"),
+            PlaceholderText = L10n.T("如：用通俗的话总结这段的核心观点（可粘贴长模板，不限字数）"),
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
-            MinHeight = 84,
+            MinHeight = 120,
+            MaxHeight = 240,
             MaxLength = CompanionPromptsHelper.MaxLength,
         };
+        ScrollViewer.SetVerticalScrollBarVisibility(promptBox, ScrollBarVisibility.Auto);
+
         var previewTb = new TextBlock
+        {
+            FontSize = 11,
+            Foreground = ThemeHelper.Brush(p.T3),
+        };
+        var lengthTb = new TextBlock
         {
             FontSize = 11,
             Foreground = ThemeHelper.Brush(p.T3),
@@ -922,21 +1080,43 @@ public sealed partial class SettingsView
             string resolved = CompanionPromptsHelper.SanitizeCommand(cmdBox.Text, fallbackCmd, currentItems, existing?.Id);
             previewTb.Text = L10n.T($"在书伴输入框里键入 /{resolved} 即可触发");
         }
+        void RefreshLength()
+        {
+            string trimmed = (promptBox.Text ?? "").Trim();
+            if (trimmed.Length == 0)
+            {
+                lengthTb.Text = L10n.T("正文不限字数；填了短名称后，长 Prompt 也不会撑爆对话界面。");
+                lengthTb.Foreground = ThemeHelper.Brush(p.T3);
+            }
+            else
+            {
+                int est = CompanionClient.EstimateTokens(trimmed);
+                lengthTb.Text = trimmed.Length > 2000
+                    ? L10n.T($"{trimmed.Length} 字 · 约 {est} tokens（内容较长，触发时会按完整内容计入 Token）")
+                    : L10n.T($"{trimmed.Length} 字 · 约 {est} tokens");
+                lengthTb.Foreground = ThemeHelper.Brush(trimmed.Length > 2000 ? p.Danger : p.T3);
+            }
+        }
         cmdBox.TextChanged += (_, _) => RefreshPreview();
+        promptBox.TextChanged += (_, _) => RefreshLength();
         RefreshPreview();
+        RefreshLength();
 
-        var body = new StackPanel { Spacing = 12, Padding = new Thickness(20, 16, 20, 18) };
+        var body = new StackPanel { Spacing = 10, Padding = new Thickness(20, 16, 20, 18) };
         body.Children.Add(YYChrome.MakeDialogHeader(
             existing is null ? "添加常用提问" : "编辑常用提问",
-            "同时出现在书伴快捷建议与 / 快捷指令中",
+            "出现在 / 快捷指令中，可绑定为划词「问书伴」默认动作",
             () => dlgRef?.Hide(),
             dark));
 
         body.Children.Add(new TextBlock { Text = L10n.T("快捷指令名（不含 /）"), FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T2) });
         body.Children.Add(cmdBox);
         body.Children.Add(previewTb);
-        body.Children.Add(new TextBlock { Text = L10n.T("提问内容"), FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T2), Margin = new Thickness(0, 4, 0, 0) });
+        body.Children.Add(new TextBlock { Text = L10n.T("短名称（可选）"), FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T2), Margin = new Thickness(0, 2, 0, 0) });
+        body.Children.Add(titleBox);
+        body.Children.Add(new TextBlock { Text = L10n.T("提问内容"), FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T2), Margin = new Thickness(0, 2, 0, 0) });
         body.Children.Add(promptBox);
+        body.Children.Add(lengthTb);
 
         var foot = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0) };
         foot.Children.Add(YYChrome.MakeDialogButton("取消", () => dlgRef?.Hide(), dark, _library.Prefs.Tint, "secondary"));
@@ -948,6 +1128,7 @@ public sealed partial class SettingsView
             {
                 Id = existing?.Id ?? Guid.NewGuid().ToString("N"),
                 Command = cmdBox.Text ?? fallbackCmd,
+                Title = titleBox.Text ?? "",
                 Prompt = text,
             };
             if (CompanionPromptsHelper.Upsert(_library.Prefs, item))
@@ -965,7 +1146,7 @@ public sealed partial class SettingsView
         foot.Children.Add(saveBtn);
         body.Children.Add(foot);
 
-        dlgRef = YYChrome.CreateFluentDialog(xr, dark, 440, body, tint: _library.Prefs.Tint);
+        dlgRef = YYChrome.CreateFluentDialog(xr, dark, 480, body, tint: _library.Prefs.Tint);
         await dlgRef.ShowSafeAsync(_library.Prefs.Tint);
     }
 

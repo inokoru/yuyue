@@ -8,7 +8,6 @@ struct PhoneCompanion: View {
     @Bindable var model: ReaderModel
     @State private var draft = ""
     @State private var settings = false
-    @State private var linesOpen = false
     @State private var modelPickerOpen = false
     @State private var slashManualOpen = false
     @State private var slashDismissedForDraft: String?
@@ -16,8 +15,10 @@ struct PhoneCompanion: View {
     @State private var pickingThought = false
     @State private var pickedMessages: Set<BookCompanion.MessagePick> = []
     @State private var previewMerged = false
+    @State private var expandedPrompts: Set<UUID> = []
+    @State private var expandedContexts: Set<UUID> = []
     /// Measured height of the bottom composer block (including its vertical padding)
-    /// so the slash menu and ready-lines card float just above it without competing
+    /// so the slash menu floats just above it without competing
     /// with `chat` for VStack height when the keyboard is open.
     @State private var askHeight: CGFloat = 98
     @FocusState private var typing: Bool
@@ -41,17 +42,6 @@ struct PhoneCompanion: View {
     }
 
     private var slashMenuOpen: Bool { !slashMatches.isEmpty }
-
-    private var readyQuestions: [String] {
-        let _ = promptTick
-        let _ = focus.tick
-        return CompanionPrompts.suggestions(
-            hasQuote: model.companionQuote != nil,
-            followUps: companion.turns.last?.answer?.next,
-            quoteDefaults: [String(localized: "这句是什么意思？"), String(localized: "为什么这么写？")],
-            startDefaults: [String(localized: "前面发生了什么？"), String(localized: "这一章讲了什么？")]
-        )
-    }
 
     var body: some View {
         NavigationStack {
@@ -86,19 +76,11 @@ struct PhoneCompanion: View {
                         slashCard
                             .padding(.horizontal, 14)
                             .transition(YYMotion.reduce ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
-                    } else if !pickingThought, linesOpen, !readyQuestions.isEmpty {
-                        Color.clear
-                            .contentShape(.rect)
-                            .onTapGesture { linesOpen = false }
-                        readyLinesCard
-                            .padding(.horizontal, 14)
-                            .transition(YYMotion.reduce ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
                     }
                 }
                 .padding(.top, 8)
                 .padding(.bottom, askHeight)
                 .animation(YYMotion.quick, value: slashMenuOpen)
-                .animation(YYMotion.quick, value: linesOpen)
                 .animation(YYMotion.quick, value: slashMatches.map(\.id))
             }
             .background(YYColor.bg)
@@ -158,19 +140,8 @@ struct PhoneCompanion: View {
             if slashDismissedForDraft != new { slashDismissedForDraft = nil }
             if CompanionCommand.slashQuery(in: new) != nil {
                 slashManualOpen = false
-                linesOpen = false
             } else if !new.isEmpty {
                 slashManualOpen = false
-                linesOpen = false
-            }
-        }
-        .onChange(of: typing) { _, on in
-            if on { linesOpen = false }
-        }
-        .onChange(of: linesOpen) { _, on in
-            if on {
-                typing = false
-                dismissSlashMenu()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: CompanionPrompts.changed)) { _ in
@@ -190,7 +161,9 @@ struct PhoneCompanion: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
-            Text(companion.scope == .read ? readUpTo + String(localized: "，不涉及后续情节") : String(localized: "检索整本书，可能包含后续剧透"))
+            Text(companion.scope == .read
+                 ? readUpTo + String(localized: "，按关键词抽少量片段，不涉及后续情节")
+                 : String(localized: "全书检索最相关片段（不发整本书），可能含后续剧透"))
                 .font(.yy(size: 12)).foregroundStyle(YYColor.t3).padding(.horizontal, 2)
         }
     }
@@ -215,7 +188,6 @@ struct PhoneCompanion: View {
 
     private func enterPicking(initial: BookCompanion.MessagePick? = nil) {
         typing = false
-        linesOpen = false
         dismissSlashMenu()
         pickedMessages = initial.map { [$0] } ?? []
         previewMerged = false
@@ -304,7 +276,7 @@ struct PhoneCompanion: View {
                     ForEach(companion.turns) { turn in
                         VStack(alignment: .leading, spacing: 10) {
                             selectableMessage(pick: .init(turnID: turn.id, role: .question), enabled: pickingThought) {
-                                bubble(turn.question)
+                                bubble(turn)
                             }
                             selectableMessage(
                                 pick: .init(turnID: turn.id, role: .answer),
@@ -446,20 +418,53 @@ struct PhoneCompanion: View {
         }
     }
 
-    private func bubble(_ text: String) -> some View {
-        HStack {
+    private func bubble(_ turn: BookCompanion.Turn) -> some View {
+        let hasLong = turn.displayQuestion != nil || turn.question.count > 160
+        let expanded = expandedPrompts.contains(turn.id)
+        let shownText: String = if expanded {
+            turn.question
+        } else if let short = turn.displayQuestion {
+            short
+        } else if turn.question.count > 160 {
+            String(turn.question.prefix(140)) + "…"
+        } else {
+            turn.question
+        }
+        return HStack {
             Spacer(minLength: 48)
-            Text(text)
-                .font(.yy(size: 15))
-                .lineSpacing(3)
-                .multilineTextAlignment(.leading)
-                .foregroundStyle(YYColor.t1)
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .background {
-                    YYShapeLift(shape: UnevenRoundedRectangle(topLeadingRadius: 16, bottomLeadingRadius: 16, bottomTrailingRadius: 4, topTrailingRadius: 16),
-                                lift: .secondary(scheme: scheme, onPaper: false, hover: false))
+            VStack(alignment: .leading, spacing: 6) {
+                if let quote = turn.quote, !quote.isEmpty {
+                    Text(quote)
+                        .font(YYUI.serif(13))
+                        .foregroundStyle(YYColor.t2)
+                        .lineLimit(2)
+                        .padding(.leading, 8)
+                        .overlay(alignment: .leading) { Rectangle().fill(tint.accent.opacity(0.8)).frame(width: 1.5) }
                 }
-                .textSelection(.enabled)
+                Text(shownText)
+                    .font(.yy(size: 15))
+                    .lineSpacing(3)
+                    .multilineTextAlignment(.leading)
+                    .foregroundStyle(YYColor.t1)
+                    .textSelection(.enabled)
+                if hasLong {
+                    Button {
+                        withAnimation(YYMotion.quick) {
+                            if expanded { expandedPrompts.remove(turn.id) } else { expandedPrompts.insert(turn.id) }
+                        }
+                    } label: {
+                        Text(expanded ? String(localized: "收起完整提问") : String(localized: "查看完整提问（\(turn.question.count) 字）"))
+                            .font(.yy(size: 12, weight: .medium))
+                            .foregroundStyle(tint.accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background {
+                YYShapeLift(shape: UnevenRoundedRectangle(topLeadingRadius: 16, bottomLeadingRadius: 16, bottomTrailingRadius: 4, topTrailingRadius: 16),
+                            lift: .secondary(scheme: scheme, onPaper: false, hover: false))
+            }
         }
     }
 
@@ -469,7 +474,7 @@ struct PhoneCompanion: View {
                 if answer.notYet {
                     Text("\(readUpTo)，这件事可能要到后面才写。切换至「全书范围」即可作答，但可能包含后续剧透。")
                         .font(.yy(size: 15)).lineSpacing(8).foregroundStyle(YYColor.t1)
-                    Button { companion.ask(turn.question, quote: turn.quote, scope: .whole) } label: {
+                    Button { companion.ask(turn.question, quote: turn.quote, scope: .whole, anchor: turn.anchor, displayQuestion: turn.displayQuestion) } label: {
                         HStack(spacing: 8) {
                             Text("用全书回答").font(.yy(size: 13, weight: .semibold)).foregroundStyle(YYColor.t1)
                             Label("可能剧透", systemImage: "exclamationmark.triangle")
@@ -506,6 +511,9 @@ struct PhoneCompanion: View {
                     }
                     .font(.yy(size: 11)).foregroundStyle(YYColor.t3)
                     .lineLimit(1)
+                    if let ctx = answer.context, !pickingThought {
+                        contextDisclosure(turnID: turn.id, context: ctx)
+                    }
                 }
             }
         } else if let failed = turn.failed {
@@ -690,71 +698,116 @@ struct PhoneCompanion: View {
         }
     }
 
-    private var readyLinesList: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(readyQuestions, id: \.self) { q in
-                Button {
-                    linesOpen = false
-                    send(q)
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(q)
-                            .font(YYUI.serif(14))
-                            .foregroundStyle(YYColor.t1)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: "arrow.up.right")
-                            .font(.yy(size: 11, weight: .medium))
+    private func contextDisclosure(turnID: UUID, context: BookCompanion.ContextInfo) -> some View {
+        let open = expandedContexts.contains(turnID)
+        let isCache = context.fromLocalCache == true
+        let summaryText: String = if isCache {
+            context.excerptCount > 0
+                ? String(localized: "本地缓存 · 0 token（原参考 \(context.excerptCount) 段）")
+                : String(localized: "本地缓存 · 0 token")
+        } else {
+            String(localized: "参考 \(context.excerptCount) 段（\(context.excerptChars) 字）· \(CompanionUsage.formatCount(context.totalInputTokens))↑ \(CompanionUsage.formatCount(context.outputTokens))↓\(context.estimated ? " 估" : "")")
+        }
+        let scopeLabel = context.scope == "whole" ? String(localized: "全书范围") : String(localized: "仅限已读（防剧透）")
+        var detailParts: [String] = [scopeLabel]
+        if context.excerptCount > 0 { detailParts.append(String(localized: "原文 \(context.excerptCount) 段 / \(context.excerptChars) 字")) }
+        if context.quoteChars > 0 { detailParts.append(String(localized: "选文 \(context.quoteChars) 字")) }
+        if context.historyTurns > 0 { detailParts.append(String(localized: "对话历史 \(context.historyTurns) 轮")) }
+        if context.hasGlobalPrompt { detailParts.append(String(localized: "已附全局 Prompt")) }
+        if !isCache && context.cachedTokens > 0 { detailParts.append(String(localized: "提示词缓存命中 \(CompanionUsage.formatCount(context.cachedTokens))")) }
+        let detailSummary = detailParts.joined(separator: " · ")
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(YYMotion.quick) {
+                    if open { expandedContexts.remove(turnID) } else { expandedContexts.insert(turnID) }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: isCache ? "bolt.fill" : "doc.text.magnifyingglass")
+                        .font(.yy(size: 10))
+                    Text(summaryText)
+                        .lineLimit(1)
+                    Image(systemName: open ? "chevron.up" : "chevron.down")
+                        .font(.yy(size: 9.5, weight: .semibold))
+                }
+                .font(.yy(size: 11.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(isCache ? YYColor.ok : YYColor.t3)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(YYColor.inset, in: .capsule)
+                .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+
+            if open {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(detailSummary)
+                        .font(.yy(size: 12))
+                        .foregroundStyle(YYColor.t2)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if !context.excerpts.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(context.excerpts) { ex in
+                                Button {
+                                    companion.show(BookCompanion.Source(
+                                        section: ex.section,
+                                        sentence: ex.sentence,
+                                        page: ex.page,
+                                        later: ex.later
+                                    ))
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 5) {
+                                            Text("[\(ex.index)]")
+                                                .font(.yy(size: 11, weight: .semibold, design: .monospaced))
+                                                .foregroundStyle(tint.accent)
+                                            if let ch = ex.chapter, !ch.isEmpty {
+                                                Text(ch)
+                                                    .font(.yy(size: 11, weight: .medium))
+                                                    .foregroundStyle(YYColor.t2)
+                                                    .lineLimit(1)
+                                            }
+                                            if let pg = ex.page {
+                                                Text(String(localized: "第 \(pg) 页"))
+                                                    .font(.yy(size: 11))
+                                                    .foregroundStyle(YYColor.t3)
+                                            }
+                                            if ex.later == true {
+                                                Text(String(localized: "未读"))
+                                                    .font(.yy(size: 10.5, weight: .semibold))
+                                                    .foregroundStyle(YYColor.warn)
+                                            }
+                                            Spacer(minLength: 0)
+                                        }
+                                        Text(ex.text)
+                                            .font(YYUI.serif(12))
+                                            .foregroundStyle(YYColor.t3)
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(YYColor.card, in: .rect(cornerRadius: 10))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    } else if isCache {
+                        Text(String(localized: "旧版缓存仅保存了回答与引用出处，不含完整发送片段明细。"))
+                            .font(.yy(size: 11.5))
                             .foregroundStyle(YYColor.t3)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 9)
-                    .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
-                .disabled(companion.busy)
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(YYColor.inset, in: .rect(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(YYColor.line, lineWidth: 0.5))
             }
         }
-        .padding(6)
-    }
-
-    private var readyLinesCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Text("挑一句现成的")
-                    .font(.yy(size: 11.5, weight: .semibold))
-                    .foregroundStyle(YYColor.t3)
-                Spacer(minLength: 4)
-                Button { linesOpen = false } label: {
-                    Image(systemName: "xmark")
-                        .font(.yy(size: 11, weight: .semibold))
-                        .foregroundStyle(YYColor.t3)
-                        .frame(width: 24, height: 24)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("关闭"))
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-            .padding(.bottom, 6)
-
-            Rectangle().fill(YYColor.line).frame(height: 0.5)
-
-            ViewThatFits(in: .vertical) {
-                readyLinesList
-                ScrollView {
-                    readyLinesList
-                }
-                .scrollIndicators(.never)
-                .scrollBounceBehavior(.basedOnSize)
-            }
-            .frame(maxHeight: 220)
-        }
-        .background(YYColor.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(YYColor.line, lineWidth: 0.5))
-        .shadow(color: .black.opacity(scheme == .dark ? 0.3 : 0.1), radius: 14, y: 6)
     }
 
     private var slashList: some View {
@@ -892,22 +945,6 @@ struct PhoneCompanion: View {
             .padding(.horizontal, 2)
 
             HStack(spacing: 6) {
-                if !readyQuestions.isEmpty {
-                    Button {
-                        withAnimation(YYMotion.quick) { linesOpen.toggle() }
-                    } label: {
-                        Image(systemName: "quote.opening")
-                            .font(.yy(size: 12.5, weight: .semibold))
-                            .foregroundStyle(linesOpen ? YYColor.t1 : YYColor.t2)
-                            .frame(width: 30, height: 30)
-                            .background(linesOpen ? YYColor.inset : .clear, in: .circle)
-                            .contentShape(.circle)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(companion.busy)
-                    .accessibilityLabel(Text("挑一句现成的"))
-                }
-
                 Button { toggleSlashMenu() } label: {
                     Text("/")
                         .font(.system(size: 14, weight: .semibold, design: .monospaced))
@@ -921,7 +958,6 @@ struct PhoneCompanion: View {
 
                 Button {
                     typing = false
-                    linesOpen = false
                     dismissSlashMenu()
                     if unconfigured {
                         settings = true
@@ -980,7 +1016,6 @@ struct PhoneCompanion: View {
     }
 
     private func toggleSlashMenu() {
-        linesOpen = false
         if slashMenuOpen {
             if draft == "/" || draft == "／" { draft = "" }
             dismissSlashMenu()
@@ -1018,7 +1053,12 @@ struct PhoneCompanion: View {
             if let q = command.question(argument: arg, hasQuote: model.companionQuote != nil, chapterTitle: model.chapterTitle) {
                 slashManualOpen = false
                 slashDismissedForDraft = nil
-                send(q, action: command.action)
+                let display: String? = if case .custom = command.action {
+                    arg.isEmpty ? command.title : "\(command.title)：\(arg)"
+                } else {
+                    nil
+                }
+                send(q, action: command.action, displayQuestion: display)
             }
         case .scope(let target):
             slashManualOpen = false
@@ -1053,12 +1093,11 @@ struct PhoneCompanion: View {
         }
     }
 
-    private func send(_ text: String, action: CompanionCommand.Action? = nil) {
+    private func send(_ text: String, action: CompanionCommand.Action? = nil, displayQuestion: String? = nil) {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, !companion.busy else { return }
-        companion.ask(q, quote: model.companionQuote, anchor: model.companionAnchor, action: action)
+        companion.ask(q, quote: model.companionQuote, anchor: model.companionAnchor, action: action, displayQuestion: displayQuestion)
         draft = ""
-        linesOpen = false
         slashManualOpen = false
         slashDismissedForDraft = nil
         model.clearCompanionQuote()

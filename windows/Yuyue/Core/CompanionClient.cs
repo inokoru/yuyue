@@ -201,12 +201,31 @@ public sealed class CompanionClient
     public readonly record struct CompanionRichSegment(CompanionRichKind Kind, string Text = "", int CitationIndex = 0);
 
     public sealed record CompanionSource(int Index, uint Section, uint Sentence, string Snippet, bool Later = false, string? Chapter = null);
+
+    public sealed record CompanionContextInfo(
+        string Scope,
+        int ExcerptCount,
+        int ExcerptChars,
+        int QuoteChars,
+        int HistoryTurns,
+        bool HasGlobalPrompt,
+        long InputTokens,
+        long CachedTokens,
+        long OutputTokens,
+        bool Estimated,
+        IReadOnlyList<CompanionSource> Excerpts,
+        bool FromLocalCache = false)
+    {
+        public long TotalInputTokens => InputTokens + CachedTokens;
+    }
+
     public sealed record CompanionAnswer(
         string Text,
         IReadOnlyList<CompanionSource> Sources,
         bool NotInRead,
         IReadOnlyList<string>? NextQuestions = null,
-        string? ProviderLabel = null);
+        string? ProviderLabel = null,
+        CompanionContextInfo? Context = null);
 
     private sealed class CachedQaEntry
     {
@@ -225,6 +244,70 @@ public sealed class CompanionClient
 
         [JsonPropertyName("label")]
         public string Label { get; set; } = "";
+
+        [JsonPropertyName("context")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public CachedQaContext? Context { get; set; }
+    }
+
+    private sealed class CachedQaContext
+    {
+        [JsonPropertyName("scope")]
+        public string Scope { get; set; } = "read";
+
+        [JsonPropertyName("excerptCount")]
+        public int ExcerptCount { get; set; }
+
+        [JsonPropertyName("excerptChars")]
+        public int ExcerptChars { get; set; }
+
+        [JsonPropertyName("quoteChars")]
+        public int QuoteChars { get; set; }
+
+        [JsonPropertyName("historyTurns")]
+        public int HistoryTurns { get; set; }
+
+        [JsonPropertyName("hasGlobalPrompt")]
+        public bool HasGlobalPrompt { get; set; }
+
+        [JsonPropertyName("inputTokens")]
+        public long InputTokens { get; set; }
+
+        [JsonPropertyName("cachedTokens")]
+        public long CachedTokens { get; set; }
+
+        [JsonPropertyName("outputTokens")]
+        public long OutputTokens { get; set; }
+
+        [JsonPropertyName("estimated")]
+        public bool Estimated { get; set; }
+
+        [JsonPropertyName("excerpts")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<CachedQaSentExcerpt>? Excerpts { get; set; }
+    }
+
+    private sealed class CachedQaSentExcerpt
+    {
+        [JsonPropertyName("index")]
+        public int Index { get; set; }
+
+        [JsonPropertyName("section")]
+        public uint Section { get; set; }
+
+        [JsonPropertyName("sentence")]
+        public uint Sentence { get; set; }
+
+        [JsonPropertyName("chapter")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Chapter { get; set; }
+
+        [JsonPropertyName("text")]
+        public string Text { get; set; } = "";
+
+        [JsonPropertyName("later")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? Later { get; set; }
     }
 
     private sealed class CachedQaSource
@@ -347,11 +430,32 @@ public sealed class CompanionClient
     {
         string cleanQ = question.Trim();
         string scopeKey = wholeBook ? "whole" : "read";
-        string cacheKey = $"{scopeKey}|{(wholeBook ? "" : currentSection.ToString())}|{selectedQuote ?? ""}|{cleanQ}";
+        string globalPrompt = CompanionPromptsHelper.GetGlobalPrompt(_library.Prefs);
+        string baseCacheKey = $"{scopeKey}|{(wholeBook ? "" : currentSection.ToString())}|{selectedQuote ?? ""}|{cleanQ}";
+        string cacheKey = string.IsNullOrEmpty(globalPrompt)
+            ? baseCacheKey
+            : $"{baseCacheKey}|gp:{CompanionPromptsHelper.GlobalPromptHash(globalPrompt)}";
 
         // Cache lookup (skip when multi-turn history exists so follow-ups reflect prior turns)
         if ((history is null || history.Count == 0) && TryLoadCachedQa(bookId, cacheKey) is { } cached)
-            return cached;
+        {
+            var hitCtx = cached.Context is not null
+                ? cached.Context with { FromLocalCache = true }
+                : new CompanionContextInfo(
+                    Scope: scopeKey,
+                    ExcerptCount: cached.Sources.Count,
+                    ExcerptChars: 0,
+                    QuoteChars: selectedQuote?.Length ?? 0,
+                    HistoryTurns: 0,
+                    HasGlobalPrompt: !string.IsNullOrEmpty(globalPrompt),
+                    InputTokens: 0,
+                    CachedTokens: 0,
+                    OutputTokens: 0,
+                    Estimated: false,
+                    Excerpts: Array.Empty<CompanionSource>(),
+                    FromLocalCache: true);
+            return cached with { Context = hitCtx };
+        }
 
         var picked = new List<(uint Section, uint Sentence)>();
         var sentCache = new Dictionary<uint, IReadOnlyList<string>>();
@@ -466,12 +570,21 @@ public sealed class CompanionClient
             system.AppendLine("3. 说到下面原文片段里的内容时，在那句话后面写上片段编号，比如 [2]。只用给出的编号。");
             system.AppendLine("4. 最后另起一行，写「接着问：」，后面是读者可能想接着问的两个短问题，用「｜」隔开。");
         }
+        if (!string.IsNullOrEmpty(globalPrompt))
+        {
+            system.AppendLine();
+            system.AppendLine("读者自定义的全局回答要求（在不违反上述防剧透与 [n] 出处格式的前提下尽量遵循）：");
+            system.AppendLine(globalPrompt);
+        }
 
         var user = new StringBuilder();
+        int historyCount = 0;
         if (history is { Count: > 0 })
         {
             user.AppendLine("之前的对话：");
-            foreach (var (role, content) in history.TakeLast(4))
+            var recentHist = history.TakeLast(4).ToList();
+            historyCount = (recentHist.Count + 1) / 2;
+            foreach (var (role, content) in recentHist)
             {
                 string tag = role == "user" ? "读者" : "书伴";
                 string shortText = content.Length > 260 ? content[..260] + "…" : content;
@@ -480,12 +593,14 @@ public sealed class CompanionClient
             user.AppendLine();
         }
         user.AppendLine("原文片段：");
+        int excerptChars = 0;
         foreach (var s in allSources)
         {
             string chapTitle = detail is not null && s.Section < detail.Sections.Length && !string.IsNullOrWhiteSpace(detail.Sections[s.Section].Title)
                 ? $"（{detail.Sections[s.Section].Title}）"
                 : "";
             user.AppendLine($"[{s.Index}]{chapTitle}{s.Snippet}");
+            excerptChars += s.Snippet.Length;
         }
         if (!string.IsNullOrWhiteSpace(selectedQuote))
             user.AppendLine($"\n读者选中的句子：「{selectedQuote}」");
@@ -498,7 +613,25 @@ public sealed class CompanionClient
                 var (visible, thinking) = FormatStreamingPreview(rawAccum, hideNotYet: !wholeBook);
                 onStreamPreview(visible, thinking);
             };
-        string rawReply = await ChatAsync(user.ToString(), system.ToString(), maxTokens: 1024, fast: false, cachePrefixLen: 0, source: UsageSource.Companion, ct: ct, onStreamRaw: onRawAccum);
+        long capturedIn = 0, capturedOut = 0, capturedCached = 0;
+        bool capturedEst = true, hasUsage = false;
+        string rawReply = await ChatAsync(
+            user.ToString(),
+            system.ToString(),
+            maxTokens: 1024,
+            fast: false,
+            cachePrefixLen: 0,
+            source: UsageSource.Companion,
+            ct: ct,
+            onStreamRaw: onRawAccum,
+            onUsage: (inTok, outTok, cachedTok, est) =>
+            {
+                capturedIn = inTok;
+                capturedOut = outTok;
+                capturedCached = cachedTok;
+                capturedEst = est;
+                hasUsage = true;
+            });
         var (answerText, followUps) = SplitFollowUpQuestions(rawReply);
 
         bool notInRead = !wholeBook && (
@@ -511,12 +644,27 @@ public sealed class CompanionClient
             ? Array.Empty<CompanionSource>()
             : allSources.Where(s => citedIds.Contains(s.Index)).ToArray();
 
+        var ctxInfo = new CompanionContextInfo(
+            Scope: scopeKey,
+            ExcerptCount: allSources.Count,
+            ExcerptChars: excerptChars,
+            QuoteChars: selectedQuote?.Length ?? 0,
+            HistoryTurns: historyCount,
+            HasGlobalPrompt: !string.IsNullOrEmpty(globalPrompt),
+            InputTokens: hasUsage ? capturedIn : EstimateTokens(system.ToString() + user.ToString()),
+            CachedTokens: hasUsage ? capturedCached : 0,
+            OutputTokens: hasUsage ? capturedOut : EstimateTokens(rawReply),
+            Estimated: !hasUsage || capturedEst,
+            Excerpts: allSources,
+            FromLocalCache: false);
+
         var result = new CompanionAnswer(
             answerText,
             finalSources,
             notInRead,
             notInRead || followUps.Count == 0 ? null : followUps,
-            CurrentProviderLabel);
+            CurrentProviderLabel,
+            ctxInfo);
 
         if (history is null || history.Count == 0)
             SaveCachedQa(bookId, cacheKey, result);
@@ -838,6 +986,32 @@ public sealed class CompanionClient
                 Later = s.Later ? true : null,
             };
         }
+        CachedQaContext? cachedCtx = ans.Context is { } ctx
+            ? new CachedQaContext
+            {
+                Scope = ctx.Scope,
+                ExcerptCount = ctx.ExcerptCount,
+                ExcerptChars = ctx.ExcerptChars,
+                QuoteChars = ctx.QuoteChars,
+                HistoryTurns = ctx.HistoryTurns,
+                HasGlobalPrompt = ctx.HasGlobalPrompt,
+                InputTokens = ctx.InputTokens,
+                CachedTokens = ctx.CachedTokens,
+                OutputTokens = ctx.OutputTokens,
+                Estimated = ctx.Estimated,
+                Excerpts = ctx.Excerpts.Count > 0
+                    ? ctx.Excerpts.Select(e => new CachedQaSentExcerpt
+                    {
+                        Index = e.Index,
+                        Section = e.Section,
+                        Sentence = e.Sentence,
+                        Chapter = string.IsNullOrEmpty(e.Chapter) ? null : e.Chapter,
+                        Text = e.Snippet,
+                        Later = e.Later ? true : null,
+                    }).ToList()
+                    : null,
+            }
+            : null;
         return new CachedQaEntry
         {
             Text = ans.Text,
@@ -845,6 +1019,7 @@ public sealed class CompanionClient
             NotYet = ans.NotInRead,
             Next = ans.NextQuestions is { Count: > 0 } ? ans.NextQuestions.ToList() : null,
             Label = ans.ProviderLabel ?? "",
+            Context = cachedCtx,
         };
     }
 
@@ -923,7 +1098,42 @@ public sealed class CompanionClient
             }
         }
 
-        return new CompanionAnswer(text, sources, notYet, next, string.IsNullOrEmpty(label) ? null : label);
+        CompanionContextInfo? parsedContext = null;
+        if (el.TryGetProperty("context", out var ctxEl) && ctxEl.ValueKind == JsonValueKind.Object)
+        {
+            var sentExcerpts = new List<CompanionSource>();
+            if (ctxEl.TryGetProperty("excerpts", out var exArr) && exArr.ValueKind == JsonValueKind.Array)
+            {
+                int fallbackIdx = 1;
+                foreach (var exItem in exArr.EnumerateArray())
+                {
+                    if (exItem.ValueKind != JsonValueKind.Object) continue;
+                    int idx = exItem.TryGetProperty("index", out var ip) && ip.ValueKind == JsonValueKind.Number && ip.TryGetInt32(out int vi) ? vi : fallbackIdx;
+                    uint sec = GetUInt(exItem, "section") ?? 0;
+                    uint sent = GetUInt(exItem, "sentence") ?? 0;
+                    string? chap = GetStr(exItem, "chapter");
+                    string snip = GetStr(exItem, "text") ?? GetStr(exItem, "quote") ?? "";
+                    bool later = GetBool(exItem, "later") ?? false;
+                    sentExcerpts.Add(new CompanionSource(idx, sec, sent, snip, later, chap));
+                    fallbackIdx++;
+                }
+            }
+            parsedContext = new CompanionContextInfo(
+                Scope: GetStr(ctxEl, "scope") ?? "read",
+                ExcerptCount: (int)TryLong(ctxEl, "excerptCount"),
+                ExcerptChars: (int)TryLong(ctxEl, "excerptChars"),
+                QuoteChars: (int)TryLong(ctxEl, "quoteChars"),
+                HistoryTurns: (int)TryLong(ctxEl, "historyTurns"),
+                HasGlobalPrompt: GetBool(ctxEl, "hasGlobalPrompt") ?? false,
+                InputTokens: TryLong(ctxEl, "inputTokens"),
+                CachedTokens: TryLong(ctxEl, "cachedTokens"),
+                OutputTokens: TryLong(ctxEl, "outputTokens"),
+                Estimated: GetBool(ctxEl, "estimated") ?? false,
+                Excerpts: sentExcerpts,
+                FromLocalCache: false);
+        }
+
+        return new CompanionAnswer(text, sources, notYet, next, string.IsNullOrEmpty(label) ? null : label, parsedContext);
     }
 
     public async Task<string> AskBookAsync(
@@ -950,7 +1160,8 @@ public sealed class CompanionClient
         int cachePrefixLen = 0,
         UsageSource source = UsageSource.Other,
         CancellationToken ct = default,
-        Action<string>? onStreamRaw = null)
+        Action<string>? onStreamRaw = null,
+        Action<long, long, long, bool>? onUsage = null)
     {
         var p = _library.Prefs;
         var preset = FindPreset(p.AiProvider);
@@ -980,14 +1191,14 @@ public sealed class CompanionClient
         try
         {
             text = isAnthropic
-                ? await SendAnthropicAsync(baseUrl, effectiveModel, rawKey, systemPrompt, userPrompt, maxTokens, cachePrefixLen, paid, source, ct, onStreamRaw)
-                : await SendOpenAiAsync(p.AiProvider, baseUrl, effectiveModel, rawKey, systemPrompt, userPrompt, maxTokens, cachePrefixLen, paid, source, ct, onStreamRaw);
+                ? await SendAnthropicAsync(baseUrl, effectiveModel, rawKey, systemPrompt, userPrompt, maxTokens, cachePrefixLen, paid, source, ct, onStreamRaw, onUsage)
+                : await SendOpenAiAsync(p.AiProvider, baseUrl, effectiveModel, rawKey, systemPrompt, userPrompt, maxTokens, cachePrefixLen, paid, source, ct, onStreamRaw, onUsage);
         }
         catch (HttpStatusException ex) when (effectiveModel != primaryModel && (ex.StatusCode == 400 || ex.StatusCode == 404))
         {
             text = isAnthropic
-                ? await SendAnthropicAsync(baseUrl, primaryModel, rawKey, systemPrompt, userPrompt, maxTokens, cachePrefixLen, paid, source, ct, onStreamRaw)
-                : await SendOpenAiAsync(p.AiProvider, baseUrl, primaryModel, rawKey, systemPrompt, userPrompt, maxTokens, cachePrefixLen, paid, source, ct, onStreamRaw);
+                ? await SendAnthropicAsync(baseUrl, primaryModel, rawKey, systemPrompt, userPrompt, maxTokens, cachePrefixLen, paid, source, ct, onStreamRaw, onUsage)
+                : await SendOpenAiAsync(p.AiProvider, baseUrl, primaryModel, rawKey, systemPrompt, userPrompt, maxTokens, cachePrefixLen, paid, source, ct, onStreamRaw, onUsage);
         }
 
         var trimmed = text.Trim();
@@ -1032,7 +1243,8 @@ public sealed class CompanionClient
     private async Task<string> SendAnthropicAsync(
         string baseUrl, string model, string apiKey, string? systemPrompt, string userPrompt,
         int maxTokens, int cachePrefixLen, bool paid, UsageSource source, CancellationToken ct,
-        Action<string>? onAccumulated = null)
+        Action<string>? onAccumulated = null,
+        Action<long, long, long, bool>? onUsage = null)
     {
         string endpoint = baseUrl.EndsWith("/messages", StringComparison.OrdinalIgnoreCase)
             ? baseUrl
@@ -1097,12 +1309,15 @@ public sealed class CompanionClient
                 return null;
             }, ct, onAccumulated);
 
+            bool est = false;
             if (inTok == 0 && outTok == 0)
             {
                 inTok = EstimateTokens(sysText + userPrompt);
                 outTok = EstimateTokens(reply);
+                est = true;
             }
             _library.Usage.RecordLlm(inTok, outTok, cachedTok, paid, source);
+            onUsage?.Invoke(inTok, outTok, cachedTok, est);
             return reply;
         }
 
@@ -1127,10 +1342,14 @@ public sealed class CompanionClient
             long outTok = TryLong(usageEl, "output_tokens");
             long cachedTok = TryLong(usageEl, "cache_read_input_tokens");
             _library.Usage.RecordLlm(inTok, outTok, cachedTok, paid, source);
+            onUsage?.Invoke(inTok, outTok, cachedTok, false);
         }
         else
         {
-            _library.Usage.RecordLlm(EstimateTokens(sysText + userPrompt), EstimateTokens(replyText), 0, paid, source);
+            long inTok = EstimateTokens(sysText + userPrompt);
+            long outTok = EstimateTokens(replyText);
+            _library.Usage.RecordLlm(inTok, outTok, 0, paid, source);
+            onUsage?.Invoke(inTok, outTok, 0, true);
         }
         return replyText;
     }
@@ -1138,7 +1357,8 @@ public sealed class CompanionClient
     private async Task<string> SendOpenAiAsync(
         string providerId, string baseUrl, string model, string apiKey, string? systemPrompt, string userPrompt,
         int maxTokens, int cachePrefixLen, bool paid, UsageSource source, CancellationToken ct,
-        Action<string>? onAccumulated = null)
+        Action<string>? onAccumulated = null,
+        Action<long, long, long, bool>? onUsage = null)
     {
         string endpoint = baseUrl.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase)
             ? baseUrl
@@ -1206,12 +1426,15 @@ public sealed class CompanionClient
                 return null;
             }, ct, onAccumulated);
 
+            bool est = false;
             if (inTok == 0 && outTok == 0)
             {
                 inTok = EstimateTokens((systemPrompt ?? "") + userPrompt);
                 outTok = EstimateTokens(reply);
+                est = true;
             }
             _library.Usage.RecordLlm(inTok, outTok, cachedTok, paid, source);
+            onUsage?.Invoke(inTok, outTok, cachedTok, est);
             return reply;
         }
 
@@ -1230,10 +1453,14 @@ public sealed class CompanionClient
         {
             var parsed = ParseOpenAiUsage(usageEl);
             _library.Usage.RecordLlm(parsed.Input, parsed.Output, parsed.Cached, paid, source);
+            onUsage?.Invoke(parsed.Input, parsed.Output, parsed.Cached, false);
         }
         else
         {
-            _library.Usage.RecordLlm(EstimateTokens((systemPrompt ?? "") + userPrompt), EstimateTokens(replyText), 0, paid, source);
+            long inTok = EstimateTokens((systemPrompt ?? "") + userPrompt);
+            long outTok = EstimateTokens(replyText);
+            _library.Usage.RecordLlm(inTok, outTok, 0, paid, source);
+            onUsage?.Invoke(inTok, outTok, 0, true);
         }
         return replyText;
     }

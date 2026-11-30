@@ -42,6 +42,35 @@ final class BookCompanion {
         var later: Bool? = nil
     }
 
+    struct SentExcerpt: Codable, Equatable, Sendable, Identifiable {
+        var id: Int { index }
+        let index: Int
+        let section: UInt32
+        let sentence: UInt32
+        let page: Int?
+        let chapter: String?
+        let text: String
+        var later: Bool? = nil
+    }
+
+    struct ContextInfo: Codable, Equatable, Sendable {
+        let scope: String
+        let queryKind: String
+        let excerptCount: Int
+        let excerptChars: Int
+        let quoteChars: Int
+        let historyTurns: Int
+        let hasGlobalPrompt: Bool
+        let inputTokens: Int
+        let cachedTokens: Int
+        let outputTokens: Int
+        let estimated: Bool
+        let excerpts: [SentExcerpt]
+        var fromLocalCache: Bool? = nil
+
+        var totalInputTokens: Int { inputTokens + cachedTokens }
+    }
+
     struct Answer: Codable, Equatable {
         /// With [n] where it leans on source n.
         let text: String
@@ -51,11 +80,15 @@ final class BookCompanion {
         let notYet: Bool
         /// Two questions to ask next, under the answer.
         var next: [String]? = nil
+        /// Transparent snapshot of what context and tokens were used for this answer.
+        var context: ContextInfo? = nil
     }
 
     struct Turn: Identifiable {
         let id = UUID()
         let question: String
+        /// Optional compact display label for long custom prompts (e.g. short title).
+        var displayQuestion: String? = nil
         let quote: String?
         let scope: Scope
         let anchor: CompanionAnchor?
@@ -90,7 +123,8 @@ final class BookCompanion {
         quote: String? = nil,
         scope: Scope? = nil,
         anchor: CompanionAnchor? = nil,
-        action: CompanionCommand.Action? = nil
+        action: CompanionCommand.Action? = nil,
+        displayQuestion: String? = nil
     ) {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, let model, !busy else { return }
@@ -99,7 +133,15 @@ final class BookCompanion {
         let detail = model.detail
         let here = model.pager.position ?? (try? model.core.progress(bookId: model.bookID))?.position ?? Position(section: detail?.start ?? 0, sentence: 0)
         let resolvedAnchor = quote != nil ? (anchor ?? model.companionAnchor) : nil
-        turns.append(Turn(question: q, quote: quote, scope: scope, anchor: resolvedAnchor, askedAt: here))
+        let cleanDisplay = displayQuestion?.trimmingCharacters(in: .whitespacesAndNewlines)
+        turns.append(Turn(
+            question: q,
+            displayQuestion: (cleanDisplay?.isEmpty == false && cleanDisplay != q) ? cleanDisplay : nil,
+            quote: quote,
+            scope: scope,
+            anchor: resolvedAnchor,
+            askedAt: here
+        ))
         let index = turns.count - 1
         guard config.isReady else {
             turns[index].failed = if config.isUnconfiguredFallback {
@@ -116,9 +158,33 @@ final class BookCompanion {
         let kind = Self.classify(question: q, action: action)
         let structured = kind != .focused
         let earlier = turns.prefix(index).suffix(2).compactMap { t in t.answer.map { (t.question, $0.text) } }
+        let globalPrompt = CompanionPrompts.globalPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let placeTag = kind == .chapter ? "\(here.section):\(here.sentence / 15)" : (scope == .read ? "\(here.section)" : "")
-        let cacheKey = [scope.rawValue, placeTag, quote ?? "", q].joined(separator: "|")
-        if let cached = Self.cache(model)?[cacheKey] {
+        let baseCacheKey = [scope.rawValue, placeTag, quote ?? "", q].joined(separator: "|")
+        let cacheKey = globalPrompt.isEmpty
+            ? baseCacheKey
+            : baseCacheKey + "|gp:" + CompanionPrompts.globalPromptHash(globalPrompt)
+        if var cached = Self.cache(model)?[cacheKey] {
+            if var ctx = cached.context {
+                ctx.fromLocalCache = true
+                cached.context = ctx
+            } else {
+                cached.context = ContextInfo(
+                    scope: scope.rawValue,
+                    queryKind: Self.queryKindTag(kind),
+                    excerptCount: cached.sources.count,
+                    excerptChars: 0,
+                    quoteChars: quote?.count ?? 0,
+                    historyTurns: earlier.count,
+                    hasGlobalPrompt: !globalPrompt.isEmpty,
+                    inputTokens: 0,
+                    cachedTokens: 0,
+                    outputTokens: 0,
+                    estimated: false,
+                    excerpts: [],
+                    fromLocalCache: true
+                )
+            }
             turns[index].answer = cached
             return
         }
@@ -163,25 +229,53 @@ final class BookCompanion {
                 4. 最后另起一行，写"接着问："，后面是读者可能想接着问的两个短问题，用"｜"隔开。
                 """
             }
+            if !globalPrompt.isEmpty {
+                system += "\n\n读者自定义的全局回答要求（在不违反上述防剧透与 [n] 出处格式的前提下尽量遵循）：\n\(globalPrompt)"
+            }
             var prompt = ""
             if !earlier.isEmpty {
                 prompt += "之前的对话：\n" + earlier.map { "读者：\($0.0)\n书伴：\($0.1)" }.joined(separator: "\n") + "\n\n"
             }
             prompt += kind == .chapter ? "当前章节原文片段（按阅读顺序）：\n" : "原文片段：\n"
             var prebuiltSources: [Int: Source] = [:]
+            var sentExcerpts: [SentExcerpt] = []
+            var excerptChars = 0
             for (n, e) in excerpts.enumerated() {
-                let chapter = detail?.chapterTitle(for: e.section).map { "（\($0)）" } ?? ""
+                let rawChapter = detail?.chapterTitle(for: e.section)
+                let chapter = rawChapter.map { "（\($0)）" } ?? ""
                 prompt += "[\(n + 1)]\(chapter)\(e.text)\n"
+                excerptChars += e.text.count
                 let later = scope == .whole && (e.section, e.sentence) > (here.section, here.sentence + 8)
+                let estPage = model.estimatedPage(section: e.section, sentence: Int(e.sentence))
                 prebuiltSources[n + 1] = Source(
                     section: e.section,
                     sentence: e.sentence,
-                    page: model.estimatedPage(section: e.section, sentence: Int(e.sentence)),
+                    page: estPage,
                     later: later ? true : nil
                 )
+                sentExcerpts.append(SentExcerpt(
+                    index: n + 1,
+                    section: e.section,
+                    sentence: e.sentence,
+                    page: estPage,
+                    chapter: rawChapter,
+                    text: e.text,
+                    later: later ? true : nil
+                ))
             }
             if let quote { prompt += "\n读者选中的句子：「\(quote)」\n" }
             prompt += "\n读者问：\(q)"
+            final class UsageBox: @unchecked Sendable {
+                private let lock = NSLock()
+                private var value: (input: Int, output: Int, cached: Int, estimated: Bool)?
+                func set(_ input: Int, _ output: Int, _ cached: Int, _ estimated: Bool) {
+                    lock.lock(); value = (input, output, cached, estimated); lock.unlock()
+                }
+                func get() -> (input: Int, output: Int, cached: Int, estimated: Bool)? {
+                    lock.lock(); defer { lock.unlock() }; return value
+                }
+            }
+            let usageBox = UsageBox()
             do {
                 let rawReply = try await Companion.answer(
                     config,
@@ -198,6 +292,9 @@ final class BookCompanion {
                                 self.turns[index].streaming = preview
                             }
                         }
+                    },
+                    onUsage: { input, output, cached, estimated in
+                        usageBox.set(input, output, cached, estimated)
                     }
                 )
                 let (text, next) = Self.split(rawReply)
@@ -205,12 +302,29 @@ final class BookCompanion {
                 let notYet = scope == .read && text.hasPrefix("没读到")
                 // Only the ones it pointed at.
                 let used = Set(Self.citations(in: text))
+                let captured = usageBox.get()
+                let ctxInfo = ContextInfo(
+                    scope: scope.rawValue,
+                    queryKind: Self.queryKindTag(kind),
+                    excerptCount: sentExcerpts.count,
+                    excerptChars: excerptChars,
+                    quoteChars: quote?.count ?? 0,
+                    historyTurns: earlier.count,
+                    hasGlobalPrompt: !globalPrompt.isEmpty,
+                    inputTokens: captured?.input ?? Companion.estimateTokens(system + prompt),
+                    cachedTokens: captured?.cached ?? 0,
+                    outputTokens: captured?.output ?? Companion.estimateTokens(rawReply),
+                    estimated: captured?.estimated ?? true,
+                    excerpts: sentExcerpts,
+                    fromLocalCache: false
+                )
                 let answer = Answer(
                     text: text,
                     sources: prebuiltSources.filter { used.contains($0.key) },
                     label: config.label,
                     notYet: notYet,
-                    next: notYet || next.isEmpty ? nil : next
+                    next: notYet || next.isEmpty ? nil : next,
+                    context: ctxInfo
                 )
                 if self.turns.indices.contains(index) {
                     self.turns[index].streaming = nil
@@ -224,6 +338,14 @@ final class BookCompanion {
                 self.turns[index].thinking = false
                 self.turns[index].failed = Companion.message(for: error)
             }
+        }
+    }
+
+    nonisolated private static func queryKindTag(_ kind: QueryKind) -> String {
+        switch kind {
+        case .chapter: "chapter"
+        case .broad: "broad"
+        case .focused: "focused"
         }
     }
 
@@ -938,17 +1060,50 @@ final class BookCompanion {
 
 // MARK: - Custom quick prompts
 
-/// 用户保存在「设置 · 书伴」里的常用提问，支持默认 `/指令` 与用户自定义修改，同时出现在底部建议栏和 `/` 快捷指令里.
+/// 用户保存在「设置 · 书伴」里的常用提问、全局 Prompt 与划词默认行为.
 nonisolated enum CompanionPrompts {
     struct Item: Codable, Identifiable, Equatable, Hashable, Sendable {
         var id: String
         var command: String
         var prompt: String
+        var title: String
+
+        init(id: String, command: String, prompt: String, title: String = "") {
+            self.id = id
+            self.command = command
+            self.prompt = prompt
+            self.title = title
+        }
+
+        enum CodingKeys: String, CodingKey { case id, command, prompt, title }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            command = try c.decode(String.self, forKey: .command)
+            prompt = try c.decode(String.self, forKey: .prompt)
+            title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        }
+
+        var displayTitle: String {
+            let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanTitle.isEmpty { return cleanTitle }
+            let firstLine = prompt.split(whereSeparator: \.isNewline).first.map(String.init) ?? prompt
+            let trimmed = firstLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.count > 24 ? String(trimmed.prefix(24)) + "…" : trimmed
+        }
     }
 
     static let key = "companion.customPrompts"
+    static let globalPromptKey = "companion.globalPrompt"
+    static let selectionActionKey = "companion.selectionAction"
+    static let selectionActionExplain = "explain"
+    static let selectionActionPromptPrefix = "prompt:"
+
     static let maxCount = 8
-    static let maxLength = 160
+    /// Generous invisible safety guard so power users can paste long structured prompts freely.
+    static let maxLength = 30_000
+    static let maxTitleLength = 30
     static let maxCommandLength = 20
     static let changed = Notification.Name("yuyue.companionPromptsChanged")
 
@@ -976,6 +1131,80 @@ nonisolated enum CompanionPrompts {
     static var list: [String] { items.map(\.prompt) }
 
     static var isDefault: Bool { items == defaults }
+
+    /// Optional system-level instruction appended to every 书伴 conversation.
+    static var globalPrompt: String {
+        get {
+            String((UserDefaults.standard.string(forKey: globalPromptKey) ?? "").prefix(maxLength))
+        }
+        set {
+            let clean = String(newValue.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxLength))
+            if clean.isEmpty {
+                UserDefaults.standard.removeObject(forKey: globalPromptKey)
+            } else {
+                UserDefaults.standard.set(clean, forKey: globalPromptKey)
+            }
+            NotificationCenter.default.post(name: changed, object: nil)
+        }
+    }
+
+    /// Deterministic FNV-1a 64-bit hex digest so changing globalPrompt invalidates disk Q&A cache keys.
+    static func globalPromptHash(_ text: String) -> String {
+        var hash: UInt64 = 14695981039346656037
+        for b in text.utf8 {
+            hash ^= UInt64(b)
+            hash &*= 1099511628211
+        }
+        return String(format: "%016llx", hash)
+    }
+
+    /// Selection -> 问书伴 behavior: `""` (put in quote bar), `"explain"`, or `"prompt:<id>"`.
+    static var selectionAction: String {
+        get { UserDefaults.standard.string(forKey: selectionActionKey) ?? "" }
+        set {
+            let clean = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if clean.isEmpty {
+                UserDefaults.standard.removeObject(forKey: selectionActionKey)
+            } else {
+                UserDefaults.standard.set(clean, forKey: selectionActionKey)
+            }
+            NotificationCenter.default.post(name: changed, object: nil)
+        }
+    }
+
+    static func selectionActionLabel(action: String = selectionAction, items: [Item] = items) -> String {
+        if action == selectionActionExplain {
+            return String(localized: "一键：结合前文解读")
+        }
+        if action.hasPrefix(selectionActionPromptPrefix) {
+            let pid = String(action.dropFirst(selectionActionPromptPrefix.count))
+            if let hit = items.first(where: { $0.id == pid }) {
+                return String(localized: "一键：/\(hit.command) · \(hit.displayTitle)")
+            }
+        }
+        return String(localized: "先放入输入框（默认）")
+    }
+
+    /// Returns the immediate prompt to fire when clicking 问书伴 on selected text, or nil to stage in quote bar.
+    static func resolvedSelectionPrompt(
+        action: String = selectionAction,
+        items: [Item] = items
+    ) -> (question: String, displayTitle: String?, commandAction: CompanionCommand.Action?)? {
+        if action == selectionActionExplain {
+            return (
+                String(localized: "请结合前文解读这段话。"),
+                String(localized: "结合前文解读"),
+                .explain
+            )
+        }
+        if action.hasPrefix(selectionActionPromptPrefix) {
+            let pid = String(action.dropFirst(selectionActionPromptPrefix.count))
+            if let hit = items.first(where: { $0.id == pid }) {
+                return (hit.prompt, hit.displayTitle, .custom(hit.prompt))
+            }
+        }
+        return nil
+    }
 
     static func nextDefaultCommand(existing: [Item] = items) -> String {
         let used = reservedCommands.union(existing.map { $0.command.lowercased() })
@@ -1014,6 +1243,11 @@ nonisolated enum CompanionPrompts {
         }
     }
 
+    static func sanitizeTitle(_ raw: String) -> String {
+        let firstLine = raw.split(whereSeparator: \.isNewline).first.map(String.init) ?? raw
+        return String(firstLine.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxTitleLength))
+    }
+
     static func normalized(_ rawItems: [Item]) -> [Item] {
         var seenPrompts = Set<String>()
         var seenIDs = Set<String>()
@@ -1025,7 +1259,8 @@ nonisolated enum CompanionPrompts {
             let resolvedID = (cleanID.isEmpty || !seenIDs.insert(cleanID).inserted) ? UUID().uuidString : cleanID
             let fallback = nextDefaultCommand(existing: out)
             let cmd = sanitizeCommand(raw.command, fallback: fallback, existing: out, excludingID: resolvedID)
-            out.append(Item(id: resolvedID, command: cmd, prompt: trimmedPrompt))
+            let cleanTitle = sanitizeTitle(raw.title)
+            out.append(Item(id: resolvedID, command: cmd, prompt: trimmedPrompt, title: cleanTitle))
             if out.count >= maxCount { break }
         }
         return out
@@ -1035,6 +1270,7 @@ nonisolated enum CompanionPrompts {
         let base = normalized(current)
         let trimmedPrompt = String(item.prompt.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxLength))
         guard !trimmedPrompt.isEmpty else { return base }
+        let cleanTitle = sanitizeTitle(item.title)
         if let idx = base.firstIndex(where: { $0.id == item.id }) {
             if base.enumerated().contains(where: { $0.offset != idx && $0.element.prompt == trimmedPrompt }) {
                 return base
@@ -1042,14 +1278,14 @@ nonisolated enum CompanionPrompts {
             var copy = base
             let fallback = copy[idx].command
             let cmd = sanitizeCommand(item.command, fallback: fallback, existing: copy, excludingID: item.id)
-            copy[idx] = Item(id: item.id, command: cmd, prompt: trimmedPrompt)
+            copy[idx] = Item(id: item.id, command: cmd, prompt: trimmedPrompt, title: cleanTitle)
             return copy
         }
         guard base.count < maxCount, !base.contains(where: { $0.prompt == trimmedPrompt }) else { return base }
         let resolvedID = item.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? UUID().uuidString : item.id
         let fallback = nextDefaultCommand(existing: base)
         let cmd = sanitizeCommand(item.command, fallback: fallback, existing: base, excludingID: resolvedID)
-        return base + [Item(id: resolvedID, command: cmd, prompt: trimmedPrompt)]
+        return base + [Item(id: resolvedID, command: cmd, prompt: trimmedPrompt, title: cleanTitle)]
     }
 
     static func removing(id: String, from current: [Item]) -> [Item] {
@@ -1067,11 +1303,20 @@ nonisolated enum CompanionPrompts {
         let current = items
         let next = removing(id: id, from: current)
         guard next != current || UserDefaults.standard.data(forKey: key) == nil else { return }
+        if selectionAction == selectionActionPromptPrefix + id {
+            UserDefaults.standard.removeObject(forKey: selectionActionKey)
+        }
         save(next)
     }
 
     static func resetDefaults() {
         UserDefaults.standard.removeObject(forKey: key)
+        if selectionAction.hasPrefix(selectionActionPromptPrefix) {
+            let pid = String(selectionAction.dropFirst(selectionActionPromptPrefix.count))
+            if !defaults.contains(where: { $0.id == pid }) {
+                UserDefaults.standard.removeObject(forKey: selectionActionKey)
+            }
+        }
         NotificationCenter.default.post(name: changed, object: nil)
     }
 
@@ -1280,16 +1525,19 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
 
     static func customCommands(from items: [CompanionPrompts.Item]) -> [CompanionCommand] {
         items.map { item in
-            CompanionCommand(
+            let hasTitle = !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let firstLine = item.prompt.split(whereSeparator: \.isNewline).first.map(String.init) ?? item.prompt
+            let preview = String(firstLine.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48))
+            return CompanionCommand(
                 id: "custom-\(item.id)",
                 name: item.command,
-                title: item.prompt,
-                subtitle: String(localized: "常用提问"),
+                title: item.displayTitle,
+                subtitle: hasTitle ? preview : String(localized: "常用提问"),
                 icon: "text.bubble",
                 category: .ask,
                 action: .custom(item.prompt),
                 takesArgument: true,
-                keywords: ["常用", "自定义", "custom", "prompt"]
+                keywords: ["常用", "自定义", "custom", "prompt", item.displayTitle, preview]
             )
         }
     }

@@ -686,14 +686,15 @@ enum Companion {
         cachePrefixLen: Int = 0,
         fast: Bool = false,
         source: CompanionUsage.Source = .other,
-        onStream: (@Sendable (String) -> Void)? = nil
+        onStream: (@Sendable (String) -> Void)? = nil,
+        onUsage: (@Sendable (_ input: Int, _ output: Int, _ cached: Int, _ estimated: Bool) -> Void)? = nil
     ) async throws -> String {
         try CompanionUsage.checkLlmBudget(paid: config.provider.isPaidCloud)
         let effective = config.routed(fast: fast)
         do {
-            return try await perform(effective, system: system, prompt: prompt, maxTokens: maxTokens, cachePrefixLen: cachePrefixLen, source: source, onStream: onStream)
+            return try await perform(effective, system: system, prompt: prompt, maxTokens: maxTokens, cachePrefixLen: cachePrefixLen, source: source, onStream: onStream, onUsage: onUsage)
         } catch CompanionError.status(let code, _) where effective.model != config.model && (code == 400 || code == 404) {
-            return try await perform(config, system: system, prompt: prompt, maxTokens: maxTokens, cachePrefixLen: cachePrefixLen, source: source, onStream: onStream)
+            return try await perform(config, system: system, prompt: prompt, maxTokens: maxTokens, cachePrefixLen: cachePrefixLen, source: source, onStream: onStream, onUsage: onUsage)
         }
     }
 
@@ -704,13 +705,14 @@ enum Companion {
         maxTokens: Int,
         cachePrefixLen: Int,
         source: CompanionUsage.Source,
-        onStream: (@Sendable (String) -> Void)?
+        onStream: (@Sendable (String) -> Void)?,
+        onUsage: (@Sendable (_ input: Int, _ output: Int, _ cached: Int, _ estimated: Bool) -> Void)?
     ) async throws -> String {
         let text: String
         switch config.provider.kind {
-        case .apple: text = try await apple(system: system, prompt: prompt, onStream: onStream)
-        case .anthropic: text = try await claude(config, system: system, prompt: prompt, maxTokens: maxTokens, cachePrefixLen: cachePrefixLen, source: source, onStream: onStream)
-        case .openAI: text = try await openAI(config, system: system, prompt: prompt, maxTokens: maxTokens, cachePrefixLen: cachePrefixLen, source: source, onStream: onStream)
+        case .apple: text = try await apple(system: system, prompt: prompt, onStream: onStream, onUsage: onUsage)
+        case .anthropic: text = try await claude(config, system: system, prompt: prompt, maxTokens: maxTokens, cachePrefixLen: cachePrefixLen, source: source, onStream: onStream, onUsage: onUsage)
+        case .openAI: text = try await openAI(config, system: system, prompt: prompt, maxTokens: maxTokens, cachePrefixLen: cachePrefixLen, source: source, onStream: onStream, onUsage: onUsage)
         }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw CompanionError.empty }
@@ -730,7 +732,7 @@ enum Companion {
         return (String(text[..<splitAt]), String(text[splitAt...]))
     }
 
-    nonisolated private static func estimateTokens(_ text: String) -> Int {
+    nonisolated static func estimateTokens(_ text: String) -> Int {
         // Rough fallback when a provider omits `usage`: ~0.7 token per CJK char, ~0.3 per ASCII char.
         var cjk = 0, other = 0
         for s in text.unicodeScalars {
@@ -739,7 +741,12 @@ enum Companion {
         return max(1, Int(Double(cjk) * 0.72 + Double(other) * 0.28))
     }
 
-    private static func apple(system: String, prompt: String, onStream: (@Sendable (String) -> Void)?) async throws -> String {
+    private static func apple(
+        system: String,
+        prompt: String,
+        onStream: (@Sendable (String) -> Void)?,
+        onUsage: (@Sendable (_ input: Int, _ output: Int, _ cached: Int, _ estimated: Bool) -> Void)?
+    ) async throws -> String {
         #if canImport(FoundationModels)
         if #available(macOS 26, iOS 26, *) {
             if let why = appleAvailability { throw CompanionError.unavailable(why) }
@@ -750,9 +757,14 @@ enum Companion {
                     latest = partial.content
                     if !latest.isEmpty { onStream(latest) }
                 }
-                if !latest.isEmpty { return latest }
+                if !latest.isEmpty {
+                    onUsage?(estimateTokens(system + prompt), estimateTokens(latest), 0, true)
+                    return latest
+                }
             }
-            return try await session.respond(to: prompt).content
+            let reply = try await session.respond(to: prompt).content
+            onUsage?(estimateTokens(system + prompt), estimateTokens(reply), 0, true)
+            return reply
         }
         #endif
         throw CompanionError.unavailable(appleAvailability ?? "")
@@ -766,7 +778,16 @@ enum Companion {
         return url
     }
 
-    private static func claude(_ config: CompanionConfig, system: String, prompt: String, maxTokens: Int, cachePrefixLen: Int, source: CompanionUsage.Source, onStream: (@Sendable (String) -> Void)?) async throws -> String {
+    private static func claude(
+        _ config: CompanionConfig,
+        system: String,
+        prompt: String,
+        maxTokens: Int,
+        cachePrefixLen: Int,
+        source: CompanionUsage.Source,
+        onStream: (@Sendable (String) -> Void)?,
+        onUsage: (@Sendable (_ input: Int, _ output: Int, _ cached: Int, _ estimated: Bool) -> Void)?
+    ) async throws -> String {
         var r = URLRequest(url: try base(config).appending(path: "messages"), timeoutInterval: maxTokens > 1024 ? 240 : 90)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "content-type")
@@ -805,11 +826,14 @@ enum Companion {
                 }
                 return kind == "content_block_delta" ? (event["delta"] as? [String: Any])?["text"] as? String : nil
             }
+            var estimated = false
             if inTok == 0 && outTok == 0 {
                 inTok = estimateTokens(system + prompt)
                 outTok = estimateTokens(reply)
+                estimated = true
             }
             CompanionUsage.recordLlm(input: inTok, output: outTok, cached: cachedTok, paid: config.provider.isPaidCloud, source: source)
+            onUsage?(inTok, outTok, cachedTok, estimated)
             return reply
         }
         let json = try await send(r)
@@ -820,14 +844,27 @@ enum Companion {
             let outTok = u["output_tokens"] as? Int ?? 0
             let cachedTok = u["cache_read_input_tokens"] as? Int ?? 0
             CompanionUsage.recordLlm(input: inTok, output: outTok, cached: cachedTok, paid: config.provider.isPaidCloud, source: source)
+            onUsage?(inTok, outTok, cachedTok, false)
         } else {
-            CompanionUsage.recordLlm(input: estimateTokens(system + prompt), output: estimateTokens(reply), cached: 0, paid: config.provider.isPaidCloud, source: source)
+            let inTok = estimateTokens(system + prompt)
+            let outTok = estimateTokens(reply)
+            CompanionUsage.recordLlm(input: inTok, output: outTok, cached: 0, paid: config.provider.isPaidCloud, source: source)
+            onUsage?(inTok, outTok, 0, true)
         }
         return reply
     }
 
     /// OpenAI, DeepSeek, Gemini (its OpenAI-shaped endpoint), Ollama and the rest.
-    private static func openAI(_ config: CompanionConfig, system: String, prompt: String, maxTokens: Int, cachePrefixLen: Int, source: CompanionUsage.Source, onStream: (@Sendable (String) -> Void)?) async throws -> String {
+    private static func openAI(
+        _ config: CompanionConfig,
+        system: String,
+        prompt: String,
+        maxTokens: Int,
+        cachePrefixLen: Int,
+        source: CompanionUsage.Source,
+        onStream: (@Sendable (String) -> Void)?,
+        onUsage: (@Sendable (_ input: Int, _ output: Int, _ cached: Int, _ estimated: Bool) -> Void)?
+    ) async throws -> String {
         var r = URLRequest(url: try base(config).appending(path: "chat/completions"), timeoutInterval: maxTokens > 1024 ? 240 : 120)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -865,11 +902,14 @@ enum Companion {
                 }
                 return ((event["choices"] as? [[String: Any]])?.first?["delta"] as? [String: Any])?["content"] as? String
             }
+            var estimated = false
             if inTok == 0 && outTok == 0 {
                 inTok = estimateTokens(system + prompt)
                 outTok = estimateTokens(reply)
+                estimated = true
             }
             CompanionUsage.recordLlm(input: inTok, output: outTok, cached: cachedTok, paid: config.provider.isPaidCloud, source: source)
+            onUsage?(inTok, outTok, cachedTok, estimated)
             return reply
         }
         let json = try await send(r)
@@ -878,8 +918,12 @@ enum Companion {
         if let u = json["usage"] as? [String: Any] {
             let parsed = Self.parseOpenAIUsage(u)
             CompanionUsage.recordLlm(input: parsed.input, output: parsed.output, cached: parsed.cached, paid: config.provider.isPaidCloud, source: source)
+            onUsage?(parsed.input, parsed.output, parsed.cached, false)
         } else {
-            CompanionUsage.recordLlm(input: estimateTokens(system + prompt), output: estimateTokens(reply), cached: 0, paid: config.provider.isPaidCloud, source: source)
+            let inTok = estimateTokens(system + prompt)
+            let outTok = estimateTokens(reply)
+            CompanionUsage.recordLlm(input: inTok, output: outTok, cached: 0, paid: config.provider.isPaidCloud, source: source)
+            onUsage?(inTok, outTok, 0, true)
         }
         return reply
     }

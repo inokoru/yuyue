@@ -208,6 +208,24 @@ class CompanionCommandTest {
         assertEquals(CompanionCommand.Action.Custom("文言译白话"), matched.firstOrNull()?.action)
         val parsed = CompanionCommand.parse("/grammar 注意倒装", cmds)
         assertEquals("拆解这句长难句\n注意倒装", parsed?.command?.question(parsed.argument, hasQuote = true, chapterTitle = null))
+
+        val longBody = "请逐句分析逻辑结构并结合上下文给出例证。".repeat(20)
+        assertTrue(longBody.length > 300)
+        val titled = CompanionPrompts.upserting(
+            CompanionPrompts.Item(id = "long1", command = "deep", prompt = longBody, title = "深度精读"),
+            emptyList(),
+        )
+        assertEquals(1, titled.size)
+        assertEquals(longBody, titled[0].prompt)
+        assertEquals("深度精读", titled[0].displayTitle)
+        assertEquals("深度精读", CompanionCommand.customCommands(titled).first().title)
+
+        assertNull(CompanionPrompts.resolvedSelectionPrompt("", titled))
+        assertEquals(CompanionCommand.Action.Explain, CompanionPrompts.resolvedSelectionPrompt("explain", titled)?.commandAction)
+        assertEquals("深度精读", CompanionPrompts.resolvedSelectionPrompt("prompt:long1", titled)?.displayTitle)
+        assertNull(CompanionPrompts.resolvedSelectionPrompt("prompt:missing", titled))
+        assertEquals(CompanionPrompts.globalPromptHash("分点回答"), CompanionPrompts.globalPromptHash("分点回答"))
+        assertTrue(CompanionPrompts.globalPromptHash("分点回答") != CompanionPrompts.globalPromptHash("简短回答"))
     }
 
     @Test

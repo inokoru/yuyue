@@ -87,12 +87,13 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
     var draft by remember { mutableStateOf(TextFieldValue("")) }
     var slashDismissedFor by remember { mutableStateOf<String?>(null) }
     var slashManualOpen by remember { mutableStateOf(false) }
-    var linesOpen by remember { mutableStateOf(false) }
     var modelPickerOpen by remember { mutableStateOf(false) }
     var modelTick by remember { mutableIntStateOf(0) }
     var pickingThought by remember { mutableStateOf(false) }
     var pickedMessages by remember { mutableStateOf<Set<BookCompanion.MessagePick>>(emptySet()) }
     var previewMerged by remember { mutableStateOf(false) }
+    var expandedPrompts by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var expandedContexts by remember { mutableStateOf<Set<String>>(emptySet()) }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val activeProviderPref by rememberPref("companion.provider", "")
@@ -117,7 +118,6 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
     fun enterPicking(initial: BookCompanion.MessagePick? = null) {
         slashManualOpen = false
         slashDismissedFor = null
-        linesOpen = false
         pickedMessages = initial?.let { setOf(it) } ?: emptySet()
         previewMerged = false
         pickingThought = true
@@ -140,21 +140,12 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
     val slashMatches = remember(slashQuery, promptVersion) {
         if (slashQuery != null) CompanionCommand.matching(slashQuery) else emptyList()
     }
-    val readyQuestions = remember(model.companionQuote, companion.turns.lastOrNull()?.answer?.next, promptVersion) {
-        CompanionPrompts.suggestions(
-            hasQuote = model.companionQuote != null,
-            followUps = companion.turns.lastOrNull()?.answer?.next,
-            quoteDefaults = listOf(t("这句是什么意思？"), t("为什么这么写？")),
-            startDefaults = listOf(t("前面发生了什么？"), t("这一章讲了什么？")),
-        )
-    }
 
-    fun send(text: String, action: CompanionCommand.Action? = null) {
+    fun send(text: String, action: CompanionCommand.Action? = null, displayQuestion: String? = null) {
         val q = text.trim()
         if (q.isEmpty() || companion.busy) return
-        companion.ask(q, model.companionQuote, anchor = model.companionAnchor, action = action)
+        companion.ask(q, model.companionQuote, anchor = model.companionAnchor, action = action, displayQuestion = displayQuestion)
         draft = TextFieldValue("")
-        linesOpen = false
         slashManualOpen = false
         slashDismissedFor = null
         model.clearCompanionQuote()
@@ -174,8 +165,10 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                 command.question(arg, model.companionQuote != null, model.chapterTitle)?.let { q ->
                     slashManualOpen = false
                     slashDismissedFor = null
-                    linesOpen = false
-                    send(q, act)
+                    val display = if (act is CompanionCommand.Action.Custom) {
+                        if (arg.isEmpty()) command.title else "${command.title}：$arg"
+                    } else null
+                    send(q, act, displayQuestion = display)
                 }
             }
             is CompanionCommand.Action.Scope -> {
@@ -191,7 +184,6 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
             CompanionCommand.Action.Model -> {
                 slashManualOpen = false
                 slashDismissedFor = null
-                linesOpen = false
                 draft = TextFieldValue("")
                 keyboard?.hide()
                 modelPickerOpen = true
@@ -199,7 +191,6 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
             CompanionCommand.Action.Settings -> {
                 slashManualOpen = false
                 slashDismissedFor = null
-                linesOpen = false
                 draft = TextFieldValue("")
                 keyboard?.hide()
                 settings()
@@ -279,7 +270,13 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
             }
             Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 YYSegments(listOf(BookCompanion.Scope.Read to t("仅限已读"), BookCompanion.Scope.Whole to t("全书范围")), companion.scope, { companion.scope = it }, modifier = Modifier.fillMaxWidth())
-                Text(if (companion.scope == BookCompanion.Scope.Read) readUpTo + t("，不涉及后续情节") else t("检索整本书，可能包含后续剧透"), fontSize = 12.sp, color = YY.c.t3, style = YY.tnum)
+                Text(
+                    if (companion.scope == BookCompanion.Scope.Read) readUpTo + t("，按关键词抽少量片段，不涉及后续情节")
+                    else t("全书检索最相关片段（不发整本书），可能含后续剧透"),
+                    fontSize = 12.sp,
+                    color = YY.c.t3,
+                    style = YY.tnum,
+                )
             }
             val list = rememberLazyListState()
             val reduce = YYMotion.isReduceMotion()
@@ -296,7 +293,16 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                     Column(Modifier.animateItem(fadeInSpec = YYMotion.standard(), placementSpec = YYMotion.place(), fadeOutSpec = YYMotion.exit()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         val qPick = BookCompanion.MessagePick(turn.id, BookCompanion.MessagePick.Role.Question)
                         SelectableMessage(enabled = pickingThought, selected = qPick in pickedMessages, onToggle = { togglePick(qPick) }) {
-                            Row(Modifier.fillMaxWidth()) { Spacer(Modifier.weight(1f).width(48.dp)); Bubble(turn.question) }
+                            Row(Modifier.fillMaxWidth()) {
+                                Spacer(Modifier.weight(1f).width(48.dp))
+                                Bubble(
+                                    turn = turn,
+                                    expanded = turn.id in expandedPrompts,
+                                    onToggleExpand = {
+                                        expandedPrompts = if (turn.id in expandedPrompts) expandedPrompts - turn.id else expandedPrompts + turn.id
+                                    },
+                                )
+                            }
                         }
                         val aPick = BookCompanion.MessagePick(turn.id, BookCompanion.MessagePick.Role.Answer)
                         SelectableMessage(enabled = pickingThought && turn.answer?.notYet == false, selected = aPick in pickedMessages, onToggle = { togglePick(aPick) }) {
@@ -315,6 +321,10 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                                     turn = turn,
                                     readUpTo = readUpTo,
                                     pickingThought = pickingThought,
+                                    contextExpanded = turn.id in expandedContexts,
+                                    onToggleContext = {
+                                        expandedContexts = if (turn.id in expandedContexts) expandedContexts - turn.id else expandedContexts + turn.id
+                                    },
                                     onStartPicking = { enterPicking(aPick) },
                                 )
                             }
@@ -387,13 +397,6 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                         },
                         onSelect = { executeCommand(it, "") },
                     )
-                } else if (linesOpen && readyQuestions.isNotEmpty()) {
-                    ReadyLinesCard(
-                        questions = readyQuestions,
-                        busy = companion.busy,
-                        onDismiss = { linesOpen = false },
-                        onSelect = { send(it) },
-                    )
                 } else {
                     val quote = model.companionQuote
                     var lastQuote by remember { mutableStateOf(quote) }
@@ -427,7 +430,6 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                             if (slashDismissedFor != next.text) slashDismissedFor = null
                             if (CompanionCommand.slashQuery(next.text) != null || next.text.isNotEmpty()) {
                                 slashManualOpen = false
-                                linesOpen = false
                             }
                             draft = next
                         },
@@ -453,30 +455,11 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        if (readyQuestions.isNotEmpty()) {
-                            Box(
-                                Modifier.size(32.dp).clip(CircleShape)
-                                    .background(if (linesOpen) YY.c.inset else Color.Transparent, CircleShape)
-                                    .clickable(enabled = !companion.busy, onClickLabel = t("挑一句现成的")) {
-                                        val next = !linesOpen
-                                        if (next) {
-                                            dismissSlashMenu()
-                                            keyboard?.hide()
-                                        }
-                                        linesOpen = next
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.quote, t("挑一句现成的"), tint = if (linesOpen) YY.c.t1 else YY.c.t2, modifier = Modifier.size(16.dp))
-                            }
-                        }
-
                         val slashActive = slashMatches.isNotEmpty()
                         Box(
                             Modifier.size(32.dp).clip(CircleShape)
                                 .background(if (slashActive) YY.c.inset else Color.Transparent, CircleShape)
                                 .clickable(onClickLabel = t("快捷指令")) {
-                                    linesOpen = false
                                     if (slashActive) {
                                         if (draft.text == "/" || draft.text == "／") draft = TextFieldValue("")
                                         dismissSlashMenu()
@@ -507,7 +490,6 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                                 .border(0.5.dp, YY.c.line, CircleShape)
                                 .clip(CircleShape)
                                 .pressable(scale = 0.97f) {
-                                    linesOpen = false
                                     dismissSlashMenu()
                                     keyboard?.hide()
                                     modelPickerOpen = true
@@ -564,49 +546,6 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
             },
             dismiss = { modelPickerOpen = false },
         )
-    }
-}
-
-@Composable
-private fun ReadyLinesCard(
-    questions: List<String>,
-    busy: Boolean,
-    onDismiss: () -> Unit,
-    onSelect: (String) -> Unit,
-) {
-    Column(
-        Modifier.fillMaxWidth()
-            .background(YY.c.card, RoundedCornerShape(14.dp))
-            .border(0.5.dp, YY.c.line, RoundedCornerShape(14.dp)),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(t("挑一句现成的"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t3, modifier = Modifier.weight(1f))
-            Box(Modifier.size(28.dp).clip(CircleShape).clickable(onClickLabel = t("关闭"), onClick = onDismiss), contentAlignment = Alignment.Center) {
-                Icon(Icons.close, t("关闭"), tint = YY.c.t3, modifier = Modifier.size(14.dp))
-            }
-        }
-        Box(Modifier.fillMaxWidth().height(0.5.dp).background(YY.c.line))
-        Column(
-            Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            for (q in questions) {
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                        .clickable(enabled = !busy) { onSelect(q) }
-                        .alpha(if (busy) 0.42f else 1f)
-                        .padding(horizontal = 10.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(q, fontFamily = YY.serif, fontSize = 14.sp, lineHeight = 20.sp, color = YY.c.t1, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Icon(Icons.external, null, tint = YY.c.t3, modifier = Modifier.size(13.dp))
-                }
-            }
-        }
     }
 }
 
@@ -1179,14 +1118,44 @@ private fun Welcome(settings: () -> Unit) {
 }
 
 @Composable
-private fun Bubble(text: String) {
-    Text(
-        text, fontSize = 15.sp, lineHeight = 21.sp, color = YY.c.t1,
+private fun Bubble(
+    turn: BookCompanion.Turn,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+) {
+    val hasLong = turn.displayQuestion != null || turn.question.length > 160
+    val shownText = when {
+        expanded -> turn.question
+        turn.displayQuestion != null -> turn.displayQuestion
+        turn.question.length > 160 -> turn.question.take(140) + "…"
+        else -> turn.question
+    }
+    val shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp, topEnd = 16.dp)
+    Column(
         modifier = Modifier
-            .background(YY.c.pill, RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp, topEnd = 16.dp))
-            .border(0.5.dp, YY.c.pillLine, RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp, topEnd = 16.dp))
+            .background(YY.c.pill, shape)
+            .border(0.5.dp, YY.c.pillLine, shape)
             .padding(horizontal = 14.dp, vertical = 9.dp),
-    )
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val quote = turn.quote
+        if (!quote.isNullOrEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Box(Modifier.width(1.5.dp).height(26.dp).background(YY.tint.accent.copy(alpha = 0.8f)))
+                Text(quote, fontFamily = YY.serif, fontSize = 12.5.sp, lineHeight = 18.sp, color = YY.c.t2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Text(shownText, fontSize = 15.sp, lineHeight = 21.sp, color = YY.c.t1)
+        if (hasLong) {
+            Text(
+                if (expanded) t("收起完整提问") else t("查看完整提问（%lld 字）", turn.question.length),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = YY.tint.accent,
+                modifier = Modifier.clickable(onClick = onToggleExpand).padding(vertical = 2.dp),
+            )
+        }
+    }
 }
 
 @Composable
@@ -1226,6 +1195,8 @@ private fun Reply(
     turn: BookCompanion.Turn,
     readUpTo: String,
     pickingThought: Boolean,
+    contextExpanded: Boolean,
+    onToggleContext: () -> Unit,
     onStartPicking: () -> Unit,
 ) {
     val companion = model.companion
@@ -1234,7 +1205,9 @@ private fun Reply(
         answer != null && answer.notYet -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(t("%@，这件事可能要到后面才写。切换至「全书范围」即可作答，但可能包含后续剧透。", readUpTo), fontSize = 15.sp, lineHeight = 23.sp, color = YY.c.t1)
             Row(
-                Modifier.heightIn(min = 34.dp).background(YY.c.card, CircleShape).border(0.5.dp, YY.c.line, CircleShape).clip(CircleShape).clickable(enabled = !companion.busy) { companion.ask(turn.question, turn.quote, BookCompanion.Scope.Whole, anchor = turn.anchor) }.padding(horizontal = 14.dp, vertical = 6.dp),
+                Modifier.heightIn(min = 34.dp).background(YY.c.card, CircleShape).border(0.5.dp, YY.c.line, CircleShape).clip(CircleShape).clickable(enabled = !companion.busy) {
+                    companion.ask(turn.question, turn.quote, BookCompanion.Scope.Whole, anchor = turn.anchor, displayQuestion = turn.displayQuestion)
+                }.padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(t("用全书回答"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
@@ -1269,6 +1242,17 @@ private fun Reply(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val ctx = answer.context
+            if (ctx != null && !pickingThought) {
+                ContextDisclosure(
+                    context = ctx,
+                    expanded = contextExpanded,
+                    onToggle = onToggleContext,
+                    onJump = { ex ->
+                        companion.show(BookCompanion.Source(ex.section, ex.sentence, ex.page, ex.later))
+                    },
+                )
+            }
         }
         turn.failed != null -> Text(turn.failed, fontSize = 13.sp, color = YY.c.danger)
         !turn.streaming.isNullOrEmpty() -> {
@@ -1278,6 +1262,113 @@ private fun Reply(
         else -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = YY.c.t3)
             Text(if (turn.thinking) t("正在思考…") else t("正在翻阅原文…"), fontSize = 13.sp, color = YY.c.t3)
+        }
+    }
+}
+
+@Composable
+private fun ContextDisclosure(
+    context: BookCompanion.ContextInfo,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onJump: (BookCompanion.SentExcerpt) -> Unit,
+) {
+    val isCache = context.fromLocalCache
+    val summary = if (isCache) {
+        if (context.excerptCount > 0) t("本地缓存 · 0 token（原参考 %lld 段）", context.excerptCount)
+        else t("本地缓存 · 0 token")
+    } else {
+        val estSuffix = if (context.estimated) t(" 估") else ""
+        t(
+            "参考 %lld 段（%lld 字）· %@↑ %@↓%@",
+            context.excerptCount,
+            context.excerptChars,
+            CompanionUsage.formatCount(context.totalInputTokens),
+            CompanionUsage.formatCount(context.outputTokens),
+            estSuffix,
+        )
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.height(26.dp)
+                .background(YY.c.inset, CircleShape)
+                .clip(CircleShape)
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                if (isCache) Icons.sparkle else Icons.docSearch,
+                null,
+                tint = if (isCache) YY.c.ok else YY.c.t3,
+                modifier = Modifier.size(11.dp),
+            )
+            Text(
+                summary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (isCache) YY.c.ok else YY.c.t3,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = YY.tnum,
+            )
+            Text(if (expanded) "▴" else "▾", fontSize = 10.sp, color = if (isCache) YY.c.ok else YY.c.t3)
+        }
+        if (expanded) {
+            val parts = buildList {
+                add(if (context.scope == "whole") t("全书范围") else t("仅限已读（防剧透）"))
+                if (context.excerptCount > 0) add(t("原文 %lld 段 / %lld 字", context.excerptCount, context.excerptChars))
+                if (context.quoteChars > 0) add(t("选文 %lld 字", context.quoteChars))
+                if (context.historyTurns > 0) add(t("对话历史 %lld 轮", context.historyTurns))
+                if (context.hasGlobalPrompt) add(t("已附全局 Prompt"))
+                if (!isCache && context.cachedTokens > 0) add(t("提示词缓存命中 %@", CompanionUsage.formatCount(context.cachedTokens)))
+            }
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(YY.c.inset, RoundedCornerShape(12.dp))
+                    .border(0.5.dp, YY.c.line, RoundedCornerShape(12.dp))
+                    .padding(11.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(parts.joinToString(" · "), fontSize = 12.sp, lineHeight = 18.sp, color = YY.c.t2, style = YY.tnum)
+                if (context.excerpts.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (ex in context.excerpts) {
+                            Column(
+                                Modifier.fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(YY.c.card, RoundedCornerShape(10.dp))
+                                    .clickable { onJump(ex) }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Text(
+                                        "[${ex.index}]",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = YY.tint.accent,
+                                    )
+                                    if (!ex.chapter.isNullOrEmpty()) {
+                                        Text(ex.chapter, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = YY.c.t2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                    }
+                                    ex.page?.let { pg ->
+                                        Text(t("第 %lld 页", pg), fontSize = 11.sp, color = YY.c.t3, style = YY.tnum)
+                                    }
+                                    if (ex.later) {
+                                        Text(t("未读"), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.warn)
+                                    }
+                                }
+                                Text(ex.text, fontFamily = YY.serif, fontSize = 12.sp, lineHeight = 18.sp, color = YY.c.t3, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                } else if (isCache) {
+                    Text(t("旧版缓存仅保存了回答与引用出处，不含完整发送片段明细。"), fontSize = 11.5.sp, color = YY.c.t3)
+                }
+            }
         }
     }
 }

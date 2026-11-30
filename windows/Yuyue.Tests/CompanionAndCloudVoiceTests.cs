@@ -207,6 +207,62 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         Assert.Single(legacy.Sources);
         Assert.Equal(2, legacy.Sources[0].Index);
         Assert.True(legacy.Sources[0].Later);
+
+        // Context transparency metadata round-trips cleanly in cache JSON
+        var ctxSample = sample with
+        {
+            Context = new CompanionClient.CompanionContextInfo(
+                Scope: "read",
+                ExcerptCount: 3,
+                ExcerptChars: 640,
+                QuoteChars: 24,
+                HistoryTurns: 1,
+                HasGlobalPrompt: true,
+                InputTokens: 920,
+                CachedTokens: 120,
+                OutputTokens: 180,
+                Estimated: false,
+                Excerpts: [new CompanionClient.CompanionSource(1, 2, 8, "这个妹妹我曾见过的", Later: false, Chapter: "第三回")],
+                FromLocalCache: false),
+        };
+        string ctxJson = CompanionClient.SerializeUpdatedQaCacheJson(null, "q_ctx", ctxSample);
+        var ctxRoundTrip = CompanionClient.ParseCachedQaJson(ctxJson, "q_ctx");
+        Assert.NotNull(ctxRoundTrip?.Context);
+        Assert.Equal(3, ctxRoundTrip!.Context!.ExcerptCount);
+        Assert.Equal(640, ctxRoundTrip.Context.ExcerptChars);
+        Assert.Equal(920, ctxRoundTrip.Context.InputTokens);
+        Assert.Equal(120, ctxRoundTrip.Context.CachedTokens);
+        Assert.Equal(180, ctxRoundTrip.Context.OutputTokens);
+        Assert.True(ctxRoundTrip.Context.HasGlobalPrompt);
+        Assert.Single(ctxRoundTrip.Context.Excerpts);
+
+        // Quick prompts preserve long bodies (> 160 chars), short titles, selection action, and global prompt hash
+        var prefs = new DevicePrefs();
+        string longBody = string.Concat(Enumerable.Repeat("请逐句分析逻辑结构并结合上下文给出例证。", 20));
+        Assert.True(longBody.Length > 300);
+        Assert.True(CompanionPromptsHelper.Upsert(prefs, new CompanionPromptItem
+        {
+            Id = "long1",
+            Command = "deep",
+            Title = "深度精读",
+            Prompt = longBody,
+        }));
+        var saved = CompanionPromptsHelper.GetItems(prefs).First(x => x.Id == "long1");
+        Assert.Equal(longBody, saved.Prompt);
+        Assert.Equal("深度精读", saved.DisplayTitle);
+
+        prefs.CompanionSelectionAction = CompanionPromptsHelper.SelectionActionPromptPrefix + "long1";
+        var resolved = CompanionPromptsHelper.ResolvedSelectionPrompt(prefs);
+        Assert.NotNull(resolved);
+        Assert.Equal(longBody, resolved!.Value.Question);
+        Assert.Equal("深度精读", resolved.Value.DisplayTitle);
+
+        CompanionPromptsHelper.Remove(prefs, "long1");
+        Assert.Equal("", prefs.CompanionSelectionAction);
+        Assert.Null(CompanionPromptsHelper.ResolvedSelectionPrompt(prefs));
+
+        Assert.Equal(CompanionPromptsHelper.GlobalPromptHash("分点回答"), CompanionPromptsHelper.GlobalPromptHash("分点回答"));
+        Assert.NotEqual(CompanionPromptsHelper.GlobalPromptHash("分点回答"), CompanionPromptsHelper.GlobalPromptHash("简短回答"));
     }
 
     [Fact]

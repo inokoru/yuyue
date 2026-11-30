@@ -53,7 +53,42 @@ class BookCompanion(private val model: ReaderModel) {
 
     data class Source(val section: Int, val sentence: Int, val page: Int?, val later: Boolean = false)
 
-    data class Answer(val text: String, val sources: Map<Int, Source>, val label: String, val notYet: Boolean, val next: List<String>?)
+    data class SentExcerpt(
+        val index: Int,
+        val section: Int,
+        val sentence: Int,
+        val page: Int?,
+        val chapter: String?,
+        val text: String,
+        val later: Boolean = false,
+    )
+
+    data class ContextInfo(
+        val scope: String,
+        val queryKind: String,
+        val excerptCount: Int,
+        val excerptChars: Int,
+        val quoteChars: Int,
+        val historyTurns: Int,
+        val hasGlobalPrompt: Boolean,
+        val inputTokens: Int,
+        val cachedTokens: Int,
+        val outputTokens: Int,
+        val estimated: Boolean,
+        val excerpts: List<SentExcerpt>,
+        val fromLocalCache: Boolean = false,
+    ) {
+        val totalInputTokens: Int get() = inputTokens + cachedTokens
+    }
+
+    data class Answer(
+        val text: String,
+        val sources: Map<Int, Source>,
+        val label: String,
+        val notYet: Boolean,
+        val next: List<String>?,
+        val context: ContextInfo? = null,
+    )
 
     data class Turn(
         val question: String,
@@ -67,6 +102,7 @@ class BookCompanion(private val model: ReaderModel) {
         val failed: String? = null,
         val savedMarkID: String? = null,
         val id: String = UUID.randomUUID().toString(),
+        val displayQuestion: String? = null,
     )
 
     var scope by mutableStateOf(Scope.Read)
@@ -92,6 +128,7 @@ class BookCompanion(private val model: ReaderModel) {
         scope: Scope? = null,
         anchor: CompanionAnchor? = null,
         action: CompanionCommand.Action? = null,
+        displayQuestion: String? = null,
     ) {
         val q = question.trim()
         if (q.isEmpty() || busy) return
@@ -100,7 +137,8 @@ class BookCompanion(private val model: ReaderModel) {
         val detail = model.detail
         val here = model.pager.here() ?: Position((detail?.start ?: 0u), 0u)
         val resolvedAnchor = if (quote != null) (anchor ?: model.companionAnchor) else null
-        turns += Turn(q, quote, scope, anchor = resolvedAnchor, askedAt = here)
+        val cleanDisplay = displayQuestion?.trim()?.takeIf { it.isNotEmpty() && it != q }
+        turns += Turn(q, quote, scope, anchor = resolvedAnchor, askedAt = here, displayQuestion = cleanDisplay)
         val index = turns.lastIndex
         if (config == null || !config.isReady) {
             turns[index] = turns[index].copy(failed = t("书伴还没接上：在设置 · 书伴里添加一个服务商"))
@@ -111,9 +149,29 @@ class BookCompanion(private val model: ReaderModel) {
         val kind = classify(q, action)
         val structured = kind != QueryKind.Focused
         val earlier = turns.take(index).takeLast(2).mapNotNull { turn -> turn.answer?.let { turn.question to it.text } }
+        val globalPrompt = CompanionPrompts.globalPrompt.trim()
         val placeTag = if (kind == QueryKind.Chapter) "${here.section}:${here.sentence / 15u}" else if (scope == Scope.Read) "${here.section}" else ""
-        val cacheKey = listOf(scope.name.lowercase(), placeTag, quote ?: "", q).joinToString("|")
-        cache()[cacheKey]?.let { turns[index] = turns[index].copy(answer = it); return }
+        val baseCacheKey = listOf(scope.name.lowercase(), placeTag, quote ?: "", q).joinToString("|")
+        val cacheKey = if (globalPrompt.isEmpty()) baseCacheKey else "$baseCacheKey|gp:${CompanionPrompts.globalPromptHash(globalPrompt)}"
+        cache()[cacheKey]?.let { hit ->
+            val hitCtx = hit.context?.copy(fromLocalCache = true) ?: ContextInfo(
+                scope = scope.name.lowercase(),
+                queryKind = kind.name.lowercase(),
+                excerptCount = hit.sources.size,
+                excerptChars = 0,
+                quoteChars = quote?.length ?: 0,
+                historyTurns = earlier.size,
+                hasGlobalPrompt = globalPrompt.isNotEmpty(),
+                inputTokens = 0,
+                cachedTokens = 0,
+                outputTokens = 0,
+                estimated = false,
+                excerpts = emptyList(),
+                fromLocalCache = true,
+            )
+            turns[index] = turns[index].copy(answer = hit.copy(context = hitCtx))
+            return
+        }
         val chapRange = chapterSections(detail, here.section.toInt())
         val bookStart = (detail?.start ?: 0u).toInt()
         asking = model.library.scope.launch {
@@ -156,17 +214,39 @@ class BookCompanion(private val model: ReaderModel) {
                     4. 最后另起一行，写"接着问："，后面是读者可能想接着问的两个短问题，用"｜"隔开。
                     """.trimIndent()
             }
+            if (globalPrompt.isNotEmpty()) {
+                system += "\n\n读者自定义的全局回答要求（在不违反上述防剧透与 [n] 出处格式的前提下尽量遵循）：\n$globalPrompt"
+            }
+            val sentExcerpts = ArrayList<SentExcerpt>(excerpts.size)
+            var excerptChars = 0
             val prompt = buildString {
                 if (earlier.isNotEmpty()) append("之前的对话：\n" + earlier.joinToString("\n") { "读者：${it.first}\n书伴：${it.second}" } + "\n\n")
                 append(if (kind == QueryKind.Chapter) "当前章节原文片段（按阅读顺序）：\n" else "原文片段：\n")
                 excerpts.forEachIndexed { n, e ->
-                    val chapter = detail?.let { ReaderModel.chapterTitle(it, e.section) }?.let { "（$it）" } ?: ""
+                    val rawChap = detail?.let { ReaderModel.chapterTitle(it, e.section) }
+                    val chapter = rawChap?.let { "（$it）" } ?: ""
                     append("[${n + 1}]$chapter${e.text}\n")
+                    excerptChars += e.text.length
+                    val later = scope == Scope.Whole && (e.section > here.section.toInt() || (e.section == here.section.toInt() && e.sentence > here.sentence.toInt() + 8))
+                    sentExcerpts += SentExcerpt(
+                        index = n + 1,
+                        section = e.section,
+                        sentence = e.sentence,
+                        page = model.estimatedPage(e.section, e.sentence),
+                        chapter = rawChap,
+                        text = e.text,
+                        later = later,
+                    )
                 }
                 quote?.let { append("\n读者选中的句子：「$it」\n") }
                 append("\n读者问：$q")
             }
             val turnId = turns.getOrNull(index)?.id
+            var capturedIn = 0
+            var capturedOut = 0
+            var capturedCached = 0
+            var capturedEstimated = true
+            var hasUsage = false
             try {
                 val rawReply = app.yuyue.companion.Companion.answer(
                     config = config,
@@ -187,6 +267,13 @@ class BookCompanion(private val model: ReaderModel) {
                             }
                         }
                     },
+                    onUsage = { inTok, outTok, cachedTok, est ->
+                        capturedIn = inTok
+                        capturedOut = outTok
+                        capturedCached = cachedTok
+                        capturedEstimated = est
+                        hasUsage = true
+                    },
                 )
                 val (text, next) = split(rawReply)
                 val notYet = scope == Scope.Read && text.startsWith("没读到")
@@ -195,7 +282,22 @@ class BookCompanion(private val model: ReaderModel) {
                     val later = scope == Scope.Whole && (e.section > here.section.toInt() || (e.section == here.section.toInt() && e.sentence > here.sentence.toInt() + 8))
                     (n + 1) to Source(e.section, e.sentence, model.estimatedPage(e.section, e.sentence), later)
                 }
-                val answer = Answer(text, sources, config.label, notYet, if (notYet || next.isEmpty()) null else next)
+                val ctxInfo = ContextInfo(
+                    scope = scope.name.lowercase(),
+                    queryKind = kind.name.lowercase(),
+                    excerptCount = sentExcerpts.size,
+                    excerptChars = excerptChars,
+                    quoteChars = quote?.length ?: 0,
+                    historyTurns = earlier.size,
+                    hasGlobalPrompt = globalPrompt.isNotEmpty(),
+                    inputTokens = if (hasUsage) capturedIn else app.yuyue.companion.Companion.estimateTokens(system + prompt),
+                    cachedTokens = if (hasUsage) capturedCached else 0,
+                    outputTokens = if (hasUsage) capturedOut else app.yuyue.companion.Companion.estimateTokens(rawReply),
+                    estimated = if (hasUsage) capturedEstimated else true,
+                    excerpts = sentExcerpts,
+                    fromLocalCache = false,
+                )
+                val answer = Answer(text, sources, config.label, notYet, if (notYet || next.isEmpty()) null else next, ctxInfo)
                 val idx = turns.indexOfFirst { it.id == turnId }
                 if (idx >= 0) turns[idx] = turns[idx].copy(streaming = null, thinking = false, answer = answer)
                 store(cacheKey, answer)
@@ -558,6 +660,39 @@ class BookCompanion(private val model: ReaderModel) {
         j.keys().asSequence().associateWith { k ->
             val a = j.getJSONObject(k)
             val src = a.optJSONObject("sources") ?: JSONObject()
+            val ctxObj = a.optJSONObject("context")
+            val ctx = ctxObj?.let { c ->
+                val exArr = c.optJSONArray("excerpts")
+                val exList = if (exArr != null) {
+                    (0 until exArr.length()).mapNotNull { i ->
+                        val o = exArr.optJSONObject(i) ?: return@mapNotNull null
+                        SentExcerpt(
+                            index = o.optInt("index", i + 1),
+                            section = o.optInt("section", 0),
+                            sentence = o.optInt("sentence", 0),
+                            page = if (o.has("page") && !o.isNull("page")) o.optInt("page") else null,
+                            chapter = o.optString("chapter", "").takeIf { it.isNotEmpty() },
+                            text = o.optString("text", ""),
+                            later = o.optBoolean("later", false),
+                        )
+                    }
+                } else emptyList()
+                ContextInfo(
+                    scope = c.optString("scope", "read"),
+                    queryKind = c.optString("queryKind", "focused"),
+                    excerptCount = c.optInt("excerptCount", exList.size),
+                    excerptChars = c.optInt("excerptChars", 0),
+                    quoteChars = c.optInt("quoteChars", 0),
+                    historyTurns = c.optInt("historyTurns", 0),
+                    hasGlobalPrompt = c.optBoolean("hasGlobalPrompt", false),
+                    inputTokens = c.optInt("inputTokens", 0),
+                    cachedTokens = c.optInt("cachedTokens", 0),
+                    outputTokens = c.optInt("outputTokens", 0),
+                    estimated = c.optBoolean("estimated", false),
+                    excerpts = exList,
+                    fromLocalCache = false,
+                )
+            }
             Answer(
                 a.getString("text"),
                 src.keys().asSequence().associate { n ->
@@ -566,6 +701,7 @@ class BookCompanion(private val model: ReaderModel) {
                 },
                 a.optString("label"), a.optBoolean("notYet"),
                 a.optJSONArray("next")?.let { arr -> (0 until arr.length()).map { arr.getString(it) } },
+                ctx,
             )
         }
     }.getOrDefault(emptyMap())
@@ -574,7 +710,38 @@ class BookCompanion(private val model: ReaderModel) {
         val all = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
         val src = JSONObject()
         for ((n, s) in a.sources) src.put("$n", JSONObject().put("section", s.section).put("sentence", s.sentence).put("later", s.later).apply { s.page?.let { put("page", it) } })
-        all.put(key, JSONObject().put("text", a.text).put("sources", src).put("label", a.label).put("notYet", a.notYet).apply { a.next?.let { put("next", JSONArray(it)) } })
+        val entry = JSONObject().put("text", a.text).put("sources", src).put("label", a.label).put("notYet", a.notYet).apply {
+            a.next?.let { put("next", JSONArray(it)) }
+            a.context?.let { c ->
+                val exArr = JSONArray()
+                for (ex in c.excerpts) {
+                    exArr.put(JSONObject()
+                        .put("index", ex.index)
+                        .put("section", ex.section)
+                        .put("sentence", ex.sentence)
+                        .put("text", ex.text)
+                        .put("later", ex.later)
+                        .apply {
+                            ex.page?.let { put("page", it) }
+                            ex.chapter?.let { put("chapter", it) }
+                        })
+                }
+                put("context", JSONObject()
+                    .put("scope", c.scope)
+                    .put("queryKind", c.queryKind)
+                    .put("excerptCount", c.excerptCount)
+                    .put("excerptChars", c.excerptChars)
+                    .put("quoteChars", c.quoteChars)
+                    .put("historyTurns", c.historyTurns)
+                    .put("hasGlobalPrompt", c.hasGlobalPrompt)
+                    .put("inputTokens", c.inputTokens)
+                    .put("cachedTokens", c.cachedTokens)
+                    .put("outputTokens", c.outputTokens)
+                    .put("estimated", c.estimated)
+                    .put("excerpts", exArr))
+            }
+        }
+        all.put(key, entry)
         file.parentFile?.mkdirs()
         file.writeText(all.toString())
     }
@@ -851,17 +1018,39 @@ class BookCompanion(private val model: ReaderModel) {
     }
 }
 
-/** 用户保存在「设置 · 书伴」里的常用提问，支持默认 `/指令` 与用户自定义修改，同时出现在底部建议栏和 `/` 快捷指令里. */
+/** 用户保存在「设置 · 书伴」里的常用提问、全局 Prompt 与划词默认行为. */
 object CompanionPrompts {
     data class Item(
         val id: String,
         val command: String,
         val prompt: String,
+        val title: String = "",
+    ) {
+        val displayTitle: String
+            get() {
+                val cleanTitle = title.trim()
+                if (cleanTitle.isNotEmpty()) return cleanTitle
+                val firstLine = prompt.lineSequence().firstOrNull()?.trim() ?: prompt.trim()
+                return if (firstLine.length > 24) firstLine.take(24) + "…" else firstLine
+            }
+    }
+
+    data class SelectionPrompt(
+        val question: String,
+        val displayTitle: String?,
+        val commandAction: CompanionCommand.Action?,
     )
 
     const val KEY = "companion.customPrompts"
+    const val GLOBAL_PROMPT_KEY = "companion.globalPrompt"
+    const val SELECTION_ACTION_KEY = "companion.selectionAction"
+    const val SELECTION_ACTION_EXPLAIN = "explain"
+    const val SELECTION_ACTION_PROMPT_PREFIX = "prompt:"
+
     const val MAX_COUNT = 8
-    const val MAX_LENGTH = 160
+    /** Generous invisible safety guard so power users can paste long structured prompts freely. */
+    const val MAX_LENGTH = 30_000
+    const val MAX_TITLE_LENGTH = 30
     const val MAX_COMMAND_LENGTH = 20
 
     val reservedCommands = setOf(
@@ -892,6 +1081,7 @@ object CompanionPrompts {
                             id = obj.optString("id", ""),
                             command = obj.optString("command", ""),
                             prompt = obj.optString("prompt", ""),
+                            title = obj.optString("title", ""),
                         )
                     }
                     return normalized(parsed)
@@ -903,6 +1093,67 @@ object CompanionPrompts {
     val list: List<String> get() = items.map { it.prompt }
 
     val isDefault: Boolean get() = items == defaults
+
+    var globalPrompt: String
+        get() = if (!app.yuyue.design.Prefs.isReady) "" else app.yuyue.design.Prefs.string(GLOBAL_PROMPT_KEY, "").take(MAX_LENGTH)
+        set(value) {
+            if (!app.yuyue.design.Prefs.isReady) return
+            app.yuyue.design.Prefs.set(GLOBAL_PROMPT_KEY, value.trim().take(MAX_LENGTH))
+            version++
+        }
+
+    /** Deterministic FNV-1a 64-bit hex digest matching Apple & Windows cache keys. */
+    fun globalPromptHash(text: String): String {
+        var hash = 0xcbf29ce484222325uL
+        for (b in text.toByteArray(Charsets.UTF_8)) {
+            hash = hash xor (b.toUByte().toULong())
+            hash *= 0x100000001b3uL
+        }
+        return hash.toString(16).padStart(16, '0')
+    }
+
+    var selectionAction: String
+        get() = if (!app.yuyue.design.Prefs.isReady) "" else app.yuyue.design.Prefs.string(SELECTION_ACTION_KEY, "")
+        set(value) {
+            if (!app.yuyue.design.Prefs.isReady) return
+            app.yuyue.design.Prefs.set(SELECTION_ACTION_KEY, value.trim())
+            version++
+        }
+
+    fun selectionActionLabel(action: String = selectionAction, items: List<Item> = this.items): String {
+        if (action == SELECTION_ACTION_EXPLAIN) return t("一键：结合前文解读")
+        if (action.startsWith(SELECTION_ACTION_PROMPT_PREFIX)) {
+            val pid = action.removePrefix(SELECTION_ACTION_PROMPT_PREFIX)
+            val hit = items.firstOrNull { it.id == pid }
+            if (hit != null) return t("一键：/%@ · %@", hit.command, hit.displayTitle)
+        }
+        return t("先放入输入框（默认）")
+    }
+
+    fun resolvedSelectionPrompt(action: String = selectionAction, items: List<Item> = this.items): SelectionPrompt? {
+        if (action == SELECTION_ACTION_EXPLAIN) {
+            return SelectionPrompt(
+                question = t("请结合前文解读这段话。"),
+                displayTitle = t("结合前文解读"),
+                commandAction = CompanionCommand.Action.Explain,
+            )
+        }
+        if (action.startsWith(SELECTION_ACTION_PROMPT_PREFIX)) {
+            val pid = action.removePrefix(SELECTION_ACTION_PROMPT_PREFIX)
+            val hit = items.firstOrNull { it.id == pid }
+            if (hit != null) {
+                return SelectionPrompt(
+                    question = hit.prompt,
+                    displayTitle = hit.displayTitle,
+                    commandAction = CompanionCommand.Action.Custom(hit.prompt),
+                )
+            }
+        }
+        return null
+    }
+
+    fun sanitizeTitle(raw: String): String =
+        (raw.lineSequence().firstOrNull() ?: raw).trim().take(MAX_TITLE_LENGTH)
 
     fun nextDefaultCommand(existing: List<Item> = items): String {
         val used = reservedCommands + existing.map { it.command.lowercase() }
@@ -942,7 +1193,8 @@ object CompanionPrompts {
             val resolvedID = if (cleanID.isEmpty() || !seenIDs.add(cleanID)) UUID.randomUUID().toString() else cleanID
             val fallback = nextDefaultCommand(out)
             val cmd = sanitizeCommand(raw.command, fallback = fallback, existing = out, excludingID = resolvedID)
-            out += Item(id = resolvedID, command = cmd, prompt = trimmedPrompt)
+            val cleanTitle = sanitizeTitle(raw.title)
+            out += Item(id = resolvedID, command = cmd, prompt = trimmedPrompt, title = cleanTitle)
             if (out.size >= MAX_COUNT) break
         }
         return out
@@ -952,19 +1204,20 @@ object CompanionPrompts {
         val base = normalized(current)
         val trimmedPrompt = item.prompt.trim().take(MAX_LENGTH)
         if (trimmedPrompt.isEmpty()) return base
+        val cleanTitle = sanitizeTitle(item.title)
         val idx = base.indexOfFirst { it.id == item.id }
         if (idx >= 0) {
             if (base.withIndex().any { it.index != idx && it.value.prompt == trimmedPrompt }) return base
             val copy = base.toMutableList()
             val cmd = sanitizeCommand(item.command, fallback = copy[idx].command, existing = copy, excludingID = item.id)
-            copy[idx] = Item(id = item.id, command = cmd, prompt = trimmedPrompt)
+            copy[idx] = Item(id = item.id, command = cmd, prompt = trimmedPrompt, title = cleanTitle)
             return copy
         }
         if (base.size >= MAX_COUNT || base.any { it.prompt == trimmedPrompt }) return base
         val resolvedID = item.id.trim().ifEmpty { UUID.randomUUID().toString() }
         val fallback = nextDefaultCommand(base)
         val cmd = sanitizeCommand(item.command, fallback = fallback, existing = base, excludingID = resolvedID)
-        return base + Item(id = resolvedID, command = cmd, prompt = trimmedPrompt)
+        return base + Item(id = resolvedID, command = cmd, prompt = trimmedPrompt, title = cleanTitle)
     }
 
     fun removing(id: String, current: List<Item>): List<Item> =
@@ -981,12 +1234,21 @@ object CompanionPrompts {
         val cur = items
         val next = removing(id, cur)
         if (next == cur && app.yuyue.design.Prefs.string(KEY, "").isNotEmpty()) return
+        if (selectionAction == SELECTION_ACTION_PROMPT_PREFIX + id) {
+            app.yuyue.design.Prefs.set(SELECTION_ACTION_KEY, "")
+        }
         save(next)
     }
 
     fun resetDefaults() {
         if (!app.yuyue.design.Prefs.isReady) return
         app.yuyue.design.Prefs.set(KEY, "")
+        if (selectionAction.startsWith(SELECTION_ACTION_PROMPT_PREFIX)) {
+            val pid = selectionAction.removePrefix(SELECTION_ACTION_PROMPT_PREFIX)
+            if (defaults.none { it.id == pid }) {
+                app.yuyue.design.Prefs.set(SELECTION_ACTION_KEY, "")
+            }
+        }
         version++
     }
 
@@ -994,7 +1256,13 @@ object CompanionPrompts {
         if (!app.yuyue.design.Prefs.isReady) return
         val arr = JSONArray()
         for (item in normalized(next)) {
-            arr.put(JSONObject().put("id", item.id).put("command", item.command).put("prompt", item.prompt))
+            arr.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("command", item.command)
+                    .put("prompt", item.prompt)
+                    .put("title", item.title),
+            )
         }
         app.yuyue.design.Prefs.set(KEY, arr.toString())
         version++
@@ -1148,16 +1416,18 @@ data class CompanionCommand(
 
         fun customCommands(items: List<CompanionPrompts.Item>): List<CompanionCommand> =
             items.map { item ->
+                val hasTitle = item.title.trim().isNotEmpty()
+                val preview = (item.prompt.lineSequence().firstOrNull() ?: item.prompt).trim().take(48)
                 CompanionCommand(
                     id = "custom-${item.id}",
                     name = item.command,
-                    title = item.prompt,
-                    subtitle = t("常用提问"),
+                    title = item.displayTitle,
+                    subtitle = if (hasTitle) preview else t("常用提问"),
                     icon = Icons.textBubble,
                     category = Category.Ask,
                     action = Action.Custom(item.prompt),
                     takesArgument = true,
-                    keywords = listOf("常用", "自定义", "custom", "prompt"),
+                    keywords = listOf("常用", "自定义", "custom", "prompt", item.displayTitle, preview),
                 )
             }
 

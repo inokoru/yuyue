@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.yuyue.design.ButtonKind
 import app.yuyue.design.YYSheetDragHandle
 import app.yuyue.design.ButtonSize
@@ -109,13 +110,69 @@ fun CompanionSettings(open: (String) -> Unit) {
     if (adding) ProviderSheet { adding = false; version++ }
 }
 
-/** 常用提问: user-saved quick prompts with editable `/command` tokens, shown in 书伴 suggestion bar and `/` menu. */
+/** 提问与约束 + 常用提问: global prompt, selection action, and user-saved quick prompts with editable `/command` & short title. */
 @Composable
 private fun CompanionQuickPromptsSection() {
     val promptVersion = CompanionPrompts.version
     val items = remember(promptVersion) { CompanionPrompts.items }
+    val globalPrompt = remember(promptVersion) { CompanionPrompts.globalPrompt }
+    val selectionAction = remember(promptVersion) { CompanionPrompts.selectionAction }
     val isDefault = remember(items) { items == CompanionPrompts.defaults }
     var editingID by remember { mutableStateOf<String?>(null) }
+    var editingGlobalPrompt by remember { mutableStateOf(false) }
+    var pickingSelectionAction by remember { mutableStateOf(false) }
+
+    val gpTrimmed = globalPrompt.trim()
+    val gpSummary = if (gpTrimmed.isEmpty()) t("未设置 · 统一约束回答风格") else t("已设 · %lld 字", gpTrimmed.length)
+
+    YYLabel(t("提问与约束"))
+    YYGroup {
+        row {
+            Row(
+                Modifier.fillMaxWidth().clickable { editingGlobalPrompt = true }.padding(vertical = YY.s(10)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(YY.s(10)),
+            ) {
+                Box(
+                    Modifier.size(YY.s(26)).background(YY.tint.accentSoft, RoundedCornerShape(YY.s(7))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.general, null, tint = YY.tint.accent, modifier = Modifier.size(YY.s(14)))
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YY.s(2))) {
+                    Text(t("全局 Prompt"), style = YY.font(11.5f, FontWeight.Medium), color = YY.c.t1)
+                    Text(
+                        gpSummary,
+                        style = YY.font(10f, tnum = true),
+                        color = if (gpTrimmed.isEmpty()) YY.c.t3 else YY.tint.accent,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(Icons.chevronRight, null, tint = YY.c.t3, modifier = Modifier.size(YY.s(12)))
+            }
+        }
+        row {
+            Row(
+                Modifier.fillMaxWidth().clickable { pickingSelectionAction = true }.padding(vertical = YY.s(10)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(YY.s(10)),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YY.s(2))) {
+                    Text(t("划词点「问书伴」"), style = YY.font(11.5f, FontWeight.Medium), color = YY.c.t1)
+                    Text(
+                        CompanionPrompts.selectionActionLabel(selectionAction, items),
+                        style = YY.font(10f),
+                        color = YY.tint.accent,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(Icons.chevronRight, null, tint = YY.c.t3, modifier = Modifier.size(YY.s(12)))
+            }
+        }
+    }
+    YYNote(t("全局 Prompt 会自动附在每次书伴对话的系统指令后，不占聊天气泡版面。"))
 
     Row(
         Modifier.fillMaxWidth().padding(horizontal = YY.s(4)).padding(top = YY.s(14), bottom = YY.s(6)),
@@ -150,7 +207,7 @@ private fun CompanionQuickPromptsSection() {
                         )
                     }
                     Text(
-                        item.prompt,
+                        item.displayTitle,
                         style = YY.font(11.5f, FontWeight.Medium),
                         color = YY.c.t1,
                         maxLines = 1,
@@ -182,11 +239,168 @@ private fun CompanionQuickPromptsSection() {
             }
         }
     }
-    YYNote(t("点进去可修改 / 指令名与提问内容；同时出现在书伴底部建议栏与 / 快捷指令菜单中。"))
+    YYNote(t("点进去可修改 / 指令名、短名称与提问内容；正文不限字数，在书伴输入框输入 / 即可快速触发。"))
 
+    if (editingGlobalPrompt) {
+        GlobalPromptEditorSheet(close = { editingGlobalPrompt = false })
+    }
+    if (pickingSelectionAction) {
+        SelectionActionPickerSheet(
+            current = selectionAction,
+            items = items,
+            onPick = {
+                CompanionPrompts.selectionAction = it
+                pickingSelectionAction = false
+            },
+            close = { pickingSelectionAction = false },
+        )
+    }
     val openID = editingID
     if (openID != null) {
         PromptEditorSheet(promptID = openID, close = { editingID = null })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GlobalPromptEditorSheet(close: () -> Unit) {
+    var text by remember { mutableStateOf(CompanionPrompts.globalPrompt) }
+    val trimmed = text.trim().take(CompanionPrompts.MAX_LENGTH)
+    val count = trimmed.length
+    val estTokens = if (count > 0) Companion.estimateTokens(trimmed) else 0
+    val hasChanges = trimmed != CompanionPrompts.globalPrompt.trim()
+
+    ModalBottomSheet(
+        close,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = YY.c.bg,
+        dragHandle = { YYSheetDragHandle(bottom = 2.dp) },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp).padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(YY.s(10)),
+        ) {
+            YYSheetHeader(t("全局 Prompt"), t("自动附在每次书伴对话的系统指令后"), close)
+
+            YYGroup {
+                row {
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = YY.s(10)),
+                        verticalArrangement = Arrangement.spacedBy(YY.s(8)),
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(t("回答风格与约束"), style = YY.font(11.5f), color = YY.c.t1, modifier = Modifier.weight(1f))
+                            if (count > 0) {
+                                Text(
+                                    t("%lld 字 · 约 %lld tokens", count, estTokens),
+                                    style = YY.font(10f, tnum = true),
+                                    color = if (count > 2000) YY.c.warn else YY.c.t3,
+                                )
+                            }
+                        }
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = text,
+                            onValueChange = { text = it },
+                            minLines = 6,
+                            maxLines = 14,
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, lineHeight = 21.sp, color = YY.c.t1),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(YY.tint.accent),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
+                            decorationBox = { inner ->
+                                if (text.isEmpty()) {
+                                    Text(
+                                        t("例如：直接给结论，不要寒暄客套；分要点阐述；遇到专有名词举生活例子；未提及的内容不要编造。"),
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 20.sp,
+                                        color = YY.c.t3,
+                                    )
+                                }
+                                inner()
+                            },
+                        )
+                    }
+                }
+            }
+
+            YYNote(
+                if (count > 2000) t("内容较长，每次书伴对话都会计入输入 Token。")
+                else t("不设低字数限制，也不会显示在聊天气泡里；修改后会自动避开旧的本地回答缓存。"),
+            )
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(YY.s(10))) {
+                if (CompanionPrompts.globalPrompt.isNotEmpty()) {
+                    YYButton(t("清空"), ButtonKind.Danger, ButtonSize.Regular, modifier = Modifier.weight(1f)) {
+                        CompanionPrompts.globalPrompt = ""
+                        close()
+                    }
+                }
+                YYButton(
+                    if (hasChanges) t("保存全局 Prompt") else t("已保存"),
+                    ButtonKind.Main,
+                    ButtonSize.Regular,
+                    enabled = hasChanges,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    CompanionPrompts.globalPrompt = trimmed
+                    close()
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SelectionActionPickerSheet(
+    current: String,
+    items: List<CompanionPrompts.Item>,
+    onPick: (String) -> Unit,
+    close: () -> Unit,
+) {
+    ModalBottomSheet(
+        close,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = YY.c.bg,
+        dragHandle = { YYSheetDragHandle(bottom = 2.dp) },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp).padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(YY.s(10)),
+        ) {
+            YYSheetHeader(t("划词点「问书伴」"), t("选择点击后的默认动作"), close)
+            YYGroup {
+                val options = buildList {
+                    add("" to t("先放入输入框（默认）"))
+                    add(CompanionPrompts.SELECTION_ACTION_EXPLAIN to t("一键：结合前文解读"))
+                    for (item in items) {
+                        add((CompanionPrompts.SELECTION_ACTION_PROMPT_PREFIX + item.id) to t("一键：/%@ · %@", item.command, item.displayTitle))
+                    }
+                }
+                for ((value, label) in options) {
+                    row {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onPick(value) }.padding(vertical = YY.s(11)),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(YY.s(10)),
+                        ) {
+                            Text(
+                                label,
+                                style = YY.font(12f, if (value == current) FontWeight.SemiBold else FontWeight.Normal),
+                                color = if (value == current) YY.tint.accent else YY.c.t1,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                            if (value == current) {
+                                Icon(Icons.check, null, tint = YY.tint.accent, modifier = Modifier.size(YY.s(15)))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -197,6 +411,7 @@ private fun PromptEditorSheet(promptID: String, close: () -> Unit) {
     val existing = remember(promptID, items) { if (promptID == "new") null else items.firstOrNull { it.id == promptID } }
     val defaultCmd = remember(existing, items) { existing?.command ?: CompanionPrompts.nextDefaultCommand(items) }
     var commandText by remember(promptID) { mutableStateOf(existing?.command ?: CompanionPrompts.nextDefaultCommand(items)) }
+    var titleText by remember(promptID) { mutableStateOf(existing?.title ?: "") }
     var promptText by remember(promptID) { mutableStateOf(existing?.prompt ?: "") }
 
     val resolvedCmd = CompanionPrompts.sanitizeCommand(
@@ -205,7 +420,10 @@ private fun PromptEditorSheet(promptID: String, close: () -> Unit) {
         existing = items,
         excludingID = existing?.id,
     )
+    val cleanTitle = CompanionPrompts.sanitizeTitle(titleText)
     val trimmedPrompt = promptText.trim().take(CompanionPrompts.MAX_LENGTH)
+    val count = trimmedPrompt.length
+    val estTokens = if (count > 0) Companion.estimateTokens(trimmedPrompt) else 0
     val isDuplicate = trimmedPrompt.isNotEmpty() && items.any { it.id != existing?.id && it.prompt == trimmedPrompt }
     val canSave = trimmedPrompt.isNotEmpty() && !isDuplicate && (existing != null || items.size < CompanionPrompts.MAX_COUNT)
 
@@ -249,20 +467,64 @@ private fun PromptEditorSheet(promptID: String, close: () -> Unit) {
                     }
                 }
                 row {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = YY.s(42)),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(YY.s(10)),
+                    ) {
+                        Text(t("短名称"), style = YY.font(11.5f), color = YY.c.t1)
+                        Box(Modifier.weight(1f)) {
+                            Field(titleText, t("可选 · 菜单与气泡显示")) {
+                                titleText = it.take(CompanionPrompts.MAX_TITLE_LENGTH)
+                            }
+                        }
+                    }
+                }
+                row {
                     Column(
                         Modifier.fillMaxWidth().padding(vertical = YY.s(10)),
                         verticalArrangement = Arrangement.spacedBy(YY.s(6)),
                     ) {
-                        Text(t("提问内容"), style = YY.font(11.5f), color = if (isDuplicate) YY.c.danger else YY.c.t1)
-                        Field(promptText, t("例如：拆解这句语法与长难句")) { promptText = it }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(t("提问内容"), style = YY.font(11.5f), color = if (isDuplicate) YY.c.danger else YY.c.t1, modifier = Modifier.weight(1f))
+                            if (count > 0) {
+                                Text(
+                                    t("%lld 字 · 约 %lld tokens", count, estTokens),
+                                    style = YY.font(10f, tnum = true),
+                                    color = if (count > 2000) YY.c.warn else YY.c.t3,
+                                )
+                            }
+                        }
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = promptText,
+                            onValueChange = { promptText = it },
+                            minLines = 4,
+                            maxLines = 12,
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, lineHeight = 20.sp, color = YY.c.t1),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(YY.tint.accent),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 88.dp),
+                            decorationBox = { inner ->
+                                if (promptText.isEmpty()) {
+                                    Text(
+                                        t("例如：拆解这句语法与长难句（可粘贴长模板，不限字数）"),
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 20.sp,
+                                        color = YY.c.t3,
+                                    )
+                                }
+                                inner()
+                            },
+                        )
                     }
                 }
             }
 
             if (isDuplicate) {
                 YYNote(t("这条提问已经存在了。"), YY.c.danger)
+            } else if (count > 2000) {
+                YYNote(t("内容较长，触发时会按完整内容计入输入 Token；气泡默认只显示短名称。"))
             } else {
-                YYNote(t("在书伴输入框输入 /%@ 回车即可直接提问；留空时自动使用默认指令 /%@。", resolvedCmd, defaultCmd))
+                YYNote(t("在书伴输入框输入 /%@ 回车即可直接提问；填了短名称后，长 Prompt 也不会撑爆对话界面。", resolvedCmd))
             }
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(YY.s(10))) {
@@ -280,7 +542,7 @@ private fun PromptEditorSheet(promptID: String, close: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 ) {
                     val targetID = existing?.id ?: java.util.UUID.randomUUID().toString()
-                    CompanionPrompts.upsert(CompanionPrompts.Item(id = targetID, command = resolvedCmd, prompt = trimmedPrompt))
+                    CompanionPrompts.upsert(CompanionPrompts.Item(id = targetID, command = resolvedCmd, prompt = trimmedPrompt, title = cleanTitle))
                     close()
                 }
             }

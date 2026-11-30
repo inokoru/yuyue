@@ -500,16 +500,17 @@ object Companion {
         fast: Boolean = false,
         source: CompanionUsage.Source = CompanionUsage.Source.Other,
         onStream: ((String) -> Unit)? = null,
+        onUsage: ((input: Int, output: Int, cached: Int, estimated: Boolean) -> Unit)? = null,
     ): String = withContext(Dispatchers.IO) {
         if (!config.isReady) throw CompanionError(t("书伴还没接上：在设置 · 书伴里添加一个服务商"))
         CompanionUsage.checkLlmBudget(config)
         val effective = config.routed(fast)
         val cancelHook = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
         try {
-            perform(effective, system, prompt, maxTokens, cachePrefixLen, source, onStream, cancelHook)
+            perform(effective, system, prompt, maxTokens, cachePrefixLen, source, onStream, onUsage, cancelHook)
         } catch (e: CompanionError) {
             if (effective.model != config.model && (e.httpCode == 400 || e.httpCode == 404)) {
-                perform(config, system, prompt, maxTokens, cachePrefixLen, source, onStream, cancelHook)
+                perform(config, system, prompt, maxTokens, cachePrefixLen, source, onStream, onUsage, cancelHook)
             } else {
                 throw e
             }
@@ -528,7 +529,7 @@ object Companion {
         return String(bytes, 0, cut, Charsets.UTF_8) to String(bytes, cut, bytes.size - cut, Charsets.UTF_8)
     }
 
-    private fun estimateTokens(text: String): Int {
+    internal fun estimateTokens(text: String): Int {
         var cjk = 0
         var other = 0
         for (ch in text) if (ch.code >= 0x2E80) cjk++ else other++
@@ -543,6 +544,7 @@ object Companion {
         cachePrefixLen: Int,
         source: CompanionUsage.Source,
         onStream: ((String) -> Unit)?,
+        onUsage: ((input: Int, output: Int, cached: Int, estimated: Boolean) -> Unit)?,
         job: kotlinx.coroutines.Job?,
     ): String {
         val base = base(config)
@@ -588,11 +590,14 @@ object Companion {
                     }
                     if (kind == "content_block_delta") event.optJSONObject("delta")?.optString("text")?.takeIf { it.isNotEmpty() } else null
                 }
+                var estimated = false
                 if (inTok == 0 && outTok == 0) {
                     inTok = estimateTokens(system + prompt)
                     outTok = estimateTokens(reply)
+                    estimated = true
                 }
                 CompanionUsage.recordLlm(inTok, outTok, cachedTok, config.provider.isPaidCloud, source)
+                onUsage?.invoke(inTok, outTok, cachedTok, estimated)
                 reply
             } else {
                 val out = send(r, long = maxTokens > 1024)
@@ -604,8 +609,12 @@ object Companion {
                     val outTok = u.optInt("output_tokens")
                     val cachedTok = u.optInt("cache_read_input_tokens")
                     CompanionUsage.recordLlm(inTok, outTok, cachedTok, config.provider.isPaidCloud, source)
+                    onUsage?.invoke(inTok, outTok, cachedTok, false)
                 } else {
-                    CompanionUsage.recordLlm(estimateTokens(system + prompt), estimateTokens(reply), 0, config.provider.isPaidCloud, source)
+                    val inTok = estimateTokens(system + prompt)
+                    val outTok = estimateTokens(reply)
+                    CompanionUsage.recordLlm(inTok, outTok, 0, config.provider.isPaidCloud, source)
+                    onUsage?.invoke(inTok, outTok, 0, true)
                 }
                 reply
             }
@@ -656,11 +665,14 @@ object Companion {
                     }
                     event.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content")?.takeIf { it.isNotEmpty() }
                 }
+                var estimated = false
                 if (inTok == 0 && outTok == 0) {
                     inTok = estimateTokens(system + prompt)
                     outTok = estimateTokens(reply)
+                    estimated = true
                 }
                 CompanionUsage.recordLlm(inTok, outTok, cachedTok, config.provider.isPaidCloud, source)
+                onUsage?.invoke(inTok, outTok, cachedTok, estimated)
                 reply
             } else {
                 val out = send(b.build(), long = maxTokens > 1024)
@@ -671,9 +683,14 @@ object Companion {
                     val compTok = u.optInt("completion_tokens", u.optInt("output_tokens"))
                     val cachedTok = u.optJSONObject("prompt_tokens_details")?.optInt("cached_tokens")
                         ?: u.optInt("prompt_cache_hit_tokens", u.optInt("cache_read_input_tokens"))
-                    CompanionUsage.recordLlm((promptTok - cachedTok).coerceAtLeast(0), compTok, cachedTok, config.provider.isPaidCloud, source)
+                    val missIn = (promptTok - cachedTok).coerceAtLeast(0)
+                    CompanionUsage.recordLlm(missIn, compTok, cachedTok, config.provider.isPaidCloud, source)
+                    onUsage?.invoke(missIn, compTok, cachedTok, false)
                 } else {
-                    CompanionUsage.recordLlm(estimateTokens(system + prompt), estimateTokens(reply), 0, config.provider.isPaidCloud, source)
+                    val inTok = estimateTokens(system + prompt)
+                    val outTok = estimateTokens(reply)
+                    CompanionUsage.recordLlm(inTok, outTok, 0, config.provider.isPaidCloud, source)
+                    onUsage?.invoke(inTok, outTok, 0, true)
                 }
                 reply
             }
