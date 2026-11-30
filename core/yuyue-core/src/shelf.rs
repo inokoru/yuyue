@@ -76,17 +76,23 @@ pub(crate) fn status(fields: &BTreeMap<String, Value>, progress: f64) -> Reading
     }
 }
 
-pub(crate) fn collections_of(store: &Store, book: &str) -> Result<Vec<String>> {
+/// Group memberships once for a shelf refresh. A single-book lookup keeps only its own memberships.
+pub(crate) fn collections_by_book(store: &Store, only: Option<&str>) -> Result<BTreeMap<String, Vec<String>>> {
     let live = live_collections(store)?;
-    let mut out = Vec::new();
-    for (entity, f) in store.entities("member/")? {
-        let Some((c, b)) = entity.strip_prefix("member/").and_then(|r| r.split_once('/')) else { continue };
-        if b == book && f.get("in") == Some(&json!(true)) && live.contains_key(c) {
-            out.push((live[c].clone(), c.to_string()));
-        }
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if live.is_empty() {
+        return Ok(out);
     }
-    out.sort();
-    Ok(out.into_iter().map(|(_, c)| c).collect())
+    store.visit_entities("member/", "member/\u{FFFF}", |entity, f| {
+        let Some((c, b)) = entity.strip_prefix("member/").and_then(|r| r.split_once('/')) else { return };
+        if only.is_none_or(|book| book == b) && f.get("in") == Some(&json!(true)) && live.contains_key(c) {
+            out.entry(b.to_string()).or_default().push(c.to_string());
+        }
+    })?;
+    for members in out.values_mut() {
+        members.sort_by(|a, b| live[a].cmp(&live[b]));
+    }
+    Ok(out)
 }
 
 /// Collection id → its sort key (order, then creation stamp) for collections not deleted.
@@ -316,6 +322,8 @@ mod tests {
         assert_eq!(core.collections().unwrap()[0].id, sf.id);
         let book = core.books().unwrap().into_iter().find(|x| x.id == a.id).unwrap();
         assert_eq!(book.collections, [sf.id.clone(), night.id.clone()]);
+        assert_eq!(book, core.book(a.id.clone()).unwrap().summary);
+        assert!(core.books().unwrap().into_iter().find(|x| x.id == b.id).unwrap().collections.is_empty());
 
         core.save_progress(b.id.clone(), crate::api::Position { section: 0, sentence: 0 }).unwrap();
         core.set_finished(a.id.clone(), true).unwrap();

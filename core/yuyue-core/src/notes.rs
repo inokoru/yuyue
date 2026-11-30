@@ -8,7 +8,7 @@
 //! A highlight's ends are a sentence and a character offset into that sentence's text as the
 //! page shows it; the reader works them out and draws them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde_json::{Value, json};
 
@@ -259,7 +259,7 @@ impl YuyueCore {
     /// looked at since then counts toward today's `count`. With `book`, only that book.
     pub fn review_today(&self, book: Option<String>, day_start: i64, count: u32) -> Result<ReviewDeck> {
         let store = lock(&self.store);
-        let gone: Vec<String> = store
+        let gone: HashSet<String> = store
             .entities("book/")?
             .into_iter()
             .filter(|(_, f)| !live(f))
@@ -271,32 +271,37 @@ impl YuyueCore {
         };
         let now = now_ms();
         let mut done_today = 0u32;
-        let mut due: Vec<(i64, ReviewItem)> = Vec::new();
-        for (e, f) in store.entities(&prefix)? {
-            if !live(&f) {
-                continue;
-            }
-            let Some((b, id)) = e.strip_prefix("mark/").and_then(|r| r.split_once('/')) else { continue };
-            if gone.iter().any(|g| g == b) {
-                continue;
-            }
+        let mut due = BTreeMap::new();
+        let limit = count as usize;
+        let upper = format!("{prefix}\u{FFFF}");
+        store.visit_entities(&prefix, &upper, |entity, f| {
+            if !live(&f) { return; }
+            let Some((b, id)) = entity.strip_prefix("mark/").and_then(|r| r.split_once('/')) else { return };
+            if gone.contains(b) { return; }
             let reviewed = int(&f, "reviewedAt");
             if f.contains_key("reviewedAt") && reviewed >= day_start {
                 done_today += 1;
-                continue;
+                return;
             }
             let wait = match f.get("review").and_then(Value::as_str) {
-                Some("drop") => continue,
-                Some(_) if now - reviewed < REVIEW_AGAIN_MS => continue,
+                Some("drop") => return,
+                Some(_) if now - reviewed < REVIEW_AGAIN_MS => return,
                 Some(_) => reviewed,
                 None => 0,
             };
-            let Some(mark) = mark_from(id, &f) else { continue };
-            due.push((wait, ReviewItem { book: b.to_string(), mark }));
-        }
-        due.sort_by_key(|(wait, item)| (*wait, item.mark.at));
+            if done_today >= count { return; }
+            let at = int(&f, "at");
+            // Equal timestamps keep entity order, as in the original stable sort.
+            if due.len() >= limit && due.last_key_value().is_some_and(|((w, a, _), _)| (*w, *a) <= (wait, at)) {
+                return;
+            }
+            let Some(mark) = mark_from(id, &f) else { return };
+            let item = ReviewItem { book: b.to_string(), mark };
+            due.insert((wait, at, entity), item);
+            if due.len() > limit { due.pop_last(); }
+        })?;
         let left = count.saturating_sub(done_today) as usize;
-        Ok(ReviewDeck { items: due.into_iter().take(left).map(|(_, i)| i).collect(), done_today })
+        Ok(ReviewDeck { items: due.into_values().take(left).collect(), done_today })
     }
 
     /// 留下 (`keep`) or 不要了 in 回顾. 不要了 only stops it coming back; the highlight stays.
@@ -364,17 +369,15 @@ impl YuyueCore {
             return Ok(Vec::new());
         }
         let rules = self.rules_for(&book, false)?;
-        let detail = self.book(book)?;
+        let manifest = self.manifest(&book)?;
         let mut out = Vec::new();
-        for (i, section) in detail.sections.iter().enumerate() {
+        for (i, section) in manifest.sections.iter().enumerate() {
             if section.sentences == 0 {
                 continue;
             }
-            let Ok(mut sentences) = crate::book::sentences(&dir, i as u32) else { continue };
-            if !rules.is_empty() {
-                sentences = sentences.iter().map(|s| rules.apply(s)).collect();
-            }
-            for (s, text) in sentences.iter().enumerate() {
+            let Ok(sentences) = crate::book::sentences(&dir, i as u32) else { continue };
+            for (s, text) in sentences.into_iter().enumerate() {
+                let text = if rules.is_empty() { text } else { rules.apply(&text) };
                 let chars: Vec<char> = text.chars().collect();
                 let lower: Vec<char> = chars.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
                 let mut nth = 0;
@@ -443,17 +446,19 @@ impl YuyueCore {
     /// over every device; days with nothing are left out.
     pub fn day_times(&self, from: String, to: String) -> Result<Vec<DayTime>> {
         let mut sums: BTreeMap<(String, String), (u64, u64)> = BTreeMap::new();
-        for (entity, fields) in lock(&self.store).entities("days/")? {
-            let Some(day) = entity.strip_prefix("days/").and_then(|r| r.split('/').next()) else { continue };
+        let lower = format!("days/{from}");
+        let upper = format!("days/{to}\u{FFFF}");
+        lock(&self.store).visit_entities(&lower, &upper, |entity, fields| {
+            let Some(day) = entity.strip_prefix("days/").and_then(|r| r.split('/').next()) else { return };
             if day < from.as_str() || day > to.as_str() {
-                continue;
+                return;
             }
             for (book, v) in fields {
                 let e = sums.entry((day.to_string(), book)).or_default();
                 e.0 += v.get("read").and_then(Value::as_u64).unwrap_or(0);
                 e.1 += v.get("listen").and_then(Value::as_u64).unwrap_or(0);
             }
-        }
+        })?;
         let clamp = |n: u64| n.min(u32::MAX as u64) as u32;
         Ok(sums
             .into_iter()
@@ -542,6 +547,32 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("yuyue-notes-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn limited_review_keeps_oldest_and_counts_later_reviews() {
+        let dir = temp("limited-review");
+        let core = YuyueCore::open(dir.clone(), "Mac".into(), "macos".into()).unwrap();
+        let book = "a".repeat(32);
+        {
+            let mut store = lock(&core.store);
+            // Entity order differs from age. Three marks share the oldest timestamp.
+            for (id, at) in [9, 7, 1, 1, 1, 0, 3].into_iter().enumerate() {
+                store.set_fields(&format!("mark/{book}/{id}"), &[
+                    ("at", json!(at)), ("section", json!(0)),
+                    ("start", json!({"s": 0, "o": 0})), ("end", json!({"s": 0, "o": 1})),
+                ]).unwrap();
+            }
+            store.set(&format!("mark/{book}/5"), "end", Value::Null).unwrap();
+            store.set(&format!("mark/{book}/6"), "reviewedAt", json!(10)).unwrap();
+        }
+        let deck = core.review_today(None, 10, 3).unwrap();
+        assert_eq!(deck.done_today, 1);
+        assert_eq!(deck.items.iter().map(|item| item.mark.id.as_str()).collect::<Vec<_>>(), ["2", "3"]);
+        let empty = core.review_today(Some(book), 10, 0).unwrap();
+        assert!(empty.items.is_empty());
+        assert_eq!(empty.done_today, 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

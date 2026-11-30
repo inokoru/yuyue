@@ -12,7 +12,7 @@
 //! - `settings/reader`: one field per setting, so changes made on two devices merge
 //! - `device/<id>`: `name`, `platform`
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -377,16 +377,16 @@ impl YuyueCore {
 
     /// The library, most recently opened first.
     pub fn books(&self) -> Result<Vec<BookSummary>> {
-        let ids: Vec<String> = {
+        let (fields, mut memberships) = {
             let store = lock(&self.store);
-            store
-                .entities("book/")?
-                .into_iter()
-                .filter(|(_, f)| f.get("deleted") != Some(&json!(true)))
-                .filter_map(|(entity, _)| entity.strip_prefix("book/").map(str::to_string))
-                .collect()
+            (store.entities("book/")?, crate::shelf::collections_by_book(&store, None)?)
         };
-        let mut books = ids.iter().map(|id| self.summary(id)).collect::<Result<Vec<_>>>()?;
+        let mut books = Vec::new();
+        for (entity, fields) in fields {
+            if fields.get("deleted") == Some(&json!(true)) { continue; }
+            let Some(id) = entity.strip_prefix("book/") else { continue };
+            books.push(self.summary_from_fields(id, fields, memberships.remove(id).unwrap_or_default())?);
+        }
         books.sort_by_key(|b| std::cmp::Reverse(b.opened_at.unwrap_or(0).max(b.added_at)));
         Ok(books)
     }
@@ -762,7 +762,14 @@ impl YuyueCore {
     }
 
     pub(crate) fn summary(&self, id: &str) -> Result<BookSummary> {
-        let fields = lock(&self.store).fields(&format!("book/{id}"))?;
+        let store = lock(&self.store);
+        let fields = store.fields(&format!("book/{id}"))?;
+        let memberships = crate::shelf::collections_by_book(&store, Some(id))?.remove(id).unwrap_or_default();
+        drop(store);
+        self.summary_from_fields(id, fields, memberships)
+    }
+
+    fn summary_from_fields(&self, id: &str, fields: BTreeMap<String, Value>, collections: Vec<String>) -> Result<BookSummary> {
         let record = crate::tracking::is_record(&fields);
         // A book kept as a record reads as one even where its files are still waiting to go.
         let manifest = if record { None } else { self.manifest(id).ok() };
@@ -788,9 +795,6 @@ impl YuyueCore {
             (None, Some("podcast")) => BookFormat::Podcast,
             (None, _) => BookFormat::Epub,
         };
-        // Each takes the store's lock, so each on its own line: in one expression the first
-        // guard would still be held when the second asks.
-        let collections = crate::shelf::collections_of(&lock(&self.store), id)?;
         let tags = crate::tracking::tags_of(&lock(&self.store), id)?;
         Ok(BookSummary {
             id: id.to_string(),

@@ -237,18 +237,31 @@ impl Store {
     pub fn entities(&self, prefix: &str) -> Result<BTreeMap<String, BTreeMap<String, Value>>> {
         // Names are ASCII paths; everything starting with the prefix sorts below prefix + U+FFFF.
         let upper = format!("{prefix}\u{FFFF}");
+        let mut out = BTreeMap::new();
+        self.visit_entities(prefix, &upper, |entity, fields| {
+            out.insert(entity, fields);
+        })?;
+        Ok(out)
+    }
+
+    /// Reads one entity at a time from the primary key index, in [lower, upper) order.
+    pub(crate) fn visit_entities(&self, lower: &str, upper: &str, mut visit: impl FnMut(String, BTreeMap<String, Value>)) -> Result<()> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT entity, field, value FROM registers WHERE entity >= ?1 AND entity < ?2 ORDER BY entity",
         )?;
-        let rows = stmt.query_map([prefix, upper.as_str()], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
-        })?;
-        let mut out: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
-        for row in rows {
-            let (entity, field, value) = row?;
-            out.entry(entity).or_default().insert(field, serde_json::from_str(&value)?);
+        let mut rows = stmt.query([lower, upper])?;
+        let mut entity: Option<String> = None;
+        let mut fields = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let name = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+            if entity.as_deref() != Some(name) && let Some(previous) = entity.replace(name.to_string()) {
+                visit(previous, std::mem::take(&mut fields));
+            }
+            let value = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+            fields.insert(row.get(1)?, serde_json::from_str(value)?);
         }
-        Ok(out)
+        if let Some(last) = entity { visit(last, fields); }
+        Ok(())
     }
 
     /// Clashes waiting for a choice, oldest first.
