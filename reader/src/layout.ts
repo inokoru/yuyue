@@ -163,13 +163,20 @@ export function measure(): void {
   computeGeometry();
 }
 
-/** Page index of a client rect (viewport coordinates). */
-export function pageOfRect(r: { left: number; top: number; width: number; height: number }): number {
-  const p =
-    mode() === 'paginated'
-      ? Math.floor((r.left + window.pageXOffset + r.width / 2) / state.W)
-      : Math.floor((r.top + window.pageYOffset - continuous.start() + r.height / 2) / state.H);
-  return p < 0 ? 0 : p >= state.pageCount ? state.pageCount - 1 : p;
+type LineRect = Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>;
+
+/** All line boxes read in one pass share the same viewport and chapter offset. */
+function pageMapper(): (r: LineRect) => number {
+  if (mode() === 'paginated') {
+    const x = window.pageXOffset;
+    return (r) => clampPage(Math.floor((r.left + x + r.width / 2) / state.W));
+  }
+  const y = window.pageYOffset - continuous.start();
+  return (r) => clampPage(Math.floor((r.top + y + r.height / 2) / state.H));
+}
+
+export function pageOfRect(r: LineRect): number {
+  return pageMapper()(r);
 }
 
 function visibleRects(el: Element): ClientRect[] {
@@ -184,6 +191,7 @@ export function computeGeometry(): void {
   const n = state.pageCount;
   const sp: number[] = [];
   const pf: number[] = [];
+  const pageFor = pageMapper();
   for (let s = 0; s < state.sentenceCount; s++) sp.push(-1);
   for (let p = 0; p < n; p++) pf.push(-1);
   for (let i = 0; i < frags.length; i++) {
@@ -193,7 +201,7 @@ export function computeGeometry(): void {
     for (let k = 0; k < rs.length; k++) {
       const r = rs[k];
       if (r.width === 0 && r.height === 0) continue;
-      const p = pageOfRect(r);
+      const p = pageFor(r);
       if (sp[s] < 0) sp[s] = p;
       if (pf[p] < 0 || s < pf[p]) pf[p] = s;
     }

@@ -118,6 +118,7 @@ export function fitCompression(content: HTMLElement): void {
     const k = font + '|' + ch;
     return k in memo ? memo[k] : (memo[k] = measure(font, ch));
   };
+  const changes: HTMLElement[] = [];
   for (let i = 0; i < els.length; i++) {
     const el = els[i] as HTMLElement;
     const ch = (el.textContent || '').trim();
@@ -139,7 +140,8 @@ export function fitCompression(content: HTMLElement): void {
         keep = g.l < 0.48;
       }
     }
-    if (keep) el.classList.add('yy-pz-keep');
-    else el.classList.remove('yy-pz-keep');
+    if (el.classList.contains('yy-pz-keep') !== keep) changes.push(el);
   }
+  // Finish reading the fonts before changing any letter spacing in the chapter.
+  for (const el of changes) el.classList.toggle('yy-pz-keep');
 }

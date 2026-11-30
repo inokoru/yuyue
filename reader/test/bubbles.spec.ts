@@ -62,6 +62,33 @@ test('setBubbles keeps every sentence and puts them back', async ({ page }) => {
   expect(await page.evaluate(texts)).toEqual(before);
 });
 
+test('search navigation reuses matches and refreshes them when bubbles replace the text', async ({ page }) => {
+  await open(page, 'hlm/s/2.html');
+  const result = await page.evaluate((ls) => {
+    const y = (window as any).yy;
+    const reg = CSS.highlights;
+    const selected = () => [...reg.get('yy-hit-now')!][0] as Range;
+    const count = y.setHits('何', { s: 4, nth: 0 });
+    const first = selected();
+    const regular = reg.get('yy-hit')!;
+    y.setHits('何', { s: 4, nth: 1 });
+    const second = selected();
+    const moved = regular === reg.get('yy-hit') && regular.has(first) && !regular.has(second)
+      && regular.size === count - 1 && second.startOffset > first.startOffset;
+    const currentText = () => selected().startContainer.parentElement?.closest('.s')?.getAttribute('data-s') === '4'
+      && selected().toString() === '何' && selected().startContainer.isConnected;
+    y.setBubbles(ls);
+    const inBubbles = currentText();
+    y.setBubbles(ls.map((l) => ({ ...l, who: null })));
+    const restored = currentText();
+    const missing = y.setHits('nonexistent search term');
+    const empty = reg.get('yy-hit-now')!.size === 0 && reg.get('yy-hit')!.size === 0;
+    y.setHits(null);
+    return { moved, inBubbles, restored, missing, empty, cleared: !reg.has('yy-hit') && !reg.has('yy-hit-now') };
+  }, lines);
+  expect(result).toEqual({ moved: true, inBubbles: true, restored: true, missing: 0, empty: true, cleared: true });
+});
+
 test('setBubbles updates in-place when called repeatedly (speaker reassign + right toggle)', async ({ page }) => {
   await open(page, 'hlm/s/2.html');
   const before = await page.evaluate(texts);

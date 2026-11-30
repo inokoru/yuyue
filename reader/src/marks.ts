@@ -28,7 +28,7 @@ export interface MarkSpec {
 }
 
 interface HighlightCtor {
-  new (...ranges: Range[]): unknown;
+  new (...ranges: Range[]): Highlight;
 }
 interface HighlightRegistry {
   set(name: string, h: unknown): void;
@@ -241,7 +241,11 @@ function lineBoxes(r: Range): Box[] {
 /** Draws the marks again from their places, after the content was rebuilt (气泡). */
 export function redraw(): void {
   draw();
-  if (hitQuery) setHits(hitQuery, hitCurrent);
+  if (hits) {
+    const { query, current } = hits;
+    hits = null;
+    setHits(query, current);
+  }
   if (source != null) setSource(source);
 }
 
@@ -272,39 +276,67 @@ export function markAt(x: number, y: number): string | null {
 
 // ---------- search hits ----------
 
-let hitQuery: string | null = null;
-let hitCurrent: { s: number; nth: number } | null | undefined = null;
+type HitPosition = { s: number; nth: number };
+
+interface SearchHits {
+  query: string;
+  bySentence: Range[][];
+  regular: Highlight | null;
+  count: number;
+  current: HitPosition | null;
+}
+
+let hits: SearchHits | null = null;
+
+function findHits(query: string): SearchHits {
+  const bySentence: Range[][] = [];
+  const regular = Highlight ? new Highlight() : null;
+  let count = 0;
+  for (let s = 0; s < state.sentenceCount; s++) {
+    const text = sentenceText(s).toLowerCase();
+    let nth = 0;
+    for (let k = text.indexOf(query); k >= 0; k = text.indexOf(query, k + query.length)) {
+      const r = rangeOf({ s, o: k }, { s, o: k + query.length });
+      if (r) {
+        if (!bySentence[s]) bySentence[s] = [];
+        bySentence[s][nth] = r;
+        regular?.add(r);
+        count++;
+      }
+      nth++;
+    }
+  }
+  return { query, bySentence, regular, count, current: null };
+}
 
 /** Marks every place `query` turns up in this section; `current` ({s, nth}) gets the solid
  *  colour. Returns the number of hits. */
-export function setHits(query: string | null, current?: { s: number; nth: number } | null): number {
-  hitQuery = query;
-  hitCurrent = current;
+export function setHits(query: string | null, current: HitPosition | null = null): number {
   const reg = registry();
   const q = (query || '').toLowerCase();
   if (!q) {
+    hits = null;
     if (reg) {
       reg.delete('yy-hit');
       reg.delete('yy-hit-now');
     }
     return 0;
   }
-  const all: Range[] = [];
-  const now: Range[] = [];
-  for (let s = 0; s < state.sentenceCount; s++) {
-    const text = sentenceText(s).toLowerCase();
-    let nth = 0;
-    for (let k = text.indexOf(q); k >= 0; k = text.indexOf(q, k + q.length)) {
-      const r = rangeOf({ s, o: k }, { s, o: k + q.length });
-      if (r) (current && current.s === s && current.nth === nth ? now : all).push(r);
-      nth++;
-    }
+  if (!hits || hits.query !== q) {
+    hits = findHits(q);
+    if (hits.regular) reg?.set('yy-hit', hits.regular);
+  } else if (hits.current?.s === current?.s && hits.current?.nth === current?.nth) {
+    return hits.count;
   }
-  if (reg && Highlight) {
-    reg.set('yy-hit', new Highlight(...all));
-    reg.set('yy-hit-now', new Highlight(...now));
+  if (reg && Highlight && hits.regular) {
+    const prev = hits.current && hits.bySentence[hits.current.s]?.[hits.current.nth];
+    const next = current && hits.bySentence[current.s]?.[current.nth];
+    if (prev) hits.regular.add(prev);
+    if (next) hits.regular.delete(next);
+    reg.set('yy-hit-now', next ? new Highlight(next) : new Highlight());
   }
-  return all.length + now.length;
+  hits.current = current && { s: current.s, nth: current.nth };
+  return hits.count;
 }
 
 /** 书伴's 出处: the whole sentence `s` washed in the accent and "出处" in the margin beside its

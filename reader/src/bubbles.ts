@@ -277,6 +277,7 @@ export function bubbleHit(target: Element | null): { line: number; choice: strin
 
 export function setBubbles(lines: BubbleLine[] | null): boolean {
   const root = content();
+  const restored = original != null;
   if (original != null) {
     root.innerHTML = original;
     original = null;
@@ -290,7 +291,7 @@ export function setBubbles(lines: BubbleLine[] | null): boolean {
   const attributed = lines
     .map((l, i) => ({ l, i }))
     .filter(({ l }) => Boolean(l.who && l.who.trim()));
-  if (!attributed.length) return false;
+  if (!attributed.length) return restored;
   original = root.innerHTML;
   document.documentElement.setAttribute('data-yy-bubbles', '1');
   // Lines by the paragraph they're in; a quote running out of its paragraph stays as text.
@@ -306,7 +307,7 @@ export function setBubbles(lines: BubbleLine[] | null): boolean {
   if (!byBlock.size) {
     original = null;
     document.documentElement.removeAttribute('data-yy-bubbles');
-    return false;
+    return restored;
   }
   // Every range is worked out before any paragraph is replaced: replacing one leaves the
   // others' text nodes where they were.
