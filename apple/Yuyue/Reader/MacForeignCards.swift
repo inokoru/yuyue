@@ -7,9 +7,10 @@ import SwiftUI
 struct WordCard: View {
     let model: ReaderModel
     let lookup: WordLookup
+    let readerHeight: CGFloat
     private let tint = YYTint.standard
     /// 完整释义 of an MDict entry, open under the short meaning.
-    @State private var full = false
+    @AppStorage(ForeignPrefs.definitionHeightKey) private var definitionHeight = ForeignPrefs.defaultDefinitionHeight
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -33,11 +34,12 @@ struct WordCard: View {
                 .buttonStyle(.plain)
                 .help("再读一遍")
             }
-            meaning.padding(.top, 6)
-            if full, let html = lookup.html {
-                DictEntryView(html: html)
-                    .frame(height: 260)
+            if model.fullDefinitionShown, let html = lookup.html {
+                DictEntryView(html: html, maxHeight: ForeignPrefs.definitionHeight(definitionHeight, in: readerHeight))
+                    .id(lookup.id)
                     .padding(.top, 8)
+            } else {
+                meaning.padding(.top, 6)
             }
             if let phrase {
                 (Text(phrase).font(.custom("Georgia", size: 11.5)).italic().foregroundStyle(YYColor.t1))
@@ -49,7 +51,7 @@ struct WordCard: View {
                 // The buttons keep their words; a long source gives way (it cut 加入生词本 short).
                 Text(source).font(.yy(size: 10.5).monospacedDigit()).foregroundStyle(YYColor.t3).lineLimit(1)
                 Spacer(minLength: 4)
-                Button(lookup.html == nil ? String(localized: "更多释义") : full ? String(localized: "收起释义") : String(localized: "完整释义")) { more() }
+                Button(lookup.html == nil ? String(localized: "更多释义") : model.fullDefinitionShown ? String(localized: "收起释义") : String(localized: "完整释义")) { more() }
                     .buttonStyle(CardButton(filled: false))
                     .fixedSize()
                 Button { model.keep(!lookup.kept) } label: {
@@ -63,7 +65,6 @@ struct WordCard: View {
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 12)
         // A little wider than `.dict` (310): 本书只出现这一次 and both buttons on one line.
         .frame(width: 350)
-        .onChange(of: lookup.word) { full = false }
         .yyFloatCard(.rect(cornerRadius: 14), shadow: ForeignCardShadow.layers)
     }
 
@@ -102,7 +103,7 @@ struct WordCard: View {
     /// The whole entry, in the system's own look-up window.
     private func more() {
         if lookup.html != nil {
-            withAnimation(.snappy(duration: 0.2)) { full.toggle() }
+            withAnimation(.snappy(duration: 0.2)) { model.fullDefinitionShown.toggle() }
             return
         }
         let word = lookup.definition?.headword ?? lookup.word

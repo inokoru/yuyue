@@ -952,7 +952,7 @@ struct MacReaderView: View {
             .transition(.opacity)
         } else if let lookup = model.lookup {
             GeometryReader { g in
-                WordCard(model: model, lookup: lookup)
+                WordCard(model: model, lookup: lookup, readerHeight: g.size.height - cardInsets.top - cardInsets.bottom)
                     .fixedSize()
                     .modifier(Beneath(rect: lookup.rect, in: g.size, insets: cardInsets))
             }

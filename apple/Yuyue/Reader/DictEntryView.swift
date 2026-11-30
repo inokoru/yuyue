@@ -5,9 +5,12 @@ import WebKit
 /// Its links and images stay inert; the entry is read, not browsed.
 struct DictEntryView: View {
     let html: String
+    let maxHeight: CGFloat
+    @State private var contentHeight: CGFloat?
 
     var body: some View {
-        EntryWeb(page: Self.page(html))
+        EntryWeb(page: Self.page(html)) { contentHeight = $0 }
+            .frame(height: min(maxHeight, contentHeight ?? min(96, maxHeight)))
     }
 
     static func page(_ html: String) -> String {
@@ -29,30 +32,23 @@ struct DictEntryView: View {
 #if os(macOS)
 private struct EntryWeb: NSViewRepresentable {
     let page: String
+    let measured: (CGFloat) -> Void
 
-    func makeNSView(context: Context) -> WKWebView {
-        let web = WKWebView(frame: .zero, configuration: Self.configuration)
+    func makeNSView(context: Context) -> EntryWebView {
+        let web = EntryWebView(page: page, measured: measured)
         web.setValue(false, forKey: "drawsBackground")
-        web.loadHTMLString(page, baseURL: nil)
         return web
     }
 
-    func updateNSView(_ web: WKWebView, context: Context) {}
-
-    static var configuration: WKWebViewConfiguration {
-        let c = WKWebViewConfiguration()
-        c.defaultWebpagePreferences.allowsContentJavaScript = false
-        return c
-    }
+    func updateNSView(_ web: EntryWebView, context: Context) { web.measured = measured }
 }
 #else
 private struct EntryWeb: UIViewRepresentable {
     let page: String
+    let measured: (CGFloat) -> Void
 
-    func makeUIView(context: Context) -> WKWebView {
-        let c = WKWebViewConfiguration()
-        c.defaultWebpagePreferences.allowsContentJavaScript = false
-        let web = WKWebView(frame: .zero, configuration: c)
+    func makeUIView(context: Context) -> EntryWebView {
+        let web = EntryWebView(page: page, measured: measured)
         web.isOpaque = false
         web.backgroundColor = .clear
         web.scrollView.backgroundColor = .clear
@@ -63,10 +59,56 @@ private struct EntryWeb: UIViewRepresentable {
         web.scrollView.showsVerticalScrollIndicator = true
         web.scrollView.delaysContentTouches = false
         web.scrollView.canCancelContentTouches = true
-        web.loadHTMLString(page, baseURL: nil)
         return web
     }
 
-    func updateUIView(_ web: WKWebView, context: Context) {}
+    func updateUIView(_ web: EntryWebView, context: Context) { web.measured = measured }
 }
 #endif
+
+private final class EntryWebView: WKWebView, WKNavigationDelegate {
+    var measured: (CGFloat) -> Void
+    private var loaded = false
+    private var measuredWidth: CGFloat = 0
+
+    init(page: String, measured: @escaping (CGFloat) -> Void) {
+        self.measured = measured
+        let configuration = WKWebViewConfiguration()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        super.init(frame: .zero, configuration: configuration)
+        navigationDelegate = self
+        loadHTMLString(page, baseURL: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        loaded = true
+        measureHeight()
+    }
+
+    #if os(macOS)
+    override func layout() {
+        super.layout()
+        measureHeight()
+    }
+    #else
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        measureHeight()
+    }
+    #endif
+
+    private func measureHeight() {
+        let width = bounds.width
+        guard loaded, width > 0, width != measuredWidth else { return }
+        measuredWidth = width
+        // Measure the body, since the document element is at least as tall as the viewport.
+        let script = "Math.ceil(Math.max(document.body.getBoundingClientRect().height, document.body.scrollHeight))"
+        evaluateJavaScript(script, in: nil, in: .defaultClient) { [weak self] result in
+            guard let self, self.bounds.width == width,
+                  let height = (try? result.get()) as? Double, height.isFinite, height > 0 else { return }
+            self.measured(height)
+        }
+    }
+}

@@ -310,8 +310,8 @@ fn summarize(html: &str, headword: &str) -> String {
         }
         line = trimmed.to_string();
     }
-    if line.chars().count() > 80 {
-        line = line.chars().take(78).collect::<String>() + "…";
+    if line.chars().count() > 160 {
+        line = line.chars().take(159).collect::<String>() + "…";
     }
     line
 }
@@ -773,6 +773,16 @@ mod tests {
         assert_eq!(summarize("k中文", "K"), "中文");
         assert_eq!(summarize("ß中", "ẞ"), "中");
         assert_eq!(summarize("i\u{0307} 释义", "İ"), "释义");
+    }
+
+    #[test]
+    fn imported_definition_preview_keeps_more_than_eighty_characters() {
+        let meaning = "词".repeat(160);
+        assert_eq!(summarize(&format!("<p>word {meaning}</p>"), "word"), meaning);
+        assert_eq!(
+            summarize(&format!("<p>word {meaning}义</p>"), "word"),
+            format!("{}…", "词".repeat(159)),
+        );
     }
 
     #[test]

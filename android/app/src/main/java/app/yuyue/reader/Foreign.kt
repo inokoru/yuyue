@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,6 +77,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.util.UUID
 import kotlin.coroutines.resume
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableIntStateOf
@@ -96,6 +98,13 @@ object ForeignPrefs {
     const val LEVEL = "foreign.glossLevel"
     const val GLOSS_VOCAB = "foreign.glossVocab"
     const val AI_TRANSLATE = "foreign.aiTranslate"
+    const val EXPAND_DEFINITION = "foreign.expandDefinition"
+    const val DEFINITION_HEIGHT = "foreign.definitionHeightPercent"
+    const val DEFAULT_DEFINITION_HEIGHT = 45
+    val definitionHeightRange = 20..70
+
+    fun definitionHeight(readerHeight: Dp): Dp =
+        readerHeight * (Prefs.int(DEFINITION_HEIGHT, DEFAULT_DEFINITION_HEIGHT).coerceIn(definitionHeightRange) / 100f)
 
     /** 点词时读出来. */
     val speaks get() = Prefs.bool(SPEAK, true)
@@ -327,6 +336,7 @@ data class WordLookup(
     /** The imported MDict dictionary it came from, and its whole entry (完整释义). */
     val dictionary: String? = null,
     val html: String? = null,
+    val id: UUID = UUID.randomUUID(),
 ) {
     /** What goes into the 生词本: the dictionary's headword, or the word as tapped. */
     val headword: String
@@ -391,7 +401,7 @@ fun WordCardHost(model: ReaderModel) {
         val cardW = if (cardWidthPx > 0) with(density) { cardWidthPx.toDp() } else minOf(maxWidth - 32.dp, 340.dp)
         val cardLeft = (maxWidth - cardW) / 2f
         val originX = if (wordMidX != null && cardW > 1.dp) ((wordMidX - cardLeft) / cardW).coerceIn(0.15f, 0.85f) else 0.5f
-        val maxCardHeight = maxHeight * 0.68f
+        val maxCardHeight = (maxHeight - 68.dp).coerceAtLeast(0.dp)
         val origin = TransformOrigin(originX, if (placeBelow) 0f else 1f)
         AnimatedVisibility(
             visible = active != null,
@@ -402,7 +412,7 @@ fun WordCardHost(model: ReaderModel) {
             WordCardBody(
                 model,
                 lookup,
-                maxHeight = maxCardHeight,
+                definitionHeight = ForeignPrefs.definitionHeight(maxHeight),
                 modifier = Modifier
                     .heightIn(max = maxCardHeight)
                     .onSizeChanged {
@@ -421,7 +431,8 @@ fun WordCard(model: ReaderModel, lookup: WordLookup) {
     val density = LocalDensity.current
     var cardHeightPx by remember { mutableIntStateOf(0) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val maxCardHeight = maxHeight * 0.68f
+        val maxCardHeight = (maxHeight - 68.dp).coerceAtLeast(0.dp)
+        val definitionHeight = ForeignPrefs.definitionHeight(maxHeight)
         val top = (lookup.rect?.y ?: 200.0).toFloat().dp
         val bottom = (lookup.rect?.let { it.y + it.height } ?: 220.0).toFloat().dp
         val measuredDp = if (cardHeightPx > 0) with(density) { cardHeightPx.toDp() } else 210.dp
@@ -435,7 +446,7 @@ fun WordCard(model: ReaderModel, lookup: WordLookup) {
             WordCardBody(
                 model,
                 lookup,
-                maxHeight = maxCardHeight,
+                definitionHeight = definitionHeight,
                 modifier = Modifier
                     .heightIn(max = maxCardHeight)
                     .onSizeChanged { cardHeightPx = it.height },
@@ -445,14 +456,12 @@ fun WordCard(model: ReaderModel, lookup: WordLookup) {
 }
 
 @Composable
-private fun WordCardBody(model: ReaderModel, lookup: WordLookup, maxHeight: Dp, modifier: Modifier = Modifier) {
+private fun WordCardBody(model: ReaderModel, lookup: WordLookup, definitionHeight: Dp, modifier: Modifier = Modifier) {
     val tint = YY.tint
     val shape = RoundedCornerShape(14.dp)
-    var full by remember(lookup.word) { mutableStateOf(false) }
-    val expand = full && lookup.html != null
+    var full by remember(lookup.id) { mutableStateOf(lookup.html != null && Prefs.bool(ForeignPrefs.EXPAND_DEFINITION, false)) }
     Column(
         Modifier.padding(horizontal = 16.dp).widthIn(max = 340.dp).fillMaxWidth()
-            .then(if (expand) Modifier.height(maxHeight) else Modifier)
             .then(modifier)
             .shadow(16.dp, shape).clip(shape).background(YY.c.card).border(0.5.dp, YY.c.line, shape)
             .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
@@ -494,11 +503,11 @@ private fun WordCardBody(model: ReaderModel, lookup: WordLookup, maxHeight: Dp, 
                 Text(t("词典里没有这个词。"), fontSize = 12.sp, color = YY.c.t2, modifier = Modifier.padding(top = 6.dp))
             }
         }
-        if (expand) {
-            // A short meaning can scroll on its own; the WebView is not inside that
-            // scroll, so a finger on 完整释义 is not stolen after a few pixels.
-            Column(Modifier.heightIn(max = 88.dp).verticalScroll(rememberScrollState())) { meaning() }
-            DictEntryWeb(lookup.html!!, Modifier.padding(top = 8.dp).fillMaxWidth().weight(1f))
+        val html = lookup.html
+        if (full && html != null) {
+            key(lookup.id) {
+                DictEntryWeb(html, definitionHeight, Modifier.weight(1f, fill = false).padding(top = 8.dp).fillMaxWidth())
+            }
             phrase(lookup)?.let { Text(it, fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontSize = 11.5.sp, color = YY.c.t1, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
         } else {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
@@ -729,14 +738,28 @@ fun ReaderModel.setUpForeign() {
 
 /** 完整释义: an MDict entry as the dictionary wrote it (HTML), scripts off, links inert. */
 @Composable
-fun DictEntryWeb(html: String, modifier: Modifier = Modifier) {
+private fun DictEntryWeb(html: String, maxHeight: Dp, modifier: Modifier = Modifier) {
+    val density = LocalDensity.current
+    var contentHeightPx by remember(html) { mutableIntStateOf(0) }
     val dark = YY.c.t1.luminance() > 0.5f
     val page = """<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><meta name="viewport" content="width=device-width, initial-scale=1">
         <style>body{margin:0;padding:2px 2px 12px;font:14px/1.6 sans-serif;color:${if (dark) "#E8E6E1" else "#2A2B2E"};background:transparent;overflow-wrap:anywhere}
         img{max-width:100%;height:auto}a{color:${if (dark) "#8FB0E0" else "#2B4C7E"};pointer-events:none;text-decoration:none}</style></head><body>$html<style>html,body{height:auto!important;max-height:none!important;min-height:0!important;overflow:visible!important;position:static!important}body *{max-height:none!important;overflow:visible!important;-webkit-overflow-scrolling:auto!important}</style></body></html>"""
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { c ->
-            android.webkit.WebView(c).apply {
+            object : android.webkit.WebView(c) {
+                private var measuredHeight = 0
+
+                @Suppress("DEPRECATION") // contentHeight is in CSS pixels; scale converts it to view pixels.
+                override fun onDraw(canvas: android.graphics.Canvas) {
+                    super.onDraw(canvas)
+                    val pixels = kotlin.math.ceil(contentHeight * scale).toInt()
+                    if (pixels > 0 && pixels != measuredHeight) {
+                        measuredHeight = pixels
+                        post { contentHeightPx = measuredHeight }
+                    }
+                }
+            }.apply {
                 settings.javaScriptEnabled = false
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 isVerticalScrollBarEnabled = true
@@ -761,7 +784,8 @@ fun DictEntryWeb(html: String, modifier: Modifier = Modifier) {
                 web.loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
             }
         },
-        modifier = modifier,
+        onRelease = { it.destroy() },
+        modifier = modifier.height(minOf(maxHeight, if (contentHeightPx > 0) with(density) { contentHeightPx.toDp() } else 96.dp)),
     )
 }
 

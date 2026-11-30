@@ -602,6 +602,24 @@ public sealed partial class SettingsView
             height: 30);
         PageBodyStack.Children.Add(new FluentSettingsCard("英语发音口音", "用于查词读音与生词本发声", "headphones", accentSeg, dark: dark));
 
+        var expandDefinition = new ToggleSwitch { IsOn = _library.Prefs.ForeignExpandDefinition };
+        expandDefinition.Toggled += (_, _) => { _library.Prefs.ForeignExpandDefinition = expandDefinition.IsOn; _library.SavePrefs(); };
+        PageBodyStack.Children.Add(new FluentSettingsCard("点词时展开完整释义", "", "a-wen", expandDefinition, dark: dark));
+
+        var definitionHeight = new Slider
+        {
+            Width = 150, Minimum = 20, Maximum = 70, StepFrequency = 5,
+            Value = Math.Clamp(_library.Prefs.ForeignDefinitionHeightPercent, 20, 70),
+        };
+        var heightCard = new FluentSettingsCard("完整释义最大高度", $"{definitionHeight.Value / 100:P0}", "sliders", definitionHeight, dark: dark);
+        definitionHeight.ValueChanged += (_, args) =>
+        {
+            _library.Prefs.ForeignDefinitionHeightPercent = (int)args.NewValue;
+            _library.SavePrefs();
+            heightCard.Description = $"{args.NewValue / 100:P0}";
+        };
+        PageBodyStack.Children.Add(heightCard);
+
         PageBodyStack.Children.Add(MakeSectionHeader("难词注释", dark));
 
         var glossSw = new ToggleSwitch { IsOn = _library.Prefs.ForeignGlossEnabled };

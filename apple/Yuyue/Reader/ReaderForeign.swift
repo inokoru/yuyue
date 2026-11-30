@@ -27,6 +27,15 @@ enum ForeignPrefs {
     static let levelKey = "foreign.glossLevel"
     static let glossVocabKey = "foreign.glossVocab"
     static let aiTranslateKey = "foreign.aiTranslate"
+    static let expandDefinitionKey = "foreign.expandDefinition"
+    static let definitionHeightKey = "foreign.definitionHeightPercent"
+    static let definitionHeightRange = 20.0 ... 70.0
+    static let defaultDefinitionHeight = 45.0
+
+    static func definitionHeight(_ percent: Double, in readerHeight: CGFloat) -> CGFloat {
+        let clamped = min(max(percent, definitionHeightRange.lowerBound), definitionHeightRange.upperBound)
+        return max(1, min(readerHeight * clamped / 100, readerHeight - 150))
+    }
 
     /// 难词注释's levels: the easiest exam that lists a word, 四级 marking the most.
     static let levels: [(name: String, level: UInt8)] = [(String(localized: "四级"), 2), (String(localized: "六级"), 3), (String(localized: "考研"), 4), (String(localized: "雅思"), 5), ("GRE", 6)]
@@ -60,6 +69,7 @@ enum ForeignPrefs {
 
 /// The word clicked, and what its card shows.
 struct WordLookup: Equatable {
+    let id = UUID()
     let word: String
     let section: UInt32
     let start: ReaderMessage.Point
@@ -700,6 +710,7 @@ extension ReaderModel {
         let words = (try? core.words()) ?? []
         l.kept = words.contains { $0.word.lowercased() == l.headword.lowercased() && !$0.known }
         l.count = (try? core.bookWordCount(book: bookID, word: l.headword)).map(Int.init)
+        fullDefinitionShown = l.html != nil && UserDefaults.standard.bool(forKey: ForeignPrefs.expandDefinitionKey)
         lookup = l
         pager.setLooking(section: section, start: word.start, end: word.end)
         if !quiet, ForeignPrefs.speaks { say(word.text) }

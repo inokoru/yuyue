@@ -79702,6 +79702,38 @@
           }
         }
       }
+    },
+    "点词时展开完整释义" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open full definition on tap"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點詞時展開完整釋義"
+          }
+        }
+      }
+    },
+    "完整释义最大高度" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maximum definition height"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完整釋義最大高度"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

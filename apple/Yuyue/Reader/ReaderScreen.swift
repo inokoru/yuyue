@@ -366,10 +366,13 @@ private struct ReaderContent: View {
             .overlay(alignment: .bottom) {
                 // 点词 / 双击一句 in a foreign book.
                 if let lookup = model.lookup {
-                    PhoneWordCard(model: model, lookup: lookup)
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 12)
-                        .transition(YYMotion.reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    GeometryReader { geometry in
+                        PhoneWordCard(model: model, lookup: lookup, readerHeight: geometry.size.height)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 12)
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                    }
+                    .transition(YYMotion.reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 } else if let sentence = model.sentenceTranslation {
                     PhoneSentenceCard(model: model, item: sentence)
                         .modifier(SwipeDownDismiss(resetKey: "\(sentence.sentence)") { model.sentenceTranslation = nil })

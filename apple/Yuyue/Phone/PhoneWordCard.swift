@@ -7,7 +7,8 @@ import SwiftUI
 struct PhoneWordCard: View {
     let model: ReaderModel
     let lookup: WordLookup
-    @State private var full = false
+    let readerHeight: CGFloat
+    @AppStorage(ForeignPrefs.definitionHeightKey) private var definitionHeight = ForeignPrefs.defaultDefinitionHeight
     private let tint = YYTint.standard
 
     @State private var dismissY: CGFloat = 0
@@ -47,12 +48,13 @@ struct PhoneWordCard: View {
                     .buttonStyle(YYPressStyle(scale: 0.92))
                     .accessibilityLabel(Text("关闭"))
                 }
-                meaning
+                if !model.fullDefinitionShown { meaning }
             }
             .contentShape(.rect)
             .gesture(dismissDrag)
-            if full, let html = lookup.html {
-                DictEntryView(html: html).frame(height: YYUI.s(260))
+            if model.fullDefinitionShown, let html = lookup.html {
+                DictEntryView(html: html, maxHeight: ForeignPrefs.definitionHeight(definitionHeight, in: readerHeight))
+                    .id(lookup.id)
                     .transition(.opacity)
             }
             VStack(alignment: .leading, spacing: YYUI.s(6)) {
@@ -61,8 +63,8 @@ struct PhoneWordCard: View {
                     Text(source).font(YYUI.font(10).monospacedDigit()).foregroundStyle(YYColor.t3).lineLimit(1)
                     Spacer(minLength: YYUI.s(4))
                     if lookup.html != nil {
-                        Button(full ? String(localized: "收起释义") : String(localized: "完整释义")) {
-                            withAnimation(YYMotion.layout) { full.toggle() }
+                        Button(model.fullDefinitionShown ? String(localized: "收起释义") : String(localized: "完整释义")) {
+                            withAnimation(YYMotion.layout) { model.fullDefinitionShown.toggle() }
                         }
                         .buttonStyle(YYButtonStyle(kind: .soft, size: .small))
                         .fixedSize(horizontal: true, vertical: false)
@@ -83,7 +85,7 @@ struct PhoneWordCard: View {
         .offset(y: PhoneCardDismiss.offset(dismissY))
         .yyFloatCard(.rect(cornerRadius: YYUI.s(18)),
                      shadow: [YYShadowLayer(x: 0, y: 8, blur: 36, spread: 0, color: YYRGBA(0, 0, 0, 0.16))])
-        .onChange(of: lookup.word) { full = false; dismissY = 0 }
+        .onChange(of: lookup.id) { dismissY = 0 }
     }
 
     @ViewBuilder private var meaning: some View {

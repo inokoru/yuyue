@@ -21,6 +21,9 @@ public sealed partial class ReaderPaneView
     private Mark? _editingMark;
     private WordLookupResult? _activeWordLookup;
     private ReaderWord? _activeWordMsg;
+    private Task? _dictEntryInitialization;
+    private ulong _dictEntryNavigationId;
+    private int _dictEntryVersion;
     private bool _wordAlreadySaved;
     private int _wheelAccum;
     private bool _ttsFollowPage = true;
@@ -1020,7 +1023,7 @@ public sealed partial class ReaderPaneView
         WordSourceText.Text = sourceText;
 
         bool hasRichHtml = !string.IsNullOrWhiteSpace(_activeWordLookup?.Html);
-        FullDictEntryBtn.Content = L10n.T("更多释义");
+        FullDictEntryBtn.Content = L10n.T("完整释义");
         FullDictEntryBtn.Visibility = hasRichHtml ? Visibility.Visible : Visibility.Collapsed;
 
         var existingWord = _library.GetWords().FirstOrDefault(x =>
@@ -1031,44 +1034,93 @@ public sealed partial class ReaderPaneView
 
         PositionOverlayCard(WordCard, w.Rect, 356, 165);
         WordCard.Visibility = Visibility.Visible;
+        _ = SetFullDictEntryAsync(hasRichHtml && _library.Prefs.ForeignExpandDefinition);
         _ = _pager.Current.SetLookingAsync(w.Start, w.End);
 
         if (_library.Prefs.ForeignSpeakOnLookup && !string.IsNullOrWhiteSpace(headword))
             _ = SpeakForeignWordSafeAsync(headword);
     }
 
-    private async void ToggleFullDictEntry_Click(object sender, RoutedEventArgs e)
-    {
-        _dictFullExpanded = !_dictFullExpanded;
-        FullDictEntryBtn.Content = L10n.T(_dictFullExpanded ? "收起释义" : "更多释义");
-        WordMeaningText.MaxLines = _dictFullExpanded ? 24 : 5;
+    private async void ToggleFullDictEntry_Click(object sender, RoutedEventArgs e) =>
+        await SetFullDictEntryAsync(!_dictFullExpanded);
 
-        if (!_dictFullExpanded || string.IsNullOrWhiteSpace(_activeWordLookup?.Html))
+    private async Task SetFullDictEntryAsync(bool expanded)
+    {
+        int version = ++_dictEntryVersion;
+        string? html = _activeWordLookup?.Html;
+        _dictFullExpanded = expanded && !string.IsNullOrWhiteSpace(html);
+        FullDictEntryBtn.Content = L10n.T(_dictFullExpanded ? "收起释义" : "完整释义");
+        WordMeaningText.Visibility = _dictFullExpanded ? Visibility.Collapsed : Visibility.Visible;
+
+        if (!_dictFullExpanded || html is null)
         {
             DictEntryWebView.Visibility = Visibility.Collapsed;
             if (_activeWordMsg is not null) PositionOverlayCard(WordCard, _activeWordMsg.Rect, 356, 165);
             return;
         }
 
+        DictEntryWebView.Height = Math.Min(96, MaxDictEntryHeight());
+        _dictEntryNavigationId = 0;
+        DictEntryWebView.Opacity = 0;
         DictEntryWebView.Visibility = Visibility.Visible;
-        if (_activeWordMsg is not null) PositionOverlayCard(WordCard, _activeWordMsg.Rect, 356, 380);
+        if (_activeWordMsg is not null) PositionOverlayCard(WordCard, _activeWordMsg.Rect, 356, 100 + DictEntryWebView.Height);
         try
         {
-            if (!_dictWebReady)
-            {
-                var env = await ReaderWebViewHost.GetSharedEnvironmentAsync(_library.DataDir);
-                await DictEntryWebView.EnsureCoreWebView2Async(env);
-                DictEntryWebView.CoreWebView2.Settings.IsScriptEnabled = false;
-                DictEntryWebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
-                DictEntryWebView.CoreWebView2.Settings.IsStatusBarEnabled = false;
-                DictEntryWebView.CoreWebView2.Settings.IsWebMessageEnabled = false;
-                DictEntryWebView.CoreWebView2.NewWindowRequested += (_, ev) => ev.Handled = true;
-                _dictWebReady = true;
-            }
+            await (_dictEntryInitialization ??= InitializeDictEntryWebViewAsync());
+            if (version != _dictEntryVersion || !IsFullDictEntryVisible) return;
             bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
-            DictEntryWebView.NavigateToString(BuildDictEntryHtml(_activeWordLookup.Html, dark));
+            DictEntryWebView.NavigateToString(BuildDictEntryHtml(html, dark));
         }
-        catch { }
+        catch
+        {
+            if (_dictEntryInitialization?.IsFaulted == true) _dictEntryInitialization = null;
+            if (version == _dictEntryVersion) await SetFullDictEntryAsync(false);
+        }
+    }
+
+    private bool IsFullDictEntryVisible => _dictFullExpanded && WordCard.Visibility == Visibility.Visible;
+
+    private double MaxDictEntryHeight()
+    {
+        double height = BookStage.ActualHeight;
+        return Math.Max(1, Math.Min(height - 115, height * Math.Clamp(_library.Prefs.ForeignDefinitionHeightPercent, 20, 70) / 100));
+    }
+
+    private async Task InitializeDictEntryWebViewAsync()
+    {
+        var env = await ReaderWebViewHost.GetSharedEnvironmentAsync(_library.DataDir);
+        await DictEntryWebView.EnsureCoreWebView2Async(env);
+        var web = DictEntryWebView.CoreWebView2;
+        web.Settings.IsScriptEnabled = false;
+        web.Settings.AreDefaultContextMenusEnabled = false;
+        web.Settings.IsStatusBarEnabled = false;
+        web.Settings.IsWebMessageEnabled = false;
+        web.NewWindowRequested += (_, ev) => ev.Handled = true;
+        web.NavigationStarting += (_, ev) => _dictEntryNavigationId = ev.NavigationId;
+        web.NavigationCompleted += async (_, ev) =>
+        {
+            if (!IsFullDictEntryVisible || ev.NavigationId != _dictEntryNavigationId) return;
+            int version = _dictEntryVersion;
+            if (!ev.IsSuccess)
+            {
+                await SetFullDictEntryAsync(false);
+                return;
+            }
+
+            double height = MaxDictEntryHeight();
+            try
+            {
+                string measured = await web.ExecuteScriptAsync(
+                    "Math.ceil(Math.max(document.body.getBoundingClientRect().height, document.body.scrollHeight))");
+                if (JsonSerializer.Deserialize<double?>(measured) is double contentHeight && contentHeight > 0)
+                    height = Math.Min(contentHeight, MaxDictEntryHeight());
+            }
+            catch { }
+            if (version != _dictEntryVersion || !IsFullDictEntryVisible || ev.NavigationId != _dictEntryNavigationId) return;
+            DictEntryWebView.Height = height;
+            DictEntryWebView.Opacity = 1;
+            if (_activeWordMsg is not null) PositionOverlayCard(WordCard, _activeWordMsg.Rect, 356, 100 + height);
+        };
     }
 
     private static string BuildDictEntryHtml(string rawHtml, bool dark)

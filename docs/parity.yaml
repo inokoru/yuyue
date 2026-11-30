@@ -475,6 +475,29 @@ features:
         tests:
           - windows:Yuyue.Tests/CoreServicesTests.cs::BuiltInEcdict_LooksUpExactAndInflectedEnglishWords
 
+  - id: foreign.full_definition_prefs
+    title: 查词默认展开与完整释义最大高度
+    owner_layer: core+native
+    testing_ref: 一.9a
+    platforms:
+      mac:
+        status: done
+        tests:
+          - manual:testing.md#一.9a
+      ios:
+        status: done
+        tests:
+          - manual:testing.md#一.9a
+      android:
+        status: done
+        tests:
+          - rust:yuyue-core/src/mdict.rs::imported_definition_preview_keeps_more_than_eighty_characters
+          - manual:testing.md#一.9a
+      windows:
+        status: done
+        tests:
+          - manual:testing.md#一.9a
+
   - id: companion.qa_and_commands
     title: 书伴不剧透问答、斜杠指令与原文引用回跳
     owner_layer: native

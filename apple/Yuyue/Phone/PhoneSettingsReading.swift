@@ -757,6 +757,8 @@ struct PhoneForeign: View {
     @AppStorage(ForeignPrefs.levelKey) private var level = 3
     @AppStorage(ForeignPrefs.glossVocabKey) private var glossVocab = false
     @AppStorage(ForeignPrefs.aiTranslateKey) private var aiTranslate = true
+    @AppStorage(ForeignPrefs.expandDefinitionKey) private var expandDefinition = false
+    @AppStorage(ForeignPrefs.definitionHeightKey) private var definitionHeight = ForeignPrefs.defaultDefinitionHeight
 
     var body: some View {
         YYPage {
@@ -768,6 +770,22 @@ struct PhoneForeign: View {
                     YYSegments(items: [(ForeignPrefs.Accent.british, String(localized: "英音")), (ForeignPrefs.Accent.american, String(localized: "美音"))], selection: $accent, small: true)
                         .fixedSize(horizontal: true, vertical: false)
                 }
+                YYRow(title: String(localized: "点词时展开完整释义")) {
+                    YYSwitch(isOn: $expandDefinition, label: String(localized: "点词时展开完整释义"))
+                }
+                VStack(alignment: .leading, spacing: YYUI.s(4)) {
+                    let percent = (definitionHeight / 100).formatted(.percent)
+                    HStack {
+                        Text("完整释义最大高度").font(YYUI.font(11.5)).foregroundStyle(YYColor.t1)
+                        Spacer()
+                        Text(percent).font(YYUI.font(11).monospacedDigit()).foregroundStyle(YYColor.t2)
+                    }
+                    Slider(value: $definitionHeight, in: ForeignPrefs.definitionHeightRange, step: 5)
+                        .tint(YYTint.standard.fill)
+                        .accessibilityLabel(Text("完整释义最大高度"))
+                        .accessibilityValue(Text(percent))
+                }
+                .padding(.vertical, YYUI.s(8))
             }
             .padding(.bottom, YYUI.s(14))
             groupLabel(String(localized: "MDict 词典"))

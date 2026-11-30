@@ -38,6 +38,8 @@ public sealed class DevicePrefs
     // 外文阅读偏好（对齐 MacForeignSettings 默认值）
     public bool ForeignLookup { get; set; } = true;
     public bool ForeignSpeakOnLookup { get; set; } = true;
+    public bool ForeignExpandDefinition { get; set; }
+    public int ForeignDefinitionHeightPercent { get; set; } = 45;
     public string ForeignAccent { get; set; } = "uk"; // uk | us
     public bool ForeignMarkVocab { get; set; } = true;
     public bool ForeignGlossEnabled { get; set; } = true;

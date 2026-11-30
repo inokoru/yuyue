@@ -36,6 +36,7 @@ final class ReaderModel {
     var lookup: WordLookup? {
         didSet { syncBottomClearance() }
     }
+    var fullDefinitionShown = false
     /// This book's words in the 生词本, in reading order.
     var bookWords: [VocabWord] = []
     /// 双击一句只翻这一句.
