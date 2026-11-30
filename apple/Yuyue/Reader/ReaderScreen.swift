@@ -919,46 +919,66 @@ private struct TocList: View {
         } else {
             cards {
                 ForEach(model.marks, id: \.id) { mark in
-                    Button {
-                        model.go(to: mark)
-                        dismiss()
-                    } label: {
-                        VStack(alignment: .leading, spacing: YYUI.s(5)) {
-                            MarkText(mark: mark)
-                                .font(YYUI.font(12.5, design: .serif))
-                                .lineSpacing(YYUI.s(12.5) * 0.7)
-                                .foregroundStyle(YYColor.t1)
-                            if let note = mark.note {
-                                Text(note)
-                                    .font(.custom("Kaiti SC", size: YYUI.s(12)))
-                                    .foregroundStyle(tint.accent)
-                                    .padding(.leading, YYUI.s(9))
-                                    .overlay(alignment: .leading) { Rectangle().fill(tint.accent).frame(width: 1.5) }
-                            }
-                            Text(place(section: mark.section, sentence: Int(mark.start.sentence)))
-                                .font(YYUI.font(10)).monospacedDigit()
-                                .foregroundStyle(YYColor.t3)
-                                .lineLimit(1)
-                        }
-                        .padding(.vertical, YYUI.s(4))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        Button(mark.note == nil ? String(localized: "写想法") : String(localized: "改想法"), systemImage: "pencil") { thought = mark }
-                        Menu("换个样子", systemImage: "paintpalette") {
-                            ForEach(MarkStyle.colours + MarkStyle.lines, id: \.self) { style in
-                                Button(style.name) { model.setStyle(style, of: mark) }
-                            }
-                        }
-                        Button("删除划线", systemImage: "trash", role: .destructive) { model.deleteMark(mark) }
-                    }
-                    .swipeActions {
-                        Button("删除", role: .destructive) { model.deleteMark(mark) }
-                    }
+                    noteRow(mark)
                 }
             }
+        }
+    }
+
+    private func noteRow(_ mark: Mark) -> some View {
+        let editTitle = mark.note == nil ? String(localized: "写想法") : String(localized: "改想法")
+        return VStack(alignment: .leading, spacing: YYUI.s(4)) {
+            Button {
+                model.go(to: mark)
+                dismiss()
+            } label: {
+                VStack(alignment: .leading, spacing: YYUI.s(5)) {
+                    MarkText(mark: mark)
+                        .font(YYUI.font(12.5, design: .serif))
+                        .lineSpacing(YYUI.s(12.5) * 0.7)
+                        .foregroundStyle(YYColor.t1)
+                    if let note = mark.note {
+                        Text(note)
+                            .font(.custom("Kaiti SC", size: YYUI.s(12)))
+                            .foregroundStyle(tint.accent)
+                            .padding(.leading, YYUI.s(9))
+                            .overlay(alignment: .leading) { Rectangle().fill(tint.accent).frame(width: 1.5) }
+                    }
+                }
+                .padding(.vertical, YYUI.s(4))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            HStack {
+                Text(place(section: mark.section, sentence: Int(mark.start.sentence)))
+                    .monospacedDigit()
+                    .foregroundStyle(YYColor.t3)
+                    .lineLimit(1)
+                Spacer(minLength: YYUI.s(4))
+                Button(editTitle) { thought = mark }
+                    .foregroundStyle(tint.accent)
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .padding(.vertical, YYUI.s(6))
+            }
+            .font(YYUI.font(10))
+        }
+        .contextMenu {
+            Button(editTitle, systemImage: "pencil") { thought = mark }
+            Button("复制原文", systemImage: "doc.on.doc") { model.copyText(mark.text) }
+            if let note = mark.note {
+                Button("复制想法", systemImage: "doc.on.doc") { model.copyText(note) }
+            }
+            Menu("换个样子", systemImage: "paintpalette") {
+                ForEach(MarkStyle.colours + MarkStyle.lines, id: \.self) { style in
+                    Button(style.name) { model.setStyle(style, of: mark) }
+                }
+            }
+            Button("删除划线", systemImage: "trash", role: .destructive) { model.deleteMark(mark) }
+        }
+        .swipeActions {
+            Button("删除", role: .destructive) { model.deleteMark(mark) }
         }
     }
 

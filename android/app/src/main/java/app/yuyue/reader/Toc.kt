@@ -23,8 +23,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -48,6 +52,7 @@ import app.yuyue.design.YYSegments
 import app.yuyue.shelf.BookCover
 import app.yuyue.t
 import uniffi.yuyue_core.Mark
+import uniffi.yuyue_core.MarkStyle
 import uniffi.yuyue_core.SectionKind
 import uniffi.yuyue_core.TocItem
 import kotlin.math.roundToInt
@@ -367,11 +372,57 @@ private fun Marks(model: ReaderModel, edit: (Mark) -> Unit, dismiss: () -> Unit)
                     Text(model.place(m.section.toInt(), m.start.sentence.toInt()), style = YY.font(10f, tnum = true), color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Text(if (m.note == null) t("写想法") else t("改想法"), style = YY.font(10f), color = YY.tint.accent, modifier = Modifier.clickable { edit(m) }.padding(horizontal = 4.dp, vertical = 2.dp))
                     Text(t("删除"), style = YY.font(10f), color = YY.c.danger, modifier = Modifier.clickable { model.deleteMark(m) }.padding(horizontal = 4.dp, vertical = 2.dp))
+                    NoteActions(model, m)
                 }
             }
         }
     }
 }
+
+@Composable
+private fun NoteActions(model: ReaderModel, mark: Mark) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(Icons.more, t("更多"), tint = YY.c.t2, modifier = Modifier.size(18.dp))
+        }
+        DropdownMenu(expanded, { expanded = false }, containerColor = YY.c.card) {
+            DropdownMenuItem(
+                text = { Text(t("复制原文")) },
+                onClick = { expanded = false; model.copyText(mark.text) },
+            )
+            mark.note?.let { note ->
+                DropdownMenuItem(
+                    text = { Text(t("复制想法")) },
+                    onClick = { expanded = false; model.copyText(note) },
+                )
+            }
+            HorizontalDivider(color = YY.c.line)
+            Text(t("换个样子"), style = YY.font(11f), color = YY.c.t3, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+            for ((style, label) in noteStyles) {
+                DropdownMenuItem(
+                    text = { Text(t(label)) },
+                    trailingIcon = {
+                        if (style == mark.style) Icon(Icons.check, null, tint = YY.tint.accent)
+                    },
+                    onClick = {
+                        expanded = false
+                        if (style != mark.style) model.setStyle(style, mark)
+                    },
+                )
+            }
+        }
+    }
+}
+
+private val noteStyles = listOf(
+    MarkStyle.YELLOW to "黄色",
+    MarkStyle.BLUE to "蓝色",
+    MarkStyle.PINK to "粉色",
+    MarkStyle.WAVE to "波浪线",
+    MarkStyle.UNDERLINE to "下划线",
+    MarkStyle.DOTTED to "点线",
+)
 
 @Composable
 private fun Empty(title: String, detail: String, action: Pair<String, () -> Unit>? = null) {

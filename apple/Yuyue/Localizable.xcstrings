@@ -19173,12 +19173,32 @@
         }
       }
     },
+    "复制原文" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Quote"
+          }
+        }
+      }
+    },
     "复制发布页链接" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copy Release Page Link"
+          }
+        }
+      }
+    },
+    "复制想法" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Note"
           }
         }
       }

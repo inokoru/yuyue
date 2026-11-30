@@ -173,13 +173,17 @@ extension ReaderModel {
 
     func copySelection() {
         guard let text = selection?.text ?? openMark?.mark.text else { return }
+        dismissCards()
+        copyText(text)
+    }
+
+    func copyText(_ text: String) {
         #if os(macOS)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         #else
         UIPasteboard.general.string = text
         #endif
-        dismissCards()
         show(Library.Toast(icon: "doc.on.doc", title: String(localized: "已复制"), detail: "“\(text.prefix(16))”"))
     }
 

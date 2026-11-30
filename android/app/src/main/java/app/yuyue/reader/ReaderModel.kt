@@ -602,8 +602,12 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     fun copySelection() {
         val text = selection?.text ?: openMark?.mark?.text ?: return
-        (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("", text))
         dismissCards()
+        copyText(text)
+    }
+
+    fun copyText(text: String) {
+        (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("", text))
         show(Library.Toast(Library.Toast.Icon.Check, t("已复制"), "“${text.take(16)}”"))
     }
 

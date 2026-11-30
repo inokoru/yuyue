@@ -3,6 +3,7 @@ using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
@@ -706,7 +707,19 @@ public sealed partial class ReaderPaneView
                     Padding = new Thickness(12, 10, 12, 9),
                 };
                 var inner = new StackPanel { Spacing = 6 };
-                inner.Children.Add(BookVisuals.BuildHighlightedQuote(mk, p, dark, 12.5));
+                var quote = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                    Content = BookVisuals.BuildHighlightedQuote(mk, p, dark, 12.5),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Padding = new Thickness(0),
+                    UseSystemFocusVisuals = true,
+                };
+                AutomationProperties.SetName(quote, mk.Text);
+                AutomationProperties.SetHelpText(quote, L10n.T("回到书里这一页"));
+                quote.Click += (_, _) => JumpTo(mk.Section, (int)mk.Start.Sentence);
+                inner.Children.Add(quote);
 
                 if (!string.IsNullOrWhiteSpace(mk.Note))
                 {
@@ -716,49 +729,131 @@ public sealed partial class ReaderPaneView
                         FontSize = 12,
                         Foreground = ThemeHelper.Brush(p.T2),
                         TextWrapping = TextWrapping.Wrap,
+                        IsTextSelectionEnabled = true,
                     }));
                 }
 
-                var foot = new Grid();
+                var foot = new Grid { ColumnSpacing = 4 };
+                foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 foot.Children.Add(new TextBlock
                 {
                     Text = L10n.T($"第 {mk.Section + 1} 节"),
                     FontSize = 10.5,
                     Foreground = ThemeHelper.Brush(p.T3),
                     VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
                 });
-                var acts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right };
-                var shareBtn = new Button { Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"], Content = L10n.T("书摘"), FontSize = 11, MinHeight = 20, Padding = new Thickness(5, 0, 5, 0) };
+                var acts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+                Button ActionButton(string label) => new()
+                {
+                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                    Content = L10n.T(label),
+                    FontSize = 11,
+                    MinHeight = 24,
+                    Padding = new Thickness(5, 0, 5, 0),
+                    UseSystemFocusVisuals = true,
+                };
+                var editBtn = ActionButton(string.IsNullOrWhiteSpace(mk.Note) ? "写想法" : "改想法");
+                editBtn.Foreground = ThemeHelper.Brush(tc.Accent);
+                editBtn.Click += async (_, _) => await OpenThoughtEditorAsync(mk);
+                var shareBtn = ActionButton("书摘");
                 shareBtn.Click += async (_, _) =>
                 {
                     if (RootGrid.XamlRoot is { } xr)
                         await QuoteShareDialog.ShowAsync(_ownerWindow, xr, mk.Text, mk.Note, _detail.Summary.Title, _detail.Summary.Authors.FirstOrDefault(), _detail.Summary.CoverPath, library: _library);
                 };
-                var delBtn = new Button { Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"], Content = L10n.T("删"), Foreground = ThemeHelper.Brush(p.Danger), FontSize = 11, MinHeight = 20, Padding = new Thickness(5, 0, 5, 0) };
-                string mkId = mk.Id;
+                var delBtn = ActionButton("删");
+                delBtn.Foreground = ThemeHelper.Brush(p.Danger);
+                AutomationProperties.SetName(delBtn, L10n.T("删除划线"));
                 delBtn.Click += (_, _) =>
                 {
-                    _library.DeleteMark(_bookId, mkId);
-                    _ = RefreshSectionOverlaysAsync();
-                    RenderRightPane();
+                    _library.DeleteMark(_bookId, mk.Id);
+                    RefreshMarkViews();
                 };
+                var moreBtn = ActionButton("更多");
+                moreBtn.Content = YYIcons.Make("more", 14, ThemeHelper.Brush(p.T2));
+                AutomationProperties.SetName(moreBtn, L10n.T("更多"));
+                ToolTipService.SetToolTip(moreBtn, L10n.T("更多"));
+                moreBtn.Click += (_, _) => BuildNoteActions(mk).ShowAt(moreBtn);
+                acts.Children.Add(editBtn);
                 acts.Children.Add(shareBtn);
                 acts.Children.Add(delBtn);
+                acts.Children.Add(moreBtn);
+                Grid.SetColumn(acts, 1);
                 foot.Children.Add(acts);
                 inner.Children.Add(foot);
 
                 card.Child = inner;
-                uint secCap = mk.Section;
-                int sentCap = (int)mk.Start.Sentence;
-                card.PointerPressed += (_, e) =>
-                {
-                    if (e.GetCurrentPoint(card).Properties.IsLeftButtonPressed)
-                        JumpTo(secCap, sentCap);
-                };
                 stack.Children.Add(card);
             }
         }
         return new ScrollViewer { Content = stack };
+    }
+
+    private MenuFlyout BuildNoteActions(Mark mark)
+    {
+        var menu = new MenuFlyout();
+        void AddCopy(string label, string text)
+        {
+            var item = new MenuFlyoutItem { Text = L10n.T(label) };
+            item.Click += (_, _) =>
+            {
+                var data = new DataPackage();
+                data.SetText(text);
+                Clipboard.SetContent(data);
+                ShowReaderAlert("已复制");
+            };
+            menu.Items.Add(item);
+        }
+
+        AddCopy("复制原文", mark.Text);
+        if (!string.IsNullOrWhiteSpace(mark.Note))
+            AddCopy("复制想法", mark.Note);
+
+        var styles = new MenuFlyoutSubItem { Text = L10n.T("换个样子") };
+        foreach (var (style, label) in new[]
+        {
+            (MarkStyle.Yellow, "黄色"),
+            (MarkStyle.Blue, "蓝色"),
+            (MarkStyle.Pink, "粉色"),
+            (MarkStyle.Wave, "波浪线"),
+            (MarkStyle.Underline, "下划线"),
+            (MarkStyle.Dotted, "点线"),
+        })
+        {
+            var item = new RadioMenuFlyoutItem { Text = L10n.T(label), IsChecked = mark.Style == style };
+            item.Click += (_, _) =>
+            {
+                if (mark.Style == style) return;
+                try
+                {
+                    _library.SetMarkStyle(_bookId, mark.Id, style);
+                    DismissOverlays();
+                    RefreshMarkViews();
+                }
+                catch (Exception ex)
+                {
+                    ShowReaderAlert($"{L10n.T("保存失败")} · {ex.Message}");
+                }
+            };
+            styles.Items.Add(item);
+        }
+        menu.Items.Add(styles);
+        return menu;
+    }
+
+    private void RefreshMarkViews()
+    {
+        _ = RefreshSectionOverlaysAsync();
+        if (!_rightPaneOpen || _rightPaneTab != "notes") return;
+
+        var offset = (RightPaneBody.Children.FirstOrDefault() as ScrollViewer)?.VerticalOffset ?? 0;
+        var notes = BuildBookNotesPane(CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme()));
+        if (offset > 0)
+            notes.Loaded += (_, _) => notes.ChangeView(null, offset, null, disableAnimation: true);
+        RightPaneBody.Children.Clear();
+        RightPaneBody.Children.Add(notes);
     }
 
     private Grid BuildCompanionPane(bool dark)

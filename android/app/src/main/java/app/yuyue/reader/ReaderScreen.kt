@@ -1318,7 +1318,7 @@ fun ThoughtDialog(initial: String, quote: String? = null, done: (String?) -> Uni
                     }
                 }
                 OutlinedTextField(
-                    text, { text = it }, minLines = 3,
+                    text, { text = it }, minLines = 3, maxLines = 6,
                     placeholder = { Text(t("想法…")) },
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 )

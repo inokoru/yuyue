@@ -1159,31 +1159,29 @@ public sealed partial class ReaderPaneView
         }
 
         DismissOverlays();
-        _ = RefreshSectionOverlaysAsync();
-        if (_rightPaneOpen && _rightPaneTab == "notes") RenderRightPane();
+        RefreshMarkViews();
     }
 
-    private async void AddThought_Click(object sender, RoutedEventArgs e)
-    {
-        try { await PromptEditThoughtAsync(); }
-        catch (Exception ex) { Debug.WriteLine($"[ReaderPaneView] AddThought error: {ex}"); }
-    }
+    private async void AddThought_Click(object sender, RoutedEventArgs e) => await OpenThoughtEditorAsync();
 
     private async void SelectionNote_Pressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+        => await OpenThoughtEditorAsync();
+
+    private async Task OpenThoughtEditorAsync(Mark? mark = null)
     {
-        try { await PromptEditThoughtAsync(); }
-        catch (Exception ex) { Debug.WriteLine($"[ReaderPaneView] SelectionNote error: {ex}"); }
+        try { await PromptEditThoughtAsync(mark); }
+        catch (Exception ex) { ShowReaderAlert($"{L10n.T("保存失败")} · {ex.Message}"); }
     }
 
-    private async Task PromptEditThoughtAsync()
+    private async Task PromptEditThoughtAsync(Mark? mark)
     {
         if (RootGrid.XamlRoot is not { } xr) return;
-        var capturedMark = _editingMark;
+        var capturedMark = mark ?? _editingMark;
         var capturedSelection = _activeSelection;
         uint capturedSection = _currentSection;
         string initialNote = capturedMark?.Note ?? "";
         string quote = capturedMark?.Text ?? capturedSelection?.Text ?? "";
-        if (string.IsNullOrWhiteSpace(quote)) return;
+        if (capturedMark is null && string.IsNullOrWhiteSpace(quote)) return;
 
         bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
         var noteBox = new TextBox
@@ -1193,7 +1191,15 @@ public sealed partial class ReaderPaneView
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
             MinHeight = 96,
+            MaxHeight = 240,
         };
+        ScrollViewer.SetVerticalScrollBarVisibility(noteBox, ScrollBarVisibility.Auto);
+        var errorText = L10n.Skip(new TextBlock
+        {
+            Foreground = ThemeHelper.Brush(ThemeHelper.Palette(dark).Danger),
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed,
+        });
         var dlg = new ContentDialog
         {
             XamlRoot = xr,
@@ -1210,27 +1216,42 @@ public sealed partial class ReaderPaneView
                 {
                     L10n.Skip(new TextBlock { Text = quote, FontSize = 12.5, Opacity = 0.72, MaxLines = 3, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis }),
                     noteBox,
+                    errorText,
                 },
             },
         };
+        dlg.Opened += (_, _) => noteBox.Focus(FocusState.Programmatic);
+        dlg.PrimaryButtonClick += (_, args) =>
+        {
+            if (_disposed) return;
+            var text = noteBox.Text.Trim();
+            string? note = text.Length == 0 ? null : text;
+            try
+            {
+                if (capturedMark is { } existing)
+                {
+                    if (note != existing.Note)
+                        _library.SetMarkNote(_bookId, existing.Id, note);
+                }
+                else if (capturedSelection is { } sel)
+                {
+                    _library.AddMark(
+                        _bookId, capturedSection,
+                        new TextPoint((uint)sel.Start.S, (uint)sel.Start.O),
+                        new TextPoint((uint)sel.End.S, (uint)sel.End.O),
+                        sel.Text, MarkStyle.Yellow, note);
+                }
+            }
+            catch (Exception ex)
+            {
+                args.Cancel = true;
+                errorText.Text = $"{L10n.T("保存失败")} · {ex.Message}";
+                errorText.Visibility = Visibility.Visible;
+            }
+        };
         if (await dlg.ShowSafeAsync(_library.Prefs.Tint) != ContentDialogResult.Primary || _disposed) return;
-
-        string note = (noteBox.Text ?? "").Trim();
-        if (capturedMark is { } existing)
-        {
-            _library.SetMarkNote(_bookId, existing.Id, string.IsNullOrEmpty(note) ? null : note);
-        }
-        else if (capturedSelection is { } sel)
-        {
-            _library.AddMark(
-                _bookId, capturedSection,
-                new TextPoint((uint)sel.Start.S, (uint)sel.Start.O),
-                new TextPoint((uint)sel.End.S, (uint)sel.End.O),
-                sel.Text, MarkStyle.Yellow, string.IsNullOrEmpty(note) ? null : note);
-        }
         DismissOverlays();
-        _ = RefreshSectionOverlaysAsync();
-        if (_rightPaneOpen && _rightPaneTab == "notes") RenderRightPane();
+        RefreshMarkViews();
     }
 
     private void DeleteOpenMark_Click(object sender, RoutedEventArgs e)
@@ -1754,7 +1775,7 @@ public sealed partial class ReaderPaneView
 
         if (_editingMark is { } existingMark)
         {
-            AddItem(string.IsNullOrWhiteSpace(existingMark.Note) ? "写想法…" : "改想法…", () => _ = PromptEditThoughtAsync());
+            AddItem(string.IsNullOrWhiteSpace(existingMark.Note) ? "写想法…" : "改想法…", () => _ = OpenThoughtEditorAsync(existingMark));
             AddItem("复制", () => CopySelection_Click(this, new RoutedEventArgs()));
             AddItem("分享…", async () =>
             {
@@ -1772,7 +1793,7 @@ public sealed partial class ReaderPaneView
             AddItem("划波浪线", () => ApplySelectionStyle(MarkStyle.Wave));
             AddItem("划下划线", () => ApplySelectionStyle(MarkStyle.Underline));
             menu.Items.Add(new MenuFlyoutSeparator());
-            AddItem("想法…", () => _ = PromptEditThoughtAsync());
+            AddItem("想法…", () => _ = OpenThoughtEditorAsync());
             AddItem("从这听", () => SpeakFromSelection_Click(this, new RoutedEventArgs()));
             AddItem("问书伴", () => AskSelection_Click(this, new RoutedEventArgs()));
             AddItem("翻译", () => TranslateSelection_Click(this, new RoutedEventArgs()));

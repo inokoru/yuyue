@@ -1550,5 +1550,6 @@
   "WebDAV（坚果云、群晖、Nextcloud…）": "WebDAV (Jianguoyun, Synology, Nextcloud…)",
   "Windows 11 窗口与标签页": "Windows 11 Windows & Tabs",
   "Windows 快捷键速查表": "Windows Keyboard Shortcuts",
-  "Windows 文件格式关联 (.epub / .pdf / .txt / .mobi / .azw3)": "Windows File Associations (.epub / .pdf / .txt / .mobi / .azw3)"
+  "Windows 文件格式关联 (.epub / .pdf / .txt / .mobi / .azw3)": "Windows File Associations (.epub / .pdf / .txt / .mobi / .azw3)",
+  "保存失败": "Couldn’t save"
 }

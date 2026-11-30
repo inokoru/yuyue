@@ -1791,33 +1791,48 @@ private struct NoteList: View {
     private func item(_ mark: Mark) -> some View {
         let label = pageLabel(model, section: mark.section, sentence: Int(mark.start.sentence))
         let here = label.hasSuffix(String(localized: "这一页"))
-        return Button { model.go(to: mark) } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(label)
-                    .font(.yy(size: 10.5, weight: here ? .semibold : .regular))
-                    .foregroundStyle(here ? tint.accent : YYColor.t3)
-                MarkText(mark: mark)
-                    .font(YYUI.serif(13))
-                    .foregroundStyle(YYColor.t1)
-                    .lineSpacing(5)
-                    .multilineTextAlignment(.leading)
-                if let note = mark.note {
-                    Text(note)
-                        .font(.custom("Kaiti SC", size: 12.5).italic())
-                        .foregroundStyle(tint.accent)
-                        .padding(.leading, 10)
-                        .overlay(alignment: .leading) { Rectangle().fill(tint.accent).frame(width: 1.5) }
-                        .padding(.top, 2)
+        let editTitle = mark.note == nil ? String(localized: "写想法") : String(localized: "改想法")
+        return VStack(alignment: .leading, spacing: 8) {
+            Button { model.go(to: mark) } label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    MarkText(mark: mark)
+                        .font(YYUI.serif(13))
+                        .foregroundStyle(YYColor.t1)
+                        .lineSpacing(5)
+                        .multilineTextAlignment(.leading)
+                    if let note = mark.note {
+                        Text(note)
+                            .font(.custom("Kaiti SC", size: 12.5).italic())
+                            .foregroundStyle(tint.accent)
+                            .padding(.leading, 10)
+                            .overlay(alignment: .leading) { Rectangle().fill(tint.accent).frame(width: 1.5) }
+                            .padding(.top, 2)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
             }
-            .padding(.vertical, 12)
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            HStack {
+                Text(label)
+                    .foregroundStyle(here ? tint.accent : YYColor.t3)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button(editTitle) { edit(mark) }
+                    .foregroundStyle(tint.accent)
+                    .buttonStyle(.plain)
+                    .fixedSize()
+            }
+            .font(.yy(size: 10.5, weight: here ? .semibold : .regular))
         }
-        .buttonStyle(.plain)
+        .padding(.vertical, 12)
+        .padding(.horizontal, 4)
         .contextMenu {
-            Button(mark.note == nil ? String(localized: "写想法…") : String(localized: "改想法…")) { edit(mark) }
+            Button(editTitle) { edit(mark) }
+            Button("复制原文") { model.copyText(mark.text) }
+            if let note = mark.note {
+                Button("复制想法") { model.copyText(note) }
+            }
             Menu("换个样子") {
                 ForEach(MarkStyle.colours + MarkStyle.lines, id: \.self) { style in
                     Button(style.name) { model.setStyle(style, of: mark) }

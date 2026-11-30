@@ -505,7 +505,7 @@ features:
 
   # ==================== 六、笔记与导出 ====================
   - id: notes.highlights_and_thoughts
-    title: 多样式划线、想法、今日回顾与书摘卡片
+    title: 多样式划线、想法、今日回顾与书摘卡片（阅读器笔记支持改样式、改想法与复制）
     owner_layer: core+reader+native
     testing_ref: 一.7-8
     platforms:
@@ -520,11 +520,13 @@ features:
         tests:
           - rust:yuyue-core/src/notes.rs::marks_bookmarks_search_and_time
           - conformance:03-marks-search-and-delete-undo
+          - midscene:03-highlight-thought-and-export.yaml
       android:
         status: done
         tests:
           - rust:yuyue-core/src/notes.rs::marks_bookmarks_search_and_time
           - conformance:03-marks-search-and-delete-undo
+          - midscene:03-highlight-thought-and-export.yaml
       windows:
         status: done
         tests:
