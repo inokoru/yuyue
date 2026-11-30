@@ -8,6 +8,12 @@
             "state" : "translated",
             "value" : "This citation has no book link."
           }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個引用沒有可開啟的原書連結。"
+          }
         }
       }
     },
@@ -17,6 +23,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This citation has no exact location."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個引用沒有精確位置。"
           }
         }
       }
@@ -28,6 +40,12 @@
             "state" : "translated",
             "value" : "The cited book hasn’t been imported on this device."
           }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原書尚未匯入這台裝置。"
+          }
         }
       }
     },
@@ -38,6 +56,12 @@
             "state" : "translated",
             "value" : "View Passage →"
           }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看原文 →"
+          }
         }
       }
     },
@@ -47,6 +71,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No chapter titles match “%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有標題裡帶「%@」的章節"
           }
         }
       }
@@ -79574,6 +79604,12 @@
             "state" : "translated",
             "value" : "繁體中文"
           }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traditional Chinese"
+          }
         }
       }
     },
@@ -79749,6 +79785,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Default typography; override per book in Reader Aa"
+          }
+        }
+      }
+    },
+    "本句" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sentence"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本句"
+          }
+        }
+      }
+    },
+    "本章" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chapter"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本章"
+          }
+        }
+      }
+    },
+    "本集" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Episode"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本集"
           }
         }
       }
