@@ -43,7 +43,7 @@ struct MacSettings: View {
             VStack(spacing: 0) {
                 if page == .listening, ListeningFocus.shared.source != nil {
                     // One source's voices: no page title, and it scrolls only its own list.
-                    ListeningPage()
+                    ListeningPage(library: library)
                         .padding(.leading, 24)
                         .padding(.trailing, 24)
                         .padding(.top, 24)
@@ -222,7 +222,7 @@ struct MacSettings: View {
             case .general: GeneralSettings()
             case .appearance: AppearanceSettings()
             case .reading: ReadingSettings(library: library)
-            case .listening: ListeningPage()
+            case .listening: ListeningPage(library: library)
             case .foreign: ForeignSettings(library: library)
             case .companion: CompanionSettings(library: library)
             case .notes: NoteExportSettings()
@@ -277,7 +277,7 @@ struct MacSettings: View {
         switch item.anchor {
         case .listeningCloneVoice:
             ListeningFocus.shared.open(.neural)
-        case .listeningSources, .listeningAddSource, .listeningRate:
+        case .listeningSources, .listeningAddSource, .listeningRate, .listeningHighlight:
             ListeningFocus.shared.close()
         case .syncICloud:
             SyncFocus.shared.selected = .icloud
@@ -1284,6 +1284,8 @@ private struct ReadingSettings: View {
     @State private var renamingPaper: CustomPaper?
     @State private var newPaperName = ""
     @State private var confirming: YYConfirm?
+    @State private var colorRulesShown = false
+    @State private var colorRuleCount = 0
 
     var body: some View {
         let resolved = PaperAppearance.shared.resolve(settings)
@@ -1447,6 +1449,13 @@ private struct ReadingSettings: View {
                     SettingsSwitch(isOn: Binding(get: { settings.compress }, set: { v in change { $0.compress = v } }))
                 }
                 .settingsAnchor(.readingCompressPunctuation)
+                SettingsRow(String(localized: "着色规则"), detail: String(localized: "按符号、词句或正则给正文着色，如修改“”内对话颜色")) {
+                    Button(colorRuleCount > 0 ? String(localized: "\(colorRuleCount) 条生效…") : String(localized: "设置规则…")) {
+                        colorRulesShown = true
+                    }
+                    .lineLimit(1).fixedSize()
+                }
+                .settingsAnchor(.readingColorRules)
             }
             SettingsHeading(String(localized: "沉浸阅读"))
             SettingsCard {
@@ -1479,6 +1488,16 @@ private struct ReadingSettings: View {
             settings = (try? library.core.readerSettings()) ?? .standard
             defaultScript = try? library.core.defaultScript()
             row = FontRow.ids()
+            colorRuleCount = ((try? library.core.colorRules(book: nil)) ?? []).filter(\.enabled).count
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .colorRulesChanged)) { _ in
+            colorRuleCount = ((try? library.core.colorRules(book: nil)) ?? []).filter(\.enabled).count
+        }
+        .sheet(isPresented: $colorRulesShown) {
+            ColorRulesView(core: library.core, bookID: nil, bookTitle: nil, done: {
+                colorRulesShown = false
+            })
+            .buttonStyle(.automatic)
         }
         .onReceive(NotificationCenter.default.publisher(for: FontRow.changed)) { _ in row = FontRow.ids() }
         // 撤销 in 最近改过 writes the old value back.

@@ -44,6 +44,17 @@ export type Message =
       text: string | null;
       rect: { x: number; y: number; width: number; height: number } | null;
     }
+  /** 划线手柄拖动中: native hides the floating card while the reader resizes a highlight. */
+  | { type: 'markDrag'; id: string; dragging: boolean }
+  /** 划线范围已调整: new start/end points, extracted text, and updated viewport rect. */
+  | {
+      type: 'markRange';
+      id: string;
+      start: { s: number; o: number };
+      end: { s: number; o: number };
+      text: string;
+      rect: { x: number; y: number; width: number; height: number } | null;
+    }
   | { type: 'activePage'; sentence: number; page: number }
   /** 气泡: the avatar or name of bubble `line` (its index in setBubbles' list) was clicked, or one
    *  of the names an unsure bubble offers (`choice`; '' for 别人…). */

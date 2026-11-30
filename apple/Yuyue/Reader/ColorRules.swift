@@ -1,0 +1,2039 @@
+import SwiftUI
+import YuyueCore
+
+// MARK: - Helpers
+
+extension ColorRuleKind {
+    var title: String {
+        switch self {
+        case .pair: String(localized: "符号包裹")
+        case .keyword: String(localized: "指定词句")
+        case .regex: String(localized: "正则表达式")
+        }
+    }
+}
+
+extension ColorRuleStyle {
+    var title: String {
+        switch self {
+        case .text: String(localized: "纯变色")
+        case .tint: String(localized: "淡底色")
+        case .underline: String(localized: "细下划线")
+        }
+    }
+
+    var css: String {
+        switch self {
+        case .text: "text"
+        case .tint: "tint"
+        case .underline: "underline"
+        }
+    }
+}
+
+extension ColorRule {
+    var displayTitle: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        switch kind {
+        case .pair:
+            return "\(pattern)…\(close)"
+        case .keyword, .regex:
+            return pattern
+        }
+    }
+
+    var badgeGlyph: String {
+        switch kind {
+        case .pair:
+            let o = pattern.prefix(1)
+            let c = close.prefix(1)
+            return includeDelimiters ? "\(o)文\(c)" : "文字"
+        case .keyword:
+            let p = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+            return p.isEmpty ? "词" : String(p.prefix(2))
+        case .regex:
+            return ".*"
+        }
+    }
+
+    var patternSummary: String {
+        switch kind {
+        case .pair:
+            return "\(pattern)…\(close)"
+        case .keyword, .regex:
+            return pattern
+        }
+    }
+}
+
+private struct QuickPairPreset: Identifiable {
+    let open: String
+    let close: String
+    let label: String
+    let defaultName: String
+    var id: String { "\(open)\(close)" }
+}
+
+private let QUICK_PAIRS: [QuickPairPreset] = [
+    .init(open: "“", close: "”", label: "“ ”", defaultName: String(localized: "双引号对话")),
+    .init(open: "「", close: "」", label: "「 」", defaultName: String(localized: "直角引号对话")),
+    .init(open: "『", close: "』", label: "『 』", defaultName: String(localized: "双直角引号")),
+    .init(open: "《", close: "》", label: "《 》", defaultName: String(localized: "书名号")),
+    .init(open: "（", close: "）", label: "（ ）", defaultName: String(localized: "括号注释")),
+    .init(open: "【", close: "】", label: "【 】", defaultName: String(localized: "方括号提示")),
+    .init(open: "\"", close: "\"", label: "\" \"", defaultName: String(localized: "英文双引号")),
+]
+
+// MARK: - Reactive Draft State for In-Sheet Rule Editor
+
+@MainActor @Observable
+private final class ColorRuleDraft {
+    let token = UUID()
+    var rule: ColorRule
+    var preview: ColorRulePreview?
+    var detail: BookDetail?
+    var previewDark: Bool
+    let originalBook: String?
+
+    init(rule: ColorRule, dark: Bool) {
+        self.rule = rule
+        self.previewDark = dark
+        self.originalBook = rule.book
+    }
+
+    var isNew: Bool { rule.id.isEmpty }
+
+    var canSave: Bool {
+        guard preview?.error == nil else { return false }
+        switch rule.kind {
+        case .pair: return !rule.pattern.isEmpty && !rule.close.isEmpty
+        case .keyword, .regex: return !rule.pattern.isEmpty
+        }
+    }
+}
+
+// MARK: - ColorRulesView (Single-Sheet In-Place Navigation — Zero Nested Sheets)
+
+/// 着色规则: lets readers define ordered rules that color text matching delimiter pairs (e.g. “…”),
+/// keywords, or regular expressions, for one book or all books, with instant zero-reload updates.
+/// Uses a single modal sheet with pinned header/footer and directional in-place transitions across
+/// list / editor / common presets — never stacking a second sheet on top.
+struct ColorRulesView: View {
+    let core: YuyueCore
+    /// Nil when opened from global Settings → 阅读 (manages all-book rules directly).
+    let bookID: String?
+    let bookTitle: String?
+    var back: (() -> Void)? = nil
+    var done: (() -> Void)? = nil
+
+    enum Scope: Hashable { case book, all }
+
+    private enum Route {
+        case list
+        case edit(ColorRuleDraft)
+        case common
+
+        var id: String {
+            switch self {
+            case .list: "list"
+            case .edit(let draft): "edit-\(draft.token.uuidString)"
+            case .common: "common"
+            }
+        }
+
+        var isList: Bool {
+            if case .list = self { return true }
+            return false
+        }
+    }
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var scope: Scope
+    @State private var route: Route = .list
+    @State private var goingForward = true
+    @State private var editFromCommon = false
+    @State private var mine: [ColorRule] = []
+    @State private var shared: [ColorRule] = []
+    @State private var failure: String?
+    @State private var confirming: YYConfirm?
+    @State private var toast: Library.Toast?
+    @State private var listContentHeight: CGFloat = 0
+    #if os(macOS)
+    @State private var macDraft: ColorRuleDraft?
+    @State private var macShowsCommon = false
+    @State private var saveFeedback = YYSaveFeedback()
+    #else
+    @State private var sheetDetent: PresentationDetent = .medium
+    #endif
+
+    init(core: YuyueCore, bookID: String? = nil, bookTitle: String? = nil, back: (() -> Void)? = nil, done: (() -> Void)? = nil) {
+        self.core = core
+        self.bookID = bookID
+        self.bookTitle = bookTitle
+        self.back = back
+        self.done = done
+        _scope = State(initialValue: bookID != nil ? .book : .all)
+    }
+
+    private var rules: [ColorRule] {
+        (bookID != nil && scope == .book) ? mine : shared
+    }
+
+    private var activeBookTarget: String? {
+        (bookID != nil && scope == .book) ? bookID : nil
+    }
+
+    private var routeTransition: AnyTransition {
+        if YYMotion.reduce { return .opacity }
+        let dx: CGFloat = 18
+        return .asymmetric(
+            insertion: .opacity.combined(with: .offset(x: goingForward ? dx : -dx)),
+            removal: .opacity.combined(with: .offset(x: goingForward ? -dx : dx))
+        )
+    }
+
+    private var activeNavTitle: String {
+        switch route {
+        case .list:
+            return String(localized: "着色规则")
+        case .edit(let draft):
+            return draft.isNew ? String(localized: "新建着色规则") : String(localized: "编辑着色规则")
+        case .common:
+            return String(localized: "常用着色规则")
+        }
+    }
+
+    var body: some View {
+        #if os(macOS)
+        Group {
+            if let done {
+                macTwoColumnStudio(done: done)
+                    .frame(width: YYUI.s(756), height: YYUI.s(648))
+                    .background(YYColor.bg)
+                    .paperWindow()
+                    .background(MacPaperSize(width: YYUI.s(756), height: YYUI.s(648)))
+                    .onAppear {
+                        load()
+                        syncMacSelection(reset: true)
+                    }
+                    .onChange(of: scope) {
+                        syncMacSelection(reset: true)
+                    }
+            } else {
+                singleColumnBody
+                    .onAppear(perform: load)
+            }
+        }
+        .overlay(alignment: .top) { toastOverlay }
+        .yyToastMotion(value: toast?.id)
+        .yyConfirm($confirming)
+        .yyNotice(String(localized: "没能改好"), message: failure ?? "",
+                  isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }))
+        #else
+        singleColumnBody
+            .toolbar(done == nil ? .visible : .hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(activeNavTitle)
+            .navigationBarBackButtonHidden(done == nil && !route.isList)
+            .presentationDetents([.medium, .large], selection: $sheetDetent)
+            .presentationDragIndicator(.visible)
+            .toolbar {
+                if done == nil {
+                    if !route.isList {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {
+                                popFromSubpage()
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "chevron.left")
+                                        .font(.system(size: 14, weight: .semibold))
+                                    Text(editFromCommon ? String(localized: "常用规则") : String(localized: "着色规则"))
+                                }
+                            }
+                        }
+                    } else {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button("添加规则", systemImage: "plus") { openEditor(for: blank) }
+                        }
+                    }
+                }
+            }
+            .overlay(alignment: .top) { toastOverlay }
+            .yyToastMotion(value: toast?.id)
+            .yyConfirm($confirming)
+            .yyNotice(String(localized: "没能改好"), message: failure ?? "",
+                      isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }))
+            .onAppear(perform: load)
+        #endif
+    }
+
+    @ViewBuilder
+    private var toastOverlay: some View {
+        if let toast {
+            UndoToast(
+                toast: toast,
+                undo: { undoToast() },
+                dismiss: { self.toast = nil }
+            )
+            .padding(.top, 10)
+            .transition(UndoToast.transition)
+            .id(toast.id)
+        }
+    }
+
+    private var singleColumnBody: some View {
+        VStack(spacing: 0) {
+            if let done {
+                headerBand(done: done)
+            }
+
+            bodyBand
+
+            if let done {
+                footerBand(done: done)
+            } else if case .edit(let draft) = route {
+                Rectangle().fill(YYColor.line).frame(height: 0.5)
+                editorFooter(draft: draft)
+                    .background(YYColor.bg)
+            }
+        }
+        .background(YYColor.bg)
+    }
+
+    // MARK: - Pinned Header Band
+
+    @ViewBuilder
+    private func headerBand(done: @escaping () -> Void) -> some View {
+        let subtitle: String? = switch route {
+        case .list:
+            bookTitle ?? String(localized: "作用于全部书")
+        case .edit:
+            bookTitle
+        case .common:
+            activeBookTarget != nil ? (bookTitle ?? String(localized: "这本书")) : String(localized: "全部书")
+        }
+        let headerBack: (() -> Void)? = route.isList ? back : { popFromSubpage() }
+
+        YYSheetHeader(
+            title: activeNavTitle,
+            subtitle: subtitle,
+            back: headerBack,
+            close: done
+        )
+        .padding(.leading, YYUI.s(headerBack == nil ? 20 : 14))
+        .padding(.trailing, YYUI.s(16))
+        .padding(.top, YYUI.sheetTop)
+        .padding(.bottom, YYUI.s(8))
+    }
+
+    // MARK: - Active Body Band (Directional In-Place Transition)
+
+    @ViewBuilder
+    private var bodyBand: some View {
+        ZStack(alignment: .top) {
+            switch route {
+            case .list:
+                rulesList
+                    .id("list")
+                    .transition(routeTransition)
+            case .edit(let draft):
+                editorScroll(draft: draft)
+                    .id(route.id)
+                    .transition(routeTransition)
+            case .common:
+                commonScroll
+                    .id("common")
+                    .transition(routeTransition)
+            }
+        }
+        .clipped()
+    }
+
+    // MARK: - Pinned Footer Band
+
+    @ViewBuilder
+    private func footerBand(done: @escaping () -> Void) -> some View {
+        switch route {
+        case .list:
+            YYSheetFooter(
+                extraTitle: String(localized: "＋ 常用规则"),
+                extra: { openCommon() },
+                primaryTitle: String(localized: "好了"),
+                onPrimary: done
+            )
+        case .edit(let draft):
+            editorFooter(draft: draft)
+        case .common:
+            YYSheetFooter(
+                meta: String(localized: "点「使用」进入编辑详情，确认后再保存"),
+                primaryTitle: String(localized: "返回列表"),
+                onPrimary: { popToList() }
+            )
+        }
+    }
+
+    private func editorFooter(draft: ColorRuleDraft) -> some View {
+        HStack(spacing: YYUI.s(8)) {
+            if !draft.isNew {
+                Button("删掉") {
+                    confirmDelete(draft.rule) {
+                        deleteDraft(draft)
+                    }
+                }
+                .font(YYUI.font(12, .medium))
+                .foregroundStyle(YYColor.danger)
+                .buttonStyle(.plain)
+            }
+            Spacer(minLength: YYUI.s(8))
+            Button("取消") {
+                popFromSubpage()
+            }
+            .buttonStyle(YYButtonStyle(kind: .ghost))
+            Button("保存") {
+                saveDraft(draft)
+            }
+            .buttonStyle(YYButtonStyle(kind: .main, hint: macSaveHint))
+            .disabled(!draft.canSave)
+            .keyboardShortcut(.return, modifiers: .command)
+        }
+        .padding(.horizontal, YYUI.s(20))
+        .padding(.top, YYUI.s(12))
+        .padding(.bottom, YYUI.s(16))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var macSaveHint: String? {
+        #if os(macOS)
+        "⌘↩"
+        #else
+        nil
+        #endif
+    }
+
+    // MARK: - Route Navigation Helpers
+
+    private func openEditor(for rule: ColorRule, fromCommon: Bool = false) {
+        let draft = ColorRuleDraft(rule: rule, dark: scheme == .dark)
+        editFromCommon = fromCommon
+        goingForward = true
+        #if os(iOS)
+        sheetDetent = .large
+        #endif
+        withAnimation(YYMotion.standard) {
+            route = .edit(draft)
+        }
+    }
+
+    private func openCommon() {
+        editFromCommon = false
+        goingForward = true
+        #if os(iOS)
+        sheetDetent = .large
+        #endif
+        withAnimation(YYMotion.standard) {
+            route = .common
+        }
+    }
+
+    private func popFromSubpage() {
+        if case .edit = route, editFromCommon {
+            editFromCommon = false
+            goingForward = false
+            withAnimation(YYMotion.standard) {
+                route = .common
+            }
+        } else {
+            popToList()
+        }
+    }
+
+    private func popToList() {
+        editFromCommon = false
+        goingForward = false
+        withAnimation(YYMotion.standard) {
+            route = .list
+        }
+    }
+
+    // MARK: - List View
+
+    @ViewBuilder
+    private var rulesList: some View {
+        let rows = VStack(alignment: .leading, spacing: 0) {
+            if bookID != nil {
+                YYSegments(
+                    items: [(Scope.book, String(localized: "这本书")), (Scope.all, String(localized: "全部书"))],
+                    selection: $scope,
+                    counts: [.book: mine.count, .all: shared.count]
+                )
+                .padding(.top, YYUI.s(6))
+                .padding(.bottom, YYUI.s(12))
+            } else {
+                Spacer().frame(height: YYUI.s(6))
+            }
+
+            YYGroup {
+                if rules.isEmpty {
+                    Text(bookID != nil && scope == .book ? String(localized: "这本书还没有自己的规则") : String(localized: "还没有用于全部书的规则"))
+                        .font(YYUI.font(11.5))
+                        .foregroundStyle(YYColor.t3)
+                        .frame(minHeight: YYUI.s(44))
+                }
+                ForEach(rules, id: \.id) { rule in
+                    ColorRuleRow(
+                        rule: rule,
+                        dark: scheme == .dark,
+                        toggle: { on in setEnabled(rule, on) },
+                        edit: { openEditor(for: rule) },
+                        moveUp: rules.first?.id == rule.id ? nil : { moveRelative(rule, delta: -1) },
+                        moveDown: rules.last?.id == rule.id ? nil : { moveRelative(rule, delta: 1) },
+                        remove: {
+                            confirmDelete(rule) {
+                                if let i = rules.firstIndex(where: { $0.id == rule.id }) {
+                                    delete(IndexSet(integer: i))
+                                }
+                            }
+                        }
+                    )
+                    .draggable(rule.id)
+                    .dropDestination(for: String.self) { ids, _ in
+                        guard let id = ids.first,
+                              let from = rules.firstIndex(where: { $0.id == id }),
+                              let to = rules.firstIndex(where: { $0.id == rule.id }),
+                              from != to else { return false }
+                        move(IndexSet(integer: from), to > from ? to + 1 : to)
+                        return true
+                    }
+                }
+                if showsInlineAdd {
+                    inlineAddButton
+                }
+            }
+
+            if done == nil || (bookID != nil && scope == .book && !shared.isEmpty) {
+                YYGroup {
+                    if done == nil {
+                        Button { openCommon() } label: {
+                            YYRow(String(localized: "从常用规则里挑"), icon: "sparkles", value: String(localized: "对话引号、书名号…"), chevron: true)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if bookID != nil, scope == .book, !shared.isEmpty {
+                        Button { scope = .all } label: {
+                            YYRow(String(localized: "全部书的 \(shared.count) 条也在生效"), icon: "square.stack.3d.up", value: String(localized: "看看"), chevron: true)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.top, YYUI.s(12))
+            }
+
+            YYNote(String(localized: "规则从上往下按优先级生效（排在越上面越优先），可拖动调整顺序；仅作用于显示，不改动原书文字，且自动适配日夜纸色。"))
+        }
+
+        #if os(macOS)
+        if done != nil {
+            let maxBody = YYUI.s(430)
+            let padded = rows
+                .padding(.horizontal, YYUI.s(20))
+                .padding(.bottom, YYUI.s(4))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            let fits = listContentHeight == 0 || listContentHeight <= maxBody
+            Group {
+                if fits {
+                    padded
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { h in
+                            if h > 0, abs(h - listContentHeight) > 0.5 { listContentHeight = h }
+                        }
+                } else {
+                    ScrollView {
+                        padded
+                            .onGeometryChange(for: CGFloat.self, of: \.size.height) { h in
+                                if h > 0, abs(h - listContentHeight) > 0.5 { listContentHeight = h }
+                            }
+                    }
+                    .frame(height: maxBody)
+                }
+            }
+        } else {
+            YYPage { rows }
+        }
+        #else
+        YYPage { rows }
+        #endif
+    }
+
+    // MARK: - Editor Scroll Band
+
+    private func editorScroll(draft: ColorRuleDraft) -> some View {
+        let form = ColorRuleEditorForm(core: core, bookID: bookID, draft: draft)
+            .padding(.horizontal, YYUI.s(20))
+            .padding(.top, YYUI.s(6))
+            .padding(.bottom, YYUI.s(12))
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+        return ScrollView { form }
+            .scrollBounceBehavior(.basedOnSize)
+            #if os(macOS)
+            .frame(height: done != nil ? YYUI.s(435) : nil)
+            #endif
+    }
+
+    // MARK: - Common Presets Scroll Band
+
+    private var commonScroll: some View {
+        let list = commonList
+            .padding(.horizontal, YYUI.s(20))
+            .padding(.top, YYUI.s(6))
+            .padding(.bottom, YYUI.s(8))
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+        return ScrollView { list }
+            .scrollBounceBehavior(.basedOnSize)
+            #if os(macOS)
+            .frame(height: done != nil ? YYUI.s(385) : nil)
+            #endif
+    }
+
+    private var inlineAddButton: some View {
+        Button { openEditor(for: blank) } label: {
+            HStack(spacing: YYUI.s(6)) {
+                Image(systemName: "plus")
+                Text("新建自定义规则")
+            }
+            .font(YYUI.font(11.5, .medium))
+            .foregroundStyle(YYTint.standard.accent)
+            .frame(maxWidth: .infinity, minHeight: YYUI.s(38), alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var showsInlineAdd: Bool {
+        #if os(iOS)
+        done != nil
+        #else
+        true
+        #endif
+    }
+
+    private var blank: ColorRule {
+        ColorRule(
+            id: "",
+            book: activeBookTarget,
+            name: "",
+            kind: .pair,
+            pattern: "“",
+            close: "”",
+            includeDelimiters: true,
+            color: "indigo",
+            darkColor: nil,
+            style: .text,
+            enabled: true,
+            order: 0
+        )
+    }
+
+    // MARK: - Persistence & Undo
+
+    private func load() {
+        if let bookID {
+            mine = (try? core.colorRules(book: bookID)) ?? []
+        } else {
+            mine = []
+        }
+        shared = (try? core.colorRules(book: nil)) ?? []
+    }
+
+    private func changed(_ book: String?) {
+        load()
+        NotificationCenter.default.post(name: .colorRulesChanged, object: book)
+    }
+
+    private func run(_ book: String?, _ work: () throws -> Void) {
+        do {
+            try work()
+        } catch {
+            failure = Library.message(for: error)
+        }
+        changed(book)
+    }
+
+    private func saveDraft(_ draft: ColorRuleDraft) {
+        do {
+            let saved = try core.saveColorRule(rule: draft.rule)
+            if !draft.isNew, draft.originalBook != saved.book {
+                NotificationCenter.default.post(name: .colorRulesChanged, object: draft.originalBook)
+            }
+            if bookID != nil {
+                scope = saved.book != nil ? .book : .all
+            }
+            changed(saved.book)
+            popToList()
+        } catch {
+            failure = Library.message(for: error)
+        }
+    }
+
+    private func confirmDelete(_ rule: ColorRule, perform: @escaping () -> Void) {
+        let name = rule.displayTitle
+        confirming = YYConfirm(
+            title: String(localized: "删掉“\(name)”？"),
+            message: String(localized: "删掉后对应文字将恢复默认纸面墨色。"),
+            button: String(localized: "删掉"),
+            action: perform
+        )
+    }
+
+    private func deleteDraft(_ draft: ColorRuleDraft) {
+        let gone = draft.rule
+        do {
+            try core.deleteColorRule(id: gone.id)
+            changed(gone.book)
+            showUndoToast([gone])
+            popToList()
+        } catch {
+            failure = Library.message(for: error)
+        }
+    }
+
+    private func setEnabled(_ rule: ColorRule, _ on: Bool) {
+        run(rule.book) { try core.setColorRuleEnabled(id: rule.id, enabled: on) }
+    }
+
+    private func delete(_ offsets: IndexSet) {
+        let gone = offsets.map { rules[$0] }
+        withAnimation(YYMotion.layout) {
+            run(activeBookTarget) {
+                for rule in gone { try core.deleteColorRule(id: rule.id) }
+            }
+        }
+        showUndoToast(gone)
+    }
+
+    private func showUndoToast(_ gone: [ColorRule]) {
+        guard !gone.isEmpty else { return }
+        let title = gone.count == 1
+            ? String(localized: "已删除“\(gone[0].displayTitle)”")
+            : String(localized: "已删除 \(gone.count) 条规则")
+        let next = Library.Toast(icon: "trash", danger: true, title: title, detail: "") {
+            withAnimation(YYMotion.layout) {
+                run(gone.first?.book) {
+                    for rule in gone { try core.restoreColorRule(id: rule.id) }
+                }
+                #if os(macOS)
+                if let first = gone.first,
+                   let restored = (mine + shared).first(where: { $0.id == first.id }) {
+                    selectMacRule(restored)
+                }
+                #endif
+            }
+        }
+        toast = next
+        Task {
+            await Library.waitToast(next)
+            if toast?.id == next.id { toast = nil }
+        }
+    }
+
+    private func undoToast() {
+        guard let current = toast else { return }
+        toast = nil
+        current.undo?()
+    }
+
+    private func moveRelative(_ rule: ColorRule, delta: Int) {
+        guard let from = rules.firstIndex(where: { $0.id == rule.id }) else { return }
+        let to = from + delta
+        guard rules.indices.contains(to) else { return }
+        move(IndexSet(integer: from), delta > 0 ? to + 1 : to)
+    }
+
+    private func move(_ from: IndexSet, _ to: Int) {
+        var list = rules
+        list.move(fromOffsets: from, toOffset: to)
+        guard let moved = from.first.map({ rules[$0] }), let i = list.firstIndex(where: { $0.id == moved.id }) else { return }
+        let before = i > 0 ? list[i - 1].order : nil
+        let after = i < list.count - 1 ? list[i + 1].order : nil
+        let order = switch (before, after) {
+        case let (b?, a?): (b + a) / 2
+        case let (b?, nil): b + 1
+        case let (nil, a?): a - 1
+        case (nil, nil): moved.order
+        }
+        if bookID != nil, scope == .book { mine = list } else { shared = list }
+        run(moved.book) { try core.moveColorRule(id: moved.id, order: order) }
+    }
+
+    // MARK: 常用着色规则
+
+    private var commonList: some View {
+        let dark = scheme == .dark
+        return YYGroup {
+            ForEach(core.commonColorRules(), id: \.title) { c in
+                let existingRule = rules.first { $0.kind == c.rule.kind && $0.pattern == c.rule.pattern && $0.close == c.rule.close }
+                let added = existingRule != nil
+                let pair = resolveColorPair(spec: c.rule.color, darkOverride: c.rule.darkColor)
+                let fg = Color(hex: dark ? pair.dark : pair.light)
+                HStack(spacing: YYUI.s(10)) {
+                    ColorRuleBadge(rule: c.rule, dark: dark)
+                    VStack(alignment: .leading, spacing: YYUI.s(3)) {
+                        Text(c.title).font(YYUI.font(12, .semibold)).foregroundStyle(YYColor.t1)
+                        Text(c.detail).font(YYUI.font(10.5)).foregroundStyle(YYColor.t3).lineLimit(2)
+                        Text(c.sample)
+                            .font(.system(size: YYUI.s(10.5), design: .serif))
+                            .foregroundStyle(fg)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    Button(added ? String(localized: "已使用") : String(localized: "使用")) {
+                        useCommonRule(c, existing: existingRule)
+                    }
+                    .buttonStyle(YYButtonStyle(kind: added ? .plain : .card, size: .small, ink: added ? YYColor.t3 : nil))
+                }
+                .padding(.vertical, YYUI.s(10))
+                .contentShape(.rect)
+                .onTapGesture {
+                    useCommonRule(c, existing: existingRule)
+                }
+            }
+        }
+    }
+
+    private func useCommonRule(_ c: CommonColorRule, existing: ColorRule?) {
+        let target: ColorRule
+        if let existing {
+            target = existing
+        } else {
+            var r = c.rule
+            r.id = ""
+            r.book = activeBookTarget
+            if r.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                r.name = c.title
+            }
+            target = r
+        }
+        #if os(macOS)
+        if done != nil {
+            let dark = macDraft?.previewDark ?? (scheme == .dark)
+            withAnimation(YYMotion.quick) {
+                saveFeedback.reset()
+                macShowsCommon = false
+                macDraft = ColorRuleDraft(rule: target, dark: dark)
+            }
+            return
+        }
+        #endif
+        openEditor(for: target, fromCommon: true)
+    }
+
+    #if os(macOS)
+    // MARK: - macOS Two-Column Desktop Studio (Fixed Size, Zero Nested Sheets)
+
+    private func macTwoColumnStudio(done: @escaping () -> Void) -> some View {
+        HStack(spacing: 0) {
+            macLeftColumn
+                .frame(width: YYUI.s(268))
+                .background(YYColor.bg)
+
+            Rectangle()
+                .fill(YYColor.line)
+                .frame(width: 0.5)
+
+            macRightColumn(done: done)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(YYColor.bg)
+        }
+    }
+
+    private var macLeftColumn: some View {
+        let dark = scheme == .dark
+        let activeID = macDraft?.rule.id
+        let isCreating = !macShowsCommon && macDraft?.isNew == true
+
+        return VStack(alignment: .leading, spacing: 0) {
+            // Left header: Title + 「＋ 新建」 (matches right header height cleanly)
+            HStack(alignment: .center, spacing: YYUI.s(8)) {
+                Text("着色规则")
+                    .font(YYUI.font(14.5, .semibold))
+                    .foregroundStyle(YYColor.t1)
+                Spacer(minLength: 4)
+                Button {
+                    startNewMacRule()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("新建")
+                    }
+                }
+                .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
+                .disabled(isCreating)
+            }
+            .frame(height: YYUI.s(50))
+            .padding(.horizontal, YYUI.s(14))
+
+            if bookID != nil {
+                YYSegments(
+                    items: [(Scope.book, String(localized: "这本书")), (Scope.all, String(localized: "全部书"))],
+                    selection: $scope,
+                    counts: [.book: mine.count, .all: shared.count]
+                )
+                .padding(.horizontal, YYUI.s(12))
+                .padding(.bottom, YYUI.s(10))
+            } else {
+                Text("作用于全部书")
+                    .font(YYUI.font(11))
+                    .foregroundStyle(YYColor.t3)
+                    .padding(.horizontal, YYUI.s(14))
+                    .padding(.bottom, YYUI.s(10))
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: YYUI.s(6)) {
+                    if isCreating, let draft = macDraft {
+                        MacPendingRuleRow(rule: draft.rule, dark: dark)
+                    }
+
+                    if rules.isEmpty && !isCreating {
+                        Text("从右侧常用着色规则点「＋ 加上」，或点右上角「新建」自定义。")
+                            .font(YYUI.font(11))
+                            .foregroundStyle(YYColor.t3)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, YYUI.s(6))
+                            .padding(.vertical, YYUI.s(8))
+                    } else {
+                        ForEach(rules, id: \.id) { rule in
+                            MacColorRuleListItem(
+                                rule: rule,
+                                dark: dark,
+                                selected: !macShowsCommon && !isCreating && activeID == rule.id,
+                                select: { selectMacRule(rule) },
+                                toggle: { on in setMacEnabled(rule, on) },
+                                moveUp: rules.first?.id == rule.id ? nil : { moveMacRelative(rule, delta: -1) },
+                                moveDown: rules.last?.id == rule.id ? nil : { moveMacRelative(rule, delta: 1) },
+                                remove: {
+                                    confirmDelete(rule) {
+                                        removeMacRule(rule)
+                                    }
+                                }
+                            )
+                            .draggable(rule.id)
+                            .dropDestination(for: String.self) { ids, _ in
+                                guard let id = ids.first,
+                                      let from = rules.firstIndex(where: { $0.id == id }),
+                                      let to = rules.firstIndex(where: { $0.id == rule.id }),
+                                      from != to else { return false }
+                                moveMac(IndexSet(integer: from), to > from ? to + 1 : to)
+                                return true
+                            }
+                        }
+                    }
+
+                    if bookID != nil, scope == .book, !shared.isEmpty {
+                        Button { scope = .all } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "square.stack.3d.up")
+                                    .font(.system(size: 10.5))
+                                Text("全部书的 \(shared.count) 条也在生效")
+                                    .font(YYUI.font(10.5))
+                                Spacer(minLength: 2)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9, weight: .semibold))
+                            }
+                            .foregroundStyle(YYColor.t2)
+                            .padding(.horizontal, YYUI.s(9))
+                            .padding(.vertical, YYUI.s(7))
+                            .background(YYColor.inset.opacity(0.65), in: RoundedRectangle(cornerRadius: YYUI.s(8), style: .continuous))
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, YYUI.s(6))
+                    }
+
+                    if !rules.isEmpty {
+                        Text("可拖动调整优先级，仅作用于显示并自动适配日夜纸色。")
+                            .font(YYUI.font(10))
+                            .foregroundStyle(YYColor.t3)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, YYUI.s(4))
+                            .padding(.top, YYUI.s(6))
+                    }
+                }
+                .padding(.horizontal, YYUI.s(10))
+                .padding(.bottom, YYUI.s(14))
+            }
+            .scrollIndicators(.hidden)
+
+            Rectangle().fill(YYColor.line).frame(height: 0.5)
+
+            // Pinned left bottom bar: aligned seamlessly with right bottom bar, opens iPhone-identical 常用着色规则
+            Button(String(localized: "＋ 常用规则")) {
+                withAnimation(YYMotion.quick) {
+                    saveFeedback.reset()
+                    macShowsCommon = true
+                }
+            }
+            .buttonStyle(YYButtonStyle(kind: macShowsCommon ? .main : .raised, wide: true))
+            .padding(.horizontal, YYUI.s(14))
+            .padding(.vertical, YYUI.s(11))
+            .background(YYColor.bg)
+        }
+    }
+
+    @ViewBuilder
+    private func macRightColumn(done: @escaping () -> Void) -> some View {
+        if macShowsCommon {
+            macCommonRightColumn(done: done)
+        } else if let draft = macDraft {
+            macRightColumnContent(draft: draft, done: done)
+        } else {
+            Color.clear
+        }
+    }
+
+    private func macCommonRightColumn(done: @escaping () -> Void) -> some View {
+        VStack(spacing: 0) {
+            // Header matching iPhone's 「加到这本书  常用着色规则」
+            HStack(alignment: .center, spacing: YYUI.s(8)) {
+                HStack(alignment: .firstTextBaseline, spacing: YYUI.s(8)) {
+                    Text(activeBookTarget != nil ? String(localized: "加到这本书") : String(localized: "加到全部书"))
+                        .font(YYUI.font(14.5, .semibold))
+                        .foregroundStyle(YYColor.t1)
+                        .lineLimit(1)
+                    Text("常用着色规则")
+                        .font(YYUI.font(12))
+                        .foregroundStyle(YYColor.t3)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: YYUI.s(8))
+                Button(action: done) {
+                    Image(systemName: "xmark")
+                        .font(YYUI.font(10, .bold))
+                        .foregroundStyle(YYColor.t2)
+                        .frame(width: YYUI.s(26), height: YYUI.s(26))
+                        .background(YYColor.inset, in: .circle)
+                        .contentShape(Circle().inset(by: -6))
+                }
+                .buttonStyle(YYPressStyle(scale: 0.94))
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel("关上")
+            }
+            .frame(height: YYUI.s(50))
+            .padding(.horizontal, YYUI.s(18))
+
+            Rectangle().fill(YYColor.line).frame(height: 0.5)
+
+            ScrollView {
+                commonList
+                    .padding(.horizontal, YYUI.s(18))
+                    .padding(.top, YYUI.s(14))
+                    .padding(.bottom, YYUI.s(16))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+
+            Rectangle().fill(YYColor.line).frame(height: 0.5)
+
+            HStack(spacing: YYUI.s(8)) {
+                Text("点「使用」进入编辑详情，确认后再保存")
+                    .font(YYUI.font(11))
+                    .foregroundStyle(YYColor.t3)
+                    .lineLimit(1)
+
+                Spacer(minLength: YYUI.s(8))
+
+                if !rules.isEmpty {
+                    Button("返回编辑") {
+                        withAnimation(YYMotion.quick) {
+                            syncMacSelection()
+                            macShowsCommon = false
+                        }
+                    }
+                    .buttonStyle(YYButtonStyle(kind: .ghost))
+                }
+
+                Button("好了", action: done)
+                    .buttonStyle(YYButtonStyle(kind: .main))
+            }
+            .padding(.horizontal, YYUI.s(18))
+            .padding(.vertical, YYUI.s(11))
+            .background(YYColor.bg)
+        }
+    }
+
+    private func macRightColumnContent(draft: ColorRuleDraft, done: @escaping () -> Void) -> some View {
+        VStack(spacing: 0) {
+            // Right header: current rule title + × close button (aligned to left header)
+            HStack(alignment: .center, spacing: YYUI.s(8)) {
+                Text(draft.isNew ? String(localized: "新建着色规则") : draft.rule.displayTitle)
+                    .font(YYUI.font(14.5, .semibold))
+                    .foregroundStyle(YYColor.t1)
+                    .lineLimit(1)
+                Spacer(minLength: YYUI.s(8))
+                Button(action: done) {
+                    Image(systemName: "xmark")
+                        .font(YYUI.font(10, .bold))
+                        .foregroundStyle(YYColor.t2)
+                        .frame(width: YYUI.s(26), height: YYUI.s(26))
+                        .background(YYColor.inset, in: .circle)
+                        .contentShape(Circle().inset(by: -6))
+                }
+                .buttonStyle(YYPressStyle(scale: 0.94))
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel("关上")
+            }
+            .frame(height: YYUI.s(50))
+            .padding(.horizontal, YYUI.s(18))
+
+            Rectangle().fill(YYColor.line).frame(height: 0.5)
+
+            ScrollView {
+                ColorRuleEditorForm(core: core, bookID: bookID, draft: draft)
+                    .padding(.horizontal, YYUI.s(18))
+                    .padding(.top, YYUI.s(12))
+                    .padding(.bottom, YYUI.s(14))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onChange(of: draft.rule) {
+                        saveFeedback.reset()
+                    }
+            }
+            .id(draft.token)
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+
+            Rectangle().fill(YYColor.line).frame(height: 0.5)
+
+            // Pinned bottom bar: warm paper capsule buttons with in-place saved dissolve
+            HStack(spacing: YYUI.s(8)) {
+                if !draft.isNew {
+                    Button("删掉这条规则") {
+                        confirmDelete(draft.rule) {
+                            deleteMacDraft(draft)
+                        }
+                    }
+                    .buttonStyle(YYButtonStyle(kind: .danger))
+                } else {
+                    Text("保存后即刻生效")
+                        .font(YYUI.font(11))
+                        .foregroundStyle(YYColor.t3)
+                }
+
+                Spacer(minLength: YYUI.s(8))
+
+                Button("关闭", action: done)
+                    .buttonStyle(YYButtonStyle(kind: .ghost))
+
+                Button("保存") {
+                    saveMacDraft(draft)
+                }
+                .buttonStyle(YYButtonStyle(kind: .main, hint: "⌘↩", savePhase: saveFeedback.phase))
+                .disabled(!draft.canSave)
+                .keyboardShortcut(.return, modifiers: .command)
+            }
+            .padding(.horizontal, YYUI.s(18))
+            .padding(.vertical, YYUI.s(11))
+            .background(YYColor.bg)
+        }
+    }
+
+    // MARK: - macOS Two-Column State Helpers
+
+    private var smartBlank: ColorRule {
+        let unused = QUICK_PAIRS.first { p in
+            !rules.contains { $0.kind == .pair && $0.pattern == p.open && $0.close == p.close }
+        }
+        return ColorRule(
+            id: "",
+            book: activeBookTarget,
+            name: "",
+            kind: .pair,
+            pattern: unused?.open ?? "“",
+            close: unused?.close ?? "”",
+            includeDelimiters: true,
+            color: rules.isEmpty ? "indigo" : "pine",
+            darkColor: nil,
+            style: .text,
+            enabled: true,
+            order: 0
+        )
+    }
+
+    private func syncMacSelection(reset: Bool = false) {
+        let dark = macDraft?.previewDark ?? (scheme == .dark)
+        if !reset, let current = macDraft {
+            if current.isNew { return }
+            if let fresh = rules.first(where: { $0.id == current.rule.id }) {
+                if current.rule.enabled != fresh.enabled { current.rule.enabled = fresh.enabled }
+                if current.rule.order != fresh.order { current.rule.order = fresh.order }
+                return
+            }
+        }
+        if let first = rules.first {
+            macShowsCommon = false
+            macDraft = ColorRuleDraft(rule: first, dark: dark)
+        } else {
+            macShowsCommon = true
+            macDraft = ColorRuleDraft(rule: smartBlank, dark: dark)
+        }
+    }
+
+    private func selectMacRule(_ rule: ColorRule) {
+        let dark = macDraft?.previewDark ?? (scheme == .dark)
+        macShowsCommon = false
+        saveFeedback.reset()
+        macDraft = ColorRuleDraft(rule: rule, dark: dark)
+    }
+
+    private func startNewMacRule() {
+        let dark = macDraft?.previewDark ?? (scheme == .dark)
+        macShowsCommon = false
+        saveFeedback.reset()
+        macDraft = ColorRuleDraft(rule: smartBlank, dark: dark)
+    }
+
+    private func setMacEnabled(_ rule: ColorRule, _ on: Bool) {
+        setEnabled(rule, on)
+        if macDraft?.rule.id == rule.id {
+            macDraft?.rule.enabled = on
+        }
+    }
+
+    private func moveMacRelative(_ rule: ColorRule, delta: Int) {
+        moveRelative(rule, delta: delta)
+        syncMacSelection()
+    }
+
+    private func moveMac(_ from: IndexSet, _ to: Int) {
+        move(from, to)
+        syncMacSelection()
+    }
+
+    private func saveMacDraft(_ draft: ColorRuleDraft) {
+        do {
+            let saved = try core.saveColorRule(rule: draft.rule)
+            if !draft.isNew, draft.originalBook != saved.book {
+                NotificationCenter.default.post(name: .colorRulesChanged, object: draft.originalBook)
+            }
+            if bookID != nil {
+                let targetScope: Scope = saved.book != nil ? .book : .all
+                if scope != targetScope { scope = targetScope }
+            }
+            changed(saved.book)
+            macDraft = ColorRuleDraft(rule: saved, dark: draft.previewDark)
+            saveFeedback.trigger()
+        } catch {
+            failure = Library.message(for: error)
+        }
+    }
+
+    private func deleteMacDraft(_ draft: ColorRuleDraft) {
+        let gone = draft.rule
+        do {
+            try core.deleteColorRule(id: gone.id)
+            changed(gone.book)
+            showUndoToast([gone])
+            syncMacSelection(reset: true)
+        } catch {
+            failure = Library.message(for: error)
+        }
+    }
+
+    private func removeMacRule(_ rule: ColorRule) {
+        guard let i = rules.firstIndex(where: { $0.id == rule.id }) else { return }
+        let wasSelected = macDraft?.rule.id == rule.id
+        delete(IndexSet(integer: i))
+        if wasSelected {
+            syncMacSelection(reset: true)
+        }
+    }
+    #endif
+}
+
+#if os(macOS)
+private struct MacColorRuleListItem: View {
+    let rule: ColorRule
+    let dark: Bool
+    let selected: Bool
+    let select: () -> Void
+    let toggle: @MainActor (Bool) -> Void
+    let moveUp: (() -> Void)?
+    let moveDown: (() -> Void)?
+    let remove: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: YYUI.s(9)) {
+            Button(action: select) {
+                HStack(spacing: YYUI.s(9)) {
+                    ColorRuleBadge(rule: rule, dark: dark)
+                    VStack(alignment: .leading, spacing: YYUI.s(2)) {
+                        Text(rule.displayTitle)
+                            .font(YYUI.font(12, .semibold))
+                            .foregroundStyle(rule.enabled ? YYColor.t1 : YYColor.t3)
+                            .lineLimit(1)
+                        HStack(spacing: YYUI.s(4)) {
+                            Text(rule.patternSummary)
+                                .font(rule.kind == .regex ? YYUI.font(10, design: .monospaced) : YYUI.font(10))
+                                .foregroundStyle(YYColor.t3)
+                                .lineLimit(1)
+                            if rule.style != .text {
+                                YYTag(text: rule.style.title)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+
+            YYSwitch(
+                isOn: Binding(get: { rule.enabled }, set: { toggle($0) }),
+                label: rule.enabled ? String(localized: "关掉这条规则") : String(localized: "打开这条规则")
+            )
+        }
+        .padding(.horizontal, YYUI.s(9))
+        .padding(.vertical, YYUI.s(8))
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: YYUI.s(11), style: .continuous)
+                    .fill(YYColor.card)
+                    .shadow(color: .black.opacity(dark ? 0.28 : 0.055), radius: 4, y: 1)
+            } else if hovered {
+                RoundedRectangle(cornerRadius: YYUI.s(11), style: .continuous)
+                    .fill(YYColor.inset.opacity(0.65))
+            }
+        }
+        .overlay {
+            if selected {
+                RoundedRectangle(cornerRadius: YYUI.s(11), style: .continuous)
+                    .strokeBorder(YYColor.line, lineWidth: 0.5)
+            }
+        }
+        .onHover { hovered = $0 }
+        .contextMenu {
+            if let moveUp {
+                Button("上移（提高优先级）", systemImage: "arrow.up", action: moveUp)
+            }
+            if let moveDown {
+                Button("下移（降低优先级）", systemImage: "arrow.down", action: moveDown)
+            }
+            Divider()
+            Button("删掉", systemImage: "trash", role: .destructive, action: remove)
+        }
+    }
+}
+
+private struct MacPendingRuleRow: View {
+    let rule: ColorRule
+    let dark: Bool
+
+    var body: some View {
+        HStack(spacing: YYUI.s(9)) {
+            ColorRuleBadge(rule: rule, dark: dark)
+            VStack(alignment: .leading, spacing: YYUI.s(2)) {
+                Text("新建着色规则")
+                    .font(YYUI.font(12, .semibold))
+                    .foregroundStyle(YYTint.standard.accent)
+                    .lineLimit(1)
+                Text("正在右侧编辑…")
+                    .font(YYUI.font(10))
+                    .foregroundStyle(YYColor.t3)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, YYUI.s(9))
+        .padding(.vertical, YYUI.s(8))
+        .background(
+            RoundedRectangle(cornerRadius: YYUI.s(11), style: .continuous)
+                .fill(YYColor.card)
+                .shadow(color: .black.opacity(dark ? 0.28 : 0.055), radius: 4, y: 1)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: YYUI.s(11), style: .continuous)
+                .strokeBorder(YYTint.standard.edge, lineWidth: 0.75)
+        )
+    }
+}
+#endif
+
+// MARK: - Compact live visual badges & preset chips
+
+private struct ColorRuleBadge: View {
+    let rule: ColorRule
+    let dark: Bool
+
+    var body: some View {
+        let pair = resolveColorPair(spec: rule.color, darkOverride: rule.darkColor)
+        let fg = Color(hex: dark ? pair.dark : pair.light)
+        let paperBg = dark ? Color(hex: "#25262B") : Color(hex: "#FAF8F3")
+        let tintBg = fg.opacity(dark ? 0.22 : 0.14)
+
+        ZStack {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(rule.style == .tint ? tintBg : paperBg)
+            Text(rule.badgeGlyph)
+                .font(rule.kind == .regex ? .system(size: 11, weight: .semibold, design: .monospaced) : .system(size: 11.5, weight: .semibold, design: .serif))
+                .foregroundStyle(fg)
+                .underline(rule.style == .underline, color: fg)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .padding(.horizontal, 4)
+        }
+        .frame(width: 40, height: 30)
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(fg.opacity(dark ? 0.35 : 0.22), lineWidth: 0.75)
+        )
+        .opacity(rule.enabled ? 1 : 0.45)
+    }
+}
+
+private struct ColorRuleRow: View {
+    let rule: ColorRule
+    let dark: Bool
+    let toggle: @MainActor (Bool) -> Void
+    let edit: () -> Void
+    let moveUp: (() -> Void)?
+    let moveDown: (() -> Void)?
+    let remove: () -> Void
+
+    var body: some View {
+        HStack(spacing: YYUI.s(10)) {
+            Button(action: edit) {
+                HStack(spacing: YYUI.s(10)) {
+                    ColorRuleBadge(rule: rule, dark: dark)
+                    VStack(alignment: .leading, spacing: YYUI.s(2.5)) {
+                        Text(rule.displayTitle)
+                            .font(YYUI.font(12, .semibold))
+                            .foregroundStyle(rule.enabled ? YYColor.t1 : YYColor.t3)
+                            .lineLimit(1)
+                        HStack(spacing: YYUI.s(5)) {
+                            Text(rule.patternSummary)
+                                .font(rule.kind == .regex ? YYUI.font(10.5, design: .monospaced) : YYUI.font(10.5))
+                                .foregroundStyle(rule.enabled ? YYColor.t2 : YYColor.t3)
+                                .lineLimit(1)
+                            if rule.kind == .pair, !rule.includeDelimiters {
+                                YYTag(text: String(localized: "仅内部"))
+                            }
+                            if rule.kind == .regex {
+                                YYTag(text: String(localized: "正则"))
+                            }
+                            if rule.style != .text {
+                                YYTag(text: rule.style.title)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+
+            YYSwitch(
+                isOn: Binding(get: { rule.enabled }, set: { toggle($0) }),
+                label: rule.enabled ? String(localized: "关掉这条规则") : String(localized: "打开这条规则")
+            )
+        }
+        .padding(.vertical, YYUI.s(9))
+        .contextMenu {
+            Button("编辑", systemImage: "pencil", action: edit)
+            if let moveUp {
+                Button("上移（提高优先级）", systemImage: "arrow.up", action: moveUp)
+            }
+            if let moveDown {
+                Button("下移（降低优先级）", systemImage: "arrow.down", action: moveDown)
+            }
+            Divider()
+            Button("删掉", systemImage: "trash", role: .destructive, action: remove)
+        }
+    }
+}
+
+// MARK: - In-Sheet Color Rule Editor Form (Live Paper Preview + Delimiter Chips + Palette + Style)
+
+private struct ColorRuleEditorForm: View {
+    let core: YuyueCore
+    let bookID: String?
+    @Bindable var draft: ColorRuleDraft
+
+    private let palette = colorPalette()
+    #if os(macOS)
+    private enum FocusField: Hashable { case pattern, close, name }
+    @FocusState private var focusedField: FocusField?
+    #endif
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: YYUI.s(10)) {
+            livePreviewCard
+
+            // 1. Match mode + inputs
+            YYGroup {
+                VStack(alignment: .leading, spacing: YYUI.s(10)) {
+                    YYSegments(
+                        items: [
+                            (ColorRuleKind.pair, String(localized: "符号包裹")),
+                            (.keyword, String(localized: "指定词句")),
+                            (.regex, String(localized: "正则表达式")),
+                        ],
+                        selection: $draft.rule.kind,
+                        small: true
+                    )
+
+                    switch draft.rule.kind {
+                    case .pair:
+                        pairControls
+                    case .keyword:
+                        #if os(macOS)
+                        macLabeledInput(label: String(localized: "词句"), focused: focusedField == .pattern) {
+                            TextField(
+                                String(localized: "词句"),
+                                text: $draft.rule.pattern,
+                                prompt: Text("输入要着色的人名、词语或句子").foregroundStyle(YYColor.t3)
+                            )
+                            .textFieldStyle(.plain)
+                            .font(YYUI.font(12))
+                            .autocorrectionDisabled()
+                            .focused($focusedField, equals: .pattern)
+                        }
+                        #else
+                        YYField(label: String(localized: "词句")) {
+                            TextField(
+                                String(localized: "词句"),
+                                text: $draft.rule.pattern,
+                                prompt: Text("输入要着色的人名、词语或句子").foregroundStyle(YYColor.t3)
+                            )
+                            .textFieldStyle(.plain)
+                            .font(YYUI.font(11.5))
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                        }
+                        #endif
+                    case .regex:
+                        #if os(macOS)
+                        macLabeledInput(label: String(localized: "正则"), focused: focusedField == .pattern) {
+                            TextField(
+                                String(localized: "正则"),
+                                text: $draft.rule.pattern,
+                                prompt: Text("例如：林黛玉|贾宝玉 或 “([^”]*)”").foregroundStyle(YYColor.t3)
+                            )
+                            .textFieldStyle(.plain)
+                            .font(YYUI.font(11.5, design: .monospaced))
+                            .autocorrectionDisabled()
+                            .focused($focusedField, equals: .pattern)
+                        }
+                        #else
+                        YYField(label: String(localized: "正则")) {
+                            TextField(
+                                String(localized: "正则"),
+                                text: $draft.rule.pattern,
+                                prompt: Text("例如：林黛玉|贾宝玉 或 “([^”]*)”").foregroundStyle(YYColor.t3)
+                            )
+                            .textFieldStyle(.plain)
+                            .font(YYUI.font(11.5, design: .monospaced))
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                        }
+                        #endif
+                        if draft.rule.pattern.contains("(") {
+                            YYRow(title: String(localized: "仅着色第 1 捕获组 ( )")) {
+                                YYSwitch(
+                                    isOn: Binding(get: { !draft.rule.includeDelimiters }, set: { draft.rule.includeDelimiters = !$0 }),
+                                    label: String(localized: "仅着色第 1 捕获组")
+                                )
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, YYUI.s(10))
+            }
+
+            // 2. Color & style picker
+            YYGroup {
+                VStack(alignment: .leading, spacing: YYUI.s(9)) {
+                    HStack {
+                        Text("文字颜色")
+                            .font(YYUI.font(11.5, .medium))
+                            .foregroundStyle(YYColor.t1)
+                        Spacer()
+                        Text(YYHexColor.swatchLabel(for: draft.rule.color, palette: palette))
+                            .font(YYUI.font(10.5, .medium))
+                            .foregroundStyle(YYColor.t2)
+                    }
+                    ColorSwatchStrip(
+                        selectedSpec: draft.rule.color,
+                        allowAuto: false,
+                        dark: draft.previewDark
+                    ) { picked in
+                        if let picked {
+                            draft.rule.color = picked
+                            draft.rule.darkColor = nil
+                        }
+                    }
+                }
+                .padding(.vertical, YYUI.s(9))
+
+                HStack(spacing: YYUI.s(10)) {
+                    Text("强调样式")
+                        .font(YYUI.font(11.5))
+                        .foregroundStyle(YYColor.t1)
+                        .fixedSize()
+                    Spacer(minLength: YYUI.s(8))
+                    YYSegments(
+                        items: [
+                            (ColorRuleStyle.text, String(localized: "纯变色")),
+                            (.tint, String(localized: "淡底色")),
+                            (.underline, String(localized: "细下划线")),
+                        ],
+                        selection: $draft.rule.style,
+                        small: true
+                    )
+                    .fixedSize()
+                }
+                .frame(minHeight: YYUI.s(38))
+            }
+
+            // 3. Name & Scope
+            YYGroup {
+                #if os(macOS)
+                macLabeledInput(label: String(localized: "名称"), focused: focusedField == .name) {
+                    TextField(
+                        String(localized: "名称"),
+                        text: $draft.rule.name,
+                        prompt: Text("选填，如：对话引号、主角名").foregroundStyle(YYColor.t3)
+                    )
+                    .textFieldStyle(.plain)
+                    .font(YYUI.font(12))
+                    .focused($focusedField, equals: .name)
+                }
+                .padding(.vertical, YYUI.s(7))
+                #else
+                YYField(label: String(localized: "名称")) {
+                    TextField(
+                        String(localized: "名称"),
+                        text: $draft.rule.name,
+                        prompt: Text("选填，如：对话引号、主角名").foregroundStyle(YYColor.t3)
+                    )
+                    .textFieldStyle(.plain)
+                    .font(YYUI.font(11.5))
+                }
+                #endif
+                if let bookID {
+                    HStack(spacing: YYUI.s(10)) {
+                        Text("用于")
+                            .font(YYUI.font(11.5))
+                            .foregroundStyle(YYColor.t1)
+                        Spacer()
+                        YYSegments(
+                            items: [(true, String(localized: "这本书")), (false, String(localized: "全部书"))],
+                            selection: Binding(get: { draft.rule.book != nil }, set: { draft.rule.book = $0 ? bookID : nil }),
+                            small: true
+                        )
+                        .fixedSize()
+                    }
+                    .frame(minHeight: YYUI.s(38))
+                }
+            }
+        }
+        #if os(macOS)
+        .onChange(of: draft.rule.kind) { oldKind, newKind in
+            guard draft.isNew else { return }
+            if oldKind == .pair && (newKind == .keyword || newKind == .regex) {
+                if QUICK_PAIRS.contains(where: { $0.open == draft.rule.pattern && $0.close == draft.rule.close }) {
+                    draft.rule.pattern = ""
+                    draft.rule.close = ""
+                }
+                Task { @MainActor in focusedField = .pattern }
+            } else if newKind == .pair && draft.rule.pattern.isEmpty && draft.rule.close.isEmpty {
+                draft.rule.pattern = "“"
+                draft.rule.close = "”"
+            }
+        }
+        #endif
+        .task(id: PreviewKey(draft: draft)) { await refreshPreview() }
+        .task(id: draft.token) {
+            if let bookID { draft.detail = try? core.book(id: bookID) }
+        }
+    }
+
+    #if os(macOS)
+    private func macLabeledInput<Field: View>(label: String, focused: Bool, @ViewBuilder field: () -> Field) -> some View {
+        HStack(spacing: YYUI.s(10)) {
+            Text(label)
+                .font(YYUI.font(11.5, .medium))
+                .foregroundStyle(YYColor.t1)
+                .frame(width: YYUI.s(32), alignment: .leading)
+            field()
+                .padding(.horizontal, YYUI.s(10))
+                .frame(maxWidth: .infinity, minHeight: YYUI.s(32), alignment: .leading)
+                .background(
+                    focused ? YYColor.card : YYColor.inset,
+                    in: RoundedRectangle(cornerRadius: YYUI.s(8), style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: YYUI.s(8), style: .continuous)
+                        .strokeBorder(
+                            focused ? YYTint.standard.accent.opacity(0.75) : Color.primary.opacity(0.11),
+                            lineWidth: focused ? 1.5 : 0.75
+                        )
+                )
+                .animation(YYMotion.quick, value: focused)
+        }
+    }
+    #endif
+
+    // MARK: Pair controls (quick symbol chips + custom inputs + delimiter range toggle)
+
+    @ViewBuilder
+    private var pairControls: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: YYUI.s(6)) {
+                ForEach(QUICK_PAIRS) { preset in
+                    let on = draft.rule.pattern == preset.open && draft.rule.close == preset.close
+                    Button {
+                        withAnimation(YYMotion.quick) {
+                            draft.rule.pattern = preset.open
+                            draft.rule.close = preset.close
+                        }
+                    } label: {
+                        Text(preset.label)
+                            .font(.system(size: YYUI.s(12), weight: on ? .semibold : .regular, design: .serif))
+                            .foregroundStyle(on ? YYTint.standard.onSoft : YYColor.t2)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(on ? YYTint.standard.soft : YYColor.inset, in: Capsule())
+                            .overlay(Capsule().strokeBorder(on ? YYTint.standard.edge : .clear, lineWidth: 0.75))
+                    }
+                    .buttonStyle(YYPressStyle(scale: 0.95))
+                }
+            }
+            .padding(.vertical, 1)
+        }
+
+        HStack(spacing: YYUI.s(8)) {
+            delimiterBox(label: String(localized: "起始"), text: $draft.rule.pattern, prompt: "“", isClose: false)
+            Image(systemName: "ellipsis")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(YYColor.t3)
+            delimiterBox(label: String(localized: "结束"), text: $draft.rule.close, prompt: "”", isClose: true)
+        }
+
+        HStack(spacing: YYUI.s(10)) {
+            Text("着色范围")
+                .font(YYUI.font(11.5))
+                .foregroundStyle(YYColor.t1)
+            Spacer()
+            YYSegments(
+                items: [(true, String(localized: "含符号")), (false, String(localized: "仅内部文字"))],
+                selection: $draft.rule.includeDelimiters,
+                small: true
+            )
+            .fixedSize()
+        }
+        .padding(.top, YYUI.s(2))
+    }
+
+    private func delimiterBox(label: String, text: Binding<String>, prompt: String, isClose: Bool) -> some View {
+        #if os(macOS)
+        let field: FocusField = isClose ? .close : .pattern
+        let focused = focusedField == field
+        return HStack(spacing: 6) {
+            Text(label)
+                .font(YYUI.font(10.5))
+                .foregroundStyle(YYColor.t3)
+            TextField(label, text: text, prompt: Text(prompt).foregroundStyle(YYColor.t3))
+                .textFieldStyle(.plain)
+                .font(.system(size: YYUI.s(13), weight: .semibold, design: .serif))
+                .multilineTextAlignment(.center)
+                .autocorrectionDisabled()
+                .focused($focusedField, equals: field)
+        }
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, minHeight: YYUI.s(32))
+        .background(
+            focused ? YYColor.card : YYColor.inset,
+            in: RoundedRectangle(cornerRadius: YYUI.s(8), style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: YYUI.s(8), style: .continuous)
+                .strokeBorder(
+                    focused ? YYTint.standard.accent.opacity(0.75) : Color.primary.opacity(0.11),
+                    lineWidth: focused ? 1.5 : 0.75
+                )
+        )
+        .animation(YYMotion.quick, value: focused)
+        #else
+        HStack(spacing: 6) {
+            Text(label)
+                .font(YYUI.font(10.5))
+                .foregroundStyle(YYColor.t3)
+            TextField(label, text: text, prompt: Text(prompt).foregroundStyle(YYColor.t3))
+                .textFieldStyle(.plain)
+                .font(.system(size: YYUI.s(13), weight: .semibold, design: .serif))
+                .multilineTextAlignment(.center)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity)
+        .background(YYColor.inset, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        #endif
+    }
+
+    // MARK: Live Paper Preview Card
+
+    private var livePreviewCard: some View {
+        let paper = draft.previewDark ? Paper.kamiNight.tokens : Paper.kami.tokens
+        let pair = resolveColorPair(spec: draft.rule.color, darkOverride: draft.rule.darkColor)
+        let fg = Color(hex: draft.previewDark ? pair.dark : pair.light)
+        let bg = fg.opacity(draft.previewDark ? 0.22 : 0.14)
+
+        #if os(macOS)
+        let specimenBg = draft.previewDark ? paper.bg : Color(hex: "#F3EFE5")
+        let specimenBorder = draft.previewDark ? Color.white.opacity(0.16) : Color(hex: "#D7CFC2")
+
+        return VStack(alignment: .leading, spacing: YYUI.s(8)) {
+            HStack(spacing: 6) {
+                if let error = draft.preview?.error {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(YYUI.font(10.5, .medium))
+                        .foregroundStyle(YYColor.danger)
+                } else if let p = draft.preview, draft.canSave {
+                    let countLabel: String = if bookID != nil {
+                        p.count == 0
+                            ? String(localized: "这本书暂未匹配到")
+                            : String(localized: "本书匹配 \(p.count)\(p.more ? "+" : "") 处")
+                    } else {
+                        p.count == 0
+                            ? String(localized: "示例预览")
+                            : String(localized: "示例匹配 \(p.count) 处")
+                    }
+                    Text(countLabel)
+                        .font(YYUI.font(11, .semibold))
+                        .foregroundStyle(YYColor.t2)
+                } else {
+                    Text("实时预览")
+                        .font(YYUI.font(11, .medium))
+                        .foregroundStyle(YYColor.t2)
+                }
+                Spacer()
+                Button {
+                    withAnimation(YYMotion.quick) { draft.previewDark.toggle() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: draft.previewDark ? "moon.fill" : "sun.max.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(draft.previewDark ? String(localized: "夜间纸") : String(localized: "日间纸"))
+                            .font(YYUI.font(10, .medium))
+                    }
+                    .foregroundStyle(YYColor.t2)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(YYColor.inset, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
+            VStack(alignment: .leading, spacing: YYUI.s(5)) {
+                if let first = draft.preview?.first {
+                    Text(styledSample(lead: first.lead, matched: first.matched, tail: first.tail, fg: fg, bg: bg, baseInk: paper.ink))
+                        .font(.system(size: YYUI.s(13.5), design: .serif))
+                        .lineSpacing(YYUI.s(13.5) * 0.5)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(fallbackStyledSample(fg: fg, bg: bg, baseInk: paper.ink))
+                        .font(.system(size: YYUI.s(13.5), design: .serif))
+                        .lineSpacing(YYUI.s(13.5) * 0.5)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let first = draft.preview?.first, let title = draft.detail?.chapterTitle(for: first.section) {
+                    Text(String(localized: "来自：\(title)"))
+                        .font(YYUI.font(9.5))
+                        .foregroundStyle(paper.ink.opacity(0.48))
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, YYUI.s(12))
+            .padding(.vertical, YYUI.s(10))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(specimenBg, in: RoundedRectangle(cornerRadius: YYUI.s(9), style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: YYUI.s(9), style: .continuous)
+                    .strokeBorder(specimenBorder, lineWidth: 1)
+            )
+        }
+        .padding(.horizontal, YYUI.s(14))
+        .padding(.vertical, YYUI.s(11))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(YYColor.card, in: RoundedRectangle(cornerRadius: YYUI.s(14), style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: YYUI.s(14), style: .continuous)
+                .strokeBorder(YYColor.line, lineWidth: 0.5)
+        )
+        .animation(YYMotion.quick, value: draft.rule.color)
+        .animation(YYMotion.quick, value: draft.rule.style)
+        .animation(YYMotion.quick, value: draft.rule.includeDelimiters)
+        .animation(YYMotion.quick, value: draft.previewDark)
+        #else
+        return VStack(alignment: .leading, spacing: YYUI.s(8)) {
+            HStack(spacing: 6) {
+                if let error = draft.preview?.error {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(YYUI.font(10.5, .medium))
+                        .foregroundStyle(YYColor.danger)
+                } else if let p = draft.preview, draft.canSave {
+                    let countLabel: String = if bookID != nil {
+                        p.count == 0
+                            ? String(localized: "这本书暂未匹配到")
+                            : String(localized: "本书匹配 \(p.count)\(p.more ? "+" : "") 处")
+                    } else {
+                        p.count == 0
+                            ? String(localized: "示例预览")
+                            : String(localized: "示例匹配 \(p.count) 处")
+                    }
+                    Text(countLabel)
+                        .font(YYUI.font(10.5, .semibold))
+                        .foregroundStyle(paper.ink.opacity(0.75))
+                } else {
+                    Text("实时预览")
+                        .font(YYUI.font(10.5, .medium))
+                        .foregroundStyle(paper.ink.opacity(0.55))
+                }
+                Spacer()
+                Button {
+                    withAnimation(YYMotion.quick) { draft.previewDark.toggle() }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: draft.previewDark ? "moon.fill" : "sun.max.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(draft.previewDark ? String(localized: "夜间纸") : String(localized: "日间纸"))
+                            .font(YYUI.font(9.5, .medium))
+                    }
+                    .foregroundStyle(paper.ink.opacity(0.75))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(paper.ink.opacity(0.08), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
+            if let first = draft.preview?.first {
+                Text(styledSample(lead: first.lead, matched: first.matched, tail: first.tail, fg: fg, bg: bg, baseInk: paper.ink))
+                    .font(.system(size: YYUI.s(13.5), design: .serif))
+                    .lineSpacing(YYUI.s(13.5) * 0.55)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(fallbackStyledSample(fg: fg, bg: bg, baseInk: paper.ink))
+                    .font(.system(size: YYUI.s(13.5), design: .serif))
+                    .lineSpacing(YYUI.s(13.5) * 0.55)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let first = draft.preview?.first, let title = draft.detail?.chapterTitle(for: first.section) {
+                Text(String(localized: "来自：\(title)"))
+                    .font(YYUI.font(9.5))
+                    .foregroundStyle(paper.ink.opacity(0.45))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, YYUI.s(14))
+        .padding(.vertical, YYUI.s(12))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(paper.bg, in: RoundedRectangle(cornerRadius: YYUI.s(13), style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: YYUI.s(13), style: .continuous)
+                .strokeBorder(draft.previewDark ? Color.white.opacity(0.12) : YYColor.line, lineWidth: 0.5)
+        )
+        .animation(YYMotion.quick, value: draft.rule.color)
+        .animation(YYMotion.quick, value: draft.rule.style)
+        .animation(YYMotion.quick, value: draft.rule.includeDelimiters)
+        #endif
+    }
+
+    private func styledSample(lead: String, matched: String, tail: String, fg: Color, bg: Color, baseInk: Color) -> AttributedString {
+        var head = AttributedString(lead)
+        head.foregroundColor = baseInk
+        var hit = AttributedString(matched)
+        hit.foregroundColor = fg
+        if draft.rule.style == .tint { hit.backgroundColor = bg }
+        if draft.rule.style == .underline { hit.underlineStyle = Text.LineStyle(pattern: .solid, color: fg) }
+        var end = AttributedString(tail)
+        end.foregroundColor = baseInk
+        return head + hit + end
+    }
+
+    private func fallbackStyledSample(fg: Color, bg: Color, baseInk: Color) -> AttributedString {
+        switch draft.rule.kind {
+        case .pair where !draft.rule.pattern.isEmpty && !draft.rule.close.isEmpty:
+            let sampleWord = String(localized: "我买几个橘子去。")
+            if draft.rule.includeDelimiters {
+                return styledSample(
+                    lead: String(localized: "他说："),
+                    matched: "\(draft.rule.pattern)\(sampleWord)\(draft.rule.close)",
+                    tail: String(localized: "我看那边月台。"),
+                    fg: fg, bg: bg, baseInk: baseInk
+                )
+            } else {
+                return styledSample(
+                    lead: "\(String(localized: "他说："))\(draft.rule.pattern)",
+                    matched: sampleWord,
+                    tail: "\(draft.rule.close)\(String(localized: "我看那边月台。"))",
+                    fg: fg, bg: bg, baseInk: baseInk
+                )
+            }
+        case .keyword where !draft.rule.pattern.isEmpty:
+            return styledSample(
+                lead: String(localized: "文中出现的"),
+                matched: draft.rule.pattern,
+                tail: String(localized: "都会按此颜色显示。"),
+                fg: fg, bg: bg, baseInk: baseInk
+            )
+        default:
+            return styledSample(
+                lead: String(localized: "他说："),
+                matched: String(localized: "“我买几个橘子去。”"),
+                tail: String(localized: "（实时效果预览）"),
+                fg: fg, bg: bg, baseInk: baseInk
+            )
+        }
+    }
+
+    private struct PreviewKey: Equatable {
+        let token: UUID
+        let kind: ColorRuleKind
+        let pattern: String
+        let close: String
+        let includeDelimiters: Bool
+
+        init(draft: ColorRuleDraft) {
+            token = draft.token
+            kind = draft.rule.kind
+            pattern = draft.rule.pattern
+            close = draft.rule.close
+            includeDelimiters = draft.rule.includeDelimiters
+        }
+    }
+
+    private func refreshPreview() async {
+        try? await Task.sleep(for: .milliseconds(160))
+        guard !Task.isCancelled else { return }
+        let core = core, book = bookID, rule = draft.rule
+        let found = await Self.previewRule(core, book: book, rule: rule)
+        guard !Task.isCancelled else { return }
+        draft.preview = found
+    }
+
+    @concurrent nonisolated private static func previewRule(_ core: YuyueCore, book: String?, rule: ColorRule) async -> ColorRulePreview? {
+        try? core.previewColorRule(book: book, rule: rule)
+    }
+}

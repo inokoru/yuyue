@@ -34,10 +34,11 @@ public static class SettingsSearchIndex
 
         // 阅读
         new("reading", "阅读", "纸色与自定义纸", "素白、纸本、芦苇、铅纸、暗黑、纸本 · 夜及自定义纸，支持跟随外观", "paper kami sage dark plain follow 纸张 纸色 纸本 芦苇 素白 夜间"),
-        new("reading", "阅读", "字体、字号与行距", "调整正文默认字体、字号、行距、段距与导入本地字体", "font size lineheight typography 字体 字号 行距 宋体 楷体"),
-        new("reading", "阅读", "翻页方式与宽窗口双栏", "左右翻页、上下滚动与宽窗口下双栏显示", "paginated scroll column 分页 滚动 双栏 单栏"),
+        new("reading", "阅读", "字体、字号与行距", "调整正文默认字体、字号、行距、边距、段距与导入本地字体", "font size lineheight typography measure 字体 字号 行距 边距 宋体 楷体"),
+        new("reading", "阅读", "翻页方式与宽窗口双栏", "左右翻页、上下滚动与宽窗口下双栏显示", "paginated scroll column 分页 滚动 双页 单页 双栏 单栏"),
         new("reading", "阅读", "沉浸阅读偏好", "关闭翻页动画等沉浸设置", "immersive fullscreen animation 沉浸 动画"),
         new("reading", "阅读", "翻页音效与自定义音色", "6 种仿真翻纸与案头音效，支持音量调节、麦克风实录与导入音频", "page turn sound sfx audio volume custom paper 翻页 音效 音色 音量 自定义 轻纸 脆页 宣纸 精装 轻叩 滴墨"),
+        new("reading", "阅读", "着色规则", "按符号包裹（如“”、《》）、指定词句或正则给正文上色", "color rules highlight quote dialogue regex 着色 规则 引号 对话 书名 颜色 高亮 变色"),
 
         // 外文
         new("foreign", "外文", "点词查词与自动发音", "内置简明英汉词典，支持查词自动发音与英音/美音口音切换", "lookup dictionary english ecdict speak accent uk us 查词 外文 词典 发音 口音 英音 美音"),
@@ -46,12 +47,15 @@ public static class SettingsSearchIndex
 
         // 朗读
         new("listening", "朗读", "中文书与英文书声音、语速", "选择离线语音、克隆声音、云端声音或系统自带声音", "voice tts kokoro edge speech rate 朗读 音色 语速 倍速 听书"),
+        new("listening", "朗读", "朗读高亮样式与颜色", "默认文字变色，支持底色高亮、流光扫读、聚光专注与墨线五种方式与自选颜色", "read highlight style color ink line text fill sweep focus 朗读 高亮 变色 文字变色 底色高亮 流光扫读 聚光专注 墨线 颜色 划线"),
         new("listening", "朗读", "语阅离线语音（Kokoro）", "下载 125 MB 离线多音色模型，断网也可流畅听书", "kokoro offline model download 离线模型 下载"),
         new("listening", "朗读", "克隆一个声音", "录制数秒人声生成你的专属朗读声线", "clone voice 克隆 音色"),
 
         // 书伴
         new("companion", "书伴", "模型服务", "支持 DeepSeek、OpenAI、Claude、Gemini、OpenRouter、Ollama 等 18 家", "ai llm companion deepseek openai claude gemini ollama 书伴 模型 密钥"),
-        new("companion", "书伴", "常用提问", "自定义最多 8 条快捷提问与 / 指令名", "prompt quick slash command 常用提问 快捷指令 提问"),
+        new("companion", "书伴", "全局 Prompt", "自动附在每次书伴对话的系统指令后，统一回答风格与约束", "global prompt system prompt instruction persona 全局 提示词 系统提示词 风格 约束"),
+        new("companion", "书伴", "划词点「问书伴」", "选择先放入输入框或绑定一条常用提问一键发送", "selection ask companion default prompt 划词 选区 问书伴 默认提问 一键"),
+        new("companion", "书伴", "常用提问", "自定义最多 8 条快捷提问、短名称与 / 指令名（正文不限字数）", "prompt quick slash command 常用提问 快捷指令 提问 短名称"),
         new("companion", "书伴", "省费与用量", "轻量任务自动走快速模型并统计 30 天用量", "tier budget token usage 路由 用量 限额 省费"),
 
         // 同步

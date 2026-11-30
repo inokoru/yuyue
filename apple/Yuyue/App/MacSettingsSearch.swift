@@ -37,6 +37,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     case readingJustify
     case readingIndent
     case readingCompressPunctuation
+    case readingColorRules
     case readingImmersiveShortcut
     case readingImmersiveAlways
     case readingImmersiveLine
@@ -62,10 +63,13 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     case listeningAddSource
     case listeningCloneVoice
     case listeningRate
+    case listeningHighlight
 
     // 书伴
     case companionProviders
     case companionAddProvider
+    case companionGlobalPrompt
+    case companionSelectionAction
     case companionQuickPrompts
     case companionUsage
     case companionTierRouting
@@ -115,17 +119,17 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
             .appearance
         case .readingPaper, .readingFont, .readingFontSize, .readingScript, .readingLineHeight, .readingLayoutMode,
              .readingPageTurnAnimation, .readingPageTurnSound, .readingTwoColumns, .readingJustify,
-             .readingIndent, .readingCompressPunctuation, .readingImmersiveShortcut, .readingImmersiveAlways,
+             .readingIndent, .readingCompressPunctuation, .readingColorRules, .readingImmersiveShortcut, .readingImmersiveAlways,
              .readingImmersiveLine, .readingImmersiveMarks, .readingImmersiveHints, .readingImmersiveStill,
              .readingFocusMode:
             .reading
         case .foreignSystemDict, .foreignAutoSpeak, .foreignAccent, .foreignMDict, .foreignGloss,
              .foreignLevel, .foreignGlossVocabOnly, .foreignMarkVocab, .foreignAITranslate, .foreignSystemTranslate:
             .foreign
-        case .listeningSources, .listeningAddSource, .listeningCloneVoice, .listeningRate:
+        case .listeningSources, .listeningAddSource, .listeningCloneVoice, .listeningRate, .listeningHighlight:
             .listening
-        case .companionProviders, .companionAddProvider, .companionQuickPrompts, .companionUsage,
-             .companionTierRouting, .companionDailyLimit:
+        case .companionProviders, .companionAddProvider, .companionGlobalPrompt, .companionSelectionAction,
+             .companionQuickPrompts, .companionUsage, .companionTierRouting, .companionDailyLimit:
             .companion
         case .syncStatus, .syncICloud, .syncWebDAV, .syncGoogleDrive, .syncContent:
             .sync
@@ -421,7 +425,7 @@ enum SettingsSearchIndex {
                 title: String(localized: "宽窗口下双栏显示"),
                 detail: String(localized: "左右并排显示两页"),
                 section: nil,
-                keywords: ["two columns", "dual page", "spread", "column", "双栏", "单栏", "并排", "两页", "分栏"],
+                keywords: ["two columns", "dual page", "spread", "column", "双页", "单页", "双栏", "单栏", "并排", "两页", "分栏"],
                 isPopular: false
             ),
             SettingsSearchItem(
@@ -620,6 +624,22 @@ enum SettingsSearchIndex {
                 keywords: ["speed", "rate", "playback speed", "tempo", "语速", "倍速", "速度", "朗读速度"],
                 isPopular: false
             ),
+            SettingsSearchItem(
+                anchor: .listeningHighlight,
+                title: String(localized: "朗读高亮"),
+                detail: String(localized: "切换文字变色、底色高亮、流光扫读、聚光专注或墨线并选择高亮颜色"),
+                section: nil,
+                keywords: ["highlight", "read aloud", "ink", "text color", "focus", "sweep", "朗读高亮", "文字变色", "底色高亮", "流光扫读", "聚光专注", "墨线", "朗读颜色"],
+                isPopular: true
+            ),
+            SettingsSearchItem(
+                anchor: .readingColorRules,
+                title: String(localized: "着色规则"),
+                detail: String(localized: "按引号、符号、关键词或正则自动给正文文字着色"),
+                section: nil,
+                keywords: ["color rule", "quote", "dialogue", "regex", "syntax", "着色规则", "文字颜色", "引号着色", "对话颜色", "关键词着色"],
+                isPopular: true
+            ),
 
             // MARK: 书伴
             SettingsSearchItem(
@@ -639,9 +659,25 @@ enum SettingsSearchIndex {
                 isPopular: false
             ),
             SettingsSearchItem(
+                anchor: .companionGlobalPrompt,
+                title: String(localized: "全局 Prompt"),
+                detail: String(localized: "附加到每次书伴对话的系统回答约束与风格要求"),
+                section: nil,
+                keywords: ["global prompt", "system prompt", "instruction", "persona", "全局", "全局提示词", "系统提示词", "回答风格", "约束", "人设"],
+                isPopular: false
+            ),
+            SettingsSearchItem(
+                anchor: .companionSelectionAction,
+                title: String(localized: "划词点「问书伴」"),
+                detail: String(localized: "选择先放入输入框或绑定一条常用提问一键发送"),
+                section: nil,
+                keywords: ["selection", "ask companion", "default prompt", "划词", "选区", "问书伴", "默认提问", "一键触发"],
+                isPopular: false
+            ),
+            SettingsSearchItem(
                 anchor: .companionQuickPrompts,
                 title: String(localized: "常用提问"),
-                detail: String(localized: "自定义书伴 / 快捷指令与提问模板"),
+                detail: String(localized: "自定义书伴 / 快捷指令、短名称与提问内容"),
                 section: nil,
                 keywords: ["prompt", "quick prompt", "slash command", "template", "常用提问", "提问", "快捷指令", "提示词", "斜杠命令"],
                 isPopular: false

@@ -20,7 +20,7 @@ use percent_encoding::percent_decode_str;
 use serde_json::{Value, json};
 
 use crate::book::{self, Format, Manifest};
-use crate::document::{self, Font, LayoutMode, PageSettings, Paging, Paper};
+use crate::document::{self, Font, LayoutMode, PageSettings, Paging, Paper, ReadHighlightStyle};
 use crate::epub::Kind;
 use crate::error::{CoreError, Result};
 use crate::shelf::ReadingStatus;
@@ -55,7 +55,7 @@ impl SyncPart {
         match self {
             SyncPart::Reading => &["progress/", "bookmark/", "time/", "days/", "listen/", "drama/", "pod_channel/", "pod_issue/"],
             SyncPart::Notes => &["mark/", "word/", "pod_clip/", "pod_interrupt/"],
-            SyncPart::Settings => &["settings/", "rule/", "clones"],
+            SyncPart::Settings => &["settings/", "rule/", "color_rule/", "clones"],
         }
     }
 }
@@ -214,6 +214,16 @@ pub struct ReaderSettings {
     /// `font` is then the built-in face it reads like.
     #[uniffi(default = None)]
     pub font_face: Option<String>,
+    /// Body line length, from narrower (0) through 适中 (0.5, about 31 characters) to 全宽 (1).
+    /// Each device turns this into margins; a book with its own typography keeps its own value.
+    #[uniffi(default = 0.5)]
+    pub body_width: f64,
+    /// How the sentence being read aloud is highlighted (`None` = `Text`).
+    #[uniffi(default = None)]
+    pub read_highlight: Option<ReadHighlightStyle>,
+    /// Read-aloud highlight color: `None` (paper default), swatch id ("indigo".."slate"), or `#RRGGBB`.
+    #[uniffi(default = None)]
+    pub read_highlight_color: Option<String>,
 }
 
 impl Default for ReaderSettings {
@@ -231,6 +241,9 @@ impl Default for ReaderSettings {
             compress: p.compress,
             custom_paper: None,
             font_face: None,
+            body_width: 0.5,
+            read_highlight: None,
+            read_highlight_color: None,
         }
     }
 }
@@ -608,11 +621,21 @@ impl YuyueCore {
             compress: get("compress").as_bool().unwrap_or(d.compress),
             custom_paper: get("customPaper").as_str().map(str::to_string),
             font_face: get("fontFace").as_str().filter(|s| !s.is_empty()).map(str::to_string),
+            body_width: get("bodyWidth").as_f64().unwrap_or(d.body_width).clamp(0.0, 1.0),
+            read_highlight: match fields.get("readHighlight") {
+                Some(v) => serde_json::from_value(v.clone()).ok(),
+                None => d.read_highlight,
+            },
+            read_highlight_color: get("readHighlightColor").as_str().and_then(crate::color_rules::normalize_color_spec),
         })
     }
 
     fn set_settings_at(&self, entity: &str, mut settings: ReaderSettings) -> Result<()> {
         let current = self.settings_at(entity)?;
+        settings.read_highlight_color = settings
+            .read_highlight_color
+            .as_deref()
+            .and_then(crate::color_rules::normalize_color_spec);
         // On 我的纸, `paper` is the preset it reads like.
         if let Some(id) = &settings.custom_paper {
             match crate::paper::find_paper(&lock(&self.store), id)? {
@@ -638,6 +661,9 @@ impl YuyueCore {
         put("compress", s.compress != current.compress, json!(s.compress));
         put("customPaper", s.custom_paper != current.custom_paper, json!(s.custom_paper));
         put("fontFace", s.font_face != current.font_face, json!(s.font_face));
+        put("bodyWidth", (s.body_width - current.body_width).abs() > 1e-6, json!(s.body_width));
+        put("readHighlight", s.read_highlight != current.read_highlight, json!(s.read_highlight));
+        put("readHighlightColor", s.read_highlight_color != current.read_highlight_color, json!(s.read_highlight_color));
         if !fields.is_empty() {
             lock(&self.store).set_fields(entity, &fields)?;
         }
@@ -895,6 +921,8 @@ impl YuyueCore {
             top: g.top,
             bottom: g.bottom,
             columns: g.columns,
+            read_highlight: r.read_highlight.unwrap_or_default(),
+            read_highlight_colors: r.read_highlight_color.as_deref().map(crate::color_rules::resolve_pair_tuple),
         })
     }
 

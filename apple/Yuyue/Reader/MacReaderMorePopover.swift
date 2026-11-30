@@ -16,6 +16,7 @@ enum MacReaderBrightness {
 struct MacReaderMorePopover: View {
     @Bindable var model: ReaderModel
     let openInfo: () -> Void
+    var openListen: () -> Void = {}
     let dismiss: () -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -27,6 +28,8 @@ struct MacReaderMorePopover: View {
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(EInk.key) private var einkOn = false
     @State private var activeRuleCount = 0
+    @State private var activeColorRuleCount = 0
+    @State private var highlightOpen = false
 
     private var dark: Bool { scheme == .dark }
     private var format: BookFormat? { model.detail?.summary.format }
@@ -47,6 +50,30 @@ struct MacReaderMorePopover: View {
     private var switchOffTrack: Color { einkOn ? YYColor.line : (dark ? Color(hex: "#3A3C44") : Color(hex: "#DBD6CC")) }
 
     var body: some View {
+        Group {
+            if highlightOpen {
+                ReadHighlightMoreSubpage(model: model) {
+                    withAnimation(YYMotion.layout) { highlightOpen = false }
+                }
+            } else {
+                mainMenu
+            }
+        }
+        .frame(width: 280)
+        .padding(12)
+        .animation(YYMotion.layout, value: highlightOpen)
+        .task(id: model.bookID) {
+            guard !isPdf else { return }
+            let mine = (try? model.core.replaceRules(book: model.bookID)) ?? []
+            let shared = (try? model.core.replaceRules(book: nil)) ?? []
+            activeRuleCount = mine.filter(\.enabled).count + shared.filter(\.enabled).count
+            let colorMine = (try? model.core.colorRules(book: model.bookID)) ?? []
+            let colorShared = (try? model.core.colorRules(book: nil)) ?? []
+            activeColorRuleCount = colorMine.filter(\.enabled).count + colorShared.filter(\.enabled).count
+        }
+    }
+
+    private var mainMenu: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Section 1: Display (Day/Night + Brightness + Eye-Care Warmth)
             VStack(spacing: 10) {
@@ -154,14 +181,6 @@ struct MacReaderMorePopover: View {
             // Section 3: Book Tools (deduplicated from toolbar)
             actionRows
                 .padding(.top, 4)
-        }
-        .frame(width: 280)
-        .padding(12)
-        .task(id: model.bookID) {
-            guard !isPdf else { return }
-            let mine = (try? model.core.replaceRules(book: model.bookID)) ?? []
-            let shared = (try? model.core.replaceRules(book: nil)) ?? []
-            activeRuleCount = mine.filter(\.enabled).count + shared.filter(\.enabled).count
         }
     }
 
@@ -362,6 +381,51 @@ struct MacReaderMorePopover: View {
             }
 
             if !isPdf {
+                let hlStyle = model.settings.readHighlight ?? .text
+                let hlAccent = YYHexColor.previewColors(
+                    spec: model.settings.readHighlightColor,
+                    dark: PaperAppearance.shared.resolve(model.settings).isDark,
+                    style: hlStyle,
+                    paper: PaperAppearance.shared.resolve(model.settings).tokens
+                ).fg
+                MacPopoverActionRow(
+                    icon: "highlighter",
+                    iconColor: hlAccent,
+                    title: String(localized: "朗读高亮"),
+                    ink: ink,
+                    hoverBg: rowHover
+                ) {
+                    HStack(spacing: 5) {
+                        Circle().fill(hlAccent).frame(width: 7, height: 7)
+                        Text(hlStyle.title)
+                            .font(.yy(size: 11))
+                            .foregroundStyle(ink3)
+                        Image(systemName: "chevron.right")
+                            .font(.yy(size: 9.5, weight: .semibold))
+                            .foregroundStyle(ink3)
+                    }
+                } action: {
+                    withAnimation(YYMotion.layout) { highlightOpen = true }
+                }
+                MacPopoverActionRow(
+                    icon: "paintbrush",
+                    iconColor: ink2,
+                    title: String(localized: "着色规则"),
+                    ink: ink,
+                    hoverBg: rowHover
+                ) {
+                    HStack(spacing: 4) {
+                        Text(activeColorRuleCount > 0 ? String(localized: "\(activeColorRuleCount) 条生效") : String(localized: "引号 · 词句"))
+                            .font(.yy(size: 11))
+                            .foregroundStyle(ink3)
+                        Image(systemName: "chevron.right")
+                            .font(.yy(size: 9.5, weight: .semibold))
+                            .foregroundStyle(ink3)
+                    }
+                } action: {
+                    dismiss()
+                    model.colorRulesShown = true
+                }
                 MacPopoverActionRow(
                     icon: "arrow.left.arrow.right",
                     iconColor: ink2,

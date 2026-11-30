@@ -391,6 +391,7 @@ struct PhoneReading: View {
     @State private var renamingPaper: CustomPaper?
     @State private var newPaperName = ""
     @State private var confirming: YYConfirm?
+    @State private var colorRuleCount = 0
 
     var body: some View {
         let resolved = PaperAppearance.shared.resolve(settings)
@@ -572,6 +573,15 @@ struct PhoneReading: View {
                     YYSwitch(isOn: Binding(get: { settings.compress }, set: { v in change { $0.compress = v } }), label: String(localized: "中文标点挤压"))
                 }
                 .padding(.vertical, YYUI.s(8))
+                NavigationLink { ColorRulesView(core: library.core, bookID: nil, bookTitle: nil) } label: {
+                    YYRow(
+                        String(localized: "着色规则"),
+                        icon: "paintbrush",
+                        value: colorRuleCount > 0 ? String(localized: "\(colorRuleCount) 条生效") : String(localized: "引号 · 词句"),
+                        chevron: true
+                    )
+                }
+                .buttonStyle(.plain)
             }
             .padding(.top, YYUI.s(12))
             PhoneSettingsHeading(String(localized: "沉浸阅读"))
@@ -614,6 +624,10 @@ struct PhoneReading: View {
         .onAppear {
             settings = (try? library.core.readerSettings()) ?? .standard
             defaultScript = try? library.core.defaultScript()
+            colorRuleCount = ((try? library.core.colorRules(book: nil)) ?? []).filter(\.enabled).count
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .colorRulesChanged)) { _ in
+            colorRuleCount = ((try? library.core.colorRules(book: nil)) ?? []).filter(\.enabled).count
         }
         .onReceive(NotificationCenter.default.publisher(for: .readerSettingsChanged)) { _ in
             settings = (try? library.core.readerSettings()) ?? settings

@@ -14,6 +14,7 @@ struct PhoneReaderMoreSheet: View {
     let openImmersiveSettings: () -> Void
     let openCompanion: () -> Void
     let openRules: () -> Void
+    let openColorRules: () -> Void
     let openTxtLayout: () -> Void
     let exportMarkdown: () -> Void
     let dismiss: () -> Void
@@ -28,6 +29,7 @@ struct PhoneReaderMoreSheet: View {
     @AppStorage(PageTurnPrefs.hapticKey) private var pageTurnHaptic = false
     @AppStorage(EInk.key) private var einkOn = false
     @State private var activeRuleCount = 0
+    @State private var activeColorRuleCount = 0
     @State private var measuredHeight: CGFloat = 0
 
     private var dark: Bool { scheme == .dark }
@@ -114,6 +116,9 @@ struct PhoneReaderMoreSheet: View {
             let mine = (try? model.core.replaceRules(book: model.bookID)) ?? []
             let shared = (try? model.core.replaceRules(book: nil)) ?? []
             activeRuleCount = mine.filter(\.enabled).count + shared.filter(\.enabled).count
+            let colorMine = (try? model.core.colorRules(book: model.bookID)) ?? []
+            let colorShared = (try? model.core.colorRules(book: nil)) ?? []
+            activeColorRuleCount = colorMine.filter(\.enabled).count + colorShared.filter(\.enabled).count
         }
     }
 
@@ -610,6 +615,15 @@ struct PhoneReaderMoreSheet: View {
                 ) {
                     dismiss()
                     openRules()
+                }
+                footerToolCard(
+                    icon: "paintbrush",
+                    title: String(localized: "着色规则"),
+                    subtitle: activeColorRuleCount > 0 ? String(localized: "\(activeColorRuleCount) 条生效") : String(localized: "引号 · 词句"),
+                    accent: false
+                ) {
+                    dismiss()
+                    openColorRules()
                 }
             }
 

@@ -9,6 +9,7 @@ import { applyToRoot, currentSettings, normalizeRoot, Settings } from './setting
 import { initTaps } from './taps';
 import { fitCompression } from './compress';
 import * as marks from './marks';
+import * as colors from './colors';
 import * as foreign from './foreign';
 import * as bubbles from './bubbles';
 import * as continuous from './continuous';
@@ -63,6 +64,8 @@ function relayout(anchor: L.Anchor | null, always: boolean): void {
   ink.refresh();
   marks.placeSource();
   marks.placeFills();
+  marks.placeHandles();
+  colors.placeFills();
   foreign.drawGlosses();
   // A re-layout moves the text under the finger, so the position a scrolled section reports has
   // changed even without a scroll event (postScroll drops it when the value is the same).
@@ -284,6 +287,15 @@ const api = {
   setMarks(list: marks.MarkSpec[] | null): void {
     marks.setMarks(list);
   },
+  setActiveMark(id: string | null, pulse = false): void {
+    marks.setActiveMark(id, !!pulse);
+  },
+  expandMarkToSentence(id: string): boolean {
+    return marks.expandMarkToSentence(id);
+  },
+  setColorLayers(list: colors.ColorLayerSpec[] | null): void {
+    colors.setColorLayers(list);
+  },
   setHits(query: string | null, current?: { s: number; nth: number } | null): number {
     return marks.setHits(query, current);
   },
@@ -338,6 +350,7 @@ const api = {
     L.reindex();
     lastAnchor = null;
     marks.redraw();
+    colors.redraw();
     foreign.drawVocab();
     relayout(!atTop && at != null ? L.sentenceAnchor(at) : null, true);
   },

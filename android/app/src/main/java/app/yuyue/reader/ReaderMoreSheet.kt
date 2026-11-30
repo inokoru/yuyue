@@ -104,17 +104,22 @@ fun ReaderMoreSheet(
     var pageTurnSoundStyleRaw by rememberPref(PageTurnPrefs.SOUND_STYLE_KEY, PageTurnSoundStyle.SOFT_PAPER.key)
     var pageTurnHaptic by rememberPref(PageTurnPrefs.HAPTIC_KEY, false)
     var activeRuleCount by remember(model.bookID) { mutableIntStateOf(0) }
+    var activeColorRuleCount by remember(model.bookID) { mutableIntStateOf(0) }
     var exportMenuOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(model.bookID, isPdf) {
         if (!isPdf) {
-            activeRuleCount = withContext(Dispatchers.IO) {
+            val counts = withContext(Dispatchers.IO) {
                 runCatching {
                     val bookRules = model.core.replaceRules(model.bookID).count { it.enabled }
                     val sharedRules = model.core.replaceRules(null).count { it.enabled }
-                    bookRules + sharedRules
-                }.getOrDefault(0)
+                    val bookColors = model.core.colorRules(model.bookID).count { it.enabled }
+                    val sharedColors = model.core.colorRules(null).count { it.enabled }
+                    (bookRules + sharedRules) to (bookColors + sharedColors)
+                }.getOrDefault(0 to 0)
             }
+            activeRuleCount = counts.first
+            activeColorRuleCount = counts.second
         }
     }
 
@@ -765,6 +770,22 @@ fun ReaderMoreSheet(
                     ) {
                         dismiss()
                         model.rulesShown = true
+                    }
+                    FooterToolCard(
+                        icon = Icons.palette,
+                        title = t("着色规则"),
+                        subtitle = if (activeColorRuleCount > 0) t("%lld 条生效", activeColorRuleCount.toLong()) else t("引号 · 词句"),
+                        accent = false,
+                        cardBg = cardBg,
+                        insetBg = insetBg,
+                        borderColor = borderColor,
+                        ink = ink,
+                        ink2 = ink2,
+                        eink = eink,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        dismiss()
+                        model.colorRulesShown = true
                     }
                 }
 

@@ -127,6 +127,7 @@ const KINDS: &[(&str, Part)] = &[
     ("word/", Part::Words),
     ("settings/", Part::Settings),
     ("rule/", Part::Settings),
+    ("color_rule/", Part::Settings),
     ("clones", Part::Settings),
 ];
 
@@ -154,7 +155,7 @@ fn included(part: Part, parts: &SnapshotParts) -> bool {
 }
 
 /// Things 覆盖 removes when the snapshot doesn't have them.
-const REMOVABLE: &[&str] = &["bookmark/", "mark/", "pod_clip/", "pod_interrupt/", "word/", "rule/", "collection/", "member/"];
+const REMOVABLE: &[&str] = &["bookmark/", "mark/", "pod_clip/", "pod_interrupt/", "word/", "rule/", "color_rule/", "collection/", "member/"];
 
 /// The registers as entity → field → value.
 type State = BTreeMap<String, BTreeMap<String, Value>>;
@@ -187,7 +188,7 @@ fn counts_of(state: &State) -> SnapshotCounts {
         read: read.len() as u32,
         notes: count(state, "mark/"),
         words: count(state, "word/"),
-        rules: count(state, "rule/"),
+        rules: count(state, "rule/") + count(state, "color_rule/"),
         file_bytes: 0,
         data_bytes: 0,
     }

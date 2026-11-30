@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.UI.Xaml;
 using Yuyue.Audiobook;
 using Yuyue.Design;
@@ -202,6 +204,8 @@ public sealed class DevicePrefs
     public Dictionary<string, string> AiProviderUrls { get; set; } = new();
     public Dictionary<string, string> AiCustomProviderNames { get; set; } = new();
     public List<CompanionPromptItem>? CompanionQuickPrompts { get; set; }
+    public string CompanionGlobalPrompt { get; set; } = "";
+    public string CompanionSelectionAction { get; set; } = "";
 
     // 笔记页与背景白噪音偏好（对齐 MacNotesView & SoundLibrary）
     public bool NotesCoversOnly { get; set; } = false;
@@ -250,18 +254,36 @@ public sealed class CompanionPromptItem
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Command { get; set; } = "";
     public string Prompt { get; set; } = "";
+    public string Title { get; set; } = "";
+
+    [JsonIgnore]
+    public string DisplayTitle
+    {
+        get
+        {
+            string cleanTitle = (Title ?? "").Trim();
+            if (!string.IsNullOrEmpty(cleanTitle)) return cleanTitle;
+            string raw = (Prompt ?? "").Trim();
+            int nl = raw.IndexOfAny(['\r', '\n']);
+            string firstLine = (nl >= 0 ? raw[..nl] : raw).Trim();
+            return firstLine.Length > 24 ? firstLine[..24] + "…" : firstLine;
+        }
+    }
 }
 
 /// <summary>
-/// 1:1 port of macOS <c>CompanionPrompts</c> (<c>BookCompanion.swift:936</c>):
-/// user-saved quick prompts (max 8) with customizable <c>/command</c> tokens, surfaced in Companion quick suggestions
-/// and the <c>/</c> slash command menu.
+/// 1:1 port of macOS <c>CompanionPrompts</c> (<c>BookCompanion.swift</c>):
+/// user-saved quick prompts (max 8, optional short title, generous body length), global system prompt,
+/// and customizable selection "问书伴" behavior.
 /// </summary>
 public static class CompanionPromptsHelper
 {
     public const int MaxCount = 8;
-    public const int MaxLength = 160;
+    public const int MaxLength = 30_000;
+    public const int MaxTitleLength = 30;
     public const int MaxCommandLength = 20;
+    public const string SelectionActionExplain = "explain";
+    public const string SelectionActionPromptPrefix = "prompt:";
 
     public static readonly HashSet<string> ReservedCommands = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -281,6 +303,75 @@ public static class CompanionPromptsHelper
             ? CreateDefaults()
             : Normalize(prefs.CompanionQuickPrompts);
 
+    public static string GetGlobalPrompt(DevicePrefs prefs)
+    {
+        string raw = (prefs.CompanionGlobalPrompt ?? "").Trim();
+        return raw.Length > MaxLength ? raw[..MaxLength] : raw;
+    }
+
+    public static void SetGlobalPrompt(DevicePrefs prefs, string? value)
+    {
+        string clean = (value ?? "").Trim();
+        if (clean.Length > MaxLength) clean = clean[..MaxLength];
+        prefs.CompanionGlobalPrompt = clean;
+    }
+
+    /// <summary>Deterministic FNV-1a 64-bit hex digest matching Apple &amp; Android cache keys.</summary>
+    public static string GlobalPromptHash(string text)
+    {
+        ulong hash = 14695981039346656037UL;
+        foreach (byte b in Encoding.UTF8.GetBytes(text))
+        {
+            hash ^= b;
+            hash *= 1099511628211UL;
+        }
+        return hash.ToString("x16");
+    }
+
+    public static string SanitizeTitle(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        int nl = raw.IndexOfAny(['\r', '\n']);
+        string first = (nl >= 0 ? raw[..nl] : raw).Trim();
+        return first.Length > MaxTitleLength ? first[..MaxTitleLength] : first;
+    }
+
+    public static string SelectionActionLabel(DevicePrefs prefs) =>
+        SelectionActionLabel(prefs.CompanionSelectionAction, GetItems(prefs));
+
+    public static string SelectionActionLabel(string? action, IReadOnlyList<CompanionPromptItem> items)
+    {
+        string act = (action ?? "").Trim();
+        if (string.Equals(act, SelectionActionExplain, StringComparison.Ordinal))
+            return L10n.T("一键：结合前文解读");
+        if (act.StartsWith(SelectionActionPromptPrefix, StringComparison.Ordinal))
+        {
+            string pid = act[SelectionActionPromptPrefix.Length..];
+            var hit = items.FirstOrDefault(x => string.Equals(x.Id, pid, StringComparison.Ordinal));
+            if (hit is not null)
+                return L10n.T($"一键：/{hit.Command} · {hit.DisplayTitle}");
+        }
+        return L10n.T("先放入输入框（默认）");
+    }
+
+    public static (string Question, string? DisplayTitle)? ResolvedSelectionPrompt(DevicePrefs prefs) =>
+        ResolvedSelectionPrompt(prefs.CompanionSelectionAction, GetItems(prefs));
+
+    public static (string Question, string? DisplayTitle)? ResolvedSelectionPrompt(string? action, IReadOnlyList<CompanionPromptItem> items)
+    {
+        string act = (action ?? "").Trim();
+        if (string.Equals(act, SelectionActionExplain, StringComparison.Ordinal))
+            return (L10n.T("请结合前文解读这段话。"), L10n.T("结合前文解读"));
+        if (act.StartsWith(SelectionActionPromptPrefix, StringComparison.Ordinal))
+        {
+            string pid = act[SelectionActionPromptPrefix.Length..];
+            var hit = items.FirstOrDefault(x => string.Equals(x.Id, pid, StringComparison.Ordinal));
+            if (hit is not null)
+                return (hit.Prompt, hit.DisplayTitle);
+        }
+        return null;
+    }
+
     public static bool IsDefault(DevicePrefs prefs)
     {
         if (prefs.CompanionQuickPrompts is null) return true;
@@ -291,7 +382,8 @@ public static class CompanionPromptsHelper
         {
             if (!string.Equals(cur[i].Id, def[i].Id, StringComparison.Ordinal)
                 || !string.Equals(cur[i].Command, def[i].Command, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(cur[i].Prompt, def[i].Prompt, StringComparison.Ordinal))
+                || !string.Equals(cur[i].Prompt, def[i].Prompt, StringComparison.Ordinal)
+                || !string.Equals(cur[i].Title, def[i].Title, StringComparison.Ordinal))
                 return false;
         }
         return true;
@@ -367,7 +459,8 @@ public static class CompanionPromptsHelper
             }
             string fb = NextDefaultCommand(outList);
             string cmd = SanitizeCommand(raw.Command, fb, outList, excludingId: id);
-            outList.Add(new CompanionPromptItem { Id = id, Command = cmd, Prompt = p });
+            string title = SanitizeTitle(raw.Title);
+            outList.Add(new CompanionPromptItem { Id = id, Command = cmd, Prompt = p, Title = title });
             if (outList.Count >= MaxCount) break;
         }
         return outList;
@@ -379,6 +472,7 @@ public static class CompanionPromptsHelper
         string p = (item.Prompt ?? "").Trim();
         if (p.Length > MaxLength) p = p[..MaxLength];
         if (string.IsNullOrEmpty(p)) return false;
+        string title = SanitizeTitle(item.Title);
 
         int idx = list.FindIndex(x => string.Equals(x.Id, item.Id, StringComparison.Ordinal));
         if (idx >= 0)
@@ -386,7 +480,7 @@ public static class CompanionPromptsHelper
             if (list.Where((_, i) => i != idx).Any(x => string.Equals(x.Prompt, p, StringComparison.Ordinal)))
                 return false;
             string cmd = SanitizeCommand(item.Command, list[idx].Command, list, excludingId: item.Id);
-            list[idx] = new CompanionPromptItem { Id = item.Id, Command = cmd, Prompt = p };
+            list[idx] = new CompanionPromptItem { Id = item.Id, Command = cmd, Prompt = p, Title = title };
             prefs.CompanionQuickPrompts = Normalize(list);
             return true;
         }
@@ -396,7 +490,7 @@ public static class CompanionPromptsHelper
         string id = string.IsNullOrWhiteSpace(item.Id) ? Guid.NewGuid().ToString("N") : item.Id.Trim();
         string fb = NextDefaultCommand(list);
         string newCmd = SanitizeCommand(item.Command, fb, list, excludingId: id);
-        list.Add(new CompanionPromptItem { Id = id, Command = newCmd, Prompt = p });
+        list.Add(new CompanionPromptItem { Id = id, Command = newCmd, Prompt = p, Title = title });
         prefs.CompanionQuickPrompts = Normalize(list);
         return true;
     }
@@ -406,11 +500,19 @@ public static class CompanionPromptsHelper
         var list = GetItems(prefs);
         list.RemoveAll(x => string.Equals(x.Id, id, StringComparison.Ordinal));
         prefs.CompanionQuickPrompts = Normalize(list);
+        if (string.Equals(prefs.CompanionSelectionAction, SelectionActionPromptPrefix + id, StringComparison.Ordinal))
+            prefs.CompanionSelectionAction = "";
     }
 
     public static void ResetDefaults(DevicePrefs prefs)
     {
         prefs.CompanionQuickPrompts = null;
+        if ((prefs.CompanionSelectionAction ?? "").StartsWith(SelectionActionPromptPrefix, StringComparison.Ordinal))
+        {
+            string pid = prefs.CompanionSelectionAction[SelectionActionPromptPrefix.Length..];
+            if (!CreateDefaults().Any(d => string.Equals(d.Id, pid, StringComparison.Ordinal)))
+                prefs.CompanionSelectionAction = "";
+        }
     }
 }
 
@@ -702,7 +804,10 @@ public sealed class LibraryService : IDisposable
         Core.AddMark(bookId, section, start, end, text, style, note);
     public void SetMarkNote(string bookId, string markId, string? note) => Core.SetMarkNote(bookId, markId, note);
     public void SetMarkStyle(string bookId, string markId, MarkStyle style) => Core.SetMarkStyle(bookId, markId, style);
+    public void SetMarkRange(string bookId, string markId, TextPoint start, TextPoint end, string text) =>
+        Core.SetMarkRange(bookId, markId, start, end, text);
     public void DeleteMark(string bookId, string markId) => Core.DeleteMark(bookId, markId);
+    public void RestoreMark(string bookId, string markId) => Core.RestoreMark(bookId, markId);
     public ReviewDeck GetReviewToday(string? bookId = null, long? dayStartMs = null, uint count = 5) =>
         Core.ReviewToday(bookId, dayStartMs ?? ReadingHeatmapBuilder.LocalDayStartUnixMs(DateTimeOffset.Now), count);
     public void SetMarkReview(string bookId, string markId, bool keep) => Core.SetMarkReview(bookId, markId, keep);

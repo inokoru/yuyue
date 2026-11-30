@@ -558,6 +558,11 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
     var previewPaper by remember { mutableStateOf<CustomPaper?>(null) }
     var renamingPaper by remember { mutableStateOf<CustomPaper?>(null) }
     var asking by remember { mutableStateOf<Confirm?>(null) }
+    var colorRulesShown by remember { mutableStateOf(false) }
+    var colorRulesTick by remember { mutableStateOf(0) }
+    val activeColorRuleCount = remember(colorRulesTick) {
+        runCatching { library.core.colorRules(null).count { it.enabled } }.getOrDefault(0)
+    }
     val s = settings ?: return
     fun change(edit: (ReaderSettings) -> ReaderSettings) {
         val new = edit(s)
@@ -758,6 +763,14 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
             row { DetailSwitch(t("两端对齐"), null, s.justify ?: true) { v -> change { it.copy(justify = v) } } }
             row { DetailSwitch(t("首行缩进两字"), null, s.indent ?: true) { v -> change { it.copy(indent = v) } } }
             row { DetailSwitch(t("中文标点挤压"), t("收紧连续标点的留白"), s.compress) { v -> change { it.copy(compress = v) } } }
+            row {
+                YYRow(
+                    t("着色规则"),
+                    Icons.palette,
+                    if (activeColorRuleCount > 0) t("%lld 条生效", activeColorRuleCount.toLong()) else t("引号 · 词句"),
+                    chevron = true,
+                ) { colorRulesShown = true }
+            }
         }
         YYLabel(t("沉浸阅读"))
         YYGroup {
@@ -797,6 +810,14 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
                 }
             }
         }
+    }
+    if (colorRulesShown) {
+        app.yuyue.reader.ColorRulesSheet(
+            core = library.core,
+            bookID = null,
+            changed = { colorRulesTick++ },
+            dismiss = { colorRulesShown = false },
+        )
     }
     renamingPaper?.let { paper ->
         var name by remember(paper) { mutableStateOf(paper.name) }
