@@ -172,4 +172,21 @@ public sealed class FluentSettingsCard : UserControl
         if (_onClick is not null)
             _chevronHost.Content = YYIcons.Make("chevron-right", 13, ThemeHelper.Brush(p.T3));
     }
+
+
+    public void SetBelow(UIElement body)
+    {
+        var stack = new StackPanel { Spacing = 10 };
+        if (_shell.Child is StackPanel existing)
+        {
+            existing.Children.Add(body);
+            return;
+        }
+        var header = _shell.Child;
+        _shell.Child = null;
+        if (header is not null) stack.Children.Add(header);
+        stack.Children.Add(body);
+        _shell.Child = stack;
+    }
+
 }

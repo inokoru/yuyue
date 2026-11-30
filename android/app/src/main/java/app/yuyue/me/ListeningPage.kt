@@ -84,6 +84,9 @@ import app.yuyue.design.pressable
 import app.yuyue.design.rateLabel
 import app.yuyue.design.rememberPref
 import app.yuyue.library.Keys
+import app.yuyue.library.Library
+import app.yuyue.reader.ReadHighlightSettingsRow
+import app.yuyue.reader.ReadHighlightSettingsSheet
 import app.yuyue.shelf.Field
 import app.yuyue.speech.BookVoice
 import app.yuyue.speech.CloudVoice
@@ -375,7 +378,7 @@ private fun SourceTile(id: String, size: Float = 26f) {
 
 /** 朗读: 声音来源, then 语速. */
 @Composable
-fun ListeningPage(open: (String) -> Unit) {
+fun ListeningPage(library: Library, open: (String) -> Unit) {
     val chineseUi = L10n.chinese
     LaunchedEffect(chineseUi) { ListeningFocus.syncDefaultBook() }
     val context = LocalContext.current
@@ -386,6 +389,8 @@ fun ListeningPage(open: (String) -> Unit) {
     val zh by rememberPref(VoiceBook.ZH.key, "")
     val en by rememberPref(VoiceBook.EN.key, "")
     var adding by remember { mutableStateOf(false) }
+    var highlightOpen by remember { mutableStateOf(false) }
+    var highlightTick by remember { mutableIntStateOf(0) }
     var neuralCount by remember { mutableIntStateOf(0) }
     var systemCount by remember { mutableIntStateOf(0) }
     var reading by remember { mutableStateOf<Map<VoiceBook, BookVoice>>(emptyMap()) }
@@ -495,6 +500,16 @@ fun ListeningPage(open: (String) -> Unit) {
             }
         }
         YYNote(t("与阅读页听书面板同步。"))
+        YYLabel(t("朗读高亮"))
+        YYGroup {
+            row { ReadHighlightSettingsRow(library, highlightTick) { highlightOpen = true } }
+        }
+    }
+    if (highlightOpen) {
+        ReadHighlightSettingsSheet(library) {
+            highlightOpen = false
+            highlightTick++
+        }
     }
     if (adding) {
         VoiceProviderSheet(

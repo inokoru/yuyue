@@ -598,6 +598,8 @@ public sealed partial class SettingsView : UserControl, ITabContent
         [nameof(DevicePrefs.AiTierRoutingEnabled)] = "批量任务用轻量模型",
         [nameof(DevicePrefs.AiDailyLlmTokenCap)] = "每日用量上限",
         [nameof(DevicePrefs.CompanionQuickPrompts)] = "书伴常用提问",
+        [nameof(DevicePrefs.CompanionGlobalPrompt)] = "书伴全局 Prompt",
+        [nameof(DevicePrefs.CompanionSelectionAction)] = "划词问书伴默认行为",
         [nameof(DevicePrefs.SyncMethod)] = "同步方式",
         [nameof(DevicePrefs.WebDavUrl)] = "WebDAV 地址",
         [nameof(DevicePrefs.WebDavUser)] = "WebDAV 账号",

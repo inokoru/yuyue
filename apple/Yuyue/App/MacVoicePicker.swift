@@ -7,6 +7,7 @@ import AVFoundation
 /// you sent. Clicking only plays; 选择 (on hover, or in the right column) makes it read that kind
 /// of book. The one reading is pinned at the top.
 struct ListeningPage: View {
+    let library: Library
     @AppStorage("player.rate") private var rate = 1.0
     private var focus: ListeningFocus { .shared }
 
@@ -15,6 +16,8 @@ struct ListeningPage: View {
         Group {
             if let source = focus.source {
                 VoiceSourcePage(source: source)
+            } else if focus.highlightOpen {
+                highlightSubpage
             } else {
                 sources
             }
@@ -97,6 +100,32 @@ struct ListeningPage: View {
                 .frame(height: 40)
             }
             .settingsAnchor(.listeningRate, card: true)
+            SettingsHeading(String(localized: "朗读高亮"), note: String(localized: "切换文字变色、底色高亮、流光扫读、聚光专注或墨线"))
+            FlatCard {
+                ReadHighlightSettingsRow(library: library, macCardStyle: true) {
+                    withAnimation(YYMotion.standard) { focus.openHighlight() }
+                }
+            }
+            .settingsAnchor(.listeningHighlight, card: true)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var highlightSubpage: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                SquareBackButton(help: String(localized: "回到朗读")) {
+                    withAnimation(YYMotion.standard) { focus.close() }
+                }
+                Text("朗读高亮")
+                    .font(.yy(size: 14, weight: .bold))
+                    .foregroundStyle(YYColor.t1)
+                Spacer(minLength: 8)
+            }
+            FlatCard {
+                ReadHighlightSettingsCard(library: library)
+            }
+            SettingsNote(String(localized: "默认使用「文字变色」，干净无下划线；所有样式与颜色都会自动适配日间与夜间纸色，在读书窗口的「听书」或「更多」中也能随时切换。"))
             Spacer(minLength: 0)
         }
     }

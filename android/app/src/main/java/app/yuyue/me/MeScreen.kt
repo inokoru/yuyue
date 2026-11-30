@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -21,6 +22,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +47,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.yuyue.BuildConfig
@@ -118,7 +122,7 @@ fun MeScreen(library: Library, pop: Int = 0, isForeground: Boolean = true) {
                 MePage.BottomNav -> app.yuyue.design.BottomNavPage(collectionCount = library.collections.size)
                 MePage.Reading -> ReadingPage(library, push)
                 MePage.Foreign -> ForeignPage(library.core)
-                MePage.Listening -> ListeningPage { open(MePage.VoiceSource, it) }
+                MePage.Listening -> ListeningPage(library) { open(MePage.VoiceSource, it) }
                 MePage.VoiceSource -> VoiceSourcePage(route.arg ?: "") { open(MePage.VoiceSourceSettings, route.arg ?: "") }
                 MePage.Companion -> app.yuyue.companion.CompanionSettings { open(MePage.CompanionService, it) }
                 MePage.CompanionService -> app.yuyue.companion.ServicePage(route.arg ?: "", { open(MePage.CompanionModels, route.arg ?: "") }, back)

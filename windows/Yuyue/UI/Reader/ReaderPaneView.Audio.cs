@@ -301,11 +301,28 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         bool playing = _audio?.IsPlaying == true;
         TtsPlayPauseBtn.Content = YYIcons.Make(playing ? "pause" : "play", 12, ThemeHelper.Brush(Colors.White), filled: true);
         TtsVoiceLabel.Text = _audio?.VoiceName ?? L10n.T("朗读");
-        TtsRateBtn.Content = $"{(_audio?.Rate ?? 1.0):0.##}×";
-
         bool pDark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
         var accent = ThemeHelper.Brush(ThemeHelper.TintColors(_library.Prefs.Tint, pDark).Accent);
         var fg2 = ThemeHelper.Brush(CurrentPaperChrome?.Ink2 ?? ThemeHelper.Palette(pDark).T2);
+
+        var hlDot = ColorRulesDialog.ResolveReadHighlightDot(_settings.ReadHighlightColor, _settings.ReadHighlight, pDark);
+        var hlBtnInner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        hlBtnInner.Children.Add(new Border
+        {
+            Width = 8,
+            Height = 8,
+            CornerRadius = new CornerRadius(4),
+            Background = ThemeHelper.Brush(hlDot),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        hlBtnInner.Children.Add(L10n.Skip(new TextBlock
+        {
+            Text = ColorRulesDialog.ReadHighlightLabel(_settings.ReadHighlight),
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+        }));
+        TtsHighlightBtn.Content = hlBtnInner;
+        TtsRateBtn.Content = $"{(_audio?.Rate ?? 1.0):0.##}×";
         string? sleepTag = FormatActiveSleepTag();
         var sleepIcon = YYIcons.Make("moon", 13.5, sleepTag is not null ? accent : fg2);
         if (sleepTag is not null)
@@ -384,6 +401,45 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         BuildRateFlyout();
         UpdateTtsBarVisuals();
         StateChanged?.Invoke();
+    }
+
+    private void TtsHighlight_Click(object sender, RoutedEventArgs e)
+    {
+        bool pDark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var p = ThemeHelper.Palette(pDark);
+        var panel = ColorRulesDialog.BuildReadHighlightSettingsPanel(
+            _library,
+            pDark,
+            onChanged: () =>
+            {
+                var updated = _library.GetReaderSettings();
+                _settings = _settings with
+                {
+                    ReadHighlight = updated.ReadHighlight,
+                    ReadHighlightColor = updated.ReadHighlightColor,
+                };
+                if (_ownSettings) _library.SetBookReaderSettings(_bookId, _settings);
+                App.CurrentApp.BroadcastReaderSettingsChanged();
+                PushSettingsToReader(save: false);
+                UpdateTtsBarVisuals();
+            },
+            compact: true);
+        var host = new StackPanel
+        {
+            Width = 340,
+            Padding = new Thickness(14, 12, 14, 12),
+            Background = ThemeHelper.Brush(p.Card),
+            RequestedTheme = pDark ? ElementTheme.Dark : ElementTheme.Light,
+            Children = { panel },
+        };
+        ThemeHelper.ApplyControlThemeResources(host.Resources, pDark, _library.Prefs.Tint);
+        var fly = new Flyout
+        {
+            ShouldConstrainToRootBounds = true,
+            FlyoutPresenterStyle = (Style)Application.Current.Resources["YYFloatFlyoutPresenterStyle"],
+            Content = host,
+        };
+        fly.ShowAt(TtsHighlightBtn);
     }
 
     private void BuildSleepTimerFlyout()

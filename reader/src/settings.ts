@@ -27,6 +27,10 @@ export interface Settings {
   top?: number | string | null;
   bottom?: number | string | null;
   cols?: number | string | null;
+  /** Read-aloud highlight style: 'text' | 'fill' | 'sweep' | 'focus' | 'line' (null: 'text'). */
+  inkStyle?: string | null;
+  /** Read-aloud highlight colours: `--yy-read-l:#…;--yy-read-d:#…;--yy-read-bg-l:…;--yy-read-bg-d:…` (null: paper default). */
+  inkColors?: string | null;
 }
 
 type Kind = 'tri' | 'bool' | 'enum';
@@ -42,7 +46,8 @@ const ATTRS: { [k: string]: { attr: string; kind: Kind; values?: string[]; def: 
   motion: { attr: 'data-yy-motion', kind: 'enum', values: ['full', 'reduced'], def: 'full' },
   eink: { attr: 'data-yy-eink', kind: 'bool', def: '0' },
   einkGray: { attr: 'data-yy-eink-gray', kind: 'bool', def: '0' },
-  tint: { attr: 'data-yy-tint', kind: 'enum', values: ['blue', 'ink'], def: null },
+  tint: { attr: 'data-yy-tint', kind: 'enum', values: ['camel', 'sage', 'mist', 'blush', 'blue', 'ink'], def: null },
+  inkStyle: { attr: 'data-yy-ink-style', kind: 'enum', values: ['line', 'fill', 'sweep', 'focus'], def: null },
 };
 
 // [custom property, unit, template default (null: remove so the paper default applies)]
@@ -59,6 +64,7 @@ const VARS: { [k: string]: [string, string, string | null] } = {
 // What 我的纸 may set over its preset: the colours, and light or dark.
 const PAPER_PROPS = ['--yy-p-bg', '--yy-p-ink', '--yy-p-ink-2', '--yy-p-line', '--yy-p-accent', '--yy-p-hl', '--yy-p-wave',
   '--yy-p-glass', '--yy-p-main', '--yy-p-on-main', '--yy-p-pa', 'color-scheme'];
+const INK_PROPS = ['--yy-read-l', '--yy-read-d', '--yy-read-bg-l', '--yy-read-bg-d'];
 
 // Font keywords. Latin text (:lang(en)) gets a matching Latin face; CJK faces have poor Latin.
 const FONTS: { [k: string]: [string, string] } = {
@@ -129,6 +135,16 @@ export function applyToRoot(s: Settings): boolean {
       if (i > 0 && PAPER_PROPS.indexOf(name) >= 0) own[name] = part.slice(i + 1).trim();
     }
     for (const name of PAPER_PROPS) setVar(name, own[name] || null);
+  }
+
+  if ('inkColors' in src) {
+    const own: { [name: string]: string } = {};
+    for (const part of String(src.inkColors || '').split(';')) {
+      const i = part.indexOf(':');
+      const name = part.slice(0, i).trim();
+      if (i > 0 && INK_PROPS.indexOf(name) >= 0) own[name] = part.slice(i + 1).trim();
+    }
+    for (const name of INK_PROPS) setVar(name, own[name] || null);
   }
 
   if ('font' in src) {

@@ -1,18 +1,18 @@
-// The ink line (墨线, contract §7): a 1.5px line under the sentence being read that grows over
-// the sentence's audio duration.
+// Read-aloud active sentence highlighting (contract §7):
+//   - text  (文字变色, default): active sentence text turns vivid `--yy-read-fg` (zero underline).
+//   - fill  (底色高亮):          soft rounded translucent highlighter wash behind crisp book ink.
+//   - sweep (流光扫读):          soft sentence footprint + smooth GPU-composited wash sweeping across.
+//   - focus (聚光专注):          gently dims surrounding sentences while keeping the active sentence crisp.
+//   - line  (墨线):              2px sweeping underline growing on the compositor (`scaleX(0 -> 1)`).
 //
-// Each line box of the sentence's fragments gets a bar in <yy-ink>, grown on the compositor with
-// `transform: scaleX(0) -> scaleX(1)` (`transform-origin: 0 50%`) so no text or inline box is
-// repainted per frame. Bars run back to back in reading order across line and column breaks:
-// fragment i gets its share of the sentence's characters, and each line box inside it gets its
-// share of the fragment's width. Seeking is `currentTime`, pausing is `pause()`.
-//
-// The same proportions predict when the head of the line crosses onto another page: inside a
-// fragment the head moves at constant speed along the concatenated line boxes, so the moment it
-// reaches line box j is start + dur * (width of the boxes before j / total width).
+// In every mode, line-box geometry predicts when the reading head crosses onto another page so
+// `activePage` auto-page-turning stays identical regardless of highlight style.
 
 import { post } from './bridge';
 import { fragmentsOf, pageOfRect, state } from './layout';
+import { Highlight as HighlightCtor, lineBoxes, registry, textNodes } from './marks';
+
+export type InkStyle = 'text' | 'fill' | 'sweep' | 'focus' | 'line';
 
 interface Bar {
   el: HTMLElement;
@@ -28,6 +28,7 @@ let inkLayer: HTMLElement | null = null;
 let total = 0;
 let playing = false;
 let full = false;
+let currentStyle: InkStyle = 'text';
 // The reader's own clock: `base` ms of the sentence had elapsed at performance time `at`.
 let base = 0;
 let at = 0;
@@ -35,11 +36,17 @@ let events: { t: number; page: number }[] = [];
 let timers: number[] = [];
 let postedPage = -1;
 
-const now = (): number => (window.performance && performance.now ? performance.now() : Date.now());
+const now = (): number => (typeof window.performance?.now === 'function' ? window.performance.now() : Date.now());
 const reducedMotion =
   typeof window !== 'undefined' && typeof window.matchMedia === 'function'
     ? window.matchMedia('(prefers-reduced-motion: reduce)')
     : null;
+
+function inkStyle(): InkStyle {
+  const v = document.documentElement.getAttribute('data-yy-ink-style');
+  if (v === 'fill' || v === 'sweep' || v === 'focus' || v === 'line') return v;
+  return 'text';
+}
 
 export function elapsed(): number {
   const e = playing ? base + (now() - at) : base;
@@ -74,7 +81,7 @@ function useFull(): boolean {
 
 function inkHeightPx(): number {
   const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--yy-ink-w'));
-  return v > 0 ? v : 1.5;
+  return v > 0 ? v : 2;
 }
 
 function clearTimers(): void {
@@ -82,14 +89,44 @@ function clearTimers(): void {
   timers = [];
 }
 
+function setReadHighlight(s: number | null): void {
+  const reg = registry();
+  if (!reg) return;
+  if (s == null || !HighlightCtor) {
+    reg.delete('yy-read-text');
+    return;
+  }
+  const nodes = textNodes(s);
+  const ranges: Range[] = [];
+  for (const t of nodes) {
+    if (!t.data.length) continue;
+    const r = document.createRange();
+    r.selectNodeContents(t);
+    ranges.push(r);
+  }
+  if (!ranges.length) {
+    reg.delete('yy-read-text');
+    return;
+  }
+  const hl = new HighlightCtor(...ranges) as unknown as { priority?: number };
+  try {
+    hl.priority = 50;
+  } catch {
+    // Ignore on engines without writable priority.
+  }
+  reg.set('yy-read-text', hl);
+}
+
 function teardown(): void {
   clearTimers();
   stopWords();
+  setReadHighlight(null);
+  document.documentElement.removeAttribute('data-yy-reading');
   for (const b of bars) if (b.anim) b.anim.cancel();
   bars = [];
   if (inkLayer) {
     inkLayer.textContent = '';
-    inkLayer.classList.remove('yy-ink-lite');
+    inkLayer.classList.remove('yy-ink-lite', 'yy-ink-fill', 'yy-ink-sweep', 'yy-ink-focus');
   }
   for (const el of activeEls) el.classList.remove('yy-ink', 'yy-ink-full', 'yy-ink-lite');
   activeEls = [];
@@ -140,11 +177,11 @@ export interface ActiveOptions {
   elapsedMs?: number | null;
   playing?: boolean | null;
   /** 逐词跟读: when each word starts, as [character offset in the sentence, ms] pairs laid end
-   *  to end. The sentence's line goes pale and the word being said gets its own line. */
+   *  to end. The sentence's highlight softens and the word being said stands out. */
   words?: number[] | null;
 }
 
-// 逐词跟读: each word's range and start, and the one underlined now.
+// 逐词跟读: each word's range and start, and the one highlighted now.
 let words: { range: Range; t: number }[] = [];
 let lastWords: number[] | null = null;
 let wordShown = -1;
@@ -204,16 +241,23 @@ function showWord(): void {
     clearTimeout(wordTimer);
     wordTimer = 0;
   }
-  const hl = (window as unknown as { CSS?: { highlights?: Map<string, unknown> } }).CSS?.highlights;
-  const H = (window as unknown as { Highlight?: new (r: Range) => unknown }).Highlight;
+  const hl = registry();
+  const H = HighlightCtor;
   if (!hl || !H || full || !words.length) return;
   const e = elapsed();
   let i = -1;
   for (let k = 0; k < words.length && words[k].t <= e; k++) i = k;
   if (i !== wordShown) {
     wordShown = i;
-    if (i >= 0) hl.set('yy-word', new H(words[i].range));
-    else hl.delete('yy-word');
+    if (i >= 0) {
+      const h = new H(words[i].range) as unknown as { priority?: number };
+      try {
+        h.priority = 60;
+      } catch {
+        // Ignore on engines without writable priority.
+      }
+      hl.set('yy-word', h);
+    } else hl.delete('yy-word');
   }
   if (playing && i + 1 < words.length) {
     wordTimer = window.setTimeout(showWord, Math.max(0, words[i + 1].t - e));
@@ -225,8 +269,7 @@ function stopWords(): void {
   wordTimer = 0;
   words = [];
   wordShown = -1;
-  const hl = (window as unknown as { CSS?: { highlights?: Map<string, unknown> } }).CSS?.highlights;
-  hl?.delete('yy-word');
+  registry()?.delete('yy-word');
 }
 
 function sameTiming(a: number[] | null, b: number[] | null): boolean {
@@ -240,6 +283,43 @@ function startWords(frags: HTMLElement[], list: number[] | null): void {
   for (const f of frags) f.classList.toggle('yy-ink-lite', words.length > 0);
   inkLayer?.classList.toggle('yy-ink-lite', words.length > 0);
   showWord();
+}
+
+function ensureInkLayer(): HTMLElement {
+  if (!inkLayer) {
+    inkLayer = document.createElement('yy-ink');
+    inkLayer.setAttribute('aria-hidden', 'true');
+    document.documentElement.appendChild(inkLayer);
+  }
+  return inkLayer;
+}
+
+function fragmentBoxes(el: HTMLElement): { left: number; top: number; right: number; bottom: number; page: number }[] {
+  const r = document.createRange();
+  r.selectNodeContents(el);
+  const lbs = lineBoxes(r);
+  if (lbs.length) {
+    return lbs.map((b) => ({
+      left: b.left,
+      top: b.top,
+      right: b.right,
+      bottom: b.bottom,
+      page: pageOfRect({ left: b.left, right: b.right, top: b.top, bottom: b.bottom } as DOMRect),
+    }));
+  }
+  const rs = el.getClientRects();
+  const out: { left: number; top: number; right: number; bottom: number; page: number }[] = [];
+  for (let k = 0; k < rs.length; k++) {
+    if (rs[k].width <= 0 || rs[k].height <= 0) continue;
+    out.push({
+      left: rs[k].left,
+      top: rs[k].top,
+      right: rs[k].right,
+      bottom: rs[k].bottom,
+      page: pageOfRect(rs[k]),
+    });
+  }
+  return out;
 }
 
 export function setActive(s: number | null, opts?: ActiveOptions | null): void {
@@ -259,9 +339,10 @@ export function setActive(s: number | null, opts?: ActiveOptions | null): void {
   const dur = o.durationMs != null && o.durationMs > 0
     ? o.durationMs
     : Math.max(1800, frags.reduce((n, f) => n + spokenLength(f), 0) * 120);
+  const style = inkStyle();
 
-  if (s === active && dur === total && full === useFull()) {
-    // Same sentence: just seek / pause / resume.
+  if (s === active && dur === total && full === useFull() && style === currentStyle) {
+    // Same sentence and style: just seek / pause / resume.
     base = Math.min(dur, e);
     at = now();
     playing = play;
@@ -290,50 +371,99 @@ function build(s: number, dur: number, e: number, play: boolean, list: number[] 
   at = now();
   playing = play;
   full = useFull();
+  currentStyle = inkStyle();
+  document.documentElement.setAttribute('data-yy-reading', '1');
   for (const el of frags) {
     el.classList.add('yy-ink');
-    if (full) el.classList.add('yy-ink-full');
+    if (full && currentStyle === 'line') el.classList.add('yy-ink-full');
   }
+
   let acc = 0;
   const h = inkHeightPx();
   const dx = window.pageXOffset;
   const dy = window.pageYOffset;
-  const out = full ? null : document.createDocumentFragment();
+  const out = document.createDocumentFragment();
+  const useBoxes = currentStyle === 'fill' || currentStyle === 'sweep' || currentStyle === 'focus';
+
+  if (currentStyle === 'text') {
+    setReadHighlight(s);
+  } else if (currentStyle === 'focus' && document.documentElement.style.getPropertyValue('--yy-read-l').trim()) {
+    setReadHighlight(s);
+  }
+
   frags.forEach((el, i) => {
     const share = chars > 0 ? lens[i] / chars : 1 / frags.length;
     const segStart = dur * acc;
     const segDur = Math.max(1, dur * share);
     acc += share;
-    const rs = el.getClientRects();
-    const boxes: { left: number; bottom: number; w: number; page: number }[] = [];
-    let sum = 0;
-    for (let k = 0; k < rs.length; k++) {
-      if (rs[k].width <= 0) continue;
-      boxes.push({ left: rs[k].left, bottom: rs[k].bottom, w: rs[k].width, page: pageOfRect(rs[k]) });
-      sum += rs[k].width;
-    }
-    let before = 0;
-    for (const b of boxes) {
-      const boxStart = segStart + (sum > 0 ? (segDur * before) / sum : 0);
-      const boxDur = Math.max(1, sum > 0 ? (segDur * b.w) / sum : segDur);
-      const last = events[events.length - 1];
-      if (!last || last.page !== b.page) events.push({ t: boxStart, page: b.page });
-      before += b.w;
-      if (out) {
-        const bar = document.createElement('i');
-        bar.style.cssText = `left:${b.left + dx}px;top:${b.bottom + dy - h}px;width:${b.w}px;height:${h}px`;
-        out.appendChild(bar);
-        bars.push({ el: bar, start: boxStart, dur: boxDur, anim: null });
+
+    if (useBoxes) {
+      const boxes = fragmentBoxes(el);
+      let sum = 0;
+      for (const b of boxes) sum += b.right - b.left;
+      let before = 0;
+      for (const b of boxes) {
+        const w = b.right - b.left;
+        const bh = b.bottom - b.top;
+        const boxStart = segStart + (sum > 0 ? (segDur * before) / sum : 0);
+        const boxDur = Math.max(1, sum > 0 ? (segDur * w) / sum : segDur);
+        const last = events[events.length - 1];
+        if (!last || last.page !== b.page) events.push({ t: boxStart, page: b.page });
+        before += w;
+
+        const padX = 2;
+        const padY = 1.5;
+        const cssRect = `left:${b.left + dx - padX}px;top:${b.top + dy - padY}px;width:${w + padX * 2}px;height:${bh + padY * 2}px`;
+        if (currentStyle === 'fill' || currentStyle === 'focus' || (currentStyle === 'sweep' && full)) {
+          const box = document.createElement('i');
+          box.className = 'yy-ink-box';
+          box.style.cssText = cssRect;
+          out.appendChild(box);
+        } else if (currentStyle === 'sweep') {
+          const baseBox = document.createElement('i');
+          baseBox.className = 'yy-ink-base';
+          baseBox.style.cssText = cssRect;
+          out.appendChild(baseBox);
+
+          const sweepBar = document.createElement('i');
+          sweepBar.className = 'yy-ink-bar';
+          sweepBar.style.cssText = cssRect;
+          out.appendChild(sweepBar);
+          bars.push({ el: sweepBar, start: boxStart, dur: boxDur, anim: null });
+        }
+      }
+    } else {
+      const rs = el.getClientRects();
+      const boxes: { left: number; bottom: number; w: number; page: number }[] = [];
+      let sum = 0;
+      for (let k = 0; k < rs.length; k++) {
+        if (rs[k].width <= 0) continue;
+        boxes.push({ left: rs[k].left, bottom: rs[k].bottom, w: rs[k].width, page: pageOfRect(rs[k]) });
+        sum += rs[k].width;
+      }
+      let before = 0;
+      for (const b of boxes) {
+        const boxStart = segStart + (sum > 0 ? (segDur * before) / sum : 0);
+        const boxDur = Math.max(1, sum > 0 ? (segDur * b.w) / sum : segDur);
+        const last = events[events.length - 1];
+        if (!last || last.page !== b.page) events.push({ t: boxStart, page: b.page });
+        before += b.w;
+        if (currentStyle === 'line' && !full) {
+          const bar = document.createElement('i');
+          bar.style.cssText = `left:${b.left + dx}px;top:${b.bottom + dy - h}px;width:${b.w}px;height:${h}px`;
+          out.appendChild(bar);
+          bars.push({ el: bar, start: boxStart, dur: boxDur, anim: null });
+        }
       }
     }
   });
-  if (out && out.childNodes.length) {
-    if (!inkLayer) {
-      inkLayer = document.createElement('yy-ink');
-      inkLayer.setAttribute('aria-hidden', 'true');
-      document.documentElement.appendChild(inkLayer);
-    }
-    inkLayer.appendChild(out);
+
+  if (out.childNodes.length) {
+    const layer = ensureInkLayer();
+    if (currentStyle === 'fill') layer.classList.add('yy-ink-fill');
+    else if (currentStyle === 'sweep') layer.classList.add('yy-ink-sweep');
+    else if (currentStyle === 'focus') layer.classList.add('yy-ink-focus');
+    layer.appendChild(out);
     for (const g of bars) {
       g.anim = g.el.animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], {
         duration: g.dur,
@@ -365,12 +495,12 @@ export function setPlaying(p: boolean): void {
   if (words.length) showWord();
 }
 
-/** Builds the line again on the sentence's new fragments, after the content was rebuilt (气泡). */
+/** Builds the active highlight again on the sentence's new fragments, after the content was rebuilt (气泡). */
 export function rebuild(): void {
   if (active != null) build(active, total, elapsed(), playing, lastWords, false);
 }
 
-/** After a relayout or a paper/motion change: same sentence and timing, new geometry. */
+/** After a relayout or a paper/motion/style change: same sentence and timing, new geometry. */
 export function refresh(): void {
   if (active != null) build(active, total, elapsed(), playing, lastWords, false);
 }
@@ -386,8 +516,18 @@ export function inkState(): {
   duration: number;
   playing: boolean;
   full: boolean;
+  style: InkStyle;
   events: { t: number; page: number }[];
   pageCount: number;
 } {
-  return { sentence: active, elapsed: elapsed(), duration: total, playing, full, events: events.slice(), pageCount: state.pageCount };
+  return {
+    sentence: active,
+    elapsed: elapsed(),
+    duration: total,
+    playing,
+    full,
+    style: currentStyle,
+    events: events.slice(),
+    pageCount: state.pageCount,
+  };
 }

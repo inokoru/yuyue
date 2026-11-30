@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,15 +45,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.yuyue.design.ButtonKind
-import app.yuyue.design.ButtonSize
 import app.yuyue.design.Icons
 import app.yuyue.design.YY
-import app.yuyue.design.YYButton
 import app.yuyue.speech.BookVoice
 import app.yuyue.speech.Player
 import app.yuyue.speech.SystemVoice
@@ -79,7 +74,7 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             when (page) {
                 ListenPage.Sleep -> SleepPage(model, player) { page = ListenPage.Main }
-                ListenPage.Pronounce -> PronouncePage(model, player, dismiss) { page = ListenPage.Main }
+                ListenPage.Highlight -> ReadHighlightListenSubpage(model) { page = ListenPage.Main }
                 ListenPage.Main -> Unit
             }
             if (page == ListenPage.Main) {
@@ -96,13 +91,7 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
                 Text(notice, fontSize = 11.sp, color = YY.c.warn, modifier = Modifier.padding(horizontal = 4.dp))
             }
             Speed(model, player)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Tile(Icons.bookmarkOutline, t("记下这句"), t("划下了刚听到的这句"), false, Modifier.weight(1f)) {
-                    model.markCurrentHeard()
-                    dismiss()
-                }
-                Tile(Icons.waveform, t("纠正读音"), t("划选读错的字"), false, Modifier.weight(1f)) { page = ListenPage.Pronounce }
-            }
+            ReadHighlightListenRow(model) { page = ListenPage.Highlight }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (model.hasDialogue) {
                     // 分角色 / 广播剧: 人物声音.
@@ -313,7 +302,7 @@ private fun minutesLeft(model: ReaderModel, player: Player): Int {
     return maxOf(1, (left / 220 / maxOf(0.5f, player.rate)).roundToInt())
 }
 
-private enum class ListenPage { Main, Sleep, Pronounce }
+private enum class ListenPage { Main, Sleep, Highlight }
 
 private fun minutesRemaining(at: Long): Int = maxOf(1, kotlin.math.ceil((at - System.currentTimeMillis()) / 60000.0).toInt())
 
@@ -418,50 +407,6 @@ private fun SleepRow(title: String, detail: String?, on: Boolean, onClick: () ->
         Spacer(Modifier.weight(1f))
         if (on) Icon(Icons.check, null, tint = YY.tint.accent, modifier = Modifier.size(14.dp))
     }
-}
-
-/** 纠正读音, inside the listen panel: a speech-only rule, then the current sentence is reread. */
-@Composable
-private fun PronouncePage(model: ReaderModel, player: Player, dismiss: () -> Unit, back: () -> Unit) {
-    var find by remember { mutableStateOf("") }
-    var replace by remember { mutableStateOf("") }
-    var whole by remember { mutableStateOf(false) }
-    val sentence = remember(player.spot, model.sentence) { model.currentSpokenLine() }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SubpageHeader(t("纠正读音"), back)
-        if (sentence.isNotEmpty()) {
-            Text(sentence, fontSize = 14.sp, color = YY.c.t1, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().background(YY.c.inset, RoundedCornerShape(12.dp)).padding(12.dp))
-        }
-        PronounceField(find, { find = it }, t("错词"))
-        PronounceField(replace, { replace = it }, t("替换为"))
-        Text(
-            if (whole) t("全部书") else t("只用于这本书"),
-            fontSize = 12.sp,
-            color = if (whole) YY.tint.accent else YY.c.t2,
-            modifier = Modifier.clickable { whole = !whole }.padding(horizontal = 4.dp, vertical = 2.dp),
-        )
-        YYButton(t("保存并重念"), ButtonKind.Main, ButtonSize.Large, wide = true, enabled = find.isNotBlank() && replace.isNotBlank()) {
-            if (model.applyPronunciationFix(find, replace, whole)) dismiss()
-        }
-    }
-}
-
-@Composable
-private fun PronounceField(value: String, onValue: (String) -> Unit, hint: String) {
-    BasicTextField(
-        value,
-        onValue,
-        singleLine = true,
-        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, color = YY.c.t1),
-        cursorBrush = SolidColor(YY.tint.accent),
-        modifier = Modifier.fillMaxWidth().background(YY.c.inset, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 12.dp),
-        decorationBox = { inner ->
-            Box {
-                if (value.isEmpty()) Text(hint, fontSize = 15.sp, color = YY.c.t3)
-                inner()
-            }
-        },
-    )
 }
 
 @Composable

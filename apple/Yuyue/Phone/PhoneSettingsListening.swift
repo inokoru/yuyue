@@ -5,6 +5,7 @@ import YuyueCore
 /// 朗读, as the Mac's: 声音来源 — this device, OpenAI, Azure, ElevenLabs — each with what it reads
 /// now; one opens its voices (or, not connected, its key); 语速 under them.
 struct PhoneListening: View {
+    let library: Library
     @Environment(\.horizontalSizeClass) private var sizeClass
     @AppStorage("player.rate") private var rate = 1.0
     @State private var tick = 0
@@ -70,6 +71,22 @@ struct PhoneListening: View {
                 .frame(minHeight: YYUI.s(40))
             }
             YYNote(String(localized: "与阅读页听书面板同步。"))
+            PhoneSettingsHeading(String(localized: "朗读高亮"))
+            YYGroup {
+                NavigationLink {
+                    YYPage {
+                        YYGroup {
+                            ReadHighlightSettingsCard(library: library)
+                        }
+                        YYNote(String(localized: "支持文字变色、底色高亮、流光扫读、聚光专注与经典墨线，自动适配日夜纸色。"))
+                    }
+                    .navigationTitle("朗读高亮")
+                    .navigationBarTitleDisplayMode(.inline)
+                } label: {
+                    PhoneReadHighlightNavRow(library: library)
+                }
+                .buttonStyle(.plain)
+            }
         }
         .navigationTitle("朗读")
         .navigationBarTitleDisplayMode(.inline)

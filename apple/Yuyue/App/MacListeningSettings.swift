@@ -233,6 +233,8 @@ final class ListeningFocus {
     var addingProvider: CloudVoice.Provider?
     /// The source whose voices the middle shows; nil: the list of sources.
     var source: VoiceSource?
+    /// Whether the in-place 朗读高亮 subpage is pushed inside 朗读 settings.
+    var highlightOpen = false
     /// Which kind of book the voices are being chosen for.
     var book = VoiceBook.defaultForUI
     /// The voice last clicked to listen to, for the right column's card.
@@ -337,15 +339,25 @@ final class ListeningFocus {
     func open(_ s: VoiceSource) {
         Voices.stopPreview()
         syncDefaultBookIfNeeded()
+        highlightOpen = false
         source = s
         listening = nil
         macPanel = false
         if case .cloud(let p) = s, page != p { page = nil }
     }
 
+    func openHighlight() {
+        Voices.stopPreview()
+        source = nil
+        page = nil
+        macPanel = false
+        highlightOpen = true
+    }
+
     func close() {
         Voices.stopPreview()
         source = nil
+        highlightOpen = false
         listening = nil
         macPanel = false
     }

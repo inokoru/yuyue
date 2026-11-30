@@ -36,3 +36,141 @@ test('word timing survives seeks and reflow and stays with its sentence', async 
   expect(result).toEqual({ first: 'A😀', second: '𝄞月', last: 'X', reused: true, afterLayout: '𝄞月X',
     nextHasWord: false, cleared: true });
 });
+
+test('all five read-aloud highlight styles switch cleanly, default to text, and adapt to dark papers', async ({ page }) => {
+  await page.route('**/book/inkstyles/s/0.html', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<!DOCTYPE html><meta charset="utf-8"><link rel="stylesheet" href="/app/reader.css">
+      <main id="yy-content"><p><span class="s" data-s="0">他说：“我买几个橘子去。</span><span class="s" data-s="1">你就在此地，不要走动。”</span></p></main>
+      <script src="/app/reader.js"></script>`,
+  }));
+  await open(page, 'inkstyles/s/0.html');
+  const out = await page.evaluate(() => {
+    const y = (window as any).yy;
+    const inkColorCss = '--yy-read-l:#B8600E;--yy-read-d:#F0B65E;--yy-read-bg-l:rgba(184,96,14,0.22);--yy-read-bg-d:rgba(240,182,94,0.30)';
+
+    // 0. Default without data-yy-ink-style is 'text' (vivid cobalt #1F5CC4, zero underline bars).
+    y.setActive(0, { durationMs: 2000, playing: false, elapsedMs: 500 });
+    const defaultColor = getComputedStyle(document.querySelector('.s[data-s="0"]')!).color;
+    const defaultBars = document.querySelectorAll('yy-ink > i').length;
+    const defaultReadHl = CSS.highlights.has('yy-read-text');
+
+    // 1. text mode on light paper with custom color: computed color is #B8600E.
+    y.applySettings({ inkStyle: 'text', inkColors: inkColorCss });
+    const textLightColor = getComputedStyle(document.querySelector('.s[data-s="0"]')!).color;
+    const textBars = document.querySelectorAll('yy-ink > i').length;
+    const hasReadHl = CSS.highlights.has('yy-read-text');
+
+    // 2. switch paper to dark: computed color adapts to #F0B65E automatically.
+    y.applySettings({ paper: 'dark' });
+    const textDarkColor = getComputedStyle(document.querySelector('.s[data-s="0"]')!).color;
+
+    // 3. fill mode: rounded boxes behind text in yy-ink.yy-ink-fill, text stays clean paper ink.
+    y.applySettings({ paper: 'plain', inkStyle: 'fill' });
+    const fillBoxes = document.querySelectorAll('yy-ink.yy-ink-fill > i.yy-ink-box').length;
+    const fillReadHl = CSS.highlights.has('yy-read-text');
+
+    // 4. sweep mode: soft base + animated sweep bar.
+    y.applySettings({ inkStyle: 'sweep' });
+    const sweepBase = document.querySelectorAll('yy-ink.yy-ink-sweep > i.yy-ink-base').length;
+    const sweepBars = document.querySelectorAll('yy-ink.yy-ink-sweep > i.yy-ink-bar').length;
+
+    // 5. line mode: classic sweeping underline bars.
+    y.applySettings({ inkStyle: 'line' });
+    const lineBars = document.querySelectorAll('yy-ink > i').length;
+
+    // 6. focus mode: data-yy-reading="1" dims non-active sentence, keeps active at opacity 1.
+    y.applySettings({ inkStyle: 'focus', motion: 'reduced' });
+    const activeOpacity = getComputedStyle(document.querySelector('.s[data-s="0"]')!).opacity;
+    const otherOpacity = getComputedStyle(document.querySelector('.s[data-s="1"]')!).opacity;
+    const readingOn = document.documentElement.getAttribute('data-yy-reading');
+
+    // 7. clearing active removes data-yy-reading and yy-read-text.
+    y.setActive(null);
+    const readingOff = document.documentElement.getAttribute('data-yy-reading');
+    const clearedHl = !CSS.highlights.has('yy-read-text');
+
+    return {
+      defaultColor,
+      defaultBars,
+      defaultReadHl,
+      textLightColor,
+      textDarkColor,
+      textBars,
+      hasReadHl,
+      fillBoxes,
+      fillReadHl,
+      sweepBase,
+      sweepBars,
+      lineBars,
+      activeOpacity,
+      otherOpacity,
+      readingOn,
+      readingOff,
+      clearedHl,
+    };
+  });
+  expect(out.defaultColor).toBe('rgb(31, 92, 196)');
+  expect(out.defaultBars).toBe(0);
+  expect(out.defaultReadHl).toBe(true);
+  expect(out.textLightColor).toBe('rgb(184, 96, 14)');
+  expect(out.textDarkColor).toBe('rgb(240, 182, 94)');
+  expect(out.textBars).toBe(0);
+  expect(out.hasReadHl).toBe(true);
+  expect(out.fillBoxes).toBeGreaterThan(0);
+  expect(out.fillReadHl).toBe(false);
+  expect(out.sweepBase).toBeGreaterThan(0);
+  expect(out.sweepBars).toBeGreaterThan(0);
+  expect(out.lineBars).toBeGreaterThan(0);
+  expect(out.activeOpacity).toBe('1');
+  expect(parseFloat(out.otherOpacity)).toBeLessThan(0.4);
+  expect(out.readingOn).toBe('1');
+  expect(out.readingOff).toBeNull();
+  expect(out.clearedHl).toBe(true);
+});
+
+test('color layers highlight multi-sentence quotes, render tint boxes, and respect read-aloud priority', async ({ page }) => {
+  await page.route('**/book/colorrules/s/0.html', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<!DOCTYPE html><meta charset="utf-8"><link rel="stylesheet" href="/app/reader.css">
+      <main id="yy-content"><p><span class="s" data-s="0">他说：“我买几个橘子去。</span><span class="s" data-s="1">你就在此地，不要走动。”</span></p></main>
+      <script src="/app/reader.js"></script>`,
+  }));
+  await open(page, 'colorrules/s/0.html');
+  const out = await page.evaluate(() => {
+    const y = (window as any).yy;
+    y.setColorLayers([
+      {
+        id: 'r1',
+        lightColor: '#255899',
+        darkColor: '#7BAEE8',
+        lightBg: 'rgba(37,88,153,0.14)',
+        darkBg: 'rgba(123,174,232,0.22)',
+        style: 'tint',
+        priority: 40,
+        spans: [{ start: { s: 0, o: 3 }, end: { s: 1, o: 12 } }],
+      },
+    ]);
+    const hl = CSS.highlights.get('yy-cr-0') as Highlight | undefined;
+    const range = hl ? (Array.from(hl)[0] as Range | undefined) : undefined;
+    const tintBoxes = document.querySelectorAll('yy-cr-fills > i').length;
+    const styleText = document.getElementById('yy-color-rules')?.textContent || '';
+
+    y.applySettings({ inkStyle: 'text' });
+    y.setActive(0, { durationMs: 1000, playing: false, elapsedMs: 0 });
+    const readHl = CSS.highlights.get('yy-read-text') as Highlight | undefined;
+    const readWins = (readHl?.priority ?? 0) > (hl?.priority ?? 0);
+
+    y.setColorLayers(null);
+    const cleared = !CSS.highlights.has('yy-cr-0') && document.querySelectorAll('yy-cr-fills > i').length === 0;
+    return { matched: range?.toString(), tintBoxes, hasDarkRule: styleText.includes('#7BAEE8'), readWins, cleared };
+  });
+  expect(out).toEqual({
+    matched: '“我买几个橘子去。你就在此地，不要走动。”',
+    tintBoxes: expect.any(Number),
+    hasDarkRule: true,
+    readWins: true,
+    cleared: true,
+  });
+  expect(out.tintBoxes).toBeGreaterThan(0);
+});

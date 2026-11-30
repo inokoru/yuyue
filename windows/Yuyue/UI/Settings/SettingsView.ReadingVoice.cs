@@ -410,6 +410,32 @@ public sealed partial class SettingsView
         advExp.AddKeyValueRow("中文标点挤压", "收紧连续标点的留白", compSw);
         PageBodyStack.Children.Add(advExp);
 
+        // 着色规则（全局）
+        int globalColorCount = 0;
+        try { globalColorCount = _library.Core.ColorRules(null).Count(r => r.Enabled); } catch { }
+        var colorRulesBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Content = L10n.T("管理规则…"),
+        };
+        colorRulesBtn.Click += async (_, _) =>
+        {
+            if (RootGrid.XamlRoot is not { } xr) return;
+            await global::Yuyue.Reader.ColorRulesDialog.ShowColorRulesDialogAsync(
+                xr,
+                _library,
+                bookId: null,
+                bookTitle: null,
+                onChanged: () => BroadcastReaderSettingsWithoutSelfRefresh());
+            RenderActivePage();
+        };
+        PageBodyStack.Children.Add(new FluentSettingsCard(
+            "着色规则",
+            globalColorCount > 0 ? $"已启用 {globalColorCount} 条全局着色规则（如给引号对话、书名或词句上色）" : "按符号包裹、词句或正则给正文上色，不改动原文",
+            "highlighter",
+            colorRulesBtn,
+            dark: dark));
+
         // Font Shelf + Local System Fonts
         PageBodyStack.Children.Add(MakeSectionHeader("字样册", dark));
 
@@ -860,7 +886,7 @@ public sealed partial class SettingsView
         var pVoice = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
 
-        // 1. Default Book Voices & Speech Rate (Primary actions right above the fold!)
+        // 1. Default Book Voices & Speech Rate
         PageBodyStack.Children.Add(MakeSectionHeader("默认声音与语速", dark, first: true));
 
         var zhInfo = ResolveBookVoiceDisplay(_library.Prefs.VoiceId, isEnglish: false);
@@ -1029,6 +1055,38 @@ public sealed partial class SettingsView
         rateRow.Children.Add(rateSlider);
         rateRow.Children.Add(rateMenuBtn);
         PageBodyStack.Children.Add(rateCard);
+
+        // 朗读高亮（单行紧凑入口，点击弹出完整设置窗，不占声音页篇幅）
+        var hlRs = _library.GetReaderSettings();
+        var hlDotCol = global::Yuyue.Reader.ColorRulesDialog.ResolveReadHighlightDot(hlRs.ReadHighlightColor, hlRs.ReadHighlight, dark);
+        string hlSummary = $"{global::Yuyue.Reader.ColorRulesDialog.ReadHighlightLabel(hlRs.ReadHighlight)} · {global::Yuyue.Reader.ColorRulesDialog.ReadHighlightColorLabel(hlRs.ReadHighlightColor)}";
+        var hlRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        hlRight.Children.Add(new Border
+        {
+            Width = 9,
+            Height = 9,
+            CornerRadius = new CornerRadius(4.5),
+            Background = ThemeHelper.Brush(hlDotCol),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var hlOpenBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Height = 28,
+            MinHeight = 28,
+            Content = L10n.T("调整…"),
+        };
+        hlOpenBtn.Click += async (_, _) =>
+        {
+            if (RootGrid.XamlRoot is not { } xr) return;
+            await global::Yuyue.Reader.ColorRulesDialog.ShowReadHighlightDialogAsync(
+                xr,
+                _library,
+                onChanged: () => BroadcastReaderSettingsWithoutSelfRefresh());
+            RenderActivePage();
+        };
+        hlRight.Children.Add(hlOpenBtn);
+        PageBodyStack.Children.Add(new FluentSettingsCard("朗读高亮", hlSummary, "highlighter", hlRight, dark: dark));
 
         // 2. Unified Voice Sources Section (Offline Kokoro + Active Cloud/Local + Add Catalog)
         var activeSources = CloudVoiceService.AllProviders

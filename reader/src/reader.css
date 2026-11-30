@@ -433,20 +433,39 @@ html[data-yy-compress="1"] #yy-content .pz-r.yy-pz-keep { letter-spacing: inheri
 html[data-yy-compress="1"] #yy-content .pz-l.yy-pz-keep { margin-left: 0 !important; }
 
 /* ---------- marks inside the text ---------- */
-/* 墨线 (contract §7). Animated sweeps grow compositor-only `scaleX` bars in <yy-ink>; static
-   full lines (reduced motion / 墨水屏) paint once on `.s.yy-ink-full` across line breaks. */
+/* Read-aloud highlight palette (contract §7): vivid, unmistakable defaults tuned for day and night
+   papers, overridable via --yy-read-l / --yy-read-d / --yy-read-bg-l / --yy-read-bg-d. */
+html {
+  --yy-ink-w: 2px;
+  --yy-read-fg: var(--yy-read-l, #1F5CC4);
+  --yy-read-bg: var(--yy-read-bg-l, rgba(31, 92, 196, 0.21));
+  --yy-ink-fg: var(--yy-read-l, var(--yy-p-accent));
+}
+html[data-yy-paper="dark"], html[data-yy-paper="kaminight"] {
+  --yy-read-fg: var(--yy-read-d, #7BB6FA);
+  --yy-read-bg: var(--yy-read-bg-d, rgba(122, 182, 250, 0.28));
+  --yy-ink-fg: var(--yy-read-d, var(--yy-p-accent));
+}
+
 #yy-content .s {
-  background-image: linear-gradient(var(--yy-p-accent), var(--yy-p-accent));
-  background-repeat: no-repeat;
-  background-position: 0 100%;
-  background-size: 0% var(--yy-ink-w);
   padding-bottom: 2px;
   -webkit-box-decoration-break: slice;
   box-decoration-break: slice;
 }
-#yy-content .s.yy-ink-full { background-size: 100% var(--yy-ink-w); }
-/* 逐词跟读: the sentence's line pale, the word being said underlined in full ink. */
-#yy-content .s.yy-ink.yy-ink-lite { opacity: 1; background-image: linear-gradient(color-mix(in srgb, var(--yy-p-accent) 30%, transparent), color-mix(in srgb, var(--yy-p-accent) 30%, transparent)); }
+
+/* 经典墨线 (line): animated 2px sweeps grow compositor-only `scaleX` bars in <yy-ink>; static full
+   lines (reduced motion / 墨水屏) paint once on `.s.yy-ink-full` across line breaks. */
+html[data-yy-ink-style="line"] #yy-content .s {
+  background-image: linear-gradient(var(--yy-ink-fg), var(--yy-ink-fg));
+  background-repeat: no-repeat;
+  background-position: 0 100%;
+  background-size: 0% var(--yy-ink-w);
+}
+html[data-yy-ink-style="line"] #yy-content .s.yy-ink-full { background-size: 100% var(--yy-ink-w); }
+html[data-yy-ink-style="line"] #yy-content .s.yy-ink.yy-ink-lite {
+  opacity: 1;
+  background-image: linear-gradient(color-mix(in srgb, var(--yy-ink-fg) 30%, transparent), color-mix(in srgb, var(--yy-ink-fg) 30%, transparent));
+}
 yy-ink {
   position: absolute !important;
   left: 0;
@@ -461,20 +480,102 @@ yy-ink {
 yy-ink > i {
   position: absolute !important;
   display: block !important;
-  background-color: var(--yy-p-accent);
+  border-radius: 1px;
+  background-color: var(--yy-ink-fg);
   transform-origin: 0 50%;
 }
 yy-ink.yy-ink-lite > i {
-  opacity: .3;
   opacity: 1;
-  background-color: color-mix(in srgb, var(--yy-p-accent) 30%, transparent);
+  background-color: color-mix(in srgb, var(--yy-ink-fg) 30%, transparent);
 }
-::highlight(yy-word) { text-decoration: underline 2px var(--yy-p-accent); text-underline-offset: 4px; }
+::highlight(yy-word) { text-decoration: underline 2px var(--yy-ink-fg); text-underline-offset: 4px; }
+
+/* 文字变色 (text — default when data-yy-ink-style is absent): pure crisp text color, zero underline or box. */
+html:not([data-yy-ink-style]) #yy-content .s.yy-ink,
+html:not([data-yy-ink-style])[data-yy-paper="dark"] #yy-content .s.yy-ink,
+html:not([data-yy-ink-style])[data-yy-paper="kaminight"] #yy-content .s.yy-ink,
+html:not([data-yy-ink-style]) #yy-content .s.yy-ink *,
+html[data-yy-ink-style="text"] #yy-content .s.yy-ink,
+html[data-yy-ink-style="text"][data-yy-paper="dark"] #yy-content .s.yy-ink,
+html[data-yy-ink-style="text"][data-yy-paper="kaminight"] #yy-content .s.yy-ink,
+html[data-yy-ink-style="text"] #yy-content .s.yy-ink * {
+  color: var(--yy-read-fg) !important;
+}
+html:not([data-yy-ink-style]) ::highlight(yy-read-text),
+html[data-yy-ink-style="text"] ::highlight(yy-read-text) { color: var(--yy-read-fg); }
+
+/* 底色高亮 (fill) & 流光扫读 (sweep): crisp original ink over velvety letter-hugging boxes behind text. */
+yy-ink.yy-ink-fill,
+yy-ink.yy-ink-sweep,
+yy-ink.yy-ink-focus {
+  z-index: -1;
+}
+yy-ink.yy-ink-fill > i,
+yy-ink.yy-ink-sweep > i,
+yy-ink.yy-ink-focus > i {
+  border-radius: 4px;
+  background-color: var(--yy-read-bg);
+}
+yy-ink.yy-ink-fill.yy-ink-lite > i { opacity: .82; }
+yy-ink.yy-ink-sweep > i.yy-ink-base { opacity: .34; }
+yy-ink.yy-ink-sweep > i.yy-ink-bar { opacity: 1; }
+yy-ink.yy-ink-sweep.yy-ink-lite > i.yy-ink-bar { opacity: .82; }
+
+/* Word-level timing: never paint full-line-height background boxes in WebKit; keep subtle underline only on line mode. */
+html:not([data-yy-ink-style]) ::highlight(yy-word),
+html[data-yy-ink-style="text"] ::highlight(yy-word),
+html[data-yy-ink-style="fill"] ::highlight(yy-word),
+html[data-yy-ink-style="sweep"] ::highlight(yy-word),
+html[data-yy-ink-style="focus"] ::highlight(yy-word) {
+  text-decoration: none;
+  background-color: transparent;
+}
+
+/* 聚光专注 (focus): gently dim surrounding sentences; keep active sentence crisp. */
+html[data-yy-ink-style="focus"]:not([data-yy-motion="reduced"]) #yy-content .s {
+  transition: opacity 180ms ease;
+}
+html[data-yy-ink-style="focus"][data-yy-reading="1"] #yy-content .s:not(.yy-ink) {
+  opacity: .34;
+}
+html[data-yy-ink-style="focus"][data-yy-reading="1"] #yy-content .s.yy-ink {
+  opacity: 1;
+}
+html[data-yy-ink-style="focus"] ::highlight(yy-read-text) { color: var(--yy-read-fg); }
+yy-ink.yy-ink-focus > i { opacity: .55; }
+
+/* 墨水屏模式: crisp monochrome high-contrast read-aloud indicators. */
 html[data-yy-eink="1"] #yy-content .s.yy-ink-full { background-image: linear-gradient(#000000, #000000); }
 html[data-yy-eink="1"] yy-ink > i { background-color: #000000; }
+html[data-yy-eink="1"]:not([data-yy-ink-style]) #yy-content .s.yy-ink,
+html[data-yy-eink="1"]:not([data-yy-ink-style]) #yy-content .s.yy-ink *,
+html[data-yy-eink="1"][data-yy-ink-style="text"] #yy-content .s.yy-ink,
+html[data-yy-eink="1"][data-yy-ink-style="text"] #yy-content .s.yy-ink * {
+  color: #000000 !important;
+  text-decoration: underline solid #000000;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+html[data-yy-eink="1"]:not([data-yy-ink-style]) ::highlight(yy-read-text),
+html[data-yy-eink="1"][data-yy-ink-style="text"] ::highlight(yy-read-text) {
+  color: #000000;
+  text-decoration: underline solid #000000;
+  text-underline-offset: 4px;
+}
+html[data-yy-eink="1"] yy-ink.yy-ink-fill > i,
+html[data-yy-eink="1"] yy-ink.yy-ink-sweep > i,
+html[data-yy-eink="1"] yy-ink.yy-ink-focus > i {
+  background-color: rgba(0, 0, 0, .12);
+  box-shadow: none;
+  border-radius: 2px;
+}
+html[data-yy-eink="1"][data-yy-ink-style="focus"][data-yy-reading="1"] #yy-content .s:not(.yy-ink) {
+  opacity: .42;
+}
 @media (prefers-reduced-motion: reduce) {
-  #yy-content .s.yy-ink { background-size: 100% var(--yy-ink-w); }
-  yy-ink { display: none !important; }
+  html[data-yy-ink-style="line"] #yy-content .s.yy-ink { background-size: 100% var(--yy-ink-w); }
+  yy-ink:not(.yy-ink-fill):not(.yy-ink-sweep):not(.yy-ink-focus) { display: none !important; }
+  #yy-content .s { transition: none; }
 }
 
 /* 有声书: a stretch the recording doesn't line up with. A ::before bar sits in the margin gap
@@ -552,6 +653,28 @@ html[data-yy-eink="1"] *, html[data-yy-eink="1"] *::before, html[data-yy-eink="1
   transition: none !important;
 }
 
+/* 着色规则 soft pill tints sit behind both text and user marks (z-index: -2). */
+yy-cr-fills {
+  position: absolute !important;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  z-index: -2;
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+yy-cr-fills > i {
+  position: absolute !important;
+  display: block !important;
+  border-radius: 3px;
+}
+html[data-yy-eink="1"] yy-cr-fills > i {
+  background-color: rgba(0, 0, 0, .07) !important;
+  border-radius: 2px;
+}
+
 /* ---------- highlights and search hits (marks.ts, contract §8) ---------- */
 /* The colours: boxes behind the text, as tall as the letters (marks.ts placeFills). */
 yy-fills {
@@ -573,24 +696,124 @@ yy-fills > i {
 yy-fills > .yy-yellow { background-color: var(--yy-mk-y); }
 yy-fills > .yy-blue { background-color: var(--yy-mk-b); }
 yy-fills > .yy-pink { background-color: var(--yy-mk-p); }
-::highlight(yy-wave) {
-  text-decoration: underline wavy var(--yy-hl-r);
-  text-decoration-thickness: 1px;
+/* Vector line marks (marks.ts placeFills): editorial double-rule underline, crisp circular
+   pearl dots, and silky sine wave positioned beneath each line box with breathing room. */
+yy-lines {
+  position: absolute !important;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  z-index: 1;
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
-::highlight(yy-underline) {
-  text-decoration: underline solid var(--yy-p-ink);
-  text-decoration-thickness: 1px;
+yy-lines > i {
+  position: absolute !important;
+  display: block !important;
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
+  -webkit-mask-position: left top;
+  mask-position: left top;
 }
-::highlight(yy-dotted) {
-  text-decoration: underline dotted var(--yy-p-ink);
-  text-decoration-thickness: 1.5px;
+yy-lines > .yy-underline {
+  height: 5.5px;
+  background-color: var(--yy-mk-line);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5.5' viewBox='0 0 8 5.5'%3E%3Cline x1='0' y1='1.05' x2='8' y2='1.05' stroke='%23000' stroke-width='1.25'/%3E%3Cline x1='0' y1='4.15' x2='8' y2='4.15' stroke='%23000' stroke-width='0.72' opacity='0.46'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5.5' viewBox='0 0 8 5.5'%3E%3Cline x1='0' y1='1.05' x2='8' y2='1.05' stroke='%23000' stroke-width='1.25'/%3E%3Cline x1='0' y1='4.15' x2='8' y2='4.15' stroke='%23000' stroke-width='0.72' opacity='0.46'/%3E%3C/svg%3E");
+  -webkit-mask-size: 8px 5.5px;
+  mask-size: 8px 5.5px;
 }
+yy-lines > .yy-dotted {
+  height: 3.6px;
+  margin-top: 0.5px;
+  background-color: var(--yy-mk-dot);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7.8' height='3.6' viewBox='0 0 7.8 3.6'%3E%3Ccircle cx='3.9' cy='1.8' r='1.08' fill='%23000'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7.8' height='3.6' viewBox='0 0 7.8 3.6'%3E%3Ccircle cx='3.9' cy='1.8' r='1.08' fill='%23000'/%3E%3C/svg%3E");
+  -webkit-mask-size: 7.8px 3.6px;
+  mask-size: 7.8px 3.6px;
+}
+yy-lines > .yy-wave {
+  height: 5px;
+  background-color: var(--yy-mk-wave);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='5' viewBox='0 0 13 5'%3E%3Cpath d='M0 2.6 Q3.25 0.75 6.5 2.6 T13 2.6' fill='none' stroke='%23000' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='5' viewBox='0 0 13 5'%3E%3Cpath d='M0 2.6 Q3.25 0.75 6.5 2.6 T13 2.6' fill='none' stroke='%23000' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E");
+  -webkit-mask-size: 13px 5px;
+  mask-size: 13px 5px;
+}
+yy-lines > .yy-note-pip {
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background-color: var(--yy-mk-line);
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+/* Draggable start/end boundary handles for the active highlight (marks.ts placeHandles). */
+yy-handles {
+  position: absolute !important;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  z-index: 6;
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+yy-handle {
+  position: absolute !important;
+  display: flex !important;
+  justify-content: center;
+  width: 28px;
+  margin-left: -14px;
+  cursor: ew-resize;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+yy-handle > i {
+  display: block;
+  width: 2px;
+  height: 100%;
+  border-radius: 99px;
+  background-color: var(--yy-p-pa);
+  position: relative;
+}
+yy-handle > i::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  border-radius: 999px;
+  background-color: var(--yy-p-pa);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .28), 0 0 0 2px var(--yy-p-bg);
+  transition: transform 140ms cubic-bezier(.23, 1, .32, 1);
+}
+yy-handle[data-edge="start"] > i::after { top: -6px; }
+yy-handle[data-edge="end"] > i::after { bottom: -6px; }
+@media (hover: hover) and (pointer: fine) {
+  yy-handle:hover > i::after { transform: scale(1.22); }
+}
+yy-handle[data-grabbed="1"] > i::after { transform: scale(1.32); }
+@keyframes yy-handle-pulse {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.38); }
+  100% { transform: scale(1); }
+}
+yy-handle[data-pulse="1"] > i::after { animation: yy-handle-pulse 560ms cubic-bezier(.23, 1, .32, 1) 2; }
+html[data-yy-eink="1"] yy-handle > i,
+html[data-yy-eink="1"] yy-handle > i::after { background-color: #000000; box-shadow: none; }
+html[data-yy-motion="reduced"] yy-handle > i::after { transition: none; animation: none; }
 ::highlight(yy-note) {
-  text-decoration: underline dashed var(--yy-p-pa);
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: .28em;
+  text-decoration: underline dashed var(--yy-mk-line);
+  text-decoration-thickness: 1px;
+  text-underline-offset: .32em;
 }
-html[data-yy-eink="1"] ::highlight(yy-wave),
 html[data-yy-eink="1"] ::highlight(yy-note) {
   text-decoration-color: #000000;
 }
@@ -674,18 +897,63 @@ html[data-yy-tr-mode="only"] yy-tr {
 #yy-content ::selection { background-color: var(--yy-accent-soft); }
 ::highlight(yy-hit) { background-color: var(--yy-accent-soft); }
 ::highlight(yy-hit-now) { background-color: var(--yy-p-main); color: var(--yy-p-on-main); }
-html[data-yy-paper="dark"] ::highlight(yy-underline), html[data-yy-paper="kaminight"] ::highlight(yy-underline) { text-decoration-color: var(--yy-p-ink); }
 html[data-yy-eink="1"] yy-fills > i {
   background-color: transparent !important;
   border-radius: 0;
   border-bottom: 1.5px solid #000000;
 }
-/* The marks follow the paper, not the system appearance. */
+/* The marks follow the paper and theme tint, not the system appearance. */
+html {
+  --yy-mk-line: rgba(142, 104, 66, .88);
+  --yy-mk-dot: rgba(142, 104, 66, .82);
+  --yy-mk-wave: #DE7262;
+}
+html[data-yy-tint="sage"] {
+  --yy-mk-line: rgba(77, 117, 86, .88);
+  --yy-mk-dot: rgba(77, 117, 86, .82);
+}
+html[data-yy-tint="mist"] {
+  --yy-mk-line: rgba(74, 106, 135, .88);
+  --yy-mk-dot: rgba(74, 106, 135, .82);
+}
+html[data-yy-tint="blush"] {
+  --yy-mk-line: rgba(164, 99, 109, .88);
+  --yy-mk-dot: rgba(164, 99, 109, .82);
+}
 html[data-yy-paper="plain"], html[data-yy-paper="kami"], html[data-yy-paper="eink"] {
   --yy-mk-y: #FBE7A0; --yy-mk-b: #CFE6F4; --yy-mk-p: #F6C7C0;
 }
+html[data-yy-paper="sage"] {
+  --yy-mk-y: #F3E3A4; --yy-mk-b: #C7E0EC; --yy-mk-p: #F0C0B8;
+  --yy-mk-wave: #C96252;
+}
 html[data-yy-paper="dark"], html[data-yy-paper="kaminight"] {
   --yy-mk-y: rgba(251, 231, 160, .26); --yy-mk-b: rgba(196, 227, 244, .22); --yy-mk-p: rgba(246, 199, 192, .24);
+  --yy-mk-line: rgba(194, 150, 109, .90);
+  --yy-mk-dot: rgba(194, 150, 109, .84);
+  --yy-mk-wave: #E38275;
+}
+html[data-yy-tint="sage"][data-yy-paper="dark"], html[data-yy-tint="sage"][data-yy-paper="kaminight"] {
+  --yy-mk-line: rgba(122, 176, 136, .90);
+  --yy-mk-dot: rgba(122, 176, 136, .84);
+}
+html[data-yy-tint="mist"][data-yy-paper="dark"], html[data-yy-tint="mist"][data-yy-paper="kaminight"] {
+  --yy-mk-line: rgba(132, 168, 196, .90);
+  --yy-mk-dot: rgba(132, 168, 196, .84);
+}
+html[data-yy-tint="blush"][data-yy-paper="dark"], html[data-yy-tint="blush"][data-yy-paper="kaminight"] {
+  --yy-mk-line: rgba(204, 137, 147, .90);
+  --yy-mk-dot: rgba(204, 137, 147, .84);
+}
+html[data-yy-paper="eink"] {
+  --yy-mk-line: #1F1F1F;
+  --yy-mk-dot: rgba(20, 20, 20, .78);
+  --yy-mk-wave: #222222;
+}
+html[data-yy-eink="1"] {
+  --yy-mk-line: #000000 !important;
+  --yy-mk-dot: #000000 !important;
+  --yy-mk-wave: #000000 !important;
 }
 
 /* 播客 (文稿 = 气泡): an episode's script as a chat. The first host on the

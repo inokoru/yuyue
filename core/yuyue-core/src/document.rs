@@ -74,6 +74,35 @@ pub enum Font {
     WenKai,
 }
 
+/// How the sentence currently being read aloud is highlighted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum ReadHighlightStyle {
+    /// 文字变色: active sentence text changes directly into the highlight color (zero underline, default).
+    #[default]
+    Text,
+    /// 底色高亮: soft rounded translucent highlighter wash behind the active sentence.
+    Fill,
+    /// 流光扫读: soft sentence backdrop with a smooth compositor fill sweeping across.
+    Sweep,
+    /// 聚光专注: gently dims surrounding sentences so the spoken sentence stands out crisply.
+    Focus,
+    /// 墨线: sweeping 2px ink underline beneath the active sentence.
+    Line,
+}
+
+impl ReadHighlightStyle {
+    pub(crate) fn css(self) -> &'static str {
+        match self {
+            ReadHighlightStyle::Text => "text",
+            ReadHighlightStyle::Fill => "fill",
+            ReadHighlightStyle::Sweep => "sweep",
+            ReadHighlightStyle::Focus => "focus",
+            ReadHighlightStyle::Line => "line",
+        }
+    }
+}
+
 /// Everything that shapes a page. Typography comes from the synced reader settings; the
 /// geometry (paging, margins that clear the status bar and floating controls, columns) is
 /// decided by each device.
@@ -106,6 +135,10 @@ pub struct PageSettings {
     pub bottom: f64,
     /// 1, or 2 for 双栏 on wide screens.
     pub columns: u8,
+    /// How read-aloud highlights the active sentence.
+    pub read_highlight: ReadHighlightStyle,
+    /// Resolved read-aloud highlight colors `(light_fg, dark_fg, light_bg, dark_bg)` when custom/preset chosen.
+    pub read_highlight_colors: Option<(String, String, String, String)>,
 }
 
 impl Default for PageSettings {
@@ -129,6 +162,8 @@ impl Default for PageSettings {
             top: 56.0,
             bottom: 88.0,
             columns: 1,
+            read_highlight: ReadHighlightStyle::Text,
+            read_highlight_colors: None,
         }
     }
 }
@@ -141,7 +176,7 @@ pub fn section_document(manifest: &Manifest, n: u32, content: &str, settings: &P
     html.push_str("<!DOCTYPE html>\n");
     let _ = write!(
         html,
-        r#"<html lang="{}" data-yy-paper="{}" data-yy-mode="{}" data-yy-paging="{}" data-yy-justify="{}" data-yy-indent="{}" data-yy-compress="{}" data-yy-motion="{}"{}{} style="{}">"#,
+        r#"<html lang="{}" data-yy-paper="{}" data-yy-mode="{}" data-yy-paging="{}" data-yy-justify="{}" data-yy-indent="{}" data-yy-compress="{}" data-yy-motion="{}"{}{}{} style="{}">"#,
         escape(&html_lang(manifest.section_lang(n))),
         s.paper.css(),
         match s.mode {
@@ -158,6 +193,11 @@ pub fn section_document(manifest: &Manifest, n: u32, content: &str, settings: &P
         if s.reduced_motion { "reduced" } else { "full" },
         if s.font.is_some() || s.font_face.is_some() { r#" data-yy-font="1""# } else { "" },
         s.texture.map(|t| format!(r#" data-yy-texture="{t}""#)).unwrap_or_default(),
+        if s.read_highlight == ReadHighlightStyle::Text {
+            String::new()
+        } else {
+            format!(r#" data-yy-ink-style="{}""#, s.read_highlight.css())
+        },
         escape(&custom_properties(s)),
     );
     html.push_str("\n<head>\n<meta charset=\"utf-8\">\n");
@@ -231,6 +271,9 @@ fn custom_properties(s: &PageSettings) -> String {
     }
     if let Some(style) = &s.paper_style {
         let _ = write!(css, ";{style}");
+    }
+    if let Some((lf, df, lb, db)) = &s.read_highlight_colors {
+        let _ = write!(css, ";--yy-read-l:{lf};--yy-read-d:{df};--yy-read-bg-l:{lb};--yy-read-bg-d:{db}");
     }
     css
 }
@@ -324,10 +367,12 @@ mod tests {
             top: 60.0,
             bottom: 90.0,
             columns: 3,
+            read_highlight: ReadHighlightStyle::Fill,
+            read_highlight_colors: Some(("#B8600E".into(), "#F0B65E".into(), "rgba(184,96,14,0.22)".into(), "rgba(240,182,94,0.30)".into())),
         };
         let html = section_document(&m, 1, "", &s);
-        assert!(html.contains(r#"<html lang="en" data-yy-paper="kaminight" data-yy-mode="scrolled" data-yy-paging="native" data-yy-justify="0" data-yy-indent="1" data-yy-compress="0" data-yy-motion="reduced""#), "{html}");
-        assert!(html.contains(r#"style="--yy-fs:20.5px;--yy-margin:24px;--yy-top:60px;--yy-bottom:90px;--yy-cols:2;--yy-lh:1.86;--yy-ps:0.5em;--yy-font:var(--yy-kaiti);--yy-font-en:var(--yy-latin-serif)""#), "{html}");
+        assert!(html.contains(r#"<html lang="en" data-yy-paper="kaminight" data-yy-mode="scrolled" data-yy-paging="native" data-yy-justify="0" data-yy-indent="1" data-yy-compress="0" data-yy-motion="reduced" data-yy-font="1" data-yy-ink-style="fill""#), "{html}");
+        assert!(html.contains(r#"style="--yy-fs:20.5px;--yy-margin:24px;--yy-top:60px;--yy-bottom:90px;--yy-cols:2;--yy-lh:1.86;--yy-ps:0.5em;--yy-font:var(--yy-kaiti);--yy-font-en:var(--yy-latin-serif);--yy-read-l:#B8600E;--yy-read-d:#F0B65E;--yy-read-bg-l:rgba(184,96,14,0.22);--yy-read-bg-d:rgba(240,182,94,0.30)""#), "{html}");
         assert!(html.contains(r#"data-section="1" data-kind="image""#));
         // 铅纸 (Paper::Eink) is a regular paper preset; reduced motion is controlled by device settings.
         let lead = PageSettings { paper: Paper::Eink, ..PageSettings::default() };

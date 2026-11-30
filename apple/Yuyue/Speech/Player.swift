@@ -461,13 +461,6 @@ final class Player {
         return (prev?.isEmpty == true ? nil : prev, cur.isEmpty ? nil : cur, next?.isEmpty == true ? nil : next)
     }
 
-    /// Re-renders and replays the current sentence immediately (e.g. after a pronunciation rule fix).
-    func replayCurrent() {
-        textsChanged()
-        guard let current = spot else { return }
-        play(from: current.position, paused: state == .paused)
-    }
-
     /// How far into its section the voice is, 0–1.
     var sectionProgress: Double {
         guard let spot else { return 0 }
