@@ -66,12 +66,18 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         fun barsAway(away: Boolean)
         /** 气泡: a bubble's avatar or name was tapped (`choice` null), or a name it offers ('' for 别人…). */
         fun bubble(line: uniffi.yuyue_core.BubbleLine, section: Int, choice: String?, x: Double, y: Double) {}
+        /** Active highlight boundary handle drag started or ended. */
+        fun markDragging(dragging: Boolean, id: String) {}
+        /** Active highlight boundary was dragged or expanded to sentence. */
+        fun markRange(m: ReaderMessage) {}
     }
 
     var listener: Listener? = null
     var mode: LayoutMode = LayoutMode.PAGINATED
     /** Used for the line length, which decides the side margins. */
     var fontSize = 18.0
+    /** 0...1 typography 边距; ignored on phones (automatic 34 em). */
+    var bodyWidth = 0.5
     /** Top and bottom space the page keeps clear of the system bars, in px. */
     var insetTop = 0
     var insetBottom = 0
@@ -213,7 +219,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
 
     fun geometry(): PageGeometry {
         val density = resources.displayMetrics.density
-        val width = width / density
+        val width = width / density.toDouble()
         // About 34 characters to a line at most; wider pages get wider margins instead.
         val measure = fontSize * 34
         val margin = maxOf(if (width < 500) 24.0 else 40.0, (width - measure) / 2).roundToInt().toDouble()
@@ -768,6 +774,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     }
 
     private fun interceptVerticalPull(e: MotionEvent): Boolean {
+        if (current?.webView?.selecting == true) return false
         if (verticalTransitioning) return true
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -1124,6 +1131,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                     page.call("yy.setUi($uiTag)")
                     // First: it rebuilds the section's boxes; the rest are drawn on them.
                     if (bubbles) sendBubbles(page)
+                    sendColorLayers(page)
                     sendMarks(page)
                     sendHits(page)
                     sendSource(page)
@@ -1161,6 +1169,14 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             "selection" -> if (page === current) {
                 page.webView.selecting = m.text != null
                 listener?.selected(m)
+            }
+            "markDrag" -> if (page === current) {
+                val drag = m.dragging == true
+                page.webView.selecting = drag
+                m.id?.let { listener?.markDragging(drag, it) }
+            }
+            "markRange" -> if (page === current) {
+                listener?.markRange(m)
             }
             "activePage" -> if (page === current) m.page?.let { listener?.inkReached(it) }
             "scroll" -> {
@@ -1223,6 +1239,53 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     fun setMarks(list: List<uniffi.yuyue_core.Mark>) {
         marks = list
         slots.forEach(::sendMarks)
+    }
+
+    /** Shows or hides draggable boundary handles on the active highlight. */
+    fun setActiveMark(id: String?, pulse: Boolean = false) {
+        if (id != null) {
+            current?.call("yy.setActiveMark(${org.json.JSONObject.quote(id)}, $pulse)")
+        } else {
+            slots.forEach { it.call("yy.setActiveMark(null)") }
+        }
+    }
+
+    /** Expands a highlight's range to cover its full sentence(s). */
+    fun expandMarkToSentence(id: String) {
+        current?.call("yy.expandMarkToSentence(${org.json.JSONObject.quote(id)})")
+    }
+
+    /** Recomputes and applies 着色规则 layers to all mounted sections without reloading HTML. */
+    fun refreshColorLayers() {
+        slots.forEach(::sendColorLayers)
+    }
+
+    private fun sendColorLayers(page: SectionPage) {
+        val section = page.section ?: return
+        val layers = runCatching { core.sectionColorLayers(bookID, section.toUInt()) }.getOrDefault(emptyList())
+        val list = org.json.JSONArray()
+        for (layer in layers) {
+            val spans = org.json.JSONArray()
+            for (sp in layer.spans) {
+                spans.put(
+                    org.json.JSONObject()
+                        .put("start", org.json.JSONObject().put("s", sp.startSentence.toInt()).put("o", sp.startOffset.toInt()))
+                        .put("end", org.json.JSONObject().put("s", sp.endSentence.toInt()).put("o", sp.endOffset.toInt()))
+                )
+            }
+            list.put(
+                org.json.JSONObject()
+                    .put("id", layer.ruleId)
+                    .put("lightColor", layer.lightColor)
+                    .put("darkColor", layer.darkColor)
+                    .put("lightBg", layer.lightBg)
+                    .put("darkBg", layer.darkBg)
+                    .put("style", layer.style.cssName())
+                    .put("priority", layer.priority)
+                    .put("spans", spans)
+            )
+        }
+        page.call("yy.setColorLayers($list)")
     }
 
     /** Marks where `query` turns up; `current` in the solid colour. null clears. */

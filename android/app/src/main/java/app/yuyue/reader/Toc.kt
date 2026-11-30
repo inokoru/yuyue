@@ -1,7 +1,6 @@
 package app.yuyue.reader
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,8 +20,20 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -132,8 +143,27 @@ fun ReaderModel.within(c: TocChapter): Double {
 fun TocSheet(model: ReaderModel, initialTab: Int = 0, dismiss: () -> Unit) {
     var tab by remember(initialTab) { mutableStateOf(initialTab) }
     var editing by remember { mutableStateOf<Mark?>(null) }
+    var editingFocus by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf<app.yuyue.notes.QuoteShare?>(null) }
     val chapters = remember(model.section) { model.tocChapters }
     val current = model.currentChapter(chapters)
+    fun openEdit(mark: Mark, focus: Boolean) {
+        editingFocus = focus
+        editing = mark
+    }
+    fun shareMark(mark: Mark) {
+        val d = model.detail ?: return
+        val summary = d.summary
+        val chapter = ReaderModel.chapterTitle(d, mark.section.toInt())
+        sharing = app.yuyue.notes.QuoteShare(
+            text = mark.text,
+            note = mark.note,
+            title = summary.title,
+            author = summary.authors.firstOrNull(),
+            chapter = chapter?.takeIf { it != summary.title },
+            coverPath = summary.coverPath,
+        )
+    }
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = YY.c.bg, dragHandle = { YYSheetDragHandle() }) {
         Column(Modifier.fillMaxSize().padding(top = YY.s(4)), verticalArrangement = Arrangement.spacedBy(YY.s(12))) {
             Header(model, chapters, current, dismiss)
@@ -147,16 +177,26 @@ fun TocSheet(model: ReaderModel, initialTab: Int = 0, dismiss: () -> Unit) {
                 when (shownTab) {
                     0 -> Chapters(model, chapters, current, dismiss)
                     1 -> Bookmarks(model, dismiss)
-                    else -> Marks(model, { editing = it }, dismiss)
+                    else -> Marks(model, ::openEdit, ::shareMark, dismiss)
                 }
             }
         }
     }
     editing?.let { m ->
-        ThoughtDialog(m.note ?: "", m.text) { text ->
+        ThoughtDialog(
+            initial = m.note ?: "",
+            quote = m.text,
+            initialFocus = editingFocus,
+            currentStyle = m.style,
+            onCopy = { model.copyText(it) },
+            onStyleChange = { model.setStyle(it, m) },
+        ) { text ->
             if (text != null) model.setNote(text, m)
             editing = null
         }
+    }
+    sharing?.let { quote ->
+        app.yuyue.notes.QuoteShareSheet(quote) { sharing = null }
     }
 }
 
@@ -349,8 +389,9 @@ private fun Bookmarks(model: ReaderModel, dismiss: () -> Unit) {
 }
 
 @Composable
-private fun Marks(model: ReaderModel, edit: (Mark) -> Unit, dismiss: () -> Unit) {
+private fun Marks(model: ReaderModel, edit: (Mark, Boolean) -> Unit, share: (Mark) -> Unit, dismiss: () -> Unit) {
     if (model.marks.isEmpty()) return Empty(t("还没有划线"), t("长按选中文字，点一个颜色就划上"))
+    var expandedIds by remember { mutableStateOf(setOf<String>()) }
     LazyColumn(Modifier.padding(horizontal = YY.s(14)).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(YY.s(8))) {
         itemsIndexed(model.marks, key = { _, m -> m.id }) { _, m ->
             Column(
@@ -359,20 +400,59 @@ private fun Marks(model: ReaderModel, edit: (Mark) -> Unit, dismiss: () -> Unit)
                 verticalArrangement = Arrangement.spacedBy(YY.s(5)),
             ) {
                 Text(m.text, style = YY.font(12.5f, family = YY.serif), color = YY.c.t1)
-                m.note?.let {
+                m.note?.takeIf { it.isNotBlank() }?.let { note ->
+                    val longNote = note.length > 120 || note.count { it == '\n' } >= 3
+                    val expanded = m.id in expandedIds
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(YY.s(8)),
-                        modifier = Modifier.height(IntrinsicSize.Min).clickable { edit(m) }.padding(vertical = 2.dp),
+                        modifier = Modifier.height(IntrinsicSize.Min).clickable { edit(m, false) }.padding(vertical = 2.dp),
                     ) {
                         Box(Modifier.width(1.5.dp).fillMaxHeight().background(YY.tint.accent))
-                        Text(it, style = YY.font(12f), color = YY.tint.accent)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SelectionContainer {
+                                Text(
+                                    noteRichAnnotated(note),
+                                    style = YY.font(12f),
+                                    color = YY.tint.accent,
+                                    maxLines = if (longNote && !expanded) 4 else Int.MAX_VALUE,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (longNote) {
+                                Text(
+                                    if (expanded) t("收起") else t("展开全文"),
+                                    style = YY.font(10.5f),
+                                    color = YY.tint.accent.copy(alpha = 0.8f),
+                                    modifier = Modifier.clickable {
+                                        expandedIds = if (expanded) expandedIds - m.id else expandedIds + m.id
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(8))) {
-                    Text(model.place(m.section.toInt(), m.start.sentence.toInt()), style = YY.font(10f, tnum = true), color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Text(if (m.note == null) t("写想法") else t("改想法"), style = YY.font(10f), color = YY.tint.accent, modifier = Modifier.clickable { edit(m) }.padding(horizontal = 4.dp, vertical = 2.dp))
-                    Text(t("删除"), style = YY.font(10f), color = YY.c.danger, modifier = Modifier.clickable { model.deleteMark(m) }.padding(horizontal = 4.dp, vertical = 2.dp))
-                    NoteActions(model, m)
+                    Text(
+                        model.place(m.section.toInt(), m.start.sentence.toInt()),
+                        style = YY.font(10f, tnum = true),
+                        color = YY.c.t3,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        if (m.note == null) t("写想法") else t("改想法"),
+                        style = YY.font(10f),
+                        color = YY.tint.accent,
+                        modifier = Modifier.clickable { edit(m, false) }.padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                    Text(
+                        t("删除"),
+                        style = YY.font(10f),
+                        color = YY.c.danger,
+                        modifier = Modifier.clickable { model.deleteMark(m) }.padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                    NoteActions(model, m, edit, share, dismiss)
                 }
             }
         }
@@ -380,7 +460,7 @@ private fun Marks(model: ReaderModel, edit: (Mark) -> Unit, dismiss: () -> Unit)
 }
 
 @Composable
-private fun NoteActions(model: ReaderModel, mark: Mark) {
+private fun NoteActions(model: ReaderModel, mark: Mark, edit: (Mark, Boolean) -> Unit, share: (Mark) -> Unit, dismiss: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }) {
@@ -388,13 +468,30 @@ private fun NoteActions(model: ReaderModel, mark: Mark) {
         }
         DropdownMenu(expanded, { expanded = false }, containerColor = YY.c.card) {
             DropdownMenuItem(
+                text = { Text(t("专注写作室…")) },
+                onClick = { expanded = false; edit(mark, true) },
+            )
+            DropdownMenuItem(
+                text = { Text(t("在正文调整划线范围")) },
+                onClick = { expanded = false; dismiss(); model.adjustRange(mark) },
+            )
+            DropdownMenuItem(
+                text = { Text(t("分享书摘…")) },
+                onClick = { expanded = false; share(mark) },
+            )
+            HorizontalDivider(color = YY.c.line)
+            DropdownMenuItem(
                 text = { Text(t("复制原文")) },
                 onClick = { expanded = false; model.copyText(mark.text) },
             )
-            mark.note?.let { note ->
+            mark.note?.takeIf { it.isNotBlank() }?.let { note ->
                 DropdownMenuItem(
                     text = { Text(t("复制想法")) },
                     onClick = { expanded = false; model.copyText(note) },
+                )
+                DropdownMenuItem(
+                    text = { Text(t("原文 + 想法")) },
+                    onClick = { expanded = false; model.copyQuoteAndNote(mark) },
                 )
             }
             HorizontalDivider(color = YY.c.line)
@@ -410,6 +507,36 @@ private fun NoteActions(model: ReaderModel, mark: Mark) {
                         if (style != mark.style) model.setStyle(style, mark)
                     },
                 )
+            }
+            if (!mark.note.isNullOrBlank()) {
+                HorizontalDivider(color = YY.c.line)
+                DropdownMenuItem(
+                    text = { Text(t("仅清空想法（留划线）")) },
+                    onClick = { expanded = false; model.setNote(null, mark) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun noteRichAnnotated(rawText: String): AnnotatedString {
+    val accent = YY.tint.accent
+    val inset = YY.c.inset
+    val t3 = YY.c.t3
+    return buildAnnotatedString {
+        for (segment in app.yuyue.companion.BookCompanion.richSegments(rawText)) {
+            when (segment) {
+                is app.yuyue.companion.BookCompanion.RichSegment.Text -> append(segment.value)
+                is app.yuyue.companion.BookCompanion.RichSegment.Bold -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(segment.value) }
+                is app.yuyue.companion.BookCompanion.RichSegment.Italic -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(segment.value) }
+                is app.yuyue.companion.BookCompanion.RichSegment.Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, background = inset)) { append(" ${segment.value} ") }
+                is app.yuyue.companion.BookCompanion.RichSegment.Strike -> withStyle(SpanStyle(color = t3, textDecoration = TextDecoration.LineThrough)) { append(segment.value) }
+                app.yuyue.companion.BookCompanion.RichSegment.Bullet -> withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = accent)) { append("•\u00A0") }
+                app.yuyue.companion.BookCompanion.RichSegment.QuoteBar -> withStyle(SpanStyle(color = t3)) { append("▎\u00A0") }
+                is app.yuyue.companion.BookCompanion.RichSegment.Heading -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, fontSize = 13.sp)) { append(segment.value) }
+                is app.yuyue.companion.BookCompanion.RichSegment.Citation -> append("[${segment.number}]")
+                app.yuyue.companion.BookCompanion.RichSegment.Newline -> append("\n")
             }
         }
     }

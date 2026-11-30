@@ -61,6 +61,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private bool _rightPaneOpen;
     private string _rightPaneTab = "notes"; // notes | companion | cast
     private double _rightPaneWidth = 328;
+    private readonly HashSet<string> _expandedNoteIds = new();
 
     // Navigation history stack (Alt+←/→ & mouse XButton1/XButton2) + macOS ReturnPill
     private readonly Stack<(uint Section, int Sentence)> _backStack = new();
@@ -274,9 +275,21 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     {
         Font? prevFont = _settings.Font;
         string? prevFace = _settings.FontFace;
+        var globalRs = _library.GetReaderSettings();
         var perBook = _library.GetBookReaderSettings(_bookId);
         _ownSettings = perBook is not null;
-        _settings = perBook ?? _library.GetReaderSettings();
+        if (perBook is not null)
+        {
+            _settings = perBook with
+            {
+                ReadHighlight = globalRs.ReadHighlight,
+                ReadHighlightColor = globalRs.ReadHighlightColor,
+            };
+        }
+        else
+        {
+            _settings = globalRs;
+        }
 
         bool faceChanged = !string.Equals(prevFace, _settings.FontFace, StringComparison.OrdinalIgnoreCase)
             || (_settings.Font == Font.WenKai && prevFont != Font.WenKai);
@@ -301,6 +314,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             return;
         }
         PushSettingsToReader(save: false);
+        UpdateTtsBarVisuals();
+        _ = RefreshColorLayersAsync();
     }
 
     /// <summary>

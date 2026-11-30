@@ -42,6 +42,8 @@ class ReaderMessage(val json: JSONObject) {
     val width: Double? = json.optDoubleOrNull("width")
     val height: Double? = json.optDoubleOrNull("height")
     val mark: String? = json.optStringOrNull("mark")
+    val id: String? = json.optStringOrNull("id")
+    val dragging: Boolean? = if (json.has("dragging") && !json.isNull("dragging")) json.optBoolean("dragging") else null
     val text: String? = json.optStringOrNull("text")
     val start: TextPoint? = json.optJSONObject("start")?.let { TextPoint(it.optInt("s"), it.optInt("o")) }
     val end: TextPoint? = json.optJSONObject("end")?.let { TextPoint(it.optInt("s"), it.optInt("o")) }

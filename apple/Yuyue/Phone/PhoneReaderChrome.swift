@@ -54,7 +54,7 @@ struct PhoneReaderChrome: View {
 
     /// Mutually exclusive bottom chrome state:
     /// - 书内搜索 → searchCapsule
-    /// - 灵动胶囊展开（改读音 / 记下这句 / 智能回退） → morphCapsule
+    /// - 灵动胶囊展开（智能回退） → morphCapsule
     /// - 点中央唤出 / 有重要录音提示 / 只听模式 → fullCapsule unless manually tucked
     /// - 手动收起 / 朗读中滚动收起 → corner miniOrb
     /// - 纯看书（非沉浸、非双页） → quiet single-line footer clear of the text
@@ -81,7 +81,7 @@ struct PhoneReaderChrome: View {
     /// True while any sheet, popover, panel, search bar, or morphed capsule is open so auto-hide pauses.
     private var chromeBusy: Bool {
         listenShown || readyVoicePickerShown || hitsShown || infoShown || immersiveShown || moreShown
-            || model.settingsShown || model.tocShown || model.rulesShown || model.txtShown
+            || model.settingsShown || model.tocShown || model.rulesShown || model.colorRulesShown || model.txtShown
             || model.panel != nil || model.askingFinished || model.searchShown
             || model.capsuleMode != .idle || exported != nil
     }
@@ -125,7 +125,7 @@ struct PhoneReaderChrome: View {
         .animation(Self.barMotion, value: model.immersive)
         .animation(Self.barMotion, value: model.barsAway)
         .animation(Self.barMotion, value: bottomMode)
-        .animation(YYMotion.reduce ? .easeOut(duration: 0.16) : .spring(duration: 0.36, bounce: 0.12), value: model.capsuleMode)
+        .animation(CapsuleMorph.animation(expanding: model.capsuleMode != .idle), value: model.capsuleMode)
         .animation(Self.barMotion, value: model.returnTo == nil)
         .animation(Self.barMotion, value: model.txtDoubt)
         .animation(Self.barMotion, value: model.recap)
@@ -182,6 +182,9 @@ struct PhoneReaderChrome: View {
                 openRules: {
                     pendingMoreAction = { model.rulesShown = true }
                 },
+                openColorRules: {
+                    pendingMoreAction = { model.colorRulesShown = true }
+                },
                 openTxtLayout: {
                     pendingMoreAction = { model.txtShown = true }
                 },
@@ -192,7 +195,7 @@ struct PhoneReaderChrome: View {
             )
         }
         .sheet(isPresented: $listenShown) {
-            ScrollView { ListenCard(model: model, dismiss: { listenShown = false }) }
+            ScrollView { ListenCard(model: model) }
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(YYColor.card)
@@ -216,6 +219,11 @@ struct PhoneReaderChrome: View {
             ReplaceRulesView(core: model.core, bookID: model.bookID, bookTitle: model.detail?.summary.title ?? "") {
                 model.rulesShown = false
             }
+        }
+        .sheet(isPresented: $model.colorRulesShown) {
+            ColorRulesView(core: model.core, bookID: model.bookID, bookTitle: model.detail?.summary.title ?? "", done: {
+                model.colorRulesShown = false
+            })
         }
         .sheet(isPresented: $model.txtShown) {
             if let library = model.library {
@@ -420,7 +428,7 @@ struct PhoneReaderChrome: View {
                     .transition(Self.slide(.bottom))
             case .morphCapsule:
                 morphCapsule
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
+                    .transition(CapsuleMorphTransition(reduced: YYMotion.reduce))
             case .fullCapsule:
                 capsule
                     .matchedGeometryEffect(id: "listenDock", in: listenTuck)
@@ -474,35 +482,26 @@ struct PhoneReaderChrome: View {
     }
 
     @ViewBuilder private var morphCapsule: some View {
-        let isPron: Bool = if case .pronunciation = model.capsuleMode { true } else { false }
-        let shape = RoundedRectangle(cornerRadius: isPron ? 24 : 23, style: .continuous)
-        Group {
+        let radius: CGFloat = paper.id == EInk.paper.id ? 12 : 23
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let morphTransition = CapsuleMorphTransition(reduced: YYMotion.reduce)
+        ZStack(alignment: .bottom) {
             switch model.capsuleMode {
-            case .pronunciation(let find, let sentence):
-                CapsulePronunciationPanel(
-                    initialFind: find,
-                    sentence: sentence,
-                    paper: paper,
-                    isPlaying: model.isPlaying,
-                    compact: true,
-                    onTogglePlay: { model.togglePlay() },
-                    onSave: { f, r, all in model.applyPronunciationFix(find: f, replace: r, wholeLibrary: all) },
-                    onClose: { model.dismissCapsuleMode() }
-                )
-            case .pronunciationDone, .marked, .rewound:
+            case .rewound:
                 CapsuleFeedbackStrip(
                     mode: model.capsuleMode,
                     paper: paper,
-                    compact: true,
-                    onUndoMark: { model.undoMarkedInCapsule(id: $0) },
-                    onDismiss: { model.dismissCapsuleMode() }
+                    compact: true
                 )
+                .transition(morphTransition)
             case .idle:
                 EmptyView()
             }
         }
         .frame(maxWidth: 420)
+        .clipShape(shape)
         .glass(paper, in: shape)
+        .animation(CapsuleMorph.animation(expanding: model.capsuleMode != .idle), value: model.capsuleMode)
     }
 
     /// 沉浸, with the capsule away: the progress line, or the hairline.

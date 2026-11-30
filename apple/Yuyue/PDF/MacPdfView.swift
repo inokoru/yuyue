@@ -127,7 +127,7 @@ struct MacPdfView: View {
     private var tools: some View {
         HStack(spacing: 2) {
             tool(String(localized: "目录"), "list.bullet", help: String(localized: "目录"), on: panel == .toc) { panel = panel == .toc ? nil : .toc }
-            tool(String(localized: "笔记"), nil, asset: "note-card", help: String(localized: "划线和想法"), on: panel == .notes) { panel = panel == .notes ? nil : .notes }
+            tool(String(localized: "笔记"), nil, asset: "tab-notes", help: String(localized: "划线和想法"), on: panel == .notes) { panel = panel == .notes ? nil : .notes }
             tool(String(localized: "书内搜索"), "magnifyingglass", help: String(localized: "书内搜索 ⌘F"), on: panel == .search) {
                 if panel == .search {
                     panel = nil

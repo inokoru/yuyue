@@ -115,32 +115,51 @@ nonisolated final class MarkAnnotation: PDFAnnotation {
         case .yellow, .blue, .pink:
             break
         case .underline:
-            context.setStrokeColor(Self.ink)
-            context.setLineWidth(max(0.8, r.height * 0.06))
-            context.move(to: CGPoint(x: r.minX, y: r.minY + 0.5))
-            context.addLine(to: CGPoint(x: r.maxX, y: r.minY + 0.5))
+            // Editorial double-rule underline in warm camel ink with subtle echo hairline.
+            let primary = max(0.85, r.height * 0.065)
+            let echo = max(0.5, primary * 0.58)
+            let gap = max(1.4, primary * 1.65)
+            let y1 = r.minY + gap + echo * 0.5
+            let y2 = r.minY + echo * 0.5
+            context.setLineCap(.round)
+            context.setStrokeColor(Self.lineInk(night: isNight, alpha: 0.88))
+            context.setLineWidth(primary)
+            context.move(to: CGPoint(x: r.minX, y: y1))
+            context.addLine(to: CGPoint(x: r.maxX, y: y1))
+            context.strokePath()
+            context.setStrokeColor(Self.lineInk(night: isNight, alpha: 0.42))
+            context.setLineWidth(echo)
+            context.move(to: CGPoint(x: r.minX, y: y2))
+            context.addLine(to: CGPoint(x: r.maxX, y: y2))
             context.strokePath()
         case .dotted:
-            let w = max(1.1, r.height * 0.08)
-            context.setStrokeColor(Self.ink)
-            context.setLineWidth(w)
-            context.setLineCap(.round)
-            context.setLineDash(phase: 0, lengths: [0.01, w * 2.4])
-            context.move(to: CGPoint(x: r.minX + w, y: r.minY + 0.5))
-            context.addLine(to: CGPoint(x: r.maxX, y: r.minY + 0.5))
-            context.strokePath()
+            // Spacious crisp circular pearls in warm camel ink.
+            let d = max(1.3, r.height * 0.095)
+            let rad = d / 2
+            let pitch = max(4.2, d * 3.5)
+            let y = r.minY + rad + 0.5
+            context.setFillColor(Self.lineInk(night: isNight, alpha: 0.82))
+            var x = r.minX + pitch / 2
+            while x <= r.maxX - rad {
+                context.fillEllipse(in: CGRect(x: x - rad, y: y - rad, width: d, height: d))
+                x += pitch
+            }
         case .wave:
-            // A red wavy line, as on the page of a book.
-            let a = max(0.9, r.height * 0.07), step = a * 2.2
+            // Silky low-amplitude warm vermilion sine wave.
+            let a = max(0.85, r.height * 0.065)
+            let step = max(3.6, a * 3.4)
             context.setStrokeColor(Self.wave)
-            context.setLineWidth(max(0.7, r.height * 0.05))
+            context.setLineWidth(max(0.75, r.height * 0.055))
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
             var x = r.minX
-            let y = r.minY + a
+            let y = r.minY + a + 0.4
             context.move(to: CGPoint(x: x, y: y))
             var up = true
             while x < r.maxX {
                 let next = min(r.maxX, x + step)
-                context.addQuadCurve(to: CGPoint(x: next, y: y), control: CGPoint(x: (x + next) / 2, y: y + (up ? a : -a)))
+                let frac = (next - x) / step
+                context.addQuadCurve(to: CGPoint(x: next, y: y), control: CGPoint(x: (x + next) / 2, y: y + (up ? a : -a) * frac))
                 x = next
                 up.toggle()
             }
@@ -148,8 +167,8 @@ nonisolated final class MarkAnnotation: PDFAnnotation {
         }
     }
 
-    private static func rgb(_ r: Double, _ g: Double, _ b: Double) -> CGColor {
-        CGColor(srgbRed: r / 255, green: g / 255, blue: b / 255, alpha: 1)
+    private static func rgb(_ r: Double, _ g: Double, _ b: Double, _ a: Double = 1) -> CGColor {
+        CGColor(srgbRed: r / 255, green: g / 255, blue: b / 255, alpha: a)
     }
 
     static func fill(_ style: MarkStyle) -> CGColor {
@@ -160,8 +179,10 @@ nonisolated final class MarkAnnotation: PDFAnnotation {
         }
     }
 
-    private static let ink = rgb(60, 60, 64)
-    private static let wave = rgb(239, 127, 113)
+    private static func lineInk(night: Bool, alpha: Double) -> CGColor {
+        night ? rgb(194, 150, 109, alpha) : rgb(142, 104, 66, alpha)
+    }
+    private static let wave = rgb(222, 114, 98)
 }
 
 /// Keeps the highlights on the pages in step with the book's marks.

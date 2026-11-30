@@ -230,6 +230,11 @@ public partial class App : Application
         {
             _uiSettings = new Windows.UI.ViewManagement.UISettings();
             _uiSettings.ColorValuesChanged += (_, _) => uiQueue.TryEnqueue(BroadcastAppearanceChanged);
+            _uiSettings.TextScaleFactorChanged += (_, _) => uiQueue.TryEnqueue(() =>
+            {
+                Library.ApplyUiLanguage();
+                BroadcastAppearanceChanged();
+            });
         }
         catch { }
 

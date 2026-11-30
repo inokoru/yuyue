@@ -110,6 +110,12 @@ public sealed class ReaderMessage
     [JsonPropertyName("code")]
     public string? Code { get; set; }
 
+    [JsonPropertyName("id")]
+    public string? Id { get; set; }
+
+    [JsonPropertyName("dragging")]
+    public bool? Dragging { get; set; }
+
     public static ReaderMessage? Parse(string json)
     {
         try

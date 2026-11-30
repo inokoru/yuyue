@@ -2,12 +2,19 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.UI;
+using Microsoft.UI.Input;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.System;
+using Windows.UI;
+using Windows.UI.Core;
 using Yuyue.Core;
 using Yuyue.Design;
 using Yuyue.Reader;
@@ -195,6 +202,7 @@ public sealed partial class ReaderPaneView
             paper = PaperAppearance.PaperCssId(effectivePreset),
             paperStyle,
             texture,
+            tint = _library.Prefs.Tint.Id,
             eink = _library.Prefs.GlobalEinkMode,
             einkGray = _library.Prefs.GlobalEinkMode && _library.Prefs.GlobalEinkGray,
             mode = _settings.Mode == LayoutMode.Scrolled ? "scrolled" : "paginated",
@@ -206,6 +214,8 @@ public sealed partial class ReaderPaneView
             indent = _settings.Indent,
             font = ResolveFontCssValue(_settings.Font, _settings.FontFace),
             compress = _settings.Compress,
+            inkStyle = ColorRulesDialog.ReadHighlightCss(_settings.ReadHighlight),
+            inkColors = ColorRulesDialog.InkColorsCss(_settings.ReadHighlightColor),
             motion = g.ReducedMotion ? "reduced" : "full",
             margin = g.Margin,
             top = g.Top,
@@ -349,6 +359,11 @@ public sealed partial class ReaderPaneView
             var marks = await Task.Run(() => _library.GetMarks(_bookId).Where(m => m.Section == section).ToList());
             await host.SetMarksAsync(marks);
 
+            SectionColorLayer[] colorLayers;
+            try { colorLayers = await Task.Run(() => _library.Core.SectionColorLayers(_bookId, section)); }
+            catch { colorLayers = []; }
+            if (!_disposed) await host.SetColorLayersAsync(colorLayers);
+
             bool isForeign = IsForeignBook();
             await host.SetLookupAsync(isForeign && _library.Prefs.ForeignLookup);
             if (isForeign)
@@ -399,19 +414,35 @@ public sealed partial class ReaderPaneView
         await DecorateSectionHostAsync(_pager.Current, _currentSection);
     }
 
+    public async Task RefreshColorLayersAsync()
+    {
+        if (_disposed || !_pager.IsInitialized) return;
+        await _pager.ForEachReadySlotAsync(async (host, sec) =>
+        {
+            try
+            {
+                var layers = await Task.Run(() => _library.Core.SectionColorLayers(_bookId, sec));
+                if (!_disposed) await host.SetColorLayersAsync(layers);
+            }
+            catch { }
+        });
+    }
+
     private bool IsForeignBook()
     {
         string lang = _detail.Summary.Language ?? "";
         return !string.IsNullOrWhiteSpace(lang) && !lang.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
     }
 
-    private async Task<bool> TryOpenMarkCardAsync(string? markId, ReaderRect? fallbackRect)
+    private async Task<bool> TryOpenMarkCardAsync(string? markId, ReaderRect? fallbackRect, bool pulseHandles = false)
     {
         if (string.IsNullOrEmpty(markId)) return false;
         var found = _library.GetMarks(_bookId).FirstOrDefault(m => m.Id == markId);
         if (found is null) return false;
         _editingMark = found;
         _activeSelection = null;
+        if (_pager.IsInitialized)
+            _ = _pager.Current.SetActiveMarkAsync(found.Id, pulseHandles);
         var rect = fallbackRect
             ?? await _pager.Current.MarkRectAsync(found.Id)
             ?? new ReaderRect { X = 260, Y = 180, Width = 80, Height = 24 };
@@ -579,6 +610,8 @@ public sealed partial class ReaderPaneView
                 case "selection":
                     if (msg.Start is not null && msg.End is not null && !string.IsNullOrWhiteSpace(msg.Text) && msg.Rect is not null)
                     {
+                        if (_editingMark is not null && _pager.IsInitialized)
+                            _ = _pager.Current.SetActiveMarkAsync(null);
                         _editingMark = null;
                         _activeSelection = (msg.Start, msg.End, msg.Text.Trim(), msg.Rect);
                         ShowSelectionCard(msg.Rect, existingMark: null);
@@ -591,6 +624,22 @@ public sealed partial class ReaderPaneView
 
                 case "mark":
                     await TryOpenMarkCardAsync(msg.Mark, msg.Rect);
+                    break;
+
+                case "markDrag":
+                    if (SelectionCard.Visibility == Visibility.Visible)
+                    {
+                        bool dragging = msg.Dragging == true;
+                        SelectionCard.Opacity = dragging ? 0 : 1;
+                        SelectionCard.IsHitTestVisible = !dragging;
+                    }
+                    break;
+
+                case "markRange":
+                    if (!string.IsNullOrEmpty(msg.Id) && msg.Start is not null && msg.End is not null && !string.IsNullOrWhiteSpace(msg.Text))
+                    {
+                        ApplyMarkRangeFromReader(msg.Id, msg.Start, msg.End, msg.Text.Trim(), msg.Rect);
+                    }
                     break;
 
                 case "word":
@@ -950,6 +999,8 @@ public sealed partial class ReaderPaneView
     private void DismissOverlays(bool clearReaderSelection = true)
     {
         SelectionCard.Visibility = Visibility.Collapsed;
+        SelectionCard.Opacity = 1;
+        SelectionCard.IsHitTestVisible = true;
         WordCard.Visibility = Visibility.Collapsed;
         SentenceCard.Visibility = Visibility.Collapsed;
         InfoPopupCard.Visibility = Visibility.Collapsed;
@@ -958,8 +1009,12 @@ public sealed partial class ReaderPaneView
         _activeSelection = null;
         _editingMark = null;
         try { _sentenceTransCts?.Cancel(); } catch { }
-        if (clearReaderSelection && _pager.IsInitialized)
-            _ = _pager.Current.ClearReaderSelectionAsync();
+        if (_pager.IsInitialized)
+        {
+            _ = _pager.Current.SetActiveMarkAsync(null);
+            if (clearReaderSelection)
+                _ = _pager.Current.ClearReaderSelectionAsync();
+        }
     }
 
     private void PositionOverlayCard(Border card, ReaderRect rect, double cardWidth, double estHeight)
@@ -979,18 +1034,94 @@ public sealed partial class ReaderPaneView
         InfoPopupCard.Visibility = Visibility.Collapsed;
         if (_pager.IsInitialized)
             _ = _pager.Current.SetLookingAsync(null, null);
-        DeleteMarkBtn.Visibility = existingMark is not null ? Visibility.Visible : Visibility.Collapsed;
-        if (existingMark is not null && !string.IsNullOrWhiteSpace(existingMark.Note))
+
+        bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        var p = ThemeHelper.Palette(dark);
+        bool hasNote = existingMark is not null && !string.IsNullOrWhiteSpace(existingMark.Note);
+
+        // Highlight active fill swatch or elevated line capsule inside the native stone rail
+        var activeStyle = existingMark?.Style;
+        var ringBrush = ThemeHelper.Brush(tc.Accent);
+        var clearBrush = new SolidColorBrush(Colors.Transparent);
+        var activePillBg = ThemeHelper.Brush(dark ? Color.FromArgb(255, 69, 67, 61) : Color.FromArgb(255, 255, 255, 255));
+        var activePillRim = ThemeHelper.Brush(dark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(14, 0, 0, 0));
+
+        MarkSwatchYellow.BorderBrush = activeStyle == MarkStyle.Yellow ? ringBrush : clearBrush;
+        MarkSwatchBlue.BorderBrush = activeStyle == MarkStyle.Blue ? ringBrush : clearBrush;
+        MarkSwatchPink.BorderBrush = activeStyle == MarkStyle.Pink ? ringBrush : clearBrush;
+
+        foreach (var (btn, st) in new[]
         {
-            SelectionNotePreviewText.Text = existingMark.Note;
+            (MarkSwatchWave, MarkStyle.Wave),
+            (MarkSwatchUnderline, MarkStyle.Underline),
+            (MarkSwatchDotted, MarkStyle.Dotted),
+        })
+        {
+            bool on = activeStyle == st;
+            btn.Background = on ? activePillBg : clearBrush;
+            btn.BorderBrush = on ? activePillRim : clearBrush;
+            btn.Content = BuildMarkLineGlyph(st, on, dark, p.T1, tc.Accent, 22, 18);
+        }
+
+        DeleteMarkBtn.Visibility = existingMark is not null ? Visibility.Visible : Visibility.Collapsed;
+        SelectionThoughtBtn.Content = L10n.T(hasNote ? "改想法" : "想法");
+        SelectionThoughtBtn.Foreground = ThemeHelper.Brush(hasNote ? tc.Accent : p.T1);
+
+        if (hasNote && existingMark is not null)
+        {
+            SelectionNotePreviewText.Text = existingMark.Note!;
             SelectionNoteSection.Visibility = Visibility.Visible;
         }
         else
         {
             SelectionNoteSection.Visibility = Visibility.Collapsed;
         }
-        PositionOverlayCard(SelectionCard, rect, 336, existingMark?.Note is not null ? 140 : 96);
+
+        SelectionCard.Opacity = 1;
+        SelectionCard.IsHitTestVisible = true;
+        PositionOverlayCard(SelectionCard, rect, 336, hasNote ? 140 : 96);
         SelectionCard.Visibility = Visibility.Visible;
+    }
+
+    private void ApplyMarkRangeFromReader(string markId, ReaderPoint start, ReaderPoint end, string text, ReaderRect? rect)
+    {
+        var existing = _library.GetMarks(_bookId).FirstOrDefault(m => m.Id == markId);
+        if (existing is null) return;
+        var prevStart = existing.Start;
+        var prevEnd = existing.End;
+        var prevText = existing.Text;
+        var nextStart = new TextPoint((uint)start.S, (uint)start.O);
+        var nextEnd = new TextPoint((uint)end.S, (uint)end.O);
+
+        try
+        {
+            _library.SetMarkRange(_bookId, markId, nextStart, nextEnd, text);
+            var fresh = _library.GetMarks(_bookId).FirstOrDefault(m => m.Id == markId);
+            if (fresh is not null && _editingMark?.Id == markId)
+            {
+                _editingMark = fresh;
+                if (rect is not null && SelectionCard.Visibility == Visibility.Visible)
+                    ShowSelectionCard(rect, existingMark: fresh);
+            }
+            RefreshMarkViews();
+            ShowReaderAlert("已调整划线范围", "撤销", () =>
+            {
+                try
+                {
+                    _library.SetMarkRange(_bookId, markId, prevStart, prevEnd, prevText);
+                    if (_editingMark?.Id == markId)
+                        _editingMark = _library.GetMarks(_bookId).FirstOrDefault(m => m.Id == markId);
+                    RefreshMarkViews();
+                    ShowReaderAlert("已恢复原划线范围");
+                }
+                catch { }
+            }, seconds: 6);
+        }
+        catch (Exception ex)
+        {
+            ShowReaderAlert($"{L10n.T("保存失败")} · {ex.Message}");
+        }
     }
 
     private void ShowWordLookupCard(ReaderWord w)
@@ -1223,66 +1354,355 @@ public sealed partial class ReaderPaneView
         RefreshMarkViews();
     }
 
+    private static bool IsLongNote(string? note) =>
+        !string.IsNullOrWhiteSpace(note) && (note.Length > 120 || note.Count(c => c == '\n') >= 3);
+
+    private void CopyTextToClipboard(string text, string toast)
+    {
+        var dp = new DataPackage();
+        dp.SetText(text);
+        Clipboard.SetContent(dp);
+        ShowReaderAlert(toast);
+    }
+
+    private string FormatQuoteAndNote(Mark mark)
+    {
+        var sb = new StringBuilder();
+        sb.Append("> ").Append(mark.Text);
+        if (!string.IsNullOrWhiteSpace(mark.Note))
+            sb.Append("\n\n").Append(mark.Note.Trim());
+        string title = _detail.Summary.Title ?? "";
+        if (!string.IsNullOrEmpty(title))
+            sb.Append("\n\n——《").Append(title).Append("》").Append(L10n.T($"第 {mark.Section + 1} 节"));
+        return sb.ToString();
+    }
+
     private async void AddThought_Click(object sender, RoutedEventArgs e) => await OpenThoughtEditorAsync();
 
-    private async void SelectionNote_Pressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    private async void SelectionNote_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
         => await OpenThoughtEditorAsync();
 
-    private async Task OpenThoughtEditorAsync(Mark? mark = null)
+    private void ClearThoughtWithUndo(Mark mark)
     {
-        try { await PromptEditThoughtAsync(mark); }
+        if (string.IsNullOrWhiteSpace(mark.Note)) return;
+        string prevNote = mark.Note;
+        try
+        {
+            _library.SetMarkNote(_bookId, mark.Id, null);
+            RefreshMarkViews();
+            ShowReaderAlert("已清空想法，原划线已保留", "撤销", () =>
+            {
+                try
+                {
+                    _library.SetMarkNote(_bookId, mark.Id, prevNote);
+                    RefreshMarkViews();
+                    ShowReaderAlert("已恢复想法");
+                }
+                catch { }
+            }, seconds: 6);
+        }
+        catch (Exception ex)
+        {
+            ShowReaderAlert($"{L10n.T("保存失败")} · {ex.Message}");
+        }
+    }
+
+    private void DeleteMarkWithUndo(Mark mark)
+    {
+        bool hadNote = !string.IsNullOrWhiteSpace(mark.Note);
+        try
+        {
+            _library.DeleteMark(_bookId, mark.Id);
+            if (_editingMark?.Id == mark.Id) DismissOverlays();
+            RefreshMarkViews();
+            ShowReaderAlert(hadNote ? "已删除划线与想法" : "已删除划线", "撤销", () =>
+            {
+                try
+                {
+                    _library.RestoreMark(_bookId, mark.Id);
+                    RefreshMarkViews();
+                    ShowReaderAlert("已恢复该条笔记");
+                }
+                catch { }
+            }, seconds: 6);
+        }
+        catch (Exception ex)
+        {
+            ShowReaderAlert($"{L10n.T("删除失败")} · {ex.Message}");
+        }
+    }
+
+    private async Task AdjustMarkRangeFromSidebarAsync(Mark mark)
+    {
+        JumpTo(mark.Section, (int)mark.Start.Sentence);
+        await Task.Delay(220);
+        if (_disposed) return;
+        var rect = _pager.IsInitialized ? await _pager.Current.MarkRectAsync(mark.Id) : null;
+        if (_disposed) return;
+        await TryOpenMarkCardAsync(mark.Id, rect, pulseHandles: true);
+        ShowReaderAlert("拖动正文两侧圆点即可调整划线范围");
+    }
+
+    private async Task OpenThoughtEditorAsync(Mark? mark = null, bool focusMode = false)
+    {
+        try { await PromptEditThoughtAsync(mark, focusMode); }
         catch (Exception ex) { ShowReaderAlert($"{L10n.T("保存失败")} · {ex.Message}"); }
     }
 
-    private async Task PromptEditThoughtAsync(Mark? mark)
+    private async Task PromptEditThoughtAsync(Mark? mark, bool focusMode = false)
     {
         if (RootGrid.XamlRoot is not { } xr) return;
         var capturedMark = mark ?? _editingMark;
         var capturedSelection = _activeSelection;
-        uint capturedSection = _currentSection;
+        uint capturedSection = capturedMark?.Section ?? _currentSection;
         string initialNote = capturedMark?.Note ?? "";
         string quote = capturedMark?.Text ?? capturedSelection?.Text ?? "";
         if (capturedMark is null && string.IsNullOrWhiteSpace(quote)) return;
 
         bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var p = ThemeHelper.Palette(dark);
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        bool committed = false;
+        bool inFocus = focusMode;
+        bool quoteCollapsed = false;
+        bool allowDiscard = false;
+        MarkStyle activeStyle = capturedMark?.Style ?? MarkStyle.Yellow;
+        ContentDialog dlg = null!;
+
+        // Header: [styleDot] 第 X 节 pill + 写想法/改想法/专注写作室 + · 未保存 | 专注写作 + ×
+        var headerDot = new Border
+        {
+            Width = 7,
+            Height = 7,
+            CornerRadius = new CornerRadius(3.5),
+            Background = ThemeHelper.Brush(MarkStyleDotColor(activeStyle, tc)),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var badgeInner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        badgeInner.Children.Add(headerDot);
+        badgeInner.Children.Add(new TextBlock
+        {
+            Text = L10n.T($"第 {capturedSection + 1} 节"),
+            FontSize = 11,
+            FontWeight = FontWeights.Medium,
+            Foreground = ThemeHelper.Brush(tc.Accent),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var headerPill = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = ThemeHelper.Brush(tc.AccentSoft),
+            Padding = new Thickness(8, 3, 8, 3),
+            Child = badgeInner,
+        };
+        var titleText = new TextBlock
+        {
+            Text = L10n.T(inFocus ? "专注写作室" : (string.IsNullOrWhiteSpace(initialNote) ? "写想法" : "改想法")),
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T1),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var unsavedTag = new TextBlock
+        {
+            Text = L10n.T("· 未保存"),
+            FontSize = 11.5,
+            Foreground = ThemeHelper.Brush(tc.Accent),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        };
+        var headerLeft = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { headerPill, titleText, unsavedTag },
+        };
+
+        var focusToggleBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Content = L10n.T(inFocus ? "退出专注" : "专注写作"),
+            FontSize = 11.5,
+            FontWeight = FontWeights.Medium,
+            MinHeight = 26,
+            Padding = new Thickness(9, 2, 9, 2),
+            CornerRadius = new CornerRadius(7),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var closeBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Content = "×",
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T2),
+            Background = ThemeHelper.Brush(p.Inset),
+            Width = 26,
+            Height = 26,
+            MinWidth = 26,
+            MinHeight = 26,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(13),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var headerRight = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { focusToggleBtn, closeBtn },
+        };
+        var titleHeader = new Grid { ColumnSpacing = 8 };
+        titleHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        titleHeader.Children.Add(headerLeft);
+        Grid.SetColumn(headerRight, 1);
+        titleHeader.Children.Add(headerRight);
+
+        // Upper Quote Zone
+        var quoteHost = new Border();
+        void RefreshQuoteVisual()
+        {
+            int lines = quoteCollapsed ? 1 : (inFocus ? 5 : 4);
+            quoteHost.Child = BookVisuals.BuildHighlightedQuote(quote, activeStyle, p, dark, 13.5, lines);
+        }
+        RefreshQuoteVisual();
+
+        var copyQuoteBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Content = L10n.T("复制原文"),
+            FontSize = 11.5,
+            Foreground = ThemeHelper.Brush(p.T3),
+            MinHeight = 20,
+            Padding = new Thickness(0, 0, 4, 0),
+        };
+        copyQuoteBtn.Click += (_, _) =>
+        {
+            CopyTextToClipboard(quote, "已复制原文");
+            copyQuoteBtn.Content = L10n.T("✓ 已复制原文");
+            copyQuoteBtn.Foreground = ThemeHelper.Brush(p.Ok);
+            _ = Task.Delay(1400).ContinueWith(_ => DispatcherQueue.TryEnqueue(() =>
+            {
+                copyQuoteBtn.Content = L10n.T("复制原文");
+                copyQuoteBtn.Foreground = ThemeHelper.Brush(p.T3);
+            }));
+        };
+        var toggleQuoteBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Content = L10n.T("收起原文"),
+            FontSize = 11.5,
+            Foreground = ThemeHelper.Brush(p.T3),
+            MinHeight = 20,
+            Padding = new Thickness(4, 0, 4, 0),
+            Visibility = quote.Length > 48 ? Visibility.Visible : Visibility.Collapsed,
+        };
+        toggleQuoteBtn.Click += (_, _) =>
+        {
+            quoteCollapsed = !quoteCollapsed;
+            RefreshQuoteVisual();
+            toggleQuoteBtn.Content = L10n.T(quoteCollapsed ? "展开原文" : "收起原文");
+        };
+        var quoteActionsRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            Children = { copyQuoteBtn, toggleQuoteBtn },
+        };
+        var quoteZone = new StackPanel
+        {
+            Spacing = 8,
+            Children = { quoteHost, quoteActionsRow },
+        };
+
+        // Dashed Paper Fold Seam
+        var dashedSeam = BuildDashedSeam(p.T3);
+
+        // Lower Borderless Paper Writing Zone (NO inner box frame!)
+        var clearBrush = new SolidColorBrush(Colors.Transparent);
         var noteBox = new TextBox
         {
             Text = initialNote,
-            PlaceholderText = L10n.T("写下你对这句话的想法…"),
+            PlaceholderText = L10n.T("在纸面上自由写下你的想法，支持分段与修改…"),
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
-            MinHeight = 96,
-            MaxHeight = 240,
+            Background = clearBrush,
+            BorderBrush = clearBrush,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0, 2, 0, 2),
+            MinHeight = 180,
+            MaxHeight = 360,
         };
+        noteBox.Resources["TextControlBackground"] = clearBrush;
+        noteBox.Resources["TextControlBackgroundPointerOver"] = clearBrush;
+        noteBox.Resources["TextControlBackgroundFocused"] = clearBrush;
+        noteBox.Resources["TextControlBorderBrush"] = clearBrush;
+        noteBox.Resources["TextControlBorderBrushPointerOver"] = clearBrush;
+        noteBox.Resources["TextControlBorderBrushFocused"] = clearBrush;
+        noteBox.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(0);
         ScrollViewer.SetVerticalScrollBarVisibility(noteBox, ScrollBarVisibility.Auto);
+
+        var writingZone = new Border
+        {
+            Child = noteBox,
+        };
+
+        var countText = new TextBlock
+        {
+            Text = L10n.T($"{initialNote.Length} 字"),
+            FontSize = 11.5,
+            Foreground = ThemeHelper.Brush(p.T3),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var copyNoteBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            MinHeight = 24,
+            Padding = new Thickness(4, 0, 4, 0),
+            Visibility = string.IsNullOrWhiteSpace(initialNote) ? Visibility.Collapsed : Visibility.Visible,
+        };
+        void SetCopyNoteVisual(bool copied)
+        {
+            var r = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            r.Children.Add(YYIcons.Make(copied ? "checkmark" : "copy", 10.5, ThemeHelper.Brush(copied ? p.Ok : p.T2)));
+            r.Children.Add(new TextBlock
+            {
+                Text = L10n.T(copied ? "已复制" : "复制"),
+                FontSize = 11.5,
+                Foreground = ThemeHelper.Brush(copied ? p.Ok : p.T2),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            copyNoteBtn.Content = r;
+        }
+        SetCopyNoteVisual(false);
+        copyNoteBtn.Click += (_, _) =>
+        {
+            var cur = noteBox.Text.Trim();
+            if (cur.Length == 0) return;
+            CopyTextToClipboard(cur, L10n.T($"已复制想法（{cur.Length} 字）"));
+            SetCopyNoteVisual(true);
+            _ = Task.Delay(1400).ContinueWith(_ => DispatcherQueue.TryEnqueue(() => SetCopyNoteVisual(false)));
+        };
+
+        var unsavedBar = new Border
+        {
+            Background = ThemeHelper.Brush(Color.FromArgb(22, p.Danger.R, p.Danger.G, p.Danger.B)),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(12, 7, 12, 7),
+            Visibility = Visibility.Collapsed,
+        };
         var errorText = L10n.Skip(new TextBlock
         {
-            Foreground = ThemeHelper.Brush(ThemeHelper.Palette(dark).Danger),
+            Foreground = ThemeHelper.Brush(p.Danger),
             TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(24, 0, 24, 6),
             Visibility = Visibility.Collapsed,
         });
-        var dlg = new ContentDialog
-        {
-            XamlRoot = xr,
-            RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light,
-            Title = L10n.T("想法"),
-            PrimaryButtonText = L10n.T("保存"),
-            CloseButtonText = L10n.T("取消"),
-            DefaultButton = ContentDialogButton.Primary,
-            Content = new StackPanel
-            {
-                Spacing = 10,
-                MinWidth = 360,
-                Children =
-                {
-                    L10n.Skip(new TextBlock { Text = quote, FontSize = 12.5, Opacity = 0.72, MaxLines = 3, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis }),
-                    noteBox,
-                    errorText,
-                },
-            },
-        };
-        dlg.Opened += (_, _) => noteBox.Focus(FocusState.Programmatic);
-        dlg.PrimaryButtonClick += (_, args) =>
+
+        bool IsDirty() => noteBox.Text.Trim() != initialNote.Trim();
+        void TrySaveAndClose()
         {
             if (_disposed) return;
             var text = noteBox.Text.Trim();
@@ -1300,17 +1720,393 @@ public sealed partial class ReaderPaneView
                         _bookId, capturedSection,
                         new TextPoint((uint)sel.Start.S, (uint)sel.Start.O),
                         new TextPoint((uint)sel.End.S, (uint)sel.End.O),
-                        sel.Text, MarkStyle.Yellow, note);
+                        sel.Text, activeStyle, note);
                 }
+                committed = true;
+                allowDiscard = true;
+                dlg.Hide();
             }
             catch (Exception ex)
             {
-                args.Cancel = true;
                 errorText.Text = $"{L10n.T("保存失败")} · {ex.Message}";
                 errorText.Visibility = Visibility.Visible;
             }
+        }
+        void RequestClose()
+        {
+            if (!allowDiscard && IsDirty() && unsavedBar.Visibility != Visibility.Visible)
+            {
+                unsavedBar.Visibility = Visibility.Visible;
+                return;
+            }
+            allowDiscard = true;
+            dlg.Hide();
+        }
+        closeBtn.Click += (_, _) => RequestClose();
+
+        noteBox.TextChanged += (_, _) =>
+        {
+            countText.Text = L10n.T($"{noteBox.Text.Length} 字");
+            copyNoteBtn.Visibility = string.IsNullOrWhiteSpace(noteBox.Text) ? Visibility.Collapsed : Visibility.Visible;
+            unsavedTag.Visibility = IsDirty() ? Visibility.Visible : Visibility.Collapsed;
+            if (unsavedBar.Visibility == Visibility.Visible) unsavedBar.Visibility = Visibility.Collapsed;
         };
-        if (await dlg.ShowSafeAsync(_library.Prefs.Tint) != ContentDialogResult.Primary || _disposed) return;
+
+        var unsavedGrid = new Grid { ColumnSpacing = 8 };
+        unsavedGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        unsavedGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        unsavedGrid.Children.Add(new TextBlock
+        {
+            Text = L10n.T("想法有未保存的改动"),
+            FontSize = 12,
+            Foreground = ThemeHelper.Brush(p.T1),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var keepWritingBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Content = L10n.T("继续写"),
+            FontSize = 12,
+            Foreground = ThemeHelper.Brush(p.T2),
+            MinHeight = 22,
+            Padding = new Thickness(4, 0, 4, 0),
+        };
+        keepWritingBtn.Click += (_, _) => unsavedBar.Visibility = Visibility.Collapsed;
+        var discardBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Content = L10n.T("不保存"),
+            FontSize = 12,
+            FontWeight = FontWeights.Medium,
+            Foreground = ThemeHelper.Brush(p.Danger),
+            MinHeight = 22,
+            Padding = new Thickness(4, 0, 4, 0),
+        };
+        discardBtn.Click += (_, _) =>
+        {
+            allowDiscard = true;
+            dlg.Hide();
+        };
+        var unsavedDoneBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Content = L10n.T("完成"),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.Ok),
+            MinHeight = 22,
+            Padding = new Thickness(4, 0, 4, 0),
+        };
+        unsavedDoneBtn.Click += (_, _) => TrySaveAndClose();
+        var unsavedBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { keepWritingBtn, discardBtn, unsavedDoneBtn } };
+        Grid.SetColumn(unsavedBtns, 1);
+        unsavedGrid.Children.Add(unsavedBtns);
+        unsavedBar.Child = unsavedGrid;
+
+        // Style swatches (preserving MarkStyle fill swatches + line rail)
+        var styleRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 7,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var fillButtons = new List<(MarkStyle Style, Button Btn)>();
+        var lineButtons = new List<(MarkStyle Style, Button Btn)>();
+        if (capturedMark is { } styleMark)
+        {
+            var activePillBg = ThemeHelper.Brush(dark ? Color.FromArgb(255, 69, 67, 61) : Color.FromArgb(255, 255, 255, 255));
+            var activePillRim = ThemeHelper.Brush(dark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(14, 0, 0, 0));
+
+            void SyncStyleButtons()
+            {
+                headerDot.Background = ThemeHelper.Brush(MarkStyleDotColor(activeStyle, tc));
+                RefreshQuoteVisual();
+                foreach (var (s, b) in fillButtons)
+                    b.BorderBrush = s == activeStyle ? ThemeHelper.Brush(tc.Accent) : clearBrush;
+                foreach (var (s, b) in lineButtons)
+                {
+                    bool on = s == activeStyle;
+                    b.Background = on ? activePillBg : clearBrush;
+                    b.BorderBrush = on ? activePillRim : clearBrush;
+                    b.Content = BuildMarkLineGlyph(s, on, dark, p.T1, tc.Accent, 17, 14);
+                }
+            }
+
+            void PickStyle(MarkStyle st)
+            {
+                if (activeStyle == st) return;
+                try
+                {
+                    _library.SetMarkStyle(_bookId, styleMark.Id, st);
+                    activeStyle = st;
+                    SyncStyleButtons();
+                    RefreshMarkViews();
+                }
+                catch (Exception ex)
+                {
+                    ShowReaderAlert($"{L10n.T("保存失败")} · {ex.Message}");
+                }
+            }
+
+            var fillGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            foreach (var (st, label, hex) in new[]
+            {
+                (MarkStyle.Yellow, "黄色", dark ? Color.FromArgb(255, 222, 192, 107) : Color.FromArgb(255, 245, 214, 120)),
+                (MarkStyle.Blue, "蓝色", dark ? Color.FromArgb(255, 133, 184, 212) : Color.FromArgb(255, 166, 212, 238)),
+                (MarkStyle.Pink, "粉色", dark ? Color.FromArgb(255, 217, 148, 138) : Color.FromArgb(255, 238, 172, 162)),
+            })
+            {
+                var dot = new Border
+                {
+                    Width = 15,
+                    Height = 15,
+                    CornerRadius = new CornerRadius(7.5),
+                    Background = ThemeHelper.Brush(hex),
+                };
+                var stBtn = new Button
+                {
+                    Padding = new Thickness(2),
+                    CornerRadius = new CornerRadius(10.5),
+                    Background = clearBrush,
+                    BorderThickness = new Thickness(1.5),
+                    Content = dot,
+                };
+                ToolTipService.SetToolTip(stBtn, L10n.T(label));
+                stBtn.Click += (_, _) => PickStyle(st);
+                fillButtons.Add((st, stBtn));
+                fillGroup.Children.Add(stBtn);
+            }
+            styleRow.Children.Add(fillGroup);
+
+            var railPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+            foreach (var (st, label) in new[]
+            {
+                (MarkStyle.Wave, "波浪线"),
+                (MarkStyle.Underline, "下划线"),
+                (MarkStyle.Dotted, "点线"),
+            })
+            {
+                var stBtn = new Button
+                {
+                    Width = 26,
+                    Height = 21,
+                    MinWidth = 26,
+                    MinHeight = 21,
+                    Padding = new Thickness(0),
+                    CornerRadius = new CornerRadius(10.5),
+                    BorderThickness = new Thickness(0.5),
+                };
+                ToolTipService.SetToolTip(stBtn, L10n.T(label));
+                stBtn.Click += (_, _) => PickStyle(st);
+                lineButtons.Add((st, stBtn));
+                railPanel.Children.Add(stBtn);
+            }
+            styleRow.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                Background = ThemeHelper.Brush(p.Inset),
+                BorderBrush = ThemeHelper.Brush(p.Line),
+                BorderThickness = new Thickness(0.5),
+                Padding = new Thickness(2),
+                Child = railPanel,
+            });
+            SyncStyleButtons();
+        }
+        else
+        {
+            styleRow.Visibility = Visibility.Collapsed;
+        }
+
+        // Bottom Action Bar: styles + copy + count | borderless 取消 + GREEN borderless ✓ 完成
+        var leftBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        if (capturedMark is not null)
+        {
+            leftBar.Children.Add(styleRow);
+            leftBar.Children.Add(new Border
+            {
+                Width = 1,
+                Height = 14,
+                Background = ThemeHelper.Brush(Color.FromArgb(62, p.T3.R, p.T3.G, p.T3.B)),
+                Margin = new Thickness(2, 0, 2, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+        leftBar.Children.Add(copyNoteBtn);
+        leftBar.Children.Add(countText);
+
+        var cancelBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Content = L10n.T("取消"),
+            FontSize = 12.5,
+            Foreground = ThemeHelper.Brush(p.T3),
+            MinHeight = 28,
+            Padding = new Thickness(10, 0, 10, 0),
+            CornerRadius = new CornerRadius(7),
+        };
+        cancelBtn.Click += (_, _) => RequestClose();
+
+        var doneContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        doneContent.Children.Add(YYIcons.Make("checkmark", 11.5, ThemeHelper.Brush(p.Ok)));
+        doneContent.Children.Add(new TextBlock
+        {
+            Text = L10n.T("完成"),
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.Ok),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var doneBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Content = doneContent,
+            MinHeight = 28,
+            Padding = new Thickness(11, 0, 11, 0),
+            CornerRadius = new CornerRadius(7),
+            Background = clearBrush,
+        };
+        ToolTipService.SetToolTip(doneBtn, "Ctrl+Enter");
+        doneBtn.Click += (_, _) => TrySaveAndClose();
+
+        var rightBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Children = { cancelBtn, doneBtn } };
+        var barGrid = new Grid { ColumnSpacing = 8 };
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        barGrid.Children.Add(leftBar);
+        Grid.SetColumn(rightBar, 1);
+        barGrid.Children.Add(rightBar);
+
+        var bottomBarBorder = new Border
+        {
+            Background = ThemeHelper.Brush(p.Card),
+            Child = barGrid,
+        };
+
+        var rootStack = new StackPanel
+        {
+            Spacing = 0,
+            Children = { titleHeader, quoteZone, dashedSeam, writingZone, unsavedBar, errorText, bottomBarBorder },
+        };
+        var surface = new Border
+        {
+            CornerRadius = new CornerRadius(14),
+            Child = rootStack,
+        };
+
+        void ApplyFocusLayout()
+        {
+            titleText.Text = L10n.T(inFocus ? "专注写作室" : (string.IsNullOrWhiteSpace(initialNote) ? "写想法" : "改想法"));
+            focusToggleBtn.Content = L10n.T(inFocus ? "退出专注" : "专注写作");
+            focusToggleBtn.Foreground = ThemeHelper.Brush(inFocus ? tc.Accent : p.T2);
+            focusToggleBtn.Background = inFocus ? ThemeHelper.Brush(tc.AccentSoft) : clearBrush;
+
+            surface.Width = inFocus ? 680 : 540;
+            surface.Background = ThemeHelper.Brush(inFocus ? p.Bg : p.Card);
+            titleHeader.Padding = inFocus ? new Thickness(28, 15, 22, 10) : new Thickness(22, 15, 18, 10);
+            quoteZone.Padding = inFocus ? new Thickness(40, 4, 40, 15) : new Thickness(24, 4, 24, 15);
+            dashedSeam.Margin = inFocus ? new Thickness(40, 0, 40, 0) : new Thickness(24, 0, 24, 0);
+            writingZone.Padding = inFocus ? new Thickness(40, 16, 40, 14) : new Thickness(24, 16, 24, 14);
+            writingZone.Background = inFocus
+                ? clearBrush
+                : ThemeHelper.Brush(Color.FromArgb(dark ? (byte)115 : (byte)166, p.Bg.R, p.Bg.G, p.Bg.B));
+            noteBox.MinHeight = inFocus ? 320 : 196;
+            noteBox.MaxHeight = inFocus ? 420 : 280;
+            noteBox.FontSize = inFocus ? 15.5 : 14;
+            unsavedBar.Margin = inFocus ? new Thickness(24, 6, 24, 2) : new Thickness(20, 6, 20, 2);
+
+            if (inFocus)
+            {
+                bottomBarBorder.CornerRadius = new CornerRadius(14);
+                bottomBarBorder.BorderBrush = ThemeHelper.Brush(p.Line);
+                bottomBarBorder.BorderThickness = new Thickness(1);
+                bottomBarBorder.Padding = new Thickness(14, 9, 14, 9);
+                bottomBarBorder.Margin = new Thickness(24, 8, 24, 18);
+            }
+            else
+            {
+                bottomBarBorder.CornerRadius = new CornerRadius(0, 0, 14, 14);
+                bottomBarBorder.BorderBrush = ThemeHelper.Brush(p.Line);
+                bottomBarBorder.BorderThickness = new Thickness(0, 1, 0, 0);
+                bottomBarBorder.Padding = new Thickness(20, 11, 20, 11);
+                bottomBarBorder.Margin = new Thickness(0);
+            }
+
+            if (!inFocus)
+            {
+                quoteCollapsed = false;
+                toggleQuoteBtn.Content = L10n.T("收起原文");
+            }
+            RefreshQuoteVisual();
+        }
+        focusToggleBtn.Click += (_, _) =>
+        {
+            inFocus = !inFocus;
+            ApplyFocusLayout();
+        };
+        ApplyFocusLayout();
+
+        Color edgeColor = dark ? Color.FromArgb(36, 255, 255, 255) : Color.FromArgb(28, 42, 43, 46);
+        dlg = new ContentDialog
+        {
+            XamlRoot = xr,
+            RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light,
+            Background = ThemeHelper.Brush(p.Card),
+            Foreground = ThemeHelper.Brush(p.T1),
+            BorderBrush = ThemeHelper.Brush(edgeColor),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(14),
+            Content = surface,
+        };
+        dlg.Resources["ContentDialogPadding"] = new Thickness(0);
+        dlg.Resources["ContentDialogTitleMargin"] = new Thickness(0);
+        dlg.Resources["ContentDialogMinWidth"] = 540d;
+        dlg.Resources["ContentDialogMaxWidth"] = 740d;
+        dlg.Resources["ContentDialogMinHeight"] = 0d;
+        dlg.Resources["ContentDialogMaxHeight"] = 780d;
+        dlg.Resources["ContentDialogTopOverlay"] = clearBrush;
+        dlg.Resources["ContentDialogSeparatorThickness"] = new Thickness(0);
+        dlg.Resources["ContentDialogSeparatorBorderBrush"] = clearBrush;
+        dlg.Resources["OverlayCornerRadius"] = new CornerRadius(14);
+        dlg.Opened += (_, _) =>
+        {
+            noteBox.Focus(FocusState.Programmatic);
+            noteBox.SelectionStart = noteBox.Text.Length;
+        };
+        dlg.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Escape)
+            {
+                RequestClose();
+                e.Handled = true;
+                return;
+            }
+            bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
+            if (ctrl && e.Key == VirtualKey.Enter)
+            {
+                TrySaveAndClose();
+                e.Handled = true;
+                return;
+            }
+            bool shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+            if (ctrl && shift && e.Key == VirtualKey.F)
+            {
+                inFocus = !inFocus;
+                ApplyFocusLayout();
+                e.Handled = true;
+            }
+        };
+        dlg.Closing += (_, args) =>
+        {
+            if (committed || allowDiscard) return;
+            if (IsDirty())
+            {
+                args.Cancel = true;
+                unsavedBar.Visibility = Visibility.Visible;
+            }
+        };
+
+        await dlg.ShowSafeAsync(_library.Prefs.Tint);
+        if (_disposed || !committed) return;
         DismissOverlays();
         RefreshMarkViews();
     }
@@ -1318,12 +2114,7 @@ public sealed partial class ReaderPaneView
     private void DeleteOpenMark_Click(object sender, RoutedEventArgs e)
     {
         if (_editingMark is { } mk)
-        {
-            _library.DeleteMark(_bookId, mk.Id);
-            DismissOverlays();
-            _ = RefreshSectionOverlaysAsync();
-            if (_rightPaneOpen && _rightPaneTab == "notes") RenderRightPane();
-        }
+            DeleteMarkWithUndo(mk);
     }
 
     private void SpeakFromSelection_Click(object sender, RoutedEventArgs e)
@@ -1363,8 +2154,20 @@ public sealed partial class ReaderPaneView
         DismissOverlays();
         if (!string.IsNullOrWhiteSpace(text))
         {
-            OpenRightPane("companion");
-            _ = SendCompanionQuestionAsync($"请结合前文解读这段话：\n「{text}」", anchor);
+            var auto = CompanionPromptsHelper.ResolvedSelectionPrompt(_library.Prefs);
+            if (auto is { } a)
+            {
+                _companionQuote = null;
+                _companionQuoteAnchor = null;
+                OpenRightPane("companion");
+                _ = SendCompanionQuestionAsync(a.Question, anchor, displayQuestion: a.DisplayTitle);
+            }
+            else
+            {
+                _companionQuote = text;
+                _companionQuoteAnchor = anchor;
+                OpenRightPane("companion");
+            }
         }
     }
 
@@ -1393,14 +2196,14 @@ public sealed partial class ReaderPaneView
 
     private void CopySelection_Click(object sender, RoutedEventArgs e)
     {
+        if (_editingMark is { } mk && !string.IsNullOrWhiteSpace(mk.Note) && sender is FrameworkElement anchor)
+        {
+            BuildCopyFlyout(mk, dismissAfter: true).ShowAt(anchor);
+            return;
+        }
         string text = _editingMark?.Text ?? _activeSelection?.Text ?? "";
         if (!string.IsNullOrEmpty(text))
-        {
-            var dp = new DataPackage();
-            dp.SetText(text);
-            Clipboard.SetContent(dp);
-            ShowReaderAlert("已复制选定文字");
-        }
+            CopyTextToClipboard(text, "已复制选定文字");
         DismissOverlays();
     }
 
@@ -1900,5 +2703,111 @@ public sealed partial class ReaderPaneView
         }
 
         menu.ShowAt(BookStage, new FlyoutShowOptions { Position = pos });
+    }
+
+    private static UIElement BuildMarkLineGlyph(
+        MarkStyle style,
+        bool selected,
+        bool dark,
+        Color textInk,
+        Color accent,
+        double width,
+        double height)
+    {
+        Color letterColor = selected
+            ? (dark
+                ? Color.FromArgb(255, 242, 236, 224)
+                : (style == MarkStyle.Wave ? textInk : accent))
+            : Color.FromArgb((byte)(dark ? 189 : 204), textInk.R, textInk.G, textInk.B);
+
+        Color waveInk = dark ? Color.FromArgb(255, 227, 130, 117) : Color.FromArgb(255, 222, 114, 98);
+        Color markColor = style == MarkStyle.Wave
+            ? waveInk
+            : (selected ? accent : Color.FromArgb((byte)(dark ? 209 : 199), accent.R, accent.G, accent.B));
+
+        var canvas = new Canvas { Width = 26, Height = 21 };
+
+        var aGeo = new PathGeometry { FillRule = FillRule.EvenOdd };
+        var outer = new PathFigure { StartPoint = new Point(12.88, 1.55), IsClosed = true, IsFilled = true };
+        foreach (var pt in new[]
+        {
+            new Point(8.24, 13.45), new Point(7.22, 13.56), new Point(7.22, 14.10),
+            new Point(9.74, 14.10), new Point(9.74, 13.56), new Point(8.84, 13.45),
+            new Point(10.08, 10.22), new Point(15.52, 10.22), new Point(16.78, 13.45),
+            new Point(15.82, 13.56), new Point(15.82, 14.10), new Point(18.92, 14.10),
+            new Point(18.92, 13.56), new Point(17.92, 13.45), new Point(13.34, 1.55),
+        })
+        {
+            outer.Segments.Add(new LineSegment { Point = pt });
+        }
+        var inner = new PathFigure { StartPoint = new Point(12.74, 3.35), IsClosed = true, IsFilled = true };
+        inner.Segments.Add(new LineSegment { Point = new Point(15.16, 9.52) });
+        inner.Segments.Add(new LineSegment { Point = new Point(10.36, 9.52) });
+        aGeo.Figures.Add(outer);
+        aGeo.Figures.Add(inner);
+        canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = aGeo,
+            Fill = ThemeHelper.Brush(letterColor),
+        });
+
+        if (style == MarkStyle.Wave)
+        {
+            var waveGeo = new PathGeometry();
+            var fig = new PathFigure { StartPoint = new Point(3.2, 17.5), IsClosed = false };
+            fig.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(5.65, 15.6), Point2 = new Point(8.1, 17.5) });
+            fig.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(10.55, 19.4), Point2 = new Point(13.0, 17.5) });
+            fig.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(15.45, 15.6), Point2 = new Point(17.9, 17.5) });
+            fig.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(20.35, 19.4), Point2 = new Point(22.8, 17.5) });
+            waveGeo.Figures.Add(fig);
+            canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+            {
+                Data = waveGeo,
+                Stroke = ThemeHelper.Brush(markColor),
+                StrokeThickness = 1.45,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+            });
+        }
+        else if (style == MarkStyle.Underline)
+        {
+            canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Line
+            {
+                X1 = 3.4, Y1 = 16.75, X2 = 22.6, Y2 = 16.75,
+                Stroke = ThemeHelper.Brush(markColor),
+                StrokeThickness = 1.3,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+            });
+            canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Line
+            {
+                X1 = 4.5, Y1 = 19.15, X2 = 21.5, Y2 = 19.15,
+                Stroke = ThemeHelper.Brush(Color.FromArgb((byte)(markColor.A * 0.52), markColor.R, markColor.G, markColor.B)),
+                StrokeThickness = 0.82,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+            });
+        }
+        else if (style == MarkStyle.Dotted)
+        {
+            var dotBrush = ThemeHelper.Brush(markColor);
+            foreach (double cx in new[] { 4.6, 10.2, 15.8, 21.4 })
+            {
+                var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 2.56, Height = 2.56, Fill = dotBrush };
+                Canvas.SetLeft(dot, cx - 1.28);
+                Canvas.SetTop(dot, 17.5 - 1.28);
+                canvas.Children.Add(dot);
+            }
+        }
+
+        return new Viewbox
+        {
+            Width = width,
+            Height = height,
+            Stretch = Stretch.Uniform,
+            Child = canvas,
+            IsHitTestVisible = false,
+        };
     }
 }

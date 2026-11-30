@@ -197,7 +197,7 @@ struct MacNotesView: View {
             chip(.all, String(localized: "全部"), marks.count)
             if !byBook { chip(.thoughts, String(localized: "有想法"), marks.count { $0.note != nil }) }
             Rectangle().fill(YYColor.line).frame(width: 0.5, height: 16).padding(.horizontal, 4)
-            ForEach(MarkStyle.colours, id: \.self) { style in
+            ForEach(MarkStyle.colours + MarkStyle.lines, id: \.self) { style in
                 let n = marks.count { $0.style == style }
                 if n > 0 { chip(.style(style), nil, n, dot: style) }
             }
@@ -210,8 +210,8 @@ struct MacNotesView: View {
         return Button { only = on && value != .all ? .all : value } label: {
             HStack(spacing: 4) {
                 if let dot {
-                    if dot == .wave {
-                        Image(systemName: "scribble").font(.yy(size: 13, weight: .bold)).foregroundStyle(YYColor.hlR)
+                    if !dot.fills {
+                        MarkLineGlyph(style: dot, selected: on, size: CGSize(width: 15, height: 12))
                     } else {
                         Circle()
                             .fill(dot.dot)
@@ -474,7 +474,7 @@ struct MacNotesView: View {
                 .lineSpacing(8)
                 .foregroundStyle(YYColor.t1)
             if let note = mark.note {
-                Text(note)
+                Text(NoteRichText.attributed(note, size: 13, accent: tint.accent))
                     .font(YYFontFamily.kaiti.font(size: 13))
                     .lineSpacing(4)
                     .foregroundStyle(tint.accent)

@@ -386,6 +386,17 @@ public sealed class ReaderPagerHost : IDisposable
         return Task.WhenAll(tasks);
     }
 
+    public Task ForEachReadySlotAsync(Func<ReaderWebViewHost, uint, Task> action)
+    {
+        var tasks = new List<Task>();
+        foreach (var s in _pool)
+        {
+            if (s.Host.IsInitialized && s.Section is uint sec && (ReferenceEquals(s, _current) || s.IsReady))
+                tasks.Add(action(s.Host, sec));
+        }
+        return Task.WhenAll(tasks);
+    }
+
     private async Task ApplySlotSettingsAsync(Slot slot, object settings)
     {
         uint? section = slot.Section;

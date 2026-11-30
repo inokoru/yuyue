@@ -2,11 +2,11 @@
 //
 // Places in the text are a sentence and a character offset into it: the UTF-16 length of the
 // sentence's text nodes before the place, in document order across all its fragments (ruby
-// readings and note markers left out). Lines under the text are drawn with the CSS Custom
-// Highlight API, which paints over the text without touching the DOM, so the layout, the anchors
-// and the ink line never see them; engines without it (old Android WebViews) simply show none.
-// The three colours are boxes in a layer behind the text instead (placeFills): the Highlight API
-// colours the whole line height in WebKit, and a highlight should only cover the letters.
+// readings and note markers left out). Both colour fills (`yy-fills`) and decorative lines
+// (`yy-lines`: editorial double-underline, circular pearl dots, and silky sine wave) are drawn
+// in overlay/underlay layers from `lineBoxes(r)` without touching the book DOM, so the layout,
+// anchors and ink line never see them and every engine (WebKit, Chromium, old Android WebViews)
+// renders identical crisp vector geometry.
 
 import { post } from './bridge';
 import { fragmentsOf, sentenceOf, state } from './layout';
@@ -145,6 +145,28 @@ export function pointOf(node: Node, offset: number, forward: boolean): Point | n
 
 const before = (a: Point, b: Point): boolean => a.s < b.s || (a.s === b.s && a.o < b.o);
 const notAfter = (a: Point, b: Point): boolean => !before(b, a);
+const samePoint = (a: Point, b: Point): boolean => a.s === b.s && a.o === b.o;
+
+/** The clean text between two points, skipping ruby readings and note markers. */
+export function textBetween(start: Point, end: Point): string {
+  if (!before(start, end)) return '';
+  if (start.s === end.s) return sentenceText(start.s).slice(start.o, end.o);
+  const blockOf = (s: number): Element | null => {
+    const f = fragmentsOf(s)[0];
+    return f ? f.closest('p, li, div, blockquote, td, h1, h2, h3, h4, h5, h6') : null;
+  };
+  let out = sentenceText(start.s).slice(start.o);
+  let prevBlock = blockOf(start.s);
+  for (let s = start.s + 1; s <= end.s; s++) {
+    const seg = s === end.s ? sentenceText(s).slice(0, end.o) : sentenceText(s);
+    if (!seg) continue;
+    const blk = blockOf(s);
+    if (blk && prevBlock && blk !== prevBlock && out && !out.endsWith('\n')) out += '\n';
+    out += seg;
+    prevBlock = blk;
+  }
+  return out;
+}
 
 // ---------- marks ----------
 
@@ -154,47 +176,80 @@ const FILLS: Style[] = ['yellow', 'blue', 'pink'];
 function draw(): void {
   placeFills();
   const reg = registry();
-  if (!reg || !Highlight) return;
-  const by: { [k: string]: Range[] } = {};
-  for (const m of marks) {
-    const r = rangeOf(m.start, m.end);
-    if (!r) continue;
-    if (FILLS.indexOf(m.style) < 0) (by[m.style] || (by[m.style] = [])).push(r);
-    if (m.note) (by.note || (by.note = [])).push(r);
+  if (reg && Highlight) {
+    const noteRanges: Range[] = [];
+    for (const m of marks) {
+      if (!m.note || FILLS.indexOf(m.style) < 0) continue;
+      const r = rangeOf(m.start, m.end);
+      if (r) noteRanges.push(r);
+    }
+    for (const k of STYLES) reg.delete('yy-' + k);
+    if (noteRanges.length) reg.set('yy-note', new Highlight(...noteRanges));
+    else reg.delete('yy-note');
   }
-  for (const k of STYLES.concat(['note' as Style])) {
-    if (by[k]) reg.set('yy-' + k, new Highlight(...by[k]));
-    else reg.delete('yy-' + k);
-  }
+  placeHandles();
 }
 
 let fillsEl: HTMLElement | null = null;
+let linesEl: HTMLElement | null = null;
 
-/** The colour marks as boxes behind the text, one per line, as tall as its letters. Called
- *  again after every relayout. */
+/** The colour marks as boxes behind the text and the line marks (wave, underline, dotted) as
+ *  crisp vector strips beneath each line box, without touching the book DOM. Called again after
+ *  every relayout. */
 export function placeFills(): void {
-  const out = document.createDocumentFragment();
+  const fillsOut = document.createDocumentFragment();
+  const linesOut = document.createDocumentFragment();
   const dx = window.pageXOffset;
   const dy = window.pageYOffset;
   for (const m of marks) {
-    if (FILLS.indexOf(m.style) < 0) continue;
     const r = rangeOf(m.start, m.end);
     if (!r) continue;
-    for (const b of lineBoxes(r)) {
-      const i = document.createElement('i');
-      i.className = 'yy-' + m.style;
-      i.style.cssText = `left:${b.left + dx}px;top:${b.top + dy}px;width:${b.right - b.left}px;height:${b.bottom - b.top}px`;
-      out.appendChild(i);
+    const boxes = lineBoxes(r);
+    if (FILLS.indexOf(m.style) >= 0) {
+      for (const b of boxes) {
+        const i = document.createElement('i');
+        i.className = 'yy-' + m.style;
+        i.style.cssText = `left:${b.left + dx}px;top:${b.top + dy}px;width:${b.right - b.left}px;height:${b.bottom - b.top}px`;
+        fillsOut.appendChild(i);
+      }
+    } else {
+      for (const b of boxes) {
+        const i = document.createElement('i');
+        i.className = 'yy-' + m.style;
+        i.style.cssText = `left:${b.left + dx}px;top:${b.bottom + dy + 0.5}px;width:${b.right - b.left}px`;
+        linesOut.appendChild(i);
+      }
+      if (m.note && boxes.length) {
+        const last = boxes[boxes.length - 1];
+        const pip = document.createElement('i');
+        pip.className = 'yy-note-pip';
+        pip.style.cssText = `left:${last.right + dx + 1}px;top:${last.bottom + dy + 1}px`;
+        linesOut.appendChild(pip);
+      }
     }
   }
   if (!fillsEl) {
-    if (!out.childNodes.length) return;
-    fillsEl = document.createElement('yy-fills');
-    fillsEl.setAttribute('aria-hidden', 'true');
-    document.documentElement.appendChild(fillsEl);
+    if (fillsOut.childNodes.length) {
+      fillsEl = document.createElement('yy-fills');
+      fillsEl.setAttribute('aria-hidden', 'true');
+      document.documentElement.appendChild(fillsEl);
+    }
   }
-  while (fillsEl.firstChild) fillsEl.removeChild(fillsEl.firstChild);
-  fillsEl.appendChild(out);
+  if (fillsEl) {
+    while (fillsEl.firstChild) fillsEl.removeChild(fillsEl.firstChild);
+    fillsEl.appendChild(fillsOut);
+  }
+  if (!linesEl) {
+    if (linesOut.childNodes.length) {
+      linesEl = document.createElement('yy-lines');
+      linesEl.setAttribute('aria-hidden', 'true');
+      document.documentElement.appendChild(linesEl);
+    }
+  }
+  if (linesEl) {
+    while (linesEl.firstChild) linesEl.removeChild(linesEl.firstChild);
+    linesEl.appendChild(linesOut);
+  }
 }
 
 interface Box {
@@ -206,7 +261,7 @@ interface Box {
 
 /** The letters a range covers, one box per line: each text node's own boxes (not the elements
  *  around them, nor ruby readings), joined where they sit side by side on the same line. */
-function lineBoxes(r: Range): Box[] {
+export function lineBoxes(r: Range): Box[] {
   const rects: Box[] = [];
   const root = r.commonAncestorContainer;
   const w = document.createTreeWalker(root.nodeType === 3 ? (root.parentNode as Node) : root, NodeFilter.SHOW_TEXT, null);
@@ -251,7 +306,270 @@ export function redraw(): void {
 
 export function setMarks(list: MarkSpec[] | null): void {
   marks = (list || []).filter((m) => m && m.start && m.end && STYLES.indexOf(m.style) >= 0);
+  if (activeMarkId && !marks.some((m) => m.id === activeMarkId)) activeMarkId = null;
   draw();
+}
+
+// ---------- draggable highlight boundary handles ----------
+
+interface HandleDrag {
+  id: string;
+  fixed: Point;
+  origStart: Point;
+  origEnd: Point;
+  pointerId: number;
+  el: HTMLElement;
+  moved: boolean;
+}
+
+let activeMarkId: string | null = null;
+let handlesEl: HTMLElement | null = null;
+let startHandleEl: HTMLElement | null = null;
+let endHandleEl: HTMLElement | null = null;
+let activeDrag: HandleDrag | null = null;
+let lastDragEndAt = 0;
+
+/** True while a boundary handle is being dragged, just finished dragging, or the event target is a handle. */
+export function isHandleEvent(target: EventTarget | null): boolean {
+  if (activeDrag) return true;
+  if (Date.now() - lastDragEndAt < 180) return true;
+  const el = target as Element | null;
+  return !!(el && el.closest && el.closest('yy-handles, yy-handle'));
+}
+
+function caretRangeAt(x: number, y: number): Range | null {
+  const d = document as unknown as {
+    caretRangeFromPoint?(cx: number, cy: number): Range | null;
+    caretPositionFromPoint?(cx: number, cy: number): { offsetNode: Node; offset: number } | null;
+  };
+  if (d.caretRangeFromPoint) return d.caretRangeFromPoint(x, y);
+  if (d.caretPositionFromPoint) {
+    const pos = d.caretPositionFromPoint(x, y);
+    if (!pos) return null;
+    const r = document.createRange();
+    try {
+      r.setStart(pos.offsetNode, pos.offset);
+      r.collapse(true);
+      return r;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function pointAtViewport(clientX: number, clientY: number): Point | null {
+  const w = window.innerWidth || 1;
+  const h = window.innerHeight || 1;
+  const rootStyle = getComputedStyle(document.documentElement);
+  const margin = parseFloat(rootStyle.getPropertyValue('--yy-margin')) || 24;
+  const cols = document.documentElement.getAttribute('data-yy-mode') === 'scrolled' ? 1 : Math.max(1, parseInt(rootStyle.getPropertyValue('--yy-cols'), 10) || 1);
+  const colW = w / cols;
+  const colIdx = Math.max(0, Math.min(cols - 1, Math.floor(clientX / colW)));
+  const minX = colIdx * colW + Math.min(margin, colW / 4);
+  const maxX = (colIdx + 1) * colW - Math.min(margin, colW / 4);
+
+  const probe = (px: number, py: number): Point | null => {
+    const r = caretRangeAt(px, py);
+    if (!r) return null;
+    const n = r.startContainer;
+    if (n.nodeType === 3 && sentenceOf(n.parentElement) != null) {
+      return pointOf(n, r.startOffset, true);
+    }
+    return null;
+  };
+
+  const cx = Math.max(4, Math.min(w - 4, clientX));
+  const cy = Math.max(4, Math.min(h - 4, clientY));
+  const direct = probe(cx, cy);
+  if (direct) return direct;
+
+  const clampedX = Math.max(minX + 2, Math.min(maxX - 2, cx));
+  for (const dy of [0, -6, 6, -12, 12]) {
+    const py = Math.max(4, Math.min(h - 4, cy + dy));
+    const hit = probe(clampedX, py);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function ensureHandles(): void {
+  if (handlesEl) return;
+  handlesEl = document.createElement('yy-handles');
+  handlesEl.setAttribute('aria-hidden', 'true');
+  handlesEl.style.display = 'none';
+
+  const make = (edge: 'start' | 'end'): HTMLElement => {
+    const h = document.createElement('yy-handle');
+    h.setAttribute('data-edge', edge);
+    h.appendChild(document.createElement('i'));
+    h.addEventListener('pointerdown', (e) => onHandleDown(e, edge));
+    return h;
+  };
+  startHandleEl = make('start');
+  endHandleEl = make('end');
+  handlesEl.appendChild(startHandleEl);
+  handlesEl.appendChild(endHandleEl);
+  document.documentElement.appendChild(handlesEl);
+}
+
+function onHandleDown(e: PointerEvent, edge: 'start' | 'end'): void {
+  const id = activeMarkId;
+  const m = id ? marks.find((x) => x.id === id) : null;
+  if (!m || !e.isPrimary) return;
+  e.preventDefault();
+  e.stopPropagation();
+  clearSelection();
+
+  const el = e.currentTarget as HTMLElement;
+  el.setAttribute('data-grabbed', '1');
+  try {
+    el.setPointerCapture(e.pointerId);
+  } catch {
+    // Ignore on engines where synthetic tests omit pointer capture.
+  }
+
+  activeDrag = {
+    id: m.id,
+    fixed: edge === 'start' ? { ...m.end } : { ...m.start },
+    origStart: { ...m.start },
+    origEnd: { ...m.end },
+    pointerId: e.pointerId,
+    el,
+    moved: false,
+  };
+  post({ type: 'markDrag', id: m.id, dragging: true });
+  window.addEventListener('pointermove', onHandleMove, true);
+  window.addEventListener('pointerup', onHandleUp, true);
+  window.addEventListener('pointercancel', onHandleUp, true);
+}
+
+function onHandleMove(e: PointerEvent): void {
+  const d = activeDrag;
+  if (!d || e.pointerId !== d.pointerId) return;
+  const m = marks.find((x) => x.id === d.id);
+  if (!m) return;
+  e.preventDefault();
+
+  const pt = pointAtViewport(e.clientX, e.clientY);
+  if (!pt) return;
+
+  let candidate = pt;
+  if (samePoint(candidate, d.fixed)) {
+    const len = sentenceText(candidate.s).length;
+    if (candidate.o > 0) candidate = { s: candidate.s, o: candidate.o - 1 };
+    else if (candidate.o < len) candidate = { s: candidate.s, o: candidate.o + 1 };
+    else return;
+  }
+
+  const nextStart = before(candidate, d.fixed) ? candidate : d.fixed;
+  const nextEnd = before(candidate, d.fixed) ? d.fixed : candidate;
+  if (!samePoint(nextStart, m.start) || !samePoint(nextEnd, m.end)) {
+    m.start = nextStart;
+    m.end = nextEnd;
+    d.moved = true;
+    draw();
+  }
+}
+
+function onHandleUp(e: PointerEvent): void {
+  const d = activeDrag;
+  if (!d || e.pointerId !== d.pointerId) return;
+  window.removeEventListener('pointermove', onHandleMove, true);
+  window.removeEventListener('pointerup', onHandleUp, true);
+  window.removeEventListener('pointercancel', onHandleUp, true);
+  d.el.removeAttribute('data-grabbed');
+  try {
+    d.el.releasePointerCapture(d.pointerId);
+  } catch {
+    // Ignore when already released.
+  }
+
+  activeDrag = null;
+  lastDragEndAt = Date.now();
+  post({ type: 'markDrag', id: d.id, dragging: false });
+
+  const m = marks.find((x) => x.id === d.id);
+  if (!m) return;
+  const changed = d.moved && (!samePoint(m.start, d.origStart) || !samePoint(m.end, d.origEnd));
+  if (!changed) return;
+
+  const text = textBetween(m.start, m.end).trim();
+  if (!text) {
+    m.start = d.origStart;
+    m.end = d.origEnd;
+    draw();
+    return;
+  }
+  post({
+    type: 'markRange',
+    id: m.id,
+    start: { ...m.start },
+    end: { ...m.end },
+    text,
+    rect: markRect(m.id),
+  });
+}
+
+/** Positions the start/end handles on the active mark without touching book DOM. */
+export function placeHandles(pulse = false): void {
+  const m = activeMarkId ? marks.find((x) => x.id === activeMarkId) : null;
+  const r = m ? rangeOf(m.start, m.end) : null;
+  const boxes = r ? lineBoxes(r) : [];
+  if (!m || !boxes.length) {
+    if (handlesEl) handlesEl.style.display = 'none';
+    return;
+  }
+  ensureHandles();
+  const dx = window.pageXOffset;
+  const dy = window.pageYOffset;
+  const first = boxes[0];
+  const last = boxes[boxes.length - 1];
+
+  handlesEl!.style.display = '';
+  startHandleEl!.style.cssText = `left:${first.left + dx}px;top:${first.top + dy}px;height:${Math.max(12, first.bottom - first.top)}px`;
+  endHandleEl!.style.cssText = `left:${last.right + dx}px;top:${last.top + dy}px;height:${Math.max(12, last.bottom - last.top)}px`;
+
+  if (pulse) {
+    startHandleEl!.removeAttribute('data-pulse');
+    endHandleEl!.removeAttribute('data-pulse');
+    void startHandleEl!.offsetWidth;
+    startHandleEl!.setAttribute('data-pulse', '1');
+    endHandleEl!.setAttribute('data-pulse', '1');
+  }
+}
+
+export function setActiveMark(id: string | null, pulse = false): void {
+  activeMarkId = id && marks.some((m) => m.id === id) ? id : null;
+  placeHandles(pulse);
+}
+
+/** Expands a mark's start and end to cover its full sentence(s) and posts `markRange`. */
+export function expandMarkToSentence(id: string): boolean {
+  const m = marks.find((x) => x.id === id);
+  if (!m) return false;
+  const firstRaw = sentenceText(m.start.s);
+  const lastRaw = sentenceText(m.end.s);
+  const leadTrim = firstRaw.length - firstRaw.replace(/^\s+/, '').length;
+  const trailLen = lastRaw.replace(/\s+$/, '').length;
+  const nextStart: Point = { s: m.start.s, o: leadTrim };
+  const nextEnd: Point = { s: m.end.s, o: trailLen };
+  if (!before(nextStart, nextEnd)) return false;
+  if (samePoint(nextStart, m.start) && samePoint(nextEnd, m.end)) return false;
+  m.start = nextStart;
+  m.end = nextEnd;
+  draw();
+  const text = textBetween(m.start, m.end).trim();
+  if (!text) return false;
+  post({
+    type: 'markRange',
+    id: m.id,
+    start: { ...m.start },
+    end: { ...m.end },
+    text,
+    rect: markRect(m.id),
+  });
+  return true;
 }
 
 /** The mark at a point of the viewport, the newest when several overlap. */
@@ -455,11 +773,16 @@ export function initSelection(): void {
   document.addEventListener(
     'pointerdown',
     (e: PointerEvent) => {
+      if (isHandleEvent(e.target)) return;
       if (e.pointerType === 'mouse') pressing = true;
     },
     true,
   );
   const released = (): void => {
+    if (isHandleEvent(null)) {
+      pressing = false;
+      return;
+    }
     pressing = false;
     schedule(30);
   };

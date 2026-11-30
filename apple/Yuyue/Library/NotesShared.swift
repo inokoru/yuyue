@@ -56,7 +56,8 @@ extension MarkStyle {
         case .yellow: YYColor.hlY
         case .blue: YYColor.hlB
         case .pink: Color(red: 0.94, green: 0.62, blue: 0.58)
-        default: YYColor.hlR
+        case .wave: MarkStyle.waveInk
+        case .underline, .dotted: YYTint.standard.accent
         }
     }
 }

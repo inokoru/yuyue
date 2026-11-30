@@ -157,32 +157,42 @@ struct SelectionCard: View {
         let hasNote = current?.note?.isEmpty == false
         VStack(spacing: 0) {
             if let note = current?.note, !note.isEmpty {
-                Button(action: thought) {
-                    HStack(spacing: Self.touch ? 8 : 6) {
-                        HStack(spacing: 8) {
-                            Rectangle().fill(tint.accent).frame(width: 1.5)
-                            Text(note)
-                                .font(.yy(size: Self.touch ? 13 : 12))
-                                .foregroundStyle(YYColor.t1)
-                                .lineLimit(3)
-                                .multilineTextAlignment(.leading)
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 4)
+                #if os(macOS)
+                MacSelectionNotePreview(note: note, accent: tint.accent, softBg: tint.accentSoft, onEdit: thought)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 10)
+                    .padding(.bottom, 2)
+                #else
+                HStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Rectangle().fill(tint.accent).frame(width: 1.5)
+                        Text(NoteRichText.attributed(note, size: 13, accent: tint.accent))
+                            .font(.yy(size: 13))
+                            .foregroundStyle(YYColor.t1)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .onTapGesture(perform: thought)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button(action: thought) {
                         Image(systemName: "pencil")
                             .font(.yy(size: 12))
                             .foregroundStyle(tint.accent)
+                            .contentShape(.rect)
                     }
-                    .padding(.horizontal, Self.touch ? 12 : 16)
-                    .padding(.vertical, Self.touch ? 9 : 8)
-                    .contentShape(.rect)
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
                 Rectangle().fill(YYColor.line).frame(height: 0.5)
+                #endif
             }
             HStack(alignment: .center, spacing: 0) {
-                HStack(alignment: .top, spacing: Self.touch ? 10 : 14) {
-                    ForEach(Array(MarkStyle.colours.enumerated()), id: \.offset) { i, style in
+                HStack(alignment: .top, spacing: Self.touch ? 10 : 12) {
+                    ForEach(Array(MarkStyle.fillStyles.enumerated()), id: \.offset) { i, style in
                         Button { pick(style) } label: {
                             VStack(spacing: Self.touch ? 5 : 4) {
                                 swatch(style)
@@ -191,23 +201,25 @@ struct SelectionCard: View {
                                 Text("\(i + 1)")
                                     .font(.yy(size: 10, weight: .semibold))
                                     .foregroundStyle(ringed(style) ? YYColor.t1 : YYColor.t2)
-                                    .frame(width: 16, height: 15)
+                                    .frame(width: 16, height: 14)
                                     .background(YYColor.inset, in: .rect(cornerRadius: 4))
                                 #endif
                             }
                             .contentShape(.rect)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(YYPressStyle(scale: 0.94))
                         .help("\(style.name) · 按 \(i + 1)")
                         .accessibilityLabel(style.name)
                         .accessibilityAddTraits(ringed(style) ? .isSelected : [])
                     }
                 }
-                Spacer(minLength: 12)
-                HStack(spacing: Self.touch ? 8 : 7) {
-                    ForEach(MarkStyle.lines, id: \.self) { style in
-                        lineButton(style)
-                    }
+                Spacer(minLength: 8)
+                HStack(spacing: Self.touch ? 6 : 5) {
+                    MarkStyleRail(
+                        selected: current?.style ?? model.lastStyle,
+                        touch: Self.touch,
+                        onSelect: { pick($0) }
+                    )
                     if let current {
                         Button { model.deleteMark(current) } label: {
                             Image(systemName: "trash")
@@ -237,15 +249,38 @@ struct SelectionCard: View {
                 if Self.touch, current == nil, model.contextLine != nil {
                     action(String(localized: "谁说的"), "person.crop.circle") { model.pickSpeakerFromMenu() }
                 }
-                if current == nil, let sel = model.selection, sel.text.trimmingCharacters(in: .whitespacesAndNewlines).count <= 16, model.player?.spot != nil {
-                    action(String(localized: "改读音"), "waveform") { model.promptPronunciation(word: sel.text) }
-                }
                 if current == nil, let sel = model.selection, model.canPin {
                     action(String(localized: "对准"), "scope") { model.pinHere(section: sel.section, sentence: sel.start.s) }
                 }
                 if let ask { action(String(localized: "问"), "sparkle", ask, accent: true) }
                 if let translate { action(String(localized: "翻译"), "translate", translate) }
-                action(String(localized: "复制"), "doc.on.doc") { model.copySelection() }
+                if let current, hasNote, let note = current.note {
+                    Menu {
+                        Button("复制想法") { model.copyText(note); model.dismissCards() }
+                        Button("复制原文") { model.copyText(current.text); model.dismissCards() }
+                        Divider()
+                        Button("原文 + 想法") { model.copyQuoteAndNote(current); model.dismissCards() }
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: "doc.on.doc").font(.yy(size: Self.touch ? 13.5 : 14.5)).frame(height: 16)
+                            Text("复制")
+                                .font(.yy(size: Self.touch ? 10.5 : 11))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .foregroundStyle(YYColor.t1)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: Self.touch ? 44 : 41)
+                        .contentShape(.rect)
+                    }
+                    #if os(macOS)
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    #endif
+                    .frame(maxWidth: .infinity)
+                } else {
+                    action(String(localized: "复制"), "doc.on.doc") { model.copySelection() }
+                }
                 if let share { action(String(localized: "分享"), "square.and.arrow.up", share) }
             }
             .padding(.horizontal, Self.touch ? 4 : 6)
@@ -260,60 +295,17 @@ struct SelectionCard: View {
     }
 
     private func swatch(_ style: MarkStyle) -> some View {
-        ZStack {
-            if style == .wave {
-                Circle().fill(Self.touch ? YYColor.hlR.opacity(0.14) : YYColor.inset)
-                Text("~")
-                    .font(.yy(size: 17, weight: .medium))
-                    .foregroundStyle(YYColor.hlR)
-                    .offset(y: -1.5)
-            } else {
-                Circle().fill(style.fill)
-            }
-        }
-        .frame(width: Self.touch ? 22 : 20, height: Self.touch ? 22 : 20)
-        .padding(Self.touch ? 3 : 2.5)
-        .overlay(Circle().strokeBorder(ringed(style) ? tint.accent : .clear, lineWidth: 1.5))
-    }
-
-    private func lineButton(_ style: MarkStyle) -> some View {
-        let selected = ringed(style)
-        let ink = selected ? tint.accent : YYColor.t1
-        let radius: CGFloat = Self.touch ? 8.5 : 8
-        return Button { pick(style) } label: {
-            VStack(spacing: Self.touch ? 3.5 : 3) {
-                Text("A")
-                    .font(YYUI.serif(Self.touch ? 14.5 : 13.5, .medium))
-                    .foregroundStyle(ink)
-                    .frame(height: Self.touch ? 14 : 13)
-                if style == .dotted {
-                    HStack(spacing: Self.touch ? 2.9 : 2.5) {
-                        ForEach(0 ..< 4, id: \.self) { _ in
-                            Circle()
-                                .fill(ink)
-                                .frame(width: Self.touch ? 2.8 : 2.6, height: Self.touch ? 2.8 : 2.6)
-                        }
-                    }
-                    .frame(height: 3.5)
-                } else {
-                    Capsule()
-                        .fill(ink)
-                        .frame(width: Self.touch ? 20 : 18, height: Self.touch ? 2.2 : 2)
-                        .frame(height: 3.5)
-                }
-            }
-            .frame(width: Self.touch ? 36 : 32, height: Self.touch ? 34 : 32)
-            .background(selected ? tint.soft : YYColor.inset, in: .rect(cornerRadius: radius))
+        Circle()
+            .fill(style.swatchFill)
             .overlay(
-                RoundedRectangle(cornerRadius: radius)
-                    .strokeBorder(selected ? tint.accent : YYColor.pillLine, lineWidth: selected ? 1.5 : 0.75)
+                Circle().strokeBorder(
+                    scheme == .dark ? Color.white.opacity(0.16) : Color(red: 51/255, green: 46/255, blue: 41/255, opacity: 0.10),
+                    lineWidth: 0.75
+                )
             )
-            .contentShape(.rect)
-        }
-        .buttonStyle(YYPressStyle(scale: 0.94))
-        .help(style.name)
-        .accessibilityLabel(style.name)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+            .frame(width: Self.touch ? 22 : 20, height: Self.touch ? 22 : 20)
+            .padding(Self.touch ? 3 : 2.5)
+            .overlay(Circle().strokeBorder(ringed(style) ? tint.accent : .clear, lineWidth: 1.5))
     }
 
     private func pick(_ style: MarkStyle) {
@@ -343,56 +335,525 @@ struct SelectionCard: View {
     }
 }
 
-/// The words of a highlight drawn as in the book: a colour behind, or a line under (the red
-/// one wavy, as on the page).
-struct MarkText: View {
-    let mark: Mark
+#if os(macOS)
+private struct MacSelectionNotePreview: View {
+    let note: String
+    let accent: Color
+    let softBg: Color
+    let onEdit: () -> Void
+
+    @State private var hovered = false
 
     var body: some View {
-        if mark.style == .wave {
-            if #available(macOS 15.0, iOS 18.0, *) {
-                Text(mark.text).customAttribute(WavyLine()).textRenderer(WavyLineRenderer())
-            } else {
-                Text(mark.text).underline(true, pattern: .dot, color: YYColor.danger)
+        Button(action: onEdit) {
+            HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .top, spacing: 9) {
+                    Capsule()
+                        .fill(accent.opacity(hovered ? 0.85 : 0.55))
+                        .frame(width: 2.5)
+                        .padding(.vertical, 2)
+                    Text(NoteRichText.attributed(note, size: 12, accent: accent))
+                        .font(.yy(size: 12))
+                        .lineSpacing(3.5)
+                        .foregroundStyle(YYColor.t1.opacity(0.92))
+                        .lineLimit(3)
+                        .truncationMode(.tail)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(hovered ? accent : YYColor.t3.opacity(0.55))
             }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .background(
+                hovered ? softBg.opacity(0.65) : YYColor.bg,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(hovered ? accent.opacity(0.28) : YYColor.line, lineWidth: 0.5)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(YYPressStyle(scale: 0.985))
+        .animation(YYMotion.quick, value: hovered)
+        .onHover { hovered = $0 }
+        .help(String(localized: "改想法"))
+    }
+}
+#endif
+
+/// Bespoke tall literary serif "A" with crisp vector line beneath it (wave, editorial double-rule
+/// underline, or 4 spacious circular pearls) rendered in a 26×21 coordinate frame so every size
+/// stays optically crisp across iOS and macOS.
+struct MarkLineGlyph: View {
+    let style: MarkStyle
+    var selected: Bool = false
+    var size: CGSize = CGSize(width: 24, height: 20)
+    @Environment(\.colorScheme) private var scheme
+    private let tint = YYTint.standard
+
+    var body: some View {
+        let letterColor: Color = if selected {
+            scheme == .dark
+                ? Color(yy: YYRGBA(242, 236, 224))
+                : (style == .wave ? YYColor.t1 : tint.accent)
         } else {
-            Text(attributed)
+            YYColor.t1.opacity(scheme == .dark ? 0.74 : 0.80)
+        }
+        let markColor: Color = if style == .wave {
+            MarkStyle.waveInk
+        } else {
+            selected ? tint.accent : tint.accent.opacity(scheme == .dark ? 0.82 : 0.78)
+        }
+
+        Canvas { ctx, canvasSize in
+            let s = min(canvasSize.width / 26.0, canvasSize.height / 21.0)
+            let ox = (canvasSize.width - 26.0 * s) / 2.0
+            let oy = (canvasSize.height - 21.0 * s) / 2.0
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * s, y: oy + y * s) }
+
+            // Slender high-contrast literary serif A (even-odd counter cutout).
+            var aPath = Path()
+            aPath.move(to: pt(12.88, 1.55))
+            aPath.addLine(to: pt(8.24, 13.45))
+            aPath.addLine(to: pt(7.22, 13.56))
+            aPath.addLine(to: pt(7.22, 14.10))
+            aPath.addLine(to: pt(9.74, 14.10))
+            aPath.addLine(to: pt(9.74, 13.56))
+            aPath.addLine(to: pt(8.84, 13.45))
+            aPath.addLine(to: pt(10.08, 10.22))
+            aPath.addLine(to: pt(15.52, 10.22))
+            aPath.addLine(to: pt(16.78, 13.45))
+            aPath.addLine(to: pt(15.82, 13.56))
+            aPath.addLine(to: pt(15.82, 14.10))
+            aPath.addLine(to: pt(18.92, 14.10))
+            aPath.addLine(to: pt(18.92, 13.56))
+            aPath.addLine(to: pt(17.92, 13.45))
+            aPath.addLine(to: pt(13.34, 1.55))
+            aPath.closeSubpath()
+            aPath.move(to: pt(12.74, 3.35))
+            aPath.addLine(to: pt(15.16, 9.52))
+            aPath.addLine(to: pt(10.36, 9.52))
+            aPath.closeSubpath()
+            ctx.fill(aPath, with: .color(letterColor), style: FillStyle(eoFill: true))
+
+            switch style {
+            case .wave:
+                var wave = Path()
+                wave.move(to: pt(3.2, 17.5))
+                wave.addQuadCurve(to: pt(8.1, 17.5), control: pt(5.65, 15.6))
+                wave.addQuadCurve(to: pt(13.0, 17.5), control: pt(10.55, 19.4))
+                wave.addQuadCurve(to: pt(17.9, 17.5), control: pt(15.45, 15.6))
+                wave.addQuadCurve(to: pt(22.8, 17.5), control: pt(20.35, 19.4))
+                ctx.stroke(wave, with: .color(markColor), style: StrokeStyle(lineWidth: 1.45 * s, lineCap: .round, lineJoin: .round))
+            case .underline:
+                var primary = Path()
+                primary.move(to: pt(3.4, 16.75))
+                primary.addLine(to: pt(22.6, 16.75))
+                ctx.stroke(primary, with: .color(markColor), style: StrokeStyle(lineWidth: 1.3 * s, lineCap: .round))
+                var echo = Path()
+                echo.move(to: pt(4.5, 19.15))
+                echo.addLine(to: pt(21.5, 19.15))
+                ctx.stroke(echo, with: .color(markColor.opacity(0.52)), style: StrokeStyle(lineWidth: 0.82 * s, lineCap: .round))
+            case .dotted:
+                let r = 1.28 * s
+                for x: CGFloat in [4.6, 10.2, 15.8, 21.4] {
+                    let c = pt(x, 17.5)
+                    ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(markColor))
+                }
+            default:
+                break
+            }
+        }
+        .frame(width: size.width, height: size.height)
+    }
+}
+
+/// Native Yuyue warm-stone capsule rail (`YYColor.inset`) with an elevated white/stone active pill
+/// holding the three line-drawn styles (波浪线 · 下划线 · 点线), matching `单栏 | 双栏` and `全部 | 想法`.
+struct MarkStyleRail: View {
+    let selected: MarkStyle
+    var touch: Bool = false
+    var compact: Bool = false
+    let onSelect: (MarkStyle) -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let slotW: CGFloat = compact ? 28 : (touch ? 44 : 40)
+        let slotH: CGFloat = compact ? 22 : (touch ? 32 : 30)
+        let glyphSize = compact
+            ? CGSize(width: 17, height: 14)
+            : (touch ? CGSize(width: 24, height: 20) : CGSize(width: 23, height: 19))
+        let activeFill = scheme == .dark ? Color(yy: YYRGBA(69, 67, 61)) : Color.white
+
+        HStack(spacing: compact ? 1 : 2) {
+            ForEach(MarkStyle.strokeStyles, id: \.self) { style in
+                let on = selected == style
+                Button {
+                    withAnimation(YYMotion.quick) { onSelect(style) }
+                } label: {
+                    MarkLineGlyph(style: style, selected: on, size: glyphSize)
+                        .frame(width: slotW, height: slotH)
+                        .background {
+                            if on {
+                                Capsule()
+                                    .fill(activeFill)
+                                    .overlay(
+                                        Capsule().strokeBorder(
+                                            scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.05),
+                                            lineWidth: 0.5
+                                        )
+                                    )
+                                    .shadow(
+                                        color: Color.black.opacity(scheme == .dark ? 0.36 : 0.09),
+                                        radius: compact ? 2 : 3.5,
+                                        y: compact ? 1 : 1.5
+                                    )
+                            }
+                        }
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(YYPressStyle(scale: 0.95))
+                #if os(macOS)
+                .help(style == .wave ? "\(style.name) · 按 4" : style.name)
+                #else
+                .help(style.name)
+                #endif
+                .accessibilityLabel(style.name)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(compact ? 2 : 3)
+        .background(YYColor.inset, in: .capsule)
+        .overlay(Capsule().strokeBorder(YYColor.pillLine, lineWidth: 0.5))
+    }
+}
+
+/// Renders user or AI-saved Markdown inside reading notes cleanly (bullets, numbered lists,
+/// headings, blockquotes, bold next to CJK punctuation, italic, inline code, strikethrough)
+/// while leaving plain-text thoughts completely untouched.
+struct NoteRichText: View {
+    let text: String
+    var size: CGFloat = 12.8
+    var clamped: Bool = false
+    var color: Color = YYColor.t1.opacity(0.92)
+    var accent: Color = YYTint.standard.accent
+
+    private enum BlockKind {
+        case spacer
+        case heading(String)
+        case bullet(String)
+        case numbered(String, String)
+        case quote(String)
+        case paragraph(String)
+    }
+
+    var body: some View {
+        if clamped {
+            Text(Self.attributed(text, size: size, accent: accent))
+                .font(.yy(size: size))
+                .foregroundStyle(color)
+                .lineLimit(4)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            let parsed = Self.parseBlocks(text)
+            if parsed.hasStructuredBlocks {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(Array(parsed.blocks.enumerated()), id: \.offset) { idx, block in
+                        switch block {
+                        case .spacer:
+                            Color.clear.frame(height: 2)
+                        case .heading(let title):
+                            Text(Self.inlineAttributed(title, size: size + 0.8, accent: accent))
+                                .font(.yy(size: size + 0.8, weight: .semibold))
+                                .foregroundStyle(YYColor.t1)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, idx > 0 ? 3 : 0)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        case .bullet(let content):
+                            HStack(alignment: .top, spacing: 6) {
+                                Text("•")
+                                    .font(.yy(size: size, weight: .bold))
+                                    .foregroundStyle(accent)
+                                    .frame(width: 9, alignment: .center)
+                                Text(Self.inlineAttributed(content, size: size, accent: accent))
+                                    .font(.yy(size: size))
+                                    .foregroundStyle(color)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        case .numbered(let marker, let content):
+                            HStack(alignment: .top, spacing: 5) {
+                                Text(marker)
+                                    .font(.yy(size: max(11, size - 0.4), weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(accent)
+                                Text(Self.inlineAttributed(content, size: size, accent: accent))
+                                    .font(.yy(size: size))
+                                    .foregroundStyle(color)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        case .quote(let content):
+                            HStack(alignment: .top, spacing: 8) {
+                                Capsule()
+                                    .fill(accent.opacity(0.45))
+                                    .frame(width: 2)
+                                Text(Self.inlineAttributed(content, size: size, accent: accent))
+                                    .font(.yy(size: size))
+                                    .foregroundStyle(YYColor.t2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                        case .paragraph(let content):
+                            Text(Self.inlineAttributed(content, size: size, accent: accent))
+                                .font(.yy(size: size))
+                                .foregroundStyle(color)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text(Self.attributed(text, size: size, accent: accent))
+                    .font(.yy(size: size))
+                    .foregroundStyle(color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 
-    private var attributed: AttributedString {
+    private static func parseBlocks(_ raw: String) -> (blocks: [BlockKind], hasStructuredBlocks: Bool) {
+        let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+        let lines = normalized.components(separatedBy: "\n")
+        var out: [BlockKind] = []
+        var structured = false
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                if let last = out.last, case .spacer = last { continue }
+                if !out.isEmpty { out.append(.spacer) }
+                continue
+            }
+            if trimmed.firstMatch(of: /^([-*_])\1{2,}$/) != nil {
+                structured = true
+                continue
+            }
+            if let m = line.firstMatch(of: /^\s{0,3}#{1,6}\s+(.*)$/) {
+                structured = true
+                let title = String(m.1).trimmingCharacters(in: .whitespaces)
+                if !title.isEmpty { out.append(.heading(title)) }
+                continue
+            }
+            if let m = line.firstMatch(of: /^\s*[-*•]\s+(.*)$/) {
+                structured = true
+                out.append(.bullet(String(m.1)))
+                continue
+            }
+            if let m = line.firstMatch(of: /^\s*(\d+[.、])\s+(.*)$/) {
+                structured = true
+                out.append(.numbered(String(m.1), String(m.2)))
+                continue
+            }
+            if let m = line.firstMatch(of: /^\s*>\s?(.*)$/) {
+                structured = true
+                out.append(.quote(String(m.1)))
+                continue
+            }
+            out.append(.paragraph(line))
+        }
+        while let last = out.last, case .spacer = last { out.removeLast() }
+        return (out, structured)
+    }
+
+    static func inlineAttributed(_ text: String, size: CGFloat, accent: Color) -> AttributedString {
+        renderSegments(BookCompanion.richSegments(from: text), size: size, accent: accent)
+    }
+
+    static func attributed(_ text: String, size: CGFloat, accent: Color) -> AttributedString {
+        renderSegments(BookCompanion.richSegments(from: text), size: size, accent: accent)
+    }
+
+    private static func renderSegments(_ segments: [BookCompanion.RichSegment], size: CGFloat, accent: Color) -> AttributedString {
+        var out = AttributedString()
+        for seg in segments {
+            switch seg {
+            case .text(let s):
+                out += AttributedString(s)
+            case .bold(let s):
+                var part = AttributedString(s)
+                part.font = .yy(size: size, weight: .semibold)
+                out += part
+            case .italic(let s):
+                var part = AttributedString(s)
+                part.font = .yy(size: size).italic()
+                out += part
+            case .code(let s):
+                var part = AttributedString(" \(s) ")
+                part.font = .yy(size: max(10.5, size - 1), design: .monospaced)
+                part.backgroundColor = YYColor.inset
+                out += part
+            case .strike(let s):
+                var part = AttributedString(s)
+                part.strikethroughStyle = .single
+                part.foregroundColor = YYColor.t3
+                out += part
+            case .bullet:
+                var dot = AttributedString("•\u{00A0}")
+                dot.font = .yy(size: size, weight: .bold)
+                dot.foregroundColor = accent
+                out += dot
+            case .quoteBar:
+                var bar = AttributedString("▎\u{00A0}")
+                bar.foregroundColor = YYColor.t3
+                out += bar
+            case .heading(let s):
+                var part = AttributedString(s)
+                part.font = .yy(size: size + 0.6, weight: .semibold)
+                out += part
+            case .citation(let n):
+                out += AttributedString("[\(n)]")
+            case .newline:
+                out += AttributedString("\n")
+            }
+        }
+        return out
+    }
+}
+
+/// Dashed fold seam separating the excerpt and thought on desktop hand-journal cards & writing sheets.
+struct DashedSeam: View {
+    var color: Color = YYColor.t3.opacity(0.28)
+    var body: some View {
+        GeometryReader { g in
+            Path { path in
+                path.move(to: CGPoint(x: 0, y: 0.5))
+                path.addLine(to: CGPoint(x: g.size.width, y: 0.5))
+            }
+            .stroke(color, style: StrokeStyle(lineWidth: 0.9, dash: [4, 4]))
+        }
+        .frame(height: 1)
+    }
+}
+
+/// The words of a highlight drawn as in the book: a colour behind, or a crisp editorial line under
+/// (warm vermilion sine wave, tinted double-rule underline, or spacious circular pearls).
+struct MarkText: View {
+    let mark: Mark
+    var styleOverride: MarkStyle? = nil
+    private let tint = YYTint.standard
+
+    private var style: MarkStyle { styleOverride ?? mark.style }
+
+    var body: some View {
+        if !style.fills {
+            if #available(macOS 15.0, iOS 18.0, *) {
+                Text(mark.text)
+                    .customAttribute(MarkLineAttribute())
+                    .textRenderer(MarkLineRenderer(style: style, accent: tint.accent))
+            } else {
+                Text(fallbackAttributed)
+            }
+        } else {
+            Text(fillAttributed)
+        }
+    }
+
+    private var fillAttributed: AttributedString {
         var text = AttributedString(mark.text)
-        switch mark.style {
-        case .yellow, .blue, .pink: text.backgroundColor = mark.style.fill
-        case .underline: text.underlineStyle = .single
-        default: text.underlineStyle = Text.LineStyle(pattern: .dot)
+        text.backgroundColor = style.fill
+        return text
+    }
+
+    private var fallbackAttributed: AttributedString {
+        var text = AttributedString(mark.text)
+        switch style {
+        case .wave:
+            text.underlineStyle = Text.LineStyle(pattern: .dot, color: MarkStyle.waveInk)
+        case .underline:
+            text.underlineStyle = Text.LineStyle(pattern: .solid, color: tint.accent)
+        default:
+            text.underlineStyle = Text.LineStyle(pattern: .dot, color: tint.accent.opacity(0.84))
         }
         return text
     }
 }
 
 @available(macOS 15.0, iOS 18.0, *)
-struct WavyLine: TextAttribute {}
+struct MarkLineAttribute: TextAttribute {}
 
-/// Draws a red wave under every line of text marked `WavyLine`.
+/// Draws crisp vector lines matching reader.css beneath every line of text marked `MarkLineAttribute`.
 @available(macOS 15.0, iOS 18.0, *)
-struct WavyLineRenderer: TextRenderer {
+struct MarkLineRenderer: TextRenderer {
+    let style: MarkStyle
+    let accent: Color
+
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
         for line in layout {
             ctx.draw(line)
-            for run in line where run[WavyLine.self] != nil {
+            for run in line where run[MarkLineAttribute.self] != nil {
                 let r = run.typographicBounds.rect
-                var path = Path()
-                let y = r.maxY + 1.5, step = 3.0
-                path.move(to: CGPoint(x: r.minX, y: y))
-                var x = r.minX, up = true
-                while x < r.maxX {
-                    let next = min(x + step, r.maxX)
-                    path.addQuadCurve(to: CGPoint(x: next, y: y), control: CGPoint(x: (x + next) / 2, y: y + (up ? -2.2 : 2.2)))
-                    x = next
-                    up.toggle()
+                switch style {
+                case .wave:
+                    var path = Path()
+                    let y = r.maxY + 2.0
+                    let halfWave: CGFloat = 6.5
+                    let amp: CGFloat = 1.85
+                    path.move(to: CGPoint(x: r.minX, y: y))
+                    var x = r.minX
+                    var up = true
+                    while x < r.maxX {
+                        let next = min(x + halfWave, r.maxX)
+                        let frac = (next - x) / halfWave
+                        path.addQuadCurve(
+                            to: CGPoint(x: next, y: y),
+                            control: CGPoint(x: (x + next) / 2, y: y + (up ? -amp : amp) * frac)
+                        )
+                        x = next
+                        up.toggle()
+                    }
+                    ctx.stroke(path, with: .color(MarkStyle.waveInk), style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
+                case .underline:
+                    let y1 = r.maxY + 1.5
+                    let y2 = y1 + 3.0
+                    var primary = Path()
+                    primary.move(to: CGPoint(x: r.minX, y: y1))
+                    primary.addLine(to: CGPoint(x: r.maxX, y: y1))
+                    ctx.stroke(primary, with: .color(accent.opacity(0.88)), style: StrokeStyle(lineWidth: 1.2))
+                    var echo = Path()
+                    echo.move(to: CGPoint(x: r.minX, y: y2))
+                    echo.addLine(to: CGPoint(x: r.maxX, y: y2))
+                    ctx.stroke(echo, with: .color(accent.opacity(0.40)), style: StrokeStyle(lineWidth: 0.72))
+                case .dotted:
+                    let y = r.maxY + 2.2
+                    let pitch: CGFloat = 7.6
+                    let radius: CGFloat = 1.05
+                    let dotColor = accent.opacity(0.82)
+                    var x = r.minX + pitch / 2
+                    while x <= r.maxX - radius {
+                        ctx.fill(
+                            Path(ellipseIn: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)),
+                            with: .color(dotColor)
+                        )
+                        x += pitch
+                    }
+                default:
+                    break
                 }
-                ctx.stroke(path, with: .color(YYColor.hlR), lineWidth: 1)
             }
         }
     }
@@ -416,67 +877,281 @@ struct CapsuleGlass: ViewModifier {
     }
 }
 
-/// 想法 on the phone.
+/// 想法 on the phone. Supports expanding into Focus Mode for long thoughts.
 struct PhoneThoughtSheet: View {
     @State private var confirming: YYConfirm?
     let mark: Mark
     var subtitle: String = ""
+    var initialFocus: Bool = false
+    var onCopy: ((String) -> Void)? = nil
+    var onStyleChange: ((MarkStyle) -> Void)? = nil
     let save: (String?) -> Void
     let cancel: () -> Void
     @State private var text = ""
+    @State private var focusMode = false
+    @State private var quoteCollapsed = false
+    @State private var activeStyle: MarkStyle = .yellow
+    @State private var copiedNote = false
+    @State private var copiedQuote = false
+    @State private var detent: PresentationDetent = .medium
     @FocusState private var focused: Bool
+    private let tint = YYTint.standard
+
+    private var isDirty: Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+            != (mark.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            YYSheetHeader(title: String(localized: "想法"), subtitle: subtitle.isEmpty ? nil : subtitle, close: cancel)
+            HStack(alignment: .center, spacing: YYUI.s(8)) {
+                HStack(spacing: YYUI.s(7)) {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(styleDot(activeStyle))
+                            .frame(width: 7, height: 7)
+                        Text(subtitle.isEmpty ? String(localized: "想法") : subtitle)
+                            .font(YYUI.font(11, .medium))
+                            .foregroundStyle(tint.accent)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(tint.accentSoft, in: .capsule)
+
+                    Text(focusMode ? String(localized: "专注写作室") : (mark.note == nil ? String(localized: "写想法") : String(localized: "改想法")))
+                        .font(YYUI.font(14, .semibold))
+                        .foregroundStyle(YYColor.t1)
+                        .lineLimit(1)
+
+                    if isDirty {
+                        Text("· 未保存")
+                            .font(YYUI.font(11))
+                            .foregroundStyle(tint.accent)
+                    }
+                }
+                Spacer(minLength: YYUI.s(6))
+                Button {
+                    withAnimation(YYMotion.quick) {
+                        focusMode.toggle()
+                        if focusMode {
+                            detent = .large
+                        } else {
+                            quoteCollapsed = false
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: focusMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .font(YYUI.font(10, .medium))
+                        Text(focusMode ? String(localized: "退出专注") : String(localized: "专注写作"))
+                            .font(YYUI.font(11.5, .medium))
+                    }
+                    .foregroundStyle(focusMode ? tint.accent : YYColor.t2)
+                    .padding(.horizontal, YYUI.s(9))
+                    .frame(height: YYUI.s(28))
+                    .background(focusMode ? tint.accentSoft : YYColor.inset, in: .rect(cornerRadius: YYUI.s(8)))
+                }
+                .buttonStyle(.plain)
+                Button(action: requestCancel) {
+                    Image(systemName: "xmark").font(YYUI.font(10, .bold)).foregroundStyle(YYColor.t2)
+                        .frame(width: YYUI.s(28), height: YYUI.s(28))
+                        .background(YYColor.inset, in: .circle)
+                        .contentShape(Circle().inset(by: -6))
+                }
+                .buttonStyle(YYPressStyle(scale: 0.94))
+                .accessibilityLabel("关上")
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, YYUI.s(20))
+            .padding(.top, YYUI.sheetGrabberTop)
+            .padding(.bottom, YYUI.s(10))
+
+            // Upper Quote Zone
+            VStack(alignment: .leading, spacing: YYUI.s(6)) {
+                MarkText(mark: mark, styleOverride: activeStyle)
+                    .font(YYUI.font(focusMode ? 13.5 : 13, design: .serif))
+                    .lineSpacing(YYUI.s(4))
+                    .foregroundStyle(YYColor.t1)
+                    .lineLimit(quoteCollapsed ? 1 : (focusMode ? 5 : 3))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                HStack(spacing: YYUI.s(12)) {
+                    Button(copiedQuote ? String(localized: "✓ 已复制原文") : String(localized: "复制原文")) {
+                        copy(mark.text)
+                        flashCopyQuote()
+                    }
+                    .font(YYUI.font(11.5))
+                    .foregroundStyle(copiedQuote ? YYColor.ok : YYColor.t3)
+                    .buttonStyle(.plain)
+                    if mark.text.count > 48 {
+                        Button(quoteCollapsed ? String(localized: "展开原文") : String(localized: "收起原文")) {
+                            withAnimation(YYMotion.quick) { quoteCollapsed.toggle() }
+                        }
+                        .font(YYUI.font(11.5))
+                        .foregroundStyle(YYColor.t3)
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.horizontal, YYUI.s(20))
+            .padding(.bottom, YYUI.s(12))
+
+            // Dashed Paper Fold Seam
+            DashedSeam()
                 .padding(.horizontal, YYUI.s(20))
-                .padding(.top, YYUI.sheetGrabberTop)
-                .padding(.bottom, YYUI.s(4))
-            VStack(alignment: .leading, spacing: YYUI.s(10)) {
-                Text("“\(mark.text)”")
-                    .font(YYUI.font(13, design: .serif))
-                    .foregroundStyle(YYColor.t2)
-                    .lineLimit(4)
-                    .padding(.leading, 10)
-                    .overlay(alignment: .leading) { Rectangle().fill(YYColor.line).frame(width: 2) }
+
+            // Lower Borderless Paper Writing Zone
+            ZStack(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text("在纸面上自由写下你的想法，支持分段与修改…")
+                        .font(YYUI.font(focusMode ? 15.5 : 14.5))
+                        .foregroundStyle(YYColor.t3.opacity(0.8))
+                        .padding(.top, 8)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                }
                 TextEditor(text: $text)
+                    .font(YYUI.font(focusMode ? 15.5 : 14.5))
                     .focused($focused)
                     .scrollContentBackground(.hidden)
-                    .padding(YYUI.s(12))
-                    .frame(minHeight: 90)
-                    .background(YYColor.card, in: .rect(cornerRadius: YYUI.s(12)))
-                    .overlay(RoundedRectangle(cornerRadius: YYUI.s(12)).strokeBorder(YYColor.line, lineWidth: 0.5))
+                    .frame(minHeight: focusMode ? 190 : 128, maxHeight: .infinity)
             }
-            .padding(.horizontal, YYUI.s(20))
-            .padding(.top, YYUI.s(12))
-            HStack {
-                if mark.note != nil {
-                    Button("删掉想法", role: .destructive) { confirming = YYConfirm(title: String(localized: "删掉这条想法？"), message: String(localized: "划线还在，只删写下的想法。"), button: String(localized: "删掉")) { save(nil) } }
-                        .font(YYUI.font(12, .medium))
-                        .foregroundStyle(YYColor.danger)
-                        .buttonStyle(.plain)
+            .padding(.horizontal, YYUI.s(16))
+            .padding(.top, YYUI.s(10))
+            .padding(.bottom, YYUI.s(8))
+            .background(focusMode ? Color.clear : YYColor.bg.opacity(0.65))
+
+            // Tools & Style Strip
+            VStack(spacing: YYUI.s(8)) {
+                if onStyleChange != nil {
+                    HStack(spacing: YYUI.s(8)) {
+                        HStack(spacing: YYUI.s(6)) {
+                            ForEach(MarkStyle.fillStyles, id: \.self) { style in
+                                let selected = activeStyle == style
+                                Button {
+                                    activeStyle = style
+                                    onStyleChange?(style)
+                                } label: {
+                                    Circle()
+                                        .fill(style.swatchFill)
+                                        .frame(width: 18, height: 18)
+                                        .padding(2.5)
+                                        .overlay(Circle().strokeBorder(selected ? tint.accent : .clear, lineWidth: 1.5))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(style.name)
+                            }
+                        }
+                        MarkStyleRail(selected: activeStyle, touch: true, compact: true) { style in
+                            activeStyle = style
+                            onStyleChange?(style)
+                        }
+                        Spacer(minLength: 0)
+                        Text(String(localized: "\(text.count) 字"))
+                            .font(YYUI.font(11.5).monospacedDigit())
+                            .foregroundStyle(YYColor.t3)
+                    }
                 }
-                Spacer(minLength: 0)
+                HStack(spacing: YYUI.s(12)) {
+                    if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button {
+                            copy(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                            flashCopyNote()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: copiedNote ? "checkmark" : "doc.on.doc")
+                                    .font(YYUI.font(10.5, .medium))
+                                Text(copiedNote ? String(localized: "已复制") : String(localized: "复制"))
+                                    .font(YYUI.font(12))
+                            }
+                            .foregroundStyle(copiedNote ? YYColor.ok : YYColor.t2)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if mark.note != nil {
+                        Button("删掉想法", role: .destructive) { confirming = YYConfirm(title: String(localized: "删掉这条想法？"), message: String(localized: "划线还在，只删写下的想法。"), button: String(localized: "删掉")) { save(nil) } }
+                            .font(YYUI.font(12, .medium))
+                            .foregroundStyle(YYColor.danger)
+                            .buttonStyle(.plain)
+                    }
+                    if onStyleChange == nil {
+                        Text(String(localized: "\(text.count) 字"))
+                            .font(YYUI.font(11.5).monospacedDigit())
+                            .foregroundStyle(YYColor.t3)
+                    }
+                    Spacer(minLength: 0)
+                    Button("取消", action: requestCancel)
+                        .buttonStyle(YYButtonStyle(kind: .ghost))
+                    Button("保存") { save(text) }
+                        .buttonStyle(YYButtonStyle(kind: .main))
+                }
             }
             .padding(.horizontal, YYUI.s(20))
-            .padding(.top, YYUI.s(8))
-            YYSheetFooter(
-                secondaryTitle: String(localized: "取消"),
-                onSecondary: cancel,
-                primaryTitle: String(localized: "保存"),
-                onPrimary: { save(text) },
-                spread: true
-            )
+            .padding(.top, YYUI.s(10))
+            .padding(.bottom, YYUI.s(14))
+            .overlay(alignment: .top) { Rectangle().fill(YYColor.line).frame(height: 0.5) }
+            .background(YYColor.card)
         }
-        .background(YYColor.bg)
-        .presentationDetents([.medium])
-        .presentationBackground(YYColor.bg)
+        .background(focusMode ? YYColor.bg : YYColor.card)
+        .presentationDetents([.medium, .large], selection: $detent)
+        .presentationBackground(focusMode ? YYColor.bg : YYColor.card)
         .presentationDragIndicator(.visible)
         .onAppear {
             text = mark.note ?? ""
+            activeStyle = mark.style
+            focusMode = initialFocus
+            detent = (initialFocus || (mark.note?.count ?? 0) > 120) ? .large : .medium
             focused = true
         }
         .yyConfirm($confirming)
+    }
+
+    private func styleDot(_ style: MarkStyle) -> Color {
+        switch style {
+        case .yellow: Color(red: 0.85, green: 0.65, blue: 0.21)
+        case .blue: Color(red: 0.31, green: 0.56, blue: 0.76)
+        case .pink: Color(red: 0.83, green: 0.42, blue: 0.43)
+        case .wave: YYColor.hlR
+        case .underline, .dotted: tint.accent
+        }
+    }
+
+    private func flashCopyNote() {
+        withAnimation(YYMotion.quick) { copiedNote = true }
+        Task {
+            try? await Task.sleep(for: .seconds(1.4))
+            withAnimation(YYMotion.quick) { copiedNote = false }
+        }
+    }
+
+    private func flashCopyQuote() {
+        withAnimation(YYMotion.quick) { copiedQuote = true }
+        Task {
+            try? await Task.sleep(for: .seconds(1.4))
+            withAnimation(YYMotion.quick) { copiedQuote = false }
+        }
+    }
+
+    private func requestCancel() {
+        if isDirty {
+            confirming = YYConfirm(
+                title: String(localized: "放弃未保存的改动？"),
+                message: String(localized: "你刚才修改了想法内容，现在关闭不会保存。"),
+                button: String(localized: "不保存")
+            ) { cancel() }
+        } else {
+            cancel()
+        }
+    }
+
+    private func copy(_ value: String) {
+        if let onCopy {
+            onCopy(value)
+        } else {
+            UIPasteboard.general.string = value
+        }
     }
 }
 #endif

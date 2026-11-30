@@ -39,7 +39,7 @@ import uniffi.yuyue_core.TextPoint as CoreTextPoint
 data class TextSelection(val section: Int, val start: TextPoint, val end: TextPoint, val text: String, val rect: TextRect?)
 
 /** A highlight tapped on the page, for the card over it. */
-data class OpenMark(val mark: Mark, val x: Double, val y: Double)
+data class OpenMark(val mark: Mark, val x: Double, val y: Double, val rect: TextRect? = null)
 
 /** One open book: where the reader is, how the pages look, the notes in it (as `ReaderModel` on iPhone). */
 class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPager, val context: Context) : ReaderPager.Listener {
@@ -81,7 +81,17 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     var bookmarks by mutableStateOf<List<Bookmark>>(emptyList())
         private set
     var selection by mutableStateOf<TextSelection?>(null)
-    var openMark by mutableStateOf<OpenMark?>(null)
+    private var _openMark by mutableStateOf<OpenMark?>(null)
+    var openMark: OpenMark?
+        get() = _openMark
+        set(value) {
+            val prevId = _openMark?.mark?.id
+            _openMark = value
+            if (value == null) markDragging = false
+            if (prevId != value?.mark?.id) pager.setActiveMark(value?.mark?.id)
+        }
+    /** True while dragging a highlight's start/end handle on the page. */
+    var markDragging by mutableStateOf(false)
     /** 气泡: a bubble's avatar tapped, the card for who says it over the page. */
     var speakerPick by mutableStateOf<SpeakerPick?>(null)
     /** 别的人物… from that card: the whole cast to search. */
@@ -158,6 +168,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     var immersiveShown by mutableStateOf(false)
     var infoShown by mutableStateOf(false)
     var rulesShown by mutableStateOf(false)
+    var colorRulesShown by mutableStateOf(false)
     var txtShown by mutableStateOf(false)
     /** Why a TXT may have been decoded or split wrong, for the hint pill leading to 编码和目录. */
     var txtDoubt by mutableStateOf<String?>(null)
@@ -191,6 +202,8 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     private var saved: Position? = null
     private var searching: Job? = null
     private var toastJob: Job? = null
+    private var selectionContextJob: Job? = null
+    private var wordLookupJob: Job? = null
     private var turnsSinceJump = 0
     private var jumpHits = false
     private var jumpHitTurns = 0
@@ -229,6 +242,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         ownSettings = own != null
         pager.listener = this
         pager.fontSize = s.fontSize
+        pager.bodyWidth = s.bodyWidth
         pager.mode = s.mode
         pager.calm = EInk.on
         pager.pageTurn = PageTurnPrefs.current
@@ -523,70 +537,70 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
     }
 
-    /** 记下这句: highlight the sentence being read, or the one on the page when nothing is playing. */
-    fun markCurrentHeard() {
-        val spot = player?.spot
-        val section = spot?.section ?: this.section
-        val sentence = spot?.sentence ?: this.sentence
-        val raw = runCatching { core.sentences(bookID, section.toUInt()) }.getOrNull()?.getOrNull(sentence) ?: return
-        val text = raw.trim()
-        if (text.isEmpty()) return
-        val from = raw.indexOf(text).coerceAtLeast(0)
-        val end = (from + text.length).coerceAtMost(raw.length)
-        fun point(i: Int) = CoreTextPoint(sentence.toUInt(), i.coerceIn(0, raw.length).toUInt())
-        val known = marks.map { it.id }.toSet()
-        val made = runCatching {
-            core.markHeard(bookID, section.toUInt(), point(from), point(end), text, lastStyle)
-        }.getOrElse {
-            failure = Library.message(it)
-            null
-        } ?: return
-        pager.keepShown(made.id)
-        reloadNotes()
-        val fresh = made.id !in known
-        show(
-            Library.Toast(
-                Library.Toast.Icon.Highlight,
-                if (fresh) t("划下了刚听到的这句") else t("这句已经划过了"),
-                "“${text.take(16)}”",
-                undo = if (fresh) ({ run { core.deleteMark(bookID, made.id) } }) else null,
-            ),
-        )
-    }
-
-    /** The sentence 纠正读音 starts from: the one being read, else the one on the page. */
-    fun currentSpokenLine(): String {
-        player?.line?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-        val raw = runCatching { core.sentences(bookID, section.toUInt()) }.getOrNull()?.getOrNull(sentence) ?: return ""
-        return raw.trim()
-    }
-
-    /** Saves a speech-only replacement and rereads the current sentence. */
-    fun applyPronunciationFix(find: String, replace: String, wholeLibrary: Boolean): Boolean {
-        val f = find.trim()
-        val r = replace.trim()
-        if (f.isEmpty() || r.isEmpty()) return false
-        return try {
-            core.saveReplaceRule(uniffi.yuyue_core.ReplaceRule("", if (wholeLibrary) null else bookID, f, r, false, true, true, 0.0))
-            val p = player
-            val at = p?.spot?.position
-            p?.textsChanged()
-            if (at != null) p.play(at)
-            show(Library.Toast(Library.Toast.Icon.Check, t("正在重念…"), "“$f” → “$r”"))
-            true
-        } catch (e: Exception) {
-            failure = Library.message(e)
-            false
-        }
-    }
-
     fun setStyle(style: MarkStyle, mark: Mark) {
         remember(style)
         run { core.setMarkStyle(bookID, mark.id, style) }
         if (openMark?.mark?.id == mark.id) marks.firstOrNull { it.id == mark.id }?.let { openMark = openMark?.copy(mark = it) }
     }
 
-    fun setNote(note: String?, mark: Mark) = run { core.setMarkNote(bookID, mark.id, note?.trim()?.ifEmpty { null }) }
+    fun setNote(note: String?, mark: Mark) {
+        val cleaned = note?.trim()?.ifEmpty { null }
+        val prev = mark.note
+        run { core.setMarkNote(bookID, mark.id, cleaned) }
+        if (openMark?.mark?.id == mark.id) marks.firstOrNull { it.id == mark.id }?.let { openMark = openMark?.copy(mark = it) }
+        if (prev != null && cleaned == null) {
+            show(Library.Toast(Library.Toast.Icon.Highlight, t("已清空想法"), t("原划线已保留")) {
+                run { core.setMarkNote(bookID, mark.id, prev) }
+                if (openMark?.mark?.id == mark.id) marks.firstOrNull { it.id == mark.id }?.let { openMark = openMark?.copy(mark = it) }
+            })
+        }
+    }
+
+    fun setRange(start: uniffi.yuyue_core.TextPoint, end: uniffi.yuyue_core.TextPoint, text: String, mark: Mark, rect: TextRect? = null) {
+        val prevStart = mark.start
+        val prevEnd = mark.end
+        val prevText = mark.text
+        run { core.setMarkRange(bookID, mark.id, start, end, text) }
+        marks.firstOrNull { it.id == mark.id }?.let { fresh ->
+            if (openMark?.mark?.id == mark.id) {
+                val nx = rect?.let { it.x + it.width / 2.0 } ?: openMark?.x ?: 0.0
+                val ny = rect?.y ?: openMark?.y ?: 0.0
+                openMark = OpenMark(fresh, nx, ny, rect ?: openMark?.rect)
+            }
+            pager.setActiveMark(openMark?.mark?.id)
+        }
+        show(Library.Toast(Library.Toast.Icon.Check, t("已调整划线范围"), "“${text.take(16)}”") {
+            run { core.setMarkRange(bookID, mark.id, prevStart, prevEnd, prevText) }
+            if (openMark?.mark?.id == mark.id) marks.firstOrNull { it.id == mark.id }?.let {
+                openMark = openMark?.copy(mark = it)
+                pager.setActiveMark(it.id)
+            }
+        })
+    }
+
+    fun expandMarkToSentence(mark: Mark) {
+        pager.expandMarkToSentence(mark.id)
+    }
+
+    fun adjustRange(mark: Mark) {
+        jump(mark.section.toInt(), mark.start.sentence.toInt())
+        openMark = null
+        library.scope.launch {
+            delay(240)
+            val fresh = marks.firstOrNull { it.id == mark.id } ?: mark
+            openMark = OpenMark(fresh, 180.0, 220.0)
+            pager.setActiveMark(fresh.id, pulse = true)
+            show(Library.Toast(Library.Toast.Icon.Highlight, t("拖动正文两侧圆点即可调整划线范围"), ""))
+        }
+    }
+
+    fun copyQuoteAndNote(mark: Mark) {
+        val title = detail?.summary?.title.orEmpty()
+        val parts = mutableListOf("> ${mark.text}")
+        mark.note?.takeIf { it.isNotBlank() }?.let { parts.add(it.trim()) }
+        if (title.isNotEmpty()) parts.add("——《$title》")
+        copyText(parts.joinToString("\n\n"))
+    }
 
     fun deleteMark(mark: Mark) {
         openMark = null
@@ -851,6 +865,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     private fun apply(s: ReaderSettings) {
         pager.fontSize = s.fontSize
+        pager.bodyWidth = s.bodyWidth
         val modeChanged = pager.mode != s.mode
         pager.mode = s.mode
         if (modeChanged) barsAway(false)
@@ -1285,8 +1300,24 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         if (following && isPlaying) pager.showPage(page, animated = true)
     }
 
-    private var selectionContextJob: Job? = null
-    private var wordLookupJob: Job? = null
+    override fun markDragging(dragging: Boolean, id: String) {
+        if (openMark?.mark?.id == id || !dragging) markDragging = dragging
+    }
+
+    override fun markRange(m: ReaderMessage) {
+        val id = m.id ?: return
+        val start = m.start ?: return
+        val end = m.end ?: return
+        val text = m.text?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val mark = marks.firstOrNull { it.id == id } ?: return
+        setRange(
+            uniffi.yuyue_core.TextPoint(start.s.toUInt(), start.o.toUInt()),
+            uniffi.yuyue_core.TextPoint(end.s.toUInt(), end.o.toUInt()),
+            text,
+            mark,
+            m.rect,
+        )
+    }
 
     override fun selected(m: ReaderMessage) {
         selectionContextJob?.cancel()
@@ -1397,6 +1428,7 @@ fun ReaderSettings.script(g: uniffi.yuyue_core.PageGeometry): JSONObject = JSONO
     val mine = resolved.custom
     put("paperStyle", mine?.let { uniffi.yuyue_core.paperStyle(it) } ?: JSONObject.NULL)
     put("texture", mine?.texture?.css ?: JSONObject.NULL)
+    put("tint", if (Prefs.isReady) Prefs.string("appearance.tint", app.yuyue.design.YYTints.Default.id) else app.yuyue.design.YYTints.Default.id)
     put("mode", if (mode == LayoutMode.SCROLLED) "scrolled" else "paginated")
     put("fontSize", fontSize)
     put("lineHeight", lineHeight ?: JSONObject.NULL)
@@ -1411,6 +1443,8 @@ fun ReaderSettings.script(g: uniffi.yuyue_core.PageGeometry): JSONObject = JSONO
     put("motion", if (g.reducedMotion) "reduced" else "full")
     put("eink", EInk.on)
     put("einkGray", EInk.grayscaleImages)
+    put("inkStyle", readHighlight?.cssName() ?: JSONObject.NULL)
+    put("inkColors", inkColorsCss(readHighlightColor) ?: JSONObject.NULL)
 }
 
 /** Matches `document.rs` + `fonts.rs`: `fontFace` CSS family first (when set), followed by the

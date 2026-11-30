@@ -259,47 +259,70 @@
                     BorderBrush="{ThemeResource YYLineBrush}"
                     BorderThickness="1">
                     <StackPanel Spacing="7">
-                        <StackPanel x:Name="SelectionNoteSection" Visibility="Collapsed" Spacing="5" PointerPressed="SelectionNote_Pressed">
-                            <TextBlock x:Name="SelectionNotePreviewText" FontSize="12" Foreground="{ThemeResource YYText2Brush}" MaxLines="3" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
+                        <StackPanel x:Name="SelectionNoteSection" Visibility="Collapsed" Spacing="5">
+                            <Grid ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock
+                                    x:Name="SelectionNotePreviewText"
+                                    Grid.Column="0"
+                                    FontSize="12"
+                                    Foreground="{ThemeResource YYText2Brush}"
+                                    MaxLines="3"
+                                    TextWrapping="Wrap"
+                                    TextTrimming="CharacterEllipsis"
+                                    IsTextSelectionEnabled="True"
+                                    DoubleTapped="SelectionNote_DoubleTapped" />
+                                <Button
+                                    Grid.Column="1"
+                                    Style="{StaticResource YYTextActionButtonStyle}"
+                                    Content="编辑"
+                                    FontSize="11"
+                                    Foreground="{ThemeResource YYAccentBrush}"
+                                    MinHeight="20"
+                                    Padding="4,0"
+                                    VerticalAlignment="Top"
+                                    Click="AddThought_Click" />
+                            </Grid>
                             <Border Height="1" Background="{ThemeResource YYLineBrush}" />
                         </StackPanel>
 
                         <Grid>
-                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <Button Tag="yellow" Padding="3" CornerRadius="13" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="黄色 · 按 1" Click="MarkColor_Click">
-                                    <Border Width="20" Height="20" CornerRadius="10" Background="#FBE7A0" BorderBrush="#28000000" BorderThickness="0.75" />
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" HorizontalAlignment="Left">
+                                <Button x:Name="MarkSwatchYellow" Tag="yellow" Padding="3" CornerRadius="13" Background="Transparent" BorderBrush="Transparent" BorderThickness="1.5" ToolTipService.ToolTip="黄色 · 按 1" Click="MarkColor_Click">
+                                    <Border Width="20" Height="20" CornerRadius="10" Background="#F5D678" BorderBrush="#1A332E29" BorderThickness="0.75" />
                                 </Button>
-                                <Button Tag="blue" Padding="3" CornerRadius="13" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="蓝色 · 按 2" Click="MarkColor_Click">
-                                    <Border Width="20" Height="20" CornerRadius="10" Background="#CFE6F4" BorderBrush="#28000000" BorderThickness="0.75" />
+                                <Button x:Name="MarkSwatchBlue" Tag="blue" Padding="3" CornerRadius="13" Background="Transparent" BorderBrush="Transparent" BorderThickness="1.5" ToolTipService.ToolTip="蓝色 · 按 2" Click="MarkColor_Click">
+                                    <Border Width="20" Height="20" CornerRadius="10" Background="#A6D4EE" BorderBrush="#1A332E29" BorderThickness="0.75" />
                                 </Button>
-                                <Button Tag="pink" Padding="3" CornerRadius="13" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="粉色 · 按 3" Click="MarkColor_Click">
-                                    <Border Width="20" Height="20" CornerRadius="10" Background="#F6C7C0" BorderBrush="#28000000" BorderThickness="0.75" />
-                                </Button>
-                                <Button Tag="wave" Padding="3" CornerRadius="13" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="波浪线 · 按 4" Click="MarkColor_Click">
-                                    <Border Width="20" Height="20" CornerRadius="10" Background="{ThemeResource YYInsetBrush}">
-                                        <TextBlock Text="~" FontSize="12" FontWeight="Bold" Foreground="#EF7F71" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-2,0,0" />
-                                    </Border>
-                                </Button>
-                                <Button Tag="underline" Width="26" Height="24" Padding="0" CornerRadius="5" Background="{ThemeResource YYInsetBrush}" BorderThickness="0" ToolTipService.ToolTip="下划线" Click="MarkColor_Click">
-                                    <TextBlock Text="U" FontSize="11.5" FontWeight="SemiBold" TextDecorations="Underline" />
-                                </Button>
-                                <Button Tag="dotted" Width="26" Height="24" Padding="0" CornerRadius="5" Background="{ThemeResource YYInsetBrush}" BorderThickness="0" ToolTipService.ToolTip="点线" Click="MarkColor_Click">
-                                    <TextBlock Text="···" FontSize="11.5" FontWeight="Bold" />
+                                <Button x:Name="MarkSwatchPink" Tag="pink" Padding="3" CornerRadius="13" Background="Transparent" BorderBrush="Transparent" BorderThickness="1.5" ToolTipService.ToolTip="粉色 · 按 3" Click="MarkColor_Click">
+                                    <Border Width="20" Height="20" CornerRadius="10" Background="#EEACA2" BorderBrush="#1A332E29" BorderThickness="0.75" />
                                 </Button>
                             </StackPanel>
 
-                            <Button
-                                x:Name="DeleteMarkBtn"
-                                Visibility="Collapsed"
-                                HorizontalAlignment="Right"
-                                Style="{StaticResource YYToolbarIconButtonStyle}"
-                                Width="26"
-                                Height="26"
-                                MinWidth="26"
-                                MinHeight="26"
-                                Padding="0"
-                                ToolTipService.ToolTip="删除划线"
-                                Click="DeleteOpenMark_Click" />
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                <Border CornerRadius="17" Background="{ThemeResource YYInsetBrush}" BorderBrush="{ThemeResource YYLineBrush}" BorderThickness="0.5" Padding="3">
+                                    <StackPanel Orientation="Horizontal" Spacing="2">
+                                        <Button x:Name="MarkSwatchWave" Tag="wave" Width="38" Height="28" MinWidth="38" MinHeight="28" Padding="0" CornerRadius="14" Background="Transparent" BorderBrush="Transparent" BorderThickness="0.5" ToolTipService.ToolTip="波浪线 · 按 4" Click="MarkColor_Click" />
+                                        <Button x:Name="MarkSwatchUnderline" Tag="underline" Width="38" Height="28" MinWidth="38" MinHeight="28" Padding="0" CornerRadius="14" Background="Transparent" BorderBrush="Transparent" BorderThickness="0.5" ToolTipService.ToolTip="下划线" Click="MarkColor_Click" />
+                                        <Button x:Name="MarkSwatchDotted" Tag="dotted" Width="38" Height="28" MinWidth="38" MinHeight="28" Padding="0" CornerRadius="14" Background="Transparent" BorderBrush="Transparent" BorderThickness="0.5" ToolTipService.ToolTip="点线" Click="MarkColor_Click" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Button
+                                    x:Name="DeleteMarkBtn"
+                                    Visibility="Collapsed"
+                                    Style="{StaticResource YYToolbarIconButtonStyle}"
+                                    Width="26"
+                                    Height="26"
+                                    MinWidth="26"
+                                    MinHeight="26"
+                                    Padding="0"
+                                    ToolTipService.ToolTip="删除划线"
+                                    Click="DeleteOpenMark_Click" />
+                            </StackPanel>
                         </Grid>
 
                         <Border Height="1" Background="{ThemeResource YYLineBrush}" />
@@ -312,11 +335,11 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <Button Grid.Column="0" Style="{StaticResource YYTextActionButtonStyle}" HorizontalAlignment="Stretch" Content="想法" FontSize="11.5" Click="AddThought_Click" />
+                            <Button x:Name="SelectionThoughtBtn" Grid.Column="0" Style="{StaticResource YYTextActionButtonStyle}" HorizontalAlignment="Stretch" Content="想法" FontSize="11.5" Click="AddThought_Click" />
                             <Button Grid.Column="1" Style="{StaticResource YYTextActionButtonStyle}" HorizontalAlignment="Stretch" Content="从这听" FontSize="11.5" Click="SpeakFromSelection_Click" />
                             <Button Grid.Column="2" Style="{StaticResource YYTextActionButtonStyle}" HorizontalAlignment="Stretch" Content="问书伴" FontSize="11.5" Foreground="{ThemeResource YYAccentBrush}" Click="AskSelection_Click" />
                             <Button Grid.Column="3" Style="{StaticResource YYTextActionButtonStyle}" HorizontalAlignment="Stretch" Content="翻译" FontSize="11.5" Click="TranslateSelection_Click" />
-                            <Button Grid.Column="4" Style="{StaticResource YYTextActionButtonStyle}" HorizontalAlignment="Stretch" Content="复制" FontSize="11.5" Click="CopySelection_Click" />
+                            <Button x:Name="SelectionCopyBtn" Grid.Column="4" Style="{StaticResource YYTextActionButtonStyle}" HorizontalAlignment="Stretch" Content="复制" FontSize="11.5" Click="CopySelection_Click" />
                         </Grid>
                     </StackPanel>
                 </Border>
@@ -573,8 +596,9 @@
                     TextTrimming="CharacterEllipsis"
                     VerticalAlignment="Center" />
 
-                <!-- 右：倍速 / 定时 / 纯听 / 弹出置顶迷你浮窗 / 停止 -->
+                <!-- 右：高亮 / 倍速 / 定时 / 纯听 / 弹出置顶迷你浮窗 / 停止 -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button x:Name="TtsHighlightBtn" Style="{StaticResource YYTextActionButtonStyle}" Content="文字变色" FontSize="11.5" MinHeight="26" ToolTipService.ToolTip="朗读高亮样式与颜色" Click="TtsHighlight_Click" />
                     <Button x:Name="TtsRateBtn" Style="{StaticResource YYTextActionButtonStyle}" Content="1.0×" FontSize="11.5" MinHeight="26" ToolTipService.ToolTip="朗读倍速" />
                     <Button x:Name="TtsSleepBtn" Style="{StaticResource YYToolbarIconButtonStyle}" Width="Auto" MinWidth="28" Padding="6,0" ToolTipService.ToolTip="定时关闭" />
                     <Button x:Name="TtsPureBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="隐藏原文" Click="TtsPureListen_Click" />

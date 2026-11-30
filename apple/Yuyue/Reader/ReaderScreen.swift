@@ -397,7 +397,7 @@ private struct ReaderContent: View {
             .animation(YYMotion.quick, value: model.selection)
             .animation(YYMotion.quick, value: model.openMark)
             .sheet(item: $thought) { mark in
-                PhoneThoughtSheet(mark: mark) { text in
+                PhoneThoughtSheet(mark: mark, onCopy: { model.copyText($0) }, onStyleChange: { model.setStyle($0, of: mark) }) { text in
                     model.setNote(text, of: mark)
                     thought = nil
                 } cancel: {
@@ -471,13 +471,17 @@ private struct ReaderContent: View {
             .transition(.opacity)
         } else if let open = model.openMark {
             GeometryReader { g in
+                let anchor = open.rect ?? CGRect(x: open.at.x - 1, y: open.at.y - 12, width: 2, height: 24)
                 SelectionCard(model: model, current: open.mark, thought: {
                     thought = open.mark
                     model.dismissCards()
                 }, translate: Translator.supportsSystemPresentation ? { translate(open.mark.text) } : nil, ask: { askCompanion(open.mark.text) },
                 share: { share(open.mark.text, note: open.mark.note, section: open.mark.section) })
                 .fixedSize()
-                .modifier(Above(rect: CGRect(x: open.at.x - 1, y: open.at.y - 12, width: 2, height: 24), in: g.size, insets: cardInsets))
+                .modifier(Above(rect: anchor, in: g.size, insets: cardInsets))
+                .opacity(model.markDragging ? 0 : 1)
+                .allowsHitTesting(!model.markDragging)
+                .animation(YYMotion.quick, value: model.markDragging)
             }
             .transition(.opacity)
         } else if let pick = model.speakerPick {
@@ -502,9 +506,25 @@ private struct ReaderContent: View {
     private func askCompanion(_ quote: String?) {
         model.captureCompanionAnchor()
         model.dismissCards()
-        if let quote { model.companionQuote = quote } else { model.companionAnchor = nil }
         model.chromeShown = false
         model.panel = .companion
+        if let quote {
+            if let auto = CompanionPrompts.resolvedSelectionPrompt() {
+                let anchor = model.companionAnchor
+                model.clearCompanionQuote()
+                model.companion.ask(
+                    auto.question,
+                    quote: quote,
+                    anchor: anchor,
+                    action: auto.commandAction,
+                    displayQuestion: auto.displayTitle
+                )
+            } else {
+                model.companionQuote = quote
+            }
+        } else {
+            model.companionAnchor = nil
+        }
     }
 
     private func share(_ text: String, note: String?, section: UInt32) {
@@ -630,6 +650,9 @@ private struct TocList: View {
     @Environment(\.dismiss) private var dismiss
     @State private var tab: Tab
     @State private var thought: Mark?
+    @State private var thoughtFocus = false
+    @State private var sharing: QuoteShare?
+    @State private var expandedNotes: Set<String> = []
     private let tint = YYTint.standard
 
     private enum Tab { case toc, bookmarks, notes }
@@ -679,7 +702,12 @@ private struct TocList: View {
         #endif
         .sheet(item: $thought) { mark in
             #if os(iOS)
-            PhoneThoughtSheet(mark: mark) { text in
+            PhoneThoughtSheet(
+                mark: mark,
+                initialFocus: thoughtFocus,
+                onCopy: { model.copyText($0) },
+                onStyleChange: { model.setStyle($0, of: mark) }
+            ) { text in
                 model.setNote(text, of: mark)
                 thought = nil
             } cancel: {
@@ -687,6 +715,27 @@ private struct TocList: View {
             }
             #endif
         }
+        #if os(iOS)
+        .sheet(item: $sharing) { PhoneQuoteShare(quote: $0) }
+        #endif
+    }
+
+    private func openThought(_ mark: Mark, focus: Bool = false) {
+        thoughtFocus = focus
+        thought = mark
+    }
+
+    private func shareMark(_ mark: Mark) {
+        let summary = model.detail?.summary
+        let chapter = model.detail?.chapterTitle(for: mark.section)
+        sharing = QuoteShare(
+            text: mark.text,
+            note: mark.note,
+            title: summary?.title ?? "",
+            author: summary?.authors.first,
+            chapter: chapter == summary?.title ? nil : chapter,
+            coverPath: summary?.coverPath
+        )
     }
 
     /// The cover, the book, where the reader is in it.
@@ -931,35 +980,54 @@ private struct TocList: View {
     private func noteRow(_ mark: Mark) -> some View {
         let editTitle = mark.note == nil ? String(localized: "写想法") : String(localized: "改想法")
         return VStack(alignment: .leading, spacing: YYUI.s(4)) {
-            Button {
-                model.go(to: mark)
-                dismiss()
-            } label: {
-                VStack(alignment: .leading, spacing: YYUI.s(5)) {
+            VStack(alignment: .leading, spacing: YYUI.s(5)) {
+                Button {
+                    model.go(to: mark)
+                    dismiss()
+                } label: {
                     MarkText(mark: mark)
                         .font(YYUI.font(12.5, design: .serif))
                         .lineSpacing(YYUI.s(12.5) * 0.7)
                         .foregroundStyle(YYColor.t1)
-                    if let note = mark.note {
-                        Text(note)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                if let note = mark.note, !note.isEmpty {
+                    let long = note.count > 120 || note.split(separator: "\n", omittingEmptySubsequences: false).count > 3
+                    let isExpanded = expandedNotes.contains(mark.id)
+                    let clamped = long && !isExpanded
+                    VStack(alignment: .leading, spacing: YYUI.s(4)) {
+                        Text(NoteRichText.attributed(note, size: YYUI.s(12), accent: tint.accent))
                             .font(.custom("Kaiti SC", size: YYUI.s(12)))
                             .foregroundStyle(tint.accent)
-                            .padding(.leading, YYUI.s(9))
-                            .overlay(alignment: .leading) { Rectangle().fill(tint.accent).frame(width: 1.5) }
+                            .lineLimit(clamped ? 4 : nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                        if long {
+                            Button(isExpanded ? String(localized: "收起") : String(localized: "展开全文")) {
+                                withAnimation(YYMotion.quick) {
+                                    if isExpanded { expandedNotes.remove(mark.id) } else { expandedNotes.insert(mark.id) }
+                                }
+                            }
+                            .font(YYUI.font(10.5))
+                            .foregroundStyle(tint.accent.opacity(0.8))
+                            .buttonStyle(.plain)
+                        }
                     }
+                    .padding(.leading, YYUI.s(9))
+                    .overlay(alignment: .leading) { Rectangle().fill(tint.accent).frame(width: 1.5) }
                 }
-                .padding(.vertical, YYUI.s(4))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .padding(.vertical, YYUI.s(4))
+            .frame(maxWidth: .infinity, alignment: .leading)
             HStack {
                 Text(place(section: mark.section, sentence: Int(mark.start.sentence)))
                     .monospacedDigit()
                     .foregroundStyle(YYColor.t3)
                     .lineLimit(1)
                 Spacer(minLength: YYUI.s(4))
-                Button(editTitle) { thought = mark }
+                Button(editTitle) { openThought(mark) }
                     .foregroundStyle(tint.accent)
                     .buttonStyle(.plain)
                     .fixedSize()
@@ -968,15 +1036,26 @@ private struct TocList: View {
             .font(YYUI.font(10))
         }
         .contextMenu {
-            Button(editTitle, systemImage: "pencil") { thought = mark }
+            Button(editTitle, systemImage: "pencil") { openThought(mark) }
+            Button("专注写作室…", systemImage: "arrow.up.left.and.arrow.down.right") { openThought(mark, focus: true) }
+            Button("在正文调整划线范围", systemImage: "arrow.left.and.right") {
+                dismiss()
+                model.adjustRange(of: mark)
+            }
+            Button("分享书摘…", systemImage: "square.and.arrow.up") { shareMark(mark) }
+            Divider()
             Button("复制原文", systemImage: "doc.on.doc") { model.copyText(mark.text) }
-            if let note = mark.note {
+            if let note = mark.note, !note.isEmpty {
                 Button("复制想法", systemImage: "doc.on.doc") { model.copyText(note) }
+                Button("复制原文 + 想法", systemImage: "doc.on.doc") { model.copyQuoteAndNote(mark) }
             }
             Menu("换个样子", systemImage: "paintpalette") {
                 ForEach(MarkStyle.colours + MarkStyle.lines, id: \.self) { style in
                     Button(style.name) { model.setStyle(style, of: mark) }
                 }
+            }
+            if mark.note != nil {
+                Button("仅清空想法（留划线）", systemImage: "delete.left") { model.setNote(nil, of: mark) }
             }
             Button("删除划线", systemImage: "trash", role: .destructive) { model.deleteMark(mark) }
         }

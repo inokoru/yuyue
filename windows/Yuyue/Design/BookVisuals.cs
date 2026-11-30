@@ -114,28 +114,34 @@ public static class BookVisuals
         return (false, trimmed[..1], 16.5);
     }
 
-    public static UIElement BuildHighlightedQuote(Mark mark, YYPalette palette, bool dark, double fontSize = 13.5)
+    public static UIElement BuildHighlightedQuote(Mark mark, YYPalette palette, bool dark, double fontSize = 13.5, int maxLines = 0) =>
+        BuildHighlightedQuote(mark.Text, mark.Style, palette, dark, fontSize, maxLines);
+
+    public static UIElement BuildHighlightedQuote(string text, MarkStyle style, YYPalette palette, bool dark, double fontSize = 13.5, int maxLines = 0)
     {
         var serif = new FontFamily(YYFontFamily.Serif.WindowsFamily());
         double lineHeight = Math.Round(fontSize * 1.65);
 
-        if (mark.Style == MarkStyle.Wave)
+        if (style == MarkStyle.Wave)
         {
             var container = new Grid { HorizontalAlignment = HorizontalAlignment.Left };
             var tb = new TextBlock
             {
-                Text = mark.Text,
+                Text = text,
                 FontFamily = serif,
                 FontSize = fontSize,
                 LineHeight = lineHeight,
                 Foreground = ThemeHelper.Brush(palette.T1),
                 TextWrapping = TextWrapping.Wrap,
-                Padding = new Thickness(0, 0, 0, 3),
+                MaxLines = maxLines,
+                TextTrimming = maxLines > 0 ? TextTrimming.CharacterEllipsis : TextTrimming.None,
+                Padding = new Thickness(0, 0, 0, 4),
             };
+            Color waveColor = dark ? Color.FromArgb(255, 227, 130, 117) : Color.FromArgb(255, 222, 114, 98);
             var wavePath = new Microsoft.UI.Xaml.Shapes.Path
             {
-                Stroke = ThemeHelper.Brush(palette.HlR),
-                StrokeThickness = 1.15,
+                Stroke = ThemeHelper.Brush(waveColor),
+                StrokeThickness = 1.25,
                 StrokeLineJoin = PenLineJoin.Round,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
@@ -146,22 +152,23 @@ public static class BookVisuals
                 double w = e.NewSize.Width;
                 double h = e.NewSize.Height;
                 if (w < 4 || h < 4) return;
-                int lines = Math.Max(1, (int)Math.Round((h - 3) / lineHeight));
+                int lines = Math.Max(1, (int)Math.Round((h - 4) / lineHeight));
                 var geo = new PathGeometry();
-                const double step = 3.6;
-                const double amp = 2.0;
+                const double step = 6.5;
+                const double amp = 1.85;
                 for (int li = 0; li < lines; li++)
                 {
-                    double y = Math.Min(h - 1.5, (li + 1) * lineHeight - 1.5);
+                    double y = Math.Min(h - 1.5, (li + 1) * lineHeight - 1.0);
                     var fig = new PathFigure { StartPoint = new Windows.Foundation.Point(0, y), IsClosed = false };
                     double x = 0;
                     bool up = true;
                     while (x < w - 0.5)
                     {
                         double next = Math.Min(x + step, w);
+                        double frac = (next - x) / step;
                         fig.Segments.Add(new QuadraticBezierSegment
                         {
-                            Point1 = new Windows.Foundation.Point((x + next) / 2.0, y + (up ? -amp : amp)),
+                            Point1 = new Windows.Foundation.Point((x + next) / 2.0, y + (up ? -amp : amp) * frac),
                             Point2 = new Windows.Foundation.Point(next, y),
                         });
                         x = next;
@@ -176,50 +183,97 @@ public static class BookVisuals
             return container;
         }
 
-        if (mark.Style is MarkStyle.Underline or MarkStyle.Dotted)
+        if (style is MarkStyle.Underline or MarkStyle.Dotted)
         {
             var container = new Grid { HorizontalAlignment = HorizontalAlignment.Left };
             var tb = new TextBlock
             {
-                Text = mark.Text,
+                Text = text,
                 FontFamily = serif,
                 FontSize = fontSize,
                 LineHeight = lineHeight,
                 Foreground = ThemeHelper.Brush(palette.T1),
                 TextWrapping = TextWrapping.Wrap,
-                Padding = new Thickness(0, 0, 0, 2),
+                MaxLines = maxLines,
+                TextTrimming = maxLines > 0 ? TextTrimming.CharacterEllipsis : TextTrimming.None,
+                Padding = new Thickness(0, 0, 0, 5),
             };
-            var linePath = new Microsoft.UI.Xaml.Shapes.Path
+            var tintColors = ThemeHelper.TintColors(App.CurrentApp?.Library?.Prefs.Tint ?? YYTints.Default, dark);
+            Color accent = tintColors.Accent;
+
+            if (style == MarkStyle.Underline)
             {
-                Stroke = ThemeHelper.Brush(palette.T2),
-                StrokeThickness = mark.Style == MarkStyle.Dotted ? 1.1 : 1.25,
-                Opacity = mark.Style == MarkStyle.Dotted ? 0.65 : 0.85,
-                IsHitTestVisible = false,
-            };
-            if (mark.Style == MarkStyle.Dotted)
-                linePath.StrokeDashArray = new DoubleCollection { 1.5, 2.5 };
-            tb.SizeChanged += (_, e) =>
-            {
-                double w = e.NewSize.Width;
-                double h = e.NewSize.Height;
-                if (w < 4 || h < 4) return;
-                int lines = Math.Max(1, (int)Math.Round((h - 2) / lineHeight));
-                var geo = new PathGeometry();
-                for (int li = 0; li < lines; li++)
+                var primaryPath = new Microsoft.UI.Xaml.Shapes.Path
                 {
-                    double y = Math.Min(h - 1.0, (li + 1) * lineHeight - 1.5);
-                    var fig = new PathFigure { StartPoint = new Windows.Foundation.Point(0, y), IsClosed = false };
-                    fig.Segments.Add(new LineSegment { Point = new Windows.Foundation.Point(w, y) });
-                    geo.Figures.Add(fig);
-                }
-                linePath.Data = geo;
-            };
-            container.Children.Add(L10n.Skip(tb));
-            container.Children.Add(linePath);
-            return container;
+                    Stroke = ThemeHelper.Brush(Color.FromArgb(224, accent.R, accent.G, accent.B)),
+                    StrokeThickness = 1.2,
+                    IsHitTestVisible = false,
+                };
+                var echoPath = new Microsoft.UI.Xaml.Shapes.Path
+                {
+                    Stroke = ThemeHelper.Brush(Color.FromArgb(104, accent.R, accent.G, accent.B)),
+                    StrokeThickness = 0.72,
+                    IsHitTestVisible = false,
+                };
+                tb.SizeChanged += (_, e) =>
+                {
+                    double w = e.NewSize.Width;
+                    double h = e.NewSize.Height;
+                    if (w < 4 || h < 4) return;
+                    int lines = Math.Max(1, (int)Math.Round((h - 5) / lineHeight));
+                    var g1 = new PathGeometry();
+                    var g2 = new PathGeometry();
+                    for (int li = 0; li < lines; li++)
+                    {
+                        double y1 = Math.Min(h - 4.0, (li + 1) * lineHeight - 1.5);
+                        double y2 = y1 + 3.0;
+                        var f1 = new PathFigure { StartPoint = new Windows.Foundation.Point(0, y1), IsClosed = false };
+                        f1.Segments.Add(new LineSegment { Point = new Windows.Foundation.Point(w, y1) });
+                        g1.Figures.Add(f1);
+                        var f2 = new PathFigure { StartPoint = new Windows.Foundation.Point(0, y2), IsClosed = false };
+                        f2.Segments.Add(new LineSegment { Point = new Windows.Foundation.Point(w, y2) });
+                        g2.Figures.Add(f2);
+                    }
+                    primaryPath.Data = g1;
+                    echoPath.Data = g2;
+                };
+                container.Children.Add(L10n.Skip(tb));
+                container.Children.Add(primaryPath);
+                container.Children.Add(echoPath);
+                return container;
+            }
+            else
+            {
+                var dotCanvas = new Canvas { IsHitTestVisible = false };
+                var dotBrush = ThemeHelper.Brush(Color.FromArgb(210, accent.R, accent.G, accent.B));
+                tb.SizeChanged += (_, e) =>
+                {
+                    double w = e.NewSize.Width;
+                    double h = e.NewSize.Height;
+                    dotCanvas.Children.Clear();
+                    if (w < 4 || h < 4) return;
+                    int lines = Math.Max(1, (int)Math.Round((h - 5) / lineHeight));
+                    const double pitch = 7.6;
+                    const double radius = 1.05;
+                    for (int li = 0; li < lines; li++)
+                    {
+                        double y = Math.Min(h - 1.5, (li + 1) * lineHeight - 0.8);
+                        for (double x = pitch / 2.0; x <= w - radius; x += pitch)
+                        {
+                            var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = radius * 2, Height = radius * 2, Fill = dotBrush };
+                            Canvas.SetLeft(dot, x - radius);
+                            Canvas.SetTop(dot, y - radius);
+                            dotCanvas.Children.Add(dot);
+                        }
+                    }
+                };
+                container.Children.Add(L10n.Skip(tb));
+                container.Children.Add(dotCanvas);
+                return container;
+            }
         }
 
-        Color hlColor = mark.Style switch
+        Color hlColor = style switch
         {
             MarkStyle.Blue => palette.MkB,
             MarkStyle.Pink => palette.MkP,
@@ -235,12 +289,14 @@ public static class BookVisuals
             HorizontalAlignment = HorizontalAlignment.Left,
             Child = L10n.Skip(new TextBlock
             {
-                Text = mark.Text,
+                Text = text,
                 FontFamily = serif,
                 FontSize = fontSize,
                 LineHeight = lineHeight,
                 Foreground = ThemeHelper.Brush(palette.T1),
                 TextWrapping = TextWrapping.Wrap,
+                MaxLines = maxLines,
+                TextTrimming = maxLines > 0 ? TextTrimming.CharacterEllipsis : TextTrimming.None,
             }),
         };
     }

@@ -743,7 +743,7 @@ struct PhoneBookNotes: View {
                     if dot.fills {
                         Circle().fill(dot.dot).frame(width: 9, height: 9)
                     } else {
-                        Image(systemName: dot == .wave ? "scribble" : "underline").font(.yy(size: 10, weight: .bold)).foregroundStyle(dot.dot)
+                        MarkLineGlyph(style: dot, selected: on, size: CGSize(width: 15, height: 12))
                     }
                 }
                 Text(text).monospacedDigit()
@@ -792,7 +792,7 @@ struct NoteRow<Footer: View>: View {
                 .lineSpacing(7)
                 .foregroundStyle(YYColor.t1)
             if let note = mark.note {
-                Text(note)
+                Text(NoteRichText.attributed(note, size: 15, accent: tint.accent))
                     .font(.custom("Kaiti SC", size: 15))
                     .foregroundStyle(tint.accent)
                     .padding(.leading, 11)

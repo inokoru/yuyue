@@ -381,6 +381,44 @@ public sealed class ReaderWebViewHost : IDisposable
         return CallAsync($"window.yy && window.yy.setMarks({json});");
     }
 
+    public Task SetActiveMarkAsync(string? markId, bool pulse = false)
+    {
+        if (string.IsNullOrEmpty(markId))
+            return CallAsync("window.yy && window.yy.setActiveMark(null);");
+        var q = JsonSerializer.Serialize(markId);
+        return CallAsync($"window.yy && window.yy.setActiveMark({q}, {(pulse ? "true" : "false")});");
+    }
+
+    public Task ExpandMarkToSentenceAsync(string markId)
+    {
+        var q = JsonSerializer.Serialize(markId);
+        return CallAsync($"window.yy && window.yy.expandMarkToSentence({q});");
+    }
+
+    public Task SetColorLayersAsync(IEnumerable<SectionColorLayer>? layers)
+    {
+        if (layers is null)
+            return CallAsync("window.yy && window.yy.setColorLayers([]);");
+
+        var list = layers.Select(l => new
+        {
+            id = l.RuleId,
+            light = l.LightColor,
+            dark = l.DarkColor,
+            bgLight = l.LightBg,
+            bgDark = l.DarkBg,
+            style = l.Style.ToString().ToLowerInvariant(),
+            priority = l.Priority,
+            spans = l.Spans.Select(s => new
+            {
+                start = new { s = s.StartSentence, o = s.StartOffset },
+                end = new { s = s.EndSentence, o = s.EndOffset },
+            }),
+        });
+        var json = JsonSerializer.Serialize(list);
+        return CallAsync($"window.yy && window.yy.setColorLayers({json});");
+    }
+
     public Task SetHitsAsync(string? query, int? sentence = null, int? nth = null)
     {
         if (string.IsNullOrEmpty(query))

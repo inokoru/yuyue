@@ -5,7 +5,7 @@ import YuyueCore
 /// A message from the reader script (docs/dev/reader-contract.md §5).
 struct ReaderMessage: Decodable {
     enum Kind: String, Decodable {
-        case ready, layout, tap, doubleTap, activePage, page, scroll, log, selection, bubble, context
+        case ready, layout, tap, doubleTap, activePage, page, scroll, log, selection, bubble, context, markDrag, markRange
     }
 
     struct Link: Decodable {
@@ -66,6 +66,9 @@ struct ReaderMessage: Decodable {
     let choice: String?
     /// A right-click: the character in `sentence` it landed on.
     let offset: Int?
+    /// `markDrag` / `markRange`: which highlight's handles are being dragged.
+    let id: String?
+    let dragging: Bool?
 
     init?(body: Any) {
         guard JSONSerialization.isValidJSONObject(body),

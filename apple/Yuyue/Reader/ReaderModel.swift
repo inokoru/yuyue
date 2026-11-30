@@ -129,19 +129,18 @@ final class ReaderModel {
     var settingsShown = false
     /// 替换规则, from 更多 or the menu bar.
     var rulesShown = false
+    /// 着色规则, from 更多.
+    var colorRulesShown = false
+    /// 朗读高亮独立设置卡, from 更多.
+    var readHighlightShown = false
     /// 替换规则 was opened from 排版, so its ‹ goes back there. From the menu it has no ‹.
     var rulesFromSettings = false
-    /// Morphing states for the bottom listening capsule ("Dynamic Island for Books").
+    /// Morphing states for the bottom listening capsule (e.g. smart rewind after pause).
     enum ListenCapsuleMode: Equatable {
         case idle
-        case pronunciation(find: String, sentence: String)
-        case pronunciationDone(from: String, to: String)
-        case marked(excerpt: String, undoID: String?)
         case rewound(sentenceNumber: Int)
     }
     var capsuleMode: ListenCapsuleMode = .idle
-    /// Incremented when marking a sentence during listening so ListenOnlyCover plays a subtle ink ripple.
-    var listenRippleToken: Int = 0
     @ObservationIgnored private var capsuleResetTask: Task<Void, Never>?
     /// 字样册 (更多字体), opened from the Mac Aa card onto the reader window so it isn't clipped to the popover.
     var fontBookShown = false
@@ -174,7 +173,16 @@ final class ReaderModel {
     /// Text selected on the page, for the card over it.
     var selection: TextSelection?
     /// A highlight clicked on the page, for the card over it.
-    var openMark: OpenMark?
+    var openMark: OpenMark? {
+        didSet {
+            if openMark?.mark.id != oldValue?.mark.id {
+                if openMark == nil { markDragging = false }
+                pager.setActiveMark(openMark?.mark.id)
+            }
+        }
+    }
+    /// True while dragging a highlight's start/end handle on the page.
+    var markDragging = false
     /// 气泡: a bubble's avatar clicked, the card for who says it over the page.
     var speakerPick: SpeakerPick?
     /// 别的人物… from that card: the whole cast to search.
@@ -296,6 +304,7 @@ final class ReaderModel {
         self.failure = failure
         companion.model = self
         pager.fontSize = settings.fontSize
+        pager.bodyWidth = settings.bodyWidth
         pager.pageTurn = PageTurnPrefs.current
         pager.chapterTitle = { [weak self] section in self?.detail?.chapterTitle(for: section) }
         pager.delegate = self
@@ -386,6 +395,19 @@ final class ReaderModel {
                 }
             },
             Task { [weak self] in
+                for await _ in NotificationCenter.default.notifications(named: .readHighlightChanged) {
+                    guard let self, let global = try? self.core.readerSettings() else { continue }
+                    if self.settings.readHighlight != global.readHighlight || self.settings.readHighlightColor != global.readHighlightColor {
+                        self.settings.readHighlight = global.readHighlight
+                        self.settings.readHighlightColor = global.readHighlightColor
+                        if self.ownSettings {
+                            try? self.core.setBookReaderSettings(bookId: self.bookID, settings: self.settings)
+                        }
+                        self.applyToPager(self.settings)
+                    }
+                }
+            },
+            Task { [weak self] in
                 // 我的纸 changed: the page on one takes its new colours.
                 for await _ in NotificationCenter.default.notifications(named: Papers.changed) {
                     guard let self, self.previewing == nil else { continue }
@@ -400,6 +422,12 @@ final class ReaderModel {
                     self.player?.textsChanged()
                     self.pager.reload()
                     if !self.query.isEmpty { self.search() }
+                }
+            },
+            Task { [weak self] in
+                for await n in NotificationCenter.default.notifications(named: .colorRulesChanged) {
+                    guard let self, n.object == nil || n.object as? String == self.bookID else { continue }
+                    self.pager.refreshColorLayers()
                 }
             },
             Task { [weak self] in
@@ -906,6 +934,7 @@ final class ReaderModel {
         let resolved = PaperAppearance.shared.resolve(new)
         appliedPaper = resolved
         pager.fontSize = new.fontSize
+        pager.bodyWidth = new.bodyWidth
         pager.mode = new.mode
         let tokens = einkOn ? EInk.paper : resolved.tokens
         pager.background = tokens.platformBackground
@@ -1097,44 +1126,6 @@ extension ReaderModel: ReaderPagerDelegate {
         setCapsuleMode(.idle)
     }
 
-    /// Morphs the bottom capsule into the inline pronunciation bar prefilled with `word` (or current selection / sentence).
-    func promptPronunciation(word: String? = nil) {
-        let raw = word ?? selection?.text ?? ""
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let currentLine = player?.line ?? currentSectionSentence(at: sentence) ?? ""
-        dismissCards()
-        setCapsuleMode(.pronunciation(find: trimmed, sentence: currentLine))
-    }
-
-    /// Saves a speech-only pronunciation rule, replays the active sentence immediately, and morphs capsule confirmation.
-    @discardableResult
-    func applyPronunciationFix(find: String, replace: String, wholeLibrary: Bool) -> Bool {
-        let f = find.trimmingCharacters(in: .whitespacesAndNewlines)
-        let r = replace.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !f.isEmpty, !r.isEmpty else { return false }
-        let targetBook = wholeLibrary ? nil : bookID
-        let rule = ReplaceRule(id: "", book: targetBook, find: f, replace: r, regex: false, speechOnly: true, enabled: true, order: 0)
-        do {
-            _ = try core.saveReplaceRule(rule: rule)
-            NotificationCenter.default.post(name: .replaceRulesChanged, object: targetBook)
-            player?.replayCurrent()
-            setCapsuleMode(.pronunciationDone(from: f, to: r), autoDismissAfter: 2.4)
-            return true
-        } catch {
-            failure = Library.message(for: error)
-            return false
-        }
-    }
-
-    /// Highlights the sentence currently being listened to (or read) with one tap + undo toast.
-    func markCurrentHeard() {
-        if player?.spot != nil {
-            player?.markHeard()
-        } else if let sec = section {
-            markHeard(Player.Spot(section: sec, sentence: sentence))
-        }
-    }
-
     /// Previous / current / next sentences around the active playback or reading position.
     func focusListeningLines() -> (prev: String?, current: String?, next: String?) {
         if let player, player.spot != nil {
@@ -1148,14 +1139,6 @@ extension ReaderModel: ReaderPagerDelegate {
         let cur = all[idx].trimmingCharacters(in: .whitespacesAndNewlines)
         let next = idx + 1 < all.count ? all[idx + 1].trimmingCharacters(in: .whitespacesAndNewlines) : nil
         return (prev?.isEmpty == true ? nil : prev, cur.isEmpty ? nil : cur, next?.isEmpty == true ? nil : next)
-    }
-
-    private func currentSectionSentence(at idx: Int) -> String? {
-        guard let sec = section, let all = try? core.sentences(bookId: bookID, section: sec), all.indices.contains(idx) else {
-            return nil
-        }
-        let s = all[idx].trimmingCharacters(in: .whitespacesAndNewlines)
-        return s.isEmpty ? nil : s
     }
 
     @concurrent nonisolated private static func loadHasDialogue(_ core: YuyueCore, bookID: String) async -> Bool {
@@ -1277,6 +1260,25 @@ extension ReaderModel: ReaderPagerDelegate {
                                   rect: CGRect(x: r.x, y: r.y, width: r.width, height: r.height))
     }
 
+    func pager(_ pager: ReaderPager, markDragging dragging: Bool, id: String) {
+        guard openMark?.mark.id == id || dragging == false else { return }
+        markDragging = dragging
+    }
+
+    func pager(_ pager: ReaderPager, markRange m: ReaderMessage) {
+        guard let id = m.id, let start = m.start, let end = m.end, let text = m.text,
+              let mark = marks.first(where: { $0.id == id })
+        else { return }
+        let rect = m.rect.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
+        setRange(
+            start: TextPoint(sentence: UInt32(start.s), offset: UInt32(start.o)),
+            end: TextPoint(sentence: UInt32(end.s), offset: UInt32(end.o)),
+            text: text,
+            of: mark,
+            rect: rect
+        )
+    }
+
     func pager(_ pager: ReaderPager, inkReachedPage page: Int) {
         guard following, settings.mode == .paginated, page != pager.current?.page else { return }
         pager.turn(to: page, animated: !pager.reduceMotion)
@@ -1292,6 +1294,7 @@ extension Notification.Name {
     static let notesChanged = Notification.Name("yuyue.notesChanged")
     /// 替换规则 changed: the book's id, or nil for the rules for every book.
     static let replaceRulesChanged = Notification.Name("yuyue.replaceRulesChanged")
+    static let colorRulesChanged = Notification.Name("yuyue.colorRulesChanged")
     /// A TXT is about to be read another way (编码和目录): open readers write where they are and stop.
     static let bookWillRebuild = Notification.Name("yuyue.bookWillRebuild")
     /// …and has been: its book id. Readers open it again.
@@ -1323,6 +1326,7 @@ extension ReaderSettings {
             "paper": r.preset.tokens.id,
             "paperStyle": js(r.custom.map { paperStyle(paper: $0) }),
             "texture": js(r.custom?.texture.css),
+            "tint": YYTint.standard.id,
             "mode": mode == .paginated ? "paginated" : "scrolled",
             "font": js(cssFont),
             "fontSize": fontSize,
@@ -1331,6 +1335,8 @@ extension ReaderSettings {
             "justify": js(justify),
             "indent": js(indent),
             "compress": compress,
+            "inkStyle": js(readHighlight?.css),
+            "inkColors": js(YYHexColor.inkColorsCSS(for: readHighlightColor)),
         ]
     }
 

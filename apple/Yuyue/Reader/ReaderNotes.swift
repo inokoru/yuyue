@@ -19,6 +19,7 @@ struct TextSelection: Equatable {
 struct OpenMark: Equatable {
     var mark: Mark
     var at: CGPoint
+    var rect: CGRect? = nil
 }
 
 /// Counts the time spent in a section: reading while pages are being turned, listening while
@@ -55,6 +56,10 @@ extension MarkStyle {
     /// The four that 1–4 put down.
     static let colours: [MarkStyle] = [.yellow, .blue, .pink, .wave]
     static let lines: [MarkStyle] = [.underline, .dotted]
+    /// The three background-fill highlights (left group in the selection bar).
+    static let fillStyles: [MarkStyle] = [.yellow, .blue, .pink]
+    /// The three line-drawn highlights (right capsule rail in the selection bar).
+    static let strokeStyles: [MarkStyle] = [.wave, .underline, .dotted]
 
     /// Whether it colours behind the words (the others draw a line under them).
     var fills: Bool { [.yellow, .blue, .pink].contains(self) }
@@ -67,6 +72,19 @@ extension MarkStyle {
         default: .clear
         }
     }
+
+    /// Slightly richer watercolor drop face for circular swatch buttons on floating cards.
+    var swatchFill: Color {
+        switch self {
+        case .yellow: Color.yyDynamic(light: YYRGBA(245, 214, 120), dark: YYRGBA(222, 192, 107))
+        case .blue: Color.yyDynamic(light: YYRGBA(166, 212, 238), dark: YYRGBA(133, 184, 212))
+        case .pink: Color.yyDynamic(light: YYRGBA(238, 172, 162), dark: YYRGBA(217, 148, 138))
+        default: .clear
+        }
+    }
+
+    /// Refined warm vermilion used for wavy marks, matching `--yy-mk-wave` in reader.css.
+    static let waveInk = Color.yyDynamic(light: YYRGBA(222, 114, 98), dark: YYRGBA(227, 130, 117))
 
     init?(css: String) {
         guard let style = MarkStyle.colours.first(where: { $0.css == css }) ?? MarkStyle.lines.first(where: { $0.css == css }) else { return nil }
@@ -124,7 +142,68 @@ extension ReaderModel {
     }
 
     func setNote(_ note: String?, of mark: Mark) {
-        run { try $0.core.setMarkNote(book: $0.bookID, id: mark.id, note: note) }
+        let cleaned = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = (cleaned?.isEmpty == false) ? cleaned : nil
+        let previous = mark.note
+        run { try $0.core.setMarkNote(book: $0.bookID, id: mark.id, note: normalized) }
+        if openMark?.mark.id == mark.id, let fresh = marks.first(where: { $0.id == mark.id }) { openMark?.mark = fresh }
+        if previous != nil, normalized == nil {
+            show(Library.Toast(icon: "highlighter", title: String(localized: "已清空想法"), detail: String(localized: "原划线已保留")) { [weak self] in
+                self?.run { try $0.core.setMarkNote(book: $0.bookID, id: mark.id, note: previous) }
+                if self?.openMark?.mark.id == mark.id, let fresh = self?.marks.first(where: { $0.id == mark.id }) { self?.openMark?.mark = fresh }
+            })
+        }
+    }
+
+    func setRange(start: TextPoint, end: TextPoint, text: String, of mark: Mark, rect: CGRect? = nil) {
+        let prevStart = mark.start, prevEnd = mark.end, prevText = mark.text
+        run { try $0.core.setMarkRange(book: $0.bookID, id: mark.id, start: start, end: end, text: text) }
+        if let fresh = marks.first(where: { $0.id == mark.id }) {
+            if openMark?.mark.id == mark.id {
+                let at = rect.map { CGPoint(x: $0.midX, y: $0.midY) } ?? openMark?.at ?? .zero
+                openMark = OpenMark(mark: fresh, at: at, rect: rect ?? openMark?.rect)
+            }
+            pager.setActiveMark(openMark?.mark.id)
+        }
+        show(Library.Toast(icon: "arrow.left.and.right", title: String(localized: "已调整划线范围"), detail: "“\(text.prefix(16))”") { [weak self] in
+            self?.run { try $0.core.setMarkRange(book: $0.bookID, id: mark.id, start: prevStart, end: prevEnd, text: prevText) }
+            if self?.openMark?.mark.id == mark.id, let fresh = self?.marks.first(where: { $0.id == mark.id }) {
+                self?.openMark?.mark = fresh
+                self?.pager.setActiveMark(fresh.id)
+            }
+        })
+    }
+
+    func expandMarkToSentence(_ mark: Mark) {
+        pager.expandMarkToSentence(mark.id)
+    }
+
+    /// Jumps to a mark and highlights its draggable boundary handles on the page.
+    func adjustRange(of mark: Mark) {
+        go(to: mark)
+        openMark = nil
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(220))
+            guard let self else { return }
+            let fresh = self.marks.first(where: { $0.id == mark.id }) ?? mark
+            self.pager.setActiveMark(fresh.id, pulse: true)
+            let rect = await self.pager.rect(of: fresh)
+            let at = rect.map { CGPoint(x: $0.midX, y: $0.midY) } ?? CGPoint(x: 200, y: 200)
+            self.openMark = OpenMark(mark: fresh, at: at, rect: rect)
+            self.pager.setActiveMark(fresh.id, pulse: true)
+        }
+    }
+
+    func copyQuoteAndNote(_ mark: Mark) {
+        let title = detail?.summary.title ?? ""
+        let chapter = detail?.chapterTitle(for: mark.section)
+        var parts = ["> \(mark.text)"]
+        if let note = mark.note, !note.isEmpty { parts.append(note) }
+        if !title.isEmpty {
+            let suffix = (chapter != nil && chapter != title) ? "——《\(title)》\(chapter!)" : "——《\(title)》"
+            parts.append(suffix)
+        }
+        copyText(parts.joined(separator: "\n\n"))
     }
 
     /// 双击耳机: the sentence just heard, highlighted in the last colour used.
@@ -142,19 +221,8 @@ extension ReaderModel {
         pager.keepShown(made.id)
         reloadNotes()
         let new = !known.contains(made.id)
-        listenRippleToken += 1
-        if player?.spot != nil || listenOnly {
-            setCapsuleMode(.marked(excerpt: String(text.prefix(16)), undoID: new ? made.id : nil), autoDismissAfter: 2.6)
-        } else {
-            show(Library.Toast(icon: "headphones", title: new ? String(localized: "划下了刚听到的这句") : String(localized: "这句已经划过了"), detail: "“\(text.prefix(16))”",
-                               undo: new ? { [weak self] in self?.run { try $0.core.deleteMark(book: $0.bookID, id: made.id) } } : nil))
-        }
-    }
-
-    func undoMarkedInCapsule(id: String) {
-        run { try $0.core.deleteMark(book: $0.bookID, id: id) }
-        reloadNotes()
-        setCapsuleMode(.idle)
+        show(Library.Toast(icon: "headphones", title: new ? String(localized: "划下了刚听到的这句") : String(localized: "这句已经划过了"), detail: "“\(text.prefix(16))”",
+                           undo: new ? { [weak self] in self?.run { try $0.core.deleteMark(book: $0.bookID, id: made.id) } } : nil))
     }
 
     func deleteMark(_ mark: Mark) {

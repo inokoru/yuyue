@@ -1138,7 +1138,7 @@ struct PhoneSettingsHistory: View {
         case .appearance: PhoneAppearance()
         case .reading: PhoneReading(library: library)
         case .foreign: PhoneForeign(library: library)
-        case .listening: PhoneListening()
+        case .listening: PhoneListening(library: library)
         case .companion: PhoneCompanionSettings()
         case .sync: PhoneSync(library: library)
         case .notes: PhoneNoteExport()

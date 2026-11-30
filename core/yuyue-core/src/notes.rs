@@ -246,6 +246,25 @@ impl YuyueCore {
         lock(&self.store).set(&format!("mark/{book}/{id}"), "note", note.map_or(Value::Null, |n| json!(n)))
     }
 
+    /// Moves a highlight's ends and updates its quoted words, keeping style and thought intact.
+    pub fn set_mark_range(&self, book: String, id: String, start: TextPoint, end: TextPoint, text: String) -> Result<()> {
+        self.book_dir(&book)?;
+        check_id(&id)?;
+        let (start, end) = if end < start { (end, start) } else { (start, end) };
+        let clean = text.trim();
+        if start == end || clean.is_empty() {
+            return Err(CoreError::Invalid { detail: crate::i18n::tr("没有选中文字", "Nothing is selected") });
+        }
+        lock(&self.store).set_fields(
+            &format!("mark/{book}/{id}"),
+            &[
+                ("start", json!({ "s": start.sentence, "o": start.offset })),
+                ("end", json!({ "s": end.sentence, "o": end.offset })),
+                ("text", json!(clean)),
+            ],
+        )
+    }
+
     pub fn delete_mark(&self, book: String, id: String) -> Result<()> {
         self.set_deleted("mark", &book, &id, true)
     }
@@ -588,9 +607,12 @@ mod tests {
         assert!(core.add_mark(b.id.clone(), 0, p(1, 1), p(1, 1), "".into(), MarkStyle::Blue, None).is_err());
         core.set_mark_note(b.id.clone(), late.id.clone(), Some(" 难忘 ".into())).unwrap();
         core.set_mark_style(b.id.clone(), late.id.clone(), MarkStyle::Pink).unwrap();
+        core.set_mark_range(b.id.clone(), late.id.clone(), p(5, 6), p(5, 0), " 我买几个橘子 ".into()).unwrap();
+        assert!(core.set_mark_range(b.id.clone(), late.id.clone(), p(5, 2), p(5, 2), " ".into()).is_err());
         let marks = core.marks(b.id.clone()).unwrap();
         assert_eq!(marks.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), [early.id.as_str(), late.id.as_str()]);
         assert_eq!((marks[1].style, marks[1].note.as_deref()), (MarkStyle::Pink, Some("难忘")));
+        assert_eq!((marks[1].start, marks[1].end, marks[1].text.as_str()), (p(5, 0), p(5, 6), "我买几个橘子"));
         // 双击耳机: a sentence already marked stays as it is; another is marked as heard.
         assert_eq!(core.mark_heard(b.id.clone(), 0, p(5, 0), p(5, 4), "我买几个".into(), MarkStyle::Yellow).unwrap().id, late.id);
         let heard = core.mark_heard(b.id.clone(), 0, p(7, 0), p(7, 5), "看见他的背影".into(), MarkStyle::Yellow).unwrap();

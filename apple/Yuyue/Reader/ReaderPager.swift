@@ -21,6 +21,10 @@ protocol ReaderPagerDelegate: AnyObject {
     func pager(_ pager: ReaderPager, inkReachedPage page: Int)
     /// Text was selected on the page, or the selection went away (`text` nil).
     func pager(_ pager: ReaderPager, selected message: ReaderMessage)
+    /// Active highlight handle drag started or ended.
+    func pager(_ pager: ReaderPager, markDragging dragging: Bool, id: String)
+    /// Active highlight range was resized by dragging a handle or snapping to sentence.
+    func pager(_ pager: ReaderPager, markRange message: ReaderMessage)
     /// A double click on `sentence`.
     func pager(_ pager: ReaderPager, doubleTapped message: ReaderMessage)
     /// 气泡: a bubble's avatar or name was clicked (`choice` nil), or a name it offers ('' for 别人…).
@@ -47,6 +51,8 @@ final class ReaderPager: PlatformView {
     let bookID: String
     /// Used for the line length, which decides the side margins.
     var fontSize: Double = 18
+    /// 0...1 typography 边距: 0.5 适中. Ignored on iPhone (automatic).
+    var bodyWidth: Double = 0.5
     var mode: LayoutMode {
         didSet { if mode != oldValue { modeChanged() } }
     }
@@ -357,6 +363,7 @@ final class ReaderPager: PlatformView {
                 page.call("yy.setUi(u)", ["u": uiTag])
                 // First: it rebuilds the section's boxes, the rest are drawn on them.
                 if bubbles { sendBubbles(to: page) }
+                sendColorLayers(to: page)
                 sendMarks(to: page)
                 sendHits(to: page)
                 sendSource(to: page)
@@ -417,6 +424,17 @@ final class ReaderPager: PlatformView {
                 holdStill(m.start != nil)
                 #endif
                 delegate?.pager(self, selected: m)
+            }
+        case .markDrag:
+            if page === current, let id = m.id, let dragging = m.dragging {
+                #if os(iOS)
+                holdStill(dragging)
+                #endif
+                delegate?.pager(self, markDragging: dragging, id: id)
+            }
+        case .markRange:
+            if page === current {
+                delegate?.pager(self, markRange: m)
             }
         case .bubble:
             if page === current, let section = page.section, let i = m.line, let lines = bubbleLines[section], lines.indices.contains(i) {
@@ -781,6 +799,48 @@ final class ReaderPager: PlatformView {
         slots.forEach(sendMarks)
     }
 
+    /// Shows or hides draggable start/end handles on the active highlight.
+    func setActiveMark(_ id: String?, pulse: Bool = false) {
+        if let id {
+            current?.call("yy.setActiveMark(id, pulse)", ["id": id, "pulse": pulse])
+        } else {
+            for page in slots { page.call("yy.setActiveMark(null)") }
+        }
+    }
+
+    /// Expands a highlight's range to cover its full sentence(s).
+    func expandMarkToSentence(_ id: String) {
+        current?.call("yy.expandMarkToSentence(id)", ["id": id])
+    }
+
+    /// Recomputes and applies 着色规则 layers to all mounted sections without reloading HTML.
+    func refreshColorLayers() {
+        slots.forEach(sendColorLayers)
+    }
+
+    private func sendColorLayers(to page: SectionPage) {
+        guard let section = page.section else { return }
+        let layers = (try? core.sectionColorLayers(bookId: bookID, section: section)) ?? []
+        let payload: [[String: Any]] = layers.map { layer in
+            [
+                "id": layer.ruleId,
+                "lightColor": layer.lightColor,
+                "darkColor": layer.darkColor,
+                "lightBg": layer.lightBg,
+                "darkBg": layer.darkBg,
+                "style": layer.style.css,
+                "priority": Int(layer.priority),
+                "spans": layer.spans.map { sp in
+                    [
+                        "start": ["s": Int(sp.startSentence), "o": Int(sp.startOffset)],
+                        "end": ["s": Int(sp.endSentence), "o": Int(sp.endOffset)],
+                    ]
+                },
+            ]
+        }
+        page.call("yy.setColorLayers(c)", ["c": payload])
+    }
+
     /// Marks where `query` turns up; `current` in the solid colour. nil clears.
     func setHits(query: String?, current: SearchHit?) {
         hits = query.map { ($0, current) }
@@ -1030,7 +1090,7 @@ final class ReaderPager: PlatformView {
     }
 
     /// The page geometry each device decides for itself (`PageGeometry`).
-    /// 单栏 / 双栏: two pages side by side when the window is wide enough for them.
+    /// 单页 / 双页: two pages side by side when the window is wide enough for them.
     var prefersTwoColumns = true {
         didSet { if prefersTwoColumns != oldValue { geometryChanged() } }
     }
@@ -1116,6 +1176,7 @@ final class ReaderPager: PlatformView {
         #endif
         return PageGeometry(paging: paging, margin: margin, top: top.rounded(), bottom: bottom.rounded(), columns: columns, reducedMotion: reduceMotion)
     }
+
 
     #if os(iOS)
     /// A book's spread: 32 at the outer edges, 64 between the pages, and no line longer than

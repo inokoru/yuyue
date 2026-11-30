@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,7 +47,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -57,12 +63,19 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import app.yuyue.design.YYSheetDragHandle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -114,6 +127,9 @@ import app.yuyue.design.YYPaper
 import app.yuyue.design.YYPapers
 import app.yuyue.design.findActivity
 import app.yuyue.library.Library
+import app.yuyue.notes.MarkStyleRail
+import app.yuyue.notes.markFillStyles
+import app.yuyue.notes.swatchFill
 import app.yuyue.shelf.UndoToast
 import app.yuyue.t
 import dev.chrisbanes.haze.HazeState
@@ -338,6 +354,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
         if (model.castShown) CastSheet(model) { model.castShown = false }
         if (model.immersiveShown) ImmersiveSheet(model) { model.immersiveShown = false }
         if (model.rulesShown) ReplaceRulesSheet(library.core, bookID, changed = { model.player?.textsChanged(); model.pager.reload() }) { model.rulesShown = false }
+        if (model.colorRulesShown) ColorRulesSheet(library.core, bookID, changed = { model.pager.refreshColorLayers() }) { model.colorRulesShown = false }
         if (model.txtShown) TxtLayoutSheet(library, bookID, model.detail?.summary?.title ?: "", rebuilt = {
             // The book was built again: closed and opened afresh, at the place the core carried over.
             model.txtShown = false
@@ -421,7 +438,13 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
             }
         }
         thought?.let { mark ->
-            ThoughtDialog(mark.note ?: "", mark.text) { text ->
+            ThoughtDialog(
+                initial = mark.note ?: "",
+                quote = mark.text,
+                currentStyle = mark.style,
+                onCopy = { model.copyText(it) },
+                onStyleChange = { model.setStyle(it, mark) },
+            ) { text ->
                 if (text != null) model.setNote(text, mark)
                 thought = null
             }
@@ -1119,9 +1142,9 @@ private fun Cards(model: ReaderModel, paper: YYPaper, thought: (Mark) -> Unit, t
             sel = sel,
             open = open,
             text = txt,
-            top = (sel?.rect?.y ?: open?.y ?: 200.0).toFloat(),
-            bottom = (sel?.rect?.let { it.y + it.height } ?: ((open?.y ?: 200.0) + 24)).toFloat(),
-            midX = (sel?.rect?.let { it.x + it.width / 2.0 } ?: open?.x)?.toFloat(),
+            top = (sel?.rect?.y ?: open?.rect?.y ?: open?.y ?: 200.0).toFloat(),
+            bottom = (sel?.rect?.let { it.y + it.height } ?: open?.rect?.let { it.y + it.height } ?: ((open?.y ?: 200.0) + 24)).toFloat(),
+            midX = (sel?.rect?.let { it.x + it.width / 2.0 } ?: open?.rect?.let { it.x + it.width / 2.0 } ?: open?.x)?.toFloat(),
         ) else null
     } else null
     var last by remember { mutableStateOf<CardSnapshot?>(null) }
@@ -1150,7 +1173,7 @@ private fun Cards(model: ReaderModel, paper: YYPaper, thought: (Mark) -> Unit, t
         val originX = if (selMidX != null && cardWidth > 1.dp) ((selMidX - cardLeft) / cardWidth).coerceIn(0.15f, 0.85f) else 0.5f
         val origin = TransformOrigin(originX, if (isAbove) 1f else 0f)
         AnimatedVisibility(
-            visible = active != null,
+            visible = active != null && !model.markDragging,
             modifier = Modifier.align(Alignment.TopCenter).offset(y = y),
             enter = if (reduce) fadeIn(YYMotion.quick()) else fadeIn(YYMotion.quick()) + scaleIn(YYMotion.quick(), initialScale = 0.92f, transformOrigin = origin),
             exit = if (reduce) fadeOut(YYMotion.exit()) else fadeOut(YYMotion.exit()) + scaleOut(YYMotion.exit(), targetScale = 0.92f, transformOrigin = origin),
@@ -1179,63 +1202,27 @@ private fun Cards(model: ReaderModel, paper: YYPaper, thought: (Mark) -> Unit, t
                     }
                     Box(Modifier.fillMaxWidth().height(0.5.dp).background(YY.c.line))
                 }
-                Row(Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    for (style in listOf(MarkStyle.YELLOW, MarkStyle.BLUE, MarkStyle.PINK, MarkStyle.WAVE)) {
+                Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 5.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    for (style in markFillStyles) {
                         Box(
-                            Modifier.size(width = 38.dp, height = 44.dp).clip(CircleShape).clickable { pick(style) },
+                            Modifier.size(width = 38.dp, height = 42.dp).clip(CircleShape).clickable { pick(style) },
                             contentAlignment = Alignment.Center,
                         ) {
                             Box(
                                 Modifier.size(28.dp).border(1.5.dp, if (ringed(style)) tint.accent else Color.Transparent, CircleShape).padding(3.dp)
-                                    .clip(CircleShape).background(if (style == MarkStyle.WAVE) YY.c.hlR.copy(alpha = if (YY.dark) 0.24f else 0.14f) else style.swatch(paper))
-                                    .border(0.5.dp, if (YY.dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.06f), CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) { if (style == MarkStyle.WAVE) Text("~", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = YY.c.hlR, modifier = Modifier.offset(y = (-2).dp)) }
+                                    .clip(CircleShape).background(style.swatchFill)
+                                    .border(0.75.dp, if (YY.dark) Color.White.copy(alpha = 0.16f) else Color(0xFF332E29).copy(alpha = 0.10f), CircleShape),
+                            )
                         }
                     }
                     Box(Modifier.weight(1f))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        for (style in listOf(MarkStyle.UNDERLINE, MarkStyle.DOTTED)) {
-                            val selected = ringed(style)
-                            val ink = if (selected) tint.accent else YY.c.t1
-                            val shape = RoundedCornerShape(8.5.dp)
-                            val desc = if (style == MarkStyle.DOTTED) t("点线") else t("下划线")
-                            Box(
-                                Modifier.size(width = 38.dp, height = 44.dp).clip(shape)
-                                    .semantics { contentDescription = desc }
-                                    .clickable { pick(style) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Column(
-                                    Modifier.size(width = 36.dp, height = 34.dp).clip(shape)
-                                        .background(if (selected) tint.soft else YY.c.inset)
-                                        .border(if (selected) 1.5.dp else 0.75.dp, if (selected) tint.accent else YY.c.pillLine, shape),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(3.5.dp, Alignment.CenterVertically),
-                                ) {
-                                    Text(
-                                        "A",
-                                        fontFamily = YY.serif,
-                                        fontSize = 14.5.sp,
-                                        lineHeight = 14.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = ink,
-                                    )
-                                    if (style == MarkStyle.DOTTED) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(2.8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            repeat(4) {
-                                                Box(Modifier.size(2.8.dp).clip(CircleShape).background(ink))
-                                            }
-                                        }
-                                    } else {
-                                        Box(Modifier.size(width = 20.dp, height = 2.2.dp).clip(CircleShape).background(ink))
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    MarkStyleRail(
+                        selected = current?.style ?: model.lastStyle,
+                        compact = false,
+                        onSelect = { pick(it) },
+                    )
                     if (current != null) {
-                        Box(Modifier.size(width = 38.dp, height = 44.dp).clip(CircleShape).clickable { model.deleteMark(current) }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(width = 36.dp, height = 42.dp).clip(CircleShape).clickable { model.deleteMark(current) }, contentAlignment = Alignment.Center) {
                             Icon(Icons.delete, t("删除划线"), tint = YY.c.danger, modifier = Modifier.size(18.dp))
                         }
                     }
@@ -1254,17 +1241,52 @@ private fun Cards(model: ReaderModel, paper: YYPaper, thought: (Mark) -> Unit, t
                     }
                     CardAction(Icons.sparkle, t("问"), Modifier.weight(1f), color = YY.tint.accent) {
                         model.captureCompanionAnchor()
-                        model.companionQuote = text
+                        val capturedAnchor = model.companionAnchor
                         model.dismissCards()
                         model.chromeShown = false
                         model.companionShown = true
+                        val auto = app.yuyue.companion.CompanionPrompts.resolvedSelectionPrompt()
+                        if (auto != null) {
+                            model.clearCompanionQuote()
+                            model.companion.ask(
+                                question = auto.question,
+                                quote = text,
+                                anchor = capturedAnchor,
+                                action = auto.commandAction,
+                                displayQuestion = auto.displayTitle,
+                            )
+                        } else {
+                            model.companionQuote = text
+                        }
                     }
                     CardAction(Icons.translate, t("翻译"), Modifier.weight(1f)) {
                         val s = text
                         model.dismissCards()
                         translate(s)
                     }
-                    CardAction(Icons.copy, t("复制"), Modifier.weight(1f)) { model.copySelection() }
+                    if (current != null && hasNote) {
+                        var copyMenu by remember { mutableStateOf(false) }
+                        Box(Modifier.weight(1f)) {
+                            CardAction(Icons.copy, t("复制"), Modifier.fillMaxWidth()) { copyMenu = true }
+                            DropdownMenu(copyMenu, { copyMenu = false }, containerColor = YY.c.card) {
+                                DropdownMenuItem(
+                                    text = { Text(t("复制想法")) },
+                                    onClick = { copyMenu = false; current.note?.let(model::copyText); model.dismissCards() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(t("复制原文")) },
+                                    onClick = { copyMenu = false; model.copyText(current.text); model.dismissCards() },
+                                )
+                                HorizontalDivider(color = YY.c.line)
+                                DropdownMenuItem(
+                                    text = { Text(t("原文 + 想法")) },
+                                    onClick = { copyMenu = false; model.copyQuoteAndNote(current); model.dismissCards() },
+                                )
+                            }
+                        }
+                    } else {
+                        CardAction(Icons.copy, t("复制"), Modifier.weight(1f)) { model.copySelection() }
+                    }
                     CardAction(Icons.share, t("分享"), Modifier.weight(1f)) {
                         model.dismissCards()
                         val book = model.detail?.summary
@@ -1300,38 +1322,318 @@ private fun MarkStyle.swatch(paper: YYPaper): Color = when (this) {
     else -> paper.wave
 }
 
-/** 写想法: a few lines about the highlight. Null when cancelled; empty clears the thought. */
+/** 写想法: empty text clears the thought; null when cancelled. Supports full-screen Focus Mode. */
 @Composable
-fun ThoughtDialog(initial: String, quote: String? = null, done: (String?) -> Unit) {
+fun ThoughtDialog(
+    initial: String,
+    quote: String? = null,
+    initialFocus: Boolean = false,
+    currentStyle: MarkStyle? = null,
+    onCopy: ((String) -> Unit)? = null,
+    onStyleChange: ((MarkStyle) -> Unit)? = null,
+    done: (String?) -> Unit,
+) {
     var text by remember(initial) { mutableStateOf(initial) }
+    var focusMode by remember(initial, initialFocus) { mutableStateOf(initialFocus) }
+    var quoteCollapsed by remember(initial) { mutableStateOf(false) }
+    var activeStyle by remember(initial, currentStyle) { mutableStateOf(currentStyle ?: MarkStyle.YELLOW) }
+    var showUnsavedGuard by remember(initial) { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(initial) { focus.requestFocus() }
+    val context = LocalContext.current
+    val isDirty = text.trim() != initial.trim()
+
+    fun copyValue(v: String) {
+        if (onCopy != null) onCopy(v)
+        else (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+            .setPrimaryClip(android.content.ClipData.newPlainText("", v))
+    }
+
+    fun requestCancel() {
+        if (isDirty && !showUnsavedGuard) showUnsavedGuard = true
+        else done(null)
+    }
+
+    LaunchedEffect(initial, focusMode) { focus.requestFocus() }
+
+    if (focusMode) {
+        Dialog(
+            onDismissRequest = { requestCancel() },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .background(YY.c.bg)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .imePadding(),
+            ) {
+                // Top bar
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        t("专注写作室"),
+                        style = YY.font(15f, FontWeight.SemiBold),
+                        color = YY.c.t1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        t("退出专注"),
+                        style = YY.font(11.5f),
+                        color = YY.tint.accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(YY.tint.accentSoft)
+                            .clickable { focusMode = false; quoteCollapsed = false }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                    TextButton({ requestCancel() }) { Text(t("取消"), color = YY.c.t3) }
+                    TextButton({ done(text) }) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.check, null, tint = YY.c.ok, modifier = Modifier.size(14.dp))
+                            Text(t("完成"), color = YY.c.ok, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                HorizontalDivider(color = YY.c.line)
+
+                // Quote + borderless direct-on-paper writing area
+                val epigraphAccent = when (activeStyle) {
+                    MarkStyle.YELLOW -> Color(0xFFD9AB38)
+                    MarkStyle.BLUE -> Color(0xFF5794C7)
+                    MarkStyle.PINK -> Color(0xFFD67075)
+                    MarkStyle.WAVE -> Color(0xFFEF7F71)
+                    else -> YY.tint.accent
+                }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    quote?.takeIf { it.isNotBlank() }?.let { q ->
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(Modifier.width(2.5.dp).fillMaxHeight().clip(CircleShape).background(epigraphAccent.copy(alpha = 0.85f)))
+                                SelectionContainer {
+                                    Text(
+                                        q,
+                                        fontFamily = YY.serif,
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 22.sp,
+                                        color = YY.c.t2,
+                                        maxLines = if (quoteCollapsed) 1 else 5,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Row(
+                                Modifier.padding(start = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                Text(
+                                    t("复制原文"),
+                                    style = YY.font(11f),
+                                    color = YY.c.t3,
+                                    modifier = Modifier.clickable { copyValue(q) },
+                                )
+                                if (q.length > 60) {
+                                    Text(
+                                        if (quoteCollapsed) t("展开原文") else t("收起原文"),
+                                        style = YY.font(11f),
+                                        color = YY.c.t3,
+                                        modifier = Modifier.clickable { quoteCollapsed = !quoteCollapsed },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val seamColor = YY.c.line
+                    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(1.dp)) {
+                        drawLine(
+                            color = seamColor,
+                            start = androidx.compose.ui.geometry.Offset(0f, 0.5f),
+                            end = androidx.compose.ui.geometry.Offset(size.width, 0.5f),
+                            strokeWidth = 1.dp.toPx(),
+                            pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f),
+                        )
+                    }
+
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    ) {
+                        val scroll = rememberScrollState()
+                        BasicTextField(
+                            value = text,
+                            onValueChange = { text = it; if (showUnsavedGuard) showUnsavedGuard = false },
+                            textStyle = androidx.compose.ui.text.TextStyle(
+                                fontSize = 15.5.sp,
+                                lineHeight = 26.sp,
+                                color = YY.c.t1,
+                            ),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(YY.tint.accent),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(scroll)
+                                .focusRequester(focus),
+                            decorationBox = { inner ->
+                                if (text.isEmpty()) {
+                                    Text(t("在纸面上自由写下你的想法，支持分段与修改…"), fontSize = 15.5.sp, color = YY.c.t3.copy(alpha = 0.8f))
+                                }
+                                inner()
+                            },
+                        )
+                    }
+                }
+
+                if (showUnsavedGuard) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(YY.c.danger.copy(alpha = 0.08f))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(t("想法有未保存的改动"), style = YY.font(12f), color = YY.c.t1, modifier = Modifier.weight(1f))
+                        Text(t("继续写"), style = YY.font(12f), color = YY.c.t2, modifier = Modifier.clickable { showUnsavedGuard = false }.padding(4.dp))
+                        Text(t("不保存"), style = YY.font(12f, FontWeight.Medium), color = YY.c.danger, modifier = Modifier.clickable { done(null) }.padding(4.dp))
+                        Text(t("完成"), style = YY.font(12f, FontWeight.SemiBold), color = YY.c.ok, modifier = Modifier.clickable { done(text) }.padding(4.dp))
+                    }
+                }
+
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(YY.c.card)
+                        .border(0.5.dp, YY.c.line, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (onStyleChange != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                for (st in markFillStyles) {
+                                    val selected = activeStyle == st
+                                    Box(
+                                        Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .border(if (selected) 1.5.dp else 0.dp, if (selected) YY.tint.accent else Color.Transparent, CircleShape)
+                                            .padding(2.5.dp)
+                                            .clip(CircleShape)
+                                            .background(st.swatchFill)
+                                            .clickable { activeStyle = st; onStyleChange(st) },
+                                    )
+                                }
+                            }
+                            MarkStyleRail(selected = activeStyle, compact = true) { st ->
+                                activeStyle = st
+                                onStyleChange(st)
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (initial.isNotEmpty()) {
+                            TextButton({ done("") }) { Text(t("删掉想法"), color = YY.c.danger) }
+                        }
+                        if (text.isNotBlank()) {
+                            TextButton({ copyValue(text.trim()) }) { Text(t("复制想法"), color = YY.c.t2) }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Text(t("%lld 字", text.length), style = YY.font(11.5f, tnum = true), color = YY.c.t3)
+                    }
+                }
+            }
+        }
+        return
+    }
+
     AlertDialog(
-        onDismissRequest = { done(null) },
+        onDismissRequest = { requestCancel() },
         containerColor = YY.c.card,
-        title = { Text(if (initial.isEmpty()) t("写想法") else t("改想法"), color = YY.c.t1) },
+        title = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (initial.isEmpty()) t("写想法") else t("改想法"), color = YY.c.t1, modifier = Modifier.weight(1f))
+                Text(
+                    t("专注写作"),
+                    style = YY.font(11.5f),
+                    color = YY.c.t2,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(YY.c.inset)
+                        .clickable { focusMode = true }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 quote?.takeIf { it.isNotBlank() }?.let { q ->
                     Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.width(2.dp).fillMaxHeight().background(YY.c.line))
-                        Text("“$q”", fontFamily = YY.serif, fontSize = 13.sp, color = YY.c.t2, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        SelectionContainer {
+                            Text("“$q”", fontFamily = YY.serif, fontSize = 13.sp, color = YY.c.t2, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        }
                     }
                 }
                 OutlinedTextField(
-                    text, { text = it }, minLines = 3, maxLines = 6,
+                    text, { text = it; if (showUnsavedGuard) showUnsavedGuard = false }, minLines = 4, maxLines = 10,
                     placeholder = { Text(t("想法…")) },
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 )
-                if (initial.isNotEmpty()) {
-                    TextButton({ done("") }, modifier = Modifier.align(Alignment.Start)) {
-                        Text(t("删掉想法"), color = YY.c.danger)
+                if (showUnsavedGuard) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(YY.c.danger.copy(alpha = 0.08f))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(t("有未保存的改动"), style = YY.font(11.5f), color = YY.c.t1, modifier = Modifier.weight(1f))
+                        Text(t("继续写"), style = YY.font(11.5f), color = YY.c.t2, modifier = Modifier.clickable { showUnsavedGuard = false })
+                        Text(t("不保存"), style = YY.font(11.5f, FontWeight.Medium), color = YY.c.danger, modifier = Modifier.clickable { done(null) })
                     }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (initial.isNotEmpty()) {
+                        TextButton({ done("") }) { Text(t("删掉想法"), color = YY.c.danger) }
+                    }
+                    if (text.isNotBlank()) {
+                        TextButton({ copyValue(text.trim()) }) { Text(t("复制想法"), color = YY.c.t2) }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(t("%lld 字", text.length), style = YY.font(11.5f, tnum = true), color = YY.c.t3)
                 }
             }
         },
-        confirmButton = { TextButton({ done(text) }) { Text(t("完成"), color = YY.tint.accent) } },
-        dismissButton = { TextButton({ done(null) }) { Text(t("取消"), color = YY.c.t2) } },
+        confirmButton = {
+            TextButton({ done(text) }) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.check, null, tint = YY.c.ok, modifier = Modifier.size(14.dp))
+                    Text(t("完成"), color = YY.c.ok, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        },
+        dismissButton = { TextButton({ requestCancel() }) { Text(t("取消"), color = YY.c.t3) } },
     )
 }
 

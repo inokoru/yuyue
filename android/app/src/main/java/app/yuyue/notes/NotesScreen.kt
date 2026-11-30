@@ -546,7 +546,7 @@ private fun Chip(text: String, on: Boolean, style: MarkStyle?, onClick: () -> Un
         when {
             style == null -> {}
             style.fills -> Box(Modifier.size(9.dp).background(style.dot, CircleShape))
-            else -> Text(if (style == MarkStyle.WAVE) "~" else "_", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = style.dot)
+            else -> MarkLineGlyph(style = style, selected = on, width = 15.dp, height = 12.dp)
         }
         Text(text, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) YY.tint.accent else YY.c.t2, style = YY.tnum)
     }

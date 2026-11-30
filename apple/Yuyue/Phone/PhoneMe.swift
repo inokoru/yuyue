@@ -164,7 +164,7 @@ struct PhoneMe: View {
         group(String(localized: "阅读与朗读")) {
             link(String(localized: "阅读"), "book", nil) { PhoneReading(library: library) }
             link(String(localized: "外文"), "globe", nil) { PhoneForeign(library: library) }
-            link(String(localized: "朗读"), "headphones", nil) { PhoneListening() }
+            link(String(localized: "朗读"), "headphones", nil) { PhoneListening(library: library) }
         }
     }
 
@@ -256,7 +256,7 @@ struct PhoneMe: View {
             }
         case "notes":
             PhoneNoteExport(debugTarget: parts.count > 1 ? NoteExport.Target(rawValue: parts[1]) : nil)
-        case "listening": PhoneListening()
+        case "listening": PhoneListening(library: library)
         case "reading": PhoneReading(library: library)
         case "general": PhoneGeneral(library: library)
         case "voices": PhoneVoiceSourcePage(source: parts.count > 1 ? VoiceSource(rawValue: parts[1]) ?? .neural : .neural)

@@ -6,7 +6,7 @@
 import { bubbleHit } from './bubbles';
 import { post, Link } from './bridge';
 import { sentenceOf } from './layout';
-import { markAt, pointOf } from './marks';
+import { markAt, pointOf, isHandleEvent } from './marks';
 import { translatesOnDoubleTap, wordAt } from './foreign';
 
 interface Down {
@@ -94,6 +94,10 @@ function sentenceAt(target: Element | null, x: number, y: number): number | null
 }
 
 function onDown(e: PointerEvent): void {
+  if (isHandleEvent(e.target)) {
+    down = null;
+    return;
+  }
   if (!e.isPrimary) {
     // A second finger: a pinch or two-finger gesture, not a tap.
     down = null;
@@ -139,6 +143,10 @@ function onMove(e: PointerEvent): void {
 }
 
 function onUp(e: PointerEvent): void {
+  if (isHandleEvent(e.target)) {
+    down = null;
+    return;
+  }
   const d = down;
   down = null;
   if (!d || e.pointerId !== d.id) return;
