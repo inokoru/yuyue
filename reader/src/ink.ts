@@ -146,33 +146,57 @@ export interface ActiveOptions {
 
 // 逐词跟读: each word's range and start, and the one underlined now.
 let words: { range: Range; t: number }[] = [];
+let lastWords: number[] | null = null;
 let wordShown = -1;
 let wordTimer = 0;
 
-/** The range of the sentence's text from character `a` to `b` (code points), across its
- *  fragments' text nodes. */
-function rangeOf(frags: HTMLElement[], a: number, b: number): Range | null {
-  const r = document.createRange();
-  let pos = 0;
-  let started = false;
-  for (const f of frags) {
-    const walker = document.createTreeWalker(f, NodeFilter.SHOW_TEXT);
-    for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
-      const cps = Array.from(n.data);
-      const end = pos + cps.length;
-      const unit = (k: number) => cps.slice(0, k).join('').length;
-      if (!started && a < end) {
-        r.setStart(n, unit(Math.max(0, a - pos)));
-        started = true;
+// DOM ranges address UTF-16 units. Only text containing supplementary characters
+// needs a table to translate the recording's code-point offsets.
+function timedWords(frags: HTMLElement[], list: number[]): typeof words {
+  const runs: { node: Text; start: number; end: number; units: number[] | null }[] = [];
+  let length = 0;
+  for (const frag of frags) {
+    const walker = document.createTreeWalker(frag, NodeFilter.SHOW_TEXT);
+    for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+      const node = t as Text;
+      const text = node.data;
+      if (!text) continue;
+      let units: number[] | null = null;
+      if (/[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text)) {
+        units = [0];
+        for (const ch of text) units.push(units[units.length - 1] + ch.length);
       }
-      if (started && b <= end) {
-        r.setEnd(n, unit(Math.max(0, b - pos)));
-        return r;
-      }
-      pos = end;
+      const start = length;
+      length += units ? units.length - 1 : text.length;
+      runs.push({ node, start, end: length, units });
     }
   }
-  return started ? r : null;
+
+  // Pick the node containing the character. At a fragment boundary a word ends
+  // in the preceding node and the next word starts in the following one.
+  const runAt = (character: number) => {
+    let lo = 0;
+    let hi = runs.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (runs[mid].end <= character) lo = mid + 1;
+      else hi = mid;
+    }
+    return runs[lo];
+  };
+  const timed: typeof words = [];
+  for (let k = 0; k + 1 < list.length; k += 2) {
+    const a = Math.max(0, Math.floor(list[k]));
+    const b = Math.min(length, k + 2 < list.length ? Math.floor(list[k + 2]) : length);
+    if (!(a < b)) continue;
+    const first = runAt(a);
+    const last = b <= first.end ? first : runAt(b - 1);
+    const range = document.createRange();
+    range.setStart(first.node, first.units ? first.units[a - first.start] : a - first.start);
+    range.setEnd(last.node, last.units ? last.units[b - last.start] : b - last.start);
+    timed.push({ range, t: list[k + 1] });
+  }
+  return timed;
 }
 
 function showWord(): void {
@@ -205,18 +229,16 @@ function stopWords(): void {
   hl?.delete('yy-word');
 }
 
-function startWords(frags: HTMLElement[], list: number[] | null | undefined): void {
+function sameTiming(a: number[] | null, b: number[] | null): boolean {
+  return a === b || (a !== null && b !== null && a.length === b.length && a.every((t, i) => t === b[i]));
+}
+
+function startWords(frags: HTMLElement[], list: number[] | null): void {
   stopWords();
-  if (full || !list || list.length < 4) return;
-  const len = frags.reduce((n, f) => n + Array.from(f.textContent || '').length, 0);
-  for (let k = 0; k + 1 < list.length; k += 2) {
-    const a = list[k];
-    const b = k + 2 < list.length ? list[k + 2] : len;
-    const range = b > a ? rangeOf(frags, a, b) : null;
-    if (range) words.push({ range, t: list[k + 1] });
-  }
-  for (const f of frags) f.classList.add('yy-ink-lite');
-  if (inkLayer) inkLayer.classList.add('yy-ink-lite');
+  lastWords = list?.slice() ?? null;
+  if (!full && list && list.length >= 4) words = timedWords(frags, list);
+  for (const f of frags) f.classList.toggle('yy-ink-lite', words.length > 0);
+  inkLayer?.classList.toggle('yy-ink-lite', words.length > 0);
   showWord();
 }
 
@@ -225,6 +247,7 @@ export function setActive(s: number | null, opts?: ActiveOptions | null): void {
   if (s == null || !(s >= 0) || !fragmentsOf(s).length) {
     teardown();
     active = null;
+    lastWords = null;
     total = 0;
     base = 0;
     postedPage = -1;
@@ -233,9 +256,9 @@ export function setActive(s: number | null, opts?: ActiveOptions | null): void {
   const e = o.elapsedMs != null && o.elapsedMs >= 0 ? o.elapsedMs : 0;
   const play = o.playing != null ? !!o.playing : true;
   const frags = fragmentsOf(s);
-  const lens = frags.map(spokenLength);
-  const chars = lens.reduce((a, b) => a + b, 0);
-  const dur = o.durationMs != null && o.durationMs > 0 ? o.durationMs : Math.max(1800, chars * 120);
+  const dur = o.durationMs != null && o.durationMs > 0
+    ? o.durationMs
+    : Math.max(1800, frags.reduce((n, f) => n + spokenLength(f), 0) * 120);
 
   if (s === active && dur === total && full === useFull()) {
     // Same sentence: just seek / pause / resume.
@@ -244,19 +267,18 @@ export function setActive(s: number | null, opts?: ActiveOptions | null): void {
     playing = play;
     for (const g of bars) sync(g, base);
     schedule();
-    if (o.words !== undefined) startWords(frags, o.words);
-    else if (words.length) showWord();
+    const times = o.words;
+    if (times !== undefined && !sameTiming(times, lastWords)) {
+      startWords(frags, times);
+    } else if (words.length) showWord();
     emit(pageAt(base));
     return;
   }
   if (s !== active) postedPage = -1;
-  build(s, dur, e, play, o.words);
+  build(s, dur, e, play, o.words === undefined && s === active ? lastWords : o.words ?? null);
 }
 
-let lastWords: number[] | null = null;
-
-function build(s: number, dur: number, e: number, play: boolean, list: number[] | null | undefined = lastWords, announce = true): void {
-  lastWords = list ?? null;
+function build(s: number, dur: number, e: number, play: boolean, list: number[] | null, announce = true): void {
   teardown();
   const frags = fragmentsOf(s);
   const lens = frags.map(spokenLength);
@@ -268,6 +290,10 @@ function build(s: number, dur: number, e: number, play: boolean, list: number[] 
   at = now();
   playing = play;
   full = useFull();
+  for (const el of frags) {
+    el.classList.add('yy-ink');
+    if (full) el.classList.add('yy-ink-full');
+  }
   let acc = 0;
   const h = inkHeightPx();
   const dx = window.pageXOffset;
@@ -278,8 +304,6 @@ function build(s: number, dur: number, e: number, play: boolean, list: number[] 
     const segStart = dur * acc;
     const segDur = Math.max(1, dur * share);
     acc += share;
-    el.classList.add('yy-ink');
-    if (full) el.classList.add('yy-ink-full');
     const rs = el.getClientRects();
     const boxes: { left: number; bottom: number; w: number; page: number }[] = [];
     let sum = 0;
