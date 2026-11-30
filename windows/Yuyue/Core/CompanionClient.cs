@@ -105,7 +105,7 @@ public sealed class CompanionClient
     public static AiProviderPreset? FindPreset(string id) =>
         Presets.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
 
-    public static string ReplyLanguage => L10n.IsEnglish ? "英文（English）" : "简体中文";
+    public static string ReplyLanguage => L10n.IsEnglish ? "英文（English）" : L10n.IsTraditional ? "繁體中文" : "简体中文";
 
     public bool IsPaidCloudProvider(string? providerId = null, string? baseUrl = null)
     {

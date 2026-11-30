@@ -346,7 +346,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: String(localized: "语言、启动行为与导入方式")
         case .appearance: String(localized: "应用界面的外观与配色；书页纸色在「阅读」中设置")
-        case .reading: String(localized: "新书的默认排版；单本书可在阅读页 Aa 中单独调整")
+        case .reading: String(localized: "默认排版；单本书可在阅读页 Aa 中单独调整")
         case .foreign: String(localized: "查词、难词注释、生词与离线翻译")
         case .listening: String(localized: "朗读、查词发音与播客音色")
         case .companion: String(localized: "阅读问答与播客撰稿所用的大模型")
@@ -841,18 +841,11 @@ struct SettingsHeading: View {
 
 // MARK: - 通用
 
-private final class TriggerBottomBox {
-    var value: CGFloat = 44
-}
-
 private struct GeneralSettings: View {
     @AppStorage("general.reopenLast") private var reopenLast = true
     @AppStorage("general.keepAwake") private var keepAwake = true
     @State private var langChoice = AppLanguage.chosen
     @State private var langLater = false
-    @State private var langMenuOpen = false
-    @State private var langTriggerBottom: CGFloat = 44
-    @State private var triggerBottomBox = TriggerBottomBox()
 
     private var canRelaunch: Bool {
         let library = SettingsLog.shared.library
@@ -862,17 +855,9 @@ private struct GeneralSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             SettingsCard {
-                MacLanguageCard(
-                    choice: $langChoice,
-                    later: $langLater,
-                    menuOpen: $langMenuOpen,
-                    onTriggerBottomChange: { bottom in
-                        triggerBottomBox.value = bottom
-                        if langMenuOpen, abs(langTriggerBottom - bottom) > 0.5 {
-                            langTriggerBottom = bottom
-                        }
-                    }
-                )
+                SettingsRow(String(localized: "语言"), detail: languageDetail) {
+                    languageMenu
+                }
                 .settingsAnchor(.generalLanguage)
                 SettingsRow(String(localized: "启动时继续上次阅读"), detail: String(localized: "关闭则进入书架")) {
                     SettingsSwitch(isOn: $reopenLast)
@@ -896,38 +881,60 @@ private struct GeneralSettings: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, minHeight: 520, alignment: .top)
-        .coordinateSpace(name: "generalSettings")
-        .overlay(alignment: .topTrailing) {
-            if langMenuOpen {
-                ZStack(alignment: .topTrailing) {
-                    Color.black.opacity(0.001)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(.rect)
-                        .onTapGesture {
-                            withAnimation(YYMotion.quick) { langMenuOpen = false }
-                        }
-                    Button("") {
-                        withAnimation(YYMotion.quick) { langMenuOpen = false }
-                    }
-                    .buttonStyle(.plain)
-                    .frame(width: 0, height: 0)
-                    .opacity(0)
-                    .keyboardShortcut(.cancelAction)
+    }
 
-                    LanguagePaperDropdownMenu(selected: langChoice) { picked in
-                        withAnimation(YYMotion.quick) { langMenuOpen = false }
-                        pickLanguage(picked)
-                    }
-                    .padding(.top, triggerBottomBox.value + 6)
-                    .padding(.trailing, 16)
-                    .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .topTrailing)))
-                }
+    private var languageDetail: String {
+        if langLater {
+            return String(localized: "正在朗读或生成有声书，下次启动时生效")
+        }
+        if langChoice == .system {
+            switch AppLanguage.systemLanguage {
+            case .en: return String(localized: "当前：English · 切换需确认重开，并回到当前页")
+            case .zhHant: return String(localized: "当前：繁體中文 · 切换需确认重开，并回到当前页")
+            default: return String(localized: "当前：简体中文 · 切换需确认重开，并回到当前页")
             }
         }
-        .onChange(of: langMenuOpen) { _, open in
-            if open { langTriggerBottom = triggerBottomBox.value }
+        return String(localized: "切换需确认重开语阅，并回到当前页")
+    }
+
+    private var languageMenu: some View {
+        Menu {
+            languageItem(.zh, title: "简体中文")
+            languageItem(.zhHant, title: "繁體中文")
+            languageItem(.en, title: "English")
+            Divider()
+            languageItem(.system, title: String(localized: "跟随系统") + "（\(AppLanguage.systemDisplayName)）")
+        } label: {
+            HStack(spacing: 6) {
+                Text(langChoice.displayName)
+                    .font(.yy(size: 12.5, weight: .medium))
+                    .foregroundStyle(YYColor.t1)
+                    .lineLimit(1)
+                if langChoice == .system {
+                    Text(AppLanguage.systemDisplayName)
+                        .font(.yy(size: 11))
+                        .foregroundStyle(YYColor.t2)
+                        .lineLimit(1)
+                }
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.yy(size: 9.5, weight: .semibold))
+                    .foregroundStyle(YYColor.t3)
+            }
         }
-        .onDisappear { langMenuOpen = false }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+
+    @ViewBuilder private func languageItem(_ l: AppLanguage, title: String) -> some View {
+        Button {
+            pickLanguage(l)
+        } label: {
+            if langChoice == l {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
     }
 
     private func pickLanguage(_ l: AppLanguage) {
@@ -1260,6 +1267,7 @@ private nonisolated struct DiagonalSplitRule: Shape {
 private struct ReadingSettings: View {
     let library: Library
     @State private var settings = ReaderSettings.standard
+    @State private var defaultScript: Script?
     @AppStorage("reader.twoColumns") private var twoColumns = true
     @AppStorage(PageTurnPrefs.key) private var pageTurnRaw = PageTurn.slide.rawValue
     @AppStorage(PageTurnPrefs.soundKey) private var pageTurnSound = false
@@ -1360,6 +1368,18 @@ private struct ReadingSettings: View {
                     }
                 }
                 .settingsAnchor(.readingFontSize)
+                SettingsRow(String(localized: "书籍的简繁"), detail: String(localized: "已有的书和新加入的书都会按此显示，单本书可在阅读页 Aa 里单独调整"), stackWhenNarrow: true) {
+                    YYSegments(
+                        items: [(Script?.none, String(localized: "原样")), (.some(.simplified), String(localized: "简体")), (.some(.traditional), String(localized: "繁體"))],
+                        selection: Binding(
+                            get: { defaultScript },
+                            set: { setDefaultScript($0) }
+                        ),
+                        small: true
+                    )
+                    .frame(minWidth: 170).fixedSize()
+                }
+                .settingsAnchor(.readingScript)
                 SettingsRow(String(localized: "行距"), stackWhenNarrow: true) {
                     YYSegments(items: [(Double?.some(1.6), String(localized: "紧")), (nil, String(localized: "适中")), (.some(2.2), String(localized: "松"))],
                                selection: Binding(get: { settings.lineHeight }, set: { v in change { $0.lineHeight = v } }), small: true)
@@ -1457,6 +1477,7 @@ private struct ReadingSettings: View {
         }
         .onAppear {
             settings = (try? library.core.readerSettings()) ?? .standard
+            defaultScript = try? library.core.defaultScript()
             row = FontRow.ids()
         }
         .onReceive(NotificationCenter.default.publisher(for: FontRow.changed)) { _ in row = FontRow.ids() }
@@ -1536,6 +1557,13 @@ private struct ReadingSettings: View {
             }
             useFace(fallback)
         }
+    }
+
+    private func setDefaultScript(_ script: Script?) {
+        guard script != defaultScript else { return }
+        defaultScript = script
+        try? library.core.setDefaultScript(script: script)
+        NotificationCenter.default.post(name: .replaceRulesChanged, object: nil)
     }
 
     private func change(_ edit: (inout ReaderSettings) -> Void) {

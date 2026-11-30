@@ -72,6 +72,9 @@
     <Content Include="Assets\L10n\en.json" Condition="Exists('Assets\L10n\en.json')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="Assets\L10n\zh-Hant.json" Condition="Exists('Assets\L10n\zh-Hant.json')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="..\..\android\app\src\main\assets-dict\ecdict.tsv" Condition="Exists('..\..\android\app\src\main\assets-dict\ecdict.tsv')">
       <Link>Assets\Dict\ecdict.tsv</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

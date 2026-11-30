@@ -107,7 +107,11 @@ class MainActivity : ComponentActivity() {
         // Made again for a new language (通用 › 语言): the words, and the core's, in it.
         if (AppLanguage.chinese(this) != L10n.chinese) {
             L10n.load(this)
-            uniffi.yuyue_core.setUiLanguage(if (L10n.chinese) "zh-Hans" else "en")
+            uniffi.yuyue_core.setUiLanguage(when {
+                L10n.traditional -> "zh-Hant"
+                L10n.chinese -> "zh-Hans"
+                else -> "en"
+            })
         }
         if (savedInstanceState == null) handle(intent)
         setContent {

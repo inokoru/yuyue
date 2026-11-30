@@ -28,6 +28,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     case readingPaper
     case readingFont
     case readingFontSize
+    case readingScript
     case readingLineHeight
     case readingLayoutMode
     case readingPageTurnAnimation
@@ -108,10 +109,11 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
         switch self {
         case .generalLanguage, .generalReopenLast, .generalLoginItem, .generalKeepAwake, .generalImport:
             .general
-        case .appearanceMode, .appearanceTint, .appearanceIcon, .appearanceCoverSize, .appearanceShowProgress,
+        case .appearanceMode, .appearanceTint, .appearanceIcon,
+             .appearanceCoverSize, .appearanceShowProgress,
              .appearanceShelfStyle, .appearanceWoodLedge, .appearanceLiquidGlass:
             .appearance
-        case .readingPaper, .readingFont, .readingFontSize, .readingLineHeight, .readingLayoutMode,
+        case .readingPaper, .readingFont, .readingFontSize, .readingScript, .readingLineHeight, .readingLayoutMode,
              .readingPageTurnAnimation, .readingPageTurnSound, .readingTwoColumns, .readingJustify,
              .readingIndent, .readingCompressPunctuation, .readingImmersiveShortcut, .readingImmersiveAlways,
              .readingImmersiveLine, .readingImmersiveMarks, .readingImmersiveHints, .readingImmersiveStill,
@@ -240,9 +242,9 @@ enum SettingsSearchIndex {
             SettingsSearchItem(
                 anchor: .generalLanguage,
                 title: String(localized: "语言"),
-                detail: String(localized: "简体中文、English 或跟随系统"),
+                detail: String(localized: "简体中文、繁體中文、English 或跟随系统"),
                 section: nil,
-                keywords: ["language", "locale", "chinese", "english", "zh", "en", "界面语言", "中文", "英文", "切换语言", "跟随系统"],
+                keywords: ["language", "locale", "chinese", "english", "zh", "en", "界面语言", "中文", "简体", "繁體", "繁体", "英文", "切换语言", "跟随系统"],
                 isPopular: true
             ),
             SettingsSearchItem(
@@ -372,6 +374,14 @@ enum SettingsSearchIndex {
                 detail: String(localized: "调整新书默认正文字号大小"),
                 section: nil,
                 keywords: ["font size", "text size", "typography", "字号", "字体大小", "放大", "缩小"],
+                isPopular: false
+            ),
+            SettingsSearchItem(
+                anchor: .readingScript,
+                title: String(localized: "书籍的简繁"),
+                detail: String(localized: "已有的书和新加入的书都会按此显示，单本书可在阅读页 Aa 里单独调整"),
+                section: nil,
+                keywords: ["script", "simplified", "traditional", "zh-hans", "zh-hant", "简繁", "书籍的简繁", "简体", "繁體", "繁体", "转换"],
                 isPopular: false
             ),
             SettingsSearchItem(

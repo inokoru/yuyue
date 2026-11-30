@@ -54,7 +54,9 @@ const USAGE: &str = "usage:
                                     kept by their question in <library>/llm-cache, asked once)
   yuyue audiobook-letters <library> <book> <emissions.f32> <seconds>
                                    (有声书 without a transcriber: the alignment model's letters as the
-                                    transcript — which book, then each sentence's rough time)";
+                                    transcript — which book, then each sentence's rough time)
+  yuyue zhconv                 (stdin: JSON array of strings; stdout: the same strings in 繁體,
+                                    using the books' ZhHant tables)";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -68,6 +70,9 @@ fn main() -> ExitCode {
 }
 
 fn run(args: &[String]) -> Result<(), String> {
+    if args.first().map(String::as_str) == Some("zhconv") {
+        return zhconv_stdin();
+    }
     let native = args.iter().any(|a| a == "--native");
     let flag_value = |flag: &str| -> Result<Option<String>, String> {
         args.iter()
@@ -820,4 +825,14 @@ fn read_wav(b: &[u8]) -> Option<(Vec<f32>, u32)> {
         at = body + size + (size & 1);
     }
     None
+}
+
+/// Converts a JSON array of Simplified strings to 繁體 on stdout, with the same ZhHant
+/// tables the books use. Used by scripts/l10n-zh-hant.py.
+fn zhconv_stdin() -> Result<(), String> {
+    let raw = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
+    let items: Vec<String> = serde_json::from_str(&raw).map_err(|e| format!("zhconv expects a JSON array of strings: {e}"))?;
+    let out: Vec<String> = items.iter().map(|s| yuyue_core::i18n::zh_to_hant(s)).collect();
+    serde_json::to_writer(std::io::stdout(), &out).map_err(|e| e.to_string())?;
+    Ok(())
 }

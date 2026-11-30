@@ -170,6 +170,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
         if (pageTurnSound) PageTurnSound.prepareSelection(context, pageTurnSoundStyleRaw)
     }
     LaunchedEffect(model, Papers.version, PaperAppearance.version) { model.papersChanged() }
+    LaunchedEffect(model, ScriptSettings.version) { model.defaultScriptChanged() }
     LaunchedEffect(model, bookID) { model.consumeIntent() }
     DisposableEffect(model) {
         // 音量键翻页: on unless reading aloud, when the keys are for the volume.

@@ -479,7 +479,11 @@ object CompanionUsage {
 object Companion {
     /** The language the companion answers in: the interface's. The prompts stay Chinese, and so
      *  do the markers in them (没读到, 接着问) that the replies are read back by. */
-    val replyLanguage: String get() = if (L10n.chinese) "简体中文" else "英文（English）"
+    val replyLanguage: String get() = when {
+        L10n.traditional -> "繁體中文"
+        L10n.chinese -> "简体中文"
+        else -> "英文（English）"
+    }
 
     private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).build()
     private val json = "application/json".toMediaType()

@@ -195,12 +195,12 @@ fun GeneralPage(library: Library, push: (MePage) -> Unit) {
     var reopenLast by rememberPref(General.REOPEN_LAST, General.REOPEN_LAST_DEFAULT)
     val activity = LocalContext.current as android.app.Activity
     var language by remember { mutableStateOf(app.yuyue.AppLanguage.chosen(activity)) }
-    val systemChinese = remember(activity) { app.yuyue.AppLanguage.systemChinese(activity) }
+    val systemLanguage = remember(activity) { app.yuyue.AppLanguage.systemLanguage(activity) }
     YYPage {
         Spacer(Modifier.height(YY.s(12)))
         YYGroup {
             row {
-                LanguageSettingRow(language, systemChinese) { picked ->
+                LanguageSettingRow(language, systemLanguage) { picked ->
                     if (language != picked) {
                         language = picked
                         app.yuyue.AppLanguage.choose(activity, picked)
@@ -226,17 +226,26 @@ fun GeneralPage(library: Library, push: (MePage) -> Unit) {
 
 /** 设置 › 通用 › 语言: warm-paper seal trigger + floating warm-paper dropdown matching macOS. */
 @Composable
-private fun LanguageSettingRow(choice: String, systemChinese: Boolean, pick: (String) -> Unit) {
+private fun LanguageSettingRow(choice: String, systemLanguage: String, pick: (String) -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     val dark = YY.dark
-    val systemName = if (systemChinese) "中文" else "English"
+    val systemName = when (systemLanguage) {
+        app.yuyue.AppLanguage.ZH_HANT -> "繁體中文"
+        app.yuyue.AppLanguage.EN -> "English"
+        else -> "简体中文"
+    }
     val choiceName = when (choice) {
-        app.yuyue.AppLanguage.ZH -> "中文"
+        app.yuyue.AppLanguage.ZH -> "简体中文"
+        app.yuyue.AppLanguage.ZH_HANT -> "繁體中文"
         app.yuyue.AppLanguage.EN -> "English"
         else -> t("跟随系统")
     }
     val subtitle = if (choice == app.yuyue.AppLanguage.SYSTEM) {
-        if (systemChinese) t("当前：中文") else t("当前：English")
+        when (systemLanguage) {
+            app.yuyue.AppLanguage.ZH_HANT -> t("当前：繁體中文")
+            app.yuyue.AppLanguage.EN -> t("当前：English")
+            else -> t("当前：简体中文")
+        }
     } else {
         t("仅用于语阅界面")
     }
@@ -265,7 +274,7 @@ private fun LanguageSettingRow(choice: String, systemChinese: Boolean, pick: (St
         Box {
             Row(
                 Modifier
-                    .width(176.dp)
+                    .width(196.dp)
                     .height(34.dp)
                     .shadow(if (dark) 0.dp else 1.dp, RoundedCornerShape(9.dp), ambientColor = Color.Black.copy(alpha = 0.06f), spotColor = Color.Black.copy(alpha = 0.06f))
                     .clip(RoundedCornerShape(9.dp))
@@ -306,17 +315,26 @@ private fun LanguageSettingRow(choice: String, systemChinese: Boolean, pick: (St
                 tonalElevation = 0.dp,
                 shadowElevation = 12.dp,
                 border = BorderStroke(0.5.dp, menuBorder),
-                modifier = Modifier.width(218.dp),
+                modifier = Modifier.width(228.dp),
             ) {
                 Column(Modifier.padding(horizontal = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     LanguagePaperDropdownRow(
                         language = app.yuyue.AppLanguage.ZH,
-                        title = "中文",
+                        title = "简体中文",
                         detail = t("简体中文界面"),
                         isSelected = choice == app.yuyue.AppLanguage.ZH,
                     ) {
                         menuOpen = false
                         pick(app.yuyue.AppLanguage.ZH)
+                    }
+                    LanguagePaperDropdownRow(
+                        language = app.yuyue.AppLanguage.ZH_HANT,
+                        title = "繁體中文",
+                        detail = t("繁體中文界面"),
+                        isSelected = choice == app.yuyue.AppLanguage.ZH_HANT,
+                    ) {
+                        menuOpen = false
+                        pick(app.yuyue.AppLanguage.ZH_HANT)
                     }
                     LanguagePaperDropdownRow(
                         language = app.yuyue.AppLanguage.EN,
@@ -337,7 +355,11 @@ private fun LanguageSettingRow(choice: String, systemChinese: Boolean, pick: (St
                     LanguagePaperDropdownRow(
                         language = app.yuyue.AppLanguage.SYSTEM,
                         title = t("跟随系统"),
-                        detail = if (systemChinese) t("当前：中文") else t("当前：English"),
+                        detail = when (systemLanguage) {
+                            app.yuyue.AppLanguage.ZH_HANT -> t("当前：繁體中文")
+                            app.yuyue.AppLanguage.EN -> t("当前：English")
+                            else -> t("当前：简体中文")
+                        },
                         isSelected = choice == app.yuyue.AppLanguage.SYSTEM,
                     ) {
                         menuOpen = false
@@ -431,6 +453,13 @@ private fun LanguageSealBadge(language: String, highlighted: Boolean = false, on
                 fontWeight = FontWeight.SemiBold,
                 color = glyphColor,
             )
+            app.yuyue.AppLanguage.ZH_HANT -> Text(
+                "繁",
+                fontFamily = YY.serif,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = glyphColor,
+            )
             app.yuyue.AppLanguage.EN -> Text(
                 "Aa",
                 fontFamily = FontFamily.Serif,
@@ -507,6 +536,7 @@ private fun fontName(f: Font?) = when (f) {
 fun ReadingPage(library: Library, push: (MePage) -> Unit) {
     val context = LocalContext.current
     var settings by remember { mutableStateOf(runCatching { library.core.readerSettings() }.getOrNull()) }
+    var defaultScript by remember { mutableStateOf(runCatching { library.core.defaultScript() }.getOrNull()) }
     var always by rememberPref(ImmersivePrefs.ALWAYS, false)
     var line by rememberPref(ImmersivePrefs.LINE, true)
     var marks by rememberPref(ImmersivePrefs.MARKS, false)
@@ -548,7 +578,7 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
     val followAppearance = app.yuyue.reader.PaperAppearance.follow
     ConfirmHost(asking) { asking = null }
     YYPage {
-        SettingsLead(t("新书的默认排版；单本书可在阅读页 Aa 中单独调整"))
+        SettingsLead(t("默认排版；单本书可在阅读页 Aa 中单独调整"))
         Sample(s, previewPaper, eink, Modifier.padding(top = YY.s(12)))
         Spacer(Modifier.height(YY.s(12)))
         YYGroup {
@@ -649,6 +679,30 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
                     YYSegments(spacings.mapIndexed { i, v -> v to listOf(t("紧"), t("适中"), t("松"))[i] }, s.lineHeight.takeIf { it in spacings },
                         { v -> change { it.copy(lineHeight = v) } }, small = true)
                 })
+            }
+            row {
+                Column(Modifier.padding(vertical = YY.s(6)), verticalArrangement = Arrangement.spacedBy(YY.s(2))) {
+                    Text(t("书籍的简繁"), style = YY.font(11.5f), color = YY.c.t1)
+                    Text(t("已有的书和新加入的书都会按此显示，单本书可在阅读页 Aa 里单独调整"), style = YY.font(10f), color = YY.c.t3)
+                    YYRow(t("书籍的简繁"), trailing = {
+                        YYSegments(
+                            listOf<Pair<uniffi.yuyue_core.Script?, String>>(
+                                null to t("原样"),
+                                uniffi.yuyue_core.Script.SIMPLIFIED to t("简体"),
+                                uniffi.yuyue_core.Script.TRADITIONAL to t("繁體"),
+                            ),
+                            defaultScript,
+                            { v ->
+                                if (v != defaultScript) {
+                                    defaultScript = v
+                                    runCatching { library.core.setDefaultScript(v) }
+                                    app.yuyue.reader.ScriptSettings.changed()
+                                }
+                            },
+                            small = true,
+                        )
+                    })
+                }
             }
         }
         Spacer(Modifier.height(YY.s(12)))

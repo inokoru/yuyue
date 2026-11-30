@@ -6,23 +6,38 @@ import org.json.JSONObject
 /**
  * The interface's words. Code says `t("已导入 %lld 本书", n)`: the Chinese is the key, exactly as
  * in the Apple app's catalog (apple/Yuyue/Localizable.xcstrings), Swift format specifiers and
- * all, so both apps say the same thing. A Chinese system shows the key; any other gets the
- * English from assets/l10n/en.json (made from that catalog by scripts/l10n-android.py).
+ * all, so both apps say the same thing. 简体中文 shows the key; 繁體中文 looks it up in
+ * assets/l10n/zh-Hant.json (scripts/l10n-zh-hant.py, the same ZhHant tables the books use);
+ * any other language gets assets/l10n/en.json (scripts/l10n-android.py).
  */
 object L10n {
-    private var english: Map<String, Any>? = null
+    enum class Kind { Hans, Hant, En }
 
-    /** Whether the interface speaks Chinese, as the core is told too. */
-    var chinese = true
+    private var table: Map<String, Any>? = null
+
+    var kind: Kind = Kind.Hans
         private set
 
+    /** Whether the interface speaks Chinese, as the core is told too. */
+    val chinese: Boolean get() = kind != Kind.En
+
+    val traditional: Boolean get() = kind == Kind.Hant
+
     fun load(context: Context) {
-        chinese = AppLanguage.chinese(context)
-        english = null
-        if (chinese) return
-        val text = context.assets.open("l10n/en.json").bufferedReader().use { it.readText() }
+        kind = when {
+            AppLanguage.traditional(context) -> Kind.Hant
+            AppLanguage.chinese(context) -> Kind.Hans
+            else -> Kind.En
+        }
+        table = null
+        val asset = when (kind) {
+            Kind.Hans -> return
+            Kind.Hant -> "l10n/zh-Hant.json"
+            Kind.En -> "l10n/en.json"
+        }
+        val text = context.assets.open(asset).bufferedReader().use { it.readText() }
         val json = JSONObject(text)
-        english = buildMap {
+        table = buildMap {
             for (key in json.keys()) {
                 when (val v = json.get(key)) {
                     is JSONObject if v.has("subs") -> put(key, Counted(v.getString("text"), v.getJSONObject("subs").let { subs ->
@@ -47,7 +62,7 @@ object L10n {
                 else -> a
             }
         }
-        val found = english?.get(key)
+        val found = table?.get(key)
         val pattern = when (found) {
             is String -> found
             is Counted -> found.pattern(norm)

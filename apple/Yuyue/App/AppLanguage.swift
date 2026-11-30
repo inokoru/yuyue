@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 显示语言: follow the system, or 中文 / English for 语阅 alone.
+/// 显示语言: follow the system, or 简体中文 / 繁體中文 / English for 语阅 alone.
 ///
 /// Kept where macOS and iOS keep a per-app language (`AppleLanguages` in the app's own defaults,
 /// the same setting as System Settings › the app › Language), so both places agree. The strings
@@ -8,7 +8,7 @@ import SwiftUI
 /// itself and the settings window comes back with an ink line sweeping the old words into the new;
 /// on the iPhone the system relaunches it, and the first screen gets the same sweep.
 enum AppLanguage: String, CaseIterable, Identifiable {
-    case system, zh, en
+    case system, zh, zhHant, en
 
     var id: String { rawValue }
 
@@ -20,6 +20,18 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     private static var cachedSystemLanguage: AppLanguage?
     private static var observingLocale = false
 
+    /// zh-Hant / zh-TW / zh-HK / zh-MO (and similar) are Traditional; other zh tags are Simplified.
+    nonisolated static func isTraditional(tag: String) -> Bool {
+        let t = tag.replacingOccurrences(of: "_", with: "-").lowercased()
+        return t.hasPrefix("zh-hant") || t.hasPrefix("zh-tw") || t.hasPrefix("zh-hk") || t.hasPrefix("zh-mo")
+    }
+
+    nonisolated static func from(tag: String) -> AppLanguage {
+        if tag.lowercased().hasPrefix("en") { return .en }
+        if isTraditional(tag: tag) { return .zhHant }
+        return .zh
+    }
+
     /// What was chosen.
     static var chosen: AppLanguage {
         if let cachedChosen { return cachedChosen }
@@ -27,7 +39,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         if let bundle = Bundle.main.bundleIdentifier,
            let langs = UserDefaults.standard.persistentDomain(forName: bundle)?[key] as? [String],
            let first = langs.first {
-            resolved = first.hasPrefix("en") ? .en : .zh
+            resolved = from(tag: first)
         } else {
             resolved = .system
         }
@@ -42,14 +54,15 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         switch l {
         case .system: UserDefaults.standard.removeObject(forKey: key)
         case .zh: UserDefaults.standard.set(["zh-Hans"], forKey: key)
+        case .zhHant: UserDefaults.standard.set(["zh-Hant"], forKey: key)
         case .en: UserDefaults.standard.set(["en"], forKey: key)
         }
         NotificationCenter.default.post(name: changed, object: nil)
     }
 
     /// The language the app is showing now.
-    static let running: AppLanguage = {
-        Bundle.main.preferredLocalizations.first?.hasPrefix("en") == true ? .en : .zh
+    nonisolated static let running: AppLanguage = {
+        from(tag: Bundle.main.preferredLocalizations.first ?? "zh-Hans")
     }()
 
     /// The system's own language, as far as 语阅 has it.
@@ -62,8 +75,15 @@ enum AppLanguage: String, CaseIterable, Identifiable {
             }
         }
         let global = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?[key] as? [String] ?? Locale.preferredLanguages
+        // Prefer the bundle's pick once zh-Hant is in the catalog; also honour a Traditional
+        // system tag if the compiled bundle has not picked it up yet.
+        if let raw = global.first, isTraditional(tag: raw) {
+            let resolved = AppLanguage.zhHant
+            cachedSystemLanguage = resolved
+            return resolved
+        }
         let pick = Bundle.preferredLocalizations(from: availableLocalizations, forPreferences: global).first
-        let resolved: AppLanguage = pick?.hasPrefix("en") == true ? .en : .zh
+        let resolved = from(tag: pick ?? "zh-Hans")
         cachedSystemLanguage = resolved
         return resolved
     }
@@ -74,13 +94,18 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     var displayName: String {
         switch self {
         case .system: String(localized: "跟随系统")
-        case .zh: "中文"
+        case .zh: "简体中文"
+        case .zhHant: "繁體中文"
         case .en: "English"
         }
     }
 
     static var systemDisplayName: String {
-        systemLanguage == .en ? "English" : "中文"
+        switch systemLanguage {
+        case .en: "English"
+        case .zhHant: "繁體中文"
+        default: "简体中文"
+        }
     }
 
     /// Title shown in the restart confirmation alert on macOS and iOS.
@@ -89,7 +114,9 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         case .system:
             String(localized: "跟随系统（\(systemDisplayName)）")
         case .zh:
-            "中文"
+            "简体中文"
+        case .zhHant:
+            "繁體中文"
         case .en:
             "English"
         }
@@ -293,7 +320,7 @@ struct MacLanguageCard: View {
                 }
                 .padding(.leading, 6)
                 .padding(.trailing, 10)
-                .frame(width: 180, height: 32)
+                .frame(width: 200, height: 32)
                 .background(triggerFill, in: .rect(cornerRadius: 9, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -350,9 +377,14 @@ struct MacLanguageCard: View {
             return String(localized: "正在朗读或生成有声书，下次启动时生效")
         }
         if choice == .system {
-            return AppLanguage.systemLanguage == .en
-                ? String(localized: "当前：English · 切换需确认重开，并回到当前页")
-                : String(localized: "当前：中文 · 切换需确认重开，并回到当前页")
+            switch AppLanguage.systemLanguage {
+            case .en:
+                return String(localized: "当前：English · 切换需确认重开，并回到当前页")
+            case .zhHant:
+                return String(localized: "当前：繁體中文 · 切换需确认重开，并回到当前页")
+            default:
+                return String(localized: "当前：简体中文 · 切换需确认重开，并回到当前页")
+            }
         }
         return String(localized: "切换需确认重开语阅，并回到当前页")
     }
@@ -375,12 +407,21 @@ struct LanguagePaperDropdownMenu: View {
         VStack(alignment: .leading, spacing: 2) {
             LanguagePaperDropdownRow(
                 language: .zh,
-                title: "中文",
+                title: "简体中文",
                 detail: String(localized: "简体中文界面"),
                 isSelected: selected == .zh,
                 tint: tint
             ) {
                 pick(.zh)
+            }
+            LanguagePaperDropdownRow(
+                language: .zhHant,
+                title: "繁體中文",
+                detail: String(localized: "繁體中文界面"),
+                isSelected: selected == .zhHant,
+                tint: tint
+            ) {
+                pick(.zhHant)
             }
             LanguagePaperDropdownRow(
                 language: .en,
@@ -399,9 +440,13 @@ struct LanguagePaperDropdownMenu: View {
             LanguagePaperDropdownRow(
                 language: .system,
                 title: String(localized: "跟随系统"),
-                detail: AppLanguage.systemLanguage == .en
-                    ? String(localized: "当前：English")
-                    : String(localized: "当前：中文"),
+                detail: {
+                    switch AppLanguage.systemLanguage {
+                    case .en: String(localized: "当前：English")
+                    case .zhHant: String(localized: "当前：繁體中文")
+                    default: String(localized: "当前：简体中文")
+                    }
+                }(),
                 isSelected: selected == .system,
                 tint: tint
             ) {
@@ -409,7 +454,7 @@ struct LanguagePaperDropdownMenu: View {
             }
         }
         .padding(5)
-        .frame(width: 218, alignment: .leading)
+        .frame(width: 228, alignment: .leading)
         // Solid paper: --menu-bg is opaque, so nothing behind shows through.
         .background(scheme == .dark ? Color(yy: YYRGBA(38, 39, 43)) : Color(yy: YYRGBA(252, 251, 248)), in: .rect(cornerRadius: 12, style: .continuous))
         .overlay {
@@ -534,6 +579,9 @@ struct LanguageSealBadge: View {
             case .zh:
                 Text(verbatim: "文")
                     .font(YYUI.serif(11.5, .semibold))
+            case .zhHant:
+                Text(verbatim: "繁")
+                    .font(YYUI.serif(10.5, .semibold))
             case .en:
                 Text(verbatim: "Aa")
                     .font(.system(size: 11, weight: .semibold, design: .serif).italic())
@@ -599,7 +647,7 @@ struct LanguageMark: Shape {
         case .system:
             p.addRoundedRect(in: CGRect(x: 10.5, y: 5, width: 13, height: 24), cornerSize: CGSize(width: 3.5, height: 3.5))
             p.move(to: CGPoint(x: 15.5, y: 25.5)); p.addLine(to: CGPoint(x: 18.5, y: 25.5))
-        case .zh:
+        case .zh, .zhHant:
             p.move(to: CGPoint(x: 17, y: 5.5)); p.addLine(to: CGPoint(x: 17, y: 9))
             p.move(to: CGPoint(x: 8, y: 12.5)); p.addLine(to: CGPoint(x: 26, y: 12.5))
             p.move(to: CGPoint(x: 22.5, y: 12.5))

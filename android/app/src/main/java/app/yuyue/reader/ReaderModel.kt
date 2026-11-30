@@ -830,6 +830,14 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     }
 
     /** 我的纸 changed: the page on one takes its new colours. */
+    fun defaultScriptChanged() {
+        script = runCatching { core.bookScript(bookID) }.getOrNull()
+        detail = runCatching { core.book(bookID) }.getOrNull() ?: detail
+        player?.textsChanged()
+        pager.reload()
+        if (query.isNotEmpty()) search()
+    }
+
     fun papersChanged() {
         if (previewing == null) apply(settings)
     }
@@ -1458,4 +1466,12 @@ data class SleepReturn(val spot: app.yuyue.speech.Player.Spot, val chapter: Stri
             return if (first.length < title.length && first.length <= 8) first else title.take(12)
         }
     }
+}
+
+
+/** Bumps when the global 简繁 default changes, so open books still following it reload. */
+object ScriptSettings {
+    var version by mutableIntStateOf(0)
+        private set
+    fun changed() { version++ }
 }

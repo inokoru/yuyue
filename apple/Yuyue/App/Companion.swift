@@ -667,7 +667,10 @@ enum Companion {
     /// The language the companion answers in: the interface's. The prompts stay Chinese, and so
     /// do the markers in them (没读到, 接着问) that the replies are read back by.
     nonisolated static var replyLanguage: String {
-        (Bundle.main.preferredLocalizations.first ?? "zh").hasPrefix("zh") ? "简体中文" : "英文（English）"
+        let tag = Bundle.main.preferredLocalizations.first ?? "zh-Hans"
+        if tag.hasPrefix("en") { return "英文（English）" }
+        if AppLanguage.isTraditional(tag: tag) { return "繁體中文" }
+        return "简体中文"
     }
 
     /// `maxTokens`: how long the answer may be; 播客's script is longer than 书伴's answers.

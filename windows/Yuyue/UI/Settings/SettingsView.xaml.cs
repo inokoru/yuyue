@@ -125,7 +125,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
     [
         (null, "general", "通用", "语言、启动行为与导入方式", "sliders"),
         (null, "appearance", "外观", "应用界面的外观与配色；书页纸色在「阅读」中设置", "sun"),
-        ("阅读与朗读", "reading", "阅读", "新书的默认排版；单本书可在阅读页 Aa 中单独调整", "book-open"),
+        ("阅读与朗读", "reading", "阅读", "默认排版；单本书可在阅读页 Aa 中单独调整", "book-open"),
         (null, "foreign", "外文", "查词、难词注释、生词与离线翻译", "char-book"),
         (null, "listening", "朗读", "朗读、查词发音与播客音色", "headphones"),
         ("连接", "companion", "书伴", "阅读问答与播客撰稿所用的大模型", "bubble-lines"),
@@ -649,7 +649,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
             nameof(DevicePrefs.ThemeMode) => s switch { "light" => L10n.T("浅色"), "dark" => L10n.T("深色"), _ => L10n.T("跟随系统") },
             nameof(DevicePrefs.AppIconId) => L10n.T(ThemeHelper.GetAppIconTitle(s)),
             nameof(DevicePrefs.ForeignAccent) => s == "us" ? L10n.T("美音 (US)") : L10n.T("英音 (UK)"),
-            nameof(DevicePrefs.UiLanguage) => s switch { "zh-Hans" => "中文", "en" => "English", _ => L10n.T("跟随系统") },
+            nameof(DevicePrefs.UiLanguage) => s switch { "zh-Hans" => "简体中文", "zh-Hant" => "繁體中文", "en" => "English", _ => L10n.T("跟随系统") },
             nameof(DevicePrefs.CloseWindowBehavior) => s switch { "always_tray" => L10n.T("最小化到托盘"), "exit" => L10n.T("直接退出"), _ => L10n.T("听书时到托盘") },
             nameof(DevicePrefs.ReaderSpaceAction) => s == "listen" ? L10n.T("朗读/暂停") : L10n.T("智能空格"),
             nameof(DevicePrefs.SyncMethod) => s switch { "webdav" => "WebDAV", "folder" => L10n.T("同步文件夹"), "gdrive" => "Google Drive", _ => L10n.T("关闭") },

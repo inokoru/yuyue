@@ -6,6 +6,7 @@
   l10n-apple.py FILE.json  writes the English in FILE.json (key -> English) into the catalog
 
 Run `xcodebuild -exportLocalizations …` (or build in Xcode) first, so new keys are in the catalog.
+After adding new zh-Hans keys, run `python3 scripts/l10n-zh-hant.py` to refresh 繁體中文.
 """
 import glob, json, os, re, sys
 

@@ -704,5 +704,7 @@
   "已启用 · %@": "Active · %@",
   "仍在使用「%@」": "Still using “%@”",
   "未选用": "Not selected",
-  "角色「%@」：%@": "Character “%@”: %@"
+  "角色「%@」：%@": "Character “%@”: %@",
+  "书籍的简繁": "Chinese Script for Books",
+  "已有的书和新加入的书都会按此显示，单本书可在阅读页 Aa 里单独调整": "Applies to existing and new Chinese books; a book can still be overridden in Reader Aa"
 }

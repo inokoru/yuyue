@@ -1442,7 +1442,7 @@ public sealed partial class ReaderPaneView
         try
         {
             string tr = await _library.Companion.ChatAsync(
-                $"请把下面这句准确自然地译为简体中文（若是中文则译为英文），只输出译文：\n\n{orig}",
+                $"请把下面这句准确自然地译为{(L10n.IsTraditional ? "繁體中文" : "简体中文")}（若是中文则译为英文），只输出译文：\n\n{orig}",
                 "你是专业的文学翻译家，只输出译文正文。");
             if (_disposed || ct.IsCancellationRequested || SentenceCard.Visibility != Visibility.Visible) return;
             SentenceLoadingRow.Visibility = Visibility.Collapsed;
@@ -1491,7 +1491,7 @@ public sealed partial class ReaderPaneView
     /// <summary>Foreign books translate to Chinese; Chinese books (e.g. 文言) translate to modern 白话 under a separate key.</summary>
     private string TranslationCacheKey(uint section, int last, string text) =>
         IsForeignBook()
-            ? $"{section}|{last}|{HashText32(text):X8}"
+            ? $"{(L10n.IsTraditional ? "zh-Hant" : "zh-Hans")}|{section}|{last}|{HashText32(text):X8}"
             : $"zh-baihua|{section}|{last}|{HashText32(text):X8}";
 
     private Dictionary<string, string> LoadTranslationCache()
@@ -1549,18 +1549,19 @@ public sealed partial class ReaderPaneView
             return;
         }
 
+        string chinese = L10n.IsTraditional ? "繁體中文" : "简体中文";
         string singlePrompt = toBaihua
             ? "把下面这段原文译为通顺自然的现代简体白话文（若已是明白晓畅的现代汉语，则简明释义或保持通顺直译），只输出译文，不要加任何解释：\n\n"
-            : "请把下面这段外文准确自然地译为简体中文，只输出译文正文，不要加任何解释：\n\n";
+            : $"请把下面这段外文准确自然地译为{chinese}，只输出译文正文，不要加任何解释：\n\n";
         string singleSystem = toBaihua
             ? "你是精通古今汉语的学者，译文准确、通顺、贴合原意。"
             : "你是专业的文学翻译家，译文信达雅、贴合原文语境。";
         string batchPrompt = toBaihua
             ? "把下面按编号排列的原文逐段译为通顺自然的现代简体白话文（若某段已是明白晓畅的现代汉语，则简明释义或保持通顺直译）。严格保留每段开头的 [编号] 标记，每段译文对应一个编号，不要遗漏、合并或输出额外说明："
-            : "请将以下按 [1]、[2]… 编号的外文段落逐段准确自然地译为简体中文。严格按相同编号 `[1] 译文`、`[2] 译文` 分段输出，不要遗漏或合并，不要加解释：";
+            : $"请将以下按 [1]、[2]… 编号的外文段落逐段准确自然地译为{chinese}。严格按相同编号 `[1] 译文`、`[2] 译文` 分段输出，不要遗漏或合并，不要加解释：";
         string batchSystem = toBaihua
             ? "你是精通古今汉语的学者，严格保持对应编号输出现代白话译文。"
-            : "你是专业的文学翻译家，严格保持对应编号输出简体中文译文。";
+            : $"你是专业的文学翻译家，严格保持对应编号输出{chinese}译文。";
 
         for (int offset = 0; offset < uncached.Count; offset += 4)
         {

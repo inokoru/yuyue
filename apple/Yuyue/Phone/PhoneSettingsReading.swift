@@ -373,6 +373,7 @@ struct PhoneReading: View {
     let library: Library
     @Environment(\.colorScheme) private var scheme
     @State private var settings = ReaderSettings.standard
+    @State private var defaultScript: Script?
     @AppStorage(ImmersivePrefs.alwaysKey) private var immersiveAlways = false
     @AppStorage(ImmersivePrefs.lineKey) private var immersiveLine = true
     @AppStorage(ImmersivePrefs.marksKey) private var immersiveMarks = false
@@ -394,7 +395,7 @@ struct PhoneReading: View {
     var body: some View {
         let resolved = PaperAppearance.shared.resolve(settings)
         YYPage {
-            PhoneSettingsLead(String(localized: "新书的默认排版；单本书可在阅读页 Aa 中单独调整"))
+            PhoneSettingsLead(String(localized: "默认排版；单本书可在阅读页 Aa 中单独调整"))
             sample.padding(.top, YYUI.s(12))
             YYGroup {
                 VStack(alignment: .leading, spacing: YYUI.s(6)) {
@@ -476,6 +477,19 @@ struct PhoneReading: View {
                     YYSegments(items: [(Double?.some(1.6), String(localized: "紧")), (nil, String(localized: "适中")), (.some(2.2), String(localized: "松"))],
                                selection: Binding(get: { settings.lineHeight }, set: { v in change { $0.lineHeight = v } }), small: true)
                         .fixedSize()
+                }
+                VStack(alignment: .leading, spacing: YYUI.s(2)) {
+                    Text(String(localized: "书籍的简繁")).font(YYUI.font(11.5)).foregroundStyle(YYColor.t1)
+                    Text(String(localized: "已有的书和新加入的书都会按此显示，单本书可在阅读页 Aa 里单独调整")).font(YYUI.font(10)).foregroundStyle(YYColor.t3)
+                }
+                .padding(.top, YYUI.s(4))
+                YYRow(title: String(localized: "书籍的简繁")) {
+                    YYSegments(
+                        items: [(Script?.none, String(localized: "原样")), (.some(.simplified), String(localized: "简体")), (.some(.traditional), String(localized: "繁體"))],
+                        selection: Binding(get: { defaultScript }, set: { setDefaultScript($0) }),
+                        small: true
+                    )
+                    .fixedSize()
                 }
             }
             .padding(.top, YYUI.s(12))
@@ -597,7 +611,10 @@ struct PhoneReading: View {
         }
         .navigationTitle("阅读")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { settings = (try? library.core.readerSettings()) ?? .standard }
+        .onAppear {
+            settings = (try? library.core.readerSettings()) ?? .standard
+            defaultScript = try? library.core.defaultScript()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .readerSettingsChanged)) { _ in
             settings = (try? library.core.readerSettings()) ?? settings
         }
@@ -707,6 +724,13 @@ struct PhoneReading: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: YYUI.s(6)), count: columns), spacing: YYUI.s(6)) { content() }
         }
         .padding(.vertical, YYUI.s(12))
+    }
+
+    private func setDefaultScript(_ script: Script?) {
+        guard script != defaultScript else { return }
+        defaultScript = script
+        try? library.core.setDefaultScript(script: script)
+        NotificationCenter.default.post(name: .replaceRulesChanged, object: nil)
     }
 
     private func change(_ edit: (inout ReaderSettings) -> Void) {
@@ -939,8 +963,6 @@ struct PhoneGeneral: View {
     @Environment(\.colorScheme) private var scheme
 
     @State private var language = AppLanguage.chosen
-    @State private var langMenuOpen = false
-    @State private var langTriggerRect: CGRect = .zero
     @State private var pendingLanguage: AppLanguage?
 
     private var tint: YYTint { YYTint.all.first { $0.id == tintID } ?? .byDefault }
@@ -981,30 +1003,6 @@ struct PhoneGeneral: View {
                 .buttonStyle(.plain)
             }
         }
-        .coordinateSpace(name: "phoneGeneral")
-        .overlay {
-            if langMenuOpen {
-                Color.black.opacity(0.001)
-                    .ignoresSafeArea()
-                    .contentShape(.rect)
-                    .onTapGesture {
-                        withAnimation(YYMotion.quick) { langMenuOpen = false }
-                    }
-            }
-        }
-        .overlay(alignment: .topLeading) {
-            if langMenuOpen {
-                LanguagePaperDropdownMenu(selected: language) { picked in
-                    withAnimation(YYMotion.quick) { langMenuOpen = false }
-                    pickLanguage(picked)
-                }
-                .offset(
-                    x: max(12, langTriggerRect.maxX - 218),
-                    y: langTriggerRect.maxY + 6
-                )
-                .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .topTrailing)))
-            }
-        }
         .alert(
             pendingLanguage.map(AppLanguage.restartPromptTitle(for:)) ?? "",
             isPresented: Binding(
@@ -1022,14 +1020,20 @@ struct PhoneGeneral: View {
                 pendingLanguage = nil
             }
         } message: { pending in
-            Text(pending.effective == .en
-                 ? String(localized: "下次打开语阅换成 English。想现在就换：从后台划掉语阅，再打开。")
-                 : String(localized: "下次打开语阅换成简体中文。想现在就换：从后台划掉语阅，再打开。"))
+            Text({
+                switch pending.effective {
+                case .en:
+                    String(localized: "下次打开语阅换成 English。想现在就换：从后台划掉语阅，再打开。")
+                case .zhHant:
+                    String(localized: "下次打开语阅换成繁體中文。想现在就换：从后台划掉语阅，再打开。")
+                default:
+                    String(localized: "下次打开语阅换成简体中文。想现在就换：从后台划掉语阅，再打开。")
+                }
+            }())
         }
         .navigationTitle("通用")
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.selection, trigger: language)
-        .onDisappear { langMenuOpen = false }
     }
 
     private func pickLanguage(_ picked: AppLanguage) {
@@ -1054,50 +1058,38 @@ struct PhoneGeneral: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: YYUI.s(8))
-            Button {
-                withAnimation(YYMotion.quick) { langMenuOpen.toggle() }
+            Menu {
+                languageItem(.zh, title: "简体中文")
+                languageItem(.zhHant, title: "繁體中文")
+                languageItem(.en, title: "English")
+                Divider()
+                languageItem(.system, title: String(localized: "跟随系统") + "（\(AppLanguage.systemDisplayName)）")
             } label: {
-                HStack(spacing: 8) {
-                    LanguageSealBadge(language: language, onTrigger: true, tint: tint)
+                HStack(spacing: 6) {
                     Text(language.displayName)
                         .font(.yy(size: 12.5, weight: .medium))
                         .foregroundStyle(YYColor.t1)
                         .lineLimit(1)
                     if language == .system {
                         Text(AppLanguage.systemDisplayName)
-                            .font(.yy(size: 10.5, weight: .medium))
+                            .font(.yy(size: 11))
                             .foregroundStyle(YYColor.t2)
                             .lineLimit(1)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(systemTagFill, in: .capsule)
                     }
-                    Spacer(minLength: 4)
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.yy(size: 9.5, weight: .semibold))
                         .foregroundStyle(YYColor.t3)
                 }
-                .padding(.leading, 6)
-                .padding(.trailing, 10)
-                .frame(width: 176, height: 34)
-                .background(triggerFill, in: .rect(cornerRadius: 9, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(triggerBorder, lineWidth: langMenuOpen ? 1 : 0.5)
-                }
-                .shadow(color: .black.opacity(scheme == .dark ? 0.22 : 0.03), radius: 1.5, y: 1)
-                .contentShape(.rect(cornerRadius: 9, style: .continuous))
             }
-            .buttonStyle(YYPressStyle(scale: 0.98))
-            .onGeometryChange(for: CGRect.self) { proxy in
-                proxy.frame(in: .named("phoneGeneral"))
-            } action: { rect in
-                langTriggerRect = rect
-            }
-            .animation(YYMotion.quick, value: langMenuOpen)
         }
         .padding(.vertical, YYUI.s(8))
         .frame(minHeight: YYUI.s(42))
+    }
+
+    @ViewBuilder private func languageItem(_ l: AppLanguage, title: String) -> some View {
+        Button { pickLanguage(l) } label: {
+            if language == l { Label(title, systemImage: "checkmark") } else { Text(title) }
+        }
     }
 
     private var languageSubtitle: String {
@@ -1105,27 +1097,17 @@ struct PhoneGeneral: View {
             return String(localized: "待重开语阅后生效")
         }
         if language == .system {
-            return AppLanguage.systemLanguage == .en
-                ? String(localized: "当前：English · 切换需重新打开语阅")
-                : String(localized: "当前：中文 · 切换需重新打开语阅")
+            switch AppLanguage.systemLanguage {
+            case .en:
+                return String(localized: "当前：English · 切换需重新打开语阅")
+            case .zhHant:
+                return String(localized: "当前：繁體中文 · 切换需重新打开语阅")
+            default:
+                return String(localized: "当前：简体中文 · 切换需重新打开语阅")
+            }
         }
         return String(localized: "切换需重新打开语阅")
     }
-
-    private var triggerFill: Color {
-        if scheme == .dark {
-            return langMenuOpen ? Color(yy: YYRGBA(48, 50, 55)) : YYColor.inset
-        }
-        return langMenuOpen ? YYColor.card : YYColor.bg
-    }
-
-    private var triggerBorder: Color {
-        if langMenuOpen { return tint.edge }
-        return scheme == .dark ? Color.white.opacity(0.10) : Color(yy: YYRGBA(80, 65, 45, 0.14))
-    }
-
-    private var systemTagFill: Color {
-        scheme == .dark ? Color.white.opacity(0.09) : Color(yy: YYRGBA(42, 43, 46, 0.06))
-    }
 }
+
 #endif

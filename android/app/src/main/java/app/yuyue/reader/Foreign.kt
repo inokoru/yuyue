@@ -113,22 +113,37 @@ object ForeignPrefs {
 
 /** 书伴逐段译文对照（含外文译中、文言译现代白话）与按章本地缓存. */
 object ParagraphTranslation {
-    enum class Target(val htmlLang: String, val cacheTag: String, val systemPrompt: String) {
-        ZhModern(
-            htmlLang = "zh-Hans",
-            cacheTag = "zh-baihua",
-            systemPrompt = "把下面按编号排列的原文逐段译为通顺自然的现代简体白话文（若某段已是明白晓畅的现代汉语，则简明释义或保持通顺直译）。严格保留每段开头的 [编号] 标记，每段译文对应一个编号，不要遗漏、合并或输出额外说明。",
-        ),
-        ZhHans(
-            htmlLang = "zh-Hans",
-            cacheTag = "zh-Hans",
-            systemPrompt = "把下面按编号排列的原文逐段准确、自然地译为简体中文。严格保留每段开头的 [编号] 标记，每段译文对应一个编号，不要遗漏、合并或输出额外说明。",
-        ),
-        En(
-            htmlLang = "en",
-            cacheTag = "en",
-            systemPrompt = "Translate each numbered paragraph below naturally and accurately into English. Strictly keep the leading [number] marker for each paragraph, one translation per number, without merging, skipping, or adding extra commentary.",
-        ),
+    enum class Target {
+        ZhModern,
+        ZhHans,
+        En,
+        ;
+
+        val htmlLang: String
+            get() = when (this) {
+                ZhModern -> "zh-Hans"
+                ZhHans -> if (app.yuyue.L10n.traditional) "zh-Hant" else "zh-Hans"
+                En -> "en"
+            }
+
+        val cacheTag: String
+            get() = when (this) {
+                ZhModern -> "zh-baihua"
+                ZhHans -> if (app.yuyue.L10n.traditional) "zh-Hant" else "zh-Hans"
+                En -> "en"
+            }
+
+        val systemPrompt: String
+            get() = when (this) {
+                ZhModern ->
+                    "把下面按编号排列的原文逐段译为通顺自然的现代简体白话文（若某段已是明白晓畅的现代汉语，则简明释义或保持通顺直译）。严格保留每段开头的 [编号] 标记，每段译文对应一个编号，不要遗漏、合并或输出额外说明。"
+                ZhHans -> {
+                    val chinese = if (app.yuyue.L10n.traditional) "繁體中文" else "简体中文"
+                    "把下面按编号排列的原文逐段准确、自然地译为${chinese}。严格保留每段开头的 [编号] 标记，每段译文对应一个编号，不要遗漏、合并或输出额外说明。"
+                }
+                En ->
+                    "Translate each numbered paragraph below naturally and accurately into English. Strictly keep the leading [number] marker for each paragraph, one translation per number, without merging, skipping, or adding extra commentary."
+            }
     }
 
     fun target(texts: List<String>, bookLanguage: String?, uiChinese: Boolean): Target {
@@ -800,7 +815,8 @@ fun TranslateSheet(model: ReaderModel, text: String, recheck: Int, openSettings:
             result = TranslationResult.Loading
             result = try {
                 val hasHan = trimmed.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
-                val target = if (hasHan) "English" else if (app.yuyue.L10n.chinese) "简体中文" else if (model.detail?.summary?.language?.lowercase()?.startsWith("en") == true) "简体中文" else "English"
+                val chinese = if (app.yuyue.L10n.traditional) "繁體中文" else "简体中文"
+                val target = if (hasHan) "English" else if (app.yuyue.L10n.chinese) chinese else if (model.detail?.summary?.language?.lowercase()?.startsWith("en") == true) chinese else "English"
                 val sys = "Translate the following excerpt naturally and accurately into $target. Output only the translation."
                 TranslationResult.Done(Companion.answer(cfg, sys, trimmed), cfg.provider.title)
             } catch (e: Exception) {

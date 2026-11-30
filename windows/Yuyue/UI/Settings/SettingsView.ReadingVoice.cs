@@ -216,6 +216,28 @@ public sealed partial class SettingsView
         };
         PageBodyStack.Children.Add(szCard);
 
+        Script? curDefault = null;
+        try { curDefault = _library.Core.DefaultScript(); } catch { }
+        string scriptKey = curDefault switch { Script.Simplified => "simp", Script.Traditional => "trad", _ => "orig" };
+        var scriptSeg = YYChrome.MakeSegmentedBar(
+            [("orig", "原样"), ("simp", "简体"), ("trad", "繁體")],
+            scriptKey,
+            cap =>
+            {
+                Script? next = cap switch { "simp" => Script.Simplified, "trad" => Script.Traditional, _ => null };
+                try { _library.Core.SetDefaultScript(next); } catch { }
+                App.CurrentApp.BroadcastReaderSettingsChanged();
+            },
+            dark,
+            fontSize: 12,
+            height: 32);
+        PageBodyStack.Children.Add(new FluentSettingsCard(
+            "书籍的简繁",
+            "已有的书和新加入的书都会按此显示，单本书可在阅读页 Aa 里单独调整",
+            "a-wen",
+            scriptSeg,
+            dark: dark));
+
         var lhSlider = new Slider { Width = 180, Minimum = 1.4, Maximum = 2.6, StepFrequency = 0.1, Value = rs.LineHeight ?? 1.9 };
         var lhCard = new FluentSettingsCard("行距", $"{(rs.LineHeight ?? 1.9):0.0}", "list", lhSlider, dark: dark);
         lhSlider.ValueChanged += (_, args) =>

@@ -402,7 +402,7 @@ enum VoiceBook: String, CaseIterable, Identifiable {
     /// Default tab matching the effective app UI language (respecting any `AppLanguage` override and system preference).
     static var defaultForUI: VoiceBook {
         switch AppLanguage.chosen {
-        case .zh:
+        case .zh, .zhHant:
             return .zh
         case .en:
             return .en
@@ -413,7 +413,7 @@ enum VoiceBook: String, CaseIterable, Identifiable {
             if let effective {
                 return effective.lowercased().hasPrefix("zh") ? .zh : .en
             }
-            return AppLanguage.running == .zh ? .zh : .en
+            return AppLanguage.running == .en ? .en : .zh
         }
     }
 

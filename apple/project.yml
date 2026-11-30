@@ -8,6 +8,8 @@ options:
     iOS: "17.0"
     macOS: "14.0"
   developmentLanguage: zh-Hans
+  # String Catalog localizations (no .lproj folders). XcodeGen puts these in knownRegions.
+  localizations: [en, zh-Hans, zh-Hant]
   createIntermediateGroups: true
   groupSortPosition: top
 

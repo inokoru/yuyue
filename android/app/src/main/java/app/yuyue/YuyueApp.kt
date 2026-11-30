@@ -21,7 +21,11 @@ class YuyueApp : Application() {
         lap("keys")
         L10n.load(this)
         // The core's own words (errors, 常用规则, a chapter's 读/听 line) in the interface's language.
-        setUiLanguage(if (L10n.chinese) "zh-Hans" else "en")
+        setUiLanguage(when {
+            L10n.traditional -> "zh-Hant"
+            L10n.chinese -> "zh-Hans"
+            else -> "en"
+        })
         lap("l10n")
         library = Library(this)
         app.yuyue.reader.EInk.checkDevice()

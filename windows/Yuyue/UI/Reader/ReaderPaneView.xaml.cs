@@ -27,6 +27,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private ITabContent? _ownerTab;
     private readonly LibraryService _library;
     private readonly string _bookId;
+    private Script? _appliedScript;
     private readonly bool _isSecondarySplitPane;
 
     private BookDetail _detail = null!;
@@ -283,6 +284,14 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                 && !_settings.FontFace.StartsWith("local:", StringComparison.OrdinalIgnoreCase));
 
         ApplyPaperAndChrome();
+        Script? nowScript = null;
+        try { nowScript = _library.Core.BookScript(_bookId); } catch { }
+        bool scriptChanged = nowScript != _appliedScript;
+        if (scriptChanged)
+        {
+            ApplyOpenBookScript(nowScript);
+            return;
+        }
         if (faceChanged && usesManagedFontFace && _pager.IsInitialized)
         {
             _pendingJumpSentence = CurrentReadingSentence();
@@ -291,6 +300,28 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             return;
         }
         PushSettingsToReader(save: false);
+    }
+
+    /// <summary>
+    /// Refresh the open book after its effective 简繁 changes: pages, spoken text,
+    /// chapter titles, and an in-book search already in flight. The file is unchanged.
+    /// </summary>
+    private void ApplyOpenBookScript(Script? nowScript)
+    {
+        _appliedScript = nowScript;
+        try { _detail = _library.GetBookDetail(_bookId); } catch { }
+        DramaSynthService.InvalidateCast(_bookId);
+        if (_pager.IsInitialized)
+        {
+            _pendingJumpSentence = CurrentReadingSentence();
+            _pendingEndOfSection = false;
+            LoadSection(_currentSection, forceReload: true);
+        }
+        if (!string.IsNullOrEmpty(_inBookSearchQuery))
+            RunInBookSearch(_inBookSearchQuery);
+        else if (_leftPaneOpen)
+            RenderLeftPane();
+        UpdateHeaderAndStatus();
     }
 
     public void ReloadVoicePrefs()
@@ -1630,17 +1661,28 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                 v => { _settings = _settings with { Justify = v switch { "on" => true, "off" => false, _ => null } }; PushSettingsToReader(save: true); },
                 dark, fontSize: 11.5, height: 28)));
 
+            bool isChinese = (_detail.Summary.Language ?? "").StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+            if (isChinese)
+            {
             var curScript = _library.Core.BookScript(_bookId);
+            _appliedScript = curScript;
+            string scriptKey = curScript switch { Script.Simplified => "simp", Script.Traditional => "trad", _ => "orig" };
+            string selectedScriptKey = scriptKey;
             root.Children.Add(MakeOptionRow("简繁", YYChrome.MakeSegmentedBar(
                 [("orig", "原样"), ("simp", "简体"), ("trad", "繁體")],
-                curScript switch { Script.Simplified => "simp", Script.Traditional => "trad", _ => "orig" },
+                scriptKey,
                 v =>
                 {
+                    // Skip a re-click of the already-shown segment so a book that is
+                    // only following the global setting is not frozen to that value.
+                    if (v == selectedScriptKey) return;
+                    selectedScriptKey = v;
                     Script? sc = v switch { "simp" => Script.Simplified, "trad" => Script.Traditional, _ => null };
                     _library.Core.SetBookScript(_bookId, sc);
-                    LoadSection(_currentSection, forceReload: true);
+                    ApplyOpenBookScript(sc);
                 },
                 dark, fontSize: 11.5, height: 28)));
+            }
 
             var compSw = new ToggleSwitch { IsOn = _settings.Compress };
             compSw.Toggled += (_, _) => { _settings = _settings with { Compress = compSw.IsOn }; PushSettingsToReader(save: true); };

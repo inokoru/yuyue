@@ -29,7 +29,7 @@ public sealed class DevicePrefs
     public bool ReopenLast { get; set; } = false;
     public bool KeepAwakeWhileListening { get; set; } = true;
     public bool AutoCheckUpdates { get; set; } = true;
-    public string UiLanguage { get; set; } = "system"; // system | zh-Hans | en
+    public string UiLanguage { get; set; } = "system"; // system | zh-Hans | zh-Hant | en
     public string WatchedFolder { get; set; } = "";
     public string ObsidianFolder { get; set; } = "";
     public bool ObsidianExportOn { get; set; } = true;
@@ -531,10 +531,25 @@ public sealed class LibraryService : IDisposable
         {
             "en" => "en",
             "zh-Hans" => "zh-Hans",
-            _ => CultureInfo.CurrentUICulture.Name.StartsWith("en", StringComparison.OrdinalIgnoreCase) ? "en" : "zh-Hans",
+            "zh-Hant" => "zh-Hant",
+            _ => SystemUiLanguage(),
         };
         L10n.IsEnglish = uiLang == "en";
+        L10n.IsTraditional = uiLang == "zh-Hant";
         YuyueCoreMethods.SetUiLanguage(uiLang);
+    }
+
+    public static string SystemUiLanguage()
+    {
+        var culture = CultureInfo.CurrentUICulture;
+        string tag = (culture.IetfLanguageTag ?? culture.Name ?? "").Replace('_', '-');
+        if (tag.StartsWith("en", StringComparison.OrdinalIgnoreCase)) return "en";
+        if (tag.StartsWith("zh-Hant", StringComparison.OrdinalIgnoreCase)
+            || tag.StartsWith("zh-TW", StringComparison.OrdinalIgnoreCase)
+            || tag.StartsWith("zh-HK", StringComparison.OrdinalIgnoreCase)
+            || tag.StartsWith("zh-MO", StringComparison.OrdinalIgnoreCase))
+            return "zh-Hant";
+        return "zh-Hans";
     }
 
     private static DevicePrefs LoadPrefs(string path)

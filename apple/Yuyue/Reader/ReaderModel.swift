@@ -394,6 +394,8 @@ final class ReaderModel {
             Task { [weak self] in
                 for await n in NotificationCenter.default.notifications(named: .replaceRulesChanged) {
                     guard let self, n.object == nil || n.object as? String == self.bookID else { continue }
+                    self.scriptValue = (try? self.core.bookScript(bookId: self.bookID)) ?? nil
+                    self.detail = (try? self.core.book(id: self.bookID)) ?? self.detail
                     self.player?.textsChanged()
                     self.pager.reload()
                     if !self.query.isEmpty { self.search() }

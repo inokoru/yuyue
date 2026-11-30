@@ -72,7 +72,7 @@ const PREVIEW_MAX: u32 = 999;
 /// Characters of context on each side of a sample.
 const CONTEXT: usize = 24;
 
-/// Rules ready to run, then the book's 简繁 conversion when it has one.
+/// Rules ready to run, then the book's effective 简繁 conversion when it has one.
 pub(crate) struct Rules(Vec<(Regex, String, bool)>, Option<Script>);
 
 impl Rules {
@@ -485,13 +485,26 @@ impl YuyueCore {
                 .filter(|r| r.enabled && (speech || !r.speech_only))
                 .filter_map(|r| Some((compile(r).ok()?, r.replace.clone(), r.regex)))
                 .collect(),
-            self.script_of(book)?,
+            self.effective_script(book)?,
         ))
     }
 
-    fn script_of(&self, book: &str) -> Result<Option<Script>> {
-        let value = lock(&self.store).get(&format!("book/{book}"), "script")?;
-        Ok(value.and_then(|v| serde_json::from_value(v).ok()))
+    /// A book's own 简繁 choice, when it has one. `None` means it follows `default_script`.
+    /// A stored JSON null is an explicit 原样, and does not follow the default.
+    fn script_override(&self, book: &str) -> Result<Option<Option<Script>>> {
+        match lock(&self.store).get(&format!("book/{book}"), "script")? {
+            None => Ok(None),
+            Some(Value::Null) => Ok(Some(None)),
+            Some(v) => Ok(Some(serde_json::from_value(v).ok())),
+        }
+    }
+
+    /// The script this book is shown in, after the global default is applied.
+    fn effective_script(&self, book: &str) -> Result<Option<Script>> {
+        match self.script_override(book)? {
+            Some(explicit) => Ok(explicit),
+            None => self.default_script(),
+        }
     }
 }
 
@@ -519,16 +532,35 @@ impl Script {
 #[uniffi::export]
 impl YuyueCore {
     /// The script a book is shown in, when it isn't shown as it is.
+    ///
+    /// This is the effective choice: a book without its own setting follows `default_script`.
+    /// A stored null (set with `set_book_script(…, None)`) is an explicit 原样 and does not
+    /// follow later changes to the default.
     pub fn book_script(&self, book_id: String) -> Result<Option<Script>> {
         self.book_dir(&book_id)?;
-        self.script_of(&book_id)
+        self.effective_script(&book_id)
     }
 
-    /// Shows a book in 简体 or 繁體, or (None) as it is. Synced with the book.
+    /// Shows a book in 简体 or 繁體, or (None) as it is, as an explicit choice for this book.
+    /// Synced with the book. `None` is 原样, and no longer follows the global default.
     pub fn set_book_script(&self, book_id: String, script: Option<Script>) -> Result<()> {
         self.book_dir(&book_id)?;
         let value = script.map(|s| json!(s)).unwrap_or(Value::Null);
         lock(&self.store).set(&format!("book/{book_id}"), "script", value)
+    }
+
+    /// Default 简繁 for books that have no per-book override. `None` is 原样, and is the
+    /// starting value so existing libraries stay as they are until the user changes it.
+    pub fn default_script(&self) -> Result<Option<Script>> {
+        let value = lock(&self.store).get("settings/script", "default")?;
+        Ok(value.and_then(|v| serde_json::from_value(v).ok()))
+    }
+
+    /// Sets the default 简繁 for books still following the default. Does not change a book's
+    /// own 简繁 choice.
+    pub fn set_default_script(&self, script: Option<Script>) -> Result<()> {
+        let value = script.map(|s| json!(s)).unwrap_or(Value::Null);
+        lock(&self.store).set("settings/script", "default", value)
     }
 }
 
@@ -629,6 +661,41 @@ mod tests {
         for c in core.common_replace_rules() {
             assert!(compile(&c.rule).is_ok(), "{}", c.title);
         }
+    }
+
+    #[test]
+    fn default_script_applies_until_a_book_overrides_it() {
+        let dir = std::env::temp_dir().join(format!("yuyue-script-default-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let core = YuyueCore::open(dir.to_string_lossy().into_owned(), "Mac".into(), "macos".into()).unwrap();
+        let b = core
+            .import_book(format!("{}/../../fixtures/books/beiying.txt", env!("CARGO_MANIFEST_DIR")))
+            .unwrap();
+
+        assert_eq!(core.default_script().unwrap(), None);
+        assert_eq!(core.book_script(b.id.clone()).unwrap(), None);
+        let geometry = crate::api::PageGeometry { paging: crate::document::Paging::Native, margin: 20.0, top: 50.0, bottom: 80.0, columns: 1, reduced_motion: false };
+        assert!(core.section_document(b.id.clone(), 0, geometry.clone()).unwrap().contains("父亲"));
+
+        core.set_default_script(Some(Script::Traditional)).unwrap();
+        assert_eq!(core.default_script().unwrap(), Some(Script::Traditional));
+        assert_eq!(core.book_script(b.id.clone()).unwrap(), Some(Script::Traditional));
+        let shown = core.section_document(b.id.clone(), 0, geometry.clone()).unwrap();
+        assert!(shown.contains("父親") && !shown.contains("父亲"), "{shown}");
+        assert!(core.spoken_sentences(b.id.clone(), 0).unwrap().iter().any(|s| s.contains("父親")));
+        assert!(!core.search_book(b.id.clone(), "父親".into()).unwrap().is_empty());
+
+        // Explicit 原样 stays, even if the default is 繁體.
+        core.set_book_script(b.id.clone(), None).unwrap();
+        assert_eq!(core.book_script(b.id.clone()).unwrap(), None);
+        assert!(core.section_document(b.id.clone(), 0, geometry.clone()).unwrap().contains("父亲"));
+
+        // An explicit 简体 is kept when the default later changes.
+        core.set_book_script(b.id.clone(), Some(Script::Simplified)).unwrap();
+        core.set_default_script(Some(Script::Traditional)).unwrap();
+        assert_eq!(core.book_script(b.id.clone()).unwrap(), Some(Script::Simplified));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

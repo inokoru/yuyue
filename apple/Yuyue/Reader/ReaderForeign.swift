@@ -378,9 +378,12 @@ nonisolated enum ParagraphTranslation {
         /// 中文或外文 → 英文.
         case en
 
+        private static var uiTraditional: Bool { AppLanguage.running == .zhHant }
+
         var htmlLang: String {
             switch self {
-            case .zhModern, .zhHans: "zh-Hans"
+            case .zhModern: "zh-Hans"
+            case .zhHans: Self.uiTraditional ? "zh-Hant" : "zh-Hans"
             case .en: "en"
             }
         }
@@ -388,7 +391,7 @@ nonisolated enum ParagraphTranslation {
         var cacheTag: String {
             switch self {
             case .zhModern: "zh-baihua"
-            case .zhHans: "zh-Hans"
+            case .zhHans: Self.uiTraditional ? "zh-Hant" : "zh-Hans"
             case .en: "en"
             }
         }
@@ -398,7 +401,9 @@ nonisolated enum ParagraphTranslation {
             case .zhModern:
                 "把下面按编号排列的原文逐段译为通顺自然的现代简体白话文（若某段已是明白晓畅的现代汉语，则简明释义或保持通顺直译）。严格保留每段开头的 [编号] 标记，每段译文对应一个编号，不要遗漏、合并或输出额外说明。"
             case .zhHans:
-                "把下面按编号排列的原文逐段准确、自然地译为简体中文。严格保留每段开头的 [编号] 标记，每段译文对应一个编号，不要遗漏、合并或输出额外说明。"
+                Self.uiTraditional
+                    ? "把下面按编号排列的原文逐段准确、自然地译为繁體中文。严格保留每段开头的 [编号] 标记，每段译文对应一个编号，不要遗漏、合并或输出额外说明。"
+                    : "把下面按编号排列的原文逐段准确、自然地译为简体中文。严格保留每段开头的 [编号] 标记，每段译文对应一个编号，不要遗漏、合并或输出额外说明。"
             case .en:
                 "Translate each numbered paragraph below naturally and accurately into English. Strictly keep the leading [number] marker for each paragraph, one translation per number, without merging, skipping, or adding extra commentary."
             }
@@ -409,7 +414,9 @@ nonisolated enum ParagraphTranslation {
             case .zhModern:
                 "把下面这句原文译为通顺自然的现代简体白话文，只输出译文。"
             case .zhHans:
-                "把下面这句原文准确、自然地译为简体中文，只输出译文。"
+                Self.uiTraditional
+                    ? "把下面这句原文准确、自然地译为繁體中文，只输出译文。"
+                    : "把下面这句原文准确、自然地译为简体中文，只输出译文。"
             case .en:
                 "Translate the following sentence naturally and accurately into English. Output only the translation."
             }

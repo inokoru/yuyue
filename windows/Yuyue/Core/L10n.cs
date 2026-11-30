@@ -20,7 +20,10 @@ public static partial class L10n
 {
     public static bool IsEnglish { get; set; }
 
+    public static bool IsTraditional { get; set; }
+
     private static readonly Lazy<Dictionary<string, string>> EnDict = new(LoadDictionary);
+    private static readonly Lazy<Dictionary<string, string>> HantDict = new(LoadHantDictionary);
 
     private static readonly ConditionalWeakTable<object, Dictionary<string, string>> Originals = new();
 
@@ -47,7 +50,10 @@ public static partial class L10n
         return element;
     }
 
-    public static string Tr(string zh, string en) => IsEnglish ? en : zh;
+    public static bool IsSkipped(DependencyObject element) =>
+        element.GetValue(XamlProps.SkipProperty) is true;
+
+    public static string Tr(string zh, string en) => IsEnglish ? en : IsTraditional ? ToHant(zh) : zh;
 
     /// <summary>
     /// Translates a Chinese UI string to English when <see cref="IsEnglish"/> is true,
@@ -55,7 +61,9 @@ public static partial class L10n
     /// </summary>
     public static string T(string? zh)
     {
-        if (string.IsNullOrEmpty(zh) || !IsEnglish) return zh ?? "";
+        if (string.IsNullOrEmpty(zh)) return zh ?? "";
+        if (IsTraditional && !IsEnglish) return ToHant(zh);
+        if (!IsEnglish) return zh;
         if (!ContainsCjk(zh)) return zh;
 
         string trimmed = zh.Trim();
@@ -795,6 +803,43 @@ public static partial class L10n
                 return true;
         }
         return false;
+    }
+
+    private static string ToHant(string zh)
+    {
+        if (!ContainsCjk(zh)) return zh;
+        var dict = HantDict.Value;
+        if (dict.TryGetValue(zh, out var exact)) return exact;
+        string trimmed = zh.Trim();
+        if (trimmed.Length != zh.Length && dict.TryGetValue(trimmed, out var trimHit))
+            return zh.Replace(trimmed, trimHit, StringComparison.Ordinal);
+        return zh;
+    }
+
+    private static Dictionary<string, string> LoadHantDictionary()
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        string[] candidates =
+        [
+            Path.Combine(AppContext.BaseDirectory, "Assets", "L10n", "zh-Hant.json"),
+            Path.Combine(Directory.GetCurrentDirectory(), "windows", "Yuyue", "Assets", "L10n", "zh-Hant.json"),
+            Path.Combine(Directory.GetCurrentDirectory(), "Assets", "L10n", "zh-Hant.json"),
+        ];
+        foreach (string path in candidates)
+        {
+            if (!File.Exists(path)) continue;
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path));
+                if (parsed is not null)
+                {
+                    foreach (var kv in parsed) map[kv.Key] = kv.Value;
+                    break;
+                }
+            }
+            catch { }
+        }
+        return map;
     }
 
     private static Dictionary<string, string> LoadDictionary()

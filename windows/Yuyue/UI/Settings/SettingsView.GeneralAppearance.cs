@@ -171,9 +171,9 @@ public sealed partial class SettingsView
             awakeSw,
             dark: dark));
 
-        var langCombo = new ComboBox { Width = 160 };
-        (string Key, string Label)[] langs = [("system", "跟随系统"), ("zh-Hans", "中文"), ("en", "English")];
-        foreach (var (_, lbl) in langs) langCombo.Items.Add(lbl == "跟随系统" ? L10n.T(lbl) : lbl);
+        var langCombo = new ComboBox { Width = 180 };
+        (string Key, string Label)[] langs = [("system", "跟随系统"), ("zh-Hans", "简体中文"), ("zh-Hant", "繁體中文"), ("en", "English")];
+        foreach (var (_, lbl) in langs) langCombo.Items.Add(lbl is "跟随系统" or "简体中文" or "繁體中文" ? L10n.T(lbl) : lbl);
         langCombo.SelectedIndex = Math.Max(0, Array.FindIndex(langs, x => x.Key == _library.Prefs.UiLanguage));
         langCombo.SelectionChanged += (_, _) =>
         {
@@ -185,7 +185,7 @@ public sealed partial class SettingsView
                 App.CurrentApp.BroadcastAppearanceChanged();
             }
         };
-        PageBodyStack.Children.Add(new FluentSettingsCard("语言", "即时切换简体中文与英文界面", "globe", langCombo, dark: dark));
+        PageBodyStack.Children.Add(new FluentSettingsCard("语言", "即时切换简体中文、繁體中文与英文界面", "globe", langCombo, dark: dark));
 
         bool hasWatchedFolder = !string.IsNullOrWhiteSpace(_library.Prefs.WatchedFolder);
         var watchActs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
@@ -446,4 +446,5 @@ public sealed partial class SettingsView
             einkSw,
             dark: dark));
     }
+
 }

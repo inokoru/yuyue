@@ -11,13 +11,14 @@ import app.yuyue.design.Prefs
 import java.util.Locale
 
 /**
- * 通用 › 语言: 跟随系统, 简体中文 or English, for 语阅 alone. From Android 13 it is the system's own
- * app language (the same as 设置 › 应用 › 语阅 › 语言); before that, a setting of ours. Chosen, the
- * screen is made again in the new words at once, with the ink line passing over it.
+ * 通用 › 语言: 跟随系统, 简体中文, 繁體中文 or English, for 语阅 alone. From Android 13 it is the
+ * system's own app language (the same as 设置 › 应用 › 语阅 › 语言); before that, a setting of ours.
+ * Chosen, the screen is made again in the new words at once, with the ink line passing over it.
  */
 object AppLanguage {
     const val SYSTEM = "system"
     const val ZH = "zh"
+    const val ZH_HANT = "zh-Hant"
     const val EN = "en"
     private const val KEY = "app.language"
 
@@ -25,41 +26,72 @@ object AppLanguage {
     var sweepPending = false
     var reopenGeneral = false
 
+    fun isTraditional(locale: Locale?): Boolean {
+        if (locale == null || locale.language != "zh") return false
+        val script = locale.script
+        if (script.equals("Hant", ignoreCase = true)) return true
+        if (script.equals("Hans", ignoreCase = true)) return false
+        return locale.country.equals("TW", true)
+            || locale.country.equals("HK", true)
+            || locale.country.equals("MO", true)
+    }
+
     fun chosen(context: Context): String {
         if (Build.VERSION.SDK_INT >= 33) {
             val locales = context.getSystemService(LocaleManager::class.java).applicationLocales
             if (locales.isEmpty) return SYSTEM
-            return if (locales[0].language == "zh") ZH else EN
+            val first = locales[0]
+            return when {
+                first.language == "zh" && isTraditional(first) -> ZH_HANT
+                first.language == "zh" -> ZH
+                else -> EN
+            }
         }
         return Prefs.string(KEY, SYSTEM)
     }
 
-    /** Whether the system itself speaks Chinese, under any choice of ours. */
-    fun systemChinese(context: Context): Boolean {
+    /** The system's own UI language, under any choice of ours: ZH, ZH_HANT or EN. */
+    fun systemLanguage(context: Context): String {
         val system = if (Build.VERSION.SDK_INT >= 33) context.getSystemService(LocaleManager::class.java).systemLocales
                      else Resources.getSystem().configuration.locales
-        return (system[0]?.language ?: "zh") == "zh"
+        val first = system[0] ?: return ZH
+        return when {
+            first.language == "zh" && isTraditional(first) -> ZH_HANT
+            first.language == "zh" -> ZH
+            else -> EN
+        }
     }
 
+    /** Whether the system itself speaks Chinese, under any choice of ours. */
+    fun systemChinese(context: Context): Boolean = systemLanguage(context) != EN
+
     /** The language the words are in: what was chosen, or the system's. */
-    fun chinese(context: Context): Boolean {
+    fun effective(context: Context): String {
         if (Build.VERSION.SDK_INT >= 33) {
-            // From 13 the process's own locale is already the app language.
-            return (LocaleList.getDefault()[0]?.language ?: "zh") == "zh"
+            val first = LocaleList.getDefault()[0]
+            return when {
+                first?.language == "zh" && isTraditional(first) -> ZH_HANT
+                first?.language == "zh" -> ZH
+                else -> EN
+            }
         }
         apply(context)
-        return when (Prefs.string(KEY, SYSTEM)) {
-            ZH -> true
-            EN -> false
-            else -> systemChinese(context)
+        return when (val chosen = Prefs.string(KEY, SYSTEM)) {
+            ZH, ZH_HANT, EN -> chosen
+            else -> systemLanguage(context)
         }
     }
+
+    fun chinese(context: Context): Boolean = effective(context) != EN
+
+    fun traditional(context: Context): Boolean = effective(context) == ZH_HANT
 
     /** On Android 12 and below, keep Locale.getDefault() and Resources locales aligned with the chosen app language. */
     fun apply(context: Context) {
         if (Build.VERSION.SDK_INT >= 33) return
         val locales = when (Prefs.string(KEY, SYSTEM)) {
             ZH -> LocaleList(Locale.SIMPLIFIED_CHINESE)
+            ZH_HANT -> LocaleList(Locale.TRADITIONAL_CHINESE)
             EN -> LocaleList(Locale.ENGLISH)
             else -> {
                 val sys = Resources.getSystem().configuration.locales
@@ -88,24 +120,36 @@ object AppLanguage {
 
     fun choose(activity: Activity, value: String) {
         if (value == chosen(activity)) return
-        val before = L10n.chinese
+        val before = L10n.kind
         if (Build.VERSION.SDK_INT >= 33) {
-            val tags = when (value) { ZH -> "zh-CN"; EN -> "en"; else -> "" }
+            val tags = when (value) {
+                ZH -> "zh-Hans"
+                ZH_HANT -> "zh-Hant"
+                EN -> "en"
+                else -> ""
+            }
             Prefs.set(KEY, value)
             activity.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.forLanguageTags(tags)
-            // The system makes the screen again when the words change; when they don't, there is
-            // nothing to redo.
-            val after = if (value == SYSTEM) systemChinese(activity) else value == ZH
+            val after = kindAfter(activity, value)
             if (after != before) { sweepPending = true; reopenGeneral = true }
         } else {
             Prefs.set(KEY, value)
             apply(activity)
-            val after = if (value == SYSTEM) systemChinese(activity) else value == ZH
+            val after = kindAfter(activity, value)
             if (after != before) {
                 sweepPending = true
                 reopenGeneral = true
                 activity.recreate()
             }
+        }
+    }
+
+    private fun kindAfter(context: Context, value: String): L10n.Kind {
+        val tag = if (value == SYSTEM) systemLanguage(context) else value
+        return when (tag) {
+            ZH_HANT -> L10n.Kind.Hant
+            EN -> L10n.Kind.En
+            else -> L10n.Kind.Hans
         }
     }
 }
