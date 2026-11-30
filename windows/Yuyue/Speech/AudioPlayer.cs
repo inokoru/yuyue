@@ -1469,6 +1469,30 @@ public sealed class AudioPlayer : IDisposable
         _ = SpeakCurrentAsync();
     }
 
+    /// <summary>Replaces the active section's spoken sentences (e.g. after 简繁 or 替换规则 changed).</summary>
+    public void UpdateSentences(IReadOnlyList<string> sentences)
+    {
+        if (_singleSentenceMode) return;
+        _sentences = sentences;
+        ClearPrefetch();
+        if (_sentences.Count == 0)
+        {
+            if (_playing && !IsUsingPairedRecording) StopInternal(notify: true);
+            return;
+        }
+        if (_currentIndex >= 0)
+            _currentIndex = Math.Clamp(_currentIndex, 0, _sentences.Count - 1);
+        if (_playing && !IsUsingPairedRecording && _currentIndex >= 0)
+        {
+            _cts?.Cancel();
+            _ = SpeakCurrentAsync();
+        }
+        else if (!IsUsingPairedRecording)
+        {
+            try { _player.Source = null; } catch { }
+        }
+    }
+
     public async Task SpeakSentenceAsync(string text, string bookTitle, string chapterTitle, string? bookId = null, string? language = null)
     {
         StopInternal(notify: false);

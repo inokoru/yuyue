@@ -55,7 +55,7 @@ public sealed partial class ReaderPaneView
             ReducedMotion: _library.Prefs.ImmersiveNoAnimation || _library.Prefs.GlobalEinkMode);
     }
 
-    private void LoadSection(uint section, bool forceReload = false, int? continuousCarry = null)
+    private void LoadSection(uint section, bool forceReload = false, int? continuousCarry = null, bool syncAudio = false)
     {
         ++_sectionNavigation;
         if (_pendingTocTarget is { } target && target.Section != section)
@@ -68,7 +68,7 @@ public sealed partial class ReaderPaneView
         _autoTurnTargetPage = null;
         _layout = null;
         _currentSentences = [];
-        _ = LoadSpokenSentencesAsync(section, _sectionNavigation);
+        _ = LoadSpokenSentencesAsync(section, _sectionNavigation, syncAudio);
 
         DismissOverlays();
         UpdateHeaderAndStatus();
@@ -77,13 +77,22 @@ public sealed partial class ReaderPaneView
         if (_leftPaneOpen && _leftPaneTab == "toc") UpdateTocCurrentHighlight();
     }
 
-    private async Task LoadSpokenSentencesAsync(uint section, long navigation)
+    private async Task LoadSpokenSentencesAsync(uint section, long navigation, bool syncAudio = false)
     {
         try
         {
             var sentences = await Task.Run(() => _library.GetSpokenSentences(_bookId, section));
             if (!_disposed && navigation == _sectionNavigation)
+            {
                 _currentSentences = sentences;
+                if (syncAudio && _speakingSentence >= 0)
+                {
+                    _audio.UpdateSentences(sentences);
+                    if (_speakingSentence < sentences.Count)
+                        TtsLiveSentenceText.Text = sentences[_speakingSentence];
+                    StateChanged?.Invoke();
+                }
+            }
         }
         catch { }
     }
@@ -303,7 +312,7 @@ public sealed partial class ReaderPaneView
     {
         try
         {
-            await host.SetUiAsync(L10n.IsEnglish ? "en" : "zh");
+            await host.SetUiAsync(L10n.IsEnglish ? "en" : L10n.IsTraditional ? "zh-Hant" : "zh");
 
             if (_bubblesOn)
             {
@@ -1491,7 +1500,9 @@ public sealed partial class ReaderPaneView
     /// <summary>Foreign books translate to Chinese; Chinese books (e.g. 文言) translate to modern 白话 under a separate key.</summary>
     private string TranslationCacheKey(uint section, int last, string text) =>
         IsForeignBook()
-            ? $"{(L10n.IsTraditional ? "zh-Hant" : "zh-Hans")}|{section}|{last}|{HashText32(text):X8}"
+            ? (L10n.IsTraditional
+                ? $"zh-Hant|{section}|{last}|{HashText32(text):X8}"
+                : $"{section}|{last}|{HashText32(text):X8}")
             : $"zh-baihua|{section}|{last}|{HashText32(text):X8}";
 
     private Dictionary<string, string> LoadTranslationCache()

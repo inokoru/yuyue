@@ -136,7 +136,7 @@ struct UpdateReleaseLink: View {
 
     var body: some View {
         Link(destination: url) {
-            (Text("完整说明在").foregroundStyle(UpdatePaper.ink2) + Text("发布页").foregroundStyle(tint.accent) + Text(verbatim: AppLanguage.running == .zh ? "。" : ".").foregroundStyle(UpdatePaper.ink2))
+            (Text("完整说明在").foregroundStyle(UpdatePaper.ink2) + Text("发布页").foregroundStyle(tint.accent) + Text(verbatim: AppLanguage.running == .en ? "." : "。").foregroundStyle(UpdatePaper.ink2))
                 .font(YYUI.font(12))
         }
     }

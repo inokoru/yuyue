@@ -619,6 +619,8 @@ fn finish(
 pub fn meta_line(stats: &Stats) -> String {
     if crate::i18n::english() {
         format!("Read {} min · Listen {} min", stats.read_minutes(), stats.listen_minutes())
+    } else if crate::i18n::traditional() {
+        format!("讀 {} 分鐘 · 聽 {} 分鐘", stats.read_minutes(), stats.listen_minutes())
     } else {
         format!("读 {} 分钟 · 听 {} 分钟", stats.read_minutes(), stats.listen_minutes())
     }

@@ -152,6 +152,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
         _detail = _library.GetBookDetail(bookId);
         _previousOpenedAtMs = _detail.Summary.OpenedAt;
+        try { _appliedScript = _library.Core.BookScript(_bookId); } catch { _appliedScript = null; }
         try { _bubblesOn = _library.Core.BookBubbles(_bookId); } catch { _bubblesOn = false; }
         try { _dramaModeOn = _library.Core.DramaEnabled(_bookId); } catch { _dramaModeOn = false; }
         try { _isTextVersion = _library.Core.AudiobookIsTextVersion(_bookId); } catch { _isTextVersion = false; }
@@ -311,11 +312,16 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         _appliedScript = nowScript;
         try { _detail = _library.GetBookDetail(_bookId); } catch { }
         DramaSynthService.InvalidateCast(_bookId);
+        _audio.SetMetadata(_detail.Summary.Title, ResolveCurrentChapterTitle(), _detail.Summary.CoverPath);
         if (_pager.IsInitialized)
         {
             _pendingJumpSentence = CurrentReadingSentence();
             _pendingEndOfSection = false;
-            LoadSection(_currentSection, forceReload: true);
+            LoadSection(_currentSection, forceReload: true, syncAudio: true);
+        }
+        else if (_speakingSentence >= 0)
+        {
+            _ = LoadSpokenSentencesAsync(_currentSection, _sectionNavigation, syncAudio: true);
         }
         if (!string.IsNullOrEmpty(_inBookSearchQuery))
             RunInBookSearch(_inBookSearchQuery);

@@ -335,7 +335,8 @@ export function placeSource(): void {
     fromEl.setAttribute('aria-hidden', 'true');
     document.documentElement.appendChild(fromEl);
   }
-  fromEl.textContent = document.documentElement.getAttribute('data-yy-ui') === 'en' ? 'Source' : '出处';
+  const ui = document.documentElement.getAttribute('data-yy-ui');
+  fromEl.textContent = ui === 'en' ? 'Source' : ui === 'zh-Hant' ? '出處' : '出处';
   const root = getComputedStyle(document.documentElement);
   const m = parseFloat(root.getPropertyValue('--yy-margin')) || 24;
   const x = box.left + window.pageXOffset;

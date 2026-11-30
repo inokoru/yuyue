@@ -291,7 +291,8 @@ const api = {
     marks.setSource(s);
   },
   setUi(ui: string | null): void {
-    document.documentElement.setAttribute('data-yy-ui', ui === 'en' ? 'en' : 'zh');
+    const tag = ui === 'en' ? 'en' : ui === 'zh-Hant' ? 'zh-Hant' : 'zh';
+    document.documentElement.setAttribute('data-yy-ui', tag);
     marks.placeSource();
   },
   setLookup(on: boolean, translate?: boolean): void {

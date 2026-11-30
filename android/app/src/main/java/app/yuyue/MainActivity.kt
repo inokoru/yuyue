@@ -105,12 +105,17 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         // Made again for a new language (通用 › 语言): the words, and the core's, in it.
-        if (AppLanguage.chinese(this) != L10n.chinese) {
+        val wantKind = when (AppLanguage.effective(this)) {
+            AppLanguage.ZH_HANT -> L10n.Kind.Hant
+            AppLanguage.EN -> L10n.Kind.En
+            else -> L10n.Kind.Hans
+        }
+        if (wantKind != L10n.kind) {
             L10n.load(this)
-            uniffi.yuyue_core.setUiLanguage(when {
-                L10n.traditional -> "zh-Hant"
-                L10n.chinese -> "zh-Hans"
-                else -> "en"
+            uniffi.yuyue_core.setUiLanguage(when (L10n.kind) {
+                L10n.Kind.Hant -> "zh-Hant"
+                L10n.Kind.Hans -> "zh-Hans"
+                L10n.Kind.En -> "en"
             })
         }
         if (savedInstanceState == null) handle(intent)

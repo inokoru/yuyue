@@ -903,7 +903,7 @@ private struct GeneralSettings: View {
             languageItem(.zhHant, title: "繁體中文")
             languageItem(.en, title: "English")
             Divider()
-            languageItem(.system, title: String(localized: "跟随系统") + "（\(AppLanguage.systemDisplayName)）")
+            languageItem(.system, title: String(localized: "跟随系统（\(AppLanguage.systemDisplayName)）"))
         } label: {
             HStack(spacing: 6) {
                 Text(langChoice.displayName)

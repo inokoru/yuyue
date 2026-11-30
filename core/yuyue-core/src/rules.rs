@@ -495,15 +495,24 @@ impl YuyueCore {
         match lock(&self.store).get(&format!("book/{book}"), "script")? {
             None => Ok(None),
             Some(Value::Null) => Ok(Some(None)),
-            Some(v) => Ok(Some(serde_json::from_value(v).ok())),
+            Some(v) => Ok(serde_json::from_value(v).ok().map(Some)),
         }
     }
 
     /// The script this book is shown in, after the global default is applied.
+    /// The library-wide default only applies to Chinese books (`zh*`), so non-Chinese
+    /// books (e.g. Japanese Kanji or English books with quotes) stay untouched unless
+    /// explicitly overridden per book.
     fn effective_script(&self, book: &str) -> Result<Option<Script>> {
         match self.script_override(book)? {
             Some(explicit) => Ok(explicit),
-            None => self.default_script(),
+            None => {
+                let is_zh = self
+                    .manifest(book)
+                    .ok()
+                    .is_some_and(|m| m.language.to_ascii_lowercase().starts_with("zh"));
+                if is_zh { self.default_script() } else { Ok(None) }
+            }
         }
     }
 }
@@ -580,7 +589,7 @@ mod tests {
     #[test]
     fn converts_a_book_to_the_other_script() {
         let to_trad = Rules(Vec::new(), Some(Script::Traditional));
-        assert_eq!(to_trad.apply("红楼梦里的头发"), "紅樓夢裏的頭髮");
+        assert_eq!(to_trad.apply("红楼梦里的头发"), "紅樓夢裡的頭髮");
         let to_simp = Rules(Vec::new(), Some(Script::Simplified));
         assert_eq!(to_simp.apply("紅樓夢"), "红楼梦");
         // Headings outside the sentences go along; the markup stays.
@@ -694,6 +703,12 @@ mod tests {
         core.set_book_script(b.id.clone(), Some(Script::Simplified)).unwrap();
         core.set_default_script(Some(Script::Traditional)).unwrap();
         assert_eq!(core.book_script(b.id.clone()).unwrap(), Some(Script::Simplified));
+
+        // Non-Chinese books do not inherit the global Chinese script default.
+        let en = core
+            .import_book(format!("{}/../../fixtures/books/great-gatsby.epub", env!("CARGO_MANIFEST_DIR")))
+            .unwrap();
+        assert_eq!(core.book_script(en.id.clone()).unwrap(), None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

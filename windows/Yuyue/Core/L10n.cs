@@ -25,7 +25,7 @@ public static partial class L10n
     private static readonly Lazy<Dictionary<string, string>> EnDict = new(LoadDictionary);
     private static readonly Lazy<Dictionary<string, string>> HantDict = new(LoadHantDictionary);
 
-    private static readonly ConditionalWeakTable<object, Dictionary<string, string>> Originals = new();
+    private static readonly ConditionalWeakTable<object, Dictionary<string, (string Original, string Applied)>> Originals = new();
 
     // Deferred nested holder so headless unit tests calling L10n.T() never initialize WinUI XAML DependencyProperty
     private static class XamlProps
@@ -506,8 +506,7 @@ public static partial class L10n
         {
             if (tb.Inlines.Count == 0 || (tb.Inlines.Count == 1 && tb.Inlines[0] is Run))
             {
-                string orig = GetOrStoreOriginal(tb, "Text", tb.Text);
-                string next = T(orig);
+                string next = TranslateTracked(tb, "Text", tb.Text);
                 if (tb.Text != next) tb.Text = next;
             }
             else
@@ -516,8 +515,7 @@ public static partial class L10n
                 {
                     if (inl is Run run)
                     {
-                        string orig = GetOrStoreOriginal(run, "Text", run.Text);
-                        string next = T(orig);
+                        string next = TranslateTracked(run, "Text", run.Text);
                         if (run.Text != next) run.Text = next;
                     }
                 }
@@ -529,16 +527,14 @@ public static partial class L10n
                 AutomationProperties.SetAutomationId(tbox, $"yy-tb-{Interlocked.Increment(ref s_autoIdSeq)}");
             if (!string.IsNullOrEmpty(tbox.PlaceholderText))
             {
-                string orig = GetOrStoreOriginal(tbox, "PlaceholderText", tbox.PlaceholderText);
-                string next = T(orig);
+                string next = TranslateTracked(tbox, "PlaceholderText", tbox.PlaceholderText);
                 if (tbox.PlaceholderText != next) tbox.PlaceholderText = next;
                 if (string.IsNullOrEmpty(AutomationProperties.GetName(tbox)))
                     AutomationProperties.SetName(tbox, next);
             }
             if (tbox.Header is string hdr)
             {
-                string orig = GetOrStoreOriginal(tbox, "Header", hdr);
-                string next = T(orig);
+                string next = TranslateTracked(tbox, "Header", hdr);
                 if (hdr != next) tbox.Header = next;
                 AutomationProperties.SetName(tbox, next);
             }
@@ -549,14 +545,12 @@ public static partial class L10n
                 AutomationProperties.SetAutomationId(pbox, $"yy-pb-{Interlocked.Increment(ref s_autoIdSeq)}");
             if (!string.IsNullOrEmpty(pbox.PlaceholderText))
             {
-                string orig = GetOrStoreOriginal(pbox, "PlaceholderText", pbox.PlaceholderText);
-                string next = T(orig);
+                string next = TranslateTracked(pbox, "PlaceholderText", pbox.PlaceholderText);
                 if (pbox.PlaceholderText != next) pbox.PlaceholderText = next;
             }
             if (pbox.Header is string hdr)
             {
-                string orig = GetOrStoreOriginal(pbox, "Header", hdr);
-                string next = T(orig);
+                string next = TranslateTracked(pbox, "Header", hdr);
                 if (hdr != next) pbox.Header = next;
                 AutomationProperties.SetName(pbox, next);
             }
@@ -565,14 +559,12 @@ public static partial class L10n
         {
             if (!string.IsNullOrEmpty(asb.PlaceholderText))
             {
-                string orig = GetOrStoreOriginal(asb, "PlaceholderText", asb.PlaceholderText);
-                string next = T(orig);
+                string next = TranslateTracked(asb, "PlaceholderText", asb.PlaceholderText);
                 if (asb.PlaceholderText != next) asb.PlaceholderText = next;
             }
             if (asb.Header is string hdr)
             {
-                string orig = GetOrStoreOriginal(asb, "Header", hdr);
-                string next = T(orig);
+                string next = TranslateTracked(asb, "Header", hdr);
                 if (hdr != next) asb.Header = next;
             }
         }
@@ -580,14 +572,12 @@ public static partial class L10n
         {
             if (!string.IsNullOrEmpty(cb.PlaceholderText))
             {
-                string orig = GetOrStoreOriginal(cb, "PlaceholderText", cb.PlaceholderText);
-                string next = T(orig);
+                string next = TranslateTracked(cb, "PlaceholderText", cb.PlaceholderText);
                 if (cb.PlaceholderText != next) cb.PlaceholderText = next;
             }
             if (cb.Header is string hdr)
             {
-                string orig = GetOrStoreOriginal(cb, "Header", hdr);
-                string next = T(orig);
+                string next = TranslateTracked(cb, "Header", hdr);
                 if (hdr != next) cb.Header = next;
             }
             foreach (object item in cb.Items)
@@ -599,20 +589,17 @@ public static partial class L10n
         {
             if (ts.Header is string hdr)
             {
-                string orig = GetOrStoreOriginal(ts, "Header", hdr);
-                string next = T(orig);
+                string next = TranslateTracked(ts, "Header", hdr);
                 if (hdr != next) ts.Header = next;
             }
             if (ts.OnContent is string onStr && !string.IsNullOrEmpty(onStr))
             {
-                string orig = GetOrStoreOriginal(ts, "OnContent", onStr);
-                string next = T(orig);
+                string next = TranslateTracked(ts, "OnContent", onStr);
                 if (onStr != next) ts.OnContent = next;
             }
             if (ts.OffContent is string offStr && !string.IsNullOrEmpty(offStr))
             {
-                string orig = GetOrStoreOriginal(ts, "OffContent", offStr);
-                string next = T(orig);
+                string next = TranslateTracked(ts, "OffContent", offStr);
                 if (offStr != next) ts.OffContent = next;
             }
         }
@@ -620,8 +607,7 @@ public static partial class L10n
         {
             if (cc.Content is string str)
             {
-                string orig = GetOrStoreOriginal(cc, "Content", str);
-                string next = T(orig);
+                string next = TranslateTracked(cc, "Content", str);
                 if (str != next) cc.Content = next;
             }
             else if (cc.Content is DependencyObject childObj && VisualTreeHelper.GetChildrenCount(cc) == 0)
@@ -634,15 +620,13 @@ public static partial class L10n
         {
             if (ToolTipService.GetToolTip(fe) is string tip && !string.IsNullOrEmpty(tip))
             {
-                string orig = GetOrStoreOriginal(fe, "ToolTip", tip);
-                string next = T(orig);
+                string next = TranslateTracked(fe, "ToolTip", tip);
                 if (tip != next) ToolTipService.SetToolTip(fe, next);
             }
             string autoName = Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(fe);
             if (!string.IsNullOrEmpty(autoName))
             {
-                string origAuto = GetOrStoreOriginal(fe, "AutomationName", autoName);
-                string nextAuto = T(origAuto);
+                string nextAuto = TranslateTracked(fe, "AutomationName", autoName);
                 if (autoName != nextAuto) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(fe, nextAuto);
             }
             if (fe.ContextFlyout is FlyoutBase ctx) ApplyFlyout(ctx);
@@ -759,20 +743,18 @@ public static partial class L10n
     {
         if (item is MenuFlyoutItem mi)
         {
-            string orig = GetOrStoreOriginal(mi, "Text", mi.Text);
-            string next = T(orig);
+            string next = TranslateTracked(mi, "Text", mi.Text);
             if (mi.Text != next) mi.Text = next;
         }
         else if (item is MenuFlyoutSubItem sub)
         {
-            string orig = GetOrStoreOriginal(sub, "Text", sub.Text);
-            string next = T(orig);
+            string next = TranslateTracked(sub, "Text", sub.Text);
             if (sub.Text != next) sub.Text = next;
             foreach (var child in sub.Items) ApplyMenuItem(child);
         }
     }
 
-    private static string GetOrStoreOriginal(object target, string prop, string current)
+    private static string TranslateTracked(object target, string prop, string current)
     {
         var map = Originals.GetOrCreateValue(target);
         if (string.IsNullOrEmpty(current))
@@ -780,19 +762,29 @@ public static partial class L10n
             map.Remove(prop);
             return "";
         }
-        if (!map.TryGetValue(prop, out var orig) || string.IsNullOrEmpty(orig))
+        string orig;
+        if (!map.TryGetValue(prop, out var entry) || string.IsNullOrEmpty(entry.Original))
         {
-            map[prop] = current;
-            return current;
+            orig = current;
         }
-        // If code explicitly wrote a brand-new Chinese string OR updated a non-CJK counter/symbol ("5", "2 ›"),
-        // treat the live value as authoritative instead of reverting to a stale cached value.
-        if ((ContainsCjk(current) && current != orig) || (!ContainsCjk(orig) && !ContainsCjk(current) && current != orig))
+        else if (current == entry.Applied || current == entry.Original)
         {
-            map[prop] = current;
-            return current;
+            // Keep the Simplified original when the control still holds our last translation
+            // (including zh-Hant), so switching zh-Hans <-> zh-Hant <-> en always works live.
+            orig = entry.Original;
         }
-        return orig;
+        else if (ContainsCjk(current) || (!ContainsCjk(entry.Original) && !ContainsCjk(current)))
+        {
+            // Code explicitly wrote a brand-new Chinese string OR updated a non-CJK counter/symbol.
+            orig = current;
+        }
+        else
+        {
+            orig = entry.Original;
+        }
+        string next = T(orig);
+        map[prop] = (orig, next);
+        return next;
     }
 
     private static bool ContainsCjk(string s)
@@ -813,7 +805,304 @@ public static partial class L10n
         string trimmed = zh.Trim();
         if (trimmed.Length != zh.Length && dict.TryGetValue(trimmed, out var trimHit))
             return zh.Replace(trimmed, trimHit, StringComparison.Ordinal);
+
+        // Leading/trailing bullet wrappers ("· 还剩 5 分", "图书 ·", "✓ 跟随系统")
+        if (trimmed.StartsWith("· ", StringComparison.Ordinal))
+        {
+            string inner = trimmed[2..];
+            string tInner = ToHant(inner);
+            if (tInner != inner) return zh.Replace(trimmed, "· " + tInner, StringComparison.Ordinal);
+        }
+        if (trimmed.EndsWith(" ·", StringComparison.Ordinal))
+        {
+            string inner = trimmed[..^2];
+            string tInner = ToHant(inner);
+            if (tInner != inner) return zh.Replace(trimmed, tInner + " ·", StringComparison.Ordinal);
+        }
+        if (trimmed.StartsWith("✓ ", StringComparison.Ordinal))
+        {
+            string inner = trimmed[2..];
+            string tInner = ToHant(inner);
+            if (tInner != inner) return zh.Replace(trimmed, "✓ " + tInner, StringComparison.Ordinal);
+        }
+
+        // Strip trailing ellipsis variants
+        if (trimmed.EndsWith('…') && dict.TryGetValue(trimmed[..^1], out var noEllipsis))
+            return zh.Replace(trimmed, noEllipsis + "…", StringComparison.Ordinal);
+
+        // Dynamic formatted patterns (mirroring TryTranslateDynamic so user data stays untouched)
+        string? dyn = TryConvertDynamicToHant(trimmed);
+        if (dyn is not null)
+            return trimmed.Length == zh.Length ? dyn : zh.Replace(trimmed, dyn, StringComparison.Ordinal);
+
+        // Multi-segment "A · B · C" translation (e.g. "纸本 · 系统 · 18", "图书 · 33% · 还剩 26 小时 54 分")
+        if (trimmed.Contains(" · ", StringComparison.Ordinal))
+        {
+            string[] parts = trimmed.Split(" · ");
+            bool changed = false;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string p = parts[i];
+                if (!ContainsCjk(p)) continue;
+                string tp = ToHant(p);
+                if (tp != p) { parts[i] = tp; changed = true; }
+            }
+            if (changed)
+            {
+                string joined = string.Join(" · ", parts);
+                return trimmed.Length == zh.Length ? joined : zh.Replace(trimmed, joined, StringComparison.Ordinal);
+            }
+        }
+
         return zh;
+    }
+
+    private static string? TryConvertDynamicToHant(string s)
+    {
+        var m = RxOtherBooks().Match(s);
+        if (m.Success) return $"其餘 {m.Groups[1].Value} 本";
+
+        m = RxHighlightCount().Match(s);
+        if (m.Success) return $"{m.Groups[1].Value} 條劃線";
+
+        m = RxTabHighlights().Match(s);
+        if (m.Success) return $"劃線 {m.Groups[1].Value}";
+
+        m = RxTabWords().Match(s);
+        if (m.Success) return $"生詞 {m.Groups[1].Value}";
+
+        m = RxPageThis().Match(s);
+        if (m.Success) return $"第 {m.Groups[1].Value} 頁 · 這一頁";
+
+        m = RxPageRangeOf().Match(s);
+        if (m.Success) return $"第 {m.Groups[1].Value}–{m.Groups[2].Value} / {m.Groups[3].Value} 頁";
+
+        m = RxPageOf().Match(s);
+        if (m.Success) return $"第 {m.Groups[1].Value} / {m.Groups[2].Value} 頁";
+
+        m = RxPageSingle().Match(s);
+        if (m.Success) return $"第 {m.Groups[1].Value} 頁";
+
+        m = RxPagesTotal().Match(s);
+        if (m.Success) return $"{m.Groups[1].Value} 頁";
+
+        m = RxPageRemainingMin().Match(s);
+        if (m.Success) return $"這一頁還剩 {m.Groups[1].Value} 分{(s.EndsWith('钟') ? "鐘" : "")}";
+
+        m = RxChapterRemainingMin().Match(s);
+        if (m.Success) return $"本章還剩 {m.Groups[1].Value} 分{(s.EndsWith('钟') ? "鐘" : "")}";
+
+        m = RxRemainingHoursMin().Match(s);
+        if (m.Success) return $"還剩 {m.Groups[1].Value} 小時 {m.Groups[2].Value} 分{(s.EndsWith('钟') ? "鐘" : "")}";
+
+        m = RxRemainingHours().Match(s);
+        if (m.Success) return $"還剩 {m.Groups[1].Value} 小時";
+
+        m = RxRemainingMin().Match(s);
+        if (m.Success) return $"還剩 {m.Groups[1].Value} 分{(s.EndsWith('钟') ? "鐘" : "")}";
+
+        m = RxNoSpoilersPage().Match(s);
+        if (m.Success) return $"截至第 {m.Groups[1].Value} 頁，不涉及後續情節";
+
+        m = RxStorageLegend().Match(s);
+        if (m.Success)
+        {
+            string lbl = m.Groups[1].Value switch
+            {
+                "书文件" => "書籍檔案",
+                "有声书录音" => "有聲書錄音",
+                "语音模型" => "語音模型",
+                "已删除" => "已刪除",
+                _ => m.Groups[1].Value,
+            };
+            return $"{lbl} {m.Groups[2].Value}";
+        }
+
+        m = RxDiskAvailable().Match(s);
+        if (m.Success) return $"本機可用 {m.Groups[1].Value}";
+
+        m = RxSnapshotEst().Match(s);
+        if (m.Success) return $"預計快照大小 {m.Groups[1].Value}";
+
+        m = RxDownloadingPct().Match(s);
+        if (m.Success) return $"下載中 {m.Groups[1].Value}%";
+
+        m = RxMatchesCount().Match(s);
+        if (m.Success) return $"{m.Groups[1].Value} 處";
+
+        m = RxQaCache().Match(s);
+        if (m.Success) return $"書伴問答快取（{m.Groups[1].Value}）";
+
+        m = RxSyncFilesSub().Match(s);
+        if (m.Success) return $"{m.Groups[1].Value} · 佔用你的雲端硬碟空間；播客單集體積很小，始終同步";
+
+        m = RxSyncFilesLoading().Match(s);
+        if (m.Success) return "正在計算書籍檔案大小… · 佔用你的雲端硬碟空間；播客單集體積很小，始終同步";
+
+        m = RxLangSub().Match(s);
+        if (m.Success) return $"目前：{m.Groups[1].Value} · 切換需確認重開，並回到目前頁面";
+
+        m = RxLangSysSub().Match(s);
+        if (m.Success) return $"跟隨系統（目前：{m.Groups[1].Value}） · 切換需確認重開，並回到目前頁面";
+
+        m = RxSwitchToLang().Match(s);
+        if (m.Success) return $"切換為「{m.Groups[1].Value}」？";
+
+        m = RxDiscoveredBook().Match(s);
+        if (m.Success) return $"發現《{m.Groups[1].Value}》電子書";
+
+        m = RxNotesSummary().Match(s);
+        if (m.Success) return $"{m.Groups[1].Value} 條 · 來自 {m.Groups[2].Value} 本書";
+
+        m = RxItemsCount().Match(s);
+        if (m.Success) return $"{m.Groups[1].Value} 條";
+
+        m = RxFromBooksCount().Match(s);
+        if (m.Success) return $"來自 {m.Groups[1].Value} 本書";
+
+        m = RxReadUpToChapter().Match(s);
+        if (m.Success) return $"讀到第 {m.Groups[1].Value} 章";
+
+        m = RxStatusChipCount().Match(s);
+        if (m.Success) return $"{ToHant(m.Groups[1].Value)} {m.Groups[2].Value}";
+
+        m = RxWeekday().Match(s);
+        if (m.Success && s.StartsWith('周')) return $"週{m.Groups[1].Value}";
+        if (s == "周六") return "週六";
+
+        m = RxSyncMinutesAgo().Match(s);
+        if (m.Success) return $"{m.Groups[1].Value} 分鐘前同步";
+
+        m = RxPlacePendingSync().Match(s);
+        if (m.Success) return $"{ToHant(m.Groups[1].Value)} · 待同步";
+
+        m = RxPlaceJustSynced().Match(s);
+        if (m.Success) return $"{ToHant(m.Groups[1].Value)} · 剛剛同步";
+
+        m = RxMinutesAgo().Match(s);
+        if (m.Success) return $"{m.Groups[1].Value} 分鐘前";
+
+        m = RxHoursAgo().Match(s);
+        if (m.Success) return $"{m.Groups[1].Value} 小時前";
+
+        m = RxDevicesCount().Match(s);
+        if (m.Success) return $"{m.Groups[1].Value} 台裝置";
+
+        m = RxKeptItems().Match(s);
+        if (m.Success) return $"留下 {m.Groups[1].Value} 條";
+
+        m = RxAddedToCollection().Match(s);
+        if (m.Success) return $"已放進合集「{m.Groups[1].Value}」";
+
+        m = RxPutIntoCollection().Match(s);
+        if (m.Success) return $"放進「{m.Groups[1].Value}」";
+
+        m = RxImportedBooks().Match(s);
+        if (m.Success) return $"已匯入 {m.Groups[1].Value} 本";
+
+        m = RxImportingProgress().Match(s);
+        if (m.Success) return $"正在匯入 {m.Groups[1].Value} / {m.Groups[2].Value}…";
+
+        m = RxDropToImportFiles().Match(s);
+        if (m.Success) return $"鬆開即可匯入這 {m.Groups[1].Value} 個檔案";
+
+        m = RxReadDays().Match(s);
+        if (m.Success) return $"讀了 {m.Groups[1].Value} 天";
+
+        m = RxListenedHoursMin().Match(s);
+        if (m.Success) return $"聽了 {m.Groups[1].Value} 小時 {m.Groups[2].Value} 分{(s.EndsWith('钟') ? "鐘" : "")}";
+
+        m = RxListenedHours().Match(s);
+        if (m.Success) return $"聽了 {m.Groups[1].Value} 小時";
+
+        m = RxListenedMinutes().Match(s);
+        if (m.Success) return $"聽了 {m.Groups[1].Value} 分{(s.EndsWith('钟') ? "鐘" : "")}";
+
+        m = RxApproxHoursMin().Match(s);
+        if (m.Success) return $"約 {m.Groups[1].Value} 小時 {m.Groups[2].Value} 分{(s.EndsWith('钟') ? "鐘" : "")}";
+
+        m = RxApproxMinutes().Match(s);
+        if (m.Success) return $"約 {m.Groups[1].Value} 分{(s.EndsWith('钟') ? "鐘" : "")}";
+
+        m = RxDurationHoursMin().Match(s);
+        if (m.Success) return $"{m.Groups[1].Value} 小時 {m.Groups[2].Value} 分{(s.EndsWith('钟') ? "鐘" : "")}";
+
+        m = RxDurationMinutes().Match(s);
+        if (m.Success && s.EndsWith('钟')) return $"{m.Groups[1].Value} 分鐘";
+
+        m = RxBookRemainingHoursMin().Match(s);
+        if (m.Success) return $"全書還剩 {m.Groups[1].Value} 小時 {m.Groups[2].Value} 分{(s.EndsWith('钟') ? "鐘" : "")}";
+
+        m = RxBookRemainingMin().Match(s);
+        if (m.Success) return $"全書還剩 {m.Groups[1].Value} 分{(s.EndsWith('钟') ? "鐘" : "")}";
+
+        m = RxRemainingClock().Match(s);
+        if (m.Success) return $"還剩 {m.Groups[1].Value}";
+
+        m = RxSleepCountdown().Match(s);
+        if (m.Success) return $"定時還剩 {m.Groups[1].Value}";
+
+        m = RxSleepFading().Match(s);
+        if (m.Success) return $"即將漸弱暫停 {m.Groups[1].Value}s（按空格延 10 分）";
+
+        m = RxDownloadAndUseMb().Match(s);
+        if (m.Success) return $"下載並選用 · {m.Groups[1].Value}";
+
+        m = RxResumeDownloadPct().Match(s);
+        if (m.Success) return $"繼續下載 ({m.Groups[1].Value}%)";
+
+        m = RxCancelDownloadPct().Match(s);
+        if (m.Success) return $"取消下載 ({m.Groups[1].Value}%)";
+
+        m = RxOneClickDownloadMb().Match(s);
+        if (m.Success) return $"一鍵下載 ({m.Groups[1].Value})";
+
+        m = RxIncludesBookFilesSize().Match(s);
+        if (m.Success) return $"含書籍檔案 · 約 {m.Groups[1].Value}";
+
+        m = RxEpisodeDownloadingWait().Match(s);
+        if (m.Success) return $"第 {m.Groups[1].Value} 集還在下，下好就接著放";
+
+        m = RxTrackSwitchedSeamless().Match(s);
+        if (m.Success) return $"同句無縫切換：{ToHant(m.Groups[1].Value)}";
+
+        m = RxSkippedIntroSec().Match(s);
+        if (m.Success) return $"跳過了片頭（{m.Groups[1].Value} 秒）";
+
+        m = RxUnreadSentencesCount().Match(s);
+        if (m.Success) return $"這本有 {m.Groups[1].Value} 句沒唸";
+
+        m = RxSavedPauseTime().Match(s);
+        if (m.Success) return $"這本已經省了 {ToHant(m.Groups[1].Value)}";
+
+        m = RxRecordingSkippedSentences().Match(s);
+        if (m.Success) return $"錄音裡跳過了 {m.Groups[1].Value} 句";
+
+        m = RxAllChaptersReady().Match(s);
+        if (m.Success) return $"{m.Groups[1].Value} 章都準備好了";
+
+        m = RxListenReadyChapters().Match(s);
+        if (m.Success) return $"先聽對好的 {m.Groups[1].Value} 章";
+
+        m = RxChaptersAlreadyReady().Match(s);
+        if (m.Success) return $"{m.Groups[1].Value} 章已經能聽";
+
+        m = RxHerePct().Match(s);
+        if (m.Success) return $"這台在 {m.Groups[1].Value}%";
+
+        m = RxChangelogItemsCount().Match(s);
+        if (m.Success) return $"{m.Groups[1].Value} 項";
+
+        m = RxYuyueVer().Match(s);
+        if (m.Success) return $"語閱 {m.Groups[1].Value}";
+
+        m = RxCheckedTodayAt().Match(s);
+        if (m.Success) return $"今天 {m.Groups[1].Value} 檢查過";
+
+        m = RxCheckedMonthDayAt().Match(s);
+        if (m.Success) return $"{m.Groups[1].Value} 月 {m.Groups[2].Value} 日 {m.Groups[3].Value} 檢查過";
+
+        return null;
     }
 
     private static Dictionary<string, string> LoadHantDictionary()

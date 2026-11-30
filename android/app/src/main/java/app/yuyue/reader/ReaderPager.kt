@@ -1116,7 +1116,12 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             "log" -> if (BuildConfig.DEBUG) android.util.Log.d("yuyue-reader", m.json.optString("level") + " " + m.json.optString("message"))
             "ready", "layout" -> {
                 if (m.type == "ready") {
-                    page.call("yy.setUi(${if (app.yuyue.L10n.chinese) "'zh'" else "'en'"})")
+                    val uiTag = when (app.yuyue.L10n.kind) {
+                        app.yuyue.L10n.Kind.En -> "'en'"
+                        app.yuyue.L10n.Kind.Hant -> "'zh-Hant'"
+                        app.yuyue.L10n.Kind.Hans -> "'zh'"
+                    }
+                    page.call("yy.setUi($uiTag)")
                     // First: it rebuilds the section's boxes; the rest are drawn on them.
                     if (bubbles) sendBubbles(page)
                     sendMarks(page)

@@ -107,7 +107,7 @@ fun YYNote(text: String, color: Color = YY.c.t3) {
 /** `.grp`: a white card of rows, a hairline between them. Pass rows as separate children. */
 @Composable
 fun YYGroup(modifier: Modifier = Modifier, rows: List<@Composable () -> Unit>) {
-    val labelWidthPx = remember(L10n.chinese, rows.size) { mutableIntStateOf(0) }
+    val labelWidthPx = remember(L10n.kind, rows.size) { mutableIntStateOf(0) }
     CompositionLocalProvider(
         LocalFieldLabelWidth provides labelWidthPx,
         LocalInYYGroup provides true,

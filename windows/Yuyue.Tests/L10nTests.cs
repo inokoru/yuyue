@@ -10,15 +10,18 @@ public sealed class L10nCollection { }
 public sealed class L10nTests : IDisposable
 {
     private readonly bool _prevEnglish;
+    private readonly bool _prevTraditional;
 
     public L10nTests()
     {
         _prevEnglish = L10n.IsEnglish;
+        _prevTraditional = L10n.IsTraditional;
     }
 
     public void Dispose()
     {
         L10n.IsEnglish = _prevEnglish;
+        L10n.IsTraditional = _prevTraditional;
     }
 
     [Fact]
@@ -32,6 +35,7 @@ public sealed class L10nTests : IDisposable
     public void Translate_WhenChineseMode_ReturnsOriginalUnchanged()
     {
         L10n.IsEnglish = false;
+        L10n.IsTraditional = false;
         Assert.Equal("设置", L10n.T("设置"));
         Assert.Equal("其余 3 本", L10n.T("其余 3 本"));
         Assert.Equal("中文", L10n.Tr("中文", "English"));
@@ -118,5 +122,20 @@ public sealed class L10nTests : IDisposable
         L10n.IsEnglish = true;
         Assert.Equal("EPUB / PDF / MOBI", L10n.T("EPUB / PDF / MOBI"));
         Assert.Equal("", L10n.T(null));
+    }
+
+    [Fact]
+    public void Translate_TraditionalChinese_HandlesStaticDynamicAndWrappers()
+    {
+        L10n.IsEnglish = false;
+        L10n.IsTraditional = true;
+        Assert.Equal("書籍的簡繁", L10n.T("书籍的简繁"));
+        Assert.Equal("設定", L10n.Tr("设置", "Settings"));
+        Assert.Equal("其餘 3 本", L10n.T("其余 3 本"));
+        Assert.Equal("已匯入 5 本", L10n.T("已导入 5 本"));
+        Assert.Equal("· 還剩 26 小時 54 分", L10n.T("· 还剩 26 小时 54 分"));
+        Assert.Equal("第 2 頁 · 這一頁", L10n.T("第 2 页 · 这一页"));
+        Assert.Equal("45% · 本章還剩 12 分鐘", L10n.T("45% · 本章还剩 12 分钟"));
+        Assert.Equal("發現《简体原书名》電子書", L10n.T("发现《简体原书名》电子书"));
     }
 }

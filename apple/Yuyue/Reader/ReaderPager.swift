@@ -353,7 +353,8 @@ final class ReaderPager: PlatformView {
         switch m.type {
         case .ready, .layout:
             if m.type == .ready {
-                page.call("yy.setUi(u)", ["u": AppLanguage.running == .en ? "en" : "zh"])
+                let uiTag = AppLanguage.running == .en ? "en" : AppLanguage.running == .zhHant ? "zh-Hant" : "zh"
+                page.call("yy.setUi(u)", ["u": uiTag])
                 // First: it rebuilds the section's boxes, the rest are drawn on them.
                 if bubbles { sendBubbles(to: page) }
                 sendMarks(to: page)

@@ -75,7 +75,7 @@ paper default in the reader CSS: `auto` or an absent variable means "use the pap
 | `data-yy-compress` | `0` `1` | 中文标点挤压 (applies the `pz-*` classes below) |
 | `data-yy-motion` | `full` `reduced` | `reduced`: no ink-line animation (墨水屏模式, system reduced motion, 沉浸 option) |
 | `data-yy-tint` | `blue` `ink` or absent | accent ink palette override (墨蓝 / 墨黑) |
-| `data-yy-ui` | `zh` `en` | UI language used for reader-generated labels (set via `yy.setUi`) |
+| `data-yy-ui` | `zh` `zh-Hant` `en` | UI language used for reader-generated labels (set via `yy.setUi`) |
 | `--yy-fs` | px | font size (always set) |
 | `--yy-lh` | number | line height |
 | `--yy-ps` | em | paragraph spacing (margin after a paragraph) |
@@ -122,7 +122,7 @@ paper default in the reader CSS: `auto` or an absent variable means "use the pap
 | `setMarks(list)` | draw the section's highlights (§8): `[{id, start: {s, o}, end: {s, o}, style, note}]` |
 | `setHits(query, current)` | mark every place `query` turns up; `current` (`{s, nth}`) gets the solid colour; returns the count. `null` clears |
 | `setSource(s)` | highlight the cited source sentence `s` jumped from Book Companion; `null` clears |
-| `setUi(ui)` | set reader UI language (`'zh'` or `'en'`) for reader-rendered labels |
+| `setUi(ui)` | set reader UI language (`'zh'`, `'zh-Hant'`, or `'en'`) for reader-rendered labels |
 | `setLookup(on, translate = on)` / `setLooking(start, end)` | toggle word lookup and double-tap translation / highlight the currently looked-up word span |
 | `setFlag(first, last)` | audiobook alignment: draw an amber marker beside paragraphs spanning sentences `first..last` (`null` clears) |
 | `setUnread(list, tag)` | audiobook alignment: dim sentences not spoken in the recording and show `tag` after each run (`null` clears) |

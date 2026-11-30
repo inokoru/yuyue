@@ -681,27 +681,28 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
                 })
             }
             row {
-                Column(Modifier.padding(vertical = YY.s(6)), verticalArrangement = Arrangement.spacedBy(YY.s(2))) {
-                    Text(t("书籍的简繁"), style = YY.font(11.5f), color = YY.c.t1)
-                    Text(t("已有的书和新加入的书都会按此显示，单本书可在阅读页 Aa 里单独调整"), style = YY.font(10f), color = YY.c.t3)
-                    YYRow(t("书籍的简繁"), trailing = {
-                        YYSegments(
-                            listOf<Pair<uniffi.yuyue_core.Script?, String>>(
-                                null to t("原样"),
-                                uniffi.yuyue_core.Script.SIMPLIFIED to t("简体"),
-                                uniffi.yuyue_core.Script.TRADITIONAL to t("繁體"),
-                            ),
-                            defaultScript,
-                            { v ->
-                                if (v != defaultScript) {
-                                    defaultScript = v
-                                    runCatching { library.core.setDefaultScript(v) }
-                                    app.yuyue.reader.ScriptSettings.changed()
-                                }
-                            },
-                            small = true,
-                        )
-                    })
+                Column(Modifier.fillMaxWidth().padding(vertical = YY.s(8)), verticalArrangement = Arrangement.spacedBy(YY.s(8))) {
+                    Column(verticalArrangement = Arrangement.spacedBy(YY.s(2))) {
+                        Text(t("书籍的简繁"), style = YY.font(11.5f), color = YY.c.t1)
+                        Text(t("已有的书和新加入的书都会按此显示，单本书可在阅读页 Aa 里单独调整"), style = YY.font(10f).copy(lineHeight = YY.sp(14f)), color = YY.c.t3)
+                    }
+                    YYSegments(
+                        listOf<Pair<uniffi.yuyue_core.Script?, String>>(
+                            null to t("原样"),
+                            uniffi.yuyue_core.Script.SIMPLIFIED to t("简体"),
+                            uniffi.yuyue_core.Script.TRADITIONAL to t("繁體"),
+                        ),
+                        defaultScript,
+                        { v ->
+                            if (v != defaultScript) {
+                                defaultScript = v
+                                runCatching { library.core.setDefaultScript(v) }
+                                app.yuyue.reader.ScriptSettings.changed()
+                                (library.nowPlaying as? app.yuyue.reader.ReaderModel)?.defaultScriptChanged()
+                            }
+                        },
+                        small = true,
+                    )
                 }
             }
         }

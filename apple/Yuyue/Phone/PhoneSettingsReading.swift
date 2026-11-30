@@ -478,12 +478,11 @@ struct PhoneReading: View {
                                selection: Binding(get: { settings.lineHeight }, set: { v in change { $0.lineHeight = v } }), small: true)
                         .fixedSize()
                 }
-                VStack(alignment: .leading, spacing: YYUI.s(2)) {
-                    Text(String(localized: "书籍的简繁")).font(YYUI.font(11.5)).foregroundStyle(YYColor.t1)
-                    Text(String(localized: "已有的书和新加入的书都会按此显示，单本书可在阅读页 Aa 里单独调整")).font(YYUI.font(10)).foregroundStyle(YYColor.t3)
-                }
-                .padding(.top, YYUI.s(4))
-                YYRow(title: String(localized: "书籍的简繁")) {
+                VStack(alignment: .leading, spacing: YYUI.s(8)) {
+                    VStack(alignment: .leading, spacing: YYUI.s(2)) {
+                        Text(String(localized: "书籍的简繁")).font(YYUI.font(11.5)).foregroundStyle(YYColor.t1)
+                        Text(String(localized: "已有的书和新加入的书都会按此显示，单本书可在阅读页 Aa 里单独调整")).font(YYUI.font(10)).foregroundStyle(YYColor.t3)
+                    }
                     YYSegments(
                         items: [(Script?.none, String(localized: "原样")), (.some(.simplified), String(localized: "简体")), (.some(.traditional), String(localized: "繁體"))],
                         selection: Binding(get: { defaultScript }, set: { setDefaultScript($0) }),
@@ -491,6 +490,7 @@ struct PhoneReading: View {
                     )
                     .fixedSize()
                 }
+                .padding(.vertical, YYUI.s(8))
             }
             .padding(.top, YYUI.s(12))
             YYGroup {
@@ -960,7 +960,6 @@ struct PhoneGeneral: View {
     let library: Library
     @AppStorage("general.reopenLast") private var reopenLast = true
     @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
-    @Environment(\.colorScheme) private var scheme
 
     @State private var language = AppLanguage.chosen
     @State private var pendingLanguage: AppLanguage?
@@ -1046,7 +1045,7 @@ struct PhoneGeneral: View {
         }
     }
 
-    /// 设置 › 通用 › 语言: warm-paper seal trigger matching macOS's `MacLanguageCard`.
+    /// 设置 › 通用 › 语言.
     private var languageRow: some View {
         HStack(alignment: .center, spacing: YYUI.s(10)) {
             VStack(alignment: .leading, spacing: YYUI.s(1.5)) {
@@ -1063,7 +1062,7 @@ struct PhoneGeneral: View {
                 languageItem(.zhHant, title: "繁體中文")
                 languageItem(.en, title: "English")
                 Divider()
-                languageItem(.system, title: String(localized: "跟随系统") + "（\(AppLanguage.systemDisplayName)）")
+                languageItem(.system, title: String(localized: "跟随系统（\(AppLanguage.systemDisplayName)）"))
             } label: {
                 HStack(spacing: 6) {
                     Text(language.displayName)

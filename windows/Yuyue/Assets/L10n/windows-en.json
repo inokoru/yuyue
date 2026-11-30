@@ -1560,7 +1560,7 @@
   "默认排版；单本书可在阅读页 Aa 中单独调整": "Default typography; override per book in Reader Aa",
   "繁體中文界面": "Traditional Chinese interface",
   "书籍的简繁": "Chinese Script for Books",
-  "仅用于语阅界面": "For 语阅's interface only",
+  "仅用于语阅界面": "Applies only to the Yuyue interface",
   "当前：简体中文": "Current: Simplified Chinese",
   "简体中文": "Simplified Chinese"
 }

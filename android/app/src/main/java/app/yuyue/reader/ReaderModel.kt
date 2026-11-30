@@ -204,6 +204,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     /** 简繁: this book shown in the other script, or (null) as it is. Synced with the book. */
     var script by mutableStateOf(runCatching { core.bookScript(bookID) }.getOrNull())
         private set
+    private var appliedScriptVersion = ScriptSettings.version
     /** The paper 调纸 shows, over the one in the settings. */
     var previewing by mutableStateOf<app.yuyue.design.YYPaper?>(null)
         private set
@@ -829,15 +830,21 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         })
     }
 
-    /** 我的纸 changed: the page on one takes its new colours. */
+    /** Global 简繁 default changed: reload only when this book's effective script actually changed. */
     fun defaultScriptChanged() {
-        script = runCatching { core.bookScript(bookID) }.getOrNull()
+        val current = ScriptSettings.version
+        if (current == appliedScriptVersion) return
+        appliedScriptVersion = current
+        val next = runCatching { core.bookScript(bookID) }.getOrNull()
+        if (next == script) return
+        script = next
         detail = runCatching { core.book(bookID) }.getOrNull() ?: detail
         player?.textsChanged()
         pager.reload()
         if (query.isNotEmpty()) search()
     }
 
+    /** 我的纸 changed: the page on one takes its new colours. */
     fun papersChanged() {
         if (previewing == null) apply(settings)
     }
