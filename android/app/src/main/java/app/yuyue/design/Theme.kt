@@ -1,5 +1,7 @@
 package app.yuyue.design
 
+import kotlin.math.roundToInt
+
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -203,6 +205,7 @@ object Prefs {
 
     val shared: SharedPreferences get() = prefs
 
+    fun contains(key: String): Boolean = isReady && prefs.contains(key)
     fun string(key: String, default: String = ""): String = prefs.getString(key, default) ?: default
     fun bool(key: String, default: Boolean): Boolean = prefs.getBoolean(key, default)
     fun float(key: String, default: Float): Float = prefs.getFloat(key, default)

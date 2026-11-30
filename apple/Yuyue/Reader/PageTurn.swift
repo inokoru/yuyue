@@ -1569,17 +1569,10 @@ struct CustomPageTurnSoundSheet: View {
 
                 Spacer()
 
-                Button {
+                Button("保存") {
                     saveDraft(item)
-                } label: {
-                    Text("保存")
-                        .font(YYUI.font(13.5, .semibold))
-                        .foregroundStyle(tint.accent)
-                        .frame(minHeight: YYUI.s(28))
-                        .padding(.horizontal, 4)
-                        .contentShape(.rect)
                 }
-                .buttonStyle(YYPressStyle(scale: 0.94))
+                .buttonStyle(YYButtonStyle(kind: .main, size: .small))
                 .keyboardShortcut(.defaultAction)
             }
         }
