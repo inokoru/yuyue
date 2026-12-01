@@ -229,6 +229,7 @@ jobs:
             -destination 'platform=macOS' -derivedDataPath build/dd \
             -only-testing:YuyueSnapshotTests/ConformanceTests \
             -only-testing:YuyueSnapshotTests/ReaderBridgeContractTests \
+            -only-testing:YuyueSnapshotTests/StepPlaybackTests \
             CODE_SIGNING_ALLOWED=NO
       - name: iPhone
         working-directory: apple

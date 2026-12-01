@@ -76,7 +76,12 @@ final class Player {
             if stepMode {
                 if loop { loop = false }
                 if pauseAfter != .off { pauseAfter = .off }
-                if state == .playing || state == .loading { dropStaged() }
+                if state == .playing || state == .loading {
+                    dropStaged()
+                    render()
+                }
+            } else {
+                preRenderedNext = nil
             }
         }
     }
@@ -916,7 +921,7 @@ final class Player {
                             return
                         }
                         self.buffering = Buffering(voice: voice)
-                        if let cloud = voice as? CloudVoice { self.fetchAhead(cloud, from: spot, language: language) }
+                        if !self.stepMode, let cloud = voice as? CloudVoice { self.fetchAhead(cloud, from: spot, language: language) }
                         do {
                             speech = try await voice.render(self.text(at: spot), language: language)
                             if !self.ttsTrackedForRun {
@@ -1032,6 +1037,10 @@ final class Player {
             Line(spot: line.spot, speech: paced(line.speech), spokenSeconds: line.speech.seconds)
         } else {
             line
+        }
+        if stepMode, !narrated, !queued.isEmpty, line.extra == nil {
+            // Next can be pressed before the playing sentence reaches its end.
+            preRenderedNext = line
         }
         staged.append(line)
         let wasEmpty = queued.isEmpty
@@ -1316,6 +1325,7 @@ final class Player {
     }
 
     private func restartHere() {
+        preRenderedNext = nil
         guard let spot, state != .stopped else { return }
         play(from: spot.position, paused: state == .paused)
     }
@@ -1347,8 +1357,13 @@ final class Player {
     /// The words changed (替换规则): sentences not yet rendered are read anew.
     func textsChanged() {
         texts = [:]
-        preRenderedNext = nil
-        cancelFetchAhead()
+        if stepMode {
+            dropStaged()
+            render()
+        } else {
+            preRenderedNext = nil
+            cancelFetchAhead()
+        }
     }
 
     private func sentences(_ section: UInt32) -> [String] {
