@@ -445,7 +445,7 @@ fun WordCard(model: ReaderModel, lookup: WordLookup) {
             WordCardBody(
                 model,
                 lookup,
-                readerHeight = maxHeight,
+                readerHeight = this@BoxWithConstraints.maxHeight,
                 modifier = Modifier
                     .heightIn(max = maxCardHeight)
                     .onSizeChanged { cardHeightPx = it.height },
