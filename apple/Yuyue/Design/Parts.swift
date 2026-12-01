@@ -49,6 +49,13 @@ enum YYUI {
     #endif
 }
 
+extension YYColor {
+    /// Warm terracotta for destructive swipe actions — explicit `.tint` prevents the root
+    /// accent tint from overriding `role: .destructive` on iOS 26+, and keeps crisp white-icon
+    /// contrast in dark mode.
+    static let swipeDanger = Color.yyDynamic(light: YYRGBA(194, 71, 58), dark: YYRGBA(205, 84, 72))
+}
+
 /// 大字体: the system text size as a factor on the fixed sizes, on iPhone and iPad (the
 /// Mac has no such setting). Between 0.85 and 1.5, so the drawn layouts still hold. Views read it
 /// through `Font.yy`, so they draw again when the setting changes.
