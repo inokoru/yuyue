@@ -2036,6 +2036,7 @@ dependencies = [
  "rust-lzo1x",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
  "uniffi",
  "yuyue-mix",

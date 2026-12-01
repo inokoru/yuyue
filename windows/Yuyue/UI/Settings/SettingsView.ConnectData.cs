@@ -1520,7 +1520,7 @@ public sealed partial class SettingsView
         PageBodyStack.Children.Add(MakeSectionHeader("同步方式", dark, first: true));
 
         var methodCombo = new ComboBox { Width = 260 };
-        (string Key, string Lbl)[] methods = [("none", "停止同步"), ("webdav", "WebDAV（坚果云、群晖、Nextcloud…）"), ("folder", "同步文件夹（OneDrive / iCloud）"), ("gdrive", "Google Drive")];
+        (string Key, string Lbl)[] methods = [("none", "停止同步"), ("webdav", "WebDAV（坚果云、群晖、Nextcloud…）"), ("s3", "S3 对象存储（R2、MinIO、OSS、AWS S3…）"), ("folder", "同步文件夹（OneDrive / iCloud）"), ("gdrive", "Google Drive")];
         foreach (var (_, l) in methods) methodCombo.Items.Add(L10n.T(l));
         methodCombo.SelectedIndex = Math.Max(0, Array.FindIndex(methods, x => x.Key == _library.Prefs.SyncMethod));
         methodCombo.SelectionChanged += (_, _) =>
@@ -1534,6 +1534,10 @@ public sealed partial class SettingsView
                 }
                 else
                 {
+                    if (_library.Prefs.SyncMethod != chosen)
+                    {
+                        _library.Sync.ResetRemoteCache();
+                    }
                     _library.Prefs.SyncMethod = chosen;
                     _library.SavePrefs();
                 }
@@ -1598,6 +1602,122 @@ public sealed partial class SettingsView
                 await dlgRef.ShowSafeAsync(_library.Prefs.Tint);
             };
             PageBodyStack.Children.Add(new FluentSettingsCard("检查连接", "逐项检测地址、账号、目录权限与读写速度", "check-circle", checkDavBtn, dark: dark));
+        }
+        else if (_library.Prefs.SyncMethod == "s3")
+        {
+            var s3Endpoint = new TextBox
+            {
+                Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+                Width = 260,
+                Text = _library.Prefs.S3Endpoint,
+                PlaceholderText = "https://<account>.r2.cloudflarestorage.com",
+            };
+            s3Endpoint.TextChanged += (_, _) => { _library.Prefs.S3Endpoint = (s3Endpoint.Text ?? "").Trim(); _library.SavePrefs(); };
+            PageBodyStack.Children.Add(new FluentSettingsCard(
+                "接入点",
+                "支持 Cloudflare R2、MinIO、阿里云 OSS、腾讯云 COS、AWS S3 等 V4 签名服务",
+                "server",
+                s3Endpoint,
+                dark: dark));
+
+            var s3Bucket = new TextBox
+            {
+                Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+                Width = 260,
+                Text = _library.Prefs.S3Bucket,
+                PlaceholderText = "my-yuyue-sync",
+            };
+            s3Bucket.TextChanged += (_, _) => { _library.Prefs.S3Bucket = (s3Bucket.Text ?? "").Trim(); _library.SavePrefs(); };
+            PageBodyStack.Children.Add(new FluentSettingsCard("存储桶", null, "folder", s3Bucket, dark: dark));
+
+            var s3Ak = new TextBox
+            {
+                Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+                Width = 260,
+                Text = _library.Prefs.S3AccessKeyId,
+                PlaceholderText = "AccessKey ID",
+            };
+            s3Ak.TextChanged += (_, _) => { _library.Prefs.S3AccessKeyId = (s3Ak.Text ?? "").Trim(); _library.SavePrefs(); };
+            PageBodyStack.Children.Add(new FluentSettingsCard("AccessKey ID", null, "pencil", s3Ak, dark: dark));
+
+            var s3Sk = new PasswordBox
+            {
+                Style = (Style)Application.Current.Resources["YYCompactPasswordBoxStyle"],
+                Width = 260,
+                Password = _library.Secrets.Get(SyncService.S3SecretKey) ?? "",
+                PlaceholderText = "AccessKey Secret",
+            };
+            s3Sk.PasswordChanged += (_, _) => _library.Secrets.Set(SyncService.S3SecretKey, (s3Sk.Password ?? "").Trim());
+            PageBodyStack.Children.Add(new FluentSettingsCard("AccessKey Secret", "DPAPI 加密保存在本机，不同步、不上传", "lock", s3Sk, dark: dark));
+
+            var s3Prefix = new TextBox
+            {
+                Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+                Width = 260,
+                Text = _library.Prefs.S3Prefix,
+                PlaceholderText = L10n.T("语阅"),
+            };
+            s3Prefix.TextChanged += (_, _) => { _library.Prefs.S3Prefix = (s3Prefix.Text ?? "").Trim().Trim('/'); _library.SavePrefs(); };
+            PageBodyStack.Children.Add(new FluentSettingsCard("目录前缀", "桶内同步目录（留空则直接放根目录）", "folder", s3Prefix, dark: dark));
+
+            var s3Region = new TextBox
+            {
+                Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+                Width = 260,
+                Text = _library.Prefs.S3Region,
+                PlaceholderText = L10n.T("留空自动推断"),
+            };
+            s3Region.TextChanged += (_, _) => { _library.Prefs.S3Region = (s3Region.Text ?? "").Trim(); _library.SavePrefs(); };
+            PageBodyStack.Children.Add(new FluentSettingsCard("区域", "留空自动按接入点推断（R2 为 auto，阿里云为 cn-hangzhou）", "sliders", s3Region, dark: dark));
+
+            var addrCombo = new ComboBox { Width = 260 };
+            (string Key, string Lbl)[] addrs = [("auto", "自动"), ("path", "路径风格"), ("virtual", "虚拟主机")];
+            foreach (var (_, l) in addrs) addrCombo.Items.Add(L10n.T(l));
+            addrCombo.SelectedIndex = Math.Max(0, Array.FindIndex(addrs, x => x.Key == _library.Prefs.S3Addressing));
+            addrCombo.SelectionChanged += (_, _) =>
+            {
+                if (addrCombo.SelectedIndex >= 0)
+                {
+                    _library.Prefs.S3Addressing = addrs[addrCombo.SelectedIndex].Key;
+                    _library.SavePrefs();
+                }
+            };
+            PageBodyStack.Children.Add(new FluentSettingsCard("寻址风格", "阿里云 OSS / 腾讯云 COS 用虚拟主机；R2 / MinIO 用路径风格", "sliders", addrCombo, dark: dark));
+
+            var checkS3Btn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("检查连接") };
+            checkS3Btn.Click += async (_, _) =>
+            {
+                if (RootGrid.XamlRoot is null) return;
+                checkS3Btn.IsEnabled = false;
+                WebDavCheckReport report;
+                try
+                {
+                    report = await WebDavCheckService.RunS3Async(_library.Sync.BuildS3Config());
+                }
+                catch (Exception ex)
+                {
+                    if (!_disposed) _ownerWindow.ShowToast($"S3 检查失败：{ex.Message}");
+                    return;
+                }
+                finally
+                {
+                    checkS3Btn.IsEnabled = true;
+                }
+                if (_disposed || RootGrid.XamlRoot is not { } xr) return;
+                var p = Design.ThemeHelper.Palette(dark);
+                var tc = Design.ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+                ContentDialog? dlgRef = null;
+                var box = new StackPanel { Spacing = 14, Padding = new Thickness(20, 16, 20, 18) };
+                box.Children.Add(Design.YYChrome.MakeDialogHeader("检查连接", report.AllPassed ? "全部检查通过" : "发现连接问题", () => dlgRef?.Hide(), dark));
+                box.Children.Add(WebDavCheckService.BuildCheckCard(report, p, tc));
+                dlgRef = Design.YYChrome.CreateFluentDialog(xr, dark, 480, box, tint: _library.Prefs.Tint);
+                await dlgRef.ShowSafeAsync(_library.Prefs.Tint);
+                if (report.AllPassed && !_disposed)
+                {
+                    _ = _library.Sync.SyncNowAsync();
+                }
+            };
+            PageBodyStack.Children.Add(new FluentSettingsCard("检查连接", "逐项检测接入点、证书、SigV4 凭证与存储桶读写权限", "check-circle", checkS3Btn, dark: dark));
         }
         else if (_library.Prefs.SyncMethod == "folder")
         {

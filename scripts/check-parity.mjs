@@ -207,10 +207,11 @@ function verifyTestRef(ref) {
       return fs.existsSync(abs) ? null : `missing Midscene scenario ${path.relative(ROOT, abs)}`;
     }
     case 'sync-e2e': {
-      const abs = path.join(ROOT, 'scripts', 'sync-webdav-e2e.mjs');
+      const file = target.startsWith('s3.') ? 'sync-s3-e2e.mjs' : 'sync-webdav-e2e.mjs';
+      const abs = path.join(ROOT, 'scripts', file);
       const content = readCached(abs);
       if (content === null) return `missing ${path.relative(ROOT, abs)}`;
-      if (target && !content.includes(target)) return `sync-e2e case "${target}" not found in scripts/sync-webdav-e2e.mjs`;
+      if (target && !content.includes(target)) return `sync-e2e case "${target}" not found in scripts/${file}`;
       return null;
     }
     case 'script': {

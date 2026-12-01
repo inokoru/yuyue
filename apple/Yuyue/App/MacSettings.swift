@@ -283,6 +283,8 @@ struct MacSettings: View {
             SyncFocus.shared.selected = .icloud
         case .syncWebDAV:
             SyncFocus.shared.selected = .webdav
+        case .syncS3:
+            SyncFocus.shared.selected = .s3
         case .syncGoogleDrive:
             if GoogleAuth.clientID != nil { SyncFocus.shared.selected = .googleDrive }
         case .notesObsidian:

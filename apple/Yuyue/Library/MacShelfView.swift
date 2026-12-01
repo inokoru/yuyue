@@ -520,6 +520,7 @@ struct MacShelfView: View {
         switch method {
         case .icloud: "iCloud"
         case .webdav: "WebDAV"
+        case .s3: "S3"
         case .googleDrive: "Google Drive"
         case .none: String(localized: "同步")
         }

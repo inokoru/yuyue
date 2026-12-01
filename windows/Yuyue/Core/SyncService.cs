@@ -27,6 +27,7 @@ public sealed class SyncService
 {
     private const string Suffix = ".yuyue-sync.json";
     public const string GoogleRefreshSecretKey = "sync.google.refresh";
+    public const string S3SecretKey = "sync.s3.secretAccessKey";
 
     private readonly LibraryService _library;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -56,6 +57,10 @@ public sealed class SyncService
     public bool IsEnabled => _library.Prefs.SyncMethod switch
     {
         "webdav" => !string.IsNullOrWhiteSpace(_library.Prefs.WebDavUrl),
+        "s3" => !string.IsNullOrWhiteSpace(_library.Prefs.S3Endpoint)
+                && !string.IsNullOrWhiteSpace(_library.Prefs.S3Bucket)
+                && !string.IsNullOrWhiteSpace(_library.Prefs.S3AccessKeyId)
+                && !string.IsNullOrWhiteSpace(_library.Secrets.Get(S3SecretKey)),
         "folder" => !string.IsNullOrWhiteSpace(_library.Prefs.SyncLocalFolder),
         "gdrive" => !string.IsNullOrWhiteSpace(_library.Secrets.Get(GoogleRefreshSecretKey))
                     && !string.IsNullOrWhiteSpace(EffectiveGoogleClientId),
@@ -71,6 +76,7 @@ public sealed class SyncService
         string place = _library.Prefs.SyncMethod switch
         {
             "webdav" => "WebDAV",
+            "s3" => string.IsNullOrWhiteSpace(_library.Prefs.S3Bucket) ? "S3" : $"S3 ({_library.Prefs.S3Bucket})",
             "gdrive" => string.IsNullOrWhiteSpace(_library.Prefs.GoogleEmail) ? "Google Drive" : $"Google Drive ({_library.Prefs.GoogleEmail})",
             _ => "同步文件夹",
         };
@@ -116,6 +122,48 @@ public sealed class SyncService
         LastError = null;
         StatusChanged?.Invoke();
     }
+
+    public void ResetRemoteCache()
+    {
+        _library.Prefs.SyncSeenTags.Clear();
+        _library.Prefs.SyncWrittenVersion = "";
+        _library.Prefs.SyncPreviousLeftOut.Clear();
+        _library.Prefs.SyncCompanionSeenTags.Clear();
+        _library.Prefs.SyncCompanionSentStamps.Clear();
+        _library.Prefs.SyncAudioSeenTags.Clear();
+        _library.Prefs.SyncAudioSentStamps.Clear();
+        _library.SavePrefs();
+    }
+
+    public S3Config BuildS3Config() => new(
+        (_library.Prefs.S3Endpoint ?? "").Trim(),
+        (_library.Prefs.S3Bucket ?? "").Trim(),
+        (_library.Prefs.S3AccessKeyId ?? "").Trim(),
+        (_library.Secrets.Get(S3SecretKey) ?? "").Trim(),
+        (_library.Prefs.S3Region ?? "").Trim(),
+        string.IsNullOrWhiteSpace(_library.Prefs.S3Prefix) ? "" : _library.Prefs.S3Prefix.Trim().Trim('/'),
+        ParseS3Addressing(_library.Prefs.S3Addressing));
+
+    internal static S3Addressing ParseS3Addressing(string? raw) => (raw ?? "").Trim().ToLowerInvariant() switch
+    {
+        "path" => S3Addressing.Path,
+        "virtual" => S3Addressing.VirtualHosted,
+        _ => S3Addressing.Auto,
+    };
+
+    internal static string FormatS3Error(int status, string? code, string? message) => code switch
+    {
+        "InvalidAccessKeyId" or "SignatureDoesNotMatch" => "AccessKey 不正确或签名不匹配，请核对密钥与区域。",
+        "NoSuchBucket" => "找不到这个存储桶，请核对存储桶名称与接入点。",
+        "AccessDenied" => "没有这个存储桶的访问权限，请检查密钥策略。",
+        "RequestTimeTooSkewed" => "设备时间与服务器偏差过大，请校准系统时间后再试。",
+        "PermanentRedirect" or "AuthorizationHeaderMalformed" => "区域或寻址方式不匹配，请检查区域与寻址风格设置。",
+        _ => status is 401 or 403
+            ? $"AccessKey 或权限不对（{status}）。"
+            : string.IsNullOrWhiteSpace(message)
+                ? $"S3 服务器返回错误（{status}）。"
+                : $"S3 服务器返回错误（{status}：{code ?? message}）。",
+    };
 
     /// <summary>
     /// 1:1 <c>GoogleAuth.signIn</c> + <c>Sync.connectGoogle</c> using Google's Desktop OAuth 2.0 loopback IP PKCE flow.
@@ -826,6 +874,11 @@ public sealed class SyncService
             return new GoogleDriveSyncFolder(clientId, secret, refresh);
         }
 
+        if (_library.Prefs.SyncMethod == "s3")
+        {
+            return new S3SyncFolder(BuildS3Config());
+        }
+
         var url = _library.Prefs.WebDavUrl;
         var user = _library.Prefs.WebDavUser;
         var pwd = _library.Secrets.Get("sync.webdav.password");
@@ -857,7 +910,7 @@ public sealed class SyncService
         return map;
     }
 
-    private interface ISyncFolder
+    internal interface ISyncFolder
     {
         Task PrepareAsync();
         Task<Dictionary<string, string>> ListAsync();
@@ -1297,5 +1350,131 @@ public sealed class SyncService
         public void Dispose() => _http.Dispose();
     }
 
-    private sealed class SyncDiagnosticException(string message) : Exception(message);
+    internal sealed class S3SyncFolder : ISyncFolder, IDisposable
+    {
+        private readonly S3Config _config;
+        private readonly HttpClient _http;
+        private readonly bool _ownsHttp;
+
+        public S3SyncFolder(S3Config config, HttpClient? httpClient = null)
+        {
+            _config = config;
+            _ownsHttp = httpClient is null;
+            _http = httpClient ?? new HttpClient { Timeout = System.TimeSpan.FromMinutes(4) };
+        }
+
+        public async Task PrepareAsync()
+        {
+            var signed = YuyueCoreMethods.S3SignList(_config, null, 1u, 0L);
+            using var req = BuildRequest(signed);
+            using var res = await _http.SendAsync(req);
+            await ThrowIfFailedAsync(res);
+        }
+
+        public async Task<Dictionary<string, string>> ListAsync()
+        {
+            var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            string? token = null;
+            for (int pageIndex = 0; pageIndex < 500; pageIndex++)
+            {
+                var signed = YuyueCoreMethods.S3SignList(_config, token, 1000u, 0L);
+                using var req = BuildRequest(signed);
+                using var res = await _http.SendAsync(req);
+                await ThrowIfFailedAsync(res);
+
+                string xml = await res.Content.ReadAsStringAsync();
+                var page = YuyueCoreMethods.S3ParseList(xml, _config.Prefix);
+                foreach (var item in page.Items)
+                {
+                    map[item.Name] = item.Tag;
+                }
+                if (string.IsNullOrEmpty(page.NextContinuationToken) || page.NextContinuationToken == token)
+                    break;
+                token = page.NextContinuationToken;
+            }
+            return map;
+        }
+
+        public async Task<byte[]> ReadAsync(string name)
+        {
+            var signed = YuyueCoreMethods.S3SignObject(_config, "GET", name, "", 0L);
+            using var req = BuildRequest(signed);
+            using var res = await _http.SendAsync(req);
+            await ThrowIfFailedAsync(res);
+            return await res.Content.ReadAsByteArrayAsync();
+        }
+
+        public async Task WriteAsync(string name, byte[] data)
+        {
+            string sha = YuyueCoreMethods.S3Sha256Hex(data);
+            var signed = YuyueCoreMethods.S3SignObject(_config, "PUT", name, sha, 0L);
+            using var content = new ByteArrayContent(data);
+            content.Headers.ContentType = new MediaTypeHeaderValue(
+                name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? "application/json" : "application/octet-stream");
+            using var req = BuildRequest(signed, content);
+            using var res = await _http.SendAsync(req);
+            await ThrowIfFailedAsync(res);
+        }
+
+        public async Task UploadFileAsync(string name, string localPath)
+        {
+            string sha = YuyueCoreMethods.S3Sha256FileHex(localPath);
+            var signed = YuyueCoreMethods.S3SignObject(_config, "PUT", name, sha, 0L);
+            await using var fs = File.OpenRead(localPath);
+            using var content = new StreamContent(fs);
+            content.Headers.ContentLength = fs.Length;
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            using var req = BuildRequest(signed, content);
+            using var res = await _http.SendAsync(req);
+            await ThrowIfFailedAsync(res);
+        }
+
+        public async Task DownloadFileAsync(string name, string localPath)
+        {
+            var signed = YuyueCoreMethods.S3SignObject(_config, "GET", name, "", 0L);
+            using var req = BuildRequest(signed);
+            using var res = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+            await ThrowIfFailedAsync(res);
+            await using var fs = File.Create(localPath);
+            await res.Content.CopyToAsync(fs);
+        }
+
+        public async Task DeleteAsync(string name)
+        {
+            var signed = YuyueCoreMethods.S3SignObject(_config, "DELETE", name, "", 0L);
+            using var req = BuildRequest(signed);
+            using var res = await _http.SendAsync(req);
+            await ThrowIfFailedAsync(res);
+        }
+
+        internal static HttpRequestMessage BuildRequest(S3SignedRequest signed, HttpContent? content = null)
+        {
+            var req = new HttpRequestMessage(new HttpMethod(signed.Method), signed.Url);
+            foreach (var h in signed.Headers)
+            {
+                req.Headers.TryAddWithoutValidation(h.Name, h.Value);
+            }
+            if (content is not null)
+            {
+                req.Content = content;
+            }
+            return req;
+        }
+
+        private static async Task ThrowIfFailedAsync(HttpResponseMessage res)
+        {
+            if (res.IsSuccessStatusCode) return;
+            string body = "";
+            try { body = await res.Content.ReadAsStringAsync(); } catch { }
+            var err = YuyueCoreMethods.S3ParseError(body);
+            throw new SyncDiagnosticException(FormatS3Error((int)res.StatusCode, err?.Code, err?.Message));
+        }
+
+        public void Dispose()
+        {
+            if (_ownsHttp) _http.Dispose();
+        }
+    }
+
+    internal sealed class SyncDiagnosticException(string message) : Exception(message);
 }

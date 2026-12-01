@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,6 +68,7 @@ import app.yuyue.t
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.yuyue_core.S3Addressing
 import uniffi.yuyue_core.SnapshotAbout
 import uniffi.yuyue_core.SnapshotCounts
 import uniffi.yuyue_core.SnapshotInfo
@@ -84,6 +87,7 @@ import java.util.Locale
 @Composable
 fun SyncPage(sync: Sync) {
     var editing by remember { mutableStateOf(false) }
+    var editingS3 by remember { mutableStateOf(false) }
     var driving by remember { mutableStateOf(false) }
     var driveProblem by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -132,6 +136,10 @@ fun SyncPage(sync: Sync) {
                 MethodRow(Icons.server, "WebDAV", if (sync.method == "webdav" && sync.on) sync.webdav?.url?.let { Uri.parse(it).host } ?: "" else t("坚果云、群晖、Nextcloud…"),
                     on = sync.method == "webdav" && sync.on, chevron = true) { editing = true }
             }
+            row {
+                MethodRow(Icons.storage, "S3", if (sync.method == "s3" && sync.on) sync.s3?.bucket ?: "" else t("R2、MinIO、OSS、AWS S3…"),
+                    on = sync.method == "s3" && sync.on, chevron = true) { editingS3 = true }
+            }
         }
         YYNote(driveProblem ?: t("在其他设备上选择同一种方式即可跨设备同步；Google Drive 数据存放于应用专属目录。"), if (driveProblem != null) YY.c.danger else YY.c.t3)
         YYLabel(t("同步内容"))
@@ -150,6 +158,7 @@ fun SyncPage(sync: Sync) {
         }
     }
     if (editing) WebDAVSheet(sync) { editing = false }
+    if (editingS3) S3Sheet(sync) { editingS3 = false }
 }
 
 @Composable
@@ -191,7 +200,7 @@ private fun StatusCard(sync: Sync) {
                 Text(
                     (sync.state as? Sync.State.Failed)?.message
                         ?: if (!sync.on) t("选择下方任一方式，跨设备同步进度、笔记与设置")
-                        else listOfNotNull(sync.lastSynced?.let { ago(it) }, if (sync.method == "drive") "Google Drive" else "WebDAV").joinToString(" · "),
+                        else listOfNotNull(sync.lastSynced?.let { ago(it) }, when (sync.method) { "drive" -> "Google Drive"; "s3" -> "S3"; else -> "WebDAV" }).joinToString(" · "),
                     style = YY.font(10f), color = YY.c.t3, maxLines = 2,
                 )
             }
@@ -279,6 +288,83 @@ private fun WebDAVSheet(sync: Sync, dismiss: () -> Unit) {
                 scope.launch {
                     try {
                         withContext(Dispatchers.IO) { sync.connect(Sync.WebDAVAccount(url.trim(), user.trim(), password, folder.trim('/', ' '))) }
+                        dismiss()
+                    } catch (e: Exception) {
+                        problem = Sync.message(e)
+                    }
+                    checking = false
+                }
+            }
+        }
+    }
+}
+
+/** S3 (AWS Signature V4): 接入点、存储桶、AccessKey ID、AccessKey Secret 及选填前缀/区域/寻址风格. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun S3Sheet(sync: Sync, dismiss: () -> Unit) {
+    val a = sync.s3
+    var endpoint by remember { mutableStateOf(a?.endpoint ?: "") }
+    var bucket by remember { mutableStateOf(a?.bucket ?: "") }
+    var accessKeyId by remember { mutableStateOf(a?.accessKeyId ?: "") }
+    var secretAccessKey by remember { mutableStateOf(a?.secretAccessKey ?: "") }
+    var prefix by remember { mutableStateOf(a?.prefix ?: t("语阅")) }
+    var region by remember { mutableStateOf(a?.region ?: "") }
+    var addressing by remember { mutableStateOf(a?.addressing ?: S3Addressing.AUTO) }
+    var checking by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val canConnect = !checking &&
+        (endpoint.trim().startsWith("https://", ignoreCase = true) || endpoint.trim().startsWith("http://", ignoreCase = true)) &&
+        bucket.isNotBlank() && accessKeyId.isNotBlank() && secretAccessKey.isNotBlank()
+    ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = YY.c.bg, dragHandle = { YYSheetDragHandle() }) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
+            Text(t("S3 对象存储"), style = YY.font(14f, FontWeight.Bold), color = YY.c.t1, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
+            YYGroup {
+                row { YYField(t("接入点"), 72f) { Field(endpoint, "https://…") { endpoint = it } } }
+                row { YYField(t("存储桶"), 72f) { Field(bucket, "my-yuyue-sync") { bucket = it } } }
+                row { YYField("Key ID", 72f) { Field(accessKeyId, "AccessKey ID") { accessKeyId = it } } }
+                row { YYField("Secret", 72f) { Secret(secretAccessKey, "AccessKey Secret") { secretAccessKey = it } } }
+            }
+            Spacer(Modifier.height(10.dp))
+            YYGroup {
+                row { YYField(t("目录前缀"), 72f) { Field(prefix, t("语阅")) { prefix = it } } }
+                row { YYField(t("区域"), 72f) { Field(region, t("留空自动推断")) { region = it } } }
+                row {
+                    YYRow(t("寻址风格"), trailing = {
+                        YYSegments(
+                            listOf(
+                                S3Addressing.AUTO to t("自动"),
+                                S3Addressing.PATH to t("路径"),
+                                S3Addressing.VIRTUAL_HOSTED to t("虚拟主机"),
+                            ),
+                            addressing,
+                            { addressing = it },
+                            small = true,
+                        )
+                    })
+                }
+            }
+            YYNote(problem ?: t("密钥加密保存在这台设备上。支持 Cloudflare R2、MinIO、阿里云 OSS、腾讯云 COS、AWS S3 等 V4 签名服务。"), if (problem != null) YY.c.danger else YY.c.t3)
+            Spacer(Modifier.height(18.dp))
+            YYButton(if (checking) t("正在连接…") else t("连接"), ButtonKind.Main, ButtonSize.Large, wide = true, enabled = canConnect) {
+                checking = true
+                problem = null
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            sync.connectS3(
+                                Sync.S3Account(
+                                    endpoint = endpoint.trim(),
+                                    bucket = bucket.trim(),
+                                    accessKeyId = accessKeyId.trim(),
+                                    secretAccessKey = secretAccessKey.trim(),
+                                    region = region.trim(),
+                                    prefix = prefix.trim('/', ' '),
+                                    addressing = addressing,
+                                ),
+                            )
+                        }
                         dismiss()
                     } catch (e: Exception) {
                         problem = Sync.message(e)

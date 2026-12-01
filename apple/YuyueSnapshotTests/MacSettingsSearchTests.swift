@@ -53,6 +53,8 @@ struct MacSettingsSearchTests {
 
     @Test(arguments: [
         ("webdav", SettingsAnchor.syncWebDAV),
+        ("s3", SettingsAnchor.syncS3),
+        ("r2", SettingsAnchor.syncS3),
         ("obsidian", SettingsAnchor.notesObsidian),
         ("dark", SettingsAnchor.appearanceMode),
         ("snapshot", SettingsAnchor.dataSnapshots),

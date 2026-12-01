@@ -23,8 +23,11 @@ import org.xmlpull.v1.XmlPullParser
 import uniffi.yuyue_core.ConflictChoice
 import uniffi.yuyue_core.DeviceInfo
 import uniffi.yuyue_core.NoteConflict
+import uniffi.yuyue_core.S3Addressing
+import uniffi.yuyue_core.S3Config
 import uniffi.yuyue_core.SyncPart
 import uniffi.yuyue_core.YuyueCore
+import uniffi.yuyue_core.s3ResolveEndpoint
 import java.io.File
 import java.io.IOException
 import java.net.ConnectException
@@ -59,6 +62,27 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
 
     data class WebDAVAccount(val url: String, val user: String, val password: String, val folder: String = t("语阅"))
 
+    data class S3Account(
+        val endpoint: String,
+        val bucket: String,
+        val accessKeyId: String,
+        val secretAccessKey: String,
+        val region: String = "",
+        val prefix: String = t("语阅"),
+        val addressing: S3Addressing = S3Addressing.AUTO,
+    ) {
+        val coreConfig: S3Config
+            get() = S3Config(
+                endpoint = endpoint,
+                bucket = bucket,
+                accessKeyId = accessKeyId,
+                secretAccessKey = secretAccessKey,
+                region = region,
+                prefix = prefix,
+                addressing = addressing,
+            )
+    }
+
     var state by mutableStateOf<State>(State.Idle)
         private set
     var lastSynced by mutableStateOf(Prefs.shared.getLong(LAST, 0L).takeIf { it > 0 })
@@ -68,10 +92,10 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     /** Thoughts changed on two devices before either heard from the other. */
     var conflicts by mutableStateOf<List<NoteConflict>>(emptyList())
         private set
-    /** "webdav", "drive", or "none". */
+    /** "webdav", "s3", "drive", or "none". */
     var method by mutableStateOf(Prefs.string(METHOD, "none"))
         private set
-    val on get() = method == "webdav" || method == "drive"
+    val on get() = method == "webdav" || method == "s3" || method == "drive"
     /** The Google account's address, to show. */
     var driveEmail by mutableStateOf(Prefs.string(DriveAuth.EMAIL).ifEmpty { null })
         private set
@@ -114,6 +138,21 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         get() {
             val url = Prefs.string(URL_KEY).takeIf { it.isNotEmpty() } ?: return null
             return WebDAVAccount(url, Prefs.string(USER), Keys.read(PASSWORD) ?: "", Prefs.string(FOLDER, t("语阅")))
+        }
+
+    val s3: S3Account?
+        get() {
+            val endpoint = Prefs.string(S3_ENDPOINT).takeIf { it.isNotEmpty() } ?: return null
+            val bucket = Prefs.string(S3_BUCKET).takeIf { it.isNotEmpty() } ?: return null
+            return S3Account(
+                endpoint = endpoint,
+                bucket = bucket,
+                accessKeyId = Prefs.string(S3_ACCESS_KEY_ID),
+                secretAccessKey = Keys.read(S3_SECRET_ACCESS_KEY) ?: "",
+                region = Prefs.string(S3_REGION),
+                prefix = Prefs.string(S3_PREFIX, t("语阅")),
+                addressing = s3AddressingFromKey(Prefs.string(S3_ADDRESSING, "auto")),
+            )
         }
 
     fun includes(part: SyncPart) = part.name !in leftOut
@@ -159,6 +198,43 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         now()
     }
 
+    /** Checks the S3 bucket can be listed and written, then keeps it and syncs. */
+    suspend fun connectS3(account: S3Account) {
+        val resolved = s3ResolveEndpoint(account.coreConfig)
+        val normalized = account.copy(
+            endpoint = resolved.endpoint,
+            bucket = account.bucket.trim(),
+            accessKeyId = account.accessKeyId.trim(),
+            secretAccessKey = account.secretAccessKey.trim(),
+            region = account.region.trim(),
+            prefix = resolved.prefix,
+        )
+        S3Folder(normalized).verifyReadWrite()
+        val previous = s3
+        val targetChanged = method != "s3" ||
+            previous == null ||
+            previous.endpoint != normalized.endpoint ||
+            previous.bucket != normalized.bucket ||
+            previous.prefix != normalized.prefix ||
+            previous.region != normalized.region ||
+            previous.addressing != normalized.addressing
+        Prefs.set(S3_ENDPOINT, normalized.endpoint)
+        Prefs.set(S3_BUCKET, normalized.bucket)
+        Prefs.set(S3_ACCESS_KEY_ID, normalized.accessKeyId)
+        Prefs.set(S3_REGION, normalized.region)
+        Prefs.set(S3_PREFIX, normalized.prefix)
+        Prefs.set(S3_ADDRESSING, s3AddressingKey(normalized.addressing))
+        Keys.write(S3_SECRET_ACCESS_KEY, normalized.secretAccessKey)
+        if (targetChanged) {
+            running?.cancel()
+            running = null
+            resetRemoteCache()
+        }
+        Prefs.set(METHOD, "s3")
+        method = "s3"
+        now()
+    }
+
     /** Google Drive, once the phone's account has allowed it: checks it can be listed, then
      *  keeps it and syncs. */
     suspend fun connectDrive() {
@@ -185,6 +261,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
 
     private fun folder(): SyncFolder? = when (method) {
         "webdav" -> webdav?.let(::WebDAVFolder)
+        "s3" -> s3?.let(::S3Folder)
         "drive" -> DriveFolder(context)
         else -> null
     }
@@ -434,6 +511,8 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
 
     class Status(val code: Int) : IOException("HTTP $code")
 
+    class S3Error(val status: Int, val code: String?, val detail: String?) : IOException(code ?: "HTTP $status")
+
     /** The Google account has to allow 语阅 again. */
     class SignedOut : IOException("signed out")
 
@@ -445,14 +524,41 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         private const val USER = "sync.webdav.user"
         private const val PASSWORD = "sync.webdav.password"
         private const val FOLDER = "sync.webdav.folder"
+        private const val S3_ENDPOINT = "sync.s3.endpoint"
+        private const val S3_BUCKET = "sync.s3.bucket"
+        private const val S3_ACCESS_KEY_ID = "sync.s3.accessKeyId"
+        private const val S3_SECRET_ACCESS_KEY = "sync.s3.secretAccessKey"
+        private const val S3_REGION = "sync.s3.region"
+        private const val S3_PREFIX = "sync.s3.prefix"
+        private const val S3_ADDRESSING = "sync.s3.addressing"
         private const val FILES = "sync.files"
         private const val LEFT_OUT = "sync.leftOut"
         private const val LEFT_OUT_DONE = "sync.leftOut.done"
         private const val SEEN = "sync.seen"
         private const val WRITTEN = "sync.written"
 
+        fun s3AddressingKey(addressing: S3Addressing): String = when (addressing) {
+            S3Addressing.AUTO -> "auto"
+            S3Addressing.PATH -> "path"
+            S3Addressing.VIRTUAL_HOSTED -> "virtual"
+        }
+
+        fun s3AddressingFromKey(raw: String?): S3Addressing = when (raw) {
+            "path" -> S3Addressing.PATH
+            "virtual" -> S3Addressing.VIRTUAL_HOSTED
+            else -> S3Addressing.AUTO
+        }
+
         fun message(e: Throwable): String = when {
             e is SignedOut -> t("Google 账号要重新登录")
+            e is S3Error -> when (e.code) {
+                "InvalidAccessKeyId", "SignatureDoesNotMatch" -> t("AccessKey 不正确或签名不匹配")
+                "NoSuchBucket" -> t("找不到这个存储桶")
+                "AccessDenied" -> t("没有这个存储桶的访问权限")
+                "RequestTimeTooSkewed" -> t("设备时间偏差过大，请校准系统时间")
+                "PermanentRedirect", "AuthorizationHeaderMalformed" -> t("区域或寻址方式不匹配")
+                else -> if (e.status == 401 || e.status == 403) t("AccessKey 或权限不对") else t("服务器回了 %lld", e.status)
+            }
             e is Status && (e.code == 401 || e.code == 403) -> t("账号或密码不对")
             e is Status && e.code == 404 -> t("服务器上没有这个地址")
             e is Status -> t("服务器回了 %lld", e.code)

@@ -36,6 +36,7 @@ pub mod reading;
 pub mod records;
 pub mod roles;
 pub mod rules;
+pub mod s3;
 pub mod script;
 pub mod mdict;
 pub mod segment;
@@ -61,6 +62,7 @@ pub use paper::*;
 pub use footnote::*;
 pub use txtlayout::*;
 pub use podcast_hub::*;
+pub use s3::*;
 pub use error::CoreError;
 
 uniffi::setup_scaffolding!();

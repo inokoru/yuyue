@@ -73,6 +73,9 @@ fn run(args: &[String]) -> Result<(), String> {
     if args.first().map(String::as_str) == Some("zhconv") {
         return zhconv_stdin();
     }
+    if args.first().map(String::as_str) == Some("s3-tool") {
+        return s3_tool_stdin();
+    }
     let native = args.iter().any(|a| a == "--native");
     let flag_value = |flag: &str| -> Result<Option<String>, String> {
         args.iter()
@@ -833,6 +836,71 @@ fn zhconv_stdin() -> Result<(), String> {
     let raw = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
     let items: Vec<String> = serde_json::from_str(&raw).map_err(|e| format!("zhconv expects a JSON array of strings: {e}"))?;
     let out: Vec<String> = items.iter().map(|s| yuyue_core::i18n::zh_to_hant(s)).collect();
+    serde_json::to_writer(std::io::stdout(), &out).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Signs S3 SigV4 requests or parses ListObjectsV2 XML via `yuyue-core::s3` for Layer 5 E2E tests.
+fn s3_tool_stdin() -> Result<(), String> {
+    let raw = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&raw).map_err(|e| format!("s3-tool expects JSON: {e}"))?;
+    let parse_cfg = |c: &serde_json::Value| -> yuyue_core::S3Config {
+        let addr = match c.get("addressing").and_then(|x| x.as_str()).unwrap_or("auto") {
+            "path" => yuyue_core::S3Addressing::Path,
+            "virtual" => yuyue_core::S3Addressing::VirtualHosted,
+            _ => yuyue_core::S3Addressing::Auto,
+        };
+        yuyue_core::S3Config {
+            endpoint: c.get("endpoint").and_then(|x| x.as_str()).unwrap_or("").into(),
+            bucket: c.get("bucket").and_then(|x| x.as_str()).unwrap_or("").into(),
+            access_key_id: c.get("access_key_id").and_then(|x| x.as_str()).unwrap_or("").into(),
+            secret_access_key: c.get("secret_access_key").and_then(|x| x.as_str()).unwrap_or("").into(),
+            region: c.get("region").and_then(|x| x.as_str()).unwrap_or("").into(),
+            prefix: c.get("prefix").and_then(|x| x.as_str()).unwrap_or("").into(),
+            addressing: addr,
+        }
+    };
+    let req_json = |r: yuyue_core::S3SignedRequest| -> serde_json::Value {
+        let headers: serde_json::Map<String, serde_json::Value> = r
+            .headers
+            .into_iter()
+            .map(|h| (h.name, serde_json::Value::String(h.value)))
+            .collect();
+        serde_json::json!({ "method": r.method, "url": r.url, "headers": headers })
+    };
+    let out = match v.get("op").and_then(|x| x.as_str()).unwrap_or("") {
+        "sign_list" => {
+            let cfg = parse_cfg(&v["config"]);
+            let token = v.get("continuation_token").and_then(|x| x.as_str()).map(str::to_string);
+            let max_keys = v.get("max_keys").and_then(|x| x.as_u64()).map(|n| n as u32);
+            let ts = v.get("timestamp").and_then(|x| x.as_i64()).unwrap_or(0);
+            req_json(yuyue_core::s3_sign_list(cfg, token, max_keys, ts).map_err(err)?)
+        }
+        "sign_object" => {
+            let cfg = parse_cfg(&v["config"]);
+            let method = v.get("method").and_then(|x| x.as_str()).unwrap_or("GET").to_string();
+            let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let sha = v.get("payload_sha256_hex").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let ts = v.get("timestamp").and_then(|x| x.as_i64()).unwrap_or(0);
+            req_json(yuyue_core::s3_sign_object(cfg, method, name, sha, ts).map_err(err)?)
+        }
+        "parse_list" => {
+            let xml = v.get("xml").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let prefix = v.get("prefix").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let page = yuyue_core::s3_parse_list(xml, prefix).map_err(err)?;
+            let items: Vec<_> = page
+                .items
+                .into_iter()
+                .map(|i| serde_json::json!({ "name": i.name, "tag": i.tag }))
+                .collect();
+            serde_json::json!({ "items": items, "next_continuation_token": page.next_continuation_token })
+        }
+        "sha256_file" => {
+            let path = v.get("path").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            serde_json::json!({ "sha256": yuyue_core::s3_sha256_file_hex(path).map_err(err)? })
+        }
+        other => return Err(format!("unknown s3-tool op: {other}")),
+    };
     serde_json::to_writer(std::io::stdout(), &out).map_err(|e| e.to_string())?;
     Ok(())
 }

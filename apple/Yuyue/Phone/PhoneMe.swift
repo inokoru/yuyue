@@ -333,6 +333,7 @@ struct PhoneMe: View {
         guard sync.isOn else { return String(localized: "未开启") }
         let place = switch sync.method {
         case .webdav: "WebDAV"
+        case .s3: "S3"
         case .googleDrive: "Google Drive"
         default: "iCloud"
         }
