@@ -37,7 +37,7 @@ public sealed record SpeechVoiceOption(
 ///   <item>DramaMixer live &amp; studio playback (<see cref="DramaSynthService"/>) + role-segmented fallback</item>
 ///   <item>Paired human audiobook recording (<c>原声 / 听读书</c>) with word-by-word karaoke, <c>VoiceTapDsp</c>,
 ///     <c>FillUnread</c>, <c>AudiobookResumeAt</c>, and skip notices</item>
-///   <item>20-second linear sleep fade-out, <c>ExtendSleep</c> (+10 min), between-sentence stop, A–B range loop,
+///   <item>20-second linear sleep fade-out, <c>ExtendSleep</c> (+10 min), between-sentence stop, step-by-sentence mode,
 ///     SMTC <c>MarkHeard</c>, cancellable singleton previews, and error-recovery fallback</item>
 /// </list>
 /// </summary>
@@ -87,10 +87,6 @@ public sealed class AudioPlayer : IDisposable
     private bool _stepBySentence;
     private bool _pausedAtSentenceEnd;
     private int _lastCompletedDurationMs;
-    private bool _loopSingleSentence;
-    private int? _loopRangeStart;
-    private int? _loopRangeEnd;
-    private int _shadowPauseMode; // 0=off, 1=2s, 2=match sentence duration (capped 20s)
     private bool _stopAfterSentence;
     private double _rate = 1.0;
     private bool _playing;
@@ -238,10 +234,6 @@ public sealed class AudioPlayer : IDisposable
             _stepBySentence = value;
             if (value)
             {
-                _loopSingleSentence = false;
-                _loopRangeStart = null;
-                _loopRangeEnd = null;
-                _shadowPauseMode = 0;
                 ClearLookahead();
                 if (_currentRawDurationMs > 0) ScheduleLookahead(_currentIndex + 1);
             }
@@ -255,27 +247,6 @@ public sealed class AudioPlayer : IDisposable
                 ? SentencePlayState.Playing
                 : (_pausedAtSentenceEnd ? SentencePlayState.PausedAtEnd : SentencePlayState.PausedMid);
 
-    public bool LoopSingleSentence
-    {
-        get => _loopSingleSentence;
-        set
-        {
-            _loopSingleSentence = value;
-            if (value) _stepBySentence = false;
-        }
-    }
-    public int? LoopRangeStart => _loopRangeStart;
-    public int? LoopRangeEnd => _loopRangeEnd;
-    public bool HasLoopRange => _loopRangeStart.HasValue && _loopRangeEnd.HasValue;
-    public int ShadowPauseMode
-    {
-        get => _shadowPauseMode;
-        set
-        {
-            _shadowPauseMode = Math.Clamp(value, 0, 2);
-            if (_shadowPauseMode > 0) _stepBySentence = false;
-        }
-    }
     public bool StopAfterCurrentSentence { get => _stopAfterSentence; set => _stopAfterSentence = value; }
     public bool HeadphoneMarkMode { get; set; } = true;
 
@@ -537,8 +508,6 @@ public sealed class AudioPlayer : IDisposable
         _bookId = bookId;
         _language = string.IsNullOrWhiteSpace(language) ? "zh-Hans" : language;
         _sectionIndex = null;
-        _loopRangeStart = null;
-        _loopRangeEnd = null;
         _cachedDramaSectionIndex = null;
         _cachedSectionActs = null;
         if (_library is not null)
@@ -547,8 +516,6 @@ public sealed class AudioPlayer : IDisposable
 
     public void SetSectionContext(uint sectionIndex, bool dramaMode)
     {
-        _loopRangeStart = null;
-        _loopRangeEnd = null;
         if (_sectionIndex != sectionIndex || _dramaMode != dramaMode)
         {
             _sectionIndex = sectionIndex;
@@ -573,20 +540,6 @@ public sealed class AudioPlayer : IDisposable
         _sentences = sentences;
         ClearPrefetch();
         if (_playing && !_usePairedRecording) ScheduleLookahead(_currentIndex + 1);
-    }
-
-    public void SetLoopRange(int startSentence, int endSentence)
-    {
-        _loopSingleSentence = false;
-        _stepBySentence = false;
-        _loopRangeStart = Math.Min(startSentence, endSentence);
-        _loopRangeEnd = Math.Max(startSentence, endSentence);
-    }
-
-    public void ClearLoopRange()
-    {
-        _loopRangeStart = null;
-        _loopRangeEnd = null;
     }
 
     // ---------- 20-Second Linear Sleep Fade-Out & ExtendSleep (1:1 Player.swift) ----------
@@ -2783,7 +2736,7 @@ public sealed class AudioPlayer : IDisposable
             return idx;
         }
 
-        // #17 & SleepStopped: evaluate _stopAfterSentence and _sleepMode == 2 BEFORE _loopSingleSentence & A-B loop!
+        // #17 & SleepStopped: evaluate _stopAfterSentence and _sleepMode == 2 before step/advance.
         if (_stopAfterSentence)
         {
             _stopAfterSentence = false;
@@ -2837,13 +2790,6 @@ public sealed class AudioPlayer : IDisposable
             return;
         }
 
-        int pauseMs = _shadowPauseMode switch
-        {
-            1 => 2000,
-            2 => Math.Clamp((int)(_currentRawDurationMs / Math.Max(0.5, _rate)), 1200, 20000),
-            _ => 0,
-        };
-
         void Advance()
         {
             if (!_playing) return;
@@ -2876,17 +2822,6 @@ public sealed class AudioPlayer : IDisposable
                 return;
             }
 
-            if (_loopSingleSentence)
-            {
-                _ = SpeakCurrentAsync();
-                return;
-            }
-            if (_loopRangeStart is int rStart && _loopRangeEnd is int rEnd && _currentIndex >= rEnd)
-            {
-                _currentIndex = rStart;
-                _ = SpeakCurrentAsync();
-                return;
-            }
             if (nextIdx < _sentences.Count)
             {
                 _currentIndex = nextIdx;
@@ -2898,25 +2833,8 @@ public sealed class AudioPlayer : IDisposable
             }
         }
 
-        if (pauseMs > 0)
-        {
-            var token = _cts?.Token ?? CancellationToken.None;
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await Task.Delay(pauseMs, token);
-                    if (_uiQueue is not null) _uiQueue.TryEnqueue(Advance);
-                    else Advance();
-                }
-                catch { }
-            });
-        }
-        else
-        {
-            if (_uiQueue is not null) _uiQueue.TryEnqueue(Advance);
-            else Advance();
-        }
+        if (_uiQueue is not null) _uiQueue.TryEnqueue(Advance);
+        else Advance();
     }
 
     private void OnSmtcButtonPressed(SystemMediaTransportControls sender, SystemMediaTransportControlsButtonPressedEventArgs args)

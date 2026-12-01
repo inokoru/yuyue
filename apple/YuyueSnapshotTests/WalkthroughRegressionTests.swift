@@ -669,43 +669,28 @@ struct WalkthroughRegressionTests {
         #expect(!Player.Buffering.standard.wantsMore(count: 3, seconds: 1, thermal: .nominal))
     }
 
-    @Test func `Player sleep timer takes precedence over single and range loops`() {
+    @Test func `Player sleep timer takes precedence over advance and step mode`() {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let expired = now.addingTimeInterval(-1)
         let future = now.addingTimeInterval(60)
         let done = Player.Spot(section: 1, sentence: 5)
         let nextSameSection = Player.Spot(section: 1, sentence: 6)
         let nextChapter = Player.Spot(section: 2, sentence: 0)
-        let range = Player.LoopRange(section: 1, first: 2, last: 5)
-        let rangeStart = Player.Spot(section: 1, sentence: 2)
 
-        // Single loop + sleep
-        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .sentence, loop: true, loopRange: nil, now: now) == .sleepAt(done))
-        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .until(expired, minutes: 10), loop: true, loopRange: nil, now: now) == .sleepAt(done))
-        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .until(future, minutes: 10), loop: true, loopRange: nil, now: now) == .loopTo(done))
-        #expect(Player.nextActionAfterPlayed(done: done, next: nextChapter, sleep: .chapter, loop: true, loopRange: nil, now: now) == .sleepAt(done))
-        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .chapter, loop: true, loopRange: nil, now: now) == .loopTo(done))
-
-        // Range loop at boundary + sleep
-        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .sentence, loop: true, loopRange: range, now: now) == .sleepAt(rangeStart))
-        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .until(expired, minutes: 10), loop: true, loopRange: range, now: now) == .sleepAt(rangeStart))
-        #expect(Player.nextActionAfterPlayed(done: done, next: nextChapter, sleep: .chapter, loop: true, loopRange: range, now: now) == .sleepAt(rangeStart))
-        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .off, loop: true, loopRange: range, now: now) == .loopTo(rangeStart))
-
-        // Range loop mid-range
-        let mid = Player.Spot(section: 1, sentence: 3)
-        let midNext = Player.Spot(section: 1, sentence: 4)
-        #expect(Player.nextActionAfterPlayed(done: mid, next: midNext, sleep: .off, loop: true, loopRange: range, now: now) == .advance)
-        #expect(Player.nextActionAfterPlayed(done: mid, next: midNext, sleep: .sentence, loop: true, loopRange: range, now: now) == .sleepAt(midNext))
-
-        // No loop + chapter sleep at book end
-        #expect(Player.nextActionAfterPlayed(done: done, next: nil, sleep: .chapter, loop: false, loopRange: nil, now: now) == .sleepAt(done))
-        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .off, loop: false, loopRange: nil, now: now) == .advance)
+        // Continuous playback + sleep timer boundaries
+        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .sentence, now: now) == .sleepAt(nextSameSection))
+        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .until(expired, minutes: 10), now: now) == .sleepAt(nextSameSection))
+        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .until(future, minutes: 10), now: now) == .advance)
+        #expect(Player.nextActionAfterPlayed(done: done, next: nextChapter, sleep: .chapter, now: now) == .sleepAt(nextChapter))
+        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .chapter, now: now) == .advance)
+        #expect(Player.nextActionAfterPlayed(done: done, next: nil, sleep: .chapter, now: now) == .sleepAt(done))
+        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .off, now: now) == .advance)
 
         // Step-by-sentence mode pauses in place on `done` unless sleep timer fired
-        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .off, loop: false, loopRange: nil, stepMode: true, now: now) == .pauseAtDone(done))
-        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .until(expired, minutes: 10), loop: false, loopRange: nil, stepMode: true, now: now) == .sleepAt(done))
-        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .until(future, minutes: 10), loop: false, loopRange: nil, stepMode: true, now: now) == .pauseAtDone(done))
+        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .off, stepMode: true, now: now) == .pauseAtDone(done))
+        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .sentence, stepMode: true, now: now) == .sleepAt(done))
+        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .until(expired, minutes: 10), stepMode: true, now: now) == .sleepAt(done))
+        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .until(future, minutes: 10), stepMode: true, now: now) == .pauseAtDone(done))
     }
 
     // MARK: - #60 Audio claim notification on voice preview

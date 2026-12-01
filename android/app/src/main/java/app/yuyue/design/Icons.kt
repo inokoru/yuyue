@@ -374,7 +374,7 @@ object Icons {
         )
     }
 
-    /** pause.circle (念完停一下) */
+    /** pause.circle (暂停状态) */
     val pauseCircle = sf("pause.circle") {
         line("M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18zM10 9.25V14.75M14 9.25V14.75")
     }
@@ -512,11 +512,6 @@ object Icons {
     /** repeat */
     val repeat = sf("repeat") {
         line("M17 4.75L19.75 7.5L17 10.25M4.5 11V9.5A2 2 0 0 1 6.5 7.5H19.5M7 19.25L4.25 16.5L7 13.75M19.5 13V14.5A2 2 0 0 1 17.5 16.5H4.5")
-    }
-
-    /** repeat.1 (单句循环) */
-    val repeatOne = sf("repeat.1") {
-        line("M17 4.75L19.75 7.5L17 10.25M4.5 11V9.5A2 2 0 0 1 6.5 7.5H19.5M7 19.25L4.25 16.5L7 13.75M19.5 13V14.5A2 2 0 0 1 17.5 16.5H4.5M12 10.25V13.75", width = 1.6f)
     }
 
     /** scope (有声书 · 对准) */

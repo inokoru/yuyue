@@ -62,7 +62,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** 听书, over the capsule (as on iPhone): the voice and 试听, speed (the pitch stays), the sleep
- *  timer, and 单句循环. */
+ *  timer, and 逐句模式. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
@@ -93,23 +93,14 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
             Speed(model, player)
             ReadHighlightListenRow(model) { page = ListenPage.Highlight }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val stepModifier = if (model.hasDialogue || player.spot != null) Modifier.weight(1f) else Modifier.fillMaxWidth()
                 Tile(
                     Icons.arrowDownCircle,
                     t("逐句模式"),
                     if (player.stepMode) t("每句停下") else t("关"),
                     player.stepMode,
-                    Modifier.weight(1f),
+                    stepModifier,
                 ) { player.stepMode = !player.stepMode }
-                val range = player.loopRange
-                val loopDetail = if (player.loop && range != null) t("第 %lld–%lld 句", (range.second + 1).toLong(), (range.third + 1).toLong()) else if (player.loop) t("开") else t("关")
-                Tile(Icons.repeatOne, t("单句循环"), loopDetail, player.loop, Modifier.weight(1f)) { player.loop = !player.loop }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                // 念完停一下: 关 → 2 秒 → 按句长 → 关
-                val p = player.pauseAfter
-                Tile(Icons.pauseCircle, t("念完停一下"), when { p == 0.0 -> t("关"); p == Player.PAUSE_AS_LONG -> t("按句长"); else -> t("%lld 秒", p.toLong()) }, p != 0.0, Modifier.weight(1f)) {
-                    player.pauseAfter = when (p) { 0.0 -> 2.0; Player.PAUSE_AS_LONG -> 0.0; else -> Player.PAUSE_AS_LONG }
-                }
                 if (model.hasDialogue) {
                     // 分角色 / 广播剧: 人物声音.
                     var own by remember { mutableStateOf(0) }
@@ -129,8 +120,6 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
                     }
                 } else if (player.spot != null) {
                     Tile(Icons.stop, t("停止朗读"), t("回到翻页"), false, Modifier.weight(1f)) { player.stop(); dismiss() }
-                } else {
-                    Spacer(Modifier.weight(1f))
                 }
             }
             if (model.hasDialogue && player.spot != null) {

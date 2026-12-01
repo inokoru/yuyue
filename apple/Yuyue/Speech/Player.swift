@@ -26,13 +26,6 @@ final class Player {
         var position: Position { Position(section: section, sentence: UInt32(max(0, sentence))) }
     }
 
-    /// 几句一起循环的范围（同一章节内）。
-    nonisolated struct LoopRange: Equatable, Sendable {
-        var section: UInt32
-        var first: Int
-        var last: Int
-    }
-
     private(set) var state = State.stopped {
         didSet {
             #if os(iOS)
@@ -74,8 +67,6 @@ final class Player {
             guard stepMode != oldValue else { return }
             UserDefaults.standard.set(stepMode, forKey: Self.stepModeKey)
             if stepMode {
-                if loop { loop = false }
-                if pauseAfter != .off { pauseAfter = .off }
                 if state == .playing || state == .loading {
                     dropStaged()
                     render()
@@ -92,21 +83,6 @@ final class Player {
     /// Pre-rendered next sentence stashed across a step-mode pause for zero-latency Next playback.
     @ObservationIgnored private var preRenderedNext: Line?
 
-    /// 单句循环: reads the same sentence over and over — or, with `loopTo`, a few sentences
-    /// (from where it was when the end was chosen, to that end).
-    var loop = false {
-        didSet {
-            if !loop { loopRange = nil }
-            if loop && stepMode { stepMode = false }
-        }
-    }
-    /// 几句一起循环: the first and last sentence read over and over (in one section).
-    private(set) var loopRange: LoopRange?
-    /// 念完停一下: quiet after each sentence, to say it after the voice.
-    enum PauseAfter: Equatable { case off, seconds(Double), asLong }
-    var pauseAfter = PauseAfter.off {
-        didSet { if pauseAfter != .off && stepMode { stepMode = false } }
-    }
     /// 有声书: the narrator's recording of the book, read instead of a voice where it has the
     /// sentence. Sentences it doesn't have are read by the voice (用朗读补上).
     @ObservationIgnored var recording: Recording?
@@ -166,7 +142,6 @@ final class Player {
     nonisolated enum PlayedAction: Equatable, Sendable {
         case sleepAt(Spot)
         case pauseAtDone(Spot)
-        case loopTo(Spot)
         case advance
     }
 
@@ -1007,36 +982,10 @@ final class Player {
 
     private static let previewing = ClipPlayer()
 
-    /// 几句一起循环: from the sentence being read to `sentence` (either way round), over and
-    /// over; the same section only.
-    func loopTo(section: UInt32, sentence: Int) {
-        guard let here = spot, here.section == section else { return }
-        loopRange = LoopRange(section: section, first: min(here.sentence, sentence), last: max(here.sentence, sentence))
-        loop = true
-    }
-
-    /// The sentence with the quiet 念完停一下 asks for after it.
-    private func paced(_ speech: Speech) -> Speech {
-        let quiet: Double = switch pauseAfter {
-        case .off: 0
-        case .seconds(let s): s
-        case .asLong: min(Double(speech.buffer.frameLength) / speech.buffer.format.sampleRate, 20)
-        }
-        guard quiet > 0, let gap = AVAudioPCMBuffer(pcmFormat: speech.buffer.format, frameCapacity: AVAudioFrameCount(quiet * speech.buffer.format.sampleRate)) else { return speech }
-        gap.frameLength = gap.frameCapacity
-        if let p = gap.floatChannelData { for c in 0 ..< Int(gap.format.channelCount) { p[c].update(repeating: 0, count: Int(gap.frameLength)) } }
-        return Speech.make(from: [speech.buffer, gap]) ?? speech
-    }
-
     private func schedule(_ line: Line) {
         if queued.isEmpty, case .until(let date, _) = sleep, Date() >= date {
             fallAsleep(at: line.spot)
             return
-        }
-        let line = if line.extra == nil, pauseAfter != .off {
-            Line(spot: line.spot, speech: paced(line.speech), spokenSeconds: line.speech.seconds)
-        } else {
-            line
         }
         if stepMode, !narrated, !queued.isEmpty, line.extra == nil {
             // Next can be pressed before the playing sentence reaches its end.
@@ -1068,13 +1017,11 @@ final class Player {
         let done = doneLine.spot
         let finishedMs = (doneLine.spokenSeconds ?? doneLine.speech.seconds) / Double(max(rate, 0.5)) * 1000
         let next = queued.count > 1 ? queued[1].spot : (staged.first?.spot ?? nextToRender)
-        switch Self.nextActionAfterPlayed(done: done, next: next, sleep: sleep, loop: loop, loopRange: loopRange, stepMode: stepMode) {
+        switch Self.nextActionAfterPlayed(done: done, next: next, sleep: sleep, stepMode: stepMode) {
         case .sleepAt(let target):
             return fallAsleep(at: target)
         case .pauseAtDone(let target):
             return pauseAtEnd(of: target, durationMs: finishedMs)
-        case .loopTo(let target):
-            return play(from: target.position)
         case .advance:
             break
         }
@@ -1115,33 +1062,20 @@ final class Player {
         done: Spot,
         next: Spot?,
         sleep: Sleep,
-        loop: Bool,
-        loopRange: LoopRange?,
         stepMode: Bool = false,
         now: Date = Date()
     ) -> PlayedAction {
-        let loopTarget: Spot? = if let r = loopRange, loop {
-            (done.section != r.section || done.sentence >= r.last || done.sentence < r.first)
-                ? Spot(section: r.section, sentence: r.first)
-                : nil
-        } else if loop {
-            done
-        } else {
-            nil
-        }
         let outcome = playbackAfterSentenceEnd(
             stepMode: stepMode,
             sleepTriggered: shouldSleep(after: done, next: next, sleep: sleep, now: now),
-            loopEnabled: loop,
-            loopWraps: loopTarget != nil
+            loopEnabled: false,
+            loopWraps: false
         )
         return switch outcome {
-        case .sleepAtLoop: .sleepAt(loopTarget ?? done)
+        case .sleepAtLoop, .sleepAtDone: .sleepAt(done)
         case .sleepAtNext: .sleepAt(next ?? done)
-        case .sleepAtDone: .sleepAt(done)
         case .pauseAtDone: .pauseAtDone(done)
-        case .loopBack: .loopTo(loopTarget ?? done)
-        case .advance: .advance
+        case .loopBack, .advance: .advance
         }
     }
 

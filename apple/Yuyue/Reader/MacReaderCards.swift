@@ -673,7 +673,7 @@ struct Segments<T: Hashable, Label: View>: View {
 // MARK: - 听书
 
 /// The card over the reading capsule: the voice and 试听, speed (the pitch stays), the sleep
-/// timer, and 逐句翻译 · 单句循环 · 只听.
+/// timer, and 逐句模式 · 只听.
 struct ListenCard: View {
     let player: Player?
     @Binding var rate: Float
@@ -915,18 +915,6 @@ struct ListenCard: View {
                 player.stepMode.toggle()
             }
             .help("每句朗读完毕自动暂停，按下一句继续")
-            Tile(icon: "repeat.1", title: String(localized: "单句循环"), detail: loopDetail(player), on: player.loop) {
-                player.loop.toggle()
-            }
-            Tile(icon: "pause.circle", title: String(localized: "念完停一下"), detail: pauseDetail(player.pauseAfter), on: player.pauseAfter != .off) {
-                // 关 → 2 秒 → 按句长 → 关
-                player.pauseAfter = switch player.pauseAfter {
-                case .off: .seconds(2)
-                case .seconds: .asLong
-                case .asLong: .off
-                }
-            }
-            .help("每念完一句停一会儿，跟着说一遍")
             if let listenOnly {
                 Tile(icon: "eye.slash", title: String(localized: "只听"), detail: String(localized: "隐藏原文"), on: listenOnly.wrappedValue) {
                     listenOnly.wrappedValue.toggle()
@@ -945,12 +933,12 @@ struct ListenCard: View {
             #endif
         }
         #if os(iOS)
-        // Phone width can't fit four icon+two-line tiles in one row without truncating labels; 2-col stays legible.
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
             items
         }
         #else
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+        let cols = (castBook != nil || listenOnly == nil) ? 2 : 3
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: cols), spacing: 6) {
             items
         }
         #endif
@@ -1367,20 +1355,6 @@ private struct Key: View {
             .frame(minWidth: 18).frame(height: 17)
             .background(YYColor.inset, in: .rect(cornerRadius: 4))
             .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(YYColor.line, lineWidth: 0.5))
-    }
-}
-
-/// 单句循环's line under it: 开 / 关, or the sentences a few-sentence loop goes over.
-@MainActor private func loopDetail(_ player: Player) -> String {
-    if let r = player.loopRange, player.loop { return String(localized: "第 \(r.first + 1)–\(r.last + 1) 句") }
-    return player.loop ? String(localized: "开") : String(localized: "关")
-}
-
-private func pauseDetail(_ p: Player.PauseAfter) -> String {
-    switch p {
-    case .off: String(localized: "关")
-    case .seconds(let s): String(localized: "\(Int(s)) 秒")
-    case .asLong: String(localized: "按句长")
     }
 }
 
