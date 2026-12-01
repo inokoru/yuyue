@@ -263,4 +263,149 @@ class PlayerLogicTest {
         assertEquals(0, hugeBuf % 2)
         assertTrue(hugeBuf >= 30_001 * 3)
     }
+
+    @Test
+    fun startThresholdFramesStaysSmallRelativeToThreeXBuffer() {
+        val bufBytes = Player.trackBufferBytes(sampleRate = 24_000, minBufferBytes = 4_800)
+        val bufFrames = bufBytes / 2
+        assertTrue(bufFrames >= 36_000)
+        assertEquals(1_200, Player.startThresholdFrames(sampleRate = 24_000, bufferFrames = bufFrames))
+        assertEquals(100, Player.startThresholdFrames(sampleRate = 24_000, bufferFrames = 100))
+        assertEquals(1, Player.startThresholdFrames(sampleRate = 24_000, bufferFrames = 0))
+    }
+
+    @Test
+    fun evaluateTrackWatchAdvancesOnNormalCompletionAndUnderrunTail() {
+        // Normal playback reaching endFrame finishes immediately.
+        assertEquals(
+            Player.TrackWatchDecision.LineFinished,
+            Player.evaluateTrackWatch(
+                head = 24_000,
+                startFrame = 0,
+                endFrame = 24_000,
+                writtenFrames = 24_000,
+                sampleRate = 24_000,
+                playbackRate = 1.5f,
+                elapsedSinceLineStartMs = 660,
+                startRefFrame = 0,
+                idleMs = 0,
+                hasNextQueued = true,
+                trackDraining = false,
+                playStatePlaying = true,
+            ),
+        )
+        // Sonic time-stretcher / HAL underrun holding back final ~500 frames when single sentence is on track.
+        assertEquals(
+            Player.TrackWatchDecision.LineFinished,
+            Player.evaluateTrackWatch(
+                head = 23_500,
+                startFrame = 0,
+                endFrame = 24_000,
+                writtenFrames = 24_000,
+                sampleRate = 24_000,
+                playbackRate = 2.0f,
+                elapsedSinceLineStartMs = 900,
+                startRefFrame = 0,
+                idleMs = 360,
+                hasNextQueued = false,
+                trackDraining = false,
+                playStatePlaying = true,
+            ),
+        )
+        // Bluetooth startup delay on short draining clip does NOT cut off before expected duration + margin.
+        assertEquals(
+            Player.TrackWatchDecision.KeepWaiting,
+            Player.evaluateTrackWatch(
+                head = 0,
+                startFrame = 0,
+                endFrame = 6_000, // 250ms at 24kHz
+                writtenFrames = 6_000,
+                sampleRate = 24_000,
+                playbackRate = 1.0f,
+                elapsedSinceLineStartMs = 360,
+                startRefFrame = 0,
+                idleMs = 360,
+                hasNextQueued = false,
+                trackDraining = true,
+                playStatePlaying = true,
+            ),
+        )
+        // Once full expected duration + 600ms margin elapses with idle head, draining clip completes cleanly.
+        assertEquals(
+            Player.TrackWatchDecision.LineFinished,
+            Player.evaluateTrackWatch(
+                head = 0,
+                startFrame = 0,
+                endFrame = 6_000, // 250ms at 24kHz -> expected + 600 = 850ms
+                writtenFrames = 6_000,
+                sampleRate = 24_000,
+                playbackRate = 1.0f,
+                elapsedSinceLineStartMs = 900,
+                startRefFrame = 0,
+                idleMs = 500,
+                hasNextQueued = false,
+                trackDraining = true,
+                playStatePlaying = true,
+            ),
+        )
+    }
+
+    @Test
+    fun evaluateTrackWatchDrainsShortTracksStuckAtStartAndRecoversDeadTrack() {
+        // Two tiny sentences totaling < bufferSizeInFrames stuck at head == 0 on API < 31 -> DrainShortTrack.
+        assertEquals(
+            Player.TrackWatchDecision.DrainShortTrack,
+            Player.evaluateTrackWatch(
+                head = 0,
+                startFrame = 0,
+                endFrame = 5_000,
+                writtenFrames = 10_000,
+                scheduledFrames = 10_000,
+                sampleRate = 24_000,
+                playbackRate = 1.0f,
+                elapsedSinceLineStartMs = 260,
+                startRefFrame = 0,
+                idleMs = 260,
+                hasNextQueued = true,
+                trackDraining = false,
+                playStatePlaying = true,
+            ),
+        )
+        // AudioTrack unexpectedly stopped mid-sentence -> RecoverStalledTrack.
+        assertEquals(
+            Player.TrackWatchDecision.RecoverStalledTrack,
+            Player.evaluateTrackWatch(
+                head = 12_000,
+                startFrame = 0,
+                endFrame = 72_000,
+                writtenFrames = 72_000,
+                sampleRate = 24_000,
+                playbackRate = 1.0f,
+                elapsedSinceLineStartMs = 2_000,
+                startRefFrame = 0,
+                idleMs = 1_500,
+                hasNextQueued = true,
+                trackDraining = false,
+                playStatePlaying = false,
+            ),
+        )
+        // AudioTrack frozen mid-sentence with > 2s left for 3 full seconds -> RecoverStalledTrack.
+        assertEquals(
+            Player.TrackWatchDecision.RecoverStalledTrack,
+            Player.evaluateTrackWatch(
+                head = 12_000,
+                startFrame = 0,
+                endFrame = 72_000,
+                writtenFrames = 72_000,
+                sampleRate = 24_000,
+                playbackRate = 1.0f,
+                elapsedSinceLineStartMs = 3_500,
+                startRefFrame = 0,
+                idleMs = 3_000,
+                hasNextQueued = false,
+                trackDraining = false,
+                playStatePlaying = true,
+            ),
+        )
+    }
 }

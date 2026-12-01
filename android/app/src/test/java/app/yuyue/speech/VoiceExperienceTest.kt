@@ -432,4 +432,97 @@ class VoiceExperienceTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun systemVoiceWavHandlesStreamingUnknownDataChunkSize() {
+        val dir = Files.createTempDirectory("yuyue-wav-streaming").toFile()
+        try {
+            val pcm = java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .putShort(1234).putShort(-5678).array()
+            for (declaredSize in listOf(0, -1)) {
+                val wav = java.nio.ByteBuffer.allocate(44 + pcm.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    .put("RIFF".toByteArray()).putInt(36 + pcm.size)
+                    .put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
+                    .putInt(24_000).putInt(48_000).putShort(2).putShort(16)
+                    .put("data".toByteArray()).putInt(declaredSize).put(pcm)
+                    .array()
+                val file = dir.resolve("stream_$declaredSize.wav").apply { writeBytes(wav) }
+                val decoded = SystemVoice.Engine.wav(file)
+                assertEquals(24_000, decoded?.rate)
+                assertEquals(2, decoded?.samples?.size)
+                assertEquals(1234.toShort(), decoded?.samples?.get(0))
+                assertEquals((-5678).toShort(), decoded?.samples?.get(1))
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun systemVoiceSynthesisWaitStatusDetectsColdAndStreamStalls() {
+        // Short sentence (20 chars): cold cap = 12_000 + 2_400 = 14_400 ms.
+        assertEquals(
+            SystemVoice.Engine.SynthesisWaitStatus.Continue,
+            SystemVoice.Engine.synthesisWaitStatus(elapsedMs = 14_000L, idleMs = 14_000L, hasAudio = false, textLength = 20),
+        )
+        assertEquals(
+            SystemVoice.Engine.SynthesisWaitStatus.Stalled,
+            SystemVoice.Engine.synthesisWaitStatus(elapsedMs = 14_500L, idleMs = 14_500L, hasAudio = false, textLength = 20),
+        )
+        // Very long sentence (200 chars): cold cap clamped to 25_000 ms (not 80s).
+        assertEquals(
+            SystemVoice.Engine.SynthesisWaitStatus.Continue,
+            SystemVoice.Engine.synthesisWaitStatus(elapsedMs = 24_900L, idleMs = 24_900L, hasAudio = false, textLength = 200),
+        )
+        assertEquals(
+            SystemVoice.Engine.SynthesisWaitStatus.Stalled,
+            SystemVoice.Engine.synthesisWaitStatus(elapsedMs = 25_000L, idleMs = 25_000L, hasAudio = false, textLength = 200),
+        )
+        // Actively streaming audio keeps going past cold cap, but stalls after 8s of stream silence.
+        assertEquals(
+            SystemVoice.Engine.SynthesisWaitStatus.Continue,
+            SystemVoice.Engine.synthesisWaitStatus(elapsedMs = 28_000L, idleMs = 2_000L, hasAudio = true, textLength = 100),
+        )
+        assertEquals(
+            SystemVoice.Engine.SynthesisWaitStatus.Stalled,
+            SystemVoice.Engine.synthesisWaitStatus(elapsedMs = 28_000L, idleMs = 8_000L, hasAudio = true, textLength = 100),
+        )
+        // Hard overall cap stops endless trickles.
+        assertEquals(
+            SystemVoice.Engine.SynthesisWaitStatus.Stalled,
+            SystemVoice.Engine.synthesisWaitStatus(elapsedMs = 45_000L, idleMs = 500L, hasAudio = true, textLength = 200),
+        )
+    }
+
+    @Test
+    fun systemVoiceSplitsLongTextAndMergesMultiRateChunks() {
+        assertEquals(listOf("短句不变。"), SystemVoice.Engine.splitForSystemTts("短句不变。", maxChars = 260))
+
+        val sentence = "这一段话很长，".repeat(50) // 350 chars
+        val parts = SystemVoice.Engine.splitForSystemTts(sentence, maxChars = 120)
+        assertTrue(parts.size >= 3)
+        assertTrue(parts.all { it.length <= 120 })
+        assertEquals(sentence, parts.joinToString(""))
+
+        val unpunctuated = "甲".repeat(300)
+        val hardParts = SystemVoice.Engine.splitForSystemTts(unpunctuated, maxChars = 100)
+        assertEquals(3, hardParts.size)
+        assertEquals(unpunctuated, hardParts.joinToString(""))
+
+        // pickBestSpeech prefers the fuller capture (guarding against Binder oneway onAudioAvailable/onDone race).
+        val fileFull = Speech(ShortArray(2400) { 100 }, 24_000)
+        val streamTruncated = Speech(ShortArray(1800) { 100 }, 24_000)
+        assertEquals(2400, SystemVoice.Engine.pickBestSpeech(fileFull, streamTruncated)?.samples?.size)
+        assertEquals(2400, SystemVoice.Engine.pickBestSpeech(streamTruncated, fileFull)?.samples?.size)
+        assertEquals(1800, SystemVoice.Engine.pickBestSpeech(null, streamTruncated)?.samples?.size)
+
+        // concatSpeeches resamples mismatched chunk rates to the first chunk's rate.
+        val first = Speech(ShortArray(240) { 1000 }, 24_000)
+        val second = Speech(ShortArray(160) { 2000 }, 16_000) // 10ms at 16k -> 240 samples at 24k
+        val merged = SystemVoice.Engine.concatSpeeches(listOf(first, second))
+        assertEquals(24_000, merged?.rate)
+        assertEquals(480, merged?.samples?.size)
+        assertEquals(1000.toShort(), merged?.samples?.get(0))
+        assertEquals(2000.toShort(), merged?.samples?.get(479))
+    }
 }

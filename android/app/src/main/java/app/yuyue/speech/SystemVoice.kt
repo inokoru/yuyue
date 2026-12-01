@@ -10,14 +10,19 @@ import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import app.yuyue.t
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -225,11 +230,63 @@ class SystemVoice private constructor(
 
     /** The one TextToSpeech the app keeps, and its voices. */
     object Engine {
+        private const val INIT_READY_TIMEOUT_MS = 10_000L
+        private const val CANCEL_SETTLE_MS = 60L
+        private const val POLL_INTERVAL_MS = 250L
+        private const val STREAM_IDLE_TIMEOUT_MS = 8_000L
+        private const val MAX_CHUNK_CHARS = 260
+
+        internal enum class SynthesisWaitStatus { Continue, Stalled }
+
+        private sealed interface AttemptOutcome {
+            data object Done : AttemptOutcome
+            data class Error(val code: Int?) : AttemptOutcome
+            data class Stopped(val interrupted: Boolean) : AttemptOutcome
+        }
+
+        private sealed interface ChunkResult {
+            data class Ok(val speech: Speech) : ChunkResult
+            data object Empty : ChunkResult
+            data class Stalled(val partial: Speech?) : ChunkResult
+            data class Failed(val message: String) : ChunkResult
+        }
+
+        private class SynthesisAttempt(val id: String, val file: File) {
+            val done = CompletableDeferred<AttemptOutcome>()
+            val outLock = Any()
+            val out = ByteArrayOutputStream()
+            var rate = 0
+            var format = 0
+            var channels = 1
+            @Volatile var audioBytes = 0
+            @Volatile var lastActivityMs = SystemClock.elapsedRealtime()
+
+            fun snapshotStream(): Speech? = synchronized(outLock) {
+                if (out.size() > 0) pcm(out.toByteArray(), rate, format, channels) else null
+            }
+        }
+
+        private val stateLock = Any()
+        private var engineGen = 0L
         private var tts: TextToSpeech? = null
         private var ready = CompletableDeferred<Boolean>()
         @Volatile private var readyOk: Boolean? = null
         @Volatile private var boundEnginePkg: String? = null
+        @Volatile private var needsRebind = false
         private var appContext: Context? = null
+
+        /** Cached params on the currently bound [tts] so we don't spam setVoice/setLanguage IPC per sentence. */
+        private var appliedVoiceExplicit = false
+        private var appliedVoiceName: String? = null
+        private var appliedLanguageTag: String? = null
+        private var appliedRate = Float.NaN
+        private var appliedPitch = Float.NaN
+        private var defaultLocaleChecked = false
+        private var cachedDefaultLocaleTag: String? = null
+        private var listenerBoundEngine: TextToSpeech? = null
+        @Volatile private var activeAttempt: SynthesisAttempt? = null
+        private var lastCancelledStopAtMs = 0L
+
         /** Dedicated TTS client for 试听 so previewing never cancels or clears active synthesis on [tts]. */
         private var previewTts: TextToSpeech? = null
         @Volatile private var previewReadyOk: Boolean? = null
@@ -255,19 +312,126 @@ class SystemVoice private constructor(
         internal fun hasEngineChanged(wantedPkg: String?, boundPkg: String?): Boolean =
             !wantedPkg.isNullOrBlank() && !boundPkg.isNullOrBlank() && wantedPkg != boundPkg
 
-        @Synchronized
-        fun init(context: Context) {
-            val ctx = context.applicationContext
-            appContext = ctx
-            val wantedPkg = configuredDefaultSynth(ctx)
-                ?: runCatching { tts?.defaultEngine }.getOrNull()?.takeIf { it.isNotBlank() }
-            if (tts != null) {
-                val engineChanged = hasEngineChanged(wantedPkg, boundEnginePkg)
-                if (readyOk != false && !engineChanged) return
-                runCatching { tts?.shutdown() }
+        internal fun synthesisWaitStatus(
+            elapsedMs: Long,
+            idleMs: Long,
+            hasAudio: Boolean,
+            textLength: Int,
+        ): SynthesisWaitStatus {
+            val chars = textLength.coerceAtLeast(0)
+            val totalCapMs = minOf(45_000L, 20_000L + chars * 180L)
+            if (elapsedMs >= totalCapMs) return SynthesisWaitStatus.Stalled
+            if (hasAudio) {
+                if (idleMs >= STREAM_IDLE_TIMEOUT_MS) return SynthesisWaitStatus.Stalled
+            } else {
+                val startCapMs = minOf(25_000L, 12_000L + chars * 120L)
+                if (elapsedMs >= startCapMs) return SynthesisWaitStatus.Stalled
+            }
+            return SynthesisWaitStatus.Continue
+        }
+
+        /** Splits unusually long unpunctuated lines so third-party engines (like MultiTTS) don't hang or OOM. */
+        internal fun splitForSystemTts(text: String, maxChars: Int = MAX_CHUNK_CHARS): List<String> {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return emptyList()
+            if (trimmed.length <= maxChars) return listOf(trimmed)
+            val out = ArrayList<String>()
+            var start = 0
+            val minSplit = maxOf(1, maxChars / 2)
+            while (start < trimmed.length) {
+                val remaining = trimmed.length - start
+                if (remaining <= maxChars) {
+                    val tail = trimmed.substring(start).trim()
+                    if (tail.isNotEmpty()) out += tail
+                    break
+                }
+                val limit = start + maxChars
+                var split = -1
+                for (i in limit - 1 downTo start + minSplit) {
+                    val ch = trimmed[i]
+                    if (ch == '。' || ch == '！' || ch == '？' || ch == '；' || ch == '，' || ch == '、' ||
+                        ch == '.' || ch == '!' || ch == '?' || ch == ';' || ch == ',' || ch.isWhitespace()
+                    ) {
+                        split = i + 1
+                        break
+                    }
+                }
+                if (split <= start) split = limit
+                val piece = trimmed.substring(start, split).trim()
+                if (piece.isNotEmpty()) out += piece
+                start = split
+            }
+            return out
+        }
+
+        internal fun pickBestSpeech(fromFile: Speech?, fromStream: Speech?): Speech? = when {
+            fromFile != null && fromStream != null ->
+                if (fromFile.samples.size >= fromStream.samples.size) fromFile else fromStream
+            else -> fromFile ?: fromStream
+        }
+
+        internal fun concatSpeeches(parts: List<Speech>): Speech? {
+            val valid = parts.filter { it.samples.isNotEmpty() && it.rate > 0 }
+            if (valid.isEmpty()) return null
+            if (valid.size == 1) return valid[0]
+            val targetRate = valid[0].rate
+            val normalized = valid.map { part ->
+                if (part.rate == targetRate) part.samples
+                else resampleLinear(part.samples, part.rate, targetRate)
+            }
+            val total = normalized.sumOf { it.size }
+            if (total <= 0) return null
+            val merged = ShortArray(total)
+            var off = 0
+            for (arr in normalized) {
+                arr.copyInto(merged, off)
+                off += arr.size
+            }
+            return Speech(merged, targetRate)
+        }
+
+        private fun resampleLinear(samples: ShortArray, fromRate: Int, toRate: Int): ShortArray {
+            if (samples.isEmpty() || fromRate <= 0 || toRate <= 0 || fromRate == toRate) return samples
+            val outLen = maxOf(1, ((samples.size.toLong() * toRate) / fromRate).toInt())
+            val ratio = fromRate.toDouble() / toRate.toDouble()
+            return ShortArray(outLen) { i ->
+                val pos = i * ratio
+                val idx = pos.toInt().coerceIn(0, samples.lastIndex)
+                val next = minOf(idx + 1, samples.lastIndex)
+                val frac = pos - idx
+                val v = samples[idx] * (1.0 - frac) + samples[next] * frac
+                v.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            }
+        }
+
+        private fun resetAppliedParamsLocked() {
+            appliedVoiceExplicit = false
+            appliedVoiceName = null
+            appliedLanguageTag = null
+            appliedRate = Float.NaN
+            appliedPitch = Float.NaN
+            defaultLocaleChecked = false
+            cachedDefaultLocaleTag = null
+            listenerBoundEngine = null
+            activeAttempt = null
+        }
+
+        private fun createEngine(ctx: Context, wantedPkg: String?, resetPreview: Boolean) {
+            cache = File(ctx.cacheDir, "tts").apply { mkdirs() }
+            val initReady = CompletableDeferred<Boolean>()
+            val gen: Long
+            val oldTts: TextToSpeech?
+            synchronized(stateLock) {
+                gen = ++engineGen
+                oldTts = tts
                 tts = null
-                ready = CompletableDeferred()
+                ready = initReady
                 readyOk = null
+                boundEnginePkg = wantedPkg
+                needsRebind = false
+                resetAppliedParamsLocked()
+            }
+            if (resetPreview) {
                 synchronized(previewLock) {
                     runCatching { previewTts?.shutdown() }
                     previewTts = null
@@ -275,26 +439,79 @@ class SystemVoice private constructor(
                     previewEnginePkg = null
                 }
             }
-            cache = File(ctx.cacheDir, "tts").apply { mkdirs() }
-            boundEnginePkg = wantedPkg
-            var created: TextToSpeech? = null
-            created = TextToSpeech(ctx) { status ->
-                val ok = status == TextToSpeech.SUCCESS
-                if (ok) {
-                    boundEnginePkg = runCatching { created?.defaultEngine ?: tts?.defaultEngine }.getOrNull() ?: wantedPkg
-                }
-                readyOk = ok
-                ready.complete(ok)
+            if (oldTts != null) {
+                runCatching { oldTts.stop() }
+                runCatching { oldTts.shutdown() }
             }
-            tts = created
+            var created: TextToSpeech? = null
+            val instance = TextToSpeech(ctx) { status ->
+                val ok = status == TextToSpeech.SUCCESS
+                val isCurrent = synchronized(stateLock) {
+                    if (engineGen != gen) {
+                        false
+                    } else {
+                        if (ok) {
+                            boundEnginePkg = runCatching { created?.defaultEngine ?: tts?.defaultEngine }
+                                .getOrNull()?.takeIf { it.isNotBlank() } ?: wantedPkg
+                        }
+                        readyOk = ok
+                        true
+                    }
+                }
+                if (!isCurrent) {
+                    runCatching { created?.shutdown() }
+                    initReady.complete(false)
+                } else {
+                    initReady.complete(ok)
+                }
+            }
+            val superseded = synchronized(stateLock) {
+                created = instance
+                if (engineGen != gen) {
+                    true
+                } else {
+                    tts = instance
+                    false
+                }
+            }
+            if (superseded) {
+                runCatching { instance.shutdown() }
+            }
         }
 
-        private suspend fun awaitReady(): Boolean =
-            withTimeoutOrNull(5_000L) { ready.await() } == true
+        fun init(context: Context) {
+            val ctx = context.applicationContext
+            appContext = ctx
+            val wantedPkg = configuredDefaultSynth(ctx)
+                ?: synchronized(stateLock) { tts }?.let { runCatching { it.defaultEngine }.getOrNull()?.takeIf { p -> p.isNotBlank() } }
+            val shouldCreate = synchronized(stateLock) {
+                val existing = tts
+                if (existing == null) {
+                    true
+                } else {
+                    val engineChanged = hasEngineChanged(wantedPkg, boundEnginePkg)
+                    readyOk == false || needsRebind || engineChanged
+                }
+            }
+            if (!shouldCreate) return
+            createEngine(ctx, wantedPkg, resetPreview = true)
+        }
+
+        private suspend fun rebindEngine(): Boolean {
+            val ctx = appContext ?: return false
+            val wantedPkg = configuredDefaultSynth(ctx) ?: synchronized(stateLock) { boundEnginePkg }
+            createEngine(ctx, wantedPkg, resetPreview = false)
+            return awaitReady(INIT_READY_TIMEOUT_MS)
+        }
+
+        private suspend fun awaitReady(timeoutMs: Long = INIT_READY_TIMEOUT_MS): Boolean {
+            val deferred = synchronized(stateLock) { ready }
+            return withTimeoutOrNull(timeoutMs) { deferred.await() } == true
+        }
 
         /** Human-readable name of the phone's currently selected Android TTS engine (e.g. Samsung TTS, ColorOS/OnePlus TTS, MultiTTS). */
         fun defaultEngineLabel(): String? {
-            val engine = tts ?: return null
+            val engine = synchronized(stateLock) { tts } ?: return null
             val pkg = runCatching { engine.defaultEngine }.getOrNull()?.takeIf { it.isNotBlank() }
                 ?: boundEnginePkg
             val engines = runCatching { engine.engines }.getOrNull().orEmpty()
@@ -326,11 +543,12 @@ class SystemVoice private constructor(
             }
         }
 
-        suspend fun defaultSystemVoice(): SystemVoice? {
-            if (!awaitReady()) return null
-            val engine = tts ?: return null
+        suspend fun defaultSystemVoice(): SystemVoice? = withContext(Dispatchers.IO) {
+            if ((needsRebind || readyOk == false) && appContext != null) rebindEngine()
+            if (!awaitReady()) return@withContext null
+            val engine = synchronized(stateLock) { tts } ?: return@withContext null
             val named = enumeratedVoices(engine)
-            return buildSystemDefaultVoice(engine, named)
+            buildSystemDefaultVoice(engine, named)
         }
 
         private fun enumeratedVoices(engine: TextToSpeech): List<SystemVoice> {
@@ -358,12 +576,13 @@ class SystemVoice private constructor(
                 .let { all -> all.mapIndexed { i, v -> SystemVoice(v, all.take(i).count { it.locale == v.locale }) } }
         }
 
-        suspend fun voices(): List<SystemVoice> {
-            if (!awaitReady()) return emptyList()
-            val engine = tts ?: return emptyList()
+        suspend fun voices(): List<SystemVoice> = withContext(Dispatchers.IO) {
+            if ((needsRebind || readyOk == false) && appContext != null) rebindEngine()
+            if (!awaitReady()) return@withContext emptyList()
+            val engine = synchronized(stateLock) { tts } ?: return@withContext emptyList()
             val named = enumeratedVoices(engine)
             val def = buildSystemDefaultVoice(engine, named)
-            return listOf(def) + named
+            listOf(def) + named
         }
 
         private fun applyVoiceOrLanguage(engine: TextToSpeech, voice: Voice?, language: String) {
@@ -381,84 +600,284 @@ class SystemVoice private constructor(
             }
         }
 
+        /** Applies voice/language/rate/pitch on [tts] only when changed, avoiding per-sentence reload IPC in engines like MultiTTS. */
+        private fun applyRenderParamsLocked(
+            engine: TextToSpeech,
+            voice: Voice?,
+            language: String,
+            speechRate: Float,
+            speechPitch: Float,
+        ) {
+            if (voice != null) {
+                if (!appliedVoiceExplicit || appliedVoiceName != voice.name) {
+                    runCatching { engine.voice = voice }
+                    appliedVoiceExplicit = true
+                    appliedVoiceName = voice.name
+                    appliedLanguageTag = null
+                }
+            } else {
+                if (!defaultLocaleChecked) {
+                    cachedDefaultLocaleTag = runCatching { engine.defaultVoice?.locale?.let(SpokenLanguage::localeTag) }
+                        .getOrNull()
+                        ?.takeIf { it.isNotEmpty() }
+                    defaultLocaleChecked = true
+                }
+                val defTag = cachedDefaultLocaleTag
+                val defaultMatches = defTag != null && (language.isBlank() || SpokenLanguage.matches(defTag, language))
+                if (appliedVoiceExplicit) {
+                    // Coming back from an explicit character voice to system default: restore once.
+                    val def = runCatching { engine.defaultVoice }.getOrNull()
+                    if (def != null && defaultMatches) {
+                        runCatching { engine.voice = def }
+                        appliedLanguageTag = null
+                    } else if (language.isNotBlank()) {
+                        runCatching { engine.setLanguage(SpokenLanguage.localeForTag(language)) }
+                        appliedLanguageTag = SpokenLanguage.normalizeTag(language)
+                    }
+                    appliedVoiceExplicit = false
+                    appliedVoiceName = null
+                } else if (!defaultMatches && language.isNotBlank()) {
+                    val normLang = SpokenLanguage.normalizeTag(language)
+                    if (appliedLanguageTag != normLang) {
+                        runCatching { engine.setLanguage(SpokenLanguage.localeForTag(language)) }
+                        appliedLanguageTag = normLang
+                    }
+                }
+            }
+            if (appliedRate != speechRate) {
+                runCatching { engine.setSpeechRate(speechRate) }
+                appliedRate = speechRate
+            }
+            if (appliedPitch != speechPitch) {
+                runCatching { engine.setPitch(speechPitch) }
+                appliedPitch = speechPitch
+            }
+        }
+
+        private fun ensureSynthesisListenerLocked(engine: TextToSpeech) {
+            if (listenerBoundEngine === engine) return
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    val cur = activeAttempt ?: return
+                    if (cur.id != utteranceId) return
+                    cur.lastActivityMs = SystemClock.elapsedRealtime()
+                }
+                override fun onBeginSynthesis(utteranceId: String?, sampleRateInHz: Int, audioFormat: Int, channelCount: Int) {
+                    val cur = activeAttempt ?: return
+                    if (cur.id != utteranceId) return
+                    synchronized(cur.outLock) {
+                        cur.rate = sampleRateInHz
+                        cur.format = audioFormat
+                        cur.channels = maxOf(1, channelCount)
+                    }
+                    cur.lastActivityMs = SystemClock.elapsedRealtime()
+                }
+                override fun onAudioAvailable(utteranceId: String?, audio: ByteArray) {
+                    val cur = activeAttempt ?: return
+                    if (cur.id != utteranceId) return
+                    synchronized(cur.outLock) {
+                        cur.out.write(audio)
+                    }
+                    cur.audioBytes += audio.size
+                    cur.lastActivityMs = SystemClock.elapsedRealtime()
+                }
+                override fun onDone(utteranceId: String?) {
+                    val cur = activeAttempt ?: return
+                    if (cur.id != utteranceId) return
+                    cur.lastActivityMs = SystemClock.elapsedRealtime()
+                    cur.done.complete(AttemptOutcome.Done)
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    val cur = activeAttempt ?: return
+                    if (cur.id != utteranceId) return
+                    cur.done.complete(AttemptOutcome.Error(null))
+                }
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    val cur = activeAttempt ?: return
+                    if (cur.id != utteranceId) return
+                    cur.done.complete(AttemptOutcome.Error(errorCode))
+                }
+                override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                    val cur = activeAttempt ?: return
+                    if (cur.id == utteranceId && !cur.done.isCompleted) {
+                        cur.done.complete(AttemptOutcome.Stopped(interrupted))
+                    }
+                }
+            })
+            listenerBoundEngine = engine
+        }
+
+        private suspend fun synthesizeOnceLocked(
+            engine: TextToSpeech,
+            text: String,
+            voice: Voice?,
+            language: String,
+            speechRate: Float,
+            speechPitch: Float,
+        ): ChunkResult {
+            val id = UUID.randomUUID().toString()
+            val file = File(cache, "$id.wav")
+            val attempt = SynthesisAttempt(id, file)
+            ensureSynthesisListenerLocked(engine)
+            activeAttempt = attempt
+            val startedAtMs = SystemClock.elapsedRealtime()
+            var cancelled = false
+            try {
+                applyRenderParamsLocked(engine, voice, language, speechRate, speechPitch)
+                val params = Bundle().apply {
+                    putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, id)
+                }
+                if (engine.synthesizeToFile(text, params, file, id) == TextToSpeech.ERROR) {
+                    return ChunkResult.Failed(t("系统朗读启动失败"))
+                }
+                var outcome: AttemptOutcome? = null
+                while (outcome == null) {
+                    outcome = withTimeoutOrNull(POLL_INTERVAL_MS) { attempt.done.await() }
+                    if (outcome != null) break
+                    val now = SystemClock.elapsedRealtime()
+                    val status = synthesisWaitStatus(
+                        elapsedMs = now - startedAtMs,
+                        idleMs = now - attempt.lastActivityMs,
+                        hasAudio = attempt.audioBytes > 0,
+                        textLength = text.length,
+                    )
+                    if (status == SynthesisWaitStatus.Stalled) {
+                        val partial = if (attempt.audioBytes > 0) {
+                            pickBestSpeech(wav(file), attempt.snapshotStream())
+                        } else null
+                        return ChunkResult.Stalled(partial)
+                    }
+                }
+                return when (val resolved = outcome ?: return ChunkResult.Stalled(null)) {
+                    AttemptOutcome.Done -> {
+                        val speech = pickBestSpeech(wav(file), attempt.snapshotStream())
+                        if (speech != null && speech.samples.isNotEmpty()) ChunkResult.Ok(speech) else ChunkResult.Empty
+                    }
+                    is AttemptOutcome.Error -> {
+                        val msg = if (resolved.code != null) {
+                            t("系统朗读合成失败（%lld）", resolved.code.toLong())
+                        } else {
+                            t("系统朗读合成失败")
+                        }
+                        ChunkResult.Failed(msg)
+                    }
+                    is AttemptOutcome.Stopped -> ChunkResult.Failed(t("系统朗读合成失败"))
+                }
+            } catch (e: CancellationException) {
+                cancelled = true
+                throw e
+            } finally {
+                if (activeAttempt === attempt) activeAttempt = null
+                if (!attempt.done.isCompleted) {
+                    runCatching { engine.stop() }
+                    if (cancelled) lastCancelledStopAtMs = SystemClock.elapsedRealtime()
+                }
+                runCatching { file.delete() }
+            }
+        }
+
+        private suspend fun renderChunkLocked(
+            text: String,
+            voice: Voice?,
+            language: String,
+            speechRate: Float,
+            speechPitch: Float,
+        ): Speech? {
+            if (lastCancelledStopAtMs > 0L) {
+                val sinceStop = SystemClock.elapsedRealtime() - lastCancelledStopAtMs
+                if (sinceStop in 0 until CANCEL_SETTLE_MS) delay(CANCEL_SETTLE_MS - sinceStop)
+                lastCancelledStopAtMs = 0L
+            }
+            var lastError: String? = null
+            for (attemptIdx in 0..1) {
+                val ctx = appContext
+                val wantedPkg = ctx?.let { configuredDefaultSynth(it) }
+                val shouldRebindNow = synchronized(stateLock) {
+                    tts == null || readyOk == false || needsRebind || hasEngineChanged(wantedPkg, boundEnginePkg)
+                }
+                if (shouldRebindNow) {
+                    if (!rebindEngine()) {
+                        needsRebind = true
+                        if (attemptIdx == 0) continue
+                        throw IllegalStateException(t("这台手机的文字转语音没准备好"))
+                    }
+                } else if (!awaitReady()) {
+                    needsRebind = true
+                    if (attemptIdx == 0 && rebindEngine()) {
+                        // Freshly rebound; proceed with attempt 0.
+                    } else if (attemptIdx == 0) {
+                        continue
+                    } else {
+                        throw IllegalStateException(t("这台手机的文字转语音没准备好"))
+                    }
+                }
+                val engine = synchronized(stateLock) { tts }
+                    ?: if (attemptIdx == 0 && rebindEngine()) synchronized(stateLock) { tts } else null
+                if (engine == null) {
+                    needsRebind = true
+                    if (attemptIdx == 0) continue
+                    throw IllegalStateException(t("这台手机的文字转语音没准备好"))
+                }
+                when (val result = synthesizeOnceLocked(engine, text, voice, language, speechRate, speechPitch)) {
+                    is ChunkResult.Ok -> {
+                        needsRebind = false
+                        return result.speech
+                    }
+                    ChunkResult.Empty -> {
+                        if (attemptIdx == 0 && text.any { it.isLetterOrDigit() }) {
+                            needsRebind = true
+                            rebindEngine()
+                            continue
+                        }
+                        return null
+                    }
+                    is ChunkResult.Stalled -> {
+                        if (attemptIdx == 0) {
+                            needsRebind = true
+                            rebindEngine()
+                            continue
+                        }
+                        if (result.partial != null) {
+                            // Engine streamed usable PCM but omitted onDone even after rebind; keep reading instead of hanging.
+                            needsRebind = false
+                            return result.partial
+                        }
+                        needsRebind = true
+                        lastError = t("系统朗读超时了")
+                    }
+                    is ChunkResult.Failed -> {
+                        needsRebind = true
+                        lastError = result.message
+                        if (attemptIdx == 0) {
+                            rebindEngine()
+                            continue
+                        }
+                    }
+                }
+            }
+            throw IllegalStateException(lastError ?: t("系统朗读合成失败"))
+        }
+
         suspend fun render(
             text: String,
             voice: Voice?,
             language: String = "",
             speechRate: Float = 1f,
             speechPitch: Float = 1f,
-        ): Speech? = lock.withLock {
-            if (!awaitReady()) throw IllegalStateException(t("这台手机的文字转语音没准备好"))
-            val engine = tts ?: throw IllegalStateException(t("这台手机的文字转语音没准备好"))
-            val id = UUID.randomUUID().toString()
-            val done = CompletableDeferred<Speech?>()
-            val outLock = Any()
-            val out = ByteArrayOutputStream()
-            val file = File(cache, "$id.wav")
-            var rate = 0
-            var format = 0
-            var channels = 1
-            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
-                override fun onBeginSynthesis(utteranceId: String?, sampleRateInHz: Int, audioFormat: Int, channelCount: Int) {
-                    if (utteranceId != id) return
-                    synchronized(outLock) {
-                        rate = sampleRateInHz
-                        format = audioFormat
-                        channels = maxOf(1, channelCount)
-                    }
+        ): Speech? = withContext(Dispatchers.IO) {
+            val chunks = splitForSystemTts(text)
+            if (chunks.isEmpty()) return@withContext null
+            lock.withLock {
+                if (chunks.size == 1) {
+                    return@withLock renderChunkLocked(chunks[0], voice, language, speechRate, speechPitch)
                 }
-                override fun onAudioAvailable(utteranceId: String?, audio: ByteArray) {
-                    if (utteranceId != id) return
-                    synchronized(outLock) {
-                        out.write(audio)
-                    }
+                val parts = ArrayList<Speech>(chunks.size)
+                for (chunk in chunks) {
+                    renderChunkLocked(chunk, voice, language, speechRate, speechPitch)?.let { parts += it }
                 }
-                override fun onDone(utteranceId: String?) {
-                    if (utteranceId != id) return
-                    // Engines that don't hand the audio over as it's made (or omit onBeginSynthesis) still wrote the file.
-                    val fromStream = synchronized(outLock) {
-                        if (out.size() > 0) pcm(out.toByteArray(), rate, format, channels) else null
-                    }
-                    done.complete(fromStream ?: wav(file))
-                }
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) {
-                    if (utteranceId != id) return
-                    done.completeExceptionally(IllegalStateException(t("系统朗读合成失败")))
-                }
-                override fun onError(utteranceId: String?, errorCode: Int) {
-                    if (utteranceId != id) return
-                    done.completeExceptionally(IllegalStateException(t("系统朗读合成失败（%lld）", errorCode.toLong())))
-                }
-                override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                    if (utteranceId == id && !done.isCompleted) {
-                        done.completeExceptionally(IllegalStateException(t("系统朗读合成失败")))
-                    }
-                }
-            })
-            var timedOut = true
-            val speech = try {
-                applyVoiceOrLanguage(engine, voice, language)
-                engine.setSpeechRate(speechRate)
-                engine.setPitch(speechPitch)
-                val params = Bundle().apply {
-                    putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, id)
-                }
-                if (engine.synthesizeToFile(text, params, file, id) == TextToSpeech.ERROR) {
-                    throw IllegalStateException(t("系统朗读启动失败"))
-                }
-                // A sentence that never finishes must not stall the book.
-                withTimeoutOrNull(20_000L + text.length * 300L) {
-                    done.await().also { timedOut = false }
-                }
-            } finally {
-                if (!done.isCompleted) runCatching { engine.stop() }
-                file.delete()
-                runCatching { engine.setOnUtteranceProgressListener(null) }
+                concatSpeeches(parts)
             }
-            if (timedOut) throw IllegalStateException(t("系统朗读超时了"))
-            speech
         }
 
         /** A PCM / IEEE-float WAV file's samples (downmixed to mono if multi-channel). */
@@ -474,14 +893,15 @@ class SystemVoice private constructor(
             while (i + 8 <= b.size) {
                 val tag = String(b, i, 4)
                 val size = buf.getInt(i + 4)
-                if (size < 0) return null
+                if (tag != "data" && size < 0) return null
                 if (tag == "fmt " && i + 24 <= b.size) {
                     audioFmt = buf.getShort(i + 8).toInt() and 0xffff
                     channels = maxOf(1, buf.getShort(i + 10).toInt())
                     rate = buf.getInt(i + 12)
                     bits = buf.getShort(i + 22).toInt()
                 } else if (tag == "data" && rate > 0) {
-                    val bytesAvailable = minOf(size, b.size - i - 8)
+                    val remaining = b.size - i - 8
+                    val bytesAvailable = if (size <= 0) remaining else minOf(size, remaining)
                     if (bytesAvailable <= 0) return null
                     val dataStart = i + 8
                     val s = when {
@@ -731,7 +1151,8 @@ class SystemVoice private constructor(
             val ctx = appContext ?: return false
             if (readyOk == false) return false
             val wantedPkg = configuredDefaultSynth(ctx)
-                ?: runCatching { previewTts?.defaultEngine ?: tts?.defaultEngine }.getOrNull()?.takeIf { it.isNotBlank() }
+                ?: runCatching { previewTts?.defaultEngine ?: synchronized(stateLock) { tts }?.defaultEngine }.getOrNull()?.takeIf { it.isNotBlank() }
+                ?: boundEnginePkg
             val token: Long
             val readyEngine: TextToSpeech?
             synchronized(previewLock) {
@@ -768,16 +1189,10 @@ class SystemVoice private constructor(
                             val req = pending ?: return@TextToSpeech
                             if (ok && engineToUse != null) {
                                 if (!speakPreview(engineToUse, req.token, req.voice, req.language, req.text)) {
-                                    val fallback = if (readyOk == true) tts else null
-                                    if (fallback == null || !speakPreview(fallback, req.token, req.voice, req.language, req.text)) {
-                                        finishPreview(req.token)
-                                    }
-                                }
-                            } else {
-                                val fallback = if (readyOk == true) tts else null
-                                if (fallback == null || !speakPreview(fallback, req.token, req.voice, req.language, req.text)) {
                                     finishPreview(req.token)
                                 }
+                            } else {
+                                finishPreview(req.token)
                             }
                         }
                         previewTts = created

@@ -9,6 +9,7 @@ import android.media.AudioTrack
 import android.media.PlaybackParams
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -232,7 +233,27 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     private var trackRate = 0
     /** Frames handed to the track so far (in its own rate). */
     private var scheduled = 0L
-    private var pending = java.util.concurrent.LinkedBlockingQueue<Pair<Int, Speech>>()
+    /** Frames actually written to [track] by [writer]. */
+    @Volatile private var writtenFrames = 0L
+    /** True once a drain (`AudioTrack.stop`) has been queued for [track]; no further sentences go on it. */
+    private var trackDraining = false
+    /** Consecutive automatic AudioTrack recoveries on the current sentence. */
+    private var trackRecoveries = 0
+    private var watchLine: Line? = null
+    private var watchLineStartMs = 0L
+    private var watchLineStartFrame = 0L
+    private var watchLastHead = -1L
+    private var watchLastHeadAtMs = 0L
+
+    private sealed interface TrackChunk {
+        val gen: Int
+        data class Audio(override val gen: Int, val speech: Speech) : TrackChunk
+        data class Drain(override val gen: Int) : TrackChunk
+    }
+
+    private enum class BufferMode { Standard, OfflineSystem, Neural }
+
+    private var pending = java.util.concurrent.LinkedBlockingQueue<TrackChunk>()
     private var texts = mutableMapOf<Int, List<String>>()
     private val voices = mutableMapOf<String, BookVoice?>()
     private var fetching: Triple<Int, Int, Job>? = null
@@ -256,7 +277,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     private var chapterLayer: Pair<Int, uniffi.yuyue_core.DramaLayer>? = null
     private var chapterLiveAllMade: Pair<Int, Boolean>? = null
     private var lastRenderedSection: Int? = null
-    private var lastUsingNeuralVoice = false
+    private var lastBufferMode = BufferMode.Standard
     private var ttsTrackedForSession = false
 
     /** Starts reading at `position`, or at the first sentence after it with something to read.
@@ -269,6 +290,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         failedRoleName = null
         missingVoice = null
         thermalNotice = null
+        trackRecoveries = 0
         pausedForFocus = false
         pausedAtSentenceEnd = false
         (sleep as? Sleep.Until)?.let { if (System.currentTimeMillis() >= it.at) sleep = Sleep.Off }
@@ -362,6 +384,13 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             }
             return render()
         }
+        if (trackDraining) {
+            if (!acquireFocusOrPause()) return
+            rebuildTrackFromQueued()
+            if (Session.current !== this) Session.claim(this) else startService()
+            render()
+            return
+        }
         if (!acquireFocusOrPause()) return
         if (!fading) runCatching { track?.setVolume(1f) }
         runCatching { track?.play() }
@@ -370,6 +399,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             if (Session.current !== this) Session.claim(this) else startService()
         } else {
             state = State.Playing
+            resetWatchBaseline(queued.firstOrNull())
             report()
             if (Session.current !== this) Session.claim(this) else {
                 Session.update()
@@ -478,6 +508,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         rate = clamped
         Prefs.set(RATE_KEY, clamped)
         track?.let { applyPlaybackSpeed(it, clamped) }
+        resetWatchBaseline(queued.firstOrNull())
         report()
         render()
     }
@@ -680,19 +711,35 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         chapterLayer = null
         chapterLiveAllMade = null
         lastRenderedSection = null
-        lastUsingNeuralVoice = false
+        lastBufferMode = BufferMode.Standard
+        trackRecoveries = 0
         val cardsChanged = runCatching {
             app.yuyue.YuyueApp.instance.library.recordingFetch.applyPendingCards(detail.summary.id)
         }.getOrDefault(false)
         if (cardsChanged) roles?.reload()
+        clearTrack()
+        main.removeCallbacks(watch)
+        return if (cardsChanged) null else keepNext
+    }
+
+    private fun clearTrack() {
+        writer?.interrupt()
+        writer = null
+        pending = java.util.concurrent.LinkedBlockingQueue()
         track?.let {
             runCatching { it.pause(); it.flush() }
             runCatching { it.release() }
         }
         track = null
-        scheduled = 0
-        main.removeCallbacks(watch)
-        return if (cardsChanged) null else keepNext
+        trackRate = 0
+        scheduled = 0L
+        writtenFrames = 0L
+        trackDraining = false
+        watchLine = null
+        watchLineStartMs = 0L
+        watchLineStartFrame = 0L
+        watchLastHead = -1L
+        watchLastHeadAtMs = 0L
     }
 
     /** Drops pre-rendered sentences not yet handed to AudioTrack and cancels in-flight synthesis,
@@ -737,14 +784,22 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         val buffered = queued.size + staged.size
         if (stepMode) return buffered < 2
         if (buffered <= AHEAD) return true
-        if (!lastUsingNeuralVoice || buffered >= NEURAL_AHEAD_MAX) return false
-        return queuedAheadSeconds() < targetAheadSeconds(currentThermalStatus())
+        return when (lastBufferMode) {
+            BufferMode.Standard -> false
+            BufferMode.OfflineSystem ->
+                buffered < OFFLINE_SYSTEM_AHEAD_MAX &&
+                    queuedAheadSeconds() < minOf(10.0, targetAheadSeconds(currentThermalStatus()))
+            BufferMode.Neural ->
+                buffered < NEURAL_AHEAD_MAX &&
+                    queuedAheadSeconds() < targetAheadSeconds(currentThermalStatus())
+        }
     }
 
-    private fun usesNeuralVoice(voice: BookVoice): Boolean = when (voice) {
-        is KokoroVoice, is CardVoice -> true
-        is TunedVoice -> usesNeuralVoice(voice.base)
-        else -> false
+    private fun bufferModeForVoice(voice: BookVoice): BufferMode = when (voice) {
+        is KokoroVoice, is CardVoice -> BufferMode.Neural
+        is SystemVoice -> if (voice.isOffline) BufferMode.OfflineSystem else BufferMode.Standard
+        is TunedVoice -> bufferModeForVoice(voice.base)
+        else -> BufferMode.Standard
     }
 
     /** Renders sentences until enough are queued. */
@@ -790,7 +845,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                 }
                 // 听读书: the narrator's own voice where the recording has the sentence.
                 narrator?.takeIf { it.has(s.section, s.sentence) }?.let { n ->
-                    lastUsingNeuralVoice = false
+                    lastBufferMode = BufferMode.Standard
                     val word = startWord?.takeIf { it.first == s }?.second
                     startWord = null
                     val speech = kotlinx.coroutines.withContext(Dispatchers.IO) { n.speech(s.section, s.sentence, word) }
@@ -825,8 +880,9 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                     }
                     val chosenNarrator = savedVoiceId(language).ifEmpty { null }
                     val usesLiveModel = layer == uniffi.yuyue_core.DramaLayer.LIVE && LiveVoiceModel.canRun(lib.dataDir)
-                    lastUsingNeuralVoice = layer == uniffi.yuyue_core.DramaLayer.LIVE &&
+                    lastBufferMode = if (layer == uniffi.yuyue_core.DramaLayer.LIVE &&
                         (usesLiveModel || chosenNarrator?.startsWith("kokoro.") == true)
+                    ) BufferMode.Neural else BufferMode.Standard
                     val played: Speech? = try {
                         when (layer) {
                             uniffi.yuyue_core.DramaLayer.STUDIO -> {
@@ -877,7 +933,11 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                     return@launch
                 }
                 if (segPlan != null) {
-                    lastUsingNeuralVoice = segPlan.any { usesNeuralVoice(it.voice) }
+                    lastBufferMode = when {
+                        segPlan.any { bufferModeForVoice(it.voice) == BufferMode.Neural } -> BufferMode.Neural
+                        segPlan.any { bufferModeForVoice(it.voice) == BufferMode.OfflineSystem } -> BufferMode.OfflineSystem
+                        else -> BufferMode.Standard
+                    }
                     val speech = try {
                         roles?.renderSegments(segPlan, language)
                     } catch (e: kotlinx.coroutines.CancellationException) {
@@ -926,7 +986,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                     missingVoice = name
                     return@launch
                 }
-                lastUsingNeuralVoice = usesNeuralVoice(voice)
+                lastBufferMode = bufferModeForVoice(voice)
                 if (!stepMode && voice is CloudVoice && roles?.any != true) fetchAhead(voice, s, language)
                 val speech = try {
                     voice.render(text(s), language)
@@ -966,7 +1026,11 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             if (generation != g || renderToken != token) return@launch
             rendering = null
             // The book is over once the last sentence has played.
-            if (queued.isEmpty() && staged.isEmpty() && nextToRender == null && state == State.Loading) stop()
+            if (queued.isEmpty() && staged.isEmpty() && nextToRender == null && state == State.Loading) {
+                stop()
+            } else if (queued.isNotEmpty() && staged.isEmpty() && nextToRender == null) {
+                requestTrackDrain()
+            }
         }
     }
 
@@ -1003,11 +1067,24 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         }
     }
 
+    private fun requestTrackDrain() {
+        if (trackDraining || track == null || queued.isEmpty()) return
+        trackDraining = true
+        pending.put(TrackChunk.Drain(generation))
+    }
+
     private fun feedTrack() {
         val maxOnTrack = if (stepMode) 1 else NODE_AHEAD
-        while (queued.size < maxOnTrack && staged.isNotEmpty()) {
+        while (staged.isNotEmpty()) {
+            val needMoreForStart = !stepMode &&
+                android.os.Build.VERSION.SDK_INT < 31 &&
+                queued.size < OFFLINE_SYSTEM_AHEAD_MAX &&
+                track != null &&
+                !trackDraining &&
+                (scheduled - currentHead()) < (track?.bufferSizeInFrames ?: 0)
+            if (queued.size >= maxOnTrack && !needMoreForStart) break
             val next = staged.first()
-            if (queued.isNotEmpty() && track != null && trackRate != next.speech.rate) break
+            if (queued.isNotEmpty() && (trackDraining || (track != null && trackRate != next.speech.rate))) break
             val l = staged.removeFirst()
             val t = ensureTrack(l.speech.rate) ?: run {
                 failed(t("音频播放初始化失败，请重试"))
@@ -1018,44 +1095,74 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             scheduled = l.endFrame
             queued.addLast(l)
             val queue = pending
-            queue.put(generation to l.speech)
+            queue.put(TrackChunk.Audio(generation, l.speech))
             if (writer == null) startWriter(t, queue)
+        }
+        val rateChangeWaiting = queued.isNotEmpty() && staged.isNotEmpty() && track != null && trackRate != staged.first().speech.rate
+        val endOfBookWaiting = queued.isNotEmpty() && staged.isEmpty() && nextToRender == null && rendering == null
+        if (queued.isNotEmpty() && (stepMode || rateChangeWaiting || endOfBookWaiting)) {
+            requestTrackDrain()
         }
     }
 
     /** The sentences go to the track from a thread of their own: writing blocks while it plays. */
-    private fun startWriter(t: AudioTrack, queue: java.util.concurrent.LinkedBlockingQueue<Pair<Int, Speech>>) {
+    private fun startWriter(t: AudioTrack, queue: java.util.concurrent.LinkedBlockingQueue<TrackChunk>) {
         val g = generation
         writer = Thread {
             try {
                 while (!Thread.currentThread().isInterrupted) {
-                    val (gen, speech) = queue.take()
-                    if (gen != g) continue
-                    var off = 0
-                    while (off < speech.samples.size && !Thread.currentThread().isInterrupted) {
-                        val n = t.write(speech.samples, off, speech.samples.size - off)
-                        if (n < 0) return@Thread
-                        off += n
+                    when (val chunk = queue.take()) {
+                        is TrackChunk.Audio -> {
+                            if (chunk.gen != g) continue
+                            val samples = chunk.speech.samples
+                            var off = 0
+                            var zeroWrites = 0
+                            while (off < samples.size && !Thread.currentThread().isInterrupted) {
+                                val n = t.write(samples, off, samples.size - off)
+                                if (n < 0) {
+                                    main.post { onTrackWriteFailure(g, t) }
+                                    return@Thread
+                                }
+                                if (n == 0) {
+                                    if (++zeroWrites >= 100) {
+                                        main.post { onTrackWriteFailure(g, t) }
+                                        return@Thread
+                                    }
+                                    Thread.sleep(10)
+                                    continue
+                                }
+                                zeroWrites = 0
+                                off += n
+                                writtenFrames += n
+                            }
+                        }
+                        is TrackChunk.Drain -> {
+                            if (chunk.gen != g) continue
+                            runCatching { t.stop() }
+                            return@Thread
+                        }
                     }
                 }
             } catch (_: InterruptedException) {
             } catch (_: Throwable) {
+                if (!Thread.currentThread().isInterrupted) {
+                    main.post { onTrackWriteFailure(g, t) }
+                }
             }
         }.apply { isDaemon = true; start() }
     }
 
+    private fun onTrackWriteFailure(g: Int, failedTrack: AudioTrack) {
+        if (generation != g || track !== failedTrack || trackDraining) return
+        if (state != State.Playing && state != State.Loading) return
+        recoverTrack()
+    }
+
     private fun ensureTrack(rate: Int): AudioTrack? {
         if (rate <= 0) return null
-        track?.let { if (trackRate == rate) return it }
-        // Another voice at another sample rate: stop the old writer and give the new track one of its own.
-        writer?.interrupt()
-        writer = null
-        pending = java.util.concurrent.LinkedBlockingQueue()
-        track?.let {
-            runCatching { it.pause(); it.flush() }
-            runCatching { it.release() }
-        }
-        track = null
+        if (!trackDraining) track?.let { if (trackRate == rate) return it }
+        // Another voice at another sample rate (or draining old track): stop the old writer and give the new track one of its own.
+        clearTrack()
         val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (min <= 0) return null
         val bufBytes = trackBufferBytes(rate, min)
@@ -1067,14 +1174,99 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
         }.getOrNull() ?: return null
+        if (t.state != AudioTrack.STATE_INITIALIZED) {
+            runCatching { t.release() }
+            return null
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            val bufferFrames = t.bufferSizeInFrames
+            if (bufferFrames > 0) {
+                runCatching { t.startThresholdInFrames = startThresholdFrames(rate, bufferFrames) }
+            }
+        }
         if (kotlin.math.abs(this.rate - 1f) > 0.001f) {
             applyPlaybackSpeed(t, this.rate)
         }
         if (fading) runCatching { t.setVolume(fadeVolume(sleep, fading, System.currentTimeMillis())) }
         track = t
         trackRate = rate
-        scheduled = 0
+        scheduled = 0L
+        writtenFrames = 0L
+        trackDraining = false
         return t
+    }
+
+    private fun currentHead(): Long =
+        track?.let { runCatching { it.playbackHeadPosition.toLong() and 0xffffffffL }.getOrDefault(0L) } ?: 0L
+
+    private fun resetWatchBaseline(line: Line?) {
+        val now = SystemClock.elapsedRealtime()
+        val head = currentHead()
+        watchLine = line
+        watchLineStartMs = now
+        watchLineStartFrame = if (line != null) maxOf(line.startFrame, head) else head
+        watchLastHead = head
+        watchLastHeadAtMs = now
+    }
+
+    private fun rebuildTrackFromQueued() {
+        val first = queued.firstOrNull() ?: return
+        val head = currentHead()
+        if (head >= first.endFrame) {
+            played()
+            return
+        }
+        val remaining = ArrayList<Line>(queued.size)
+        val heard = (head - first.startFrame).coerceAtLeast(0L).toInt()
+        if (heard in 1 until first.speech.samples.size) {
+            val tail = first.speech.samples.copyOfRange(heard, first.speech.samples.size)
+            remaining += Line(
+                spot = first.spot,
+                speech = Speech(tail, first.speech.rate),
+                extra = first.extra,
+                spokenFrames = (first.spokenFrames - heard).coerceIn(1, tail.size),
+            )
+        } else {
+            remaining += Line(
+                spot = first.spot,
+                speech = first.speech,
+                extra = first.extra,
+                spokenFrames = first.spokenFrames,
+            )
+        }
+        for (i in 1 until queued.size) {
+            val q = queued[i]
+            remaining += Line(q.spot, q.speech, extra = q.extra, spokenFrames = q.spokenFrames)
+        }
+        clearTrack()
+        queued.clear()
+        for (i in remaining.indices.reversed()) {
+            staged.addFirst(remaining[i])
+        }
+        feedTrack()
+        if (queued.isNotEmpty()) {
+            if (!fading) runCatching { track?.setVolume(1f) }
+            runCatching { track?.play() }
+            began()
+        } else if (nextToRender == null && rendering == null) {
+            stop()
+        } else {
+            state = State.Loading
+            Session.update()
+            render()
+        }
+    }
+
+    private fun recoverTrack() {
+        if (state != State.Playing && state != State.Loading) return
+        if (queued.isEmpty()) return
+        if (trackRecoveries >= MAX_TRACK_RECOVERIES) {
+            failed(t("音频播放初始化失败，请重试"))
+            return
+        }
+        trackRecoveries++
+        if (!acquireFocusOrPause()) return
+        rebuildTrackFromQueued()
     }
 
     private fun began() {
@@ -1084,6 +1276,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         if (l.extra == null && skippedHead != null && spot != null && spot != l.spot) skippedHead = null
         spot = l.spot
         state = State.Playing
+        resetWatchBaseline(l)
         report()
         if (newSection) Session.update() else Session.updateLine()
         main.removeCallbacks(watch)
@@ -1095,11 +1288,52 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         override fun run() {
             if (state != State.Playing && state != State.Loading) return
             val t = track ?: return
-            val head = runCatching { t.playbackHeadPosition.toLong() and 0xffffffffL }.getOrDefault(0)
+            val head = runCatching { t.playbackHeadPosition.toLong() and 0xffffffffL }.getOrDefault(0L)
             val first = queued.firstOrNull()
-            if (first != null && head >= first.endFrame) {
-                played()
-                return
+            if (first != null) {
+                val now = SystemClock.elapsedRealtime()
+                if (watchLine !== first) {
+                    watchLine = first
+                    watchLineStartMs = now
+                    watchLineStartFrame = maxOf(first.startFrame, head)
+                    watchLastHead = head
+                    watchLastHeadAtMs = now
+                } else if (head != watchLastHead) {
+                    watchLastHead = head
+                    watchLastHeadAtMs = now
+                }
+                when (
+                    evaluateTrackWatch(
+                        head = head,
+                        startFrame = first.startFrame,
+                        endFrame = first.endFrame,
+                        writtenFrames = writtenFrames,
+                        scheduledFrames = scheduled,
+                        sampleRate = first.speech.rate,
+                        playbackRate = rate,
+                        elapsedSinceLineStartMs = now - watchLineStartMs,
+                        startRefFrame = watchLineStartFrame,
+                        idleMs = now - watchLastHeadAtMs,
+                        hasNextQueued = queued.size > 1,
+                        trackDraining = trackDraining,
+                        playStatePlaying = runCatching { t.playState == AudioTrack.PLAYSTATE_PLAYING }.getOrDefault(false),
+                    )
+                ) {
+                    TrackWatchDecision.KeepWaiting -> Unit
+                    TrackWatchDecision.LineFinished -> {
+                        played()
+                        return
+                    }
+                    TrackWatchDecision.DrainShortTrack -> {
+                        requestTrackDrain()
+                        watchLineStartMs = now
+                        watchLastHeadAtMs = now
+                    }
+                    TrackWatchDecision.RecoverStalledTrack -> {
+                        recoverTrack()
+                        return
+                    }
+                }
             }
             if (state == State.Playing || state == State.Loading) main.postDelayed(this, 40)
         }
@@ -1118,6 +1352,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             is PlayedAction.LoopTo -> return play(action.spot.position)
             PlayedAction.Advance -> Unit
         }
+        trackRecoveries = 0
         queued.removeFirst()
         val wasEmpty = queued.isEmpty()
         feedTrack()
@@ -1133,6 +1368,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             else -> {
                 // Rendering fell behind; the next sentence starts as soon as it's ready.
                 state = State.Loading
+                Session.update()
                 main.postDelayed(watch, 40)
             }
         }
@@ -1413,6 +1649,13 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
 
     internal data class FocusRequestTransition(val action: FocusRequestAction, val pausedForFocus: Boolean)
 
+    internal enum class TrackWatchDecision {
+        KeepWaiting,
+        LineFinished,
+        DrainShortTrack,
+        RecoverStalledTrack,
+    }
+
     companion object {
         /** [pauseAfter]: as long as the sentence took. */
         const val PAUSE_AS_LONG = -1.0
@@ -1423,8 +1666,10 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         /** The timer's fade, in ms. */
         const val FADE_MS = 20_000L
         private const val AHEAD = 2
+        private const val OFFLINE_SYSTEM_AHEAD_MAX = 5
         private const val NEURAL_AHEAD_MAX = 8
         private const val NODE_AHEAD = 2
+        private const val MAX_TRACK_RECOVERIES = 2
         internal const val THERMAL_SEVERE = 3
         internal const val THERMAL_CRITICAL = 4
         private val voicePrefChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -1438,6 +1683,63 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             val targetPcmBytes = kotlin.math.ceil(sampleRate.toDouble() * speed).toInt()
             val raw = maxOf(scaledMin, targetPcmBytes, 2)
             return (raw + 1) and 1.inv()
+        }
+
+        /** Start threshold (~50 ms) so short sentences begin playing without waiting for the full 3× buffer to fill. */
+        internal fun startThresholdFrames(sampleRate: Int, bufferFrames: Int): Int {
+            if (bufferFrames <= 1) return 1
+            val target = maxOf(1, sampleRate / 20)
+            return minOf(bufferFrames, target)
+        }
+
+        /** Decides whether the current queued sentence finished normally, stalled at an underrun tail, needs draining, or lost its AudioTrack. */
+        internal fun evaluateTrackWatch(
+            head: Long,
+            startFrame: Long,
+            endFrame: Long,
+            writtenFrames: Long,
+            scheduledFrames: Long = endFrame,
+            sampleRate: Int,
+            playbackRate: Float,
+            elapsedSinceLineStartMs: Long,
+            startRefFrame: Long,
+            idleMs: Long,
+            hasNextQueued: Boolean,
+            trackDraining: Boolean,
+            playStatePlaying: Boolean,
+        ): TrackWatchDecision {
+            if (head >= endFrame) return TrackWatchDecision.LineFinished
+            val fullyWritten = writtenFrames >= endFrame
+            val allQueuedWritten = writtenFrames >= maxOf(endFrame, scheduledFrames)
+            if (!fullyWritten) {
+                if (!playStatePlaying && !trackDraining && idleMs >= 1_500L) return TrackWatchDecision.RecoverStalledTrack
+                if (idleMs >= 3_000L) return TrackWatchDecision.RecoverStalledTrack
+                return TrackWatchDecision.KeepWaiting
+            }
+            if (!trackDraining && allQueuedWritten && idleMs >= 250L && (head == 0L || (!hasNextQueued && head <= startFrame))) {
+                return TrackWatchDecision.DrainShortTrack
+            }
+            val effRate = maxOf(MIN_RATE, playbackRate).toDouble()
+            val remainingFrames = (endFrame - head).coerceAtLeast(0L)
+            val remainingMs = if (sampleRate > 0) (remainingFrames * 1000.0 / sampleRate / effRate).toLong() else 0L
+            val expectedMs = if (sampleRate > 0) {
+                ((endFrame - startRefFrame).coerceAtLeast(0L) * 1000.0 / sampleRate / effRate).toLong()
+            } else 0L
+            if (!hasNextQueued || trackDraining) {
+                if (head > startFrame && remainingMs <= 400L && idleMs >= 350L) {
+                    return TrackWatchDecision.LineFinished
+                }
+                if (elapsedSinceLineStartMs >= expectedMs + 600L && idleMs >= 500L) {
+                    return TrackWatchDecision.LineFinished
+                }
+            }
+            if (!playStatePlaying && !trackDraining && idleMs >= 1_500L) {
+                return TrackWatchDecision.RecoverStalledTrack
+            }
+            if (idleMs >= 3_000L) {
+                return TrackWatchDecision.RecoverStalledTrack
+            }
+            return TrackWatchDecision.KeepWaiting
         }
 
         internal fun shouldSleepAt(done: Spot, next: Spot?, sleep: Sleep, nowMs: Long): Boolean = when (sleep) {
