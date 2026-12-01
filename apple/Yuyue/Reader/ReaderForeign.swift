@@ -59,6 +59,8 @@ enum ForeignPrefs {
     static var glossVocabOnly: Bool { UserDefaults.standard.bool(forKey: glossVocabKey) }
     /// 优先用书伴模型翻译整页与整句.
     static var aiTranslate: Bool { UserDefaults.standard.object(forKey: aiTranslateKey) as? Bool ?? true }
+    /// 点词时展开完整释义.
+    static var expandsDefinition: Bool { UserDefaults.standard.object(forKey: expandDefinitionKey) as? Bool ?? true }
 
     /// The voice for a book in `language`: English in the accent chosen.
     static func voice(for language: String?) -> AVSpeechSynthesisVoice? {
@@ -744,7 +746,7 @@ extension ReaderModel {
         let words = (try? core.words()) ?? []
         l.kept = words.contains { $0.word.lowercased() == l.headword.lowercased() && !$0.known }
         l.count = (try? core.bookWordCount(book: bookID, word: l.headword)).map(Int.init)
-        fullDefinitionShown = l.html != nil && UserDefaults.standard.bool(forKey: ForeignPrefs.expandDefinitionKey)
+        fullDefinitionShown = l.html != nil && ForeignPrefs.expandsDefinition
         lookup = l
         pager.setLooking(section: section, start: word.start, end: word.end)
         if !quiet, ForeignPrefs.speaks { say(word.text) }

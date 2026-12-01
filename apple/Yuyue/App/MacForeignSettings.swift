@@ -157,7 +157,7 @@ private struct MDictList: View {
     @State private var picking = false
     @State private var importing: String?
     @State private var failed: String?
-    @AppStorage(ForeignPrefs.expandDefinitionKey) private var expandDefinition = false
+    @AppStorage(ForeignPrefs.expandDefinitionKey) private var expandDefinition = true
 
     var body: some View {
         SettingsCard {
@@ -189,10 +189,8 @@ private struct MDictList: View {
                         .lineLimit(1).fixedSize()
                 }
             }
-            if !list.isEmpty {
-                SettingsRow(String(localized: "点词时展开完整释义"), detail: String(localized: "查词命中导入词典时直接显示完整词条")) {
-                    SettingsSwitch(isOn: $expandDefinition)
-                }
+            SettingsRow(String(localized: "点词时展开完整释义"), detail: String(localized: "查词命中导入词典时直接显示完整词条")) {
+                SettingsSwitch(isOn: $expandDefinition)
             }
         }
         .onAppear(perform: reload)

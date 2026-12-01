@@ -362,7 +362,7 @@ private fun MDictList(core: uniffi.yuyue_core.YuyueCore) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var list by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(runCatching { core.dictionaries() }.getOrDefault(emptyList())) }
-    var expandDefinition by rememberPref(ForeignPrefs.EXPAND_DEFINITION, false)
+    var expandDefinition by rememberPref(ForeignPrefs.EXPAND_DEFINITION, true)
     var importing by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     var failed by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     fun reload() { list = runCatching { core.dictionaries() }.getOrDefault(emptyList()) }
@@ -442,9 +442,7 @@ private fun MDictList(core: uniffi.yuyue_core.YuyueCore) {
             }
         }
         failed?.let { f -> row { Text(f, style = YY.font(10.5f), color = YY.c.danger, modifier = Modifier.padding(vertical = YY.s(6))) } }
-        if (list.isNotEmpty()) {
-            row { YYRow(t("点词时展开完整释义"), trailing = { Toggle(expandDefinition, { expandDefinition = it }) }) }
-        }
+        row { YYRow(t("点词时展开完整释义"), trailing = { Toggle(expandDefinition, { expandDefinition = it }) }) }
     }
     removing?.let { d ->
         ConfirmDialog(t("移除“%@”？", d.title), t("查词时不再检索；词典文件将从语阅中删除，需要时可重新导入。"), t("移除"),
