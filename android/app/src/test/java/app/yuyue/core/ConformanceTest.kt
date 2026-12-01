@@ -20,12 +20,22 @@ import uniffi.yuyue_core.PaperTexture
 import uniffi.yuyue_core.Position
 import uniffi.yuyue_core.ReadingStatus
 import uniffi.yuyue_core.ReplaceRule
+import uniffi.yuyue_core.SentencePlayState
 import uniffi.yuyue_core.SnapshotParts
+import uniffi.yuyue_core.StepControlAction
+import uniffi.yuyue_core.StepControlInput
+import uniffi.yuyue_core.StepEndOutcome
 import uniffi.yuyue_core.SyncPart
 import uniffi.yuyue_core.TextPoint
 import uniffi.yuyue_core.YuyueCore
+import uniffi.yuyue_core.capsuleIsDrag
+import uniffi.yuyue_core.capsulePositionAfterDrag
+import uniffi.yuyue_core.capsulePositionFromRatio
 import uniffi.yuyue_core.compareVersions
 import uniffi.yuyue_core.pageSentences
+import uniffi.yuyue_core.playbackAfterSentenceEnd
+import uniffi.yuyue_core.playbackControlAction
+import uniffi.yuyue_core.playbackShouldSmartRewind
 import java.io.File
 import java.nio.file.Files
 import kotlin.math.abs
@@ -286,6 +296,67 @@ class ConformanceTest {
                             assertEquals(ctx, (c["sign"] as Number).toInt(), got)
                         }
                     }
+                    "assert_playback_after_sentence_end" -> {
+                        for (c in step["cases"] as List<Map<String, Any?>>) {
+                            val got = playbackAfterSentenceEnd(
+                                c["step_mode"] as Boolean,
+                                c["sleep_triggered"] as Boolean,
+                                c["loop_enabled"] as Boolean,
+                                c["loop_wraps"] as Boolean,
+                            )
+                            assertEquals(ctx, parseStepEndOutcome(c["expected"] as String), got)
+                        }
+                    }
+                    "assert_playback_control_action" -> {
+                        for (c in step["cases"] as List<Map<String, Any?>>) {
+                            val got = playbackControlAction(
+                                parseSentencePlayState(c["state"] as String),
+                                c["step_mode"] as Boolean,
+                                parseStepControlInput(c["input"] as String),
+                                c["headphone_marks_heard"] as Boolean,
+                            )
+                            assertEquals(ctx, parseStepControlAction(c["expected"] as String), got)
+                        }
+                    }
+                    "assert_playback_smart_rewind" -> {
+                        for (c in step["cases"] as List<Map<String, Any?>>) {
+                            val got = playbackShouldSmartRewind(
+                                c["step_mode"] as Boolean,
+                                c["enabled"] as Boolean,
+                                (c["paused_seconds"] as Number).toDouble(),
+                                (c["threshold_seconds"] as Number).toDouble(),
+                            )
+                            assertEquals(ctx, c["expected"] as Boolean, got)
+                        }
+                    }
+                    "assert_capsule_geometry" -> {
+                        val vw = (step["viewport_w"] as Number).toDouble()
+                        val vh = (step["viewport_h"] as Number).toDouble()
+                        val cw = (step["capsule_w"] as Number).toDouble()
+                        val ch = (step["capsule_h"] as Number).toDouble()
+                        val il = (step["inset_left"] as Number).toDouble()
+                        val it = (step["inset_top"] as Number).toDouble()
+                        val ir = (step["inset_right"] as Number).toDouble()
+                        val ib = (step["inset_bottom"] as Number).toDouble()
+                        val init = capsulePositionFromRatio(
+                            (step["x_ratio"] as Number).toDouble(),
+                            (step["y_ratio"] as Number).toDouble(),
+                            vw, vh, cw, ch, il, it, ir, ib,
+                        )
+                        assertEquals(ctx, (step["expected_center_x"] as Number).toDouble(), init.centerX, 1e-6)
+                        val dragged = capsulePositionAfterDrag(
+                            init.centerX, init.centerY,
+                            (step["drag_dx"] as Number).toDouble(),
+                            (step["drag_dy"] as Number).toDouble(),
+                            vw, vh, cw, ch, il, it, ir, ib,
+                        )
+                        assertEquals(ctx, (step["expected_clamped_x"] as Number).toDouble(), dragged.centerX, 1e-6)
+                        assertEquals(ctx, (step["expected_clamped_y"] as Number).toDouble(), dragged.centerY, 1e-6)
+                        val tap = step["slop_tap"] as List<Number>
+                        val drag = step["slop_drag"] as List<Number>
+                        assertTrue(ctx, !capsuleIsDrag(tap[0].toDouble(), tap[1].toDouble()))
+                        assertTrue(ctx, capsuleIsDrag(drag[0].toDouble(), drag[1].toDouble()))
+                    }
                     "assert_review_today" -> {
                         val core = cores.getValue(step["device"] as String)
                         val book = (step["book"] as? String)?.let { vars.getValue(it) }
@@ -446,6 +517,53 @@ class ConformanceTest {
         "newer" -> ConflictChoice.NEWER
         "both" -> ConflictChoice.BOTH
         else -> error("unknown choice $s")
+    }
+
+    private fun parseStepEndOutcome(s: String) = when (s) {
+        "sleep_at_loop" -> StepEndOutcome.SLEEP_AT_LOOP
+        "sleep_at_next" -> StepEndOutcome.SLEEP_AT_NEXT
+        "sleep_at_done" -> StepEndOutcome.SLEEP_AT_DONE
+        "pause_at_done" -> StepEndOutcome.PAUSE_AT_DONE
+        "loop_back" -> StepEndOutcome.LOOP_BACK
+        "advance" -> StepEndOutcome.ADVANCE
+        else -> error("unknown step end outcome $s")
+    }
+
+    private fun parseSentencePlayState(s: String) = when (s) {
+        "stopped" -> SentencePlayState.STOPPED
+        "loading" -> SentencePlayState.LOADING
+        "playing" -> SentencePlayState.PLAYING
+        "paused_mid" -> SentencePlayState.PAUSED_MID
+        "paused_at_end" -> SentencePlayState.PAUSED_AT_END
+        else -> error("unknown sentence play state $s")
+    }
+
+    private fun parseStepControlInput(s: String) = when (s) {
+        "play_pause" -> StepControlInput.PLAY_PAUSE
+        "play" -> StepControlInput.PLAY
+        "pause" -> StepControlInput.PAUSE
+        "next" -> StepControlInput.NEXT
+        "previous" -> StepControlInput.PREVIOUS
+        "replay_current" -> StepControlInput.REPLAY_CURRENT
+        "finish_current" -> StepControlInput.FINISH_CURRENT
+        "media_next" -> StepControlInput.MEDIA_NEXT
+        "media_previous" -> StepControlInput.MEDIA_PREVIOUS
+        else -> error("unknown step control input $s")
+    }
+
+    private fun parseStepControlAction(s: String) = when (s) {
+        "no_op" -> StepControlAction.NO_OP
+        "pause_mid" -> StepControlAction.PAUSE_MID
+        "resume_mid" -> StepControlAction.RESUME_MID
+        "replay_current" -> StepControlAction.REPLAY_CURRENT
+        "finish_current" -> StepControlAction.FINISH_CURRENT
+        "next_and_play" -> StepControlAction.NEXT_AND_PLAY
+        "next_stay_paused" -> StepControlAction.NEXT_STAY_PAUSED
+        "previous_and_play" -> StepControlAction.PREVIOUS_AND_PLAY
+        "previous_stay_paused" -> StepControlAction.PREVIOUS_STAY_PAUSED
+        "start_from_screen" -> StepControlAction.START_FROM_SCREEN
+        "mark_heard" -> StepControlAction.MARK_HEARD
+        else -> error("unknown step control action $s")
     }
 
     // Minimal pure-JVM JSON parser (Android JVM unit tests stub org.json).

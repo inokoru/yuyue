@@ -77,15 +77,18 @@ struct ReaderCommands: Commands {
     @ViewBuilder private var listening: some View {
         // 空格 is handled by the page: as a menu key it would take spaces from the search field.
         Button(model?.isPlaying == true ? String(localized: "暂停（空格）") : String(localized: "朗读（空格）")) { model?.togglePlay() }
-        Button("上一句") { model?.player?.skip(forward: false) }
+        Button("上一句") { model?.stepSentence(forward: false) }
             .keyboardShortcut("[")
-        Button("下一句") { model?.player?.skip(forward: true) }
+        Button("下一句") { model?.stepSentence(forward: true) }
             .keyboardShortcut("]")
+        Button("重播当前句") { model?.replayCurrentSentence() }
+            .disabled(model?.player?.spot == nil)
         Divider()
         if let player = model?.player {
             Picker("睡眠定时", selection: Binding(get: { SleepChoice(player.sleep) }, set: { player.sleep = $0.value })) {
                 ForEach(SleepChoice.allCases) { Text($0.title).tag($0) }
             }
+            Toggle("逐句模式", isOn: Binding(get: { player.stepMode }, set: { player.stepMode = $0 }))
             Toggle("单句循环", isOn: Binding(get: { player.loop }, set: { player.loop = $0 }))
         }
         if let model {

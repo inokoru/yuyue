@@ -333,21 +333,25 @@ features:
         status: done
         tests:
           - reader:taps.spec.ts
+          - reader:ink.spec.ts
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::voice preview posts yyAudioClaimed
       ios:
         status: done
         tests:
           - reader:taps.spec.ts
+          - reader:ink.spec.ts
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::voice preview posts yyAudioClaimed
       android:
         status: done
         tests:
           - reader:taps.spec.ts
+          - reader:ink.spec.ts
           - android:app/src/test/java/app/yuyue/speech/VoiceExperienceTest.kt::VoiceExperienceTest
       windows:
         status: done
         tests:
           - reader:taps.spec.ts
+          - reader:ink.spec.ts
           - windows:Yuyue.Tests/SpeechAndDramaTests.cs::SpeechAndDramaTests
 
   - id: listening.read_highlight
@@ -381,6 +385,44 @@ features:
           - rust:yuyue-core/src/document.rs::settings_become_attributes
           - reader:ink.spec.ts
           - windows:Yuyue.Tests/ReaderBridgeContractTests.cs::ReaderBridgeContractTests
+
+  - id: listening.sentence_step_mode
+    title: TTS 逐句朗读模式（句末自动暂停、上下句立即播、点句跳播、竖状悬浮胶囊与媒体键映射）
+    owner_layer: core+reader+native
+    testing_ref: 二.1a
+    platforms:
+      mac:
+        status: done
+        tests:
+          - rust:yuyue-core/src/playback.rs::step_mode_control_semantics_match_spec
+          - conformance:08-sentence-step-playback
+          - reader:ink.spec.ts
+          - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::Player sleep timer takes precedence
+          - apple:YuyueSnapshotTests/ConformanceTests.swift::ConformanceTests
+      ios:
+        status: done
+        tests:
+          - rust:yuyue-core/src/playback.rs::capsule_ratio_clamping_and_drag_threshold
+          - conformance:08-sentence-step-playback
+          - reader:ink.spec.ts
+          - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::Player sleep timer takes precedence
+          - apple:YuyueSnapshotTests/ConformanceTests.swift::ConformanceTests
+      android:
+        status: done
+        tests:
+          - rust:yuyue-core/src/playback.rs::capsule_ratio_clamping_and_drag_threshold
+          - conformance:08-sentence-step-playback
+          - reader:ink.spec.ts
+          - android:app/src/test/java/app/yuyue/speech/PlayerLogicTest.kt::stepModePausesInPlaceOnDoneSentenceUnlessSleepTriggered
+          - android:app/src/test/java/app/yuyue/core/ConformanceTest.kt::ConformanceTest
+      windows:
+        status: done
+        tests:
+          - rust:yuyue-core/src/playback.rs::step_mode_control_semantics_match_spec
+          - conformance:08-sentence-step-playback
+          - reader:ink.spec.ts
+          - windows:Yuyue.Tests/SpeechAndDramaTests.cs::AudioPlayer_StepBySentenceModeDelegatesToCoreStateMachine
+          - windows:Yuyue.Tests/ConformanceTests.cs::ConformanceTests
 
   - id: listening.sleep_timer
     title: 睡眠定时（本句/本章/定时）优先于单句与区间循环

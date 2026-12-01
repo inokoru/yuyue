@@ -500,6 +500,7 @@
                     VerticalAlignment="Bottom"
                     Margin="0,0,0,14"
                     Spacing="8">
+                    <ContentPresenter x:Name="StepGuideHost" Visibility="Collapsed" HorizontalAlignment="Center" />
                     <ContentPresenter x:Name="SleepReturnHost" Visibility="Collapsed" HorizontalAlignment="Center" />
                     <ContentPresenter x:Name="DoubtPillHost" Visibility="Collapsed" HorizontalAlignment="Center" />
                     <Button
@@ -620,8 +621,10 @@
                     TextTrimming="CharacterEllipsis"
                     VerticalAlignment="Center" />
 
-                <!-- 右：高亮 / 倍速 / 定时 / 纯听 / 弹出置顶迷你浮窗 / 停止 -->
+                <!-- 右：逐句 / 高亮 / 倍速 / 定时 / 纯听 / 弹出置顶迷你浮窗 / 停止 -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button x:Name="TtsStepBtn" Style="{StaticResource YYTextActionButtonStyle}" Content="逐句模式" FontSize="11.5" MinHeight="26" Padding="8,0" ToolTipService.ToolTip="每句朗读完毕自动暂停，按下一句继续" Click="TtsStepMode_Click" />
+                    <Button x:Name="TtsStepGuideBtn" Visibility="Collapsed" Style="{StaticResource YYToolbarIconButtonStyle}" Content="?" Width="24" Height="24" MinWidth="24" MinHeight="24" Padding="0" FontSize="11.5" FontWeight="SemiBold" ToolTipService.ToolTip="逐句朗读" Click="TtsStepGuide_Click" />
                     <Button x:Name="TtsHighlightBtn" Style="{StaticResource YYTextActionButtonStyle}" Content="文字变色" FontSize="11.5" MinHeight="26" ToolTipService.ToolTip="朗读高亮样式与颜色" Click="TtsHighlight_Click" />
                     <Button x:Name="TtsRateBtn" Style="{StaticResource YYTextActionButtonStyle}" Content="1.0×" FontSize="11.5" MinHeight="26" ToolTipService.ToolTip="朗读倍速" />
                     <Button x:Name="TtsSleepBtn" Style="{StaticResource YYToolbarIconButtonStyle}" Width="Auto" MinWidth="28" Padding="6,0" ToolTipService.ToolTip="定时关闭" />

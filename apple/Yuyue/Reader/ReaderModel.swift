@@ -729,6 +729,19 @@ final class ReaderModel {
         player?.state == .playing || player?.state == .loading
     }
 
+    /// 逐句朗读模式：每句读完自动停在原句。
+    var stepMode: Bool {
+        get { player?.stepMode ?? UserDefaults.standard.bool(forKey: Player.stepModeKey) }
+        set {
+            if let player {
+                player.stepMode = newValue
+            } else {
+                UserDefaults.standard.set(newValue, forKey: Player.stepModeKey)
+            }
+            syncBottomClearance()
+        }
+    }
+
     /// 从正在念的这句循环到这里.
     func loop(to section: UInt32, _ sentence: Int) {
         player?.loopTo(section: section, sentence: sentence)
@@ -736,7 +749,7 @@ final class ReaderModel {
     }
 
     /// Pauses; or reads on from what's on screen. Paused on a sentence that is still on the
-    /// page, it carries on from there.
+    /// page, it carries on from there (or replays from start when paused at sentence end).
     func togglePlay() {
         guard let player else { return }
         switch player.state {
@@ -757,8 +770,17 @@ final class ReaderModel {
     /// Steps one sentence forward or backward; when paused after manually moving to another
     /// page or scroll position, steps from what is currently on screen.
     func stepSentence(forward: Bool) {
-        guard let player, let spot = player.spot else { return }
-        let useScreen = player.state == .paused && (pausedOffSpot || !isOnScreen(spot))
+        guard let player else { return }
+        guard let spot = player.spot else {
+            if player.stepMode, let position = pager.position {
+                followFrom = .distantPast
+                pausedOffSpot = false
+                lastSpokenSpot = nil
+                player.play(from: narratedStart(position))
+            }
+            return
+        }
+        let useScreen = player.state == .paused && !player.pausedAtSentenceEnd && (pausedOffSpot || !isOnScreen(spot))
         followFrom = .distantPast
         pausedOffSpot = false
         lastSpokenSpot = nil
@@ -767,6 +789,23 @@ final class ReaderModel {
         } else {
             player.skip(forward: forward)
         }
+    }
+
+    /// Replays the current sentence from its beginning immediately (← shortcut in step mode).
+    func replayCurrentSentence() {
+        guard let player else { return }
+        followFrom = .distantPast
+        pausedOffSpot = false
+        if player.spot != nil {
+            player.replayCurrentFromStart()
+        } else if let position = pager.position {
+            player.play(from: narratedStart(position))
+        }
+    }
+
+    /// Finishes the current sentence immediately and rests at its end (→ shortcut in step mode).
+    func finishCurrentSentence() {
+        player?.finishCurrentSentence()
     }
 
     var rate: Float {
@@ -1217,6 +1256,20 @@ extension ReaderModel: ReaderPagerDelegate {
                 openExternal(url)
             }
             return
+        }
+        // In step-by-sentence mode, tapping any sentence jumps to it and plays immediately.
+        // Tapping empty margins or the very top/bottom edge still turns pages / opens chrome.
+        if stepMode, player != nil, let sentence = m.sentence, let section = pager.current?.section {
+            let y = m.y ?? 0, height = m.height ?? 0
+            #if os(iOS)
+            let inEdgeChromeZone = height > 0 && (y < height * 0.09 || y > height * 0.91)
+            #else
+            let inEdgeChromeZone = false
+            #endif
+            if !inEdgeChromeZone {
+                read(from: section, sentence: sentence)
+                return
+            }
         }
         // The outer thirds turn pages, the middle brings up the controls.
         let x = m.x ?? 0, width = m.width ?? 0

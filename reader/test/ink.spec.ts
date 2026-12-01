@@ -174,3 +174,65 @@ test('color layers highlight multi-sentence quotes, render tint boxes, and respe
   });
   expect(out.tintBoxes).toBeGreaterThan(0);
 });
+
+// Ink-line behavior for sentence-by-sentence playback (Issue #137):
+// - Resting at the end of a completed sentence keeps the full ink highlight on sentence N.
+// - True pause/resume freezes and resumes mid-sentence.
+// - Replaying sentence N rewinds cleanly to 0; advancing moves to N+1.
+test('ink line rests fully drawn on sentence N when paused at sentence end, then replays cleanly', async ({ page }) => {
+  await open(page, 'beiying/s/0.html');
+  await page.evaluate(() => (window as any).yy.applySettings({ inkStyle: 'line' }));
+
+  // Start speaking sentence 1.
+  await page.evaluate(() => (window as any).yy.setActive(1, { durationMs: 2400, elapsedMs: 0, playing: true }));
+  const mid = await page.evaluate(() => {
+    (window as any).yy.setActive(1, { durationMs: 2400, elapsedMs: 1100, playing: false });
+    return (window as any).yy.ink();
+  });
+  expect(mid.sentence).toBe(1);
+  expect(mid.playing).toBe(false);
+  expect(mid.elapsed).toBeCloseTo(1100, 0);
+
+  // Sentence 1 finishes in step mode: highlight stays on sentence 1 with full progress (elapsed == duration).
+  const atEnd = await page.evaluate(() => {
+    (window as any).yy.setActive(1, { durationMs: 2400, elapsedMs: 2400, playing: false });
+    const st = (window as any).yy.ink();
+    const bars = Array.from(document.querySelectorAll('yy-ink > i'));
+    const fullCount = bars.filter((el) => {
+      const m = getComputedStyle(el).transform;
+      // scaleX(1) renders as matrix(1, 0, 0, 1, 0, 0) or 'none'
+      return m === 'none' || m.startsWith('matrix(1,');
+    }).length;
+    return { st, barCount: bars.length, fullCount, hasClass: document.querySelector('.s[data-s="1"]')?.classList.contains('yy-ink') };
+  });
+  expect(atEnd.st.sentence).toBe(1);
+  expect(atEnd.st.playing).toBe(false);
+  expect(atEnd.st.elapsed).toBe(2400);
+  expect(atEnd.hasClass).toBe(true);
+  if (atEnd.barCount > 0) {
+    expect(atEnd.fullCount).toBe(atEnd.barCount);
+  }
+
+  // Replaying sentence 1 restarts from 0 while playing.
+  const replayed = await page.evaluate(() => {
+    (window as any).yy.setActive(1, { durationMs: 2400, elapsedMs: 0, playing: true });
+    return (window as any).yy.ink();
+  });
+  expect(replayed.sentence).toBe(1);
+  expect(replayed.playing).toBe(true);
+  expect(replayed.elapsed).toBeLessThan(200);
+
+  // Advancing to sentence 2 switches highlight cleanly to sentence 2.
+  const next = await page.evaluate(() => {
+    (window as any).yy.setActive(2, { durationMs: 1800, elapsedMs: 0, playing: true });
+    return {
+      st: (window as any).yy.ink(),
+      oldHasClass: document.querySelector('.s[data-s="1"]')?.classList.contains('yy-ink'),
+      newHasClass: document.querySelector('.s[data-s="2"]')?.classList.contains('yy-ink'),
+    };
+  });
+  expect(next.st.sentence).toBe(2);
+  expect(next.st.playing).toBe(true);
+  expect(next.oldHasClass).toBe(false);
+  expect(next.newHasClass).toBe(true);
+});

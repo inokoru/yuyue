@@ -40,6 +40,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         _audio.SetBookContext(_bookId, _detail.Summary.Language);
         _audio.SetVoice(_library.Prefs.GetVoiceForLanguage(_detail.Summary.Language));
         _audio.SetRate(_library.Prefs.SpeechRate);
+        _audio.StepBySentence = _library.Prefs.StepBySentence;
         App.CurrentApp.BindAudioClaimOwner(_audio, this);
 
         _audio.SentenceStarted += OnAudioSentenceStarted;
@@ -77,7 +78,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         if (_disposed) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_disposed) return;
+            if (_disposed || idx != _audio.CurrentSentence) return;
             if (_sleepStopAtPageEnd && _sleepEndPageTarget >= 0 && _layout is not null && _layout.PageOf(idx) > _sleepEndPageTarget)
             {
                 _sleepStopAtPageEnd = false;
@@ -96,7 +97,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 _ = _pager.Current.SetActiveAsync(idx, durMs, 0, playing);
             if (idx >= 0 && idx < _currentSentences.Count)
                 TtsLiveSentenceText.Text = _currentSentences[idx];
-            UpdateTtsBarVisuals();
+            RefreshSleepCountdown();
             StateChanged?.Invoke();
         });
     }
@@ -106,7 +107,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         if (_disposed) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_disposed) return;
+            if (_disposed || idx != _audio.CurrentSentence) return;
             _speakingSentence = idx;
             if (_pager.IsInitialized)
                 _ = _pager.Current.SetActiveAsync(idx, durMs, elapsedMs, playing);
@@ -136,7 +137,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 _ = _pager.Current.SetActiveAsync(idx, durMs, elapsedMs, playing, words);
             if (idx >= 0 && idx < _currentSentences.Count)
                 TtsLiveSentenceText.Text = _currentSentences[idx];
-            UpdateTtsBarVisuals();
+            RefreshSleepCountdown();
             StateChanged?.Invoke();
         });
     }
@@ -153,10 +154,14 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 App.CurrentApp.SetActiveMiniPlayerSource(this);
             }
             _library.SystemIntegration.SetAudioPlaying(this, playing, _detail.Summary.Title, ToggleListenPlayback);
-            if (_pager.IsInitialized && _speakingSentence >= 0)
+            if (_pager.IsInitialized && _speakingSentence >= 0 && !_audio.PausedAtSentenceEnd)
                 _ = _pager.Current.SetPlayingAsync(playing);
-            ApplyPaperAndChrome();
-            UpdateTtsBarVisuals();
+            bool pDark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+            var tc = ThemeHelper.TintColors(_library.Prefs.Tint, pDark);
+            ListenBtn.Content = YYIcons.Make("headphones", 14.5, IsAudioPlaying ? ThemeHelper.Brush(tc.Accent) : ThemeHelper.Brush(CurrentPaperChrome?.Ink2 ?? ThemeHelper.Palette(pDark).T2));
+            UpdateTtsPlayPauseButton();
+            TtsVoiceLabel.Text = _audio.VoiceName;
+            RefreshSleepCountdown();
             StateChanged?.Invoke();
         });
     }
@@ -270,11 +275,18 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         ReaderRecapAndSleepHelper.ClearSleepReturn(_library, _bookId);
 
         _ttsFollowPage = true;
+        int index = Math.Clamp(startIdx, 0, _currentSentences.Count - 1);
+        if (TtsBarHost.Visibility == Visibility.Visible &&
+            _audio.TrySeekStepSentence(_currentSection, _dramaModeOn, _currentSentences, index))
+            return;
+
         TtsBarHost.Visibility = Visibility.Visible;
         _audio.SetSectionContext(_currentSection, dramaMode: _dramaModeOn);
         _audio.SetMetadata(_detail.Summary.Title, ResolveCurrentChapterTitle(), _detail.Summary.CoverPath);
-        _audio.Start(_currentSentences, Math.Clamp(startIdx, 0, _currentSentences.Count - 1));
+        _audio.Start(_currentSentences, index);
         App.CurrentApp.SetActiveMiniPlayerSource(this);
+        if (_audio.StepBySentence && !_library.Prefs.StepGuideSeen && StepGuideHost.Visibility != Visibility.Visible)
+            ShowStepGuideRibbon();
         UpdateTtsBarVisuals();
     }
 
@@ -296,15 +308,17 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         else StartListenFromCurrentPage();
     }
 
+    private void UpdateTtsPlayPauseButton() =>
+        TtsPlayPauseBtn.Content = YYIcons.Make(_audio?.IsPlaying == true ? "pause" : "play", 12, ThemeHelper.Brush(Colors.White), filled: true);
+
     private void UpdateTtsBarVisuals()
     {
-        bool playing = _audio?.IsPlaying == true;
-        TtsPlayPauseBtn.Content = YYIcons.Make(playing ? "pause" : "play", 12, ThemeHelper.Brush(Colors.White), filled: true);
+        UpdateTtsPlayPauseButton();
         TtsVoiceLabel.Text = _audio?.VoiceName ?? L10n.T("朗读");
         bool pDark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
-        var accent = ThemeHelper.Brush(ThemeHelper.TintColors(_library.Prefs.Tint, pDark).Accent);
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, pDark);
+        var accent = ThemeHelper.Brush(tc.Accent);
         var fg2 = ThemeHelper.Brush(CurrentPaperChrome?.Ink2 ?? ThemeHelper.Palette(pDark).T2);
-
         var hlDot = ColorRulesDialog.ResolveReadHighlightDot(_settings.ReadHighlightColor, _settings.ReadHighlight, pDark);
         var hlBtnInner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
         hlBtnInner.Children.Add(new Border
@@ -323,24 +337,56 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         }));
         TtsHighlightBtn.Content = hlBtnInner;
         TtsRateBtn.Content = $"{(_audio?.Rate ?? 1.0):0.##}×";
+        bool stepOn = _audio?.StepBySentence == true;
+        var stepInner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        if (stepOn)
+        {
+            stepInner.Children.Add(new Border
+            {
+                Width = 6,
+                Height = 6,
+                CornerRadius = new CornerRadius(3),
+                Background = accent,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+        stepInner.Children.Add(L10n.Skip(new TextBlock
+        {
+            Text = L10n.T("逐句模式"),
+            FontSize = 11.5,
+            FontWeight = stepOn ? FontWeights.SemiBold : FontWeights.Normal,
+            Foreground = stepOn ? accent : fg2,
+            VerticalAlignment = VerticalAlignment.Center,
+        }));
+        TtsStepBtn.Content = stepInner;
+        TtsStepBtn.Foreground = stepOn ? accent : fg2;
+        TtsStepBtn.Background = stepOn ? ThemeHelper.Brush(tc.AccentSoft) : ThemeHelper.Brush(Colors.Transparent);
+        ToolTipService.SetToolTip(TtsStepBtn, L10n.T("每句朗读完毕自动暂停，按下一句继续"));
+        bool guideVisible = StepGuideHost.Visibility == Visibility.Visible;
+        TtsStepGuideBtn.Visibility = stepOn ? Visibility.Visible : Visibility.Collapsed;
+        TtsStepGuideBtn.Foreground = guideVisible ? accent : fg2;
+        TtsStepGuideBtn.Background = guideVisible ? ThemeHelper.Brush(tc.AccentSoft) : ThemeHelper.Brush(Colors.Transparent);
+        ToolTipService.SetToolTip(TtsStepGuideBtn, L10n.T("逐句朗读"));
         string? sleepTag = FormatActiveSleepTag();
         var sleepIcon = YYIcons.Make("moon", 13.5, sleepTag is not null ? accent : fg2);
         if (sleepTag is not null)
         {
             var sp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
             sp.Children.Add(sleepIcon);
-            sp.Children.Add(L10n.Skip(new TextBlock
+            _sleepTagText = L10n.Skip(new TextBlock
             {
                 Text = sleepTag,
                 FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = accent,
                 VerticalAlignment = VerticalAlignment.Center,
-            }));
+            });
+            sp.Children.Add(_sleepTagText);
             TtsSleepBtn.Content = sp;
         }
         else
         {
+            _sleepTagText = null;
             TtsSleepBtn.Content = sleepIcon;
         }
 
@@ -351,6 +397,14 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 ? L10n.T("按空格开始或暂停朗读 · 支持边听边翻页")
                 : $"{ch} · {L10n.T("按空格开始朗读")}";
         }
+    }
+
+    private TextBlock? _sleepTagText;
+
+    private void RefreshSleepCountdown()
+    {
+        if (_audio.SleepMode == 1 && _sleepTagText is not null)
+            _sleepTagText.Text = FormatActiveSleepTag();
     }
 
     private string? FormatActiveSleepTag()
@@ -1187,6 +1241,249 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
     private void TtsPlayPause_Click(object sender, RoutedEventArgs e) => ToggleListenPlayback();
     private void TtsPrev_Click(object sender, RoutedEventArgs e) { _ttsFollowPage = true; _audio.Previous(); }
     private void TtsNext_Click(object sender, RoutedEventArgs e) { _ttsFollowPage = true; _audio.Next(); }
+    private void TtsStepMode_Click(object sender, RoutedEventArgs e)
+    {
+        bool next = !_audio.StepBySentence;
+        _audio.StepBySentence = next;
+        _library.Prefs.StepBySentence = next;
+        _library.SavePrefs();
+        UpdateTtsBarVisuals();
+        if (next)
+        {
+            if (!_library.Prefs.StepGuideSeen)
+            {
+                ShowStepGuideRibbon();
+            }
+            else
+            {
+                ShowReaderAlert($"{L10n.T("逐句模式")} · {L10n.T("每句停下")}");
+            }
+        }
+        else
+        {
+            StepGuideHost.Visibility = Visibility.Collapsed;
+            ShowReaderAlert(L10n.T("已切回连播模式"));
+        }
+        UpdateTtsBarVisuals();
+    }
+
+    private void TtsStepGuide_Click(object sender, RoutedEventArgs e)
+    {
+        if (StepGuideHost.Visibility == Visibility.Visible)
+        {
+            DismissStepGuide();
+        }
+        else
+        {
+            ShowStepGuideRibbon();
+            UpdateTtsBarVisuals();
+        }
+    }
+
+    private void DismissStepGuide()
+    {
+        if (StepGuideHost.Visibility != Visibility.Visible) return;
+        StepGuideHost.Visibility = Visibility.Collapsed;
+        if (!_library.Prefs.StepGuideSeen)
+        {
+            _library.Prefs.StepGuideSeen = true;
+            _library.SavePrefs();
+        }
+        UpdateTtsBarVisuals();
+    }
+
+    private void ShowStepGuideRibbon()
+    {
+        if (_disposed) return;
+        bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var p = ThemeHelper.Palette(dark);
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+
+        var root = new StackPanel { Spacing = 8 };
+
+        var header = new Grid { ColumnSpacing = 8 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var badge = new Border
+        {
+            Width = 22,
+            Height = 22,
+            CornerRadius = new CornerRadius(6),
+            Background = ThemeHelper.Brush(tc.AccentSoft),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = YYIcons.Make("arrow-down-circle", 13, ThemeHelper.Brush(tc.Accent)),
+        };
+        Grid.SetColumn(badge, 0);
+        header.Children.Add(badge);
+
+        var title = new TextBlock
+        {
+            Text = L10n.T("逐句朗读"),
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T1),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(title, 1);
+        header.Children.Add(title);
+
+        var sub = new TextBlock
+        {
+            Text = L10n.T("· 每句读完自动停下"),
+            FontSize = 12,
+            Foreground = ThemeHelper.Brush(p.T2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 14, 0),
+        };
+        Grid.SetColumn(sub, 2);
+        header.Children.Add(sub);
+
+        var closeBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"],
+            Content = YYIcons.Make("xmark", 10.5, ThemeHelper.Brush(p.T2)),
+            Width = 24,
+            Height = 24,
+            MinWidth = 24,
+            MinHeight = 24,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            UseSystemFocusVisuals = false,
+        };
+        ToolTipService.SetToolTip(closeBtn, L10n.T("关闭提示"));
+        closeBtn.Click += (_, _) => DismissStepGuide();
+        Grid.SetColumn(closeBtn, 3);
+        header.Children.Add(closeBtn);
+        root.Children.Add(header);
+
+        var keysRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        void AddKeyPair(string[] keys, string label)
+        {
+            var pair = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var kbdGroup = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 3,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            foreach (var key in keys)
+            {
+                kbdGroup.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(5),
+                    Background = ThemeHelper.Brush(p.Inset),
+                    BorderBrush = ThemeHelper.Brush(p.Line),
+                    BorderThickness = new Thickness(1, 1, 1, 2),
+                    Padding = new Thickness(6, 1, 6, 1),
+                    MinWidth = 22,
+                    MinHeight = 22,
+                    Child = new TextBlock
+                    {
+                        Text = key,
+                        FontSize = 11,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeHelper.Brush(p.T1),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    },
+                });
+            }
+            pair.Children.Add(kbdGroup);
+            pair.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 11.5,
+                Foreground = ThemeHelper.Brush(p.T2),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            keysRow.Children.Add(pair);
+        }
+
+        AddKeyPair(["↑", "↓"], L10n.T("上下句"));
+        AddKeyPair(["←"], L10n.T("重播"));
+        AddKeyPair(["→"], L10n.T("句末停"));
+        AddKeyPair([L10n.T("空格")], L10n.T("播停"));
+
+        keysRow.Children.Add(new Border
+        {
+            Width = 1,
+            Height = 12,
+            Background = ThemeHelper.Brush(p.Line),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        keysRow.Children.Add(new TextBlock
+        {
+            Text = L10n.T("点正文任意句直达"),
+            FontSize = 11.5,
+            Foreground = ThemeHelper.Brush(p.T2),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        root.Children.Add(keysRow);
+
+        var card = L10n.Skip(new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = ThemeHelper.Brush(p.Card),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(14, 10, 12, 11),
+            RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light,
+            Child = root,
+        });
+        ThemeHelper.ApplyControlThemeResources(card.Resources, dark, _library.Prefs.Tint);
+
+        StepGuideHost.Content = card;
+        StepGuideHost.Visibility = Visibility.Visible;
+    }
+
+    private bool IsStepModeArrowActive() =>
+        _audio is not null
+        && _audio.StepBySentence
+        && (TtsBarHost.Visibility == Visibility.Visible || _audio.IsPlaying || _speakingSentence >= 0);
+
+    private bool TryHandleStepModeArrowKey(string direction)
+    {
+        if (!IsStepModeArrowActive()) return false;
+        switch (direction)
+        {
+            case "down":
+                _ttsFollowPage = true;
+                if (_speakingSentence < 0) StartListenFromCurrentPage();
+                else _audio.Next();
+                return true;
+            case "up":
+                _ttsFollowPage = true;
+                if (_speakingSentence < 0) StartListenFromCurrentPage();
+                else _audio.Previous();
+                return true;
+            case "left":
+                _ttsFollowPage = true;
+                if (_speakingSentence < 0) StartListenFromCurrentPage();
+                else _audio.ReplayCurrent();
+                return true;
+            case "right":
+                _audio.FinishCurrentSentence();
+                return true;
+            default:
+                return false;
+        }
+    }
 
     private void TtsRate_Click(object sender, RoutedEventArgs e)
     {
@@ -1206,6 +1503,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
 
     private void TtsStop_Click(object sender, RoutedEventArgs e)
     {
+        StepGuideHost.Visibility = Visibility.Collapsed;
         _audio.Pause();
         TtsBarHost.Visibility = Visibility.Collapsed;
         ListenOnlyCover.Visibility = Visibility.Collapsed;

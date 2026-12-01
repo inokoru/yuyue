@@ -90,6 +90,25 @@ class PlayerLogicTest {
     }
 
     @Test
+    fun stepModePausesInPlaceOnDoneSentenceUnlessSleepTriggered() {
+        val done = Player.Spot(section = 0, sentence = 4)
+        val next = Player.Spot(section = 0, sentence = 5)
+
+        assertEquals(
+            Player.PlayedAction.PauseAtDone(done),
+            Player.nextActionAfterPlayed(done, next, Player.Sleep.Off, loop = false, loopRange = null, nowMs = 1_000L, stepMode = true),
+        )
+        assertEquals(
+            Player.PlayedAction.SleepAt(done),
+            Player.nextActionAfterPlayed(done, next, Player.Sleep.Until(at = 1_000L, minutes = 15), loop = false, loopRange = null, nowMs = 1_000L, stepMode = true),
+        )
+        assertEquals(
+            Player.PlayedAction.PauseAtDone(done),
+            Player.nextActionAfterPlayed(done, next, Player.Sleep.Until(at = 5_000L, minutes = 15), loop = false, loopRange = null, nowMs = 1_000L, stepMode = true),
+        )
+    }
+
+    @Test
     fun focusLossTransientOnlyArmsAutoResumeWhenActivelyPlayingOrLoading() {
         val fromPlaying = Player.focusTransition(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, Player.State.Playing, pausedForFocus = false)
         assertEquals(Player.FocusAction.PauseKeepFocus, fromPlaying.action)

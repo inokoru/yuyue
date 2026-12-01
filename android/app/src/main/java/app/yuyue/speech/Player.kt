@@ -24,7 +24,13 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import uniffi.yuyue_core.BookDetail
 import uniffi.yuyue_core.Position
+import uniffi.yuyue_core.SentencePlayState
+import uniffi.yuyue_core.StepControlAction
+import uniffi.yuyue_core.StepControlInput
+import uniffi.yuyue_core.StepEndOutcome
 import uniffi.yuyue_core.YuyueCore
+import uniffi.yuyue_core.playbackAfterSentenceEnd
+import uniffi.yuyue_core.playbackControlAction
 
 /**
  * Reads a book aloud one sentence at a time, for every voice alike, as on
@@ -104,6 +110,39 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             sleepState.value = v
             sleepChanged(old)
         }
+    /** 逐句朗读模式：每句读完自动停在原句，高亮保留在刚读完的句子上。 */
+    private var stepModeState = mutableStateOf(Prefs.bool(STEP_MODE_KEY, false))
+    var stepMode: Boolean
+        get() = stepModeState.value
+        set(v) {
+            if (v == stepModeState.value) return
+            stepModeState.value = v
+            Prefs.set(STEP_MODE_KEY, v)
+            if (v) {
+                if (loop) loop = false
+                if (pauseAfter != 0.0) pauseAfter = 0.0
+                if (state == State.Playing || state == State.Loading) {
+                    dropStaged()
+                    render()
+                }
+            } else {
+                preRenderedNext = null
+            }
+        }
+    /** True when paused cleanly at the end of a completed sentence (step-by-sentence mode). */
+    var pausedAtSentenceEnd by mutableStateOf(false)
+        private set
+    private var lastCompletedDurationMs = 0.0
+    private var preRenderedNext: Line? = null
+
+    val controlPlayState: SentencePlayState
+        get() = when (state) {
+            State.Stopped -> SentencePlayState.STOPPED
+            State.Loading -> SentencePlayState.LOADING
+            State.Playing -> SentencePlayState.PLAYING
+            State.Paused -> if (pausedAtSentenceEnd) SentencePlayState.PAUSED_AT_END else SentencePlayState.PAUSED_MID
+        }
+
     /** 单句循环 — or, with [loopRange], a few sentences over and over. */
     private var loopState = mutableStateOf(false)
     var loop: Boolean
@@ -111,13 +150,20 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         set(v) {
             loopState.value = v
             if (!v) loopRange = null
+            if (v && stepMode) stepMode = false
         }
     /** 几句一起循环: (section, first, last). */
     var loopRange by mutableStateOf<Triple<Int, Int, Int>?>(null)
         private set
 
     /** 念完停一下: quiet after each sentence (seconds; [PAUSE_AS_LONG] for as long as the sentence). */
-    var pauseAfter by mutableStateOf(0.0)
+    private var pauseAfterState = mutableStateOf(0.0)
+    var pauseAfter: Double
+        get() = pauseAfterState.value
+        set(v) {
+            pauseAfterState.value = v
+            if (v != 0.0 && stepMode) stepMode = false
+        }
 
     /** From the sentence being read to [sentence] (either way round), over and over; same section only. */
     fun loopTo(section: Int, sentence: Int) {
@@ -224,8 +270,9 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         missingVoice = null
         thermalNotice = null
         pausedForFocus = false
+        pausedAtSentenceEnd = false
         (sleep as? Sleep.Until)?.let { if (System.currentTimeMillis() >= it.at) sleep = Sleep.Off }
-        reset()
+        val cachedNext = reset(preRenderedNext)
         startWord = word?.let { Spot(from.section.toInt(), from.sentence.toInt()) to it }
         val start = first(Spot(from.section.toInt(), from.sentence.toInt())) ?: return stop()
         spot = start
@@ -248,6 +295,10 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             }
         }
         Session.claim(this)
+        if (word == null && cachedNext != null && cachedNext.spot == start) {
+            nextToRender = after(start)
+            schedule(cachedNext)
+        }
         render()
     }
 
@@ -259,6 +310,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         failedRoleName = null
         missingVoice = null
         thermalNotice = null
+        pausedAtSentenceEnd = false
         reset()
         startWord = null
         val start = first(Spot(from.section.toInt(), from.sentence.toInt())) ?: return stop()
@@ -274,10 +326,13 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     private fun pauseInternal(keepFocus: Boolean) {
         if (state != State.Playing && state != State.Loading) return
         // stop pre-synthesizing ahead immediately on pause.
+        renderToken++
+        cancelFetchAhead()
         rendering?.cancel()
         rendering = null
         main.removeCallbacks(watch)
         runCatching { track?.pause() }
+        pausedAtSentenceEnd = false
         state = State.Paused
         if (!keepFocus) {
             pausedForFocus = false
@@ -293,6 +348,10 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         if (state != State.Paused) return
         pausedForFocus = false
         (sleep as? Sleep.Until)?.let { if (System.currentTimeMillis() >= it.at) sleep = Sleep.Off }
+        if (pausedAtSentenceEnd) {
+            spot?.let { play(it.position) }
+            return
+        }
         val wasEmpty = queued.isEmpty()
         if (wasEmpty) feedTrack()
         if (queued.isEmpty()) {
@@ -322,18 +381,57 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         render()
     }
 
-    fun toggle() = if (state == State.Playing || state == State.Loading) pause() else resume()
+    fun toggle() = handleControl(StepControlInput.PLAY_PAUSE)
+
+    /** Replays the current sentence from its beginning immediately. */
+    fun replayCurrentFromStart() {
+        spot?.let { play(it.position) }
+    }
+
+    /** Ends playback of the current sentence immediately and rests at `pausedAtSentenceEnd`. */
+    fun finishCurrentSentence() {
+        if (playbackControlAction(controlPlayState, stepMode, StepControlInput.FINISH_CURRENT, false) != StepControlAction.FINISH_CURRENT) {
+            return
+        }
+        val cur = spot ?: return
+        val first = queued.firstOrNull()?.takeIf { it.extra == null }
+        val durMs = if (first != null && first.speech.rate > 0) {
+            first.spokenFrames * (1000.0 / first.speech.rate / maxOf(0.5f, rate))
+        } else {
+            maxOf(1.0, lastCompletedDurationMs)
+        }
+        pauseAtEnd(cur, durMs)
+    }
+
+    /** Dispatches a logical playback control input using the shared Core Layer 0 rules. */
+    fun handleControl(input: StepControlInput) {
+        if (fading) {
+            extendSleep()
+            return
+        }
+        when (playbackControlAction(controlPlayState, stepMode, input, false)) {
+            StepControlAction.NO_OP, StepControlAction.START_FROM_SCREEN, StepControlAction.MARK_HEARD -> Unit
+            StepControlAction.PAUSE_MID -> pause()
+            StepControlAction.RESUME_MID -> resume()
+            StepControlAction.REPLAY_CURRENT -> replayCurrentFromStart()
+            StepControlAction.FINISH_CURRENT -> finishCurrentSentence()
+            StepControlAction.NEXT_AND_PLAY -> skip(forward = true, forcePlay = true)
+            StepControlAction.NEXT_STAY_PAUSED -> skip(forward = true, forcePlay = false)
+            StepControlAction.PREVIOUS_AND_PLAY -> skip(forward = false, forcePlay = true)
+            StepControlAction.PREVIOUS_STAY_PAUSED -> skip(forward = false, forcePlay = false)
+        }
+    }
 
     fun stop() {
         val was = state
-        fetching?.third?.cancel()
-        fetching = null
         thermalNotice = null
         readyOfflineVoice = null
         voices.clear()
         voiceVersion++
         ttsTrackedForSession = false
         pausedForFocus = false
+        pausedAtSentenceEnd = false
+        lastCompletedDurationMs = 0.0
         stopFade(restoreVolume = false)
         reset()
         state = State.Stopped
@@ -362,8 +460,8 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
 
     fun dismissHead() { skippedHead = null }
 
-    /** Moves on, or back, by one sentence. */
-    fun skip(forward: Boolean) {
+    /** Moves on, or back, by one sentence. In step mode, always jumps and plays immediately. */
+    fun skip(forward: Boolean, forcePlay: Boolean? = null) {
         val s = spot ?: return
         var target = (if (forward) after(s) else before(s)) ?: return
         // Past the sentences the recording doesn't read, or going back would land here again.
@@ -371,7 +469,8 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         if (narrator != null && g != null) {
             while (g.skips(target.section, target.sentence)) target = (if (forward) after(target) else before(target)) ?: break
         }
-        if (state == State.Paused) seekPaused(target.position) else play(target.position)
+        val shouldPlay = forcePlay ?: (stepMode || state != State.Paused)
+        if (shouldPlay) play(target.position) else seekPaused(target.position)
     }
 
     fun changeRate(r: Float) {
@@ -385,6 +484,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     fun choose(voice: BookVoice, language: String) {
         saveVoicePreference(language, voice.id, notify = false)
         readyOfflineVoice = null
+        preRenderedNext = null
         val cacheKey = canonicalLanguage(language).ifEmpty { language }
         voices[cacheKey] = voice
         voices[language] = voice
@@ -526,7 +626,16 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
 
     val language: String get() = (spot ?: failedSpot)?.let { lang(it.section) } ?: detail.summary.language
 
-    fun textsChanged() = texts.clear()
+    fun textsChanged() {
+        texts.clear()
+        if (stepMode) {
+            dropStaged()
+            render()
+        } else {
+            preRenderedNext = null
+            cancelFetchAhead()
+        }
+    }
 
     /** Stops reading and lets go of the notification. The player can't be used afterwards. */
     fun close() {
@@ -539,7 +648,13 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
 
     // MARK: The queue
 
-    private fun reset() {
+    private fun cancelFetchAhead() {
+        fetching?.third?.cancel()
+        fetching = null
+    }
+
+    private fun reset(keepNext: Line? = null): Line? {
+        cancelFetchAhead()
         generation++
         renderToken++
         extraPlaying = null
@@ -550,13 +665,16 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         pending = java.util.concurrent.LinkedBlockingQueue()
         queued.clear()
         staged.clear()
+        preRenderedNext = null
         nextToRender = null
         chapterLayer = null
         chapterLiveAllMade = null
         lastRenderedSection = null
         lastUsingNeuralVoice = false
-        runCatching { app.yuyue.YuyueApp.instance.library.recordingFetch.applyPendingCards(detail.summary.id) }
-            .getOrNull()?.let { if (it) roles?.reload() }
+        val cardsChanged = runCatching {
+            app.yuyue.YuyueApp.instance.library.recordingFetch.applyPendingCards(detail.summary.id)
+        }.getOrDefault(false)
+        if (cardsChanged) roles?.reload()
         track?.let {
             runCatching { it.pause(); it.flush() }
             runCatching { it.release() }
@@ -564,15 +682,18 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         track = null
         scheduled = 0
         main.removeCallbacks(watch)
+        return if (cardsChanged) null else keepNext
     }
 
     /** Drops pre-rendered sentences not yet handed to AudioTrack and cancels in-flight synthesis,
      *  without interrupting the sentence currently playing. */
     private fun dropStaged() {
+        cancelFetchAhead()
         renderToken++
         rendering?.cancel()
         rendering = null
         staged.clear()
+        preRenderedNext = null
         val last = queued.lastOrNull()
         nextToRender = if (last != null) {
             if (last.extra?.place == uniffi.yuyue_core.ExtraPlace.HEAD) last.spot else after(last.spot)
@@ -604,6 +725,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     private fun shouldKeepRendering(g: Int, token: Int): Boolean {
         if (generation != g || renderToken != token || state == State.Paused || state == State.Stopped) return false
         val buffered = queued.size + staged.size
+        if (stepMode) return buffered < 2
         if (buffered <= AHEAD) return true
         if (!lastUsingNeuralVoice || buffered >= NEURAL_AHEAD_MAX) return false
         return queuedAheadSeconds() < targetAheadSeconds(currentThermalStatus())
@@ -795,7 +917,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                     return@launch
                 }
                 lastUsingNeuralVoice = usesNeuralVoice(voice)
-                if (voice is CloudVoice && roles?.any != true) fetchAhead(voice, s, language)
+                if (!stepMode && voice is CloudVoice && roles?.any != true) fetchAhead(voice, s, language)
                 val speech = try {
                     voice.render(text(s), language)
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -857,6 +979,10 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         } else {
             line
         }
+        if (stepMode && narrator == null && queued.isNotEmpty() && l.extra == null) {
+            // Next can be pressed before the playing sentence reaches its end.
+            preRenderedNext = l
+        }
         staged.addLast(l)
         val wasEmpty = queued.isEmpty()
         feedTrack()
@@ -868,7 +994,8 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     }
 
     private fun feedTrack() {
-        while (queued.size < NODE_AHEAD && staged.isNotEmpty()) {
+        val maxOnTrack = if (stepMode) 1 else NODE_AHEAD
+        while (queued.size < maxOnTrack && staged.isNotEmpty()) {
             val next = staged.first()
             if (queued.isNotEmpty() && track != null && trackRate != next.speech.rate) break
             val l = staged.removeFirst()
@@ -969,10 +1096,15 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     }
 
     private fun played() {
-        val done = queued.firstOrNull()?.spot ?: return
+        val doneLine = queued.firstOrNull() ?: return
+        val done = doneLine.spot
+        val finishedMs = if (doneLine.speech.rate > 0) {
+            doneLine.spokenFrames * (1000.0 / doneLine.speech.rate / maxOf(0.5f, rate))
+        } else 1.0
         val next = queued.getOrNull(1)?.spot ?: staged.firstOrNull()?.spot ?: nextToRender
-        when (val action = nextActionAfterPlayed(done, next, sleep, loop, loopRange, System.currentTimeMillis())) {
+        when (val action = nextActionAfterPlayed(done, next, sleep, loop, loopRange, System.currentTimeMillis(), stepMode = stepMode)) {
             is PlayedAction.SleepAt -> return fallAsleep(action.spot)
+            is PlayedAction.PauseAtDone -> return pauseAtEnd(action.spot, finishedMs)
             is PlayedAction.LoopTo -> return play(action.spot.position)
             PlayedAction.Advance -> Unit
         }
@@ -995,6 +1127,21 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             }
         }
         render()
+    }
+
+    /** Pauses in place at the end of a completed sentence (step-by-sentence mode). */
+    private fun pauseAtEnd(done: Spot, durationMs: Double) {
+        preRenderedNext = reset(staged.firstOrNull { it.extra == null })
+        pausedForFocus = false
+        releaseFocus()
+        spot = done
+        nextToRender = done
+        pausedAtSentenceEnd = true
+        lastCompletedDurationMs = maxOf(1.0, durationMs)
+        state = State.Paused
+        stopFade(restoreVolume = true)
+        report()
+        Session.update()
     }
 
     /** Stops between sentences for the sleep timer, paused where it would have gone on. */
@@ -1097,11 +1244,17 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         }
         val s = spot ?: return
         if (state == State.Paused) {
-            onSentence?.invoke(s, 0.0, 0.0, false)
+            if (pausedAtSentenceEnd) {
+                val dur = maxOf(1.0, lastCompletedDurationMs)
+                onSentence?.invoke(s, dur, dur, false)
+            } else {
+                onSentence?.invoke(s, 0.0, 0.0, false)
+            }
         }
     }
 
     private fun restartHere() {
+        preRenderedNext = null
         val s = spot ?: return
         if (state == State.Stopped) return
         if (state == State.Paused) seekPaused(s.position) else play(s.position)
@@ -1237,6 +1390,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
 
     internal sealed interface PlayedAction {
         data class SleepAt(val spot: Spot) : PlayedAction
+        data class PauseAtDone(val spot: Spot) : PlayedAction
         data class LoopTo(val spot: Spot) : PlayedAction
         data object Advance : PlayedAction
     }
@@ -1253,6 +1407,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         /** [pauseAfter]: as long as the sentence took. */
         const val PAUSE_AS_LONG = -1.0
         const val RATE_KEY = "player.rate"
+        const val STEP_MODE_KEY = "listen.stepBySentence"
         /** The timer's fade, in ms. */
         const val FADE_MS = 20_000L
         private const val AHEAD = 2
@@ -1276,6 +1431,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             loop: Boolean,
             loopRange: Triple<Int, Int, Int>?,
             nowMs: Long,
+            stepMode: Boolean = false,
         ): PlayedAction {
             val loopTarget = when {
                 loop && loopRange != null ->
@@ -1285,13 +1441,21 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                 loop -> done
                 else -> null
             }
-            if (shouldSleepAt(done, next, sleep, nowMs)) {
-                return PlayedAction.SleepAt(loopTarget ?: next ?: done)
+            return when (
+                playbackAfterSentenceEnd(
+                    stepMode = stepMode,
+                    sleepTriggered = shouldSleepAt(done, next, sleep, nowMs),
+                    loopEnabled = loop,
+                    loopWraps = loopTarget != null,
+                )
+            ) {
+                StepEndOutcome.SLEEP_AT_LOOP -> PlayedAction.SleepAt(loopTarget ?: done)
+                StepEndOutcome.SLEEP_AT_NEXT -> PlayedAction.SleepAt(next ?: done)
+                StepEndOutcome.SLEEP_AT_DONE -> PlayedAction.SleepAt(done)
+                StepEndOutcome.PAUSE_AT_DONE -> PlayedAction.PauseAtDone(done)
+                StepEndOutcome.LOOP_BACK -> PlayedAction.LoopTo(loopTarget ?: done)
+                StepEndOutcome.ADVANCE -> PlayedAction.Advance
             }
-            if (loopTarget != null) {
-                return PlayedAction.LoopTo(loopTarget)
-            }
-            return PlayedAction.Advance
         }
 
         internal fun focusRequestTransition(result: Int, @Suppress("UNUSED_PARAMETER") state: State): FocusRequestTransition = when (result) {

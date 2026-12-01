@@ -45,6 +45,7 @@ struct PhoneReaderChrome: View {
     @AppStorage(ReaderBrightness.followKey) private var brightnessFollow = true
     @AppStorage(ReaderBrightness.valueKey) private var readerBrightness = 0.6
     @AppStorage(ReaderBrightness.eyeCareKey) private var eyeCare = false
+    @AppStorage("listen.stepGuideSeen") private var stepGuideSeen = false
     @State private var savedSystemBrightness: CGFloat?
 
     private var paper: YYPaper { model.paperTokens }
@@ -59,12 +60,25 @@ struct PhoneReaderChrome: View {
     /// - 点中央唤出 / 有重要录音提示 / 只听模式 → fullCapsule unless manually tucked
     /// - 手动收起 / 朗读中滚动收起 → corner miniOrb
     /// - 纯看书（非沉浸、非双页） → quiet single-line footer clear of the text
+    /// Whether the floating draggable vertical step-mode capsule should be displayed.
+    private var showsStepCapsule: Bool {
+        model.stepMode
+            && model.player != nil
+            && !model.chromeShown
+            && !model.listenOnly
+            && model.lookup == nil
+            && model.selection == nil
+            && model.openMark == nil
+            && model.openNote == nil
+            && !chromeBusy
+    }
+
     private var bottomMode: BottomBarMode {
         if model.searchShown { return .search }
         if model.capsuleMode != .idle { return .morphCapsule }
         guard model.lookup == nil else { return .none }
         if model.showsFullBottomCapsule { return .fullCapsule }
-        if !model.listenOnly, model.playerTucked || (model.isPlaying && model.barsAway) {
+        if !showsStepCapsule, !model.listenOnly, model.playerTucked || (model.isPlaying && model.barsAway) {
             return .miniOrb
         }
         if !model.immersive && !model.barsAway && !InnerDisplay.isOn(sizeClass) {
@@ -97,6 +111,28 @@ struct PhoneReaderChrome: View {
         layout
         .foregroundStyle(paper.ink)
         .buttonStyle(.plain)
+        .overlay {
+            if showsStepCapsule {
+                PhoneStepCapsule(
+                    paper: paper,
+                    playing: model.isPlaying,
+                    showsGuide: !stepGuideSeen,
+                    onPrevious: { model.stepSentence(forward: false) },
+                    onPlayPause: { model.togglePlay() },
+                    onNext: { model.stepSentence(forward: true) },
+                    onReplay: { model.replayCurrentSentence() },
+                    onExpandChrome: { model.chromeShown = true },
+                    onDismissGuide: { stepGuideSeen = true }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.92)))
+            }
+        }
+        .animation(Self.barMotion, value: showsStepCapsule)
+        .onChange(of: model.sentence) {
+            if showsStepCapsule && !stepGuideSeen {
+                stepGuideSeen = true
+            }
+        }
         .overlay {
             if eyeCare, !paper.isEink {
                 Color(hex: "#F5A63B")
@@ -1154,6 +1190,451 @@ private struct CollapseAccess: ViewModifier {
     }
 }
 
+/// Compact vertical Liquid Glass step control + detached Liquid Glass Replay orb
+/// shown in step-by-sentence TTS mode (Issue #137).
+///
+/// Layout:
+/// - Main 38 × 114 pt Liquid Glass vertical rail with 3 icon slots (↑ 上一句, ▶/⏸ 朗读/暂停, ↓ 下一句)
+///   and a sliding top-lit luminous glass lens pad that tracks taps and vertical scrubbing.
+/// - Detached 38 × 38 pt circular Liquid Glass orb 8 pt below for immediate current-sentence replay (↺).
+/// - Horizontal drag lifts the stack and magnetically snaps to the leading or trailing screen edge
+///   (`listen.stepCapsuleX` = 0.0 or 1.0), pairing with ReaderScreen's Mode A side clearance for zero text overlap.
+struct PhoneStepCapsule: View {
+    var paper: YYPaper
+    var playing: Bool
+    var showsGuide: Bool = false
+    var onPrevious: () -> Void
+    var onPlayPause: () -> Void
+    var onNext: () -> Void
+    var onReplay: () -> Void
+    var onExpandChrome: () -> Void
+    var onDismissGuide: () -> Void = {}
+
+    @AppStorage("listen.stepCapsuleX") private var xRatio: Double = 1.0
+    @AppStorage("listen.stepCapsuleY") private var yRatio: Double = 0.48
+    @State private var dragStart: CGPoint?
+    @State private var liveCenter: CGPoint?
+    @State private var dragMoved = false
+    @State private var startZone: Zone?
+    @State private var activeZone: Zone?
+    @State private var replayAngle: Double = 0
+
+    private enum Zone: Int, Equatable { case previous = 0, playPause = 1, next = 2, replay = 3 }
+
+    private static let railWidth: CGFloat = 38
+    private static let railPadding: CGFloat = 3
+    private static let slotHeight: CGFloat = 36
+    private static let railHeight: CGFloat = railPadding * 2 + slotHeight * 3 // 114
+    private static let orbGap: CGFloat = 8
+    private static let orbSize: CGFloat = 38
+    private static let totalHeight: CGFloat = railHeight + orbGap + orbSize // 160
+    private static let edgeInset: CGFloat = 6
+    private static let guideWidth: CGFloat = 218
+    private static let guideGap: CGFloat = 10
+    private let tint = YYTint.standard
+
+    private var dockedXRatio: Double { xRatio < 0.5 ? 0.0 : 1.0 }
+
+    var body: some View {
+        GeometryReader { g in
+            let insetL = Double(g.safeAreaInsets.leading + Self.edgeInset)
+            let insetR = Double(g.safeAreaInsets.trailing + Self.edgeInset)
+            let insetT = Double(g.safeAreaInsets.top + 16)
+            let insetB = Double(g.safeAreaInsets.bottom + 56)
+            let basePos = capsulePositionFromRatio(
+                xRatio: dockedXRatio,
+                yRatio: yRatio,
+                viewportW: Double(g.size.width),
+                viewportH: Double(g.size.height),
+                capsuleW: Double(Self.railWidth),
+                capsuleH: Double(Self.totalHeight),
+                insetLeft: insetL,
+                insetTop: insetT,
+                insetRight: insetR,
+                insetBottom: insetB
+            )
+            let center = liveCenter ?? CGPoint(x: basePos.centerX, y: basePos.centerY)
+            let dockedLeft = dockedXRatio < 0.5
+            let rawGuideX = dockedLeft
+                ? center.x + Self.railWidth / 2 + Self.guideGap
+                : center.x - Self.railWidth / 2 - Self.guideGap - Self.guideWidth
+            let guideX = max(Self.edgeInset, min(g.size.width - Self.guideWidth - Self.edgeInset, rawGuideX))
+            let guideY = center.y - Self.totalHeight / 2
+            let guideVisible = showsGuide && !dragMoved
+
+            ZStack(alignment: .topLeading) {
+                Color.clear.allowsHitTesting(false)
+                if guideVisible {
+                    stepGuideCallout(dockedLeft: dockedLeft)
+                        .frame(width: Self.guideWidth, height: Self.totalHeight)
+                        .offset(x: guideX, y: guideY)
+                        .transition(
+                            YYMotion.reduce
+                                ? .opacity
+                                : .opacity.combined(with: .scale(scale: 0.95, anchor: dockedLeft ? .leading : .trailing))
+                        )
+                }
+                railStack
+                    .frame(width: Self.railWidth, height: Self.totalHeight)
+                    .scaleEffect(dragMoved && !YYMotion.reduce && !paper.isEink ? 1.05 : 1.0)
+                    .animation(YYMotion.quick, value: dragMoved)
+                    .offset(x: center.x - Self.railWidth / 2, y: center.y - Self.totalHeight / 2)
+                    .animation(
+                        dragMoved || YYMotion.reduce || paper.isEink
+                            ? nil
+                            : .spring(duration: 0.30, bounce: 0.14),
+                        value: dockedXRatio
+                    )
+                    .gesture(
+                        DragGesture(minimumDistance: 0, coordinateSpace: .named("stepCapsuleStage"))
+                            .onChanged { value in
+                                let origin: CGPoint
+                                if let existing = dragStart {
+                                    origin = existing
+                                } else {
+                                    origin = center
+                                    dragStart = center
+                                    dragMoved = false
+                                    let initial = zone(forLocalY: value.startLocation.y - (center.y - Self.totalHeight / 2))
+                                    startZone = initial
+                                    activeZone = initial
+                                }
+                                let dx = Double(value.location.x - value.startLocation.x)
+                                let dy = Double(value.location.y - value.startLocation.y)
+                                let startedOnOrb = startZone == .replay
+                                let shouldStartDrag = abs(dx) > 14
+                                    || (startedOnOrb && capsuleIsDrag(dx: dx, dy: dy))
+                                    || abs(dy) > 96
+                                if !dragMoved && shouldStartDrag {
+                                    dragMoved = true
+                                    activeZone = nil
+                                }
+                                if dragMoved {
+                                    let updated = capsulePositionAfterDrag(
+                                        startCenterX: Double(origin.x),
+                                        startCenterY: Double(origin.y),
+                                        dx: dx,
+                                        dy: dy,
+                                        viewportW: Double(g.size.width),
+                                        viewportH: Double(g.size.height),
+                                        capsuleW: Double(Self.railWidth),
+                                        capsuleH: Double(Self.totalHeight),
+                                        insetLeft: insetL,
+                                        insetTop: insetT,
+                                        insetRight: insetR,
+                                        insetBottom: insetB
+                                    )
+                                    liveCenter = CGPoint(x: updated.centerX, y: updated.centerY)
+                                } else if !startedOnOrb {
+                                    let scrubbed = railZone(forLocalY: value.location.y - (origin.y - Self.totalHeight / 2))
+                                    if scrubbed != activeZone {
+                                        activeZone = scrubbed
+                                        UISelectionFeedbackGenerator().selectionChanged()
+                                    }
+                                }
+                            }
+                            .onEnded { value in
+                                let target = activeZone ?? startZone
+                                let wasDragging = dragMoved
+                                defer {
+                                    dragStart = nil
+                                    liveCenter = nil
+                                    dragMoved = false
+                                    startZone = nil
+                                    activeZone = nil
+                                }
+                                if showsGuide { onDismissGuide() }
+                                let origin = dragStart ?? center
+                                let dx = Double(value.location.x - value.startLocation.x)
+                                let dy = Double(value.location.y - value.startLocation.y)
+                                if wasDragging {
+                                    let finalPos = capsulePositionAfterDrag(
+                                        startCenterX: Double(origin.x),
+                                        startCenterY: Double(origin.y),
+                                        dx: dx,
+                                        dy: dy,
+                                        viewportW: Double(g.size.width),
+                                        viewportH: Double(g.size.height),
+                                        capsuleW: Double(Self.railWidth),
+                                        capsuleH: Double(Self.totalHeight),
+                                        insetLeft: insetL,
+                                        insetTop: insetT,
+                                        insetRight: insetR,
+                                        insetBottom: insetB
+                                    )
+                                    // Snap magnetically to leading (0.0) or trailing (1.0) edge for Mode A side clearance.
+                                    xRatio = finalPos.centerX < Double(g.size.width) / 2.0 ? 0.0 : 1.0
+                                    yRatio = finalPos.yRatio
+                                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                                    return
+                                }
+                                guard let committed = target else { return }
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                switch committed {
+                                case .previous: onPrevious()
+                                case .playPause: onPlayPause()
+                                case .next: onNext()
+                                case .replay:
+                                    if !YYMotion.reduce && !paper.isEink {
+                                        withAnimation(.easeOut(duration: 0.10)) { replayAngle = -38 }
+                                        Task { @MainActor in
+                                            try? await Task.sleep(for: .milliseconds(100))
+                                            withAnimation(.spring(duration: 0.30, bounce: 0.25)) { replayAngle = 0 }
+                                        }
+                                    }
+                                    onReplay()
+                                }
+                            }
+                    )
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text("逐句朗读控制条"))
+                    .accessibilityHint(Text("左右拖动可停靠页面边缘，轻点或上下滑动切换上下句、播放暂停，下方圆钮重播当前句"))
+                    .accessibilityAction(named: Text("上一句")) {
+                        if showsGuide { onDismissGuide() }
+                        onPrevious()
+                    }
+                    .accessibilityAction(named: Text(playing ? "暂停" : "播放")) {
+                        if showsGuide { onDismissGuide() }
+                        onPlayPause()
+                    }
+                    .accessibilityAction(named: Text("下一句")) {
+                        if showsGuide { onDismissGuide() }
+                        onNext()
+                    }
+                    .accessibilityAction(named: Text("重播当前句")) {
+                        if showsGuide { onDismissGuide() }
+                        onReplay()
+                    }
+                    .accessibilityAction(named: Text("展开播放条")) { onExpandChrome() }
+            }
+            .animation(YYMotion.standard, value: guideVisible)
+        }
+        .coordinateSpace(name: "stepCapsuleStage")
+        .ignoresSafeArea(.container)
+    }
+
+    private func stepGuideCallout(dockedLeft: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let accent = paper.isEink ? paper.ink : tint.accent
+
+        return VStack(alignment: .leading, spacing: 0) {
+            // Upper 114 pt aligned with the vertical ↑ ▶ ↓ glass rail.
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    Text("逐句朗读")
+                        .font(.yy(size: 12.5, weight: .semibold))
+                        .foregroundStyle(paper.ink)
+                    Text("每句停下")
+                        .font(.yy(size: 11))
+                        .foregroundStyle(paper.ink2)
+                    Spacer(minLength: 4)
+                    Button(action: onDismissGuide) {
+                        Image(systemName: "xmark")
+                            .font(.yy(size: 8.5, weight: .bold))
+                            .foregroundStyle(paper.ink2)
+                            .frame(width: 22, height: 22)
+                            .background(paper.ink.opacity(paper.isDark ? 0.12 : 0.06), in: .circle)
+                            .contentShape(Circle().inset(by: -6))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("关闭提示"))
+                }
+
+                Spacer(minLength: 4)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    guideBullet(bold: String(localized: "点按或上下滑"), note: String(localized: "切句 · 播停"), accent: accent)
+                    guideBullet(bold: String(localized: "左右拖边"), note: String(localized: "换侧停靠"), accent: accent)
+                }
+
+                Spacer(minLength: 4)
+
+                Text("轻点正文任意一句直达")
+                    .font(.yy(size: 11, weight: .medium))
+                    .foregroundStyle(accent)
+                    .lineLimit(1)
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 9)
+            .frame(height: Self.railHeight, alignment: .topLeading)
+
+            Rectangle()
+                .fill(paper.line)
+                .frame(height: 0.5)
+
+            // Lower 45.5 pt aligned directly with the 8 pt gap + 38 pt Replay orb.
+            HStack(spacing: 6) {
+                if dockedLeft {
+                    Image(systemName: "arrow.left")
+                        .font(.yy(size: 11, weight: .medium))
+                        .foregroundStyle(paper.ink2)
+                    Spacer(minLength: 4)
+                    Text("重播当前句")
+                        .font(.yy(size: 11.5, weight: .medium))
+                        .foregroundStyle(paper.ink)
+                } else {
+                    Text("重播当前句")
+                        .font(.yy(size: 11.5, weight: .medium))
+                        .foregroundStyle(paper.ink)
+                    Spacer(minLength: 4)
+                    Image(systemName: "arrow.right")
+                        .font(.yy(size: 11, weight: .medium))
+                        .foregroundStyle(paper.ink2)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(maxHeight: .infinity)
+        }
+        .stepGuideGlass(paper, in: shape)
+    }
+
+    private func guideBullet(bold: String, note: String, accent: Color) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(accent.opacity(0.75))
+                .frame(width: 4, height: 4)
+            (
+                Text(bold).font(.yy(size: 11.5, weight: .medium)).foregroundStyle(paper.ink)
+                + Text(" ").font(.yy(size: 11.5))
+                + Text(note).font(.yy(size: 11.5)).foregroundStyle(paper.ink2)
+            )
+            .lineLimit(1)
+        }
+    }
+
+    private func zone(forLocalY y: CGFloat) -> Zone {
+        if y >= Self.railHeight + Self.orbGap / 2 { return .replay }
+        return railZone(forLocalY: y)
+    }
+
+    private func railZone(forLocalY y: CGFloat) -> Zone {
+        let rel = y - Self.railPadding
+        if rel < Self.slotHeight { return .previous }
+        if rel < Self.slotHeight * 2 { return .playPause }
+        return .next
+    }
+
+    @ViewBuilder private var railStack: some View {
+        if #available(iOS 26, *), !paper.isEink {
+            GlassEffectContainer(spacing: Self.orbGap) {
+                VStack(spacing: Self.orbGap) {
+                    railBody
+                    replayOrb
+                }
+            }
+        } else {
+            VStack(spacing: Self.orbGap) {
+                railBody
+                replayOrb
+            }
+        }
+    }
+
+    private var lensSlotIndex: Int {
+        switch activeZone {
+        case .previous: 0
+        case .playPause: 1
+        case .next: 2
+        case .replay, .none: 1
+        }
+    }
+
+    private var isRailPressed: Bool {
+        activeZone == .previous || activeZone == .playPause || activeZone == .next
+    }
+
+    private var railBody: some View {
+        let lensY = Self.railPadding + CGFloat(lensSlotIndex) * Self.slotHeight
+        return ZStack(alignment: .top) {
+            // Sliding iOS 27 top-lit luminous lens pad (mirrors PhoneRoot.padded)
+            if !paper.isEink {
+                let showLens = isRailPressed || playing
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: paper.isDark
+                                ? [Color.white.opacity(isRailPressed ? 0.24 : 0.14), Color.white.opacity(isRailPressed ? 0.12 : 0.07)]
+                                : [Color.white.opacity(isRailPressed ? 0.90 : 0.72), Color(white: 0.92).opacity(isRailPressed ? 0.72 : 0.48)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .overlay {
+                        Capsule().strokeBorder(
+                            LinearGradient(
+                                colors: [.white.opacity(paper.isDark ? 0.34 : 0.96), .clear],
+                                startPoint: .top,
+                                endPoint: .center
+                            ),
+                            lineWidth: 0.6
+                        )
+                    }
+                    .shadow(color: .black.opacity(paper.isDark ? 0.28 : 0.08), radius: isRailPressed ? 5 : 2, y: 1.5)
+                    .frame(width: Self.railWidth - Self.railPadding * 2, height: Self.slotHeight)
+                    .scaleEffect(isRailPressed && !YYMotion.reduce ? 1.06 : 1.0)
+                    .opacity(showLens ? 1.0 : 0.55)
+                    .offset(y: lensY)
+                    .animation(YYMotion.reduce ? nil : .spring(duration: 0.24, bounce: 0.16), value: lensSlotIndex)
+                    .animation(YYMotion.quick, value: isRailPressed)
+            } else if isRailPressed || playing {
+                Capsule()
+                    .fill(paper.ink.opacity(0.12))
+                    .frame(width: Self.railWidth - Self.railPadding * 2, height: Self.slotHeight)
+                    .offset(y: lensY)
+            }
+
+            VStack(spacing: 0) {
+                railGlyph("arrow.up", highlighted: activeZone == .previous, pressing: activeZone == .previous)
+                railPlayGlyph
+                railGlyph("arrow.down", highlighted: activeZone == .next, pressing: activeZone == .next)
+            }
+            .padding(.vertical, Self.railPadding)
+        }
+        .frame(width: Self.railWidth, height: Self.railHeight)
+        .stepLiquidGlass(paper, in: Capsule())
+        .contentShape(Rectangle().inset(by: -6))
+    }
+
+    private func railGlyph(_ systemName: String, highlighted: Bool, pressing: Bool) -> some View {
+        Image(systemName: systemName)
+            .font(.yy(size: 13.5, weight: .semibold))
+            .foregroundStyle(highlighted ? (paper.isEink ? paper.ink : tint.accent) : paper.ink.opacity(0.78))
+            .frame(width: Self.railWidth - Self.railPadding * 2, height: Self.slotHeight)
+            .scaleEffect(pressing && !YYMotion.reduce && !paper.isEink ? 1.08 : 1.0)
+            .animation(YYMotion.quick, value: pressing)
+    }
+
+    private var railPlayGlyph: some View {
+        let pressing = activeZone == .playPause
+        let activeColor = paper.isEink ? paper.ink : tint.accent
+        return Image(systemName: playing ? "pause.fill" : "play.fill")
+            .contentTransition(.symbolEffect(.replace))
+            .font(.yy(size: 13.5, weight: .semibold))
+            .foregroundStyle((playing || pressing) ? activeColor : paper.ink.opacity(0.86))
+            .offset(x: playing ? 0 : 0.8)
+            .frame(width: Self.railWidth - Self.railPadding * 2, height: Self.slotHeight)
+            .scaleEffect(pressing && !YYMotion.reduce && !paper.isEink ? 1.08 : 1.0)
+            .animation(YYMotion.quick, value: pressing)
+    }
+
+    private var replayOrb: some View {
+        let pressing = activeZone == .replay
+        return ZStack {
+            Image(systemName: "arrow.counterclockwise")
+                .font(.yy(size: 13.5, weight: .semibold))
+                .foregroundStyle(pressing ? (paper.isEink ? paper.ink : tint.accent) : paper.ink.opacity(0.80))
+                .rotationEffect(.degrees(replayAngle))
+        }
+        .frame(width: Self.orbSize, height: Self.orbSize)
+        .stepLiquidGlass(paper, in: Circle())
+        .scaleEffect(pressing && !YYMotion.reduce && !paper.isEink ? 0.90 : 1.0)
+        .animation(YYMotion.quick, value: pressing)
+        .contentShape(Circle().inset(by: -6))
+    }
+}
+
 /// Compact 36pt corner listening orb shown when the user tucks the capsule or scrolls down
 /// while listening. Displays a hairline progress ring; tapping expands back to the playback capsule.
 struct PhoneMiniListenOrb: View {
@@ -1248,6 +1729,83 @@ private extension View {
                 .overlay(flat.stroke(paper.ink, lineWidth: 1))
         } else {
             yyGlass(shape, fill: paper.glass, line: paper.line, shadow: paper.isDark ? 0.4 : 0.1)
+        }
+    }
+
+    /// Always-on native Liquid Glass for the vertical step navigation rail & replay orb
+    /// on iOS 26+ (unless E-Ink), with a specular frosted glass fallback on iOS 17–25.
+    @ViewBuilder func stepLiquidGlass(_ paper: YYPaper, in shape: some InsettableShape) -> some View {
+        if paper.isEink {
+            background(paper.bg, in: shape)
+                .overlay(shape.strokeBorder(paper.ink, lineWidth: 1))
+        } else if #available(iOS 26, *) {
+            glassEffect(.clear.interactive(), in: shape)
+                .overlay {
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                .white.opacity(paper.isDark ? 0.28 : 0.82),
+                                .white.opacity(paper.isDark ? 0.08 : 0.24),
+                                paper.line,
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.5
+                    )
+                }
+        } else {
+            background(.ultraThinMaterial, in: shape)
+                .background(
+                    shape.fill(
+                        LinearGradient(
+                            colors: paper.isDark
+                                ? [Color.white.opacity(0.12), Color.black.opacity(0.24)]
+                                : [Color.white.opacity(0.54), Color.white.opacity(0.26)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                )
+                .overlay {
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(paper.isDark ? 0.30 : 0.88), paper.line],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.6
+                    )
+                }
+                .shadow(color: .black.opacity(paper.isDark ? 0.42 : 0.10), radius: 14, y: 5)
+        }
+    }
+
+    /// Readable Liquid Glass surface for the first-time step-mode callout card over book prose.
+    @ViewBuilder func stepGuideGlass(_ paper: YYPaper, in shape: some InsettableShape) -> some View {
+        if paper.isEink {
+            background(paper.bg, in: shape)
+                .overlay(shape.strokeBorder(paper.ink, lineWidth: 1))
+        } else if #available(iOS 26, *) {
+            glassEffect(.regular.interactive(), in: shape)
+                .overlay {
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                .white.opacity(paper.isDark ? 0.24 : 0.86),
+                                paper.line,
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.5
+                    )
+                }
+        } else {
+            background(.regularMaterial, in: shape)
+                .background(shape.fill(paper.glass.opacity(0.84)))
+                .overlay(shape.strokeBorder(paper.line, lineWidth: 0.5))
+                .shadow(color: .black.opacity(paper.isDark ? 0.42 : 0.10), radius: 16, y: 6)
         }
     }
 }

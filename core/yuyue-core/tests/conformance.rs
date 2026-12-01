@@ -16,6 +16,11 @@ use yuyue_core::conflicts::ConflictChoice;
 use yuyue_core::document::{Font, LayoutMode, Paging, Paper};
 use yuyue_core::notes::{MarkStyle, TextPoint};
 use yuyue_core::paper::{CustomPaper, PaperTexture};
+use yuyue_core::playback::{
+    SentencePlayState, StepControlAction, StepControlInput, StepEndOutcome,
+    capsule_is_drag, capsule_position_after_drag, capsule_position_from_ratio,
+    playback_after_sentence_end, playback_control_action, playback_should_smart_rewind,
+};
 use yuyue_core::rules::ReplaceRule;
 use yuyue_core::segment::page_sentences;
 use yuyue_core::shelf::ReadingStatus;
@@ -457,6 +462,69 @@ fn run_scenario(path: &Path) {
                     assert_eq!(got, exp, "{ctx}: compare_versions({a}, {b})");
                 }
             }
+            "assert_playback_after_sentence_end" => {
+                for c in step["cases"].as_array().unwrap() {
+                    let got = playback_after_sentence_end(
+                        c["step_mode"].as_bool().unwrap(),
+                        c["sleep_triggered"].as_bool().unwrap(),
+                        c["loop_enabled"].as_bool().unwrap(),
+                        c["loop_wraps"].as_bool().unwrap(),
+                    );
+                    let exp = parse_step_end_outcome(c["expected"].as_str().unwrap());
+                    assert_eq!(got, exp, "{ctx}: playback_after_sentence_end");
+                }
+            }
+            "assert_playback_control_action" => {
+                for c in step["cases"].as_array().unwrap() {
+                    let got = playback_control_action(
+                        parse_sentence_play_state(c["state"].as_str().unwrap()),
+                        c["step_mode"].as_bool().unwrap(),
+                        parse_step_control_input(c["input"].as_str().unwrap()),
+                        c["headphone_marks_heard"].as_bool().unwrap(),
+                    );
+                    let exp = parse_step_control_action(c["expected"].as_str().unwrap());
+                    assert_eq!(got, exp, "{ctx}: playback_control_action");
+                }
+            }
+            "assert_playback_smart_rewind" => {
+                for c in step["cases"].as_array().unwrap() {
+                    let got = playback_should_smart_rewind(
+                        c["step_mode"].as_bool().unwrap(),
+                        c["enabled"].as_bool().unwrap(),
+                        c["paused_seconds"].as_f64().unwrap(),
+                        c["threshold_seconds"].as_f64().unwrap(),
+                    );
+                    assert_eq!(got, c["expected"].as_bool().unwrap(), "{ctx}: playback_should_smart_rewind");
+                }
+            }
+            "assert_capsule_geometry" => {
+                let vw = step["viewport_w"].as_f64().unwrap();
+                let vh = step["viewport_h"].as_f64().unwrap();
+                let cw = step["capsule_w"].as_f64().unwrap();
+                let ch = step["capsule_h"].as_f64().unwrap();
+                let il = step["inset_left"].as_f64().unwrap();
+                let it = step["inset_top"].as_f64().unwrap();
+                let ir = step["inset_right"].as_f64().unwrap();
+                let ib = step["inset_bottom"].as_f64().unwrap();
+                let init = capsule_position_from_ratio(
+                    step["x_ratio"].as_f64().unwrap(),
+                    step["y_ratio"].as_f64().unwrap(),
+                    vw, vh, cw, ch, il, it, ir, ib,
+                );
+                assert!((init.center_x - step["expected_center_x"].as_f64().unwrap()).abs() < 1e-6, "{ctx}: init center_x");
+                let dragged = capsule_position_after_drag(
+                    init.center_x, init.center_y,
+                    step["drag_dx"].as_f64().unwrap(),
+                    step["drag_dy"].as_f64().unwrap(),
+                    vw, vh, cw, ch, il, it, ir, ib,
+                );
+                assert!((dragged.center_x - step["expected_clamped_x"].as_f64().unwrap()).abs() < 1e-6, "{ctx}: clamped x");
+                assert!((dragged.center_y - step["expected_clamped_y"].as_f64().unwrap()).abs() < 1e-6, "{ctx}: clamped y");
+                let tap = step["slop_tap"].as_array().unwrap();
+                let drag = step["slop_drag"].as_array().unwrap();
+                assert!(!capsule_is_drag(tap[0].as_f64().unwrap(), tap[1].as_f64().unwrap()), "{ctx}: slop_tap");
+                assert!(capsule_is_drag(drag[0].as_f64().unwrap(), drag[1].as_f64().unwrap()), "{ctx}: slop_drag");
+            }
             "assert_review_today" => {
                 let core = &cores[step["device"].as_str().unwrap()];
                 let book = step.get("book").and_then(|v| v.as_str()).map(|k| vars[k].clone());
@@ -618,6 +686,61 @@ fn run_scenario(path: &Path) {
 
     drop(cores);
     let _ = fs::remove_dir_all(&work);
+}
+
+fn parse_step_end_outcome(s: &str) -> StepEndOutcome {
+    match s {
+        "sleep_at_loop" => StepEndOutcome::SleepAtLoop,
+        "sleep_at_next" => StepEndOutcome::SleepAtNext,
+        "sleep_at_done" => StepEndOutcome::SleepAtDone,
+        "pause_at_done" => StepEndOutcome::PauseAtDone,
+        "loop_back" => StepEndOutcome::LoopBack,
+        "advance" => StepEndOutcome::Advance,
+        other => panic!("unknown step end outcome '{other}'"),
+    }
+}
+
+fn parse_sentence_play_state(s: &str) -> SentencePlayState {
+    match s {
+        "stopped" => SentencePlayState::Stopped,
+        "loading" => SentencePlayState::Loading,
+        "playing" => SentencePlayState::Playing,
+        "paused_mid" => SentencePlayState::PausedMid,
+        "paused_at_end" => SentencePlayState::PausedAtEnd,
+        other => panic!("unknown sentence play state '{other}'"),
+    }
+}
+
+fn parse_step_control_input(s: &str) -> StepControlInput {
+    match s {
+        "play_pause" => StepControlInput::PlayPause,
+        "play" => StepControlInput::Play,
+        "pause" => StepControlInput::Pause,
+        "next" => StepControlInput::Next,
+        "previous" => StepControlInput::Previous,
+        "replay_current" => StepControlInput::ReplayCurrent,
+        "finish_current" => StepControlInput::FinishCurrent,
+        "media_next" => StepControlInput::MediaNext,
+        "media_previous" => StepControlInput::MediaPrevious,
+        other => panic!("unknown step control input '{other}'"),
+    }
+}
+
+fn parse_step_control_action(s: &str) -> StepControlAction {
+    match s {
+        "no_op" => StepControlAction::NoOp,
+        "pause_mid" => StepControlAction::PauseMid,
+        "resume_mid" => StepControlAction::ResumeMid,
+        "replay_current" => StepControlAction::ReplayCurrent,
+        "finish_current" => StepControlAction::FinishCurrent,
+        "next_and_play" => StepControlAction::NextAndPlay,
+        "next_stay_paused" => StepControlAction::NextStayPaused,
+        "previous_and_play" => StepControlAction::PreviousAndPlay,
+        "previous_stay_paused" => StepControlAction::PreviousStayPaused,
+        "start_from_screen" => StepControlAction::StartFromScreen,
+        "mark_heard" => StepControlAction::MarkHeard,
+        other => panic!("unknown step control action '{other}'"),
+    }
 }
 
 #[test]

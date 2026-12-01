@@ -48,10 +48,14 @@ struct MacReaderView: View {
     @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
     private var tint: YYTint { YYTint.all.first { $0.id == tintID } ?? .byDefault }
     @AppStorage(LiquidGlass.key) private var liquidChosen = false
+    @AppStorage("listen.stepGuideSeen") private var stepGuideSeen = false
     /// 墨水屏 has no glass.
     private var liquid: Bool { liquidChosen && LiquidGlass.supported && !paper.isEink }
 
     private var paper: YYPaper { model.paperTokens }
+    private var showsStepGuide: Bool {
+        model.stepMode && model.player != nil && !stepGuideSeen && !model.listenOnly && !barAway
+    }
 
     var body: some View {
         let maxPanel = max(272.0, min(540.0, Double(windowWidth) * 0.50))
@@ -383,10 +387,15 @@ struct MacReaderView: View {
                     DoubtPill(doubt: doubt, paper: paper, open: { model.txtShown = true }, dismiss: { model.dismissDoubt() })
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                if showsStepGuide {
+                    MacStepGuideRibbon(paper: paper, tint: tint) { stepGuideSeen = true }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 bottomCapsuleRow
             }
             .padding(.bottom, 18)
             .animation(YYMotion.layout, value: barAway)
+            .animation(YYMotion.standard, value: showsStepGuide)
             .animation(YYMotion.standard, value: model.player?.readyOfflineVoice?.id)
             .animation(YYMotion.standard, value: model.toast?.id)
             .animation(YYMotion.standard, value: model.elsewhere == nil)
@@ -921,7 +930,7 @@ struct MacReaderView: View {
 
     private func step(forward: Bool) {
         if let player = model.player, player.spot != nil {
-            player.skip(forward: forward)
+            model.stepSentence(forward: forward)
         } else {
             model.turn(forward: forward)
         }
@@ -1154,6 +1163,24 @@ struct MacReaderView: View {
             if let open = model.openMark {
                 model.setStyle(style, of: open.mark)
                 return true
+            }
+        }
+        if model.stepMode, model.player?.spot != nil {
+            switch event.keyCode {
+            case 125:  // ↓ next sentence (jump and play immediately)
+                model.stepSentence(forward: true)
+                return true
+            case 126:  // ↑ previous sentence (jump and play immediately)
+                model.stepSentence(forward: false)
+                return true
+            case 123:  // ← replay current sentence from start
+                model.replayCurrentSentence()
+                return true
+            case 124:  // → end current sentence playback (pause at end, keep highlight)
+                model.finishCurrentSentence()
+                return true
+            default:
+                break
             }
         }
         if event.keyCode == 49 {  // space reads aloud; never falls through to page-turn when text is selected
@@ -2658,6 +2685,127 @@ private struct SearchPanel: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// First-time Liquid Glass shortcut ribbon floating above the macOS reader capsule when Step Mode is enabled.
+/// Matches the capsule's native glass material and stays visible while trying shortcuts until explicitly closed.
+private struct MacStepGuideRibbon: View {
+    let paper: YYPaper
+    let tint: YYTint
+    let dismiss: () -> Void
+    @State private var hoverClose = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let accent = paper.isEink ? paper.ink : tint.accent
+
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                Image(systemName: "arrow.down.to.line")
+                    .font(.yy(size: 9.5, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 18, height: 18)
+                    .background(paper.isEink ? paper.ink.opacity(0.08) : tint.accentSoft, in: .circle)
+
+                Text("逐句朗读")
+                    .font(.yy(size: 12.5, weight: .semibold))
+                    .foregroundStyle(paper.ink)
+
+                Text("· 每句读完自动停下")
+                    .font(.yy(size: 12))
+                    .foregroundStyle(paper.ink2)
+
+                Spacer(minLength: 16)
+
+                Button(action: dismiss) {
+                    Image(systemName: "xmark")
+                        .font(.yy(size: 9, weight: .bold))
+                        .foregroundStyle(hoverClose ? paper.ink : paper.ink2)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            paper.ink.opacity(hoverClose ? (paper.isDark ? 0.16 : 0.11) : (paper.isDark ? 0.10 : 0.06)),
+                            in: .circle
+                        )
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .onHover { hoverClose = $0 }
+                .accessibilityLabel(Text("关闭提示"))
+            }
+
+            HStack(spacing: 12) {
+                keyPair(["↑", "↓"], label: String(localized: "上下句"))
+                keyPair(["←"], label: String(localized: "重播"))
+                keyPair(["→"], label: String(localized: "句末停"))
+                keyPair([String(localized: "空格")], label: String(localized: "播停"))
+
+                Rectangle()
+                    .fill(paper.line)
+                    .frame(width: 1, height: 12)
+
+                Text("点正文任意句直达")
+                    .font(.yy(size: 11.5))
+                    .foregroundStyle(paper.ink2)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 14)
+        .padding(.top, 11)
+        .padding(.bottom, 12)
+        .clipShape(shape)
+        .modifier(RibbonGlass(shape: shape, paper: paper))
+    }
+
+    private func keyPair(_ keys: [String], label: String) -> some View {
+        HStack(spacing: 5) {
+            HStack(spacing: 3) {
+                ForEach(keys, id: \.self) { k in
+                    Text(k)
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(paper.ink)
+                        .padding(.horizontal, 5.5)
+                        .frame(minWidth: 21, minHeight: 21)
+                        .background(
+                            paper.isEink
+                                ? paper.bg
+                                : (paper.isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.78)),
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(
+                                    paper.isEink
+                                        ? paper.ink.opacity(0.45)
+                                        : (paper.isDark ? Color.white.opacity(0.14) : paper.ink.opacity(0.13)),
+                                    lineWidth: 0.5
+                                )
+                        }
+                        .shadow(color: paper.isEink ? .clear : .black.opacity(paper.isDark ? 0.42 : 0.12), radius: 0, y: 1)
+                }
+            }
+            Text(label)
+                .font(.yy(size: 11.5))
+                .foregroundStyle(paper.ink2)
+        }
+    }
+
+    private struct RibbonGlass: ViewModifier {
+        let shape: RoundedRectangle
+        let paper: YYPaper
+
+        func body(content: Content) -> some View {
+            if paper.isEink {
+                content
+                    .background(paper.bg, in: shape)
+                    .overlay(shape.strokeBorder(paper.ink, lineWidth: 1))
+            } else {
+                content
+                    .yyGlass(shape, fill: paper.glass, shadow: paper.isDark ? 0.42 : 0.09, liquid: true)
+                    .overlay(shape.strokeBorder(paper.line, lineWidth: 0.5))
+            }
+        }
     }
 }
 

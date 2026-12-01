@@ -701,6 +701,11 @@ struct WalkthroughRegressionTests {
         // No loop + chapter sleep at book end
         #expect(Player.nextActionAfterPlayed(done: done, next: nil, sleep: .chapter, loop: false, loopRange: nil, now: now) == .sleepAt(done))
         #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .off, loop: false, loopRange: nil, now: now) == .advance)
+
+        // Step-by-sentence mode pauses in place on `done` unless sleep timer fired
+        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .off, loop: false, loopRange: nil, stepMode: true, now: now) == .pauseAtDone(done))
+        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .until(expired, minutes: 10), loop: false, loopRange: nil, stepMode: true, now: now) == .sleepAt(done))
+        #expect(Player.nextActionAfterPlayed(done: done, next: nextSameSection, sleep: .until(future, minutes: 10), loop: false, loopRange: nil, stepMode: true, now: now) == .pauseAtDone(done))
     }
 
     // MARK: - #60 Audio claim notification on voice preview

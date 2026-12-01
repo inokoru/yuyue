@@ -175,15 +175,20 @@ object Session {
 
         override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
             // Any key while the timer fades out: 10 minutes more instead.
-            current?.let { if (it.fading) it.extendSleep() else if (playWhenReady) it.resume() else it.pause() }
+            current?.let {
+                if (it.fading) it.extendSleep()
+                else it.handleControl(if (playWhenReady) uniffi.yuyue_core.StepControlInput.PLAY else uniffi.yuyue_core.StepControlInput.PAUSE)
+            }
             return Futures.immediateVoidFuture()
         }
 
         override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
             if (current?.fading == true) { current?.extendSleep(); return Futures.immediateVoidFuture() }
             when (seekCommand) {
-                COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> current?.skip(true)
-                COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> current?.skip(false)
+                COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM ->
+                    current?.handleControl(uniffi.yuyue_core.StepControlInput.MEDIA_NEXT)
+                COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM ->
+                    current?.handleControl(uniffi.yuyue_core.StepControlInput.MEDIA_PREVIOUS)
             }
             return Futures.immediateVoidFuture()
         }

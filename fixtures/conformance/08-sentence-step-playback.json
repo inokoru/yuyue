@@ -1,0 +1,65 @@
+{
+  "id": "08-sentence-step-playback",
+  "description": "Verify sentence-by-sentence playback state machine, media key mapping, smart-rewind suppression, and floating capsule clamping match identically across Rust, Swift, Kotlin, and C#.",
+  "steps": [
+    {
+      "op": "assert_playback_after_sentence_end",
+      "cases": [
+        { "step_mode": true, "sleep_triggered": false, "loop_enabled": false, "loop_wraps": false, "expected": "pause_at_done" },
+        { "step_mode": true, "sleep_triggered": true, "loop_enabled": false, "loop_wraps": false, "expected": "sleep_at_done" },
+        { "step_mode": false, "sleep_triggered": true, "loop_enabled": true, "loop_wraps": true, "expected": "sleep_at_loop" },
+        { "step_mode": false, "sleep_triggered": true, "loop_enabled": false, "loop_wraps": false, "expected": "sleep_at_next" },
+        { "step_mode": false, "sleep_triggered": false, "loop_enabled": true, "loop_wraps": true, "expected": "loop_back" },
+        { "step_mode": false, "sleep_triggered": false, "loop_enabled": false, "loop_wraps": false, "expected": "advance" }
+      ]
+    },
+    {
+      "op": "assert_playback_control_action",
+      "cases": [
+        { "state": "playing", "step_mode": true, "input": "play_pause", "headphone_marks_heard": true, "expected": "pause_mid" },
+        { "state": "paused_mid", "step_mode": true, "input": "play_pause", "headphone_marks_heard": true, "expected": "resume_mid" },
+        { "state": "paused_at_end", "step_mode": true, "input": "play_pause", "headphone_marks_heard": true, "expected": "replay_current" },
+        { "state": "paused_at_end", "step_mode": true, "input": "play", "headphone_marks_heard": true, "expected": "replay_current" },
+        { "state": "playing", "step_mode": true, "input": "play", "headphone_marks_heard": true, "expected": "replay_current" },
+        { "state": "paused_mid", "step_mode": true, "input": "next", "headphone_marks_heard": true, "expected": "next_and_play" },
+        { "state": "paused_at_end", "step_mode": true, "input": "next", "headphone_marks_heard": true, "expected": "next_and_play" },
+        { "state": "paused_at_end", "step_mode": true, "input": "previous", "headphone_marks_heard": true, "expected": "previous_and_play" },
+        { "state": "paused_at_end", "step_mode": true, "input": "media_next", "headphone_marks_heard": true, "expected": "next_and_play" },
+        { "state": "playing", "step_mode": true, "input": "media_next", "headphone_marks_heard": true, "expected": "next_and_play" },
+        { "state": "playing", "step_mode": false, "input": "media_next", "headphone_marks_heard": true, "expected": "mark_heard" },
+        { "state": "paused_mid", "step_mode": false, "input": "next", "headphone_marks_heard": true, "expected": "next_stay_paused" },
+        { "state": "playing", "step_mode": true, "input": "replay_current", "headphone_marks_heard": false, "expected": "replay_current" },
+        { "state": "playing", "step_mode": true, "input": "finish_current", "headphone_marks_heard": false, "expected": "finish_current" },
+        { "state": "paused_at_end", "step_mode": true, "input": "finish_current", "headphone_marks_heard": false, "expected": "no_op" }
+      ]
+    },
+    {
+      "op": "assert_playback_smart_rewind",
+      "cases": [
+        { "step_mode": true, "enabled": true, "paused_seconds": 180.0, "threshold_seconds": 90.0, "expected": false },
+        { "step_mode": false, "enabled": true, "paused_seconds": 180.0, "threshold_seconds": 90.0, "expected": true },
+        { "step_mode": false, "enabled": true, "paused_seconds": 30.0, "threshold_seconds": 90.0, "expected": false }
+      ]
+    },
+    {
+      "op": "assert_capsule_geometry",
+      "viewport_w": 390.0,
+      "viewport_h": 844.0,
+      "capsule_w": 56.0,
+      "capsule_h": 168.0,
+      "inset_left": 12.0,
+      "inset_top": 60.0,
+      "inset_right": 12.0,
+      "inset_bottom": 34.0,
+      "x_ratio": 0.5,
+      "y_ratio": 0.72,
+      "expected_center_x": 195.0,
+      "drag_dx": -500.0,
+      "drag_dy": -900.0,
+      "expected_clamped_x": 40.0,
+      "expected_clamped_y": 144.0,
+      "slop_tap": [3.0, 3.9],
+      "slop_drag": [3.0, 4.0]
+    }
+  ]
+}

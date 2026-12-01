@@ -15,9 +15,14 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.rememberCoroutineScope
 import app.yuyue.design.pressable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.StrokeCap
@@ -117,6 +122,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import app.yuyue.design.Icons
+import app.yuyue.design.LiquidGlassStepGuideCard
+import app.yuyue.design.LiquidGlassStepOrb
+import app.yuyue.design.LiquidGlassStepRail
 import app.yuyue.design.LocalStatusBarDark
 import app.yuyue.design.LocalSystemBarOverride
 import app.yuyue.design.LocalTint
@@ -126,6 +134,7 @@ import app.yuyue.design.YYMotion
 import app.yuyue.design.YYPaper
 import app.yuyue.design.YYPapers
 import app.yuyue.design.findActivity
+import app.yuyue.design.rememberPref
 import app.yuyue.library.Library
 import app.yuyue.notes.MarkStyleRail
 import app.yuyue.notes.markFillStyles
@@ -138,6 +147,9 @@ import kotlinx.coroutines.launch
 import uniffi.yuyue_core.Mark
 import uniffi.yuyue_core.MarkStyle
 import uniffi.yuyue_core.Paper
+import uniffi.yuyue_core.capsuleIsDrag
+import uniffi.yuyue_core.capsulePositionAfterDrag
+import uniffi.yuyue_core.capsulePositionFromRatio
 import kotlin.math.roundToInt
 
 val Paper.tokens: YYPaper
@@ -195,8 +207,21 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
                 model.turn(forward); true
             } else false
         }
+        StepKeys.handler = { keyCode ->
+            if (model.stepMode && model.player?.spot != null && !model.searchShown) {
+                when (keyCode) {
+                    android.view.KeyEvent.KEYCODE_DPAD_DOWN -> { model.step(true); true }
+                    android.view.KeyEvent.KEYCODE_DPAD_UP -> { model.step(false); true }
+                    android.view.KeyEvent.KEYCODE_DPAD_LEFT -> { model.replayCurrentSentence(); true }
+                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> { model.finishCurrentSentence(); true }
+                    android.view.KeyEvent.KEYCODE_SPACE -> { model.togglePlay(); true }
+                    else -> false
+                }
+            } else false
+        }
         onDispose {
             VolumeKeys.handler = null
+            StepKeys.handler = null
             // Pages closed while the voice reads on: it goes on, with the 播放条 over the tabs.
             if (model.isPlaying) library.nowPlaying = model else model.close()
         }
@@ -298,12 +323,38 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
     val haze = rememberHazeState()
     val popupOpen = model.selection != null || model.openMark != null || model.lookup != null || model.speakerPick != null
     val topBarVisible = (model.chromeShown || model.searchShown) && !popupOpen
+    val showsStepCapsule = model.stepMode && model.player != null && !model.chromeShown && !model.searchShown && !popupOpen && !chromeBusy
+    var stepCapsuleX by rememberPref(STEP_CAPSULE_X_KEY, 1.0f)
+    var stepGuideSeen by rememberPref(STEP_GUIDE_SEEN_KEY, false)
+    var lastGuidedSentence by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(showsStepCapsule, stepGuideSeen, model.sentence) {
+        if (showsStepCapsule && !stepGuideSeen) {
+            val prev = lastGuidedSentence
+            if (prev != null && prev != model.sentence) {
+                stepGuideSeen = true
+            }
+            lastGuidedSentence = model.sentence
+        } else {
+            lastGuidedSentence = null
+        }
+    }
+    val stepSideClear = model.stepMode && model.player != null
+    val stepStartPad by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (stepSideClear && stepCapsuleX < 0.5f) 26.dp else 0.dp,
+        animationSpec = if (YYMotion.isReduceMotion() || EInk.on) androidx.compose.animation.core.snap() else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 360f),
+        label = "stepStartClearance",
+    )
+    val stepEndPad by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (stepSideClear && stepCapsuleX >= 0.5f) 26.dp else 0.dp,
+        animationSpec = if (YYMotion.isReduceMotion() || EInk.on) androidx.compose.animation.core.snap() else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 360f),
+        label = "stepEndClearance",
+    )
 
     CompositionLocalProvider(LocalStatusBarDark provides paper.isDark) {
         Box(Modifier.fillMaxSize().background(paper.bg)) {
             // AndroidView(WebView) inside hazeSource triggers a continuous 60fps functor invalidation
             // loop between Chromium's hardware layer and Haze's GraphicsLayer recording.
-            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().padding(start = stepStartPad, end = stepEndPad)) {
                 AndroidView({ model.pager.also { (it.parent as? android.view.ViewGroup)?.removeView(it) } }, Modifier.fillMaxSize())
                 PageTapHint(model, paper)
             }
@@ -312,6 +363,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
                 paper = paper,
                 haze = haze,
                 popupOpen = popupOpen,
+                showsStepCapsule = showsStepCapsule,
                 openMore = { moreShown = true },
                 openToc = { tocInitialTab = 0; model.tocShown = true },
                 openReadyVoicePicker = { readyId ->
@@ -321,6 +373,21 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
                 onChromeActivity = { chromeActivity++ },
                 close = close,
             )
+            if (showsStepCapsule) {
+                StepModeCapsule(
+                    paper = paper,
+                    playing = model.isPlaying,
+                    showsGuide = !stepGuideSeen,
+                    xRatio = stepCapsuleX,
+                    onDockSideChange = { stepCapsuleX = it },
+                    onPrevious = { model.step(false) },
+                    onPlayPause = { model.togglePlay() },
+                    onNext = { model.step(true) },
+                    onReplay = { model.replayCurrentSentence() },
+                    onExpandChrome = { model.chromeShown = true },
+                    onDismissGuide = { stepGuideSeen = true },
+                )
+            }
             Cards(model, paper, thought = { thought = it }, translate = { translating = it })
             SpeakerLayer(model)
             WordCardHost(model)
@@ -476,6 +543,7 @@ private fun Chrome(
     paper: YYPaper,
     haze: HazeState,
     popupOpen: Boolean,
+    showsStepCapsule: Boolean,
     openMore: () -> Unit,
     openToc: () -> Unit,
     openReadyVoicePicker: (String) -> Unit,
@@ -556,6 +624,8 @@ private fun Chrome(
             val bottomMode = when {
                 popupOpen -> BottomBarMode.None
                 model.searchShown -> BottomBarMode.Search
+                showsStepCapsule && model.capsuleAlert == null ->
+                    if (!model.immersive && !model.barsAway) BottomBarMode.Footer else BottomBarMode.None
                 model.playerTucked && model.capsuleAlert == null -> BottomBarMode.MiniOrb
                 model.chromeShown || (model.capsuleAlert != null && !model.immersive && !model.barsAway) -> BottomBarMode.FullCapsule
                 !model.immersive && model.isPlaying -> if (model.barsAway) BottomBarMode.MiniOrb else BottomBarMode.FullCapsule
@@ -1648,6 +1718,460 @@ fun ThoughtDialog(
 /** The volume keys while a book is open: the reader takes them to turn pages, or lets them be. */
 object VolumeKeys {
     var handler: ((forward: Boolean) -> Boolean)? = null
+}
+
+/** Hardware keyboard shortcuts (↑/↓/←/→/Space) in step-by-sentence TTS mode. */
+object StepKeys {
+    var handler: ((keyCode: Int) -> Boolean)? = null
+}
+
+private const val STEP_CAPSULE_X_KEY = "listen.stepCapsuleX"
+private const val STEP_CAPSULE_Y_KEY = "listen.stepCapsuleY"
+private const val STEP_GUIDE_SEEN_KEY = "listen.stepGuideSeen"
+
+/**
+ * Compact vertical Liquid Glass step rail (38 × 114 dp) + detached circular
+ * Liquid Glass Replay orb (38 × 38 dp) shown in step-by-sentence TTS mode (Issue #137).
+ *
+ * Uses Kyant0 AndroidLiquidGlass on Android 13+ (WebView-safe canvas backdrop + sliding convex
+ * refractive lens), specular frosted glass fallback on Android 12-, and clean flat borders on E-Ink.
+ * Dragging horizontally snaps magnetically to the leading (0f) or trailing (1f) screen edge,
+ * coordinating with ReaderScreen's Mode A side clearance for zero text overlap.
+ */
+@Composable
+private fun StepModeCapsule(
+    paper: YYPaper,
+    playing: Boolean,
+    showsGuide: Boolean,
+    xRatio: Float,
+    onDockSideChange: (Float) -> Unit,
+    onPrevious: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onReplay: () -> Unit,
+    onExpandChrome: () -> Unit,
+    onDismissGuide: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val eink = EInk.on
+    val reduce = YYMotion.isReduceMotion()
+    val accent = if (eink) paper.ink else YY.tint.accent
+
+    val railWidthDp = 38f
+    val railPadDp = 3f
+    val slotHeightDp = 36f
+    val railHeightDp = railPadDp * 2f + slotHeightDp * 3f // 114
+    val orbGapDp = 8f
+    val orbSizeDp = 38f
+    val totalHeightDp = railHeightDp + orbGapDp + orbSizeDp // 160
+    val edgeInsetDp = 6f
+    val guideWidthDp = 218f
+    val guideGapDp = 10f
+
+    var yRatio by remember { mutableFloatStateOf(Prefs.float(STEP_CAPSULE_Y_KEY, 0.48f)) }
+    var liveCenterDp by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+    var dragging by remember { mutableStateOf(false) }
+    var activeZone by remember { mutableIntStateOf(-1) } // 0=prev, 1=play/pause, 2=next, 3=replay
+    val replayAngle = remember { Animatable(0f) }
+
+    val latestDockChange by rememberUpdatedState(onDockSideChange)
+    val latestPrevious by rememberUpdatedState(onPrevious)
+    val latestPlayPause by rememberUpdatedState(onPlayPause)
+    val latestNext by rememberUpdatedState(onNext)
+    val latestReplay by rememberUpdatedState(onReplay)
+    val latestExpand by rememberUpdatedState(onExpandChrome)
+    val latestShowsGuide by rememberUpdatedState(showsGuide)
+    val latestDismissGuide by rememberUpdatedState(onDismissGuide)
+
+    val dockedXRatio = if (xRatio < 0.5f) 0f else 1f
+    val animatedDockX by animateFloatAsState(
+        targetValue = dockedXRatio,
+        animationSpec = if (dragging || reduce || eink) androidx.compose.animation.core.snap()
+        else spring(dampingRatio = 0.74f, stiffness = 360f),
+        label = "stepCapsuleDockX",
+    )
+
+    val topInsetDp = with(density) { WindowInsets.statusBars.getTop(density).toDp().value } + 16f
+    val bottomInsetDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp().value } + 56f
+
+    val prevLabel = t("上一句")
+    val playPauseLabel = if (playing) t("暂停") else t("播放")
+    val nextLabel = t("下一句")
+    val replayLabel = t("重播当前句")
+    val expandLabel = t("展开播放条")
+    val capsuleLabel = t("逐句朗读控制条")
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val vw = maxWidth.value.toDouble()
+        val vh = maxHeight.value.toDouble()
+        val basePos = capsulePositionFromRatio(
+            xRatio = animatedDockX.toDouble(),
+            yRatio = yRatio.toDouble(),
+            viewportW = vw,
+            viewportH = vh,
+            capsuleW = railWidthDp.toDouble(),
+            capsuleH = totalHeightDp.toDouble(),
+            insetLeft = edgeInsetDp.toDouble(),
+            insetTop = topInsetDp.toDouble(),
+            insetRight = edgeInsetDp.toDouble(),
+            insetBottom = bottomInsetDp.toDouble(),
+        )
+        val cxDp = liveCenterDp?.first ?: basePos.centerX.toFloat()
+        val cyDp = liveCenterDp?.second ?: basePos.centerY.toFloat()
+        val currentCenter by rememberUpdatedState(cxDp to cyDp)
+        val dockedLeft = dockedXRatio < 0.5f
+        val rawGuideXDp = if (dockedLeft) {
+            cxDp + railWidthDp / 2f + guideGapDp
+        } else {
+            cxDp - railWidthDp / 2f - guideGapDp - guideWidthDp
+        }
+        val guideXDp = rawGuideXDp.coerceIn(edgeInsetDp, (vw.toFloat() - guideWidthDp - edgeInsetDp).coerceAtLeast(edgeInsetDp))
+        val guideYDp = cyDp - totalHeightDp / 2f
+
+        val dragScale by animateFloatAsState(
+            targetValue = if (dragging && !reduce && !eink) 1.05f else 1f,
+            animationSpec = YYMotion.quick(),
+            label = "stepCapsuleScale",
+        )
+
+        AnimatedVisibility(
+            visible = showsGuide && !dragging,
+            enter = androidx.compose.animation.fadeIn(YYMotion.standard()),
+            exit = androidx.compose.animation.fadeOut(YYMotion.exit()),
+            modifier = Modifier.offset {
+                IntOffset(
+                    (guideXDp * density.density).roundToInt(),
+                    (guideYDp * density.density).roundToInt(),
+                )
+            },
+        ) {
+            LiquidGlassStepGuideCard(
+                paperBg = paper.bg,
+                paperGlass = paper.glass,
+                paperDark = paper.isDark,
+                paperInk = paper.ink,
+                paperLine = paper.line,
+                eink = eink,
+                modifier = Modifier.width(guideWidthDp.dp).height(totalHeightDp.dp),
+            ) {
+                Column(Modifier.fillMaxSize()) {
+                    // Upper 114 dp aligned with the vertical ↑ ▶ ↓ glass rail.
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(railHeightDp.dp)
+                            .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 9.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(t("逐句朗读"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = paper.ink, maxLines = 1)
+                            Text(t("每句停下"), fontSize = 11.sp, color = paper.ink2, maxLines = 1, modifier = Modifier.weight(1f))
+                            Box(
+                                Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(paper.ink.copy(alpha = if (paper.isDark) 0.12f else 0.06f))
+                                    .clickable(onClickLabel = t("关闭提示"), onClick = onDismissGuide),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.close, t("关闭提示"), tint = paper.ink2, modifier = Modifier.size(9.dp))
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            StepGuideBulletRow(t("点按或上下滑"), t("切句 · 播停"), paper, accent)
+                            StepGuideBulletRow(t("左右拖边"), t("换侧停靠"), paper, accent)
+                        }
+                        Text(t("轻点正文任意一句直达"), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = accent, maxLines = 1)
+                    }
+                    Box(Modifier.fillMaxWidth().height(0.5.dp).background(paper.line))
+                    // Lower 45.5 dp aligned directly with the 8 dp gap + 38 dp Replay orb.
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        if (dockedLeft) {
+                            Icon(
+                                Icons.arrowRight,
+                                null,
+                                tint = paper.ink2,
+                                modifier = Modifier.size(12.dp).graphicsLayer { scaleX = -1f },
+                            )
+                            Text(t("重播当前句"), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = paper.ink, maxLines = 1)
+                        } else {
+                            Text(t("重播当前句"), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = paper.ink, maxLines = 1)
+                            Icon(Icons.arrowRight, null, tint = paper.ink2, modifier = Modifier.size(12.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .offset {
+                    IntOffset(
+                        ((cxDp - railWidthDp / 2f) * density.density).roundToInt(),
+                        ((cyDp - totalHeightDp / 2f) * density.density).roundToInt(),
+                    )
+                }
+                .width(railWidthDp.dp)
+                .height(totalHeightDp.dp)
+                .graphicsLayer {
+                    scaleX = dragScale
+                    scaleY = dragScale
+                }
+                .semantics(mergeDescendants = true) {
+                    contentDescription = capsuleLabel
+                    customActions = listOf(
+                        CustomAccessibilityAction(prevLabel) {
+                            if (latestShowsGuide) latestDismissGuide()
+                            latestPrevious()
+                            true
+                        },
+                        CustomAccessibilityAction(playPauseLabel) {
+                            if (latestShowsGuide) latestDismissGuide()
+                            latestPlayPause()
+                            true
+                        },
+                        CustomAccessibilityAction(nextLabel) {
+                            if (latestShowsGuide) latestDismissGuide()
+                            latestNext()
+                            true
+                        },
+                        CustomAccessibilityAction(replayLabel) {
+                            if (latestShowsGuide) latestDismissGuide()
+                            latestReplay()
+                            true
+                        },
+                        CustomAccessibilityAction(expandLabel) { latestExpand(); true },
+                    )
+                }
+                .pointerInput(vw, vh, topInsetDp, bottomInsetDp) {
+                    val railPadPx = railPadDp * density.density
+                    val slotPx = slotHeightDp * density.density
+                    val railHPx = railHeightDp * density.density
+                    val orbCutoffPx = (railHeightDp + orbGapDp / 2f) * density.density
+                    fun railZoneForLocalY(yPx: Float): Int {
+                        val rel = yPx - railPadPx
+                        return when {
+                            rel < slotPx -> 0
+                            rel < slotPx * 2f -> 1
+                            else -> 2
+                        }
+                    }
+                    fun zoneForLocalY(yPx: Float): Int =
+                        if (yPx >= orbCutoffPx) 3 else railZoneForLocalY(yPx)
+
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startCenter = currentCenter
+                        val startZone = zoneForLocalY(down.position.y)
+                        val startedOnOrb = startZone == 3
+                        activeZone = startZone
+                        var dxPx = 0f
+                        var dyPx = 0f
+                        var movedAsDrag = false
+                        var cancelled = false
+                        var lastScrubSlot = startZone
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                            if (change == null) {
+                                cancelled = true
+                                break
+                            }
+                            if (!change.pressed) {
+                                val delta = change.position - change.previousPosition
+                                dxPx += delta.x
+                                dyPx += delta.y
+                                change.consume()
+                                break
+                            }
+                            val delta = change.position - change.previousPosition
+                            if (delta.x != 0f || delta.y != 0f) {
+                                dxPx += delta.x
+                                dyPx += delta.y
+                                val dxDp = (dxPx / density.density).toDouble()
+                                val dyDp = (dyPx / density.density).toDouble()
+                                val shouldDrag = abs(dxDp) > 14.0 ||
+                                    (startedOnOrb && capsuleIsDrag(dxDp, dyDp)) ||
+                                    abs(dyDp) > 96.0
+                                if (!movedAsDrag && shouldDrag) {
+                                    movedAsDrag = true
+                                    dragging = true
+                                    activeZone = -1
+                                }
+                                if (movedAsDrag) {
+                                    val updated = capsulePositionAfterDrag(
+                                        startCenterX = startCenter.first.toDouble(),
+                                        startCenterY = startCenter.second.toDouble(),
+                                        dx = dxDp,
+                                        dy = dyDp,
+                                        viewportW = vw,
+                                        viewportH = vh,
+                                        capsuleW = railWidthDp.toDouble(),
+                                        capsuleH = totalHeightDp.toDouble(),
+                                        insetLeft = edgeInsetDp.toDouble(),
+                                        insetTop = topInsetDp.toDouble(),
+                                        insetRight = edgeInsetDp.toDouble(),
+                                        insetBottom = bottomInsetDp.toDouble(),
+                                    )
+                                    liveCenterDp = updated.centerX.toFloat() to updated.centerY.toFloat()
+                                    change.consume()
+                                } else if (!startedOnOrb) {
+                                    val scrubbed = railZoneForLocalY(change.position.y.coerceIn(0f, railHPx))
+                                    if (scrubbed != lastScrubSlot) {
+                                        lastScrubSlot = scrubbed
+                                        activeZone = scrubbed
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    change.consume()
+                                }
+                            }
+                        }
+
+                        val committedZone = if (activeZone >= 0) activeZone else startZone
+                        val dxDp = (dxPx / density.density).toDouble()
+                        val dyDp = (dyPx / density.density).toDouble()
+                        if (latestShowsGuide && !cancelled) latestDismissGuide()
+                        if (movedAsDrag) {
+                            val finalPos = capsulePositionAfterDrag(
+                                startCenterX = startCenter.first.toDouble(),
+                                startCenterY = startCenter.second.toDouble(),
+                                dx = dxDp,
+                                dy = dyDp,
+                                viewportW = vw,
+                                viewportH = vh,
+                                capsuleW = railWidthDp.toDouble(),
+                                capsuleH = totalHeightDp.toDouble(),
+                                insetLeft = edgeInsetDp.toDouble(),
+                                insetTop = topInsetDp.toDouble(),
+                                insetRight = edgeInsetDp.toDouble(),
+                                insetBottom = bottomInsetDp.toDouble(),
+                            )
+                            val snappedX = if (finalPos.centerX < vw / 2.0) 0f else 1f
+                            yRatio = finalPos.yRatio.toFloat()
+                            Prefs.set(STEP_CAPSULE_Y_KEY, yRatio)
+                            latestDockChange(snappedX)
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        } else if (!cancelled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            when (committedZone) {
+                                0 -> latestPrevious()
+                                1 -> latestPlayPause()
+                                2 -> latestNext()
+                                3 -> {
+                                    if (!reduce && !eink) {
+                                        scope.launch {
+                                            replayAngle.animateTo(-38f, tween(95))
+                                            replayAngle.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 360f))
+                                        }
+                                    }
+                                    latestReplay()
+                                }
+                            }
+                        }
+                        dragging = false
+                        liveCenterDp = null
+                        activeZone = -1
+                    }
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(orbGapDp.dp),
+        ) {
+            val railPressed = activeZone in 0..2
+            val lensSlot = if (railPressed) activeZone else 1
+            LiquidGlassStepRail(
+                paperBg = paper.bg,
+                paperDark = paper.isDark,
+                paperInk = paper.ink,
+                paperLine = paper.line,
+                eink = eink,
+                activeSlot = lensSlot,
+                pressed = railPressed,
+                playing = playing,
+                modifier = Modifier.width(railWidthDp.dp).height(railHeightDp.dp),
+            ) { index, highlighted ->
+                val icon: ImageVector = when (index) {
+                    0 -> Icons.arrowUp
+                    1 -> if (playing) Icons.pause else Icons.play
+                    else -> Icons.arrowDown
+                }
+                val tintColor = when {
+                    highlighted -> accent
+                    index == 1 && playing -> accent
+                    else -> paper.ink.copy(alpha = if (index == 1) 0.86f else 0.78f)
+                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tintColor,
+                    modifier = Modifier
+                        .size(14.dp)
+                        .offset(x = if (index == 1 && !playing) 0.8.dp else 0.dp),
+                )
+            }
+
+            val orbPressed = activeZone == 3
+            LiquidGlassStepOrb(
+                paperBg = paper.bg,
+                paperDark = paper.isDark,
+                paperInk = paper.ink,
+                paperLine = paper.line,
+                eink = eink,
+                pressed = orbPressed,
+                modifier = Modifier.size(orbSizeDp.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.counterclockwise,
+                    contentDescription = null,
+                    tint = if (orbPressed) accent else paper.ink.copy(alpha = 0.80f),
+                    modifier = Modifier
+                        .size(14.dp)
+                        .graphicsLayer { rotationZ = replayAngle.value },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepGuideBulletRow(bold: String, note: String, paper: YYPaper, accent: Color) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            Modifier
+                .size(4.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.75f)),
+        )
+        Text(
+            text = androidx.compose.ui.text.buildAnnotatedString {
+                pushStyle(androidx.compose.ui.text.SpanStyle(color = paper.ink, fontWeight = FontWeight.Medium))
+                append(bold)
+                pop()
+                append(" ")
+                pushStyle(androidx.compose.ui.text.SpanStyle(color = paper.ink2))
+                append(note)
+                pop()
+            },
+            fontSize = 11.5.sp,
+            maxLines = 1,
+        )
+    }
 }
 
 /** 第一次进阅读器: three faint zones — 上一页, 菜单, 下一页 — over the page the first time

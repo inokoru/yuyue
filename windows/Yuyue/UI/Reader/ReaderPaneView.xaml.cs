@@ -481,6 +481,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         StatusColBtn.Content = L10n.T(EffectiveColumnCount() == 2 ? "双栏" : "单栏");
 
         UpdateTtsBarVisuals();
+        if (StepGuideHost.Visibility == Visibility.Visible)
+            ShowStepGuideRibbon();
         L10n.ApplyTree(RootGrid);
         ChromeOrMetaChanged?.Invoke();
     }
@@ -587,6 +589,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         if (showListenBar)
         {
             TtsBarHost.Visibility = Visibility.Visible;
+            if (_audio.StepBySentence && !_library.Prefs.StepGuideSeen)
+                ShowStepGuideRibbon();
             UpdateTtsBarVisuals();
         }
     }
@@ -869,24 +873,38 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                 StepSearchHit(forward: !shift);
                 return true;
             }
-            if (key == VirtualKey.Right || key == VirtualKey.PageDown)
+            if (key == VirtualKey.Right)
+            {
+                if (TryHandleStepModeArrowKey("right")) return true;
+                _ = NextPageOrSectionAsync();
+                return true;
+            }
+            if (key == VirtualKey.PageDown)
             {
                 _ = NextPageOrSectionAsync();
                 return true;
             }
-            if (key == VirtualKey.Left || key == VirtualKey.PageUp)
+            if (key == VirtualKey.Left)
+            {
+                if (TryHandleStepModeArrowKey("left")) return true;
+                _ = PrevPageOrSectionAsync();
+                return true;
+            }
+            if (key == VirtualKey.PageUp)
             {
                 _ = PrevPageOrSectionAsync();
                 return true;
             }
             if (key == VirtualKey.Down)
             {
+                if (TryHandleStepModeArrowKey("down")) return true;
                 if (_settings.Mode == LayoutMode.Scrolled) _ = ScrollLinesAsync(down: true);
                 else _ = NextPageOrSectionAsync();
                 return true;
             }
             if (key == VirtualKey.Up)
             {
+                if (TryHandleStepModeArrowKey("up")) return true;
                 if (_settings.Mode == LayoutMode.Scrolled) _ = ScrollLinesAsync(down: false);
                 else _ = PrevPageOrSectionAsync();
                 return true;
