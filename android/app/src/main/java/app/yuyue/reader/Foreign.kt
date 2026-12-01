@@ -458,7 +458,7 @@ fun WordCard(model: ReaderModel, lookup: WordLookup) {
 private fun WordCardBody(model: ReaderModel, lookup: WordLookup, readerHeight: Dp, modifier: Modifier = Modifier) {
     val tint = YY.tint
     val shape = RoundedCornerShape(14.dp)
-    var full by remember(lookup.id) { mutableStateOf(lookup.html != null && Prefs.bool(ForeignPrefs.EXPAND_DEFINITION, false)) }
+    var full by remember(lookup.id) { mutableStateOf(lookup.html != null && Prefs.bool(ForeignPrefs.EXPAND_DEFINITION, true)) }
     var tall by remember { mutableStateOf(Prefs.bool(ForeignPrefs.DEFINITION_TALL, false)) }
     val definitionHeight = ForeignPrefs.definitionHeight(readerHeight, tall)
     Column(

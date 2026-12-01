@@ -249,7 +249,7 @@ struct PhoneMDictList: View {
     @State private var picking = false
     @State private var importing: String?
     @State private var failed: String?
-    @AppStorage(ForeignPrefs.expandDefinitionKey) private var expandDefinition = false
+    @AppStorage(ForeignPrefs.expandDefinitionKey) private var expandDefinition = true
     private let tint = YYTint.standard
 
     var body: some View {
@@ -307,10 +307,8 @@ struct PhoneMDictList: View {
             if let failed {
                 Text(failed).font(YYUI.font(10.5)).foregroundStyle(YYColor.danger).padding(.vertical, YYUI.s(6))
             }
-            if !list.isEmpty {
-                YYRow(title: String(localized: "点词时展开完整释义")) {
-                    YYSwitch(isOn: $expandDefinition, label: String(localized: "点词时展开完整释义"))
-                }
+            YYRow(title: String(localized: "点词时展开完整释义")) {
+                YYSwitch(isOn: $expandDefinition, label: String(localized: "点词时展开完整释义"))
             }
         }
         .onAppear(perform: reload)

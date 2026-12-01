@@ -722,17 +722,14 @@ public sealed partial class SettingsView
             impDictBtn,
             dark: dark));
 
-        if (dicts.Count > 0)
-        {
-            var expandDefinition = new ToggleSwitch { IsOn = _library.Prefs.ForeignExpandDefinition };
-            expandDefinition.Toggled += (_, _) => { _library.Prefs.ForeignExpandDefinition = expandDefinition.IsOn; _library.SavePrefs(); };
-            PageBodyStack.Children.Add(new FluentSettingsCard(
-                "点词时展开完整释义",
-                "查词命中导入词典时直接显示完整词条，可在弹窗底边拖动调高",
-                "a-wen",
-                expandDefinition,
-                dark: dark));
-        }
+        var expandDefinition = new ToggleSwitch { IsOn = _library.Prefs.ForeignExpandDefinition };
+        expandDefinition.Toggled += (_, _) => { _library.Prefs.ForeignExpandDefinition = expandDefinition.IsOn; _library.SavePrefs(); };
+        PageBodyStack.Children.Add(new FluentSettingsCard(
+            "点词时展开完整释义",
+            "查词命中导入词典时直接显示完整词条，可在弹窗底边拖动调高",
+            "a-wen",
+            expandDefinition,
+            dark: dark));
 
         for (int di = 0; di < dicts.Count; di++)
         {
