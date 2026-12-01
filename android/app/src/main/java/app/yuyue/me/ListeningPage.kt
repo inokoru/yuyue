@@ -1347,8 +1347,8 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
                         if (p.isFreeOnline) Prefs.set(p.dismissedName, true)
                         if (p == CloudVoice.Provider.Volcengine) Prefs.set(CloudVoice.Provider.VOLC_APP_ID, null)
                         if (p == CloudVoice.Provider.Local) Prefs.set("tts.local.title", null)
-                        for (lang in listOf("zh", "zh-Hans", "zh-Hant", "zh-CN", "zh-TW", "en", "en-US", "en-GB")) {
-                            if (Prefs.string("player.voice.$lang").startsWith("cloud.${p.key}.")) {
+                        for (lang in listOf("zh", "en", "yue")) {
+                            if (Player.savedVoiceId(lang).startsWith("cloud.${p.key}.")) {
                                 Player.saveVoicePreference(lang, "")
                             }
                         }

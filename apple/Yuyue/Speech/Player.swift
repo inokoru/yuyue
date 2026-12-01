@@ -1472,42 +1472,25 @@ final class Player {
     }
 
     nonisolated static func savedVoiceID(for language: String, defaults: UserDefaults = .standard) -> String? {
-        if let exact = defaults.string(forKey: voiceKey(language)), !exact.isEmpty { return exact }
         let key = canonicalLanguage(language)
-        if key != language, let canon = defaults.string(forKey: voiceKey(key)), !canon.isEmpty { return canon }
+        if let canon = defaults.string(forKey: voiceKey(key)), !canon.isEmpty { return canon }
         return nil
     }
 
-    /// Saves or clears the narrator voice preference canonically (clearing stale regional keys such as
-    /// `player.voice.zh-Hans` when saving `zh`) so Settings and Reader never diverge.
+    /// Saves or clears the narrator voice preference under the canonical language key so Settings
+    /// and Reader stay aligned.
     nonisolated static func saveVoicePreference(
         _ voiceID: String?,
         for language: String,
         notify: Bool = true,
         defaults: UserDefaults = .standard
     ) {
-        let canon = canonicalLanguage(language)
+        let key = voiceKey(canonicalLanguage(language))
         let trimmed = voiceID?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let value = (trimmed?.isEmpty == false) ? trimmed : nil
-        let write: (String, String?) -> Void = { key, v in
-            if let v { defaults.set(v, forKey: key) } else { defaults.removeObject(forKey: key) }
-        }
-        if canon == "zh" || canon == "en" {
-            write(voiceKey(canon), value)
-            let variants = canon == "zh"
-                ? ["zh-Hans", "zh-Hant", "zh-CN", "zh-TW", "zh-SG", "cmn"]
-                : ["en-US", "en-GB", "en-AU", "en-CA"]
-            for v in variants where v != canon {
-                defaults.removeObject(forKey: voiceKey(v))
-            }
-            if language != canon, !variants.contains(language) {
-                defaults.removeObject(forKey: voiceKey(language))
-            }
+        if let trimmed, !trimmed.isEmpty {
+            defaults.set(trimmed, forKey: key)
         } else {
-            write(voiceKey(language), value)
-            if !canon.isEmpty, canon != language {
-                write(voiceKey(canon), value)
-            }
+            defaults.removeObject(forKey: key)
         }
         if notify {
             LiveCastCache.shared.invalidateAll()

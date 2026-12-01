@@ -283,7 +283,7 @@ final class AirTrafficTests: XCTestCase {
 
 @MainActor
 struct DramaNarratorTests {
-    @Test func `canonical voice preference clears stale regional variants across settings and reader`() throws {
+    @Test func `canonical voice preference stays aligned across settings and reader`() throws {
         let suite = "app.yuyue.tests.voice-pref-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -296,23 +296,18 @@ struct DramaNarratorTests {
         #expect(Player.canonicalLanguage("en-GB") == "en")
         #expect(Player.canonicalLanguage("ja-JP") == "ja")
 
-        // Simulate legacy Reader write (`player.voice.zh-Hans`) followed by Settings write (`player.voice.zh`).
-        defaults.set("system.com.apple.voice.compact.zh-CN.Tingting", forKey: "player.voice.zh-Hans")
         Player.saveVoicePreference("kokoro.zm_010", for: "zh", notify: false, defaults: defaults)
-
-        #expect(defaults.string(forKey: "player.voice.zh-Hans") == nil)
         #expect(Player.savedVoiceID(for: "zh-Hans", defaults: defaults) == "kokoro.zm_010")
         #expect(Player.savedVoiceID(for: "zh-CN", defaults: defaults) == "kokoro.zm_010")
         #expect(Player.savedVoiceID(for: "zh", defaults: defaults) == "kokoro.zm_010")
         #expect(Player.savedVoiceID(for: "zh-HK", defaults: defaults) == nil)
 
-        // Saving via a regional tag writes canonically and clears other stale regional variants.
-        defaults.set("stale.voice", forKey: "player.voice.zh-CN")
+        // Saving via a regional tag writes canonically under `player.voice.zh`.
         Player.saveVoicePreference("cloud.edge.zh-CN-XiaoxiaoNeural", for: "zh-Hans", notify: false, defaults: defaults)
-        #expect(defaults.string(forKey: "player.voice.zh-CN") == nil)
+        #expect(defaults.string(forKey: "player.voice.zh") == "cloud.edge.zh-CN-XiaoxiaoNeural")
         #expect(Player.savedVoiceID(for: "zh", defaults: defaults) == "cloud.edge.zh-CN-XiaoxiaoNeural")
 
-        // Clearing removes canonical and regional keys alike.
+        // Clearing removes the canonical key.
         Player.saveVoicePreference(nil, for: "zh-Hans", notify: false, defaults: defaults)
         #expect(Player.savedVoiceID(for: "zh-Hans", defaults: defaults) == nil)
         #expect(Player.savedVoiceID(for: "zh", defaults: defaults) == nil)

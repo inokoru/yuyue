@@ -1869,10 +1869,8 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         }
 
         internal fun savedVoiceId(language: String, lookup: (String) -> String = { Prefs.string(it) }): String {
-            val exact = lookup("player.voice.$language")
-            if (exact.isNotEmpty()) return exact
             val canon = canonicalLanguage(language)
-            return if (canon.isNotEmpty() && canon != language) lookup("player.voice.$canon") else ""
+            return if (canon.isNotEmpty()) lookup("player.voice.$canon") else ""
         }
 
         internal fun saveVoicePreference(
@@ -1882,24 +1880,8 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             write: (String, String?) -> Unit = { k, v -> Prefs.set(k, v) },
         ) {
             val canon = canonicalLanguage(language)
-            if (canon == "zh" || canon == "en") {
-                write("player.voice.$canon", voiceId)
-                val variants = if (canon == "zh") {
-                    listOf("zh-Hans", "zh-Hant", "zh-CN", "zh-TW", "zh-SG", "cmn")
-                } else {
-                    listOf("en-US", "en-GB", "en-AU", "en-CA")
-                }
-                for (v in variants) {
-                    if (v != canon) write("player.voice.$v", null)
-                }
-                if (language != canon && language !in variants) {
-                    write("player.voice.$language", null)
-                }
-            } else {
-                write("player.voice.$language", voiceId)
-                if (canon.isNotEmpty() && canon != language) {
-                    write("player.voice.$canon", voiceId)
-                }
+            if (canon.isNotEmpty()) {
+                write("player.voice.$canon", voiceId.ifEmpty { null })
             }
             runCatching { app.yuyue.YuyueApp.instance.library.dramaSynth.invalidateCast(null) }
             if (notify) voicePrefChanged.tryEmit(Unit)

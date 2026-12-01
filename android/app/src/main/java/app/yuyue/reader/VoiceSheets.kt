@@ -390,8 +390,8 @@ fun VoicePickerSheet(
                             route = PickerSubRoute.List
                         },
                         onDeleted = { deletedId ->
-                            for (lang in listOf("zh", "zh-Hans", "zh-Hant", "zh-CN", "zh-TW", "en", "en-US", "en-GB", language)) {
-                                if (Prefs.string("player.voice.$lang") == deletedId) {
+                            for (lang in listOf("zh", "en", "yue", language).map(Player::canonicalLanguage).distinct()) {
+                                if (Player.savedVoiceId(lang) == deletedId) {
                                     Player.saveVoicePreference(lang, "")
                                 }
                             }

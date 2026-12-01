@@ -201,10 +201,10 @@ class PlayerLogicTest {
         assertEquals("kokoro.zf_001", Player.savedVoiceId("zh-CN") { store[it].orEmpty() })
         assertEquals("", Player.savedVoiceId("zh-HK") { store[it].orEmpty() })
 
-        store["player.voice.zh-CN"] = "stale.voice"
         Player.saveVoicePreference("zh-Hans", "kokoro.zm_010") { k, v ->
             if (v.isNullOrEmpty()) store.remove(k) else store[k] = v
         }
+        assertEquals("kokoro.zm_010", store["player.voice.zh"])
         assertEquals("kokoro.zm_010", Player.savedVoiceId("zh-CN") { store[it].orEmpty() })
         assertEquals("kokoro.zm_010", Player.savedVoiceId("zh") { store[it].orEmpty() })
     }
