@@ -68,15 +68,17 @@ public sealed class AudioPlayer : IDisposable
     private readonly Microsoft.UI.Dispatching.DispatcherQueue? _uiQueue;
     private readonly Microsoft.UI.Xaml.DispatcherTimer? _tickTimer;
     private CancellationTokenSource? _cts;
-    private CancellationTokenSource? _prefetchCts;
-    private readonly Dictionary<int, Task<PreparedClip?>> _prefetchTasks = new();
+    private CancellationTokenSource? _cloudPrefetchCts;
+    private readonly Dictionary<int, PrefetchedClip<PreparedClip>> _prefetchTasks = new();
     private readonly object _prefetchLock = new();
     private const int RecentAudioCacheCapacity = 8;
     private readonly Dictionary<string, CachedAudioBytes> _recentAudioCache = new(StringComparer.Ordinal);
     private readonly LinkedList<string> _recentAudioOrder = new();
     private readonly object _recentAudioLock = new();
+    private int _recentAudioGeneration;
     private double _currentRawDurationMs;
     private string? _coverPath;
+    private (string Book, string Chapter, string? Cover)? _publishedMetadata;
 
     private IReadOnlyList<string> _sentences = [];
     private int _currentIndex = -1;
@@ -137,7 +139,10 @@ public sealed class AudioPlayer : IDisposable
     private string? _lastCloudPrefetchVoice;
     private uint? _lastCloudPrefetchSection;
 
-    private sealed record PreparedClip(MediaSource Source, double RawDurationMs);
+    private sealed record PreparedClip(MediaSource Source, double RawDurationMs) : IDisposable
+    {
+        public void Dispose() => Source.Dispose();
+    }
     private sealed record CachedAudioBytes(byte[] Bytes, string ContentType);
 
     public event Action<int, int, bool>? SentenceStarted;
@@ -237,6 +242,8 @@ public sealed class AudioPlayer : IDisposable
                 _loopRangeStart = null;
                 _loopRangeEnd = null;
                 _shadowPauseMode = 0;
+                ClearLookahead();
+                if (_currentRawDurationMs > 0) ScheduleLookahead(_currentIndex + 1);
             }
         }
     }
@@ -1497,6 +1504,20 @@ public sealed class AudioPlayer : IDisposable
         }
     }
 
+    internal bool TrySeekStepSentence(uint section, bool dramaMode, IReadOnlyList<string> sentences, int index)
+    {
+        if (!_stepBySentence || _singleSentenceMode || IsUsingPairedRecording || _cts is null ||
+            _sectionIndex != section || _dramaMode != dramaMode || !ReferenceEquals(sentences, _sentences))
+            return false;
+
+        ExpireSleepTimerIfPastDeadline();
+        _isSleepFading = false;
+        RestoreVolume();
+        _currentIndex = index;
+        ReplayCurrent();
+        return true;
+    }
+
     public void Start(IReadOnlyList<string> sentences, int startIndex)
     {
         StopInternal(notify: false);
@@ -1580,7 +1601,8 @@ public sealed class AudioPlayer : IDisposable
         _playing = false;
         _pausedAtSentenceEnd = false;
         _cts?.Cancel();
-        ClearPrefetch();
+        if (_stepBySentence) ClearLookahead();
+        else ClearPrefetch();
         StopPairedFillTts();
         if (IsUsingPairedRecording) _pairedPausedUtc = DateTime.UtcNow;
         _isSleepFading = false;
@@ -1630,7 +1652,7 @@ public sealed class AudioPlayer : IDisposable
             return;
         }
 
-        if (_player.Source is null)
+        if (_player.Source is null || _currentRawDurationMs <= 0)
         {
             _ = SpeakCurrentAsync();
             return;
@@ -1981,21 +2003,20 @@ public sealed class AudioPlayer : IDisposable
     private string BuildRecentAudioKey(int sentenceIdx, string text) =>
         $"{_sectionIndex}|{(_dramaMode ? "1" : "0")}|{_selectedCloudId}|{_selectedKokoroId}|{_selectedCardId}|{_selectedSystemVoice?.Id}|{sentenceIdx}|{text}";
 
-    private bool TryGetRecentAudio(int sentenceIdx, string text, out CachedAudioBytes cached)
+    private bool TryGetRecentAudio(string key, out CachedAudioBytes cached)
     {
-        string key = BuildRecentAudioKey(sentenceIdx, text);
         lock (_recentAudioLock)
         {
             return _recentAudioCache.TryGetValue(key, out cached!);
         }
     }
 
-    private void PutRecentAudio(int sentenceIdx, string text, byte[] bytes, string contentType)
+    private void PutRecentAudio(string key, int generation, byte[] bytes, string contentType)
     {
         if (bytes.Length <= 44 || bytes.Length > 4 * 1024 * 1024) return;
-        string key = BuildRecentAudioKey(sentenceIdx, text);
         lock (_recentAudioLock)
         {
+            if (generation != _recentAudioGeneration) return;
             if (_recentAudioCache.ContainsKey(key))
             {
                 _recentAudioCache[key] = new CachedAudioBytes(bytes, contentType);
@@ -2015,21 +2036,22 @@ public sealed class AudioPlayer : IDisposable
     {
         lock (_recentAudioLock)
         {
+            _recentAudioGeneration++;
             _recentAudioCache.Clear();
             _recentAudioOrder.Clear();
         }
+        ClearLookahead();
+    }
+
+    private void ClearLookahead()
+    {
         lock (_prefetchLock)
         {
-            _prefetchCts?.Cancel();
-            _prefetchCts?.Dispose();
-            _prefetchCts = null;
-            foreach (var task in _prefetchTasks.Values)
-            {
-                if (task.IsCompletedSuccessfully && task.Result is { } clip)
-                {
-                    try { clip.Source.Dispose(); } catch { }
-                }
-            }
+            _cloudPrefetchCts?.Cancel();
+            _cloudPrefetchCts?.Dispose();
+            _cloudPrefetchCts = null;
+            foreach (var pending in _prefetchTasks.Values)
+                _ = pending.DiscardAsync();
             _prefetchTasks.Clear();
         }
     }
@@ -2043,16 +2065,11 @@ public sealed class AudioPlayer : IDisposable
 
         lock (_prefetchLock)
         {
-            _prefetchCts ??= new CancellationTokenSource();
-            var ct = _prefetchCts.Token;
-
             var stale = _prefetchTasks.Keys.Where(k => k < fromIndex).ToArray();
             foreach (var k in stale)
             {
-                if (_prefetchTasks.Remove(k, out var t) && t.IsCompletedSuccessfully && t.Result is { } clip)
-                {
-                    try { clip.Source.Dispose(); } catch { }
-                }
+                if (_prefetchTasks.Remove(k, out var pending))
+                    _ = pending.DiscardAsync();
             }
 
             int queued = 0;
@@ -2064,39 +2081,36 @@ public sealed class AudioPlayer : IDisposable
                 if (_prefetchTasks.ContainsKey(idx)) continue;
                 int capIdx = idx;
                 string capTxt = txt;
-                _prefetchTasks[capIdx] = PrepareClipAsync(capIdx, capTxt, ct, throwOnError: false, isLookahead: true);
+                _prefetchTasks[capIdx] = new PrefetchedClip<PreparedClip>(
+                    ct => PrepareClipAsync(capIdx, capTxt, ct, isLookahead: true));
             }
         }
     }
 
     private async Task<PreparedClip?> PrepareClipAsync(int sentenceIdx, string text, CancellationToken ct, bool throwOnError = false, bool isLookahead = false)
     {
+        MediaSource? source = null;
         try
         {
-            var src = await SynthesizeMediaSourceAsync(sentenceIdx, text, ct, isLookahead);
-            if (src is null || ct.IsCancellationRequested)
-            {
-                src?.Dispose();
-                return null;
-            }
-            await src.OpenAsync().AsTask(ct);
-            double rawMs = src.Duration is { } d && d > System.TimeSpan.Zero
+            ct.ThrowIfCancellationRequested();
+            source = await SynthesizeMediaSourceAsync(sentenceIdx, text, ct, isLookahead);
+            if (source is null) return null;
+            await source.OpenAsync().AsTask(ct);
+            ct.ThrowIfCancellationRequested();
+            double rawMs = source.Duration is { } d && d > System.TimeSpan.Zero
                 ? d.TotalMilliseconds
                 : Math.Max(800, text.Length * 180.0);
-            if (ct.IsCancellationRequested)
-            {
-                src.Dispose();
-                return null;
-            }
-            return new PreparedClip(src, rawMs);
-        }
-        catch (OperationCanceledException) when (throwOnError)
-        {
-            throw;
+            var clip = new PreparedClip(source, rawMs);
+            source = null;
+            return clip;
         }
         catch when (!throwOnError)
         {
             return null;
+        }
+        finally
+        {
+            source?.Dispose();
         }
     }
 
@@ -2149,11 +2163,14 @@ public sealed class AudioPlayer : IDisposable
         Role[] roles;
         try
         {
-            segs = _library.Core.RoleSentenceSegments(_bookId, sec, (uint)sentenceIdx);
-            if (segs.Length == 0 || segs.All(s => string.IsNullOrEmpty(s.Role))) return null;
             roles = _library.Core.BookRoles(_bookId);
+            if (!_dramaMode && roles.Length == 0) return null;
+            string bookId = _bookId;
+            segs = await Task.Run(() => _library.Core.RoleSentenceSegments(bookId, sec, (uint)sentenceIdx), ct);
+            ct.ThrowIfCancellationRequested();
+            if (segs.Length == 0 || segs.All(s => string.IsNullOrEmpty(s.Role))) return null;
         }
-        catch { return null; }
+        catch (Exception) when (!ct.IsCancellationRequested) { return null; }
 
         var roleMap = roles.ToDictionary(r => r.Name, r => r.Voice);
         bool anyCustomOrDrama = _dramaMode || segs.Any(s => s.Role is not null && roleMap.ContainsKey(s.Role));
@@ -2517,14 +2534,17 @@ public sealed class AudioPlayer : IDisposable
 
     private async Task<MediaSource?> SynthesizeMediaSourceAsync(int sentenceIdx, string text, CancellationToken ct, bool isLookahead = false)
     {
-        if (!_singleSentenceMode && TryGetRecentAudio(sentenceIdx, text, out var cachedAudio))
+        int generation = Volatile.Read(ref _recentAudioGeneration);
+        string? key = _singleSentenceMode ? null : BuildRecentAudioKey(sentenceIdx, text);
+        if (key is not null && TryGetRecentAudio(key, out var cachedAudio))
             return await CreateWavSourceAsync(cachedAudio.Bytes, ct, trimTrailingSilence: false, contentType: cachedAudio.ContentType);
 
         async Task<MediaSource> CacheAndWrapAsync(byte[] rawBytes, bool trimTrailingSilence = true, string contentType = "audio/wav")
         {
+            ct.ThrowIfCancellationRequested();
             byte[] ready = trimTrailingSilence ? TrimExcessTrailingSilence(rawBytes) : rawBytes;
-            if (!_singleSentenceMode)
-                PutRecentAudio(sentenceIdx, text, ready, contentType);
+            if (key is not null)
+                PutRecentAudio(key, generation, ready, contentType);
             return await CreateWavSourceAsync(ready, ct, trimTrailingSilence: false, contentType: contentType);
         }
 
@@ -2551,7 +2571,7 @@ public sealed class AudioPlayer : IDisposable
             if (wav is { Length: > 44 })
             {
                 // Sliding cloud prefetch window ONLY from foreground playback (never duplicate inside ScheduleLookahead!)
-                if (!isLookahead && !_singleSentenceMode && _playing && sentenceIdx + 1 < _sentences.Count)
+                if (!isLookahead && !_stepBySentence && !_singleSentenceMode && _playing && sentenceIdx + 1 < _sentences.Count)
                 {
                     bool alreadyPrefetched = _lastCloudPrefetchSection == _sectionIndex &&
                                              _lastCloudPrefetchVoice == _selectedCloudId &&
@@ -2568,8 +2588,8 @@ public sealed class AudioPlayer : IDisposable
                         CancellationToken prefetchToken;
                         lock (_prefetchLock)
                         {
-                            _prefetchCts ??= new CancellationTokenSource();
-                            prefetchToken = _prefetchCts.Token;
+                            _cloudPrefetchCts ??= new CancellationTokenSource();
+                            prefetchToken = _cloudPrefetchCts.Token;
                         }
                         if (!prefetchToken.IsCancellationRequested)
                         {
@@ -2628,11 +2648,13 @@ public sealed class AudioPlayer : IDisposable
         _cts?.Dispose();
         var cts = new CancellationTokenSource();
         _cts = cts;
+        var token = cts.Token;
+        _currentRawDurationMs = 0;
         try { _player.Pause(); } catch { }
 
         while (_currentIndex >= 0 && _currentIndex < _sentences.Count)
         {
-            if (cts.IsCancellationRequested || !_playing) return;
+            if (token.IsCancellationRequested || !_playing) return;
             var text = _sentences[_currentIndex]?.Trim() ?? "";
             if (string.IsNullOrWhiteSpace(text) || !CardVoiceEngine.PlainSpokenText(text).Any(char.IsLetterOrDigit))
             {
@@ -2643,13 +2665,22 @@ public sealed class AudioPlayer : IDisposable
             try
             {
                 PreparedClip? clip = null;
-                Task<PreparedClip?>? prefetched = null;
+                PrefetchedClip<PreparedClip>? prefetched;
                 lock (_prefetchLock)
                 {
                     _prefetchTasks.Remove(_currentIndex, out prefetched);
+                    if (_stepBySentence)
+                    {
+                        // A jump can leave an unrelated synthesis ahead of the requested sentence.
+                        foreach (int index in _prefetchTasks.Keys.Where(i => i != _currentIndex + 1).ToArray())
+                        {
+                            if (_prefetchTasks.Remove(index, out var obsolete))
+                                _ = obsolete.DiscardAsync();
+                        }
+                    }
                 }
-                bool instantlyReady = (prefetched is { IsCompletedSuccessfully: true })
-                    || (!_singleSentenceMode && TryGetRecentAudio(_currentIndex, text, out _));
+                bool instantlyReady = prefetched?.IsReady == true
+                    || (!_singleSentenceMode && TryGetRecentAudio(BuildRecentAudioKey(_currentIndex, text), out _));
                 if (!instantlyReady)
                 {
                     // Move highlight & subtitle to the target sentence immediately while synthesizing audio.
@@ -2657,11 +2688,11 @@ public sealed class AudioPlayer : IDisposable
                 }
                 if (prefetched is not null)
                 {
-                    try { clip = await prefetched.WaitAsync(cts.Token); } catch { clip = null; }
+                    clip = await prefetched.TakeAsync(token);
                 }
 
-                clip ??= await PrepareClipAsync(_currentIndex, text, cts.Token, throwOnError: true, isLookahead: false);
-                if (cts.IsCancellationRequested || !_playing)
+                clip ??= await PrepareClipAsync(_currentIndex, text, token, throwOnError: true, isLookahead: false);
+                if (token.IsCancellationRequested || !_playing)
                 {
                     clip?.Source.Dispose();
                     return;
@@ -2688,6 +2719,7 @@ public sealed class AudioPlayer : IDisposable
             }
             catch (Exception ex)
             {
+                if (token.IsCancellationRequested) return;
                 // Never silently substitute a single sentence with Windows system robot voice or skip ahead;
                 // pause cleanly on the current sentence and let the listener retry or switch voices explicitly.
                 Pause();
@@ -2792,10 +2824,12 @@ public sealed class AudioPlayer : IDisposable
 
         if (EvaluateSentenceEnd(_stepBySentence, sleepTriggered: false, loopEnabled: false, loopWraps: false) == StepEndOutcome.PauseAtDone)
         {
+            var completedRequest = _cts;
+            if (_currentRawDurationMs <= 0) return;
             int doneDurMs = Math.Max(1, CurrentSentenceDurationMs);
             void FinishStepPause()
             {
-                if (!_playing) return;
+                if (!_playing || !ReferenceEquals(_cts, completedRequest)) return;
                 PauseAtSentenceEnd(doneDurMs);
             }
             if (_uiQueue is not null) _uiQueue.TryEnqueue(FinishStepPause);
@@ -2910,17 +2944,21 @@ public sealed class AudioPlayer : IDisposable
     {
         try
         {
+            var metadata = (_bookTitle, _chapterTitle, _coverPath);
+            if (_publishedMetadata == metadata) return;
             var updater = _player.SystemMediaTransportControls.DisplayUpdater;
             updater.Type = MediaPlaybackType.Music;
             updater.MusicProperties.Title = string.IsNullOrEmpty(_chapterTitle) ? _bookTitle : _chapterTitle;
             updater.MusicProperties.Artist = _bookTitle;
-            if (!string.IsNullOrEmpty(_coverPath) && File.Exists(_coverPath))
+            string? coverPath = _coverPath;
+            if (!string.IsNullOrEmpty(coverPath) && File.Exists(coverPath))
             {
                 _ = Task.Run(async () =>
                 {
                     try
                     {
-                        var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(_coverPath);
+                        var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(coverPath);
+                        if (_coverPath != coverPath) return;
                         updater.Thumbnail = RandomAccessStreamReference.CreateFromFile(file);
                         updater.Update();
                     }
@@ -2928,6 +2966,7 @@ public sealed class AudioPlayer : IDisposable
                 });
             }
             updater.Update();
+            _publishedMetadata = metadata;
         }
         catch { }
     }

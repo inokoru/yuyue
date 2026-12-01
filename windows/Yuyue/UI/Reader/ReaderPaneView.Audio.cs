@@ -78,7 +78,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         if (_disposed) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_disposed) return;
+            if (_disposed || idx != _audio.CurrentSentence) return;
             if (_sleepStopAtPageEnd && _sleepEndPageTarget >= 0 && _layout is not null && _layout.PageOf(idx) > _sleepEndPageTarget)
             {
                 _sleepStopAtPageEnd = false;
@@ -97,7 +97,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 _ = _pager.Current.SetActiveAsync(idx, durMs, 0, playing);
             if (idx >= 0 && idx < _currentSentences.Count)
                 TtsLiveSentenceText.Text = _currentSentences[idx];
-            UpdateTtsBarVisuals();
+            RefreshSleepCountdown();
             StateChanged?.Invoke();
         });
     }
@@ -107,7 +107,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         if (_disposed) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_disposed) return;
+            if (_disposed || idx != _audio.CurrentSentence) return;
             _speakingSentence = idx;
             if (_pager.IsInitialized)
                 _ = _pager.Current.SetActiveAsync(idx, durMs, elapsedMs, playing);
@@ -137,7 +137,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 _ = _pager.Current.SetActiveAsync(idx, durMs, elapsedMs, playing, words);
             if (idx >= 0 && idx < _currentSentences.Count)
                 TtsLiveSentenceText.Text = _currentSentences[idx];
-            UpdateTtsBarVisuals();
+            RefreshSleepCountdown();
             StateChanged?.Invoke();
         });
     }
@@ -159,7 +159,9 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             bool pDark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
             var tc = ThemeHelper.TintColors(_library.Prefs.Tint, pDark);
             ListenBtn.Content = YYIcons.Make("headphones", 14.5, IsAudioPlaying ? ThemeHelper.Brush(tc.Accent) : ThemeHelper.Brush(CurrentPaperChrome?.Ink2 ?? ThemeHelper.Palette(pDark).T2));
-            UpdateTtsBarVisuals();
+            UpdateTtsPlayPauseButton();
+            TtsVoiceLabel.Text = _audio.VoiceName;
+            RefreshSleepCountdown();
             StateChanged?.Invoke();
         });
     }
@@ -273,10 +275,15 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         ReaderRecapAndSleepHelper.ClearSleepReturn(_library, _bookId);
 
         _ttsFollowPage = true;
+        int index = Math.Clamp(startIdx, 0, _currentSentences.Count - 1);
+        if (TtsBarHost.Visibility == Visibility.Visible &&
+            _audio.TrySeekStepSentence(_currentSection, _dramaModeOn, _currentSentences, index))
+            return;
+
         TtsBarHost.Visibility = Visibility.Visible;
         _audio.SetSectionContext(_currentSection, dramaMode: _dramaModeOn);
         _audio.SetMetadata(_detail.Summary.Title, ResolveCurrentChapterTitle(), _detail.Summary.CoverPath);
-        _audio.Start(_currentSentences, Math.Clamp(startIdx, 0, _currentSentences.Count - 1));
+        _audio.Start(_currentSentences, index);
         App.CurrentApp.SetActiveMiniPlayerSource(this);
         if (_audio.StepBySentence && !_library.Prefs.StepGuideSeen && StepGuideHost.Visibility != Visibility.Visible)
             ShowStepGuideRibbon();
@@ -301,10 +308,12 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         else StartListenFromCurrentPage();
     }
 
+    private void UpdateTtsPlayPauseButton() =>
+        TtsPlayPauseBtn.Content = YYIcons.Make(_audio?.IsPlaying == true ? "pause" : "play", 12, ThemeHelper.Brush(Colors.White), filled: true);
+
     private void UpdateTtsBarVisuals()
     {
-        bool playing = _audio?.IsPlaying == true;
-        TtsPlayPauseBtn.Content = YYIcons.Make(playing ? "pause" : "play", 12, ThemeHelper.Brush(Colors.White), filled: true);
+        UpdateTtsPlayPauseButton();
         TtsVoiceLabel.Text = _audio?.VoiceName ?? L10n.T("朗读");
         bool pDark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, pDark);
@@ -364,18 +373,20 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         {
             var sp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
             sp.Children.Add(sleepIcon);
-            sp.Children.Add(L10n.Skip(new TextBlock
+            _sleepTagText = L10n.Skip(new TextBlock
             {
                 Text = sleepTag,
                 FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = accent,
                 VerticalAlignment = VerticalAlignment.Center,
-            }));
+            });
+            sp.Children.Add(_sleepTagText);
             TtsSleepBtn.Content = sp;
         }
         else
         {
+            _sleepTagText = null;
             TtsSleepBtn.Content = sleepIcon;
         }
 
@@ -386,6 +397,14 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 ? L10n.T("按空格开始或暂停朗读 · 支持边听边翻页")
                 : $"{ch} · {L10n.T("按空格开始朗读")}";
         }
+    }
+
+    private TextBlock? _sleepTagText;
+
+    private void RefreshSleepCountdown()
+    {
+        if (_audio.SleepMode == 1 && _sleepTagText is not null)
+            _sleepTagText.Text = FormatActiveSleepTag();
     }
 
     private string? FormatActiveSleepTag()
