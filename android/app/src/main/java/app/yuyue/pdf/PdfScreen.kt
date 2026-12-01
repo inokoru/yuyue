@@ -71,7 +71,10 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.yuyue.design.Icons
@@ -129,6 +132,19 @@ class PdfModel(private val library: Library, val bookID: String, private val con
     private var since = System.currentTimeMillis()
     private var lastTurn = System.currentTimeMillis()
 
+    data class ReadingLine(
+        val page: Int,
+        val sentence: Int,
+        val text: String,
+        val durationMs: Double,
+        val elapsedMs: Double,
+        val atMs: Long,
+        val playing: Boolean,
+    )
+
+    var readingLine by mutableStateOf<ReadingLine?>(null)
+        private set
+
     private var guessed: String? = null
     /** The page text the system can give: from Android 15. */
     val canListen = Build.VERSION.SDK_INT >= 35
@@ -160,8 +176,23 @@ class PdfModel(private val library: Library, val bookID: String, private val con
         var position = runCatching { core.progress(bookID) }.getOrNull()?.position ?: runCatching { core.latestProgress(bookID) }.getOrNull()?.position
         (library.takeIntent(bookID) as? Library.OpenIntent.At)?.let { position = it.position }
         page = (position?.sentence?.toInt() ?: 0).coerceIn(0, maxOf(0, pageCount - 1))
-        player?.onSentence = { spot, _, _, _ -> if (spot.section != page) { page = spot.section; target = spot.section } }
-        player?.onStop = { if (library.listening == bookID) library.listening = null }
+        player?.onSentence = { spot, durMs, elapsedMs, playing ->
+            if (spot.section != page) { page = spot.section; target = spot.section }
+            val lineText = sentences(spot.section).getOrNull(spot.sentence).orEmpty().trim()
+            readingLine = if (lineText.isEmpty()) null else ReadingLine(
+                page = spot.section,
+                sentence = spot.sentence,
+                text = lineText,
+                durationMs = durMs,
+                elapsedMs = elapsedMs,
+                atMs = android.os.SystemClock.elapsedRealtime(),
+                playing = playing,
+            )
+        }
+        player?.onStop = {
+            readingLine = null
+            if (library.listening == bookID) library.listening = null
+        }
         if (failure == null && pageCount > 0) {
             val paperThemeRaw = when {
                 app.yuyue.reader.EInk.on -> "eink"
@@ -428,6 +459,42 @@ private fun Bars(model: PdfModel, close: () -> Unit) {
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(YY.c.card.copy(alpha = 0.96f)).windowInsetsPadding(WindowInsets.navigationBars).padding(vertical = 6.dp),
         ) {
+            model.readingLine?.let { rl ->
+                var nowMs by remember(rl) { mutableStateOf(rl.atMs) }
+                LaunchedEffect(rl) {
+                    while (rl.playing && rl.durationMs > 0) {
+                        delay(50)
+                        nowMs = android.os.SystemClock.elapsedRealtime()
+                    }
+                }
+                val curMs = if (rl.playing) rl.elapsedMs + (nowMs - rl.atMs).coerceAtLeast(0L) else rl.elapsedMs
+                val spokenChars = when {
+                    rl.text.isEmpty() -> 0
+                    rl.durationMs <= 0 -> if (rl.playing) 1 else 0
+                    curMs >= rl.durationMs -> rl.text.length
+                    curMs <= 0 && !rl.playing -> 0
+                    else -> kotlin.math.ceil((curMs / rl.durationMs).coerceIn(0.0, 1.0) * rl.text.length)
+                        .toInt().coerceIn(1, rl.text.length)
+                }
+                Text(
+                    text = buildAnnotatedString {
+                        if (spokenChars > 0) {
+                            withStyle(SpanStyle(color = YY.tint.accent, fontWeight = FontWeight.Medium)) {
+                                append(rl.text.substring(0, spokenChars))
+                            }
+                        }
+                        if (spokenChars < rl.text.length) {
+                            withStyle(SpanStyle(color = YY.c.t2)) {
+                                append(rl.text.substring(spokenChars))
+                            }
+                        }
+                    },
+                    fontSize = 12.5.sp,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
             Row(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = if (model.player != null) 5.dp else 16.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),

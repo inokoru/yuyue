@@ -37,7 +37,7 @@ test('word timing survives seeks and reflow and stays with its sentence', async 
     nextHasWord: false, cleared: true });
 });
 
-test('all five read-aloud highlight styles switch cleanly, default to text, and adapt to dark papers', async ({ page }) => {
+test('all five read-aloud highlight styles progress with the voice, default to text, and adapt to dark papers', async ({ page }) => {
   await page.route('**/book/inkstyles/s/0.html', (route) => route.fulfill({
     contentType: 'text/html',
     body: `<!DOCTYPE html><meta charset="utf-8"><link rel="stylesheet" href="/app/reader.css">
@@ -48,61 +48,119 @@ test('all five read-aloud highlight styles switch cleanly, default to text, and 
   const out = await page.evaluate(() => {
     const y = (window as any).yy;
     const inkColorCss = '--yy-read-l:#B8600E;--yy-read-d:#F0B65E;--yy-read-bg-l:rgba(184,96,14,0.22);--yy-read-bg-d:rgba(240,182,94,0.30)';
+    const readHlText = () =>
+      Array.from(CSS.highlights.get('yy-read-text') ?? [])
+        .map((r) => (r as Range).toString())
+        .join('');
+    const scaleXOf = (sel: string) => {
+      const el = document.querySelector(sel) as HTMLElement | null;
+      if (!el) return -1;
+      const tr = getComputedStyle(el).transform;
+      if (tr === 'none') return 1;
+      const m = tr.match(/matrix\(([^,]+),/);
+      return m ? parseFloat(m[1]) : -1;
+    };
 
-    // 0. Default without data-yy-ink-style is 'text' (vivid cobalt #1F5CC4, zero underline bars).
+    // 0. Before voice speaks (elapsedMs = 0, playing = false): nothing ahead of the voice is colored.
+    y.setActive(0, { durationMs: 2000, playing: false, elapsedMs: 0 });
+    const zeroSpoken = readHlText();
+
+    // 0b. At 25% of sentence (500 / 2000ms): only the first 3 spoken characters ("他说：") are colored;
+    // unspoken remainder keeps clean paper ink.
     y.setActive(0, { durationMs: 2000, playing: false, elapsedMs: 500 });
-    const defaultColor = getComputedStyle(document.querySelector('.s[data-s="0"]')!).color;
+    const quarterSpoken = readHlText();
+    const defaultReadFg = getComputedStyle(document.documentElement).getPropertyValue('--yy-read-fg').trim();
     const defaultBars = document.querySelectorAll('yy-ink > i').length;
     const defaultReadHl = CSS.highlights.has('yy-read-text');
 
-    // 1. text mode on light paper with custom color: computed color is #B8600E.
+    // 0c. At 100% of sentence (2000 / 2000ms): the entire sentence is colored.
+    y.setActive(0, { durationMs: 2000, playing: false, elapsedMs: 2000 });
+    const fullSpoken = readHlText();
+
+    // 1. text mode on light paper with custom color: --yy-read-fg resolves to #B8600E; reduced motion sets full color.
+    y.setActive(0, { durationMs: 2000, playing: false, elapsedMs: 1000 });
     y.applySettings({ inkStyle: 'text', inkColors: inkColorCss });
-    const textLightColor = getComputedStyle(document.querySelector('.s[data-s="0"]')!).color;
+    const halfSpoken = readHlText();
+    const textLightFg = getComputedStyle(document.documentElement).getPropertyValue('--yy-read-fg').trim();
     const textBars = document.querySelectorAll('yy-ink > i').length;
     const hasReadHl = CSS.highlights.has('yy-read-text');
 
-    // 2. switch paper to dark: computed color adapts to #F0B65E automatically.
+    // 2. switch paper to dark: --yy-read-fg adapts to #F0B65E automatically.
     y.applySettings({ paper: 'dark' });
-    const textDarkColor = getComputedStyle(document.querySelector('.s[data-s="0"]')!).color;
+    const textDarkFg = getComputedStyle(document.documentElement).getPropertyValue('--yy-read-fg').trim();
 
-    // 3. fill mode: rounded boxes behind text in yy-ink.yy-ink-fill, text stays clean paper ink.
-    y.applySettings({ paper: 'plain', inkStyle: 'fill' });
-    const fillBoxes = document.querySelectorAll('yy-ink.yy-ink-fill > i.yy-ink-box').length;
+    // 2b. Default paper-adaptive warm yellow fill when inkColors is cleared (matches official website #FBE7A0 / #EFE3B8).
+    y.applySettings({ paper: 'plain', inkStyle: 'fill', inkColors: null });
+    const defaultPlainFillBg = getComputedStyle(document.documentElement).getPropertyValue('--yy-read-bg').trim();
+    y.applySettings({ paper: 'kami' });
+    const defaultKamiFillBg = getComputedStyle(document.documentElement).getPropertyValue('--yy-read-bg').trim();
+    y.applySettings({ paper: 'kaminight' });
+    const defaultNightFillBg = getComputedStyle(document.documentElement).getPropertyValue('--yy-read-bg').trim();
+
+    // 3. fill mode with custom inkColors: animated bars in yy-ink.yy-ink-fill grow (~0.5 at 1000/2000ms), 3px un-squashed clip.
+    y.applySettings({ paper: 'plain', inkStyle: 'fill', inkColors: inkColorCss });
+    const fillClips = document.querySelectorAll('yy-ink.yy-ink-fill > u.yy-ink-clip').length;
+    const fillBars = document.querySelectorAll('yy-ink.yy-ink-fill i.yy-ink-bar').length;
+    const fillPreBoxes = document.querySelectorAll('yy-ink.yy-ink-fill i.yy-ink-box').length;
+    const fillMidScale = scaleXOf('yy-ink.yy-ink-fill i.yy-ink-bar');
     const fillReadHl = CSS.highlights.has('yy-read-text');
 
-    // 4. sweep mode: soft base + animated sweep bar.
+    // 4. sweep mode: luminous sweep bar grows with audio progress (~0.5 at 1000/2000ms), zero static pre-highlight base.
     y.applySettings({ inkStyle: 'sweep' });
-    const sweepBase = document.querySelectorAll('yy-ink.yy-ink-sweep > i.yy-ink-base').length;
-    const sweepBars = document.querySelectorAll('yy-ink.yy-ink-sweep > i.yy-ink-bar').length;
+    const sweepBase = document.querySelectorAll('yy-ink.yy-ink-sweep i.yy-ink-base').length;
+    const sweepBars = document.querySelectorAll('yy-ink.yy-ink-sweep i.yy-ink-bar').length;
+    const sweepMidScale = scaleXOf('yy-ink.yy-ink-sweep i.yy-ink-bar');
 
-    // 5. line mode: classic sweeping underline bars.
+    // 5. focus mode (normal motion): dims non-active sentence while active focus bar + text highlight grow with voice (~0.5).
+    y.applySettings({ inkStyle: 'focus' });
+    const focusBars = document.querySelectorAll('yy-ink.yy-ink-focus i.yy-ink-bar').length;
+    const focusMidScale = scaleXOf('yy-ink.yy-ink-focus i.yy-ink-bar');
+    const focusHalfSpoken = readHlText();
+
+    // 6. line mode: classic sweeping underline bars (~0.5 at 1000/2000ms).
     y.applySettings({ inkStyle: 'line' });
     const lineBars = document.querySelectorAll('yy-ink > i').length;
+    const lineMidScale = scaleXOf('yy-ink > i');
 
-    // 6. focus mode: data-yy-reading="1" dims non-active sentence, keeps active at opacity 1.
+    // 7. focus mode with reduced motion: static full box, dims non-active sentence, keeps active at opacity 1.
     y.applySettings({ inkStyle: 'focus', motion: 'reduced' });
     const activeOpacity = getComputedStyle(document.querySelector('.s[data-s="0"]')!).opacity;
     const otherOpacity = getComputedStyle(document.querySelector('.s[data-s="1"]')!).opacity;
     const readingOn = document.documentElement.getAttribute('data-yy-reading');
 
-    // 7. clearing active removes data-yy-reading and yy-read-text.
+    // 8. clearing active removes data-yy-reading and yy-read-text.
     y.setActive(null);
     const readingOff = document.documentElement.getAttribute('data-yy-reading');
     const clearedHl = !CSS.highlights.has('yy-read-text');
 
     return {
-      defaultColor,
+      zeroSpoken,
+      quarterSpoken,
+      halfSpoken,
+      fullSpoken,
+      defaultReadFg,
       defaultBars,
       defaultReadHl,
-      textLightColor,
-      textDarkColor,
+      textLightFg,
+      textDarkFg,
       textBars,
       hasReadHl,
-      fillBoxes,
+      defaultPlainFillBg,
+      defaultKamiFillBg,
+      defaultNightFillBg,
+      fillClips,
+      fillBars,
+      fillPreBoxes,
+      fillMidScale,
       fillReadHl,
       sweepBase,
       sweepBars,
+      sweepMidScale,
+      focusBars,
+      focusMidScale,
+      focusHalfSpoken,
       lineBars,
+      lineMidScale,
       activeOpacity,
       otherOpacity,
       readingOn,
@@ -110,23 +168,103 @@ test('all five read-aloud highlight styles switch cleanly, default to text, and 
       clearedHl,
     };
   });
-  expect(out.defaultColor).toBe('rgb(31, 92, 196)');
+  expect(out.zeroSpoken).toBe('');
+  expect(out.quarterSpoken).toBe('他说：');
+  expect(out.halfSpoken).toBe('他说：“我买');
+  expect(out.fullSpoken).toBe('他说：“我买几个橘子去。');
+  expect(out.defaultReadFg.toUpperCase()).toBe('#1F5CC4');
   expect(out.defaultBars).toBe(0);
   expect(out.defaultReadHl).toBe(true);
-  expect(out.textLightColor).toBe('rgb(184, 96, 14)');
-  expect(out.textDarkColor).toBe('rgb(240, 182, 94)');
+  expect(out.textLightFg.toUpperCase()).toBe('#B8600E');
+  expect(out.textDarkFg.toUpperCase()).toBe('#F0B65E');
   expect(out.textBars).toBe(0);
   expect(out.hasReadHl).toBe(true);
-  expect(out.fillBoxes).toBeGreaterThan(0);
+  expect(out.defaultPlainFillBg).toContain('251, 231, 160');
+  expect(out.defaultKamiFillBg).toContain('239, 227, 184');
+  expect(out.defaultNightFillBg).toContain('233, 210, 140');
+  expect(out.fillClips).toBeGreaterThan(0);
+  expect(out.fillBars).toBeGreaterThan(0);
+  expect(out.fillPreBoxes).toBe(0);
+  expect(out.fillMidScale).toBeGreaterThan(0.35);
+  expect(out.fillMidScale).toBeLessThan(0.65);
   expect(out.fillReadHl).toBe(false);
-  expect(out.sweepBase).toBeGreaterThan(0);
+  expect(out.sweepBase).toBe(0);
   expect(out.sweepBars).toBeGreaterThan(0);
+  expect(out.sweepMidScale).toBeGreaterThan(0.35);
+  expect(out.sweepMidScale).toBeLessThan(0.65);
+  expect(out.focusBars).toBeGreaterThan(0);
+  expect(out.focusMidScale).toBeGreaterThan(0.35);
+  expect(out.focusMidScale).toBeLessThan(0.65);
+  expect(out.focusHalfSpoken).toBe('他说：“我买');
   expect(out.lineBars).toBeGreaterThan(0);
+  expect(out.lineMidScale).toBeGreaterThan(0.35);
+  expect(out.lineMidScale).toBeLessThan(0.65);
   expect(out.activeOpacity).toBe('1');
   expect(parseFloat(out.otherOpacity)).toBeLessThan(0.4);
   expect(out.readingOn).toBe('1');
   expect(out.readingOff).toBeNull();
   expect(out.clearedHl).toBe(true);
+});
+
+test('translation-only mode progressively highlights <yy-tr> as each source sentence is spoken', async ({ page }) => {
+  await page.route('**/book/tr-ink/s/0.html', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<!DOCTYPE html><meta charset="utf-8"><link rel="stylesheet" href="/app/reader.css">
+      <main id="yy-content"><p><span class="s" data-s="0">First sentence. </span><span class="s" data-s="1">Second sentence.</span></p></main>
+      <script src="/app/reader.js"></script>`,
+  }));
+  await open(page, 'tr-ink/s/0.html');
+  const out = await page.evaluate(() => {
+    const y = (window as any).yy;
+    y.setTranslations([{ last: 1, text: '第一句译文。第二句译文。', lang: 'zh-Hans' }], true);
+    const readHlText = () =>
+      Array.from(CSS.highlights.get('yy-read-text') ?? [])
+        .map((r) => (r as Range).toString())
+        .join('');
+
+    // Halfway through sentence 0 of 2 -> 25% of the translated paragraph ("第一句").
+    y.setActive(0, { durationMs: 1000, elapsedMs: 500, playing: false });
+    const s0Mid = readHlText();
+
+    // End of sentence 0 -> 50% of the translated paragraph ("第一句译文。").
+    y.setActive(0, { durationMs: 1000, elapsedMs: 1000, playing: false });
+    const s0End = readHlText();
+
+    // End of sentence 1 -> 100% of the translated paragraph.
+    y.setActive(1, { durationMs: 1000, elapsedMs: 1000, playing: false });
+    const s1End = readHlText();
+
+    return { s0Mid, s0End, s1End };
+  });
+  expect(out.s0Mid).toBe('第一句');
+  expect(out.s0End).toBe('第一句译文。');
+  expect(out.s1End).toBe('第一句译文。第二句译文。');
+});
+
+test('bubble mode keeps progressive read-aloud highlight visible inside dialogue bubbles', async ({ page }) => {
+  await page.route('**/book/bubble-ink/s/0.html', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<!DOCTYPE html><meta charset="utf-8"><link rel="stylesheet" href="/app/reader.css">
+      <main id="yy-content"><p><span class="s" data-s="0">宝玉笑道：“妹妹今日气色好。”</span></p></main>
+      <script src="/app/reader.js"></script>`,
+  }));
+  await open(page, 'bubble-ink/s/0.html');
+  const out = await page.evaluate(() => {
+    const y = (window as any).yy;
+    y.setBubbles([
+      { first: 0, last: 0, start: 4, end: 15, who: '宝玉', avatar: '宝', color: '#3B6CB7', right: false },
+    ]);
+    y.applySettings({ inkStyle: 'fill' });
+    y.setActive(0, { durationMs: 2000, elapsedMs: 1000, playing: false });
+    const bu = document.querySelector('#yy-content .yy-bq-bu') as HTMLElement | null;
+    const buBg = bu ? getComputedStyle(bu).backgroundColor : '';
+    const fillBars = document.querySelectorAll('yy-ink.yy-ink-fill i.yy-ink-bar').length;
+    return { hasBubble: !!bu, buBg, fillBars };
+  });
+  expect(out.hasBubble).toBe(true);
+  // Translucent rgba(...) so z-index:-1 <yy-ink> bars shine through behind crisp bubble text.
+  expect(out.buBg.startsWith('rgba(') || out.buBg.includes('/')).toBe(true);
+  expect(out.fillBars).toBeGreaterThan(0);
 });
 
 test('color layers highlight multi-sentence quotes, render tint boxes, and respect read-aloud priority', async ({ page }) => {

@@ -1,14 +1,16 @@
-// Read-aloud active sentence highlighting (contract §7):
-//   - text  (文字变色, default): active sentence text turns vivid `--yy-read-fg` (zero underline).
-//   - fill  (底色高亮):          soft rounded translucent highlighter wash behind crisp book ink.
-//   - sweep (流光扫读):          soft sentence footprint + smooth GPU-composited wash sweeping across.
-//   - focus (聚光专注):          gently dims surrounding sentences while keeping the active sentence crisp.
+// Read-aloud active sentence highlighting (contract §7).
+// Every highlight style strictly follows the voice ("读到哪里，高亮就在哪里"):
+//   - text  (文字变色, default): spoken characters turn vivid `--yy-read-fg` as the voice reaches them.
+//   - fill  (底色高亮):          rounded translucent highlighter wash grows behind spoken words (`scaleX(0 -> 1)`).
+//   - sweep (流光扫读):          luminous leading-edge wash sweeps across spoken words (`scaleX(0 -> 1)`).
+//   - focus (聚光专注):          gently dims surrounding sentences while focus highlight grows with the voice.
 //   - line  (墨线):              2px sweeping underline growing on the compositor (`scaleX(0 -> 1)`).
 //
-// In every mode, line-box geometry predicts when the reading head crosses onto another page so
-// `activePage` auto-page-turning stays identical regardless of highlight style.
+// In every mode (including paginated, scrolled, bubbles, and translation-only), line-box geometry
+// predicts when the reading head crosses onto another page so `activePage` stays in lockstep.
 
 import { post } from './bridge';
+import { translationBlockOf } from './foreign';
 import { fragmentsOf, pageOfRect, state } from './layout';
 import { Highlight as HighlightCtor, lineBoxes, registry, textNodes } from './marks';
 
@@ -21,11 +23,20 @@ interface Bar {
   anim: Animation | null;
 }
 
+interface TextRun {
+  node: Text;
+  start: number;
+  end: number;
+  units: number[] | null;
+}
+
 let active: number | null = null;
 let activeEls: HTMLElement[] = [];
 let bars: Bar[] = [];
 let inkLayer: HTMLElement | null = null;
 let total = 0;
+let spanScale = 1;
+let spanIndex = 0;
 let playing = false;
 let full = false;
 let currentStyle: InkStyle = 'text';
@@ -35,6 +46,12 @@ let at = 0;
 let events: { t: number; page: number }[] = [];
 let timers: number[] = [];
 let postedPage = -1;
+
+// Progressive spoken-character state for `text` (and custom-colored `focus`).
+let readTextRuns: TextRun[] = [];
+let readTextTotal = 0;
+let readTextShown = -1;
+let readTextTimer = 0;
 
 const now = (): number => (typeof window.performance?.now === 'function' ? window.performance.now() : Date.now());
 const reducedMotion =
@@ -48,9 +65,25 @@ function inkStyle(): InkStyle {
   return 'text';
 }
 
+function wantsReadText(style: InkStyle): boolean {
+  if (style === 'text') return true;
+  if (style === 'focus') {
+    return !!document.documentElement.style.getPropertyValue('--yy-read-l').trim();
+  }
+  return false;
+}
+
 export function elapsed(): number {
   const e = playing ? base + (now() - at) : base;
   return Math.max(0, Math.min(total, e));
+}
+
+function visualTotal(): number {
+  return total * spanScale;
+}
+
+function visualElapsed(): number {
+  return total * spanIndex + elapsed();
 }
 
 function spokenLength(el: Element): number {
@@ -89,38 +122,129 @@ function clearTimers(): void {
   timers = [];
 }
 
-function setReadHighlight(s: number | null): void {
+function buildTextRuns(nodes: Text[]): { runs: TextRun[]; length: number } {
+  const runs: TextRun[] = [];
+  let length = 0;
+  for (const node of nodes) {
+    const text = node.data;
+    if (!text) continue;
+    let units: number[] | null = null;
+    if (/[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text)) {
+      units = [0];
+      for (const ch of text) units.push(units[units.length - 1] + ch.length);
+    }
+    const start = length;
+    length += units ? units.length - 1 : text.length;
+    runs.push({ node, start, end: length, units });
+  }
+  return { runs, length };
+}
+
+function stopReadText(): void {
+  if (readTextTimer) clearTimeout(readTextTimer);
+  readTextTimer = 0;
+  readTextRuns = [];
+  readTextTotal = 0;
+  readTextShown = -1;
+  registry()?.delete('yy-read-text');
+}
+
+function computeSpokenChars(ve: number, vTotal: number): { chars: number; nextInMs: number } {
+  const n = readTextTotal;
+  if (n <= 0) return { chars: 0, nextInMs: -1 };
+  if (full || ve >= vTotal) return { chars: n, nextInMs: -1 };
+  if (ve <= 0 && !playing) return { chars: 0, nextInMs: -1 };
+
+  if (spanScale === 1 && lastWords && lastWords.length >= 2) {
+    const segs: { c0: number; c1: number; t0: number; t1: number }[] = [];
+    const firstC = Math.max(0, Math.min(n, Math.floor(lastWords[0])));
+    const firstT = Math.max(0, lastWords[1]);
+    if (firstT > 0 && firstC > 0) {
+      segs.push({ c0: 0, c1: firstC, t0: 0, t1: firstT });
+    }
+    for (let k = 0; k + 1 < lastWords.length; k += 2) {
+      const c0 = Math.max(0, Math.min(n, Math.floor(lastWords[k])));
+      const c1 = Math.max(c0, Math.min(n, k + 2 < lastWords.length ? Math.floor(lastWords[k + 2]) : n));
+      const t0 = Math.max(0, lastWords[k + 1]);
+      const t1 = Math.max(t0 + 1, k + 3 < lastWords.length ? lastWords[k + 3] : vTotal);
+      segs.push({ c0, c1, t0, t1 });
+    }
+    for (const seg of segs) {
+      if (ve < seg.t0) {
+        return { chars: seg.c0, nextInMs: Math.max(16, seg.t0 - ve) };
+      }
+      if (ve < seg.t1) {
+        const spanC = seg.c1 - seg.c0;
+        const spanT = Math.max(1, seg.t1 - seg.t0);
+        if (spanC <= 0) return { chars: seg.c1, nextInMs: Math.max(16, seg.t1 - ve) };
+        const frac = Math.min(1, Math.max(0, (ve - seg.t0) / spanT));
+        const local = ve <= seg.t0 ? 1 : Math.min(spanC, Math.max(1, Math.ceil(frac * spanC)));
+        const chars = Math.min(n, seg.c0 + local);
+        const nextAt = seg.t0 + (local / spanC) * spanT;
+        return { chars, nextInMs: chars < n ? Math.max(16, nextAt - ve) : -1 };
+      }
+    }
+    return { chars: n, nextInMs: -1 };
+  }
+
+  const dur = Math.max(1, vTotal);
+  const frac = Math.min(1, Math.max(0, ve / dur));
+  const chars = ve <= 0 ? 1 : Math.min(n, Math.max(1, Math.ceil(frac * n)));
+  const nextAt = (chars / n) * dur;
+  return { chars, nextInMs: chars < n ? Math.max(16, nextAt - ve) : -1 };
+}
+
+function showReadText(): void {
+  if (readTextTimer) {
+    clearTimeout(readTextTimer);
+    readTextTimer = 0;
+  }
   const reg = registry();
-  if (!reg) return;
-  if (s == null || !HighlightCtor) {
-    reg.delete('yy-read-text');
-    return;
+  if (!reg || !HighlightCtor || !wantsReadText(currentStyle)) return;
+  const { chars, nextInMs } = computeSpokenChars(visualElapsed(), visualTotal());
+  if (chars !== readTextShown) {
+    readTextShown = chars;
+    const ranges: Range[] = [];
+    if (chars > 0) {
+      for (const run of readTextRuns) {
+        if (run.start >= chars) break;
+        const localEnd = Math.min(run.end - run.start, chars - run.start);
+        if (localEnd <= 0) continue;
+        const uEnd = run.units ? run.units[localEnd] : localEnd;
+        if (uEnd <= 0) continue;
+        const r = document.createRange();
+        r.setStart(run.node, 0);
+        r.setEnd(run.node, uEnd);
+        ranges.push(r);
+      }
+    }
+    const hl = (ranges.length ? new HighlightCtor(...ranges) : new HighlightCtor()) as unknown as { priority?: number };
+    try {
+      hl.priority = 50;
+    } catch {
+      // Ignore on engines without writable priority.
+    }
+    reg.set('yy-read-text', hl);
   }
-  const nodes = textNodes(s);
-  const ranges: Range[] = [];
-  for (const t of nodes) {
-    if (!t.data.length) continue;
-    const r = document.createRange();
-    r.selectNodeContents(t);
-    ranges.push(r);
+  if (playing && !full && nextInMs >= 0) {
+    readTextTimer = window.setTimeout(showReadText, nextInMs);
   }
-  if (!ranges.length) {
-    reg.delete('yy-read-text');
-    return;
-  }
-  const hl = new HighlightCtor(...ranges) as unknown as { priority?: number };
-  try {
-    hl.priority = 50;
-  } catch {
-    // Ignore on engines without writable priority.
-  }
-  reg.set('yy-read-text', hl);
+}
+
+function startReadText(nodes: Text[]): void {
+  stopReadText();
+  if (!wantsReadText(currentStyle)) return;
+  if (!HighlightCtor || !registry()) return;
+  const built = buildTextRuns(nodes);
+  readTextRuns = built.runs;
+  readTextTotal = built.length;
+  showReadText();
 }
 
 function teardown(): void {
   clearTimers();
   stopWords();
-  setReadHighlight(null);
+  stopReadText();
   document.documentElement.removeAttribute('data-yy-reading');
   for (const b of bars) if (b.anim) b.anim.cancel();
   bars = [];
@@ -128,7 +252,7 @@ function teardown(): void {
     inkLayer.textContent = '';
     inkLayer.classList.remove('yy-ink-lite', 'yy-ink-fill', 'yy-ink-sweep', 'yy-ink-focus');
   }
-  for (const el of activeEls) el.classList.remove('yy-ink', 'yy-ink-full', 'yy-ink-lite');
+  for (const el of activeEls) el.classList.remove('yy-ink', 'yy-ink-full', 'yy-ink-lite', 'yy-tr-ink');
   activeEls = [];
   events = [];
 }
@@ -329,6 +453,8 @@ export function setActive(s: number | null, opts?: ActiveOptions | null): void {
     active = null;
     lastWords = null;
     total = 0;
+    spanScale = 1;
+    spanIndex = 0;
     base = 0;
     postedPage = -1;
     return;
@@ -346,12 +472,16 @@ export function setActive(s: number | null, opts?: ActiveOptions | null): void {
     base = Math.min(dur, e);
     at = now();
     playing = play;
-    for (const g of bars) sync(g, base);
+    const ve = visualElapsed();
+    for (const g of bars) sync(g, ve);
     schedule();
     const times = o.words;
     if (times !== undefined && !sameTiming(times, lastWords)) {
-      startWords(frags, times);
-    } else if (words.length) showWord();
+      startWords(spanScale === 1 ? frags : [], times);
+    } else if (words.length) {
+      showWord();
+    }
+    if (wantsReadText(currentStyle)) showReadText();
     emit(pageAt(base));
     return;
   }
@@ -359,42 +489,57 @@ export function setActive(s: number | null, opts?: ActiveOptions | null): void {
   build(s, dur, e, play, o.words === undefined && s === active ? lastWords : o.words ?? null);
 }
 
+function textNodesIn(el: Element): Text[] {
+  const out: Text[] = [];
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+  for (let t = w.nextNode(); t; t = w.nextNode()) out.push(t as Text);
+  return out;
+}
+
 function build(s: number, dur: number, e: number, play: boolean, list: number[] | null, announce = true): void {
   teardown();
-  const frags = fragmentsOf(s);
+  const rawFrags = fragmentsOf(s);
+  const tr = rawFrags.every((f) => f.getClientRects().length === 0) ? translationBlockOf(s) : null;
+  const frags = tr ? [tr.el] : rawFrags;
+  spanScale = tr ? Math.max(1, tr.last - tr.first + 1) : 1;
+  spanIndex = tr ? Math.max(0, Math.min(spanScale - 1, s - tr.first)) : 0;
+
   const lens = frags.map(spokenLength);
   const chars = lens.reduce((a, b) => a + b, 0);
   active = s;
-  activeEls = frags.slice();
+  activeEls = tr ? [...rawFrags, tr.el] : frags.slice();
   total = dur;
   base = Math.min(dur, e);
   at = now();
   playing = play;
   full = useFull();
   currentStyle = inkStyle();
+  const hasHighlightApi = !!(HighlightCtor && registry());
   document.documentElement.setAttribute('data-yy-reading', '1');
-  for (const el of frags) {
+  if (tr) tr.el.classList.add('yy-tr-ink');
+  for (const el of rawFrags) {
     el.classList.add('yy-ink');
-    if (full && currentStyle === 'line') el.classList.add('yy-ink-full');
+    if ((full || !hasHighlightApi) && (currentStyle === 'line' || currentStyle === 'text')) {
+      el.classList.add('yy-ink-full');
+    }
+  }
+  if (tr && (full || !hasHighlightApi) && (currentStyle === 'line' || currentStyle === 'text')) {
+    tr.el.classList.add('yy-ink', 'yy-ink-full');
   }
 
   let acc = 0;
+  const vDur = visualTotal();
+  const sentenceOffsetMs = dur * spanIndex;
   const h = inkHeightPx();
   const dx = window.pageXOffset;
   const dy = window.pageYOffset;
   const out = document.createDocumentFragment();
   const useBoxes = currentStyle === 'fill' || currentStyle === 'sweep' || currentStyle === 'focus';
 
-  if (currentStyle === 'text') {
-    setReadHighlight(s);
-  } else if (currentStyle === 'focus' && document.documentElement.style.getPropertyValue('--yy-read-l').trim()) {
-    setReadHighlight(s);
-  }
-
   frags.forEach((el, i) => {
     const share = chars > 0 ? lens[i] / chars : 1 / frags.length;
-    const segStart = dur * acc;
-    const segDur = Math.max(1, dur * share);
+    const segStart = vDur * acc;
+    const segDur = Math.max(1, vDur * share);
     acc += share;
 
     if (useBoxes) {
@@ -407,29 +552,30 @@ function build(s: number, dur: number, e: number, play: boolean, list: number[] 
         const bh = b.bottom - b.top;
         const boxStart = segStart + (sum > 0 ? (segDur * before) / sum : 0);
         const boxDur = Math.max(1, sum > 0 ? (segDur * w) / sum : segDur);
-        const last = events[events.length - 1];
-        if (!last || last.page !== b.page) events.push({ t: boxStart, page: b.page });
+        if (boxStart + boxDur >= sentenceOffsetMs && boxStart <= sentenceOffsetMs + dur) {
+          const localStart = Math.max(0, boxStart - sentenceOffsetMs);
+          const last = events[events.length - 1];
+          if (!last || last.page !== b.page) events.push({ t: localStart, page: b.page });
+        }
         before += w;
 
-        const padX = 2;
-        const padY = 1.5;
+        const padX = 3;
+        const padY = 1;
         const cssRect = `left:${b.left + dx - padX}px;top:${b.top + dy - padY}px;width:${w + padX * 2}px;height:${bh + padY * 2}px`;
-        if (currentStyle === 'fill' || currentStyle === 'focus' || (currentStyle === 'sweep' && full)) {
+        if (full) {
           const box = document.createElement('i');
           box.className = 'yy-ink-box';
           box.style.cssText = cssRect;
           out.appendChild(box);
-        } else if (currentStyle === 'sweep') {
-          const baseBox = document.createElement('i');
-          baseBox.className = 'yy-ink-base';
-          baseBox.style.cssText = cssRect;
-          out.appendChild(baseBox);
-
-          const sweepBar = document.createElement('i');
-          sweepBar.className = 'yy-ink-bar';
-          sweepBar.style.cssText = cssRect;
-          out.appendChild(sweepBar);
-          bars.push({ el: sweepBar, start: boxStart, dur: boxDur, anim: null });
+        } else {
+          const clip = document.createElement('u');
+          clip.className = 'yy-ink-clip';
+          clip.style.cssText = cssRect;
+          const bar = document.createElement('i');
+          bar.className = 'yy-ink-bar';
+          clip.appendChild(bar);
+          out.appendChild(clip);
+          bars.push({ el: bar, start: boxStart, dur: boxDur, anim: null });
         }
       }
     } else {
@@ -445,8 +591,11 @@ function build(s: number, dur: number, e: number, play: boolean, list: number[] 
       for (const b of boxes) {
         const boxStart = segStart + (sum > 0 ? (segDur * before) / sum : 0);
         const boxDur = Math.max(1, sum > 0 ? (segDur * b.w) / sum : segDur);
-        const last = events[events.length - 1];
-        if (!last || last.page !== b.page) events.push({ t: boxStart, page: b.page });
+        if (boxStart + boxDur >= sentenceOffsetMs && boxStart <= sentenceOffsetMs + dur) {
+          const localStart = Math.max(0, boxStart - sentenceOffsetMs);
+          const last = events[events.length - 1];
+          if (!last || last.page !== b.page) events.push({ t: localStart, page: b.page });
+        }
         before += b.w;
         if (currentStyle === 'line' && !full) {
           const bar = document.createElement('i');
@@ -473,9 +622,11 @@ function build(s: number, dur: number, e: number, play: boolean, list: number[] 
       });
     }
   }
-  for (const g of bars) sync(g, base);
+  const ve = visualElapsed();
+  for (const g of bars) sync(g, ve);
   schedule();
-  startWords(frags, list);
+  startWords(tr ? [] : rawFrags, list);
+  startReadText(tr ? textNodesIn(tr.el) : textNodes(s));
   const page = pageAt(base);
   if (announce) emit(page);
   else if (page >= 0) postedPage = page;
@@ -490,9 +641,11 @@ export function setPlaying(p: boolean): void {
   base = elapsed();
   at = now();
   playing = !!p;
-  for (const g of bars) sync(g, base);
+  const ve = visualElapsed();
+  for (const g of bars) sync(g, ve);
   schedule();
   if (words.length) showWord();
+  if (wantsReadText(currentStyle)) showReadText();
 }
 
 /** Builds the active highlight again on the sentence's new fragments, after the content was rebuilt (气泡). */

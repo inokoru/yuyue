@@ -875,16 +875,16 @@ final class ReaderModel {
         // still keeps up with the sentence it's about at.
         if let player, player.narrated, player.guide?.chapterOnly(spot.section) == true {
             pager.clearInk()
-            followSpoken(spot, spotChanged: spotChanged)
+            followSpoken(spot, spotChanged: spotChanged, elapsedMs: elapsedMs)
             return
         }
         pager.setInk(section: spot.section, sentence: spot.sentence, durationMs: durationMs, elapsedMs: elapsedMs, playing: playing, words: wordTimes(spot))
-        followSpoken(spot, spotChanged: spotChanged)
+        followSpoken(spot, spotChanged: spotChanged, elapsedMs: elapsedMs)
     }
 
     /// Brings `spot` into view when following the voice: crosses chapters, turns pages in paginated
     /// mode, and scrolls to the sentence in scrolled mode.
-    private func followSpoken(_ spot: Player.Spot, spotChanged: Bool) {
+    private func followSpoken(_ spot: Player.Spot, spotChanged: Bool, elapsedMs: Double) {
         guard following else { return }
         if spot.section != pager.current?.section {
             pager.show(section: spot.section, target: .sentence(spot.sentence, align: .third), animated: !pager.reduceMotion)
@@ -896,7 +896,7 @@ final class ReaderModel {
                 guard self?.pager.current === current, current.section == section else { return }
                 await current.go(to: .sentence(target, align: .third), animated: animated)
             }
-        } else if settings.mode == .paginated, let current = pager.current, let layout = current.layout {
+        } else if settings.mode == .paginated, spotChanged, elapsedMs <= 0, let current = pager.current, let layout = current.layout {
             let targetPage = layout.page(of: spot.sentence)
             if targetPage != current.page {
                 pager.turn(to: targetPage, animated: !pager.reduceMotion)

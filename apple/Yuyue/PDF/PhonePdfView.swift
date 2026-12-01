@@ -265,7 +265,7 @@ private struct PdfPhonePages: UIViewRepresentable {
         }
         if c.reading != model.reading {
             c.reading = model.reading
-            if let r = model.reading, let page = model.document?.page(at: r.page), let line = page.selection(for: r.range) {
+            if let r = model.reading, r.range.length > 0, let page = model.document?.page(at: r.page), let line = page.selection(for: r.range) {
                 line.color = UIColor.tintColor.withAlphaComponent(0.22)
                 view.highlightedSelections = [line]
             } else {

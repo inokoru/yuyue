@@ -186,16 +186,19 @@ number of CSS pixels past the section boundary.
 ## 7. Read-aloud highlight (朗读高亮)
 
 Controlled by `data-yy-ink-style` and optional `--yy-read-l`/`--yy-read-d`/`--yy-read-bg-l`/`--yy-read-bg-d`
-(resolved by core's `resolve_color_pair`, automatically adapting to light, dark, and e-ink papers):
+(resolved by core's `resolve_color_pair`, automatically adapting to light, dark, and e-ink papers).
+**Universal rule ("读到哪里，高亮就在哪里"):** every highlight style and every reading layout mode
+(`paginated`, `scrolled`, `bubbles`, `bilingual`, `translation-only`, and native PDF readers) strictly
+advances in lockstep with the actual audio playback head—never pre-lighting unspoken text ahead of the voice:
 
-- `text` (default, 文字变色): colors the active sentence's text directly via `::highlight(yy-read-text)` (`priority = 50`, vivid cobalt `#1F5CC4` / `#7BB6FA` by default, overriding coloring rules cleanly with zero underline, background block, or layout shift).
-- `fill` (底色高亮): translucent letter-hugging rounded boxes behind the active sentence (`0.21–0.22` light / `0.28–0.30` dark) while keeping book ink crisp.
-- `sweep` (流光扫读): translucent fill sweeping smoothly across the active sentence in sync with audio progress over crisp book ink.
-- `focus` (聚光专注): gently dims surrounding sentences (`opacity: 0.34`) while framing the active sentence with a soft halo.
+- `text` (default, 文字变色): progressively colors spoken characters `[0 .. spokenOffset]` via `::highlight(yy-read-text)` (`priority = 50`, vivid cobalt `#1F5CC4` / `#7BB6FA` by default, overriding coloring rules cleanly with zero underline, background block, or layout shift).
+- `fill` (底色高亮): 3px rounded highlighter bars in paper-tuned warm yellow (`#FBE7A0` plain, `#EFE3B8` kami, `#F3E3A4` sage, `rgba(233,210,140,0.24)` kaminight, `rgba(251,231,160,0.26)` dark when unset) growing smoothly behind spoken words (`scaleX(0 -> 1)` inside an un-squashed `3px` clip) while keeping book ink crisp.
+- `sweep` (流光扫读): luminous leading-edge warm gradient wash sweeping smoothly across spoken words (`scaleX(0 -> 1)`) with zero pre-highlight ahead of the voice.
+- `focus` (聚光专注): gently dims surrounding sentences (`opacity: 0.34`) while growing the focus halo (and custom spoken text color when set) progressively along the active sentence.
 - `line` (墨线): a 2px rounded line in `--yy-ink-fg` (`--yy-p-accent` when unset) under the sentence being read, growing fragment by fragment over the sentence's audio duration.
 
-`setPlaying(false)` freezes progress animations (`sweep` / `line`). With `data-yy-motion="reduced"`
-progress draws statically at full length (墨水屏模式 uses `#000000`). `yy-word` (`priority = 60`)
+`setPlaying(false)` freezes progress (`text` / `fill` / `sweep` / `focus` / `line`) right where the voice stopped. With `data-yy-motion="reduced"` or `data-yy-eink="1"`
+progress draws statically at full length (墨水屏模式 uses `#000000`) to avoid per-character display refresh. `yy-word` (`priority = 60`)
 adds subtle word underline in `line` mode when word timings are available without drawing full-line background blocks.
 
 ## 8. Highlights and search hits

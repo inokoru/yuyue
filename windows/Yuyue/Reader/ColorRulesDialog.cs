@@ -73,9 +73,13 @@ public static class ColorRulesDialog
 
     public static Color ResolveReadHighlightDot(string? colorSpec, ReadHighlightStyle? style, bool dark)
     {
-        var fallback = (style ?? ReadHighlightStyle.Text) == ReadHighlightStyle.Line
-            ? (dark ? Color.FromArgb(255, 200, 148, 86) : Color.FromArgb(255, 138, 75, 24))
-            : (dark ? AutoDarkInk : AutoLightInk);
+        var fallback = (style ?? ReadHighlightStyle.Text) switch
+        {
+            ReadHighlightStyle.Line => dark ? Color.FromArgb(255, 200, 148, 86) : Color.FromArgb(255, 138, 75, 24),
+            ReadHighlightStyle.Fill or ReadHighlightStyle.Sweep or ReadHighlightStyle.Focus =>
+                dark ? Color.FromArgb(255, 233, 210, 140) : Color.FromArgb(255, 200, 146, 26),
+            _ => dark ? AutoDarkInk : AutoLightInk,
+        };
         return ResolvePreviewInk(colorSpec, null, dark, fallback);
     }
 
@@ -446,11 +450,17 @@ public static class ColorRulesDialog
             Color paperBg = previewDark ? YYPapers.Kaminight.Bg : YYPapers.Kami.Bg;
             Color paperInk = previewDark ? YYPapers.Kaminight.Ink : YYPapers.Kami.Ink;
             Color paperLine = previewDark ? WithAlpha(Colors.White, 28) : WithAlpha(Colors.Black, 22);
-            Color defaultInk = curStyle == ReadHighlightStyle.Line
-                ? (previewDark ? Color.FromArgb(255, 200, 148, 86) : Color.FromArgb(255, 138, 75, 24))
-                : (previewDark ? AutoDarkInk : AutoLightInk);
+            Color defaultInk = curStyle switch
+            {
+                ReadHighlightStyle.Line => previewDark ? Color.FromArgb(255, 200, 148, 86) : Color.FromArgb(255, 138, 75, 24),
+                ReadHighlightStyle.Fill or ReadHighlightStyle.Sweep or ReadHighlightStyle.Focus =>
+                    previewDark ? Color.FromArgb(255, 233, 210, 140) : Color.FromArgb(255, 200, 146, 26),
+                _ => previewDark ? AutoDarkInk : AutoLightInk,
+            };
             Color hlInk = ResolvePreviewInk(curColor, null, previewDark, defaultInk);
-            Color hlFill = WithAlpha(hlInk, (byte)(previewDark ? 72 : 54));
+            Color hlFill = curColor is null && curStyle is ReadHighlightStyle.Fill or ReadHighlightStyle.Sweep or ReadHighlightStyle.Focus
+                ? (previewDark ? Color.FromArgb(62, 233, 210, 140) : Color.FromArgb(218, 239, 227, 184))
+                : WithAlpha(hlInk, (byte)(previewDark ? 72 : 54));
 
             var previewCard = new Border
             {
@@ -536,35 +546,59 @@ public static class ColorRulesDialog
             }));
 
             string activeSentence = L10n.T("翻开一卷旧书，字句便随声律缓缓流淌出来。");
+            int splitAt = Math.Clamp((int)(activeSentence.Length * 0.65), 1, Math.Max(1, activeSentence.Length));
+            string spokenPart = activeSentence[..splitAt];
+            string unspokenPart = activeSentence[splitAt..];
             FrameworkElement activeVisual;
             switch (curStyle)
             {
                 case ReadHighlightStyle.Line:
                 {
-                    var linePanel = new StackPanel { Spacing = 2, HorizontalAlignment = HorizontalAlignment.Left };
-                    linePanel.Children.Add(L10n.Skip(new TextBlock
+                    var lineGrid = new Grid { RowSpacing = 2, HorizontalAlignment = HorizontalAlignment.Left };
+                    lineGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    lineGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    lineGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(66, GridUnitType.Star) });
+                    lineGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34, GridUnitType.Star) });
+                    var tb = L10n.Skip(new TextBlock
                     {
                         Text = activeSentence,
                         FontFamily = serif,
                         FontSize = compact ? 12.5 : 13.5,
                         Foreground = ThemeHelper.Brush(paperInk),
                         TextWrapping = TextWrapping.Wrap,
-                    }));
-                    linePanel.Children.Add(new Border
+                    });
+                    Grid.SetColumnSpan(tb, 2);
+                    lineGrid.Children.Add(tb);
+                    var bar = new Border
                     {
                         Height = 2,
                         CornerRadius = new CornerRadius(1),
                         Background = ThemeHelper.Brush(hlInk),
-                    });
-                    activeVisual = linePanel;
+                    };
+                    Grid.SetRow(bar, 1);
+                    Grid.SetColumn(bar, 0);
+                    lineGrid.Children.Add(bar);
+                    activeVisual = lineGrid;
                     break;
                 }
                 case ReadHighlightStyle.Fill:
                 {
+                    var fillBg = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0.5),
+                        EndPoint = new Point(1, 0.5),
+                        GradientStops =
+                        {
+                            new GradientStop { Color = hlFill, Offset = 0.0 },
+                            new GradientStop { Color = hlFill, Offset = 0.66 },
+                            new GradientStop { Color = Colors.Transparent, Offset = 0.665 },
+                            new GradientStop { Color = Colors.Transparent, Offset = 1.0 },
+                        },
+                    };
                     activeVisual = new Border
                     {
                         CornerRadius = new CornerRadius(5),
-                        Background = ThemeHelper.Brush(hlFill),
+                        Background = fillBg,
                         Padding = new Thickness(5, 2, 5, 2),
                         HorizontalAlignment = HorizontalAlignment.Left,
                         Child = L10n.Skip(new TextBlock
@@ -586,10 +620,11 @@ public static class ColorRulesDialog
                         EndPoint = new Point(1, 0.5),
                         GradientStops =
                         {
-                            new GradientStop { Color = hlFill, Offset = 0.0 },
-                            new GradientStop { Color = hlFill, Offset = 0.65 },
-                            new GradientStop { Color = WithAlpha(hlInk, (byte)(previewDark ? 24 : 18)), Offset = 0.66 },
-                            new GradientStop { Color = WithAlpha(hlInk, (byte)(previewDark ? 24 : 18)), Offset = 1.0 },
+                            new GradientStop { Color = WithAlpha(hlInk, (byte)(previewDark ? 38 : 28)), Offset = 0.0 },
+                            new GradientStop { Color = hlFill, Offset = 0.52 },
+                            new GradientStop { Color = WithAlpha(hlInk, (byte)(previewDark ? 92 : 76)), Offset = 0.66 },
+                            new GradientStop { Color = Colors.Transparent, Offset = 0.665 },
+                            new GradientStop { Color = Colors.Transparent, Offset = 1.0 },
                         },
                     };
                     activeVisual = new Border
@@ -611,35 +646,68 @@ public static class ColorRulesDialog
                 }
                 case ReadHighlightStyle.Focus:
                 {
+                    var focusWash = WithAlpha(hlInk, (byte)(previewDark ? 44 : 32));
+                    var focusBg = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0.5),
+                        EndPoint = new Point(1, 0.5),
+                        GradientStops =
+                        {
+                            new GradientStop { Color = focusWash, Offset = 0.0 },
+                            new GradientStop { Color = focusWash, Offset = 0.66 },
+                            new GradientStop { Color = Colors.Transparent, Offset = 0.665 },
+                            new GradientStop { Color = Colors.Transparent, Offset = 1.0 },
+                        },
+                    };
+                    var focusTb = L10n.Skip(new TextBlock
+                    {
+                        FontFamily = serif,
+                        FontSize = compact ? 12.5 : 13.5,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = ThemeHelper.Brush(paperInk),
+                        TextWrapping = TextWrapping.Wrap,
+                    });
+                    focusTb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
+                    {
+                        Text = spokenPart,
+                        Foreground = ThemeHelper.Brush(curColor is not null ? hlInk : paperInk),
+                    });
+                    focusTb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
+                    {
+                        Text = unspokenPart,
+                        Foreground = ThemeHelper.Brush(paperInk),
+                    });
                     activeVisual = new Border
                     {
                         CornerRadius = new CornerRadius(5),
-                        Background = ThemeHelper.Brush(WithAlpha(hlInk, (byte)(previewDark ? 44 : 32))),
+                        Background = focusBg,
                         Padding = new Thickness(5, 2, 5, 2),
                         HorizontalAlignment = HorizontalAlignment.Left,
-                        Child = L10n.Skip(new TextBlock
-                        {
-                            Text = activeSentence,
-                            FontFamily = serif,
-                            FontSize = compact ? 12.5 : 13.5,
-                            FontWeight = FontWeights.Medium,
-                            Foreground = ThemeHelper.Brush(curColor is not null ? hlInk : paperInk),
-                            TextWrapping = TextWrapping.Wrap,
-                        }),
+                        Child = focusTb,
                     };
                     break;
                 }
                 case ReadHighlightStyle.Text:
                 default:
                 {
-                    activeVisual = L10n.Skip(new TextBlock
+                    var textTb = L10n.Skip(new TextBlock
                     {
-                        Text = activeSentence,
                         FontFamily = serif,
                         FontSize = compact ? 12.5 : 13.5,
-                        Foreground = ThemeHelper.Brush(hlInk),
+                        Foreground = ThemeHelper.Brush(paperInk),
                         TextWrapping = TextWrapping.Wrap,
                     });
+                    textTb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
+                    {
+                        Text = spokenPart,
+                        Foreground = ThemeHelper.Brush(hlInk),
+                    });
+                    textTb.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
+                    {
+                        Text = unspokenPart,
+                        Foreground = ThemeHelper.Brush(paperInk),
+                    });
+                    activeVisual = textTb;
                     break;
                 }
             }
@@ -668,21 +736,32 @@ public static class ColorRulesDialog
                         VerticalAlignment = VerticalAlignment.Center,
                         Children =
                         {
-                            L10n.Skip(new TextBlock { Text = "文", FontFamily = serif, FontSize = 12.5, Foreground = ThemeHelper.Brush(WithAlpha(p.T1, 115)) }),
-                            L10n.Skip(new TextBlock { Text = "字色", FontFamily = serif, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(glyphAccent) }),
+                            L10n.Skip(new TextBlock { Text = "文字", FontFamily = serif, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(glyphAccent) }),
+                            L10n.Skip(new TextBlock { Text = "色", FontFamily = serif, FontSize = 12.5, Foreground = ThemeHelper.Brush(WithAlpha(p.T1, 115)) }),
                         },
                     },
                     ReadHighlightStyle.Fill => new Border
                     {
-                        CornerRadius = new CornerRadius(4),
-                        Background = ThemeHelper.Brush(WithAlpha(glyphAccent, (byte)(dark ? 72 : 52))),
+                        CornerRadius = new CornerRadius(3),
+                        Background = new LinearGradientBrush
+                        {
+                            StartPoint = new Point(0, 0.5),
+                            EndPoint = new Point(1, 0.5),
+                            GradientStops =
+                            {
+                                new GradientStop { Color = curColor is null ? (dark ? Color.FromArgb(72, 233, 210, 140) : Color.FromArgb(228, 251, 231, 160)) : WithAlpha(glyphAccent, (byte)(dark ? 72 : 52)), Offset = 0.0 },
+                                new GradientStop { Color = curColor is null ? (dark ? Color.FromArgb(72, 233, 210, 140) : Color.FromArgb(228, 251, 231, 160)) : WithAlpha(glyphAccent, (byte)(dark ? 72 : 52)), Offset = 0.65 },
+                                new GradientStop { Color = Colors.Transparent, Offset = 0.66 },
+                                new GradientStop { Color = Colors.Transparent, Offset = 1.0 },
+                            },
+                        },
                         Padding = new Thickness(6, 1, 6, 1),
                         HorizontalAlignment = HorizontalAlignment.Center,
                         Child = L10n.Skip(new TextBlock { Text = "高亮", FontFamily = serif, FontSize = 12, Foreground = ThemeHelper.Brush(p.T1) }),
                     },
                     ReadHighlightStyle.Sweep => new Border
                     {
-                        CornerRadius = new CornerRadius(4),
+                        CornerRadius = new CornerRadius(3),
                         Padding = new Thickness(6, 1, 6, 1),
                         HorizontalAlignment = HorizontalAlignment.Center,
                         Background = new LinearGradientBrush
@@ -691,10 +770,10 @@ public static class ColorRulesDialog
                             EndPoint = new Point(1, 0.5),
                             GradientStops =
                             {
-                                new GradientStop { Color = WithAlpha(glyphAccent, (byte)(dark ? 76 : 56)), Offset = 0.0 },
-                                new GradientStop { Color = WithAlpha(glyphAccent, (byte)(dark ? 76 : 56)), Offset = 0.62 },
-                                new GradientStop { Color = WithAlpha(glyphAccent, (byte)(dark ? 22 : 16)), Offset = 0.63 },
-                                new GradientStop { Color = WithAlpha(glyphAccent, (byte)(dark ? 22 : 16)), Offset = 1.0 },
+                                new GradientStop { Color = curColor is null ? (dark ? Color.FromArgb(30, 233, 210, 140) : Color.FromArgb(115, 251, 231, 160)) : WithAlpha(glyphAccent, (byte)(dark ? 32 : 24)), Offset = 0.0 },
+                                new GradientStop { Color = curColor is null ? (dark ? Color.FromArgb(88, 233, 210, 140) : Color.FromArgb(235, 243, 211, 107)) : WithAlpha(glyphAccent, (byte)(dark ? 86 : 68)), Offset = 0.65 },
+                                new GradientStop { Color = Colors.Transparent, Offset = 0.66 },
+                                new GradientStop { Color = Colors.Transparent, Offset = 1.0 },
                             },
                         },
                         Child = L10n.Skip(new TextBlock { Text = "流光", FontFamily = serif, FontSize = 12, Foreground = ThemeHelper.Brush(p.T1) }),

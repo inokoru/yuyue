@@ -243,6 +243,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     /** 正文模式: the quote the chosen words are in, for 谁说的. */
     var contextLine: SpeakerPick? = null
         private set
+    private var lastSpokenSpot: app.yuyue.speech.Player.Spot? = null
 
     init {
         PaperAppearance.syncFromContext(context)
@@ -289,7 +290,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
         player?.let { p ->
             p.onSentence = { spot, duration, elapsed, playing -> setListening(playing, spot.section); reading(spot, duration, elapsed, playing) }
-            p.onStop = { flush(); pager.clearInk(); setListening(false) }
+            p.onStop = { lastSpokenSpot = null; flush(); pager.clearInk(); setListening(false) }
             p.onSleep = { spot ->
                 rememberSleep(p.sleepFrom ?: spot)
                 try {
@@ -514,6 +515,8 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     }
 
     private fun reading(spot: app.yuyue.speech.Player.Spot, durationMs: Double, elapsedMs: Double, playing: Boolean) {
+        val spotChanged = spot != lastSpokenSpot
+        lastSpokenSpot = spot
         checkFlag(spot)
         if (playing) sleepHeard()
         if (spot.section == section && sentence != spot.sentence) sentence = spot.sentence
@@ -531,8 +534,15 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             return
         }
         pager.setInk(spot.section, spot.sentence, durationMs, elapsedMs, playing, wordTimes(spot))
-        // Into the next chapter with the voice; within a section the reader says when the ink reaches another page.
-        if (following && spot.section != pager.current?.section) pager.show(spot.section, Target.Sentence(spot.sentence, "third"))
+        // Into the next chapter with the voice; in scrolled mode keep the active sentence in view;
+        // in paginated mode `activePage` turns the page at the exact line-box crossing.
+        if (following) {
+            if (spot.section != pager.current?.section) {
+                pager.show(spot.section, Target.Sentence(spot.sentence, "third"))
+            } else if (settings.mode == LayoutMode.SCROLLED && spotChanged) {
+                pager.current?.call("yy.scrollToSentence(${spot.sentence}, ${!pager.calm}, {align: 'third'})")
+            }
+        }
     }
 
     val paper: Paper get() = settings.paper
@@ -1485,11 +1495,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         if (text.isNotEmpty()) translatingSentence = text
     }
 
-    override fun sectionReady(page: SectionPage) {
-        player?.spot?.takeIf { it.section == page.section && player.state != app.yuyue.speech.Player.State.Stopped }?.let {
-            page.call("yy.setActive(${it.sentence}, {durationMs: 0, elapsedMs: 0, playing: false})")
-        }
-    }
+    override fun sectionReady(page: SectionPage) = Unit
 
     companion object {
         private const val STYLE_KEY = "reader.markStyle"

@@ -33,6 +33,11 @@ public sealed partial class PdfTabView
     private (int Page, int CharOffset, int MatchLen)? _activeSearchHighlight;
     private int _listeningPage = -1;
     private PageSentence[] _activePageSentences = [];
+    private int _speakingDurMs;
+    private int _speakingElapsedMs;
+    private DateTime _speakingAnchorUtc = DateTime.UtcNow;
+    private bool _speakingPlaying;
+    private DispatcherTimer _speechOverlayTimer = null!;
 
     private Grid BuildInteractivePageSurface(int pageIdx, BitmapImage bmp, double displayW, double displayH)
     {
@@ -112,7 +117,10 @@ public sealed partial class PdfTabView
         catch { }
 
         bool hasSearchHit = _activeSearchHighlight is { } sh && sh.Page == pageIndex && !string.IsNullOrEmpty(_searchQuery);
-        bool hasSpeech = _audio.IsPlaying && pageIndex == _listeningPage && _speakingIdx >= 0 && _speakingIdx < _activePageSentences.Length;
+        bool hasSpeech = (_audio.IsPlaying || _audio.PausedAtSentenceEnd || _speakingElapsedMs > 0)
+            && pageIndex == _listeningPage
+            && _speakingIdx >= 0
+            && _speakingIdx < _activePageSentences.Length;
         bool hasSel = _selPage >= 0 && _selStart >= 0 && pageIndex >= _selPage && pageIndex <= Math.Max(_selPage, _selEndPage);
         if (!hasSavedMarks && !hasSearchHit && !hasSpeech && !hasSel) return;
 
@@ -178,25 +186,67 @@ public sealed partial class PdfTabView
             }
         }
 
-        // 3. Active TTS spoken sentence
+        // 3. Active TTS spoken sentence (grows progressively with the voice)
         if (hasSpeech)
         {
             var sent = _activePageSentences[_speakingIdx];
-            var speechBrush = ThemeHelper.Brush(Color.FromArgb(_nightMode ? (byte)64 : (byte)46, tint.Accent.R, tint.Accent.G, tint.Accent.B));
-            foreach (var r in PdfInfoReader.MergeLineRects(layout, (int)sent.Start, (int)sent.End))
+            int s0 = (int)sent.Start;
+            int s1 = (int)sent.End;
+            int totalChars = Math.Max(0, s1 - s0);
+            double curMs = _speakingPlaying
+                ? _speakingElapsedMs + Math.Max(0, (DateTime.UtcNow - _speakingAnchorUtc).TotalMilliseconds)
+                : _speakingElapsedMs;
+            int spokenEnd = totalChars == 0
+                ? s0
+                : _speakingDurMs <= 0
+                    ? (_speakingPlaying ? s0 + 1 : s1)
+                    : curMs >= _speakingDurMs
+                        ? s1
+                        : (curMs <= 0 && !_speakingPlaying)
+                            ? s0
+                            : s0 + Math.Clamp((int)Math.Ceiling(Math.Clamp(curMs / _speakingDurMs, 0.0, 1.0) * totalChars), 1, totalChars);
+            if (spokenEnd > s0)
             {
-                var box = new Rectangle
+                var rs = _library.GetReaderSettings();
+                var hlColor = global::Yuyue.Reader.ColorRulesDialog.ResolveReadHighlightDot(rs.ReadHighlightColor, rs.ReadHighlight, _nightMode);
+                if (rs.ReadHighlight == ReadHighlightStyle.Line)
                 {
-                    Width = Math.Max(2, r.W * w + 2),
-                    Height = Math.Max(4, r.H * h + 2),
-                    RadiusX = 3,
-                    RadiusY = 3,
-                    Fill = speechBrush,
-                    IsHitTestVisible = false,
-                };
-                Canvas.SetLeft(box, Math.Max(0, r.X * w - 1));
-                Canvas.SetTop(box, Math.Max(0, r.Y * h - 1));
-                canvas.Children.Add(box);
+                    var lineBrush = ThemeHelper.Brush(hlColor);
+                    foreach (var r in PdfInfoReader.MergeLineRects(layout, s0, spokenEnd))
+                    {
+                        var bar = new Rectangle
+                        {
+                            Width = Math.Max(2, r.W * w),
+                            Height = 2,
+                            RadiusX = 1,
+                            RadiusY = 1,
+                            Fill = lineBrush,
+                            IsHitTestVisible = false,
+                        };
+                        Canvas.SetLeft(bar, Math.Max(0, r.X * w));
+                        Canvas.SetTop(bar, Math.Max(0, (r.Y + r.H) * h));
+                        canvas.Children.Add(bar);
+                    }
+                }
+                else
+                {
+                    var speechBrush = ThemeHelper.Brush(Color.FromArgb(_nightMode ? (byte)72 : (byte)54, hlColor.R, hlColor.G, hlColor.B));
+                    foreach (var r in PdfInfoReader.MergeLineRects(layout, s0, spokenEnd))
+                    {
+                        var box = new Rectangle
+                        {
+                            Width = Math.Max(2, r.W * w + 2),
+                            Height = Math.Max(4, r.H * h + 2),
+                            RadiusX = 3,
+                            RadiusY = 3,
+                            Fill = speechBrush,
+                            IsHitTestVisible = false,
+                        };
+                        Canvas.SetLeft(box, Math.Max(0, r.X * w - 1));
+                        Canvas.SetTop(box, Math.Max(0, r.Y * h - 1));
+                        canvas.Children.Add(box);
+                    }
+                }
             }
         }
 

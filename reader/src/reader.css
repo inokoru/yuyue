@@ -433,17 +433,35 @@ html[data-yy-compress="1"] #yy-content .pz-r.yy-pz-keep { letter-spacing: inheri
 html[data-yy-compress="1"] #yy-content .pz-l.yy-pz-keep { margin-left: 0 !important; }
 
 /* ---------- marks inside the text ---------- */
-/* Read-aloud highlight palette (contract §7): vivid, unmistakable defaults tuned for day and night
-   papers, overridable via --yy-read-l / --yy-read-d / --yy-read-bg-l / --yy-read-bg-d. */
+/* Read-aloud highlight palette (contract §7):
+   - text defaults to vivid cobalt (#1F5CC4 / #7BB6FA) for crisp glyph contrast;
+   - fill / sweep / focus default to paper-tuned warm highlighter yellow matching the Yuyue website
+     (#FBE7A0 plain, #EFE3B8 kami, #F3E3A4 sage, warm amber on night papers);
+   - explicit user color choices override via --yy-read-l / --yy-read-d / --yy-read-bg-l / --yy-read-bg-d. */
 html {
   --yy-ink-w: 2px;
   --yy-read-fg: var(--yy-read-l, #1F5CC4);
-  --yy-read-bg: var(--yy-read-bg-l, rgba(31, 92, 196, 0.21));
+  --yy-fill-auto: rgba(251, 231, 160, 0.86);
+  --yy-read-bg: var(--yy-read-bg-l, var(--yy-fill-auto));
+  --yy-sweep-head: var(--yy-read-l, #D49B1A);
   --yy-ink-fg: var(--yy-read-l, var(--yy-p-accent));
 }
-html[data-yy-paper="dark"], html[data-yy-paper="kaminight"] {
+html[data-yy-paper="kami"] { --yy-fill-auto: rgba(239, 227, 184, 0.84); }
+html[data-yy-paper="sage"] { --yy-fill-auto: rgba(243, 227, 164, 0.84); }
+html[data-yy-paper="eink"] { --yy-fill-auto: rgba(239, 224, 168, 0.78); }
+html[style*="--yy-p-hl"] { --yy-fill-auto: color-mix(in srgb, var(--yy-p-hl) 85%, transparent); }
+html[data-yy-paper="dark"] {
   --yy-read-fg: var(--yy-read-d, #7BB6FA);
-  --yy-read-bg: var(--yy-read-bg-d, rgba(122, 182, 250, 0.28));
+  --yy-fill-auto: rgba(251, 231, 160, 0.26);
+  --yy-read-bg: var(--yy-read-bg-d, var(--yy-fill-auto));
+  --yy-sweep-head: var(--yy-read-d, #F0CE73);
+  --yy-ink-fg: var(--yy-read-d, var(--yy-p-accent));
+}
+html[data-yy-paper="kaminight"] {
+  --yy-read-fg: var(--yy-read-d, #7BB6FA);
+  --yy-fill-auto: rgba(233, 210, 140, 0.24);
+  --yy-read-bg: var(--yy-read-bg-d, var(--yy-fill-auto));
+  --yy-sweep-head: var(--yy-read-d, #E9D28C);
   --yy-ink-fg: var(--yy-read-d, var(--yy-p-accent));
 }
 
@@ -490,36 +508,66 @@ yy-ink.yy-ink-lite > i {
 }
 ::highlight(yy-word) { text-decoration: underline 2px var(--yy-ink-fg); text-underline-offset: 4px; }
 
-/* 文字变色 (text — default when data-yy-ink-style is absent): pure crisp text color, zero underline or box. */
-html:not([data-yy-ink-style]) #yy-content .s.yy-ink,
-html:not([data-yy-ink-style])[data-yy-paper="dark"] #yy-content .s.yy-ink,
-html:not([data-yy-ink-style])[data-yy-paper="kaminight"] #yy-content .s.yy-ink,
-html:not([data-yy-ink-style]) #yy-content .s.yy-ink *,
-html[data-yy-ink-style="text"] #yy-content .s.yy-ink,
-html[data-yy-ink-style="text"][data-yy-paper="dark"] #yy-content .s.yy-ink,
-html[data-yy-ink-style="text"][data-yy-paper="kaminight"] #yy-content .s.yy-ink,
-html[data-yy-ink-style="text"] #yy-content .s.yy-ink * {
+/* 文字变色 (text — default when data-yy-ink-style is absent): pure crisp text color advancing with
+   the voice via ::highlight(yy-read-text); .yy-ink-full covers reduced-motion / e-ink / fallback. */
+html:not([data-yy-ink-style]) #yy-content .s.yy-ink.yy-ink-full,
+html:not([data-yy-ink-style])[data-yy-paper="dark"] #yy-content .s.yy-ink.yy-ink-full,
+html:not([data-yy-ink-style])[data-yy-paper="kaminight"] #yy-content .s.yy-ink.yy-ink-full,
+html:not([data-yy-ink-style]) #yy-content .s.yy-ink.yy-ink-full *,
+html:not([data-yy-ink-style]) #yy-content yy-tr.yy-ink.yy-ink-full,
+html[data-yy-ink-style="text"] #yy-content .s.yy-ink.yy-ink-full,
+html[data-yy-ink-style="text"][data-yy-paper="dark"] #yy-content .s.yy-ink.yy-ink-full,
+html[data-yy-ink-style="text"][data-yy-paper="kaminight"] #yy-content .s.yy-ink.yy-ink-full,
+html[data-yy-ink-style="text"] #yy-content .s.yy-ink.yy-ink-full *,
+html[data-yy-ink-style="text"] #yy-content yy-tr.yy-ink.yy-ink-full {
   color: var(--yy-read-fg) !important;
 }
 html:not([data-yy-ink-style]) ::highlight(yy-read-text),
 html[data-yy-ink-style="text"] ::highlight(yy-read-text) { color: var(--yy-read-fg); }
 
-/* 底色高亮 (fill) & 流光扫读 (sweep): crisp original ink over velvety letter-hugging boxes behind text. */
+/* 底色高亮 (fill), 流光扫读 (sweep) & 聚光专注 (focus): crisp original ink over 3px rounded
+   highlighter bars growing in lockstep with the voice (`scaleX(0 -> 1)` inside un-squashed clip). */
 yy-ink.yy-ink-fill,
 yy-ink.yy-ink-sweep,
 yy-ink.yy-ink-focus {
   z-index: -1;
 }
+yy-ink > u.yy-ink-clip {
+  position: absolute !important;
+  display: block !important;
+  border-radius: 3px;
+  overflow: hidden;
+  text-decoration: none !important;
+}
+yy-ink > u.yy-ink-clip > i.yy-ink-bar {
+  position: absolute !important;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  display: block !important;
+  border-radius: 0 2px 2px 0;
+  background-color: var(--yy-read-bg);
+  transform-origin: 0 50%;
+}
 yy-ink.yy-ink-fill > i,
 yy-ink.yy-ink-sweep > i,
 yy-ink.yy-ink-focus > i {
-  border-radius: 4px;
+  border-radius: 3px;
   background-color: var(--yy-read-bg);
 }
+yy-ink.yy-ink-fill.yy-ink-lite > u.yy-ink-clip > i.yy-ink-bar,
 yy-ink.yy-ink-fill.yy-ink-lite > i { opacity: .82; }
-yy-ink.yy-ink-sweep > i.yy-ink-base { opacity: .34; }
-yy-ink.yy-ink-sweep > i.yy-ink-bar { opacity: 1; }
-yy-ink.yy-ink-sweep.yy-ink-lite > i.yy-ink-bar { opacity: .82; }
+yy-ink.yy-ink-sweep > u.yy-ink-clip > i.yy-ink-bar {
+  opacity: 1;
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--yy-read-bg) 52%, transparent) 0%,
+    var(--yy-read-bg) 78%,
+    color-mix(in srgb, var(--yy-sweep-head) 38%, var(--yy-read-bg)) 100%
+  );
+}
+yy-ink.yy-ink-sweep.yy-ink-lite > u.yy-ink-clip > i.yy-ink-bar { opacity: .82; }
 
 /* Word-level timing: never paint full-line-height background boxes in WebKit; keep subtle underline only on line mode. */
 html:not([data-yy-ink-style]) ::highlight(yy-word),
@@ -531,18 +579,22 @@ html[data-yy-ink-style="focus"] ::highlight(yy-word) {
   background-color: transparent;
 }
 
-/* 聚光专注 (focus): gently dim surrounding sentences; keep active sentence crisp. */
-html[data-yy-ink-style="focus"]:not([data-yy-motion="reduced"]) #yy-content .s {
+/* 聚光专注 (focus): gently dim surrounding sentences; grow focus highlight with the voice. */
+html[data-yy-ink-style="focus"]:not([data-yy-motion="reduced"]) #yy-content .s,
+html[data-yy-ink-style="focus"]:not([data-yy-motion="reduced"]) #yy-content yy-tr {
   transition: opacity 180ms ease;
 }
-html[data-yy-ink-style="focus"][data-yy-reading="1"] #yy-content .s:not(.yy-ink) {
+html[data-yy-ink-style="focus"][data-yy-reading="1"] #yy-content .s:not(.yy-ink),
+html[data-yy-ink-style="focus"][data-yy-reading="1"][data-yy-tr-mode="only"] #yy-content yy-tr:not(.yy-tr-ink) {
   opacity: .34;
 }
-html[data-yy-ink-style="focus"][data-yy-reading="1"] #yy-content .s.yy-ink {
+html[data-yy-ink-style="focus"][data-yy-reading="1"] #yy-content .s.yy-ink,
+html[data-yy-ink-style="focus"][data-yy-reading="1"][data-yy-tr-mode="only"] #yy-content yy-tr.yy-tr-ink {
   opacity: 1;
 }
 html[data-yy-ink-style="focus"] ::highlight(yy-read-text) { color: var(--yy-read-fg); }
-yy-ink.yy-ink-focus > i { opacity: .55; }
+yy-ink.yy-ink-focus > u.yy-ink-clip > i.yy-ink-bar,
+yy-ink.yy-ink-focus > i { opacity: .62; }
 
 /* 墨水屏模式: crisp monochrome high-contrast read-aloud indicators. */
 html[data-yy-eink="1"] #yy-content .s.yy-ink-full { background-image: linear-gradient(#000000, #000000); }
@@ -562,10 +614,14 @@ html[data-yy-eink="1"][data-yy-ink-style="text"] ::highlight(yy-read-text) {
   text-decoration: underline solid #000000;
   text-underline-offset: 4px;
 }
+html[data-yy-eink="1"] yy-ink.yy-ink-fill > u.yy-ink-clip > i.yy-ink-bar,
+html[data-yy-eink="1"] yy-ink.yy-ink-sweep > u.yy-ink-clip > i.yy-ink-bar,
+html[data-yy-eink="1"] yy-ink.yy-ink-focus > u.yy-ink-clip > i.yy-ink-bar,
 html[data-yy-eink="1"] yy-ink.yy-ink-fill > i,
 html[data-yy-eink="1"] yy-ink.yy-ink-sweep > i,
 html[data-yy-eink="1"] yy-ink.yy-ink-focus > i {
   background-color: rgba(0, 0, 0, .12);
+  background-image: none;
   box-shadow: none;
   border-radius: 2px;
 }
@@ -1105,7 +1161,7 @@ html:not([data-yy-raw]) body #yy-content .yy-bq-nm * { font-family: inherit !imp
   font-family: var(--yy-font-eff) !important;
   padding: .46em .86em;
   border-radius: .24em .96em .96em .96em;
-  background: color-mix(in srgb, var(--yy-c) 12%, var(--yy-p-bg));
+  background: color-mix(in srgb, var(--yy-c) 12%, transparent);
   box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--yy-c) 20%, transparent);
   line-height: 1.75;
   text-align: left;
@@ -1125,7 +1181,7 @@ html:not([data-yy-raw]) body #yy-content .yy-bq-nm * { font-family: inherit !imp
 }
 /* Active speaking bubble glow synced with the reader's ink line. */
 #yy-content .yy-bq:has(.s.yy-ink) .yy-bq-bu {
-  background: color-mix(in srgb, var(--yy-c) 19%, var(--yy-p-bg));
+  background: color-mix(in srgb, var(--yy-c) 19%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--yy-c) 46%, transparent),
               0 2px 10px color-mix(in srgb, var(--yy-c) 12%, transparent);
 }

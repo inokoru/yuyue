@@ -209,6 +209,7 @@ final class Player {
         var extra: ExtraSpan? = nil
         /// The ink finishes at the end of speech, before any requested pause.
         var spokenSeconds: Double? = nil
+        var startFrame: Int64 = 0
     }
 
     /// Bumped whenever the queue is thrown away, so late callbacks for it are ignored.
@@ -226,6 +227,12 @@ final class Player {
     /// Seconds of the playing sentence's audio heard before the last resume.
     @ObservationIgnored private var heard: Double = 0
     @ObservationIgnored private var resumedAt: Date?
+    @ObservationIgnored private var scheduledFrames: Int64 = 0
+    @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var lastReportSpot: Spot?
+    @ObservationIgnored private var lastReportElapsedMs: Double = 0
+    @ObservationIgnored private var lastReportAt: Date?
+    @ObservationIgnored private var lastReportPlaying = false
     /// Timestamp when playback was paused, used for Smart Rewind on resume after a long break.
     @ObservationIgnored private var pausedAt: Date?
     @ObservationIgnored private var buffering = Buffering.standard
@@ -415,6 +422,8 @@ final class Player {
         RecordingFetch.shared.stopReadingDrama(bookID: detail.summary.id)
         heard = heardNow()
         resumedAt = nil
+        syncTask?.cancel()
+        syncTask = nil
         pausedAt = Date()
         pausedAtSentenceEnd = false
         node.pause()
@@ -469,6 +478,7 @@ final class Player {
             resumedAt = Date()
             state = .playing
             report()
+            startSyncing()
         } else {
             began()
         }
@@ -688,7 +698,10 @@ final class Player {
         rendering?.cancel()
         rendering = nil
         cancelFetchAhead()
+        syncTask?.cancel()
+        syncTask = nil
         node.stop()
+        scheduledFrames = 0
         queued = []
         staged = []
         preRenderedNext = nil
@@ -697,6 +710,10 @@ final class Player {
         nextToRender = nil
         heard = 0
         resumedAt = nil
+        lastReportSpot = nil
+        lastReportElapsedMs = 0
+        lastReportAt = nil
+        lastReportPlaying = false
     }
 
     /// Drops pre-rendered sentences not yet committed to the audio node and cancels in-flight synthesis,
@@ -1055,7 +1072,9 @@ final class Player {
         let generation = generation
         let maxOnNode = stepMode ? 1 : Self.nodeAhead
         while queued.count < maxOnNode, !staged.isEmpty {
-            let line = staged.removeFirst()
+            var line = staged.removeFirst()
+            line.startFrame = scheduledFrames
+            scheduledFrames += Int64(line.speech.buffer.frameLength)
             node.scheduleBuffer(line.speech.buffer, completionCallbackType: .dataPlayedBack,
                                 completionHandler: Self.onMain { [weak self] in self?.played(generation) })
             queued.append(line)
@@ -1256,6 +1275,7 @@ final class Player {
         resumedAt = Date()
         state = .playing
         report()
+        startSyncing()
         if newSection || resumedPlayback { updateNowPlaying() }
     }
 
@@ -1266,8 +1286,44 @@ final class Player {
         failure = message
     }
 
+    private func hardwareHeardSeconds(for line: Line) -> Double? {
+        guard engine.isRunning,
+              let renderTime = node.lastRenderTime,
+              renderTime.isSampleTimeValid,
+              let playerTime = node.playerTime(forNodeTime: renderTime),
+              playerTime.sampleRate > 0,
+              playerTime.sampleTime >= 0 else { return nil }
+        let frames = max(0, playerTime.sampleTime - line.startFrame)
+        return Double(frames) / playerTime.sampleRate
+    }
+
     private func heardNow() -> Double {
-        heard + (resumedAt.map { Date().timeIntervalSince($0) * Double(rate) } ?? 0)
+        if state == .playing, started, let line = queued.first, let hw = hardwareHeardSeconds(for: line) {
+            return hw
+        }
+        return heard + (resumedAt.map { Date().timeIntervalSince($0) * Double(rate) } ?? 0)
+    }
+
+    private func startSyncing() {
+        syncTask?.cancel()
+        syncTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(55))
+                guard !Task.isCancelled, let self else { return }
+                guard self.state == .playing, self.started, let line = self.queued.first, line.extra == nil else { continue }
+                let effRate = Double(max(0.5, self.rate))
+                let durationMs = (line.spokenSeconds ?? line.speech.seconds) / effRate * 1000
+                let actualMs = min(durationMs, max(0, self.heardNow() / effRate * 1000))
+                let predictedMs: Double = if self.lastReportSpot == line.spot, self.lastReportPlaying, let at = self.lastReportAt {
+                    min(durationMs, self.lastReportElapsedMs + Date().timeIntervalSince(at) * 1000)
+                } else {
+                    -1_000
+                }
+                if abs(actualMs - predictedMs) >= 45 {
+                    self.report()
+                }
+            }
+        }
     }
 
     /// 听读书: the moment of the recording being heard now (whole-recording seconds), or nil
@@ -1281,15 +1337,27 @@ final class Player {
     private func report() {
         if started, let line = queued.first {
             guard line.extra == nil else { return }
-            let rate = Double(rate)
+            let effRate = Double(max(0.5, rate))
             let duration = line.spokenSeconds ?? line.speech.seconds
-            let elapsed = min(duration, heardNow())
-            onSentence?(line.spot, duration / rate * 1000, elapsed / rate * 1000, state == .playing)
+            let elapsed = min(duration, max(0, heardNow()))
+            let durMs = duration / effRate * 1000
+            let elapsedMs = elapsed / effRate * 1000
+            let moving = state == .playing
+            lastReportSpot = line.spot
+            lastReportElapsedMs = elapsedMs
+            lastReportAt = Date()
+            lastReportPlaying = moving
+            onSentence?(line.spot, durMs, elapsedMs, moving)
         } else if state == .paused, let spot, extraPlaying == nil {
+            lastReportSpot = spot
+            lastReportAt = Date()
+            lastReportPlaying = false
             if pausedAtSentenceEnd {
                 let dur = max(1, lastCompletedDurationMs)
+                lastReportElapsedMs = dur
                 onSentence?(spot, dur, dur, false)
             } else {
+                lastReportElapsedMs = 0
                 onSentence?(spot, 0, 0, false)
             }
         }

@@ -99,6 +99,7 @@ final class PdfModel {
     @ObservationIgnored private var language: String
     @ObservationIgnored private var sentenceCache: [Int: [PageSentence]] = [:]
     @ObservationIgnored private var listenSince: Date?
+    @ObservationIgnored private var readingTask: Task<Void, Never>?
     @ObservationIgnored private var jumps: Task<Void, Never>?
     @ObservationIgnored private let url: URL?
     @ObservationIgnored private var saving: Task<Void, Never>?
@@ -330,6 +331,8 @@ final class PdfModel {
 
     func close() {
         jumps?.cancel()
+        readingTask?.cancel()
+        readingTask = nil
         player?.close()
         listened(playing: false)
         finding?.cancel()
@@ -407,10 +410,12 @@ final class PdfModel {
         guard let player else { return }
         let rate = UserDefaults.standard.float(forKey: "player.rate")
         if rate > 0 { player.rate = rate }
-        player.onSentence = { [weak self] spot, _, _, playing in
-            self?.heard(spot, playing: playing)
+        player.onSentence = { [weak self] spot, durationMs, elapsedMs, playing in
+            self?.heard(spot, durationMs: durationMs, elapsedMs: elapsedMs, playing: playing)
         }
         player.onStop = { [weak self] in
+            self?.readingTask?.cancel()
+            self?.readingTask = nil
             self?.reading = nil
             self?.listened(playing: false)
         }
@@ -454,17 +459,50 @@ final class PdfModel {
         }
     }
 
-    /// The voice moved on: light up the sentence, and turn the page with it.
-    private func heard(_ spot: Player.Spot, playing: Bool) {
+    /// The voice moved on: progressively light up the sentence as it is spoken, and turn the page with it.
+    private func heard(_ spot: Player.Spot, durationMs: Double = 0, elapsedMs: Double = 0, playing: Bool) {
+        readingTask?.cancel()
+        readingTask = nil
         let p = Int(spot.section)
         let all = sentences(on: p)
         guard all.indices.contains(spot.sentence) else { return }
         let s = all[spot.sentence]
-        let now = Reading(page: p, sentence: spot.sentence, count: all.count,
-                          range: NSRange(location: Int(s.start), length: Int(s.end - s.start)))
+        let startLoc = Int(s.start)
+        let totalLen = max(0, Int(s.end - s.start))
         if reading?.page != p, p != page { go(to: p) }
-        if reading != now { reading = now }
+
+        func spokenLength(at ms: Double) -> Int {
+            guard totalLen > 0 else { return 0 }
+            if durationMs <= 0 { return playing ? 1 : totalLen }
+            if ms >= durationMs { return totalLen }
+            if ms <= 0 && !playing { return 0 }
+            let frac = min(1, max(0, ms / durationMs))
+            return min(totalLen, max(1, Int(ceil(frac * Double(totalLen)))))
+        }
+
+        let initial = Reading(
+            page: p,
+            sentence: spot.sentence,
+            count: all.count,
+            range: NSRange(location: startLoc, length: spokenLength(at: elapsedMs))
+        )
+        if reading != initial { reading = initial }
         listened(playing: playing)
+
+        guard playing, durationMs > 0, elapsedMs < durationMs, totalLen > 0 else { return }
+        let anchorAt = Date()
+        let count = all.count
+        readingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(55))
+                guard !Task.isCancelled, let self else { return }
+                let curMs = elapsedMs + Date().timeIntervalSince(anchorAt) * 1000
+                let len = spokenLength(at: curMs)
+                let next = Reading(page: p, sentence: spot.sentence, count: count, range: NSRange(location: startLoc, length: len))
+                if self.reading != next { self.reading = next }
+                if curMs >= durationMs { return }
+            }
+        }
     }
 
     /// Time spent listening, for 听了多久; and 听中 on the shelf.

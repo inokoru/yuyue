@@ -139,8 +139,20 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         App.CurrentApp.BindAudioClaimOwner(_audio, this);
 
         _audio.SentenceStarted += OnAudioSentenceStarted;
+        _audio.SentenceProgressSynced += OnAudioSentenceProgressSynced;
         _audio.PlayStateChanged += OnAudioPlayStateChanged;
         _audio.SectionFinished += OnAudioSectionFinished;
+
+        _speechOverlayTimer = new DispatcherTimer { Interval = System.TimeSpan.FromMilliseconds(55) };
+        _speechOverlayTimer.Tick += (_, _) =>
+        {
+            if (_disposed || !_speakingPlaying || _listeningPage < 0)
+            {
+                _speechOverlayTimer.Stop();
+                return;
+            }
+            RefreshPageOverlay(_listeningPage);
+        };
 
         LeftSplitter.DragDelta += dx =>
         {
@@ -162,17 +174,39 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         _ = LoadPdfAsync(autoListen);
     }
 
-    private void OnAudioSentenceStarted(int idx, int _, bool __)
+    private void OnAudioSentenceStarted(int idx, int durMs, bool playing)
     {
         if (_disposed) return;
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_disposed) return;
             _speakingIdx = idx;
+            _speakingDurMs = durMs;
+            _speakingElapsedMs = 0;
+            _speakingAnchorUtc = DateTime.UtcNow;
+            _speakingPlaying = playing;
+            if (playing && durMs > 0) _speechOverlayTimer.Start();
+            else _speechOverlayTimer.Stop();
             if (idx >= 0 && idx < _currentPageSentences.Count)
                 TtsLineText.Text = _currentPageSentences[idx];
             if (_listeningPage >= 0) RefreshPageOverlay(_listeningPage);
             StateChanged?.Invoke();
+        });
+    }
+
+    private void OnAudioSentenceProgressSynced(int idx, int durMs, int elapsedMs, bool playing)
+    {
+        if (_disposed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_disposed || idx != _speakingIdx) return;
+            _speakingDurMs = durMs;
+            _speakingElapsedMs = elapsedMs;
+            _speakingAnchorUtc = DateTime.UtcNow;
+            _speakingPlaying = playing;
+            if (playing && durMs > 0 && elapsedMs < durMs) _speechOverlayTimer.Start();
+            else _speechOverlayTimer.Stop();
+            if (_listeningPage >= 0) RefreshPageOverlay(_listeningPage);
         });
     }
 
@@ -182,6 +216,16 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_disposed) return;
+            if (!playing && _speakingPlaying)
+            {
+                _speakingElapsedMs = Math.Clamp(
+                    _speakingElapsedMs + (int)(DateTime.UtcNow - _speakingAnchorUtc).TotalMilliseconds,
+                    0,
+                    Math.Max(0, _speakingDurMs));
+                _speakingPlaying = false;
+                _speechOverlayTimer.Stop();
+            }
+            if (_listeningPage >= 0) RefreshPageOverlay(_listeningPage);
             if (playing)
             {
                 App.CurrentApp.ClaimAudioPlayback(this, () => { if (!_disposed) _audio.Pause(); });
@@ -1175,8 +1219,10 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         _scrollRenderGen++;
         try { _scrollRenderTimer.Stop(); } catch { }
         try { _progressSaveTimer.Stop(); } catch { }
+        try { _speechOverlayTimer.Stop(); } catch { }
         SaveProgress();
         _audio.SentenceStarted -= OnAudioSentenceStarted;
+        _audio.SentenceProgressSynced -= OnAudioSentenceProgressSynced;
         _audio.PlayStateChanged -= OnAudioPlayStateChanged;
         _audio.SectionFinished -= OnAudioSectionFinished;
         try { App.CurrentApp.ClearActiveMiniPlayerSource(this); } catch { }

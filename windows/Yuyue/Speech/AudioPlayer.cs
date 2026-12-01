@@ -83,6 +83,9 @@ public sealed class AudioPlayer : IDisposable
     private IReadOnlyList<string> _sentences = [];
     private int _currentIndex = -1;
     private DateTime _sentenceStartedUtc = DateTime.UtcNow;
+    private int _lastSyncedSentence = -1;
+    private int _lastSyncedElapsedMs;
+    private DateTime _lastSyncedAtUtc = DateTime.UtcNow;
     private bool _singleSentenceMode;
     private bool _stepBySentence;
     private bool _pausedAtSentenceEnd;
@@ -1021,7 +1024,28 @@ public sealed class AudioPlayer : IDisposable
             }
         }
 
-        // 2. Paired human-recording live tracking (words, moments, FillUnread, sentence-end stop)
+        // 2. Standard TTS hardware playback-head drift sync so reader/PDF highlights stay locked to actual sound
+        if (!IsUsingPairedRecording && _playing && _currentIndex >= 0 && _currentRawDurationMs > 0 && _player.Source is not null)
+        {
+            try
+            {
+                int totalMs = CurrentSentenceDurationMs;
+                int actualMs = Math.Clamp((int)(_player.PlaybackSession.Position.TotalMilliseconds / Math.Max(0.5, _rate)), 0, totalMs);
+                double predictedMs = _lastSyncedSentence == _currentIndex
+                    ? Math.Min(totalMs, _lastSyncedElapsedMs + (DateTime.UtcNow - _lastSyncedAtUtc).TotalMilliseconds)
+                    : -1_000.0;
+                if (Math.Abs(actualMs - predictedMs) >= 45.0)
+                {
+                    _lastSyncedSentence = _currentIndex;
+                    _lastSyncedElapsedMs = actualMs;
+                    _lastSyncedAtUtc = DateTime.UtcNow;
+                    SentenceProgressSynced?.Invoke(_currentIndex, totalMs, actualMs, true);
+                }
+            }
+            catch { }
+        }
+
+        // 3. Paired human-recording live tracking (words, moments, FillUnread, sentence-end stop)
         if (!IsUsingPairedRecording || !_playing || _pairedSpeakingUnread || _pairedRecording is null || _library is null || string.IsNullOrEmpty(_pairedAudioBookId))
             return;
 
@@ -1500,6 +1524,9 @@ public sealed class AudioPlayer : IDisposable
         {
             int totalMs = CurrentSentenceDurationMs;
             int elapsedMs = Math.Clamp((int)(_player.PlaybackSession.Position.TotalMilliseconds / _rate), 0, totalMs);
+            _lastSyncedSentence = _currentIndex;
+            _lastSyncedElapsedMs = elapsedMs;
+            _lastSyncedAtUtc = DateTime.UtcNow;
             SentenceProgressSynced?.Invoke(_currentIndex, totalMs, elapsedMs, true);
         }
     }
@@ -1663,6 +1690,9 @@ public sealed class AudioPlayer : IDisposable
         {
             int totalMs = CurrentSentenceDurationMs;
             int elapsedMs = Math.Clamp((int)(_player.PlaybackSession.Position.TotalMilliseconds / _rate), 0, totalMs);
+            _lastSyncedSentence = _currentIndex;
+            _lastSyncedElapsedMs = elapsedMs;
+            _lastSyncedAtUtc = DateTime.UtcNow;
             SentenceProgressSynced?.Invoke(_currentIndex, totalMs, elapsedMs, true);
         }
         ScheduleLookahead(_currentIndex + 1);
@@ -2679,13 +2709,6 @@ public sealed class AudioPlayer : IDisposable
                         }
                     }
                 }
-                bool instantlyReady = prefetched?.IsReady == true
-                    || (!_singleSentenceMode && TryGetRecentAudio(BuildRecentAudioKey(_currentIndex, text), out _));
-                if (!instantlyReady)
-                {
-                    // Move highlight & subtitle to the target sentence immediately while synthesizing audio.
-                    SentenceStarted?.Invoke(_currentIndex, 0, false);
-                }
                 if (prefetched is not null)
                 {
                     clip = await prefetched.TakeAsync(token);
@@ -2704,12 +2727,16 @@ public sealed class AudioPlayer : IDisposable
 
                 _currentRawDurationMs = clip.RawDurationMs;
                 _sentenceStartedUtc = DateTime.UtcNow;
+                int durMs = CurrentSentenceDurationMs;
+                _lastSyncedSentence = _currentIndex;
+                _lastSyncedElapsedMs = 0;
+                _lastSyncedAtUtc = _sentenceStartedUtc;
 
                 _player.Source = clip.Source;
                 _player.PlaybackSession.PlaybackRate = _rate;
                 UpdateSmtcMetadata();
                 _player.Play();
-                SentenceStarted?.Invoke(_currentIndex, CurrentSentenceDurationMs, true);
+                SentenceStarted?.Invoke(_currentIndex, durMs, true);
                 ScheduleLookahead(_currentIndex + 1);
                 return;
             }

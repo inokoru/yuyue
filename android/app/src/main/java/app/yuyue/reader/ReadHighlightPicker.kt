@@ -109,11 +109,21 @@ fun readHighlightPreviewColors(spec: String?, dark: Boolean, style: ReadHighligh
         val fg = hexColor(if (dark) p.dark else p.light)
         return fg to fg.copy(alpha = if (dark) 0.30f else 0.22f)
     }
-    if (style == ReadHighlightStyle.LINE) {
-        return paper.accent to paper.accent.copy(alpha = if (dark) 0.28f else 0.20f)
+    return when (style) {
+        ReadHighlightStyle.LINE -> paper.accent to paper.accent.copy(alpha = if (dark) 0.28f else 0.20f)
+        ReadHighlightStyle.FILL, ReadHighlightStyle.SWEEP, ReadHighlightStyle.FOCUS -> {
+            if (dark) {
+                val gold = Color(0xFFE9D28C)
+                gold to gold.copy(alpha = 0.24f)
+            } else {
+                Color(0xFFC8921A) to Color(0xFFEFE3B8).copy(alpha = 0.86f)
+            }
+        }
+        ReadHighlightStyle.TEXT -> {
+            val fg = if (dark) AUTO_DARK_COLOR else AUTO_LIGHT_COLOR
+            fg to fg.copy(alpha = if (dark) 0.28f else 0.21f)
+        }
     }
-    val fg = if (dark) AUTO_DARK_COLOR else AUTO_LIGHT_COLOR
-    return fg to fg.copy(alpha = if (dark) 0.28f else 0.21f)
 }
 
 fun swatchLabel(spec: String?, palette: List<ColorSwatch>): String {
@@ -178,28 +188,42 @@ fun ReadHighlightPreviewCard(
             modifier = Modifier.alpha(dimOther),
         )
 
-        val textColor = when (style) {
-            ReadHighlightStyle.TEXT -> fg
-            ReadHighlightStyle.FOCUS -> if (!colorSpec.isNullOrBlank()) fg else paper.ink
-            else -> paper.ink
-        }
+        val quote = t("“我买几个橘子去。你就在此地，不要走动。”")
+        val splitIdx = (quote.length * 0.65).toInt().coerceIn(1, maxOf(1, quote.length))
+        val spokenQuote = quote.substring(0, splitIdx)
+        val unspokenQuote = quote.substring(splitIdx)
         val boxPadH = if (style == ReadHighlightStyle.FILL || style == ReadHighlightStyle.SWEEP || style == ReadHighlightStyle.FOCUS) 5.dp else 0.dp
         val boxPadV = if (style == ReadHighlightStyle.FILL || style == ReadHighlightStyle.SWEEP || style == ReadHighlightStyle.FOCUS) 2.dp else 0.dp
 
         Column {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(5.dp))
+                    .clip(RoundedCornerShape(3.dp))
                     .then(
                         when (style) {
-                            ReadHighlightStyle.FILL -> Modifier.background(bg)
-                            ReadHighlightStyle.FOCUS -> Modifier.background(bg.copy(alpha = 0.55f))
-                            ReadHighlightStyle.SWEEP -> Modifier.background(
+                            ReadHighlightStyle.FILL -> Modifier.background(
                                 Brush.horizontalGradient(
                                     0f to bg,
                                     0.66f to bg,
-                                    0.661f to bg.copy(alpha = 0.36f),
-                                    1f to bg.copy(alpha = 0.36f),
+                                    0.665f to Color.Transparent,
+                                    1f to Color.Transparent,
+                                )
+                            )
+                            ReadHighlightStyle.FOCUS -> Modifier.background(
+                                Brush.horizontalGradient(
+                                    0f to bg.copy(alpha = 0.62f),
+                                    0.66f to bg.copy(alpha = 0.62f),
+                                    0.665f to Color.Transparent,
+                                    1f to Color.Transparent,
+                                )
+                            )
+                            ReadHighlightStyle.SWEEP -> Modifier.background(
+                                Brush.horizontalGradient(
+                                    0f to bg.copy(alpha = bg.alpha * 0.55f),
+                                    0.52f to bg,
+                                    0.66f to fg.copy(alpha = 0.36f),
+                                    0.665f to Color.Transparent,
+                                    1f to Color.Transparent,
                                 )
                             )
                             else -> Modifier
@@ -207,17 +231,28 @@ fun ReadHighlightPreviewCard(
                     )
                     .padding(horizontal = boxPadH, vertical = boxPadV),
             ) {
+                val spokenColor = when (style) {
+                    ReadHighlightStyle.TEXT -> fg
+                    ReadHighlightStyle.FOCUS -> if (!colorSpec.isNullOrBlank()) fg else paper.ink
+                    else -> paper.ink
+                }
                 Text(
-                    t("“我买几个橘子去。你就在此地，不要走动。”"),
+                    text = androidx.compose.ui.text.buildAnnotatedString {
+                        pushStyle(androidx.compose.ui.text.SpanStyle(color = spokenColor))
+                        append(spokenQuote)
+                        pop()
+                        pushStyle(androidx.compose.ui.text.SpanStyle(color = paper.ink))
+                        append(unspokenQuote)
+                        pop()
+                    },
                     fontFamily = FontFamily.Serif,
                     fontSize = 13.5.sp,
                     fontWeight = if (style == ReadHighlightStyle.FOCUS) FontWeight.Medium else FontWeight.Normal,
-                    color = textColor,
                 )
             }
             if (style == ReadHighlightStyle.LINE) {
                 Spacer(Modifier.height(2.dp))
-                Box(Modifier.fillMaxWidth(0.72f).height(2.dp).background(fg, CircleShape))
+                Box(Modifier.fillMaxWidth(0.66f).height(2.dp).background(fg, CircleShape))
             }
         }
 
@@ -265,31 +300,45 @@ fun ReadHighlightStyleRow(
                 ) {
                     when (style) {
                         ReadHighlightStyle.TEXT -> Row {
-                            Text("文", fontFamily = FontFamily.Serif, fontSize = if (compact) 10.sp else 12.sp, color = ink.copy(alpha = 0.45f))
-                            Text("字色", fontFamily = FontFamily.Serif, fontSize = if (compact) 10.sp else 12.sp, fontWeight = FontWeight.SemiBold, color = accent)
+                            Text("文字", fontFamily = FontFamily.Serif, fontSize = if (compact) 10.sp else 12.sp, fontWeight = FontWeight.SemiBold, color = accent)
+                            Text("色", fontFamily = FontFamily.Serif, fontSize = if (compact) 10.sp else 12.sp, color = ink.copy(alpha = 0.45f))
                         }
-                        ReadHighlightStyle.FILL -> Box(
-                            Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(accent.copy(alpha = if (dark) 0.30f else 0.22f))
-                                .padding(horizontal = 5.dp, vertical = 1.dp),
-                        ) {
-                            Text("高亮", fontFamily = FontFamily.Serif, fontSize = if (compact) 10.sp else 11.5.sp, color = ink)
-                        }
-                        ReadHighlightStyle.SWEEP -> Box(
-                            Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(
-                                    Brush.horizontalGradient(
-                                        0f to accent.copy(alpha = if (dark) 0.30f else 0.24f),
-                                        0.62f to accent.copy(alpha = if (dark) 0.30f else 0.24f),
-                                        0.621f to accent.copy(alpha = 0.10f),
-                                        1f to accent.copy(alpha = 0.10f),
+                        ReadHighlightStyle.FILL -> {
+                            val wash = if (dark) Color(0xFFE9D28C).copy(alpha = 0.28f) else Color(0xFFFBE7A0).copy(alpha = 0.90f)
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            0f to wash,
+                                            0.65f to wash,
+                                            0.655f to Color.Transparent,
+                                            1f to Color.Transparent,
+                                        )
                                     )
-                                )
-                                .padding(horizontal = 5.dp, vertical = 1.dp),
-                        ) {
-                            Text("流光", fontFamily = FontFamily.Serif, fontSize = if (compact) 10.sp else 11.5.sp, color = ink)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                            ) {
+                                Text("高亮", fontFamily = FontFamily.Serif, fontSize = if (compact) 10.sp else 11.5.sp, color = ink)
+                            }
+                        }
+                        ReadHighlightStyle.SWEEP -> {
+                            val startWash = if (dark) Color(0xFFE9D28C).copy(alpha = 0.12f) else Color(0xFFFBE7A0).copy(alpha = 0.45f)
+                            val endWash = if (dark) Color(0xFFE9D28C).copy(alpha = 0.34f) else Color(0xFFF3D36B).copy(alpha = 0.92f)
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            0f to startWash,
+                                            0.65f to endWash,
+                                            0.655f to Color.Transparent,
+                                            1f to Color.Transparent,
+                                        )
+                                    )
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                            ) {
+                                Text("流光", fontFamily = FontFamily.Serif, fontSize = if (compact) 10.sp else 11.5.sp, color = ink)
+                            }
                         }
                         ReadHighlightStyle.FOCUS -> Column(
                             horizontalAlignment = Alignment.CenterHorizontally,

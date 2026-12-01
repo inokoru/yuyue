@@ -527,17 +527,51 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         settle(page.toFloat(), animated && !instantTurn)
     }
 
+    private data class ActiveInk(
+        val section: Int,
+        val sentence: Int,
+        val durationMs: Double,
+        val elapsedMs: Double,
+        val playing: Boolean,
+        val words: List<Double>?,
+        val atMs: Long,
+    )
+
+    private var activeInk: ActiveInk? = null
+
     /** The ink line under `sentence` of `section` (contract §7); off when null. */
     fun setInk(section: Int, sentence: Int, durationMs: Double, elapsedMs: Double, playing: Boolean, words: List<Double>? = null) {
-        // 逐词跟读: [character, ms] pairs, laid end to end.
-        val w = words?.joinToString(",", "[", "]") ?: "null"
-        for (s in slots) {
-            if (s.section == section) s.call("yy.setActive($sentence, {durationMs: $durationMs, elapsedMs: $elapsedMs, playing: $playing, words: $w})")
-            else s.call("yy.setActive(null)")
-        }
+        activeInk = ActiveInk(
+            section = section,
+            sentence = sentence,
+            durationMs = durationMs,
+            elapsedMs = elapsedMs,
+            playing = playing,
+            words = words,
+            atMs = android.os.SystemClock.elapsedRealtime(),
+        )
+        for (s in slots) sendInk(s)
     }
 
-    fun clearInk() = callAll("yy.setActive(null)")
+    fun clearInk() {
+        activeInk = null
+        callAll("yy.setActive(null)")
+    }
+
+    private fun sendInk(page: SectionPage) {
+        val ink = activeInk
+        if (ink == null || page.section != ink.section) {
+            page.call("yy.setActive(null)")
+            return
+        }
+        val elapsedNow = if (ink.playing && ink.durationMs > 0) {
+            (ink.elapsedMs + (android.os.SystemClock.elapsedRealtime() - ink.atMs)).coerceAtMost(ink.durationMs)
+        } else {
+            ink.elapsedMs
+        }
+        val w = ink.words?.joinToString(",", "[", "]") ?: "null"
+        page.call("yy.setActive(${ink.sentence}, {durationMs: ${ink.durationMs}, elapsedMs: $elapsedNow, playing: ${ink.playing}, words: $w})")
+    }
 
     /** Cancels any running page animator without firing its completion callback. */
     private fun cancelAnimator() {
@@ -1202,6 +1236,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                     sendHits(page)
                     sendSource(page)
                     sendForeign(page)
+                    sendInk(page)
                     listener?.sectionReady(page)
                 }
                 page.take(m)

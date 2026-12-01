@@ -244,6 +244,10 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     private var watchLineStartFrame = 0L
     private var watchLastHead = -1L
     private var watchLastHeadAtMs = 0L
+    private var lastReportSpot: Spot? = null
+    private var lastReportElapsedMs = 0.0
+    private var lastReportAtMs = 0L
+    private var lastReportPlaying = false
 
     private sealed interface TrackChunk {
         val gen: Int
@@ -740,6 +744,10 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         watchLineStartFrame = 0L
         watchLastHead = -1L
         watchLastHeadAtMs = 0L
+        lastReportSpot = null
+        lastReportElapsedMs = 0.0
+        lastReportAtMs = 0L
+        lastReportPlaying = false
     }
 
     /** Drops pre-rendered sentences not yet handed to AudioTrack and cancels in-flight synthesis,
@@ -1334,6 +1342,19 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                         return
                     }
                 }
+                if (state == State.Playing && first.extra == null && first.speech.rate > 0) {
+                    val heard = (head - first.startFrame).coerceIn(0L, first.spokenFrames.toLong())
+                    val msPerFrame = 1000.0 / first.speech.rate / maxOf(MIN_RATE, rate)
+                    val actualElapsedMs = heard * msPerFrame
+                    val predictedElapsedMs = if (lastReportSpot == first.spot && lastReportPlaying) {
+                        (lastReportElapsedMs + (now - lastReportAtMs)).coerceAtMost(first.spokenFrames * msPerFrame)
+                    } else {
+                        -1_000.0
+                    }
+                    if (kotlin.math.abs(actualElapsedMs - predictedElapsedMs) >= 45.0) {
+                        report()
+                    }
+                }
             }
             if (state == State.Playing || state == State.Loading) main.postDelayed(this, 40)
         }
@@ -1483,17 +1504,29 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             if (t != null) {
                 val head = runCatching { t.playbackHeadPosition.toLong() and 0xffffffffL }.getOrDefault(0)
                 val heard = (head - l.startFrame).coerceIn(0, l.spokenFrames.toLong())
-                val millisecondsPerFrame = 1000.0 / l.speech.rate / rate
-                onSentence?.invoke(l.spot, l.spokenFrames * millisecondsPerFrame, heard * millisecondsPerFrame, state == State.Playing)
+                val millisecondsPerFrame = 1000.0 / l.speech.rate / maxOf(MIN_RATE, rate)
+                val durMs = l.spokenFrames * millisecondsPerFrame
+                val elapsedMs = heard * millisecondsPerFrame
+                val moving = state == State.Playing
+                lastReportSpot = l.spot
+                lastReportElapsedMs = elapsedMs
+                lastReportAtMs = SystemClock.elapsedRealtime()
+                lastReportPlaying = moving
+                onSentence?.invoke(l.spot, durMs, elapsedMs, moving)
                 return
             }
         }
         val s = spot ?: return
         if (state == State.Paused) {
+            lastReportSpot = s
+            lastReportAtMs = SystemClock.elapsedRealtime()
+            lastReportPlaying = false
             if (pausedAtSentenceEnd) {
                 val dur = maxOf(1.0, lastCompletedDurationMs)
+                lastReportElapsedMs = dur
                 onSentence?.invoke(s, dur, dur, false)
             } else {
+                lastReportElapsedMs = 0.0
                 onSentence?.invoke(s, 0.0, 0.0, false)
             }
         }

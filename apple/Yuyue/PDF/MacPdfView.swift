@@ -612,8 +612,8 @@ private struct PdfPages: NSViewRepresentable {
         }
         if c.reading != model.reading {
             c.reading = model.reading
-            // The sentence being read, lit up softly in the accent.
-            if let r = model.reading, let page = model.document?.page(at: r.page), let line = page.selection(for: r.range) {
+            // The spoken portion of the sentence, lit up softly in the accent.
+            if let r = model.reading, r.range.length > 0, let page = model.document?.page(at: r.page), let line = page.selection(for: r.range) {
                 line.color = NSColor(accent).withAlphaComponent(0.22)
                 view.highlightedSelections = [line]
             } else {

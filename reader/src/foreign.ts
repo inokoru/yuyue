@@ -300,11 +300,36 @@ export function setTranslations(list: { last: number; text: string; lang?: strin
     const b = blockOf(item.last);
     if (!b || !b.parentNode) continue;
     b.classList.add('yy-tr-src');
+    const spans = b.querySelectorAll('.s[data-s]');
+    let first = item.last;
+    let last = item.last;
+    for (let i = 0; i < spans.length; i++) {
+      const idx = Number(spans[i].getAttribute('data-s'));
+      if (idx >= 0) {
+        if (idx < first) first = idx;
+        if (idx > last) last = idx;
+      }
+    }
     const el = document.createElement('yy-tr');
     el.setAttribute('lang', item.lang || 'zh-Hans');
+    el.setAttribute('data-yy-first', String(first));
+    el.setAttribute('data-yy-last', String(last));
     el.textContent = item.text;
     b.parentNode.insertBefore(el, b.nextSibling);
   }
+}
+
+/** In translation-only mode (`data-yy-tr-mode="only"`), finds the visible `<yy-tr>` block covering sentence `s`. */
+export function translationBlockOf(s: number): { el: HTMLElement; first: number; last: number } | null {
+  if (document.documentElement.dataset.yyTrMode !== 'only') return null;
+  const trs = document.querySelectorAll('yy-tr');
+  for (let i = 0; i < trs.length; i++) {
+    const el = trs[i] as HTMLElement;
+    const first = Number(el.getAttribute('data-yy-first'));
+    const last = Number(el.getAttribute('data-yy-last'));
+    if (s >= first && s <= last) return { el, first, last };
+  }
+  return null;
 }
 
 /** Switches between bilingual (`only=false`) and translation-only (`only=true`) when translations are present. */

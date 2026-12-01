@@ -588,7 +588,17 @@ export function captureAnchor(page?: number): Anchor | null {
 export function sentenceAnchor(s: number): Anchor | null {
   const q = charsOf(textNodesOf(fragmentsOf(s)));
   const c = q.total ? boxAt(q, 0, 1) : null;
-  return c ? { node: c.node, offset: c.offset, s } : null;
+  if (c) return { node: c.node, offset: c.offset, s };
+  if (document.documentElement.dataset.yyTrMode === 'only') {
+    const trs = content.querySelectorAll('yy-tr');
+    for (let i = 0; i < trs.length; i++) {
+      const tr = trs[i] as HTMLElement;
+      const a = Number(tr.getAttribute('data-yy-first'));
+      const b = Number(tr.getAttribute('data-yy-last'));
+      if (s >= a && s <= b) return { node: tr, offset: -1, s };
+    }
+  }
+  return null;
 }
 
 function anchorOfChar(c: { node: Text; offset: number; r: ClientRect }): Anchor {

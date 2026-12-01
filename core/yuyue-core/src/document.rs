@@ -75,19 +75,20 @@ pub enum Font {
 }
 
 /// How the sentence currently being read aloud is highlighted.
+/// Every style progresses strictly with the voice ("读到哪里，高亮就在哪里").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
 pub enum ReadHighlightStyle {
-    /// 文字变色: active sentence text changes directly into the highlight color (zero underline, default).
+    /// 文字变色: spoken characters turn into the highlight color as the voice reaches them (default).
     #[default]
     Text,
-    /// 底色高亮: soft rounded translucent highlighter wash behind the active sentence.
+    /// 底色高亮: soft rounded translucent highlighter wash growing behind spoken words.
     Fill,
-    /// 流光扫读: soft sentence backdrop with a smooth compositor fill sweeping across.
+    /// 流光扫读: luminous leading-edge wash sweeping across spoken words.
     Sweep,
-    /// 聚光专注: gently dims surrounding sentences so the spoken sentence stands out crisply.
+    /// 聚光专注: gently dims surrounding sentences while the focus highlight grows with the voice.
     Focus,
-    /// 墨线: sweeping 2px ink underline beneath the active sentence.
+    /// 墨线: sweeping 2px ink underline growing beneath spoken words.
     Line,
 }
 

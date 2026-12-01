@@ -78,11 +78,20 @@ enum YYHexColor {
             let fg = Color(hex: dark ? p.dark : p.light)
             return (fg, fg.opacity(dark ? 0.30 : 0.22))
         }
-        if style == .line {
+        switch style {
+        case .line:
             return (paper.accent, paper.accent.opacity(dark ? 0.28 : 0.20))
+        case .fill, .sweep, .focus:
+            if dark {
+                let gold = Color(hex: "#E9D28C")
+                return (gold, gold.opacity(0.24))
+            } else {
+                return (Color(hex: "#C8921A"), Color(hex: "#EFE3B8").opacity(0.86))
+            }
+        case .text:
+            let fg = Color(hex: dark ? autoDarkHex : autoLightHex)
+            return (fg, fg.opacity(dark ? 0.28 : 0.21))
         }
-        let fg = Color(hex: dark ? autoDarkHex : autoLightHex)
-        return (fg, fg.opacity(dark ? 0.28 : 0.21))
     }
 
     static func swatchLabel(for spec: String?, palette: [ColorSwatch]) -> String {
@@ -165,48 +174,76 @@ struct ReadHighlightPreviewCard: View {
 
     @ViewBuilder
     private func activeLine(colors: (fg: Color, bg: Color)) -> some View {
-        let sentence = Text("“我买几个橘子去。你就在此地，不要走动。”")
-            .font(.system(size: YYUI.s(13.5), weight: style == .focus ? .medium : .regular, design: .serif))
-            .fixedSize(horizontal: false, vertical: true)
+        let fullText = String(localized: "“我买几个橘子去。你就在此地，不要走动。”")
+        let splitCount = max(1, Int(Double(fullText.count) * 0.65))
+        let splitIdx = fullText.index(fullText.startIndex, offsetBy: min(fullText.count, splitCount))
+        let spoken = String(fullText[..<splitIdx])
+        let unspoken = String(fullText[splitIdx...])
+        let baseFont = Font.system(size: YYUI.s(13.5), weight: style == .focus ? .medium : .regular, design: .serif)
 
         switch style {
         case .text:
-            sentence.foregroundStyle(colors.fg)
+            (Text(verbatim: spoken).foregroundStyle(colors.fg) + Text(verbatim: unspoken).foregroundStyle(paper.ink))
+                .font(baseFont)
+                .fixedSize(horizontal: false, vertical: true)
         case .fill:
-            sentence
+            Text(verbatim: fullText)
+                .font(baseFont)
+                .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(paper.ink)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 2)
-                .background(colors.bg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-        case .sweep:
-            sentence
-                .foregroundStyle(paper.ink)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 2)
-                .background(
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1.5)
+                .background(alignment: .leading) {
                     GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(colors.bg.opacity(0.36))
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(colors.bg)
-                                .frame(width: geo.size.width * 0.66)
-                        }
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(colors.bg)
+                            .frame(width: geo.size.width * 0.66)
                     }
-                )
+                }
+        case .sweep:
+            Text(verbatim: fullText)
+                .font(baseFont)
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(paper.ink)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1.5)
+                .background(alignment: .leading) {
+                    GeometryReader { geo in
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [colors.bg.opacity(0.55), colors.bg, colors.fg.opacity(0.36)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: geo.size.width * 0.66)
+                    }
+                }
         case .focus:
-            sentence
-                .foregroundStyle(colorSpec != nil ? colors.fg : paper.ink)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 2)
-                .background(colors.bg.opacity(0.55), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            (Text(verbatim: spoken).foregroundStyle(colorSpec != nil ? colors.fg : paper.ink)
+                + Text(verbatim: unspoken).foregroundStyle(paper.ink))
+                .font(baseFont)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1.5)
+                .background(alignment: .leading) {
+                    GeometryReader { geo in
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(colors.bg.opacity(0.62))
+                            .frame(width: geo.size.width * 0.66)
+                    }
+                }
         case .line:
             VStack(alignment: .leading, spacing: 2) {
-                sentence.foregroundStyle(paper.ink)
+                Text(verbatim: fullText)
+                    .font(baseFont)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(paper.ink)
                 GeometryReader { geo in
                     Capsule()
                         .fill(colors.fg)
-                        .frame(width: geo.size.width * 0.72, height: 2)
+                        .frame(width: geo.size.width * 0.66, height: 2)
                 }
                 .frame(height: 2)
             }
@@ -272,32 +309,45 @@ struct ReadHighlightStyleRow: View {
         switch style {
         case .text:
             HStack(spacing: 0) {
-                Text("文").foregroundStyle(ink.opacity(0.45))
-                Text("字色").foregroundStyle(accent).fontWeight(.semibold)
+                Text(verbatim: "文字").foregroundStyle(accent).fontWeight(.semibold)
+                Text(verbatim: "色").foregroundStyle(ink.opacity(0.45))
             }
             .font(.system(size: compact ? 10.5 : 12, design: .serif))
         case .fill:
+            let fillWash = scheme == .dark ? Color(hex: "#E9D28C").opacity(0.28) : Color(hex: "#FBE7A0").opacity(0.90)
             Text("高亮")
                 .font(.system(size: compact ? 10.5 : 11.5, design: .serif))
                 .foregroundStyle(ink)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(accent.opacity(scheme == .dark ? 0.30 : 0.22), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .background(alignment: .leading) {
+                    GeometryReader { g in
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(fillWash)
+                            .frame(width: g.size.width * 0.65)
+                    }
+                }
         case .sweep:
+            let sweepStart = scheme == .dark ? Color(hex: "#E9D28C").opacity(0.12) : Color(hex: "#FBE7A0").opacity(0.45)
+            let sweepEnd = scheme == .dark ? Color(hex: "#E9D28C").opacity(0.34) : Color(hex: "#F3D36B").opacity(0.92)
             Text("流光")
                 .font(.system(size: compact ? 10.5 : 11.5, design: .serif))
                 .foregroundStyle(ink)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(
+                .background(alignment: .leading) {
                     GeometryReader { g in
-                        ZStack(alignment: .leading) {
-                            RoundedRectangle(cornerRadius: 4, style: .continuous).fill(accent.opacity(0.10))
-                            RoundedRectangle(cornerRadius: 4, style: .continuous).fill(accent.opacity(scheme == .dark ? 0.30 : 0.24))
-                                .frame(width: g.size.width * 0.62)
-                        }
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [sweepStart, sweepEnd],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: g.size.width * 0.65)
                     }
-                )
+                }
         case .focus:
             VStack(spacing: 2.5) {
                 Capsule().fill(ink.opacity(0.18)).frame(width: 24, height: 1.8)

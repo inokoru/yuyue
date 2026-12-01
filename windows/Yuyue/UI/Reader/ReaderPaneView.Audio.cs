@@ -92,9 +92,14 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 ApplyPaperAndChrome();
                 return;
             }
+            bool sentenceChanged = _speakingSentence != idx;
             _speakingSentence = idx;
             if (_pager.IsInitialized)
+            {
                 _ = _pager.Current.SetActiveAsync(idx, durMs, 0, playing);
+                if (_ttsFollowPage && _settings.Mode == LayoutMode.Scrolled && sentenceChanged)
+                    _ = _pager.Current.ScrollToSentenceAsync(idx, animated: !_library.Prefs.GlobalEinkMode, align: "third");
+            }
             if (idx >= 0 && idx < _currentSentences.Count)
                 TtsLiveSentenceText.Text = _currentSentences[idx];
             RefreshSleepCountdown();
@@ -131,10 +136,15 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 StateChanged?.Invoke();
                 return;
             }
+            bool sentenceChanged = _speakingSentence != idx;
             _pendingPairedActive = null;
             _speakingSentence = idx;
             if (_pager.IsInitialized)
+            {
                 _ = _pager.Current.SetActiveAsync(idx, durMs, elapsedMs, playing, words);
+                if (_ttsFollowPage && _settings.Mode == LayoutMode.Scrolled && sentenceChanged)
+                    _ = _pager.Current.ScrollToSentenceAsync(idx, animated: !_library.Prefs.GlobalEinkMode, align: "third");
+            }
             if (idx >= 0 && idx < _currentSentences.Count)
                 TtsLiveSentenceText.Text = _currentSentences[idx];
             RefreshSleepCountdown();
