@@ -17,6 +17,8 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     // 外观
     case appearanceMode
     case appearanceTint
+    case appearanceFont
+    case appearanceTextScale
     case appearanceIcon
     case appearanceCoverSize
     case appearanceShowProgress
@@ -114,7 +116,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
         switch self {
         case .generalLanguage, .generalReopenLast, .generalLoginItem, .generalKeepAwake, .generalImport:
             .general
-        case .appearanceMode, .appearanceTint, .appearanceIcon,
+        case .appearanceMode, .appearanceTint, .appearanceFont, .appearanceTextScale, .appearanceIcon,
              .appearanceCoverSize, .appearanceShowProgress,
              .appearanceShelfStyle, .appearanceWoodLedge, .appearanceLiquidGlass:
             .appearance
@@ -300,6 +302,22 @@ enum SettingsSearchIndex {
                 detail: String(localized: "用于按钮、开关与进度标记"),
                 section: nil,
                 keywords: ["tint", "accent", "color", "camel", "sage", "mist", "blush", "配色", "强调色", "颜色", "暖纸", "草木", "烟雨", "海棠"],
+                isPopular: false
+            ),
+            SettingsSearchItem(
+                anchor: .appearanceFont,
+                title: String(localized: "界面字体"),
+                detail: String(localized: "用于书架、设置与控制栏；书页正文排版在「阅读」中设置"),
+                section: nil,
+                keywords: ["ui font", "interface font", "font", "typeface", "fontbook", "hanrounded", "rounded", "界面字体", "应用字体", "字體", "字体", "字样册", "资源圆体", "圆体", "宋体", "楷体", "文楷"],
+                isPopular: false
+            ),
+            SettingsSearchItem(
+                anchor: .appearanceTextScale,
+                title: String(localized: "文字大小"),
+                detail: String(localized: "调整书架、设置与控制栏的文字大小"),
+                section: nil,
+                keywords: ["text size", "font size", "ui scale", "scale", "zoom", "文字大小", "界面字号", "界面文字", "字号", "放大", "缩小", "大字"],
                 isPopular: false
             ),
             SettingsSearchItem(

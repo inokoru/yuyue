@@ -212,11 +212,35 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         Library = new LibraryService();
+        ApplyUiTypography();
         ApplyAccentResources();
 
         Library.Sync.LibraryChanged += () => _mainWindow?.DispatcherQueue.TryEnqueue(() => _libraryView?.RefreshBooks());
         Library.Sync.StatusChanged += () => _mainWindow?.DispatcherQueue.TryEnqueue(() => _libraryView?.UpdateSyncFooter());
         Library.WatchedFolder.Imported += () => _mainWindow?.DispatcherQueue.TryEnqueue(() => _libraryView?.RefreshBooks());
+        Library.Fonts.Changed += () =>
+        {
+            string uiFont = Library.Prefs.UiFont;
+            if (!string.IsNullOrWhiteSpace(uiFont) &&
+                !string.Equals(uiFont, UiTypography.DefaultFontId, StringComparison.OrdinalIgnoreCase))
+            {
+                _uiQueue?.TryEnqueue(() =>
+                {
+                    string curUiFont = Library.Prefs.UiFont;
+                    bool fellBack = false;
+                    if (!Library.Fonts.IsReady(curUiFont) && !Library.Fonts.IsDownloading(curUiFont) && Library.Fonts.FindPack(curUiFont) is null)
+                    {
+                        Library.Prefs.UiFont = UiTypography.DefaultFontId;
+                        Library.SavePrefs();
+                        curUiFont = UiTypography.DefaultFontId;
+                        fellBack = true;
+                    }
+                    string? nextSource = Library.Fonts.ResolveUiFontSource(curUiFont);
+                    if (fellBack || !string.Equals(nextSource, UiTypography.ActiveFontSource, StringComparison.Ordinal))
+                        BroadcastAppearanceChanged();
+                });
+            }
+        };
 
         var cliArgs = Environment.GetCommandLineArgs();
         bool startBackground = cliArgs.Any(a => a == "--background");
@@ -880,8 +904,20 @@ public partial class App : Application
         win.ShowSettings(initialPage ?? "general");
     }
 
+    public void ApplyUiTypography()
+    {
+        if (Library is null) return;
+        string uiFont = string.IsNullOrWhiteSpace(Library.Prefs.UiFont)
+            ? UiTypography.DefaultFontId
+            : Library.Prefs.UiFont.Trim();
+        string? resolved = Library.Fonts.ResolveUiFontSource(uiFont);
+        UiTypography.Configure(uiFont, resolved, Library.Prefs.UiTextScale);
+        UiTypography.ApplyThemeFontResource(Resources);
+    }
+
     public void BroadcastAppearanceChanged()
     {
+        ApplyUiTypography();
         ApplyAccentResources();
         foreach (var w in EnumerateAllShellWindows()) w.ApplyAppearance();
         _miniPlayerWindow?.ApplyAppearance();

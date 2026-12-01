@@ -496,6 +496,7 @@ public static partial class L10n
     {
         if (root is null) return;
         ApplyNode(root);
+        Yuyue.Design.UiTypography.ApplyTree(root);
     }
 
     private static void ApplyNode(DependencyObject node)

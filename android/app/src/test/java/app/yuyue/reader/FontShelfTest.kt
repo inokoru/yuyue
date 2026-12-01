@@ -24,4 +24,15 @@ class FontShelfTest {
         assertEquals("font", FontShelf.sanitizeFontBase("\"'<>;{}"))
         assertEquals("font", FontShelf.sanitizeFontBase("   "))
     }
+
+    @Test
+    fun appearanceTextScaleClampsAndSnapsToDiscreteStops() {
+        assertEquals(1.0f, app.yuyue.design.Appearance.clampTextScale(0f), 0.0001f)
+        assertEquals(1.0f, app.yuyue.design.Appearance.clampTextScale(Float.NaN), 0.0001f)
+        assertEquals(0.92f, app.yuyue.design.Appearance.clampTextScale(0.5f), 0.0001f)
+        assertEquals(1.24f, app.yuyue.design.Appearance.clampTextScale(2.0f), 0.0001f)
+        assertEquals(1.16f, app.yuyue.design.Appearance.clampTextScale(1.13f), 0.0001f)
+        assertEquals("大号", app.yuyue.design.Appearance.stopNameZh(1.13f))
+        assertEquals("标准", app.yuyue.design.Appearance.stopNameZh(1.0f))
+    }
 }

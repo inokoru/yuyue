@@ -1,11 +1,14 @@
 package app.yuyue.me
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,20 +35,30 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import android.text.format.Formatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -484,6 +497,9 @@ private fun Bars(days: List<DaySums>, modifier: Modifier) {
 internal fun AppearancePage(push: (MePage) -> Unit = {}) {
     var mode by rememberPref(Appearance.KEY, Appearance.SYSTEM)
     var tintID by rememberPref("appearance.tint", YYTints.Default.id)
+    var uiFont by rememberPref(Appearance.FONT_KEY, Appearance.DEFAULT_FONT)
+    var uiTextScale by rememberPref(Appearance.TEXT_SCALE_KEY, Appearance.DEFAULT_TEXT_SCALE)
+    var followSystemScale by rememberPref(Appearance.FOLLOW_SYSTEM_TEXT_SCALE_KEY, true)
     var coverSize by rememberPref(Shelf.COVER_SIZE, 100f)
     var showProgress by rememberPref(Shelf.SHOW_PROGRESS, true)
     var viewStyleRaw by rememberPref(app.yuyue.shelf.ShelfStylePrefs.VIEW_KEY, app.yuyue.shelf.ShelfViewStyle.GRID.key)
@@ -491,8 +507,10 @@ internal fun AppearancePage(push: (MePage) -> Unit = {}) {
     var liquidGlass by rememberPref(app.yuyue.design.LiquidGlass.KEY, false)
     val bottomTabsRaw by rememberPref(app.yuyue.design.BottomNav.KEY, app.yuyue.design.BottomNav.DEFAULT_RAW)
     val eink by rememberPref(app.yuyue.reader.EInk.KEY, false)
+    val hostFontScale = app.yuyue.design.LocalBaseDensity.current?.fontScale ?: 1f
+    val activeStopIndex = Appearance.stopIndex(if (followSystemScale) hostFontScale else uiTextScale)
     YYPage {
-        SettingsLead(t("应用界面的外观与配色；书页纸色在「阅读」或 Aa 中设置"))
+        SettingsLead(t("应用界面的外观、字体与文字大小；书页纸色在「阅读」或 Aa 中设置"))
         Spacer(Modifier.height(YY.s(12)))
         YYGroup {
             row {
@@ -526,6 +544,48 @@ internal fun AppearancePage(push: (MePage) -> Unit = {}) {
                                 Text(t(tint.name), style = YY.font(10f, if (on) FontWeight.SemiBold else FontWeight.Normal), color = if (on) YY.c.t1 else YY.c.t2, maxLines = 1)
                             }
                         }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(YY.s(12)))
+        YYGroup {
+            row {
+                FontTiles(
+                    selected = uiFont,
+                    titled = true,
+                    title = t("界面字体"),
+                    detail = t("用于书架、设置与控制栏；书页正文排版在「阅读」或 Aa 中设置"),
+                    fallbackId = Appearance.DEFAULT_FONT,
+                    isUiFont = true,
+                ) { id ->
+                    uiFont = id
+                    if (id != Appearance.DEFAULT_FONT) app.yuyue.reader.FontShelf.ensure(id)
+                }
+            }
+            row {
+                Column(Modifier.padding(vertical = YY.s(10)), verticalArrangement = Arrangement.spacedBy(YY.s(10))) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(8))) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YY.s(2))) {
+                            Text(t("文字大小"), style = YY.font(11.5f, FontWeight.Medium), color = YY.c.t1)
+                            Text(
+                                if (followSystemScale) t("当前跟随系统字号；拨动刻度可单独指定") else t("调整书架、设置与控制栏的文字大小"),
+                                style = YY.font(10f),
+                                color = YY.c.t2,
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(6))) {
+                            Text(t("跟随系统"), style = YY.font(10.5f), color = YY.c.t2)
+                            SettingSwitch(followSystemScale, { followSystemScale = it })
+                        }
+                    }
+                    TelegramTextSizeSlider(
+                        selectedIndex = activeStopIndex,
+                        dimmed = followSystemScale,
+                    ) { idx ->
+                        val picked = Appearance.TEXT_SCALE_STOPS[idx.coerceIn(0, Appearance.TEXT_SCALE_STOPS.lastIndex)]
+                        followSystemScale = false
+                        uiTextScale = picked
                     }
                 }
             }
@@ -701,3 +761,129 @@ private val LICENCES: String
     get() = t("语阅用到了这些开源项目，感谢它们的作者：") + "\n\n" +
         "UniFFI (MPL-2.0) · rusqlite / SQLite (MIT / Public Domain) · serde, serde_json, regex, encoding_rs, chardetng, zip, html5ever, roxmltree, ICU4X, blake3, percent-encoding, thiserror, aho-corasick, base64, flate2, getrandom, lewton, markup5ever_rcdom, ripemd (MIT / Apache-2.0) · rars, rust-lzo1x (MIT) · foliate-js (MIT) · zhconv (GPL-2.0-or-later) · OpenCC dictionaries (Apache-2.0) · ECDICT (MIT) · pinyin, pypinyin (MIT) · ONNX Runtime (MIT) · OkHttp, JNA (Apache-2.0) · AndroidX, Jetpack Compose, Media3, kotlinx.coroutines, Haze, AndroidLiquidGlass / Backdrop (Apache-2.0) · Sparkle (MIT) · PdfPig (Apache-2.0) · Simple Icons (CC0 1.0) · Kokoro-82M-v1.1-zh (Apache-2.0) · ZipVoice weights (CC-BY-NC 4.0) · Vocos (MIT) · voices-1, sounds-1 (CC0 1.0) · Meta MMS (CC-BY-NC 4.0) · 3D-Speaker CAM++ (Apache-2.0) · SenseVoice (FunASR Model License)" + "\n\n" +
         t("完整的许可文本随源代码一起发布。")
+
+@Composable
+private fun TelegramTextSizeSlider(
+    selectedIndex: Int,
+    dimmed: Boolean = false,
+    onSelect: (Int) -> Unit,
+) {
+    val count = Appearance.TEXT_SCALE_STOPS.size
+    val clampedIdx = selectedIndex.coerceIn(0, count - 1)
+    val haptic = LocalHapticFeedback.current
+    val currentOnSelect = rememberUpdatedState(onSelect)
+    val currentIdx = rememberUpdatedState(clampedIdx)
+    val currentDimmed = rememberUpdatedState(dimmed)
+    val accent = YY.tint.fill
+    val lineColor = YY.c.line
+    val knobFill = if (YY.dark) Color(0xFFEBEBEB) else Color.White
+    val defaultLabel = t("标准")
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(YY.s(10)),
+    ) {
+        Box(Modifier.height(20.dp), contentAlignment = Alignment.Center) {
+            Text("A", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = YY.c.t3)
+        }
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .height(34.dp)
+                .alpha(if (dimmed) 0.62f else 1f)
+                .pointerInput(count) {
+                    val insetPx = 10.dp.toPx()
+                    val usablePx = (this.size.width - insetPx * 2f).coerceAtLeast(1f)
+                    detectTapOrDragStop(count, insetPx, usablePx) { next ->
+                        if (next != currentIdx.value || currentDimmed.value) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            currentOnSelect.value(next)
+                        }
+                    }
+                },
+        ) {
+            val insetDp = 10.dp
+            val usableDp = (maxWidth - insetDp * 2).coerceAtLeast(1.dp)
+            val defaultX = insetDp + usableDp * (Appearance.DEFAULT_STOP_INDEX.toFloat() / (count - 1).coerceAtLeast(1))
+
+            Canvas(Modifier.fillMaxWidth().height(20.dp)) {
+                val insetPx = 10.dp.toPx()
+                val usablePx = (this.size.width - insetPx * 2f).coerceAtLeast(1f)
+                val stepPx = usablePx / (count - 1).coerceAtLeast(1)
+                val cy = 10.dp.toPx()
+                val activeX = insetPx + stepPx * clampedIdx
+
+                drawRoundRect(
+                    color = lineColor,
+                    topLeft = Offset(insetPx, cy - 1.5.dp.toPx()),
+                    size = Size(usablePx, 3.dp.toPx()),
+                    cornerRadius = CornerRadius(1.5.dp.toPx()),
+                )
+                if (activeX > insetPx) {
+                    drawRoundRect(
+                        color = accent,
+                        topLeft = Offset(insetPx, cy - 1.5.dp.toPx()),
+                        size = Size(activeX - insetPx, 3.dp.toPx()),
+                        cornerRadius = CornerRadius(1.5.dp.toPx()),
+                    )
+                }
+                for (i in 0 until count) {
+                    val tx = insetPx + stepPx * i
+                    val th = if (i == Appearance.DEFAULT_STOP_INDEX) 11.dp.toPx() else 9.dp.toPx()
+                    val tw = 2.5.dp.toPx()
+                    drawRoundRect(
+                        color = if (i <= clampedIdx) accent else lineColor,
+                        topLeft = Offset(tx - tw / 2f, cy - th / 2f),
+                        size = Size(tw, th),
+                        cornerRadius = CornerRadius(tw / 2f),
+                    )
+                }
+                val r = 8.dp.toPx()
+                drawCircle(color = knobFill, radius = r, center = Offset(activeX, cy))
+                drawCircle(
+                    color = accent,
+                    radius = r - 1.dp.toPx(),
+                    center = Offset(activeX, cy),
+                    style = Stroke(width = 2.dp.toPx()),
+                )
+            }
+            Text(
+                text = defaultLabel,
+                fontSize = 10.sp,
+                fontWeight = if (clampedIdx == Appearance.DEFAULT_STOP_INDEX) FontWeight.Medium else FontWeight.Normal,
+                color = if (clampedIdx == Appearance.DEFAULT_STOP_INDEX) YY.c.t2 else YY.c.t3,
+                modifier = Modifier.padding(top = 20.dp, start = (defaultX - 12.dp).coerceAtLeast(0.dp)),
+                maxLines = 1,
+            )
+        }
+        Box(Modifier.height(20.dp), contentAlignment = Alignment.Center) {
+            Text("A", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = YY.c.t2)
+        }
+    }
+}
+
+private suspend fun PointerInputScope.detectTapOrDragStop(
+    count: Int,
+    insetPx: Float,
+    usablePx: Float,
+    onStop: (Int) -> Unit,
+) {
+    fun xToStop(x: Float): Int {
+        val frac = ((x - insetPx) / usablePx).coerceIn(0f, 1f)
+        return (frac * (count - 1)).roundToInt().coerceIn(0, count - 1)
+    }
+    awaitEachGesture {
+        val down = awaitPointerEvent().changes.firstOrNull { it.pressed } ?: return@awaitEachGesture
+        onStop(xToStop(down.position.x))
+        while (true) {
+            val event = awaitPointerEvent()
+            val drag = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (!drag.pressed) break
+            if (kotlin.math.abs(drag.position.x - down.position.x) > 4f) {
+                drag.consume()
+            }
+            onStop(xToStop(drag.position.x))
+        }
+    }
+}

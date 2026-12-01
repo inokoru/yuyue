@@ -101,7 +101,7 @@ nonisolated enum ModelDownload {
                     sessionConfig: sessionConfig,
                     progress: progress
                 )
-                if try verifyDigest(of: partFile, blake3: expectedBlake3) {
+                if try verifyFile(of: partFile, expectedBytes: expectedBytes, blake3: expectedBlake3) {
                     return
                 }
                 // 校验失败：先删掉损坏的 .part；若是续传拼接了损坏前缀，在同一源上从头重试一次。
@@ -116,7 +116,7 @@ nonisolated enum ModelDownload {
                         sessionConfig: sessionConfig,
                         progress: progress
                     )
-                    if try verifyDigest(of: partFile, blake3: expectedBlake3) {
+                    if try verifyFile(of: partFile, expectedBytes: expectedBytes, blake3: expectedBlake3) {
                         return
                     }
                     try? FileManager.default.removeItem(at: partFile)
@@ -487,6 +487,17 @@ nonisolated enum ModelDownload {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false)),
               let size = attrs[.size] as? NSNumber else { return nil }
         return size.int64Value
+    }
+
+    static func verifyFile(of file: URL, expectedBytes: Int64?, blake3: String?) throws -> Bool {
+        if let blake3, !blake3.isEmpty {
+            return try verifyDigest(of: file, blake3: blake3)
+        }
+        guard let size = fileSize(file), size > 0 else { return false }
+        if let expectedBytes, expectedBytes > 0 {
+            return size == expectedBytes
+        }
+        return true
     }
 
     static func verifyDigest(of file: URL, blake3: String?) throws -> Bool {

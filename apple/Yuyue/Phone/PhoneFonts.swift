@@ -13,16 +13,27 @@ struct PhoneFontTiles: View {
     let selected: String
     /// Shown inside 设置 › 阅读; false in the book's Aa card where the tiles stand on their own.
     var titled = true
+    var title: String = String(localized: "字体")
+    var detail: String? = nil
+    /// Explicit fallback face when removing/deleting the active tile (nil uses the face's kind).
+    var fallbackID: String? = nil
+    /// When true, uses `UIFontRow` (`系统` + `资源圆体` + user-added UI fonts) instead of Reading's `FontRow`.
+    var isUIFont = false
     let choose: (String) -> Void
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var more = false
     @State private var confirming: YYConfirm?
-    @State private var row = FontRow.ids()
+    @State private var row: [String]?
     private var shelf: FontShelf { FontShelf.shared }
+    private var builtInIDs: [String] { isUIFont ? UIFontRow.builtIn : FontShelf.builtIn }
 
-    /// Built-in three, the faces in the row, and the face in use when this book kept another.
+    private func loadRow() -> [String] {
+        isUIFont ? UIFontRow.ids() : FontRow.ids()
+    }
+
+    /// Built-in faces, the faces in the row, and the face in use when another is kept.
     private var ids: [String] {
-        var list = FontShelf.builtIn + row.filter { !FontShelf.builtIn.contains($0) }
+        var list = builtInIDs + (row ?? loadRow()).filter { !builtInIDs.contains($0) }
         if !list.contains(selected) { list.append(selected) }
         return list
     }
@@ -30,7 +41,13 @@ struct PhoneFontTiles: View {
     var body: some View {
         VStack(alignment: .leading, spacing: YYUI.s(8)) {
             if titled {
-                Text("字体").font(YYUI.font(11.5, .medium)).foregroundStyle(YYColor.t1)
+                VStack(alignment: .leading, spacing: YYUI.s(2)) {
+                    Text(title).font(YYUI.font(11.5, .medium)).foregroundStyle(YYColor.t1)
+                    if let detail {
+                        Text(detail).font(YYUI.font(10)).foregroundStyle(YYColor.t2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: YYUI.s(6)), count: sizeClass == .compact ? 4 : 5), spacing: YYUI.s(6)) {
                 ForEach(ids, id: \.self) { tile($0) }
@@ -40,8 +57,8 @@ struct PhoneFontTiles: View {
         .padding(.vertical, titled ? YYUI.s(12) : 0)
         .sheet(isPresented: $more) {
             PhoneMoreFonts(selected: selected) { id in
-                FontRow.add(id)
-                row = FontRow.ids()
+                if isUIFont { UIFontRow.add(id) } else { FontRow.add(id) }
+                row = loadRow()
                 choose(id)
             }
             .presentationDetents([.medium, .large])
@@ -49,9 +66,10 @@ struct PhoneFontTiles: View {
             .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         }
         .yyConfirm($confirming)
-        .onAppear { row = FontRow.ids() }
-        .onReceive(NotificationCenter.default.publisher(for: .fontsChanged)) { _ in row = FontRow.ids() }
-        .onReceive(NotificationCenter.default.publisher(for: FontRow.changed)) { _ in row = FontRow.ids() }
+        .onAppear { row = loadRow() }
+        .onReceive(NotificationCenter.default.publisher(for: .fontsChanged)) { _ in row = loadRow() }
+        .onReceive(NotificationCenter.default.publisher(for: FontRow.changed)) { _ in if !isUIFont { row = loadRow() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIFontRow.changed)) { _ in if isUIFont { row = loadRow() } }
     }
 
     private func tile(_ id: String) -> some View {
@@ -87,10 +105,10 @@ struct PhoneFontTiles: View {
         .buttonStyle(YYPressStyle(scale: 0.95))
         .sensoryFeedback(.selection, trigger: on)
         .contextMenu {
-            if !FontShelf.builtIn.contains(id) {
+            if !builtInIDs.contains(id) {
                 Button(String(localized: "从格子里拿掉"), systemImage: "minus.circle") {
-                    FontRow.remove(id)
-                    row = FontRow.ids()
+                    if isUIFont { UIFontRow.remove(id) } else { FontRow.remove(id) }
+                    row = loadRow()
                     if on { choose(fallback(id)) }
                 }
                 if shelf.info(id) != nil && shelf.isReady(id) || id.fileName != nil {
@@ -135,6 +153,7 @@ struct PhoneFontTiles: View {
 
     /// The built-in face of the same kind: what a removed face's readers go back to.
     private func fallback(_ id: String) -> String {
+        if let fallbackID { return fallbackID }
         switch shelf.kind(id) {
         case .song, .fang: "serif"
         case .kai, .hand: "kai"
@@ -153,7 +172,8 @@ struct PhoneFontTiles: View {
             let was = selected == id
             shelf.delete(id)
             FontRow.remove(id)
-            row = FontRow.ids()
+            UIFontRow.remove(id)
+            row = loadRow()
             if was { choose(fallback(id)) }
         }
     }

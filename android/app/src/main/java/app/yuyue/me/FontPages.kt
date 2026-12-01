@@ -65,14 +65,24 @@ import uniffi.yuyue_core.FontKind
 // the sample still showing above it: a face tapped there is chosen, fetched, and joins the row.
 
 @Composable
-internal fun FontTiles(selected: String, titled: Boolean = true, onMore: (() -> Unit)? = null, choose: (String) -> Unit) {
+internal fun FontTiles(
+    selected: String,
+    titled: Boolean = true,
+    title: String = t("字体"),
+    detail: String? = null,
+    fallbackId: String? = null,
+    isUiFont: Boolean = false,
+    onMore: (() -> Unit)? = null,
+    choose: (String) -> Unit,
+) {
     var more by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf<Confirm?>(null) }
     @Suppress("UNUSED_EXPRESSION") FontShelf.version
-    @Suppress("UNUSED_EXPRESSION") FontShelf.rowVersion
-    val row = FontShelf.row()
+    @Suppress("UNUSED_EXPRESSION") if (isUiFont) FontShelf.uiRowVersion else FontShelf.rowVersion
+    val activeBuiltIn = if (isUiFont) FontShelf.uiBuiltIn else FontShelf.builtIn
+    val row = if (isUiFont) FontShelf.uiRow() else FontShelf.row()
     val ids = buildList {
-        addAll(FontShelf.builtIn)
+        addAll(activeBuiltIn)
         for (id in row) if (id !in this) add(id)
         if (selected !in this) add(selected)
     }
@@ -80,30 +90,43 @@ internal fun FontTiles(selected: String, titled: Boolean = true, onMore: (() -> 
         if (titled) Modifier.padding(top = YY.s(12), bottom = YY.s(8)) else Modifier,
         verticalArrangement = Arrangement.spacedBy(YY.s(8)),
     ) {
-        if (titled) Text(t("字体"), style = YY.font(11.5f, FontWeight.Medium), color = YY.c.t1)
+        if (titled) {
+            Column(verticalArrangement = Arrangement.spacedBy(YY.s(2))) {
+                Text(title, style = YY.font(11.5f, FontWeight.Medium), color = YY.c.t1)
+                detail?.let { Text(it, style = YY.font(10f), color = YY.c.t2) }
+            }
+        }
         val cells: List<String?> = ids + listOf(null)
         Column(verticalArrangement = Arrangement.spacedBy(YY.s(6))) {
             for (line in cells.chunked(4)) Row(horizontalArrangement = Arrangement.spacedBy(YY.s(6))) {
                 for (id in line) {
                     if (id == null) MoreTile(Modifier.weight(1f)) { if (onMore != null) onMore() else more = true }
-                    else FontTile(id, id == selected, Modifier.weight(1f), choose, remove = {
-                        FontShelf.removeFromRow(id)
-                        if (id == selected) choose(fallback(id))
-                    }, delete = {
-                        asking = Confirm(t("删除%@？", FontShelf.name(id)),
-                            FontShelf.size(id)?.let { t("这台手机上的 %@ 字体文件会删掉；以后要用再下载。", it) } ?: t("拷进语阅的字体文件会删掉。"), t("删除")) {
-                            val was = id == selected
-                            FontShelf.delete(id)
-                            if (was) choose(fallback(id))
-                        }
-                    })
+                    else FontTile(
+                        id = id,
+                        on = id == selected,
+                        removable = id !in activeBuiltIn,
+                        modifier = Modifier.weight(1f),
+                        choose = choose,
+                        remove = {
+                            if (isUiFont) FontShelf.removeFromUiRow(id) else FontShelf.removeFromRow(id)
+                            if (id == selected) choose(fallbackId ?: fallback(id))
+                        },
+                        delete = {
+                            asking = Confirm(t("删除%@？", FontShelf.name(id)),
+                                FontShelf.size(id)?.let { t("这台手机上的 %@ 字体文件会删掉；以后要用再下载。", it) } ?: t("拷进语阅的字体文件会删掉。"), t("删除")) {
+                                val was = id == selected
+                                FontShelf.delete(id)
+                                if (was) choose(fallbackId ?: fallback(id))
+                            }
+                        },
+                    )
                 }
                 repeat(4 - line.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
     if (more) MoreFonts(selected, { more = false }) { id ->
-        FontShelf.addToRow(id)
+        if (isUiFont) FontShelf.addToUiRow(id) else FontShelf.addToRow(id)
         choose(id)
     }
     ConfirmHost(asking) { asking = null }
@@ -134,7 +157,7 @@ internal fun InkGlyph(id: String, size: Float, text: String = "永") {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FontTile(id: String, on: Boolean, modifier: Modifier, choose: (String) -> Unit, remove: () -> Unit, delete: () -> Unit) {
+private fun FontTile(id: String, on: Boolean, removable: Boolean, modifier: Modifier, choose: (String) -> Unit, remove: () -> Unit, delete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val p = FontShelf.progress[id]
     val failed = p == null && FontShelf.failure[id] != null
@@ -143,7 +166,7 @@ private fun FontTile(id: String, on: Boolean, modifier: Modifier, choose: (Strin
         Box(
             Modifier.fillMaxWidth().heightIn(min = YY.s(58)).clip(RoundedCornerShape(YY.s(10))).background(YY.c.card)
                 .border(if (on) 1.5.dp else 0.5.dp, if (on) YY.tint.accent else YY.c.line, RoundedCornerShape(YY.s(10)))
-                .combinedClickable(onLongClick = { if (id !in FontShelf.builtIn) menu = true }) {
+                .combinedClickable(onLongClick = { if (removable) menu = true }) {
                     if (p != null) FontShelf.cancel(id) else choose(id)
                 },
         ) {

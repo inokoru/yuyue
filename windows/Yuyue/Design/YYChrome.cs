@@ -372,6 +372,15 @@ public static class YYChrome
 
         bool dark = ThemeHelper.IsDark(dlg.RequestedTheme);
         ThemeHelper.ApplyControlThemeResources(dlg.Resources, dark, tint ?? App.CurrentApp?.Library?.Prefs.Tint ?? YYTints.Default);
+        UiTypography.ApplyThemeFontResource(dlg.Resources);
+        UiTypography.ApplyTree(dlg);
+        Windows.Foundation.TypedEventHandler<ContentDialog, ContentDialogOpenedEventArgs>? onOpened = null;
+        onOpened = (_, _) =>
+        {
+            dlg.Opened -= onOpened;
+            UiTypography.ApplyTree(dlg);
+        };
+        dlg.Opened += onOpened;
 
         var sem = GetDialogLock(dlg.XamlRoot);
         await sem.WaitAsync();
@@ -439,6 +448,7 @@ public static class YYChrome
             Content = surface,
         };
         ThemeHelper.ApplyControlThemeResources(dlg.Resources, dark, tint ?? App.CurrentApp?.Library?.Prefs.Tint ?? YYTints.Default);
+        UiTypography.ApplyThemeFontResource(dlg.Resources);
         dlg.Resources["ContentDialogBackground"] = ThemeHelper.Brush(surfaceBg);
         dlg.Resources["ContentDialogForeground"] = ThemeHelper.Brush(p.T1);
         dlg.Resources["ContentDialogBorderBrush"] = ThemeHelper.Brush(edgeColor);

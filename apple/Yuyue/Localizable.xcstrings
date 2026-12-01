@@ -85784,6 +85784,198 @@
           }
         }
       }
+    },
+    "偏小" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Small"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "偏小"
+          }
+        }
+      }
+    },
+    "偏大" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Medium"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "偏大"
+          }
+        }
+      }
+    },
+    "大号" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Large"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大號"
+          }
+        }
+      }
+    },
+    "特大" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Extra Large"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "特大"
+          }
+        }
+      }
+    },
+    "文字大小" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text Size"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文字大小"
+          }
+        }
+      }
+    },
+    "文字大小 · 跟随系统" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text Size · Follow System"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文字大小 · 跟隨系統"
+          }
+        }
+      }
+    },
+    "当前跟随系统字号；拨动刻度可单独指定" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Following system text size; drag the slider to override"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "當前跟隨系統字號；撥動刻度可單獨指定"
+          }
+        }
+      }
+    },
+    "应用界面的外观、字体与文字大小；书页纸色在「阅读」中设置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App appearance, font, and text size; book paper lives under Reading"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "應用界面的外觀、字體與文字大小；書頁紙色在「閱讀」中設定"
+          }
+        }
+      }
+    },
+    "应用界面的外观、字体与文字大小；书页纸色在「阅读」或 Aa 中设置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App appearance, font, and text size; book paper lives under Reading or Aa"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "應用界面的外觀、字體與文字大小；書頁紙色在「閱讀」或 Aa 中設定"
+          }
+        }
+      }
+    },
+    "用于书架、设置与控制栏；书页正文排版在「阅读」中设置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For shelf, settings, and toolbars; book typography lives under Reading"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用於書架、設定與控制欄；書頁正文排版在「閱讀」中設定"
+          }
+        }
+      }
+    },
+    "用于书架、设置与控制栏；书页正文排版在「阅读」或 Aa 中设置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For shelf, settings, and toolbars; book typography lives under Reading or Aa"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用於書架、設定與控制欄；書頁正文排版在「閱讀」或 Aa 中設定"
+          }
+        }
+      }
+    },
+    "调整书架、设置与控制栏的文字大小" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adjust text size for shelf, settings, and toolbars"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "調整書架、設定與控制欄的文字大小"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

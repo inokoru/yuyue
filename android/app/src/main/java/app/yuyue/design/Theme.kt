@@ -24,12 +24,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -41,6 +44,9 @@ import androidx.core.view.WindowCompat
 val LocalPalette = staticCompositionLocalOf { YYColors.Light }
 val LocalDark = staticCompositionLocalOf { false }
 val LocalTint = staticCompositionLocalOf { YYTints.Default }
+val LocalUiFontFamily = staticCompositionLocalOf<FontFamily> { FontFamily.Default }
+/** Unscaled host density captured before applying in-app 文字大小, for book sample previews. */
+val LocalBaseDensity = staticCompositionLocalOf<Density?> { null }
 
 /**
  * Effective darkness behind the status bar (`true` = dark background -> light/white icons).
@@ -92,9 +98,12 @@ object YY {
     fun s(px: Int): Dp = (px * K).dp
     fun sp(px: Float): TextUnit = (px * K).sp
 
-    /** Type: `YYUI.font(px, weight)`. */
-    fun font(px: Float, weight: FontWeight = FontWeight.Normal, family: FontFamily = FontFamily.Default, tnum: Boolean = false): TextStyle =
-        TextStyle(fontSize = sp(px), fontWeight = weight, fontFamily = family, fontFeatureSettings = if (tnum) "tnum" else null)
+    /** Active UI font family set by [YuyueTheme]; read by [font] so every UI surface updates live. */
+    internal var uiFontFamily by mutableStateOf<FontFamily>(FontFamily.Default)
+
+    /** Type: `YYUI.font(px, weight)`. Passing `family = null` follows the user's 界面字体. */
+    fun font(px: Float, weight: FontWeight = FontWeight.Normal, family: FontFamily? = null, tnum: Boolean = false): TextStyle =
+        TextStyle(fontSize = sp(px), fontWeight = weight, fontFamily = family ?: uiFontFamily, fontFeatureSettings = if (tnum) "tnum" else null)
 
     /** Tabular numerals (`tnum`) merged onto the current text style, so live counts and timers never jitter. */
     val tnum: TextStyle
@@ -109,12 +118,48 @@ object Appearance {
     const val SYSTEM = "system"
     const val LIGHT = "light"
     const val DARK = "dark"
+    const val FONT_KEY = "appearance.font"
+    const val DEFAULT_FONT = "system"
+    const val TEXT_SCALE_KEY = "appearance.textScale"
+    const val FOLLOW_SYSTEM_TEXT_SCALE_KEY = "appearance.followSystemTextScale"
+    val TEXT_SCALE_STOPS = floatArrayOf(0.92f, 1.00f, 1.08f, 1.16f, 1.24f)
+    const val DEFAULT_STOP_INDEX = 1
+    const val DEFAULT_TEXT_SCALE = 1.0f
+
+    fun stopIndex(raw: Float): Int {
+        if (!raw.isFinite() || raw <= 0f) return DEFAULT_STOP_INDEX
+        var bestIdx = DEFAULT_STOP_INDEX
+        var bestDist = Float.MAX_VALUE
+        for (i in TEXT_SCALE_STOPS.indices) {
+            val dist = kotlin.math.abs(TEXT_SCALE_STOPS[i] - raw)
+            if (dist < bestDist) {
+                bestDist = dist
+                bestIdx = i
+            }
+        }
+        return bestIdx
+    }
+
+    fun clampTextScale(raw: Float): Float = TEXT_SCALE_STOPS[stopIndex(raw)]
+
+    fun stopNameZh(scale: Float): String = when (stopIndex(scale)) {
+        0 -> "偏小"
+        1 -> "标准"
+        2 -> "偏大"
+        3 -> "大号"
+        else -> "特大"
+    }
+
+    fun scaleLabel(scale: Float): String = app.yuyue.t(stopNameZh(scale))
 }
 
 @Composable
 fun YuyueTheme(content: @Composable () -> Unit) {
     val mode = rememberPref(Appearance.KEY, Appearance.SYSTEM)
     val tintID = rememberPref("appearance.tint", YYTints.Default.id)
+    val uiFontID = rememberPref(Appearance.FONT_KEY, Appearance.DEFAULT_FONT)
+    val uiTextScale = rememberPref(Appearance.TEXT_SCALE_KEY, Appearance.DEFAULT_TEXT_SCALE)
+    val followSystemScale = rememberPref(Appearance.FOLLOW_SYSTEM_TEXT_SCALE_KEY, true)
     val dark = when (mode.value) {
         Appearance.LIGHT -> false
         Appearance.DARK -> true
@@ -125,6 +170,30 @@ fun YuyueTheme(content: @Composable () -> Unit) {
     val navBarDark = override.navBarDark ?: dark
     val view = LocalView.current
     val context = LocalContext.current
+    val baseDensity = LocalDensity.current
+    val clampedScale = Appearance.clampTextScale(uiTextScale.value)
+    val scaledDensity = remember(baseDensity, clampedScale, followSystemScale.value) {
+        if (followSystemScale.value) baseDensity
+        else Density(
+            density = baseDensity.density,
+            fontScale = clampedScale,
+        )
+    }
+    val resolvedUiFont = if (uiFontID.value.isEmpty() || uiFontID.value == Appearance.DEFAULT_FONT || view.isInEditMode) {
+        FontFamily.Default
+    } else {
+        @Suppress("UNUSED_EXPRESSION") app.yuyue.reader.FontShelf.version
+        runCatching { app.yuyue.reader.FontShelf.family(uiFontID.value) }.getOrDefault(FontFamily.Default)
+    }
+    YY.uiFontFamily = resolvedUiFont
+    LaunchedEffect(uiFontID.value) {
+        val id = uiFontID.value
+        if (!view.isInEditMode && id.isNotEmpty() && id != Appearance.DEFAULT_FONT) {
+            runCatching {
+                if (!app.yuyue.reader.FontShelf.isReady(id)) app.yuyue.reader.FontShelf.ensure(id)
+            }
+        }
+    }
     SideEffect {
         app.yuyue.reader.PaperAppearance.syncAppearance(dark)
     }
@@ -136,12 +205,20 @@ fun YuyueTheme(content: @Composable () -> Unit) {
             controller.isAppearanceLightNavigationBars = !(override.navBarDark ?: dark)
         }
     }
+    val baseTextStyle = LocalTextStyle.current
+    val themedTextStyle = remember(baseTextStyle, resolvedUiFont) {
+        baseTextStyle.copy(fontFamily = resolvedUiFont)
+    }
     CompositionLocalProvider(
         LocalPalette provides if (dark) YYColors.Dark else YYColors.Light,
         LocalDark provides dark,
         LocalStatusBarDark provides dark,
         LocalSystemBarOverride provides override,
         LocalTint provides (YYTints.All.firstOrNull { it.id == tintID.value } ?: YYTints.Default),
+        LocalUiFontFamily provides resolvedUiFont,
+        LocalBaseDensity provides baseDensity,
+        LocalDensity provides scaledDensity,
+        LocalTextStyle provides themedTextStyle,
         content = content,
     )
 }

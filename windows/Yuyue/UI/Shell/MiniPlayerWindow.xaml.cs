@@ -126,6 +126,7 @@ public sealed partial class MiniPlayerWindow : Window
         RootGrid.RequestedTheme = theme;
         bool dark = ThemeHelper.IsDark(theme);
         ThemeHelper.ApplyControlThemeResources(RootGrid.Resources, dark, _library.Prefs.Tint);
+        UiTypography.ApplyThemeFontResource(RootGrid.Resources);
         L10n.ApplyTree(RootGrid);
 
         var p = ThemeHelper.Palette(dark);

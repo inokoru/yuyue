@@ -477,6 +477,9 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         }
 
         UpdateNavSelectionVisuals();
+        UiTypography.ApplyTree(NavLibraryStack);
+        UiTypography.ApplyTree(NavNotesStack);
+        UiTypography.ApplyTree(NavCollectionsStack);
     }
 
     private void UpdateNavSelectionVisuals()
@@ -730,6 +733,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         }
 
         UpdateBatchBarAndSelectionVisuals();
+        UiTypography.ApplyTree(MainContentStack);
     }
 
     private void BuildStatusFilterPills(bool dark)

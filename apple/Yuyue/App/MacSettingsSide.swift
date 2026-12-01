@@ -70,7 +70,8 @@ struct SettingsSidebar: View {
                 }
             }
             .padding(.horizontal, 8)
-            .frame(height: 30)
+            .padding(.vertical, 5)
+            .frame(minHeight: 30)
             .background {
                 if on {
                     RoundedRectangle(cornerRadius: 8).fill(ShelfDesk.on)
@@ -694,6 +695,12 @@ final class SettingsLog {
         AppAppearance.key: Watched(title: String(localized: "界面"), kind: .string, standard: .string(AppAppearance.system.rawValue)) {
             if case .string(let s) = $0 { AppAppearance(rawValue: s)?.title ?? s } else { "" }
         },
+        UITypography.fontKey: Watched(title: String(localized: "界面字体"), kind: .string, standard: .string(UITypography.defaultFontID)) {
+            if case .string(let s) = $0 { FontShelf.shared.name(s.isEmpty ? UITypography.defaultFontID : s) } else { "" }
+        },
+        UITypography.scaleKey: Watched(title: String(localized: "文字大小"), kind: .double, standard: .double(UITypography.defaultScale)) {
+            if case .double(let d) = $0 { UITypography.scaleLabel(d) } else { "" }
+        },
         "shelf.coverSize": Watched(title: String(localized: "封面大小"), kind: .double, standard: .double(100)) {
             if case .double(let d) = $0 { "\(Int(d))" } else { "" }
         },
@@ -734,6 +741,7 @@ final class SettingsLog {
     private static let places: [String: (SettingsPage, Look?)] = [
         "general.reopenLast": (.general, .toggle), "general.keepAwake": (.general, .toggle),
         AppAppearance.key: (.appearance, nil),
+        UITypography.fontKey: (.appearance, .font), UITypography.scaleKey: (.appearance, nil),
         "shelf.coverSize": (.appearance, nil), "shelf.showProgress": (.appearance, .toggle), LiquidGlass.key: (.appearance, .toggle),
         "reader.twoColumns": (.reading, .toggle), PaperAppearance.followKey: (.reading, .toggle), ImmersivePrefs.alwaysKey: (.reading, .toggle), ImmersivePrefs.lineKey: (.reading, .toggle),
         ImmersivePrefs.marksKey: (.reading, .toggle), ImmersivePrefs.hintsKey: (.reading, .toggle), ImmersivePrefs.stillKey: (.reading, .toggle),
@@ -1029,6 +1037,7 @@ final class SettingsLog {
             if key == AppAppearance.key { AppAppearance.apply() }
             #endif
             if key == PaperAppearance.followKey { PaperAppearance.shared.reloadFromDefaults() }
+            if key == UITypography.fontKey || key == UITypography.scaleKey { UITypography.shared.reloadFromDefaults() }
         case .reader(let field, let old):
             guard let core = library?.core, var s = try? core.readerSettings(), let f = ReaderField(rawValue: field) else { break }
             f.apply(old, to: &s)

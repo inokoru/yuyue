@@ -28,6 +28,31 @@ enum FontRow {
     }
 }
 
+/// The faces in the 界面字体 row after 系统 (defaults to 资源圆体). On this device only, separate from 阅读's `FontRow`.
+enum UIFontRow {
+    static let key = "appearance.fontRow"
+    static let changed = Notification.Name("yuyue.uiFontRowChanged")
+    static let builtIn = ["system"]
+    static let defaultPreset = "hanrounded"
+
+    static func ids() -> [String] {
+        (UserDefaults.standard.array(forKey: key) as? [String]) ?? [defaultPreset]
+    }
+
+    static func add(_ id: String) {
+        guard !builtIn.contains(id) else { return }
+        var all = ids()
+        if !all.contains(id) { all.append(id) }
+        UserDefaults.standard.set(all, forKey: key)
+        NotificationCenter.default.post(name: changed, object: nil)
+    }
+
+    static func remove(_ id: String) {
+        UserDefaults.standard.set(ids().filter { $0 != id }, forKey: key)
+        NotificationCenter.default.post(name: changed, object: nil)
+    }
+}
+
 /// 永 in a face. Not here yet: a pale 永, with the ink rising in it as the face comes down.
 struct InkGlyph: View {
     let id: String
@@ -178,6 +203,7 @@ struct FontBook: View {
     /// Picked: the face to use (downloading, if it must).
     let choose: (String) -> Void
     let current: String
+    var uiMode = false
     @Environment(\.dismiss) private var dismiss
     @State private var group: FontGroup = .all
     @State private var pick: String?
@@ -281,7 +307,9 @@ struct FontBook: View {
                         Spacer(minLength: 4)
                         Text("\(ids(in: g).count)").font(.yy(size: 11)).foregroundStyle(YYColor.t3)
                     }
-                    .padding(.horizontal, 8).frame(height: 30)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .frame(minHeight: 30)
                     .background(on ? ShelfDesk.on : .clear, in: .rect(cornerRadius: 8))
                     .contentShape(.rect)
                 }
@@ -295,7 +323,7 @@ struct FontBook: View {
     }
 
     private var list: some View {
-        let inRow = Set(FontRow.ids())
+        let inRow = Set(uiMode ? UIFontRow.ids() : FontRow.ids())
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if group == .all {
@@ -342,16 +370,17 @@ struct FontBook: View {
         .simultaneousGesture(TapGesture(count: 2).onEnded { pick = id; use() })
         .contextMenu {
             if id.fileName != nil || (shelf.info(id) != nil && shelf.isReady(id)) {
-                Button("删除字体文件", role: .destructive) { shelf.delete(id); FontRow.remove(id) }
+                Button("删除字体文件", role: .destructive) { shelf.delete(id); FontRow.remove(id); UIFontRow.remove(id) }
             }
         }
         .onAppear { FontPreview.shared.load(id, text: shelf.name(id)) }
     }
 
     @ViewBuilder private func status(_ id: String, inRow: Set<String>) -> some View {
+        let rowBuiltIn = uiMode ? UIFontRow.builtIn : FontShelf.builtIn
         if let p = shelf.progress[id] {
             ProgressRing(value: p).frame(width: 14, height: 14)
-        } else if inRow.contains(id) || FontShelf.builtIn.contains(id), shelf.isReady(id) {
+        } else if inRow.contains(id) || rowBuiltIn.contains(id), shelf.isReady(id) {
             Image(systemName: "checkmark").font(.yy(size: 10, weight: .semibold)).foregroundStyle(YYTint.standard.accent)
         } else if shelf.failure[id] != nil {
             Text("没下完").font(.yy(size: 10.5)).foregroundStyle(YYColor.danger)

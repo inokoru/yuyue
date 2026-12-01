@@ -25,10 +25,11 @@ struct PhoneAppearance: View {
     @State private var iconError = false
     @State private var iconErrorDismissTask: Task<Void, Never>?
     private var tint: YYTint { YYTint.all.first { $0.id == tintID } ?? .byDefault }
+    private var typography: UITypography { UITypography.shared }
 
     var body: some View {
         YYPage {
-            PhoneSettingsLead(String(localized: "应用界面的外观与配色；书页纸色在「阅读」或 Aa 中设置"))
+            PhoneSettingsLead(String(localized: "应用界面的外观、字体与文字大小；书页纸色在「阅读」或 Aa 中设置"))
                 .padding(.bottom, YYUI.s(12))
             YYGroup {
                 VStack(alignment: .leading, spacing: YYUI.s(10)) {
@@ -51,6 +52,51 @@ struct PhoneAppearance: View {
                 }
                 .padding(.vertical, YYUI.s(12))
             }
+            YYGroup {
+                PhoneFontTiles(
+                    selected: typography.fontID,
+                    titled: true,
+                    title: String(localized: "界面字体"),
+                    detail: String(localized: "用于书架、设置与控制栏；书页正文排版在「阅读」或 Aa 中设置"),
+                    fallbackID: UITypography.defaultFontID,
+                    isUIFont: true
+                ) { id in
+                    typography.setFont(id)
+                }
+                VStack(alignment: .leading, spacing: YYUI.s(10)) {
+                    HStack(alignment: .center, spacing: YYUI.s(8)) {
+                        VStack(alignment: .leading, spacing: YYUI.s(2)) {
+                            Text("文字大小").font(YYUI.font(11.5, .medium)).foregroundStyle(YYColor.t1)
+                            Text(typography.followSystem ? String(localized: "当前跟随系统字号；拨动刻度可单独指定") : String(localized: "调整书架、设置与控制栏的文字大小"))
+                                .font(YYUI.font(10)).foregroundStyle(YYColor.t2)
+                        }
+                        Spacer(minLength: YYUI.s(8))
+                        HStack(spacing: YYUI.s(6)) {
+                            Text("跟随系统").font(YYUI.font(10.5)).foregroundStyle(YYColor.t2)
+                            Toggle(
+                                String(localized: "跟随系统"),
+                                isOn: Binding(
+                                    get: { typography.followSystem },
+                                    set: { typography.setFollowSystem($0) }
+                                )
+                            )
+                            .labelsHidden()
+                            .tint(YYTint.standard.fill)
+                        }
+                    }
+                    YYTextSizeSlider(
+                        selectedIndex: UITypography.stopIndex(
+                            for: typography.followSystem ? Double(TextScale.shared.systemFactor) : typography.userScale
+                        ),
+                        dimmed: typography.followSystem,
+                        accent: YYTint.standard.fill
+                    ) { idx in
+                        typography.setStopIndex(idx)
+                    }
+                }
+                .padding(.vertical, YYUI.s(10))
+            }
+            .padding(.top, YYUI.s(12))
             if UIApplication.shared.supportsAlternateIcons {
                 appIconCard
                     .padding(.top, YYUI.s(12))

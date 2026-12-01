@@ -367,6 +367,66 @@ public sealed partial class SettingsView
             tintRow,
             dark: dark));
 
+        PageBodyStack.Children.Add(MakeSectionHeader("界面字体与文字大小", dark));
+
+        string activeUiFont = string.IsNullOrWhiteSpace(_library.Prefs.UiFont)
+            ? UiTypography.DefaultFontId
+            : _library.Prefs.UiFont.Trim();
+        PageBodyStack.Children.Add(WindowsFontPicker.BuildFontTilesCard(
+            _ownerWindow,
+            _library,
+            () => RootGrid.XamlRoot,
+            title: "界面字体",
+            description: "用于书架、设置、弹窗与控制栏；书页正文排版在「阅读」中设置",
+            selectedId: activeUiFont,
+            dark: dark,
+            onChoose: faceId =>
+            {
+                if (string.Equals(_library.Prefs.UiFont, faceId, StringComparison.OrdinalIgnoreCase) && _library.Fonts.IsReady(faceId))
+                    return;
+                _library.Prefs.UiFont = faceId;
+                _library.SavePrefs();
+                if (!_library.Fonts.IsReady(faceId) && !_library.Fonts.IsDownloading(faceId) && _library.Fonts.FindPack(faceId) is { } pack)
+                {
+                    _ = _library.Fonts.DownloadPackAsync(pack.Id);
+                    _ownerWindow.ShowToast($"正在下载开源字体：{pack.Name}…");
+                }
+                App.CurrentApp.BroadcastAppearanceChanged();
+            },
+            onRemoveFromRow: faceId =>
+            {
+                FontShelfService.RemoveFromUiFontRow(_library.Prefs, faceId);
+                bool wasActive = string.Equals(_library.Prefs.UiFont, faceId, StringComparison.OrdinalIgnoreCase);
+                if (wasActive) _library.Prefs.UiFont = UiTypography.DefaultFontId;
+                _library.SavePrefs();
+                if (wasActive) App.CurrentApp.BroadcastAppearanceChanged();
+                else RenderActivePage();
+            },
+            onDeleteFont: DeleteFontAndFallback,
+            onRefreshPage: () => RenderActivePage(),
+            isUiFont: true));
+
+        int curStopIndex = UiTypography.StopIndex(_library.Prefs.UiTextScale);
+        var scaleRow = BuildFluentTextSizeSlider(
+            curStopIndex,
+            dark,
+            onSelectStop: idx =>
+            {
+                double next = UiTypography.Stops[Math.Clamp(idx, 0, UiTypography.Stops.Length - 1)];
+                if (Math.Abs(_library.Prefs.UiTextScale - next) < 0.001) return;
+                _library.Prefs.UiTextScale = next;
+                _library.SavePrefs();
+                BroadcastAppearanceInPlace();
+            });
+        PageBodyStack.Children.Add(new FluentSettingsCard(
+            "文字大小",
+            "调整书架、设置、弹窗与控制栏的文字大小；书页正文排版在「阅读」中设置",
+            "sliders",
+            scaleRow,
+            dark: dark));
+
+        PageBodyStack.Children.Add(MakeSectionHeader("图标与护眼", dark));
+
         // Visual App Icon preview selector (6 bundled PNG tiles matching the circular tint swatches above)
         string curIconId = ThemeHelper.NormalizeAppIconId(_library.Prefs.AppIconId);
         var iconRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
@@ -445,6 +505,200 @@ public sealed partial class SettingsView
             "eye",
             einkSw,
             dark: dark));
+    }
+
+    /// <summary>
+    /// Windows 11 Fluent 2 × Telegram discrete 5-stop ticked text-size control (<c>A ──┼──◉──┼──┼── A</c>)
+    /// with <c>标准</c> anchored beneath the default stop, supporting both click-to-jump and smooth pointer drag.
+    /// </summary>
+    private FrameworkElement BuildFluentTextSizeSlider(int initialIndex, bool dark, Action<int> onSelectStop)
+    {
+        var p = ThemeHelper.Palette(dark);
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        int count = UiTypography.Stops.Length;
+        int selected = Math.Clamp(initialIndex, 0, count - 1);
+
+        const double canvasWidth = 196;
+        const double canvasHeight = 34;
+        const double inset = 10;
+        const double usable = canvasWidth - inset * 2;
+        double stepPx = usable / Math.Max(1, count - 1);
+
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        var smallA = UiTypography.PreserveAll(L10n.Skip(new Border
+        {
+            Height = 20,
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = new TextBlock
+            {
+                Text = "A",
+                FontSize = 11,
+                FontWeight = FontWeights.Medium,
+                Foreground = ThemeHelper.Brush(p.T3),
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        }));
+
+        var trackCanvas = new Canvas
+        {
+            Width = canvasWidth,
+            Height = canvasHeight,
+            Background = new SolidColorBrush(Colors.Transparent),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        var baseTrack = new Border
+        {
+            Width = usable,
+            Height = 3,
+            CornerRadius = new CornerRadius(1.5),
+            Background = ThemeHelper.Brush(p.Line),
+            IsHitTestVisible = false,
+        };
+        Canvas.SetLeft(baseTrack, inset);
+        Canvas.SetTop(baseTrack, 8.5);
+        trackCanvas.Children.Add(baseTrack);
+
+        var activeTrack = new Border
+        {
+            Width = 0,
+            Height = 3,
+            CornerRadius = new CornerRadius(1.5),
+            Background = ThemeHelper.Brush(tc.Fill),
+            IsHitTestVisible = false,
+        };
+        Canvas.SetLeft(activeTrack, inset);
+        Canvas.SetTop(activeTrack, 8.5);
+        trackCanvas.Children.Add(activeTrack);
+
+        var ticks = new Border[count];
+        for (int i = 0; i < count; i++)
+        {
+            double th = i == UiTypography.DefaultStopIndex ? 11 : 9;
+            var tick = new Border
+            {
+                Width = 2.5,
+                Height = th,
+                CornerRadius = new CornerRadius(1.25),
+                Background = ThemeHelper.Brush(p.Line),
+                IsHitTestVisible = false,
+            };
+            Canvas.SetLeft(tick, inset + stepPx * i - 1.25);
+            Canvas.SetTop(tick, 10 - th / 2.0);
+            ticks[i] = tick;
+            trackCanvas.Children.Add(tick);
+        }
+
+        var knob = new Border
+        {
+            Width = 16,
+            Height = 16,
+            CornerRadius = new CornerRadius(8),
+            Background = ThemeHelper.Brush(dark ? Windows.UI.Color.FromArgb(255, 236, 236, 236) : Colors.White),
+            BorderBrush = ThemeHelper.Brush(tc.Fill),
+            BorderThickness = new Thickness(2),
+            IsHitTestVisible = false,
+        };
+        Canvas.SetTop(knob, 2);
+        trackCanvas.Children.Add(knob);
+
+        double defaultCenter = inset + stepPx * UiTypography.DefaultStopIndex;
+        var stdLabel = UiTypography.PreserveSize(new TextBlock
+        {
+            Text = L10n.T("标准"),
+            FontSize = 10,
+            Width = 44,
+            TextAlignment = TextAlignment.Center,
+            IsHitTestVisible = false,
+        });
+        Canvas.SetLeft(stdLabel, defaultCenter - 22);
+        Canvas.SetTop(stdLabel, 19);
+        trackCanvas.Children.Add(stdLabel);
+
+        void RefreshVisuals()
+        {
+            double activeX = inset + stepPx * selected;
+            activeTrack.Width = Math.Max(0, activeX - inset);
+            for (int i = 0; i < count; i++)
+                ticks[i].Background = ThemeHelper.Brush(i <= selected ? tc.Fill : p.Line);
+            Canvas.SetLeft(knob, activeX - 8);
+            bool isStd = selected == UiTypography.DefaultStopIndex;
+            stdLabel.FontWeight = isStd ? FontWeights.Medium : FontWeights.Normal;
+            stdLabel.Foreground = ThemeHelper.Brush(isStd ? p.T2 : p.T3);
+            ToolTipService.SetToolTip(trackCanvas, UiTypography.FormatScaleLabel(UiTypography.Stops[selected]));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetValue(
+                trackCanvas,
+                UiTypography.FormatScaleLabel(UiTypography.Stops[selected]));
+        }
+
+        int XToIndex(double x)
+        {
+            double frac = Math.Clamp((x - inset) / usable, 0.0, 1.0);
+            return Math.Clamp((int)Math.Round(frac * (count - 1)), 0, count - 1);
+        }
+
+        bool dragging = false;
+        trackCanvas.PointerPressed += (_, e) =>
+        {
+            var pt = e.GetCurrentPoint(trackCanvas);
+            if (!pt.Properties.IsLeftButtonPressed) return;
+            dragging = true;
+            trackCanvas.CapturePointer(e.Pointer);
+            int next = XToIndex(pt.Position.X);
+            if (next != selected)
+            {
+                selected = next;
+                RefreshVisuals();
+                onSelectStop(next);
+            }
+            e.Handled = true;
+        };
+        trackCanvas.PointerMoved += (_, e) =>
+        {
+            if (!dragging) return;
+            int next = XToIndex(e.GetCurrentPoint(trackCanvas).Position.X);
+            if (next != selected)
+            {
+                selected = next;
+                RefreshVisuals();
+                onSelectStop(next);
+            }
+        };
+        trackCanvas.PointerReleased += (_, e) =>
+        {
+            if (!dragging) return;
+            dragging = false;
+            trackCanvas.ReleasePointerCapture(e.Pointer);
+        };
+        trackCanvas.PointerCaptureLost += (_, _) => dragging = false;
+
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(trackCanvas, L10n.T("文字大小"));
+        RefreshVisuals();
+
+        var largeA = UiTypography.PreserveAll(L10n.Skip(new Border
+        {
+            Height = 20,
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = new TextBlock
+            {
+                Text = "A",
+                FontSize = 15.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = ThemeHelper.Brush(p.T2),
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        }));
+
+        row.Children.Add(smallA);
+        row.Children.Add(trackCanvas);
+        row.Children.Add(largeA);
+        return row;
     }
 
 }

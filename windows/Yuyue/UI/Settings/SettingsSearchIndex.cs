@@ -29,6 +29,8 @@ public static class SettingsSearchIndex
         new("appearance", "外观", "界面", "浅色、深色或跟随 Windows 系统外观", "theme light dark system 主题 浅色 深色 外观"),
         new("appearance", "外观", "Warm Mica 暖云母材质", "开启或关闭 Windows 11 原生云母透光窗口外壳", "mica acrylic backdrop 云母 材质 透明"),
         new("appearance", "外观", "主题色", "暖纸、草木、烟雨、海棠及 Windows 系统蓝", "tint accent color winblue 暖纸 草木 烟雨 海棠 系统蓝 主题色 强调色"),
+        new("appearance", "外观", "界面字体", "调整书架、设置与控制栏所使用的字体，支持字样册与本机字体", "ui font interface font fontbook hanrounded rounded 界面字体 应用字体 字體 字体 字样册 资源圆体 圆体 宋体 楷体 文楷"),
+        new("appearance", "外观", "文字大小", "调整书架、设置、弹窗与控制栏的文字大小（偏小 · 标准 · 偏大 · 大号 · 特大）", "text size font size ui scale zoom 文字大小 界面字号 界面文字 字号 放大 缩小 大字 标准"),
         new("appearance", "外观", "应用图标", "切换任务栏与窗口图标配色", "icon appicon 图标"),
         new("appearance", "外观", "全局墨水屏护眼模式", "低对比度静态无动画显示", "eink gray 墨水屏 护眼"),
 

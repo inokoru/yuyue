@@ -103,6 +103,16 @@ pub fn font_catalog() -> Vec<FontPack> {
             ],
             preview_family: Some("Noto Sans SC".into()),
         },
+        FontPack {
+            id: "hanrounded".into(),
+            name: tr("资源圆体", "Resource Han Rounded"),
+            kind: FontKind::Hei,
+            license: "SIL OFL".into(),
+            files: vec![
+                FontFile { url: gh("inokoru/yuyue", "releases/download/models-1/ResourceHanRoundedCN-Medium.ttf"), file: "ResourceHanRoundedCN-Medium.ttf".into(), weight: "100 550".into(), bytes: 14_281_348 },
+            ],
+            preview_family: None,
+        },
     ]
 }
 
@@ -183,6 +193,7 @@ mod tests {
     #[test]
     fn families_and_faces() {
         assert_eq!(css_family("notoserif").as_deref(), Some("\"yy-notoserif\""));
+        assert_eq!(css_family("hanrounded").as_deref(), Some("\"yy-hanrounded\""));
         assert_eq!(css_family("wenkai"), None, "霞鹜文楷 is Font::WenKai");
         assert_eq!(css_family("local:Yuanti SC").as_deref(), Some("\"Yuanti SC\""));
         assert_eq!(css_family("local:a\";}b").as_deref(), Some("\"ab\""));

@@ -852,6 +852,8 @@ private fun Sample(s: ReaderSettings, preview: CustomPaper?, eink: Boolean, modi
     val sampleBorder = if (paper.isDark) {
         if (YY.dark) Color.White.copy(alpha = 0.14f) else Color.Transparent
     } else YY.c.line
+    val sampleDensity = app.yuyue.design.LocalBaseDensity.current ?: androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides sampleDensity) {
     Box(
         modifier.fillMaxWidth().clip(RoundedCornerShape(YY.s(12))).background(paper.bg)
             .border(0.5.dp, sampleBorder, RoundedCornerShape(YY.s(12))),
@@ -868,6 +870,7 @@ private fun Sample(s: ReaderSettings, preview: CustomPaper?, eink: Boolean, modi
                 textAlign = if (s.justify ?: true) TextAlign.Justify else TextAlign.Start,
             )
         }
+    }
     }
 }
 
@@ -985,6 +988,16 @@ object SettingsLog {
             when (it) { Appearance.LIGHT -> t("浅色"); Appearance.DARK -> t("深色"); else -> t("跟随系统") }
         },
         "appearance.tint" to Watched({ t("主题色") }, MePage.Appearance, YYTints.Default.id) { v -> YYTints.All.firstOrNull { it.id == v }?.name?.let { t(it) } ?: "$v" },
+        Appearance.FONT_KEY to Watched({ t("界面字体") }, MePage.Appearance, Appearance.DEFAULT_FONT, look = "font") { v ->
+            val id = (v as? String)?.takeIf { it.isNotEmpty() } ?: Appearance.DEFAULT_FONT
+            runCatching { app.yuyue.reader.FontShelf.name(id) }.getOrDefault(id)
+        },
+        Appearance.TEXT_SCALE_KEY to Watched({ t("文字大小") }, MePage.Appearance, Appearance.DEFAULT_TEXT_SCALE) { v ->
+            Appearance.scaleLabel((v as? Number)?.toFloat() ?: Appearance.DEFAULT_TEXT_SCALE)
+        },
+        Appearance.FOLLOW_SYSTEM_TEXT_SCALE_KEY to Watched({ t("文字大小 · 跟随系统") }, MePage.Appearance, true) { v ->
+            if (v == true) t("开") else t("关")
+        },
         Shelf.COVER_SIZE to Watched({ t("封面大小") }, MePage.Appearance, 100f, look = "mono") { "${(it as? Float ?: 100f).roundToInt()}" },
         Shelf.SHOW_PROGRESS to Watched({ t("封面下显示进度") }, MePage.Appearance, true),
         app.yuyue.reader.PaperAppearance.FOLLOW_KEY to Watched({ t("纸色跟随外观") }, MePage.Reading, true),
@@ -1777,7 +1790,9 @@ private fun HistoryValueChip(
             }
         }
         "font" -> {
-            val fam = if (raw != null && raw != "" && raw != "SANS") YY.serif else FontFamily.Default
+            val fam = if (raw != null && raw != "" && raw != "SANS" && raw != "system") {
+                runCatching { app.yuyue.reader.FontShelf.family(raw) }.getOrDefault(YY.serif)
+            } else FontFamily.Default
             Text(text, style = YY.font(10.5f, weight, family = fam).copy(textDecoration = dec), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         "mono" -> {

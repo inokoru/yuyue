@@ -56,12 +56,127 @@ extension YYColor {
     static let swipeDanger = Color.yyDynamic(light: YYRGBA(194, 71, 58), dark: YYRGBA(205, 84, 72))
 }
 
-/// 大字体: the system text size as a factor on the fixed sizes, on iPhone and iPad (the
-/// Mac has no such setting). Between 0.85 and 1.5, so the drawn layouts still hold. Views read it
-/// through `Font.yy`, so they draw again when the setting changes.
-@Observable final class TextScale {
+/// 界面字体与文字大小: device-local UI font face (`appearance.font`) and discrete Telegram-style
+/// UI text size stops (`appearance.textScale`: 偏小 / 标准 / 偏大 / 大号 / 特大). Views read it through
+/// `Font.yy` and `YYUI.font`, so every screen redraws live when changed or undone.
+@MainActor @Observable
+final class UITypography {
+    static let shared = UITypography()
+    static let fontKey = "appearance.font"
+    static let scaleKey = "appearance.textScale"
+    static let followSystemKey = "appearance.followSystemTextScale"
+    static let defaultFontID = "system"
+    static let stops: [Double] = [0.92, 1.00, 1.08, 1.16, 1.24]
+    static let defaultStopIndex = 1
+    static let defaultScale: Double = 1.0
+
+    private(set) var fontID: String = defaultFontID
+    private(set) var userScale: Double = defaultScale
+    private(set) var followSystem: Bool = true
+
+    private init() {
+        reloadFromDefaults()
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { UITypography.shared.reloadFromDefaults() }
+        }
+    }
+
+    static func stopIndex(for raw: Double) -> Int {
+        guard raw.isFinite, raw > 0 else { return defaultStopIndex }
+        var bestIdx = defaultStopIndex
+        var bestDist = Double.greatestFiniteMagnitude
+        for (i, stop) in stops.enumerated() {
+            let dist = abs(stop - raw)
+            if dist < bestDist {
+                bestDist = dist
+                bestIdx = i
+            }
+        }
+        return bestIdx
+    }
+
+    static func clampScale(_ raw: Double) -> Double {
+        stops[stopIndex(for: raw)]
+    }
+
+    static func scaleLabel(_ scale: Double) -> String {
+        switch stopIndex(for: scale) {
+        case 0: String(localized: "偏小")
+        case 1: String(localized: "标准")
+        case 2: String(localized: "偏大")
+        case 3: String(localized: "大号")
+        default: String(localized: "特大")
+        }
+    }
+
+    func setFont(_ id: String) {
+        let next = id.isEmpty ? Self.defaultFontID : id
+        if fontID != next { fontID = next }
+        UserDefaults.standard.set(next, forKey: Self.fontKey)
+        if next != Self.defaultFontID {
+            FontShelf.shared.ensure(next)
+        }
+    }
+
+    func setFollowSystem(_ follow: Bool) {
+        if followSystem != follow { followSystem = follow }
+        UserDefaults.standard.set(follow, forKey: Self.followSystemKey)
+    }
+
+    func setScale(_ raw: Double) {
+        let next = Self.clampScale(raw)
+        #if os(iOS)
+        if followSystem {
+            followSystem = false
+            UserDefaults.standard.set(false, forKey: Self.followSystemKey)
+        }
+        #endif
+        if abs(userScale - next) > 0.0001 { userScale = next }
+        UserDefaults.standard.set(next, forKey: Self.scaleKey)
+    }
+
+    func setStopIndex(_ index: Int) {
+        let clampedIdx = min(Self.stops.count - 1, max(0, index))
+        setScale(Self.stops[clampedIdx])
+    }
+
+    func reloadFromDefaults() {
+        let d = UserDefaults.standard
+        let nextFont = d.string(forKey: Self.fontKey).flatMap { $0.isEmpty ? nil : $0 } ?? Self.defaultFontID
+        let nextScale = d.object(forKey: Self.scaleKey) != nil
+            ? Self.clampScale(d.double(forKey: Self.scaleKey))
+            : Self.defaultScale
+        let nextFollow = d.object(forKey: Self.followSystemKey) != nil
+            ? d.bool(forKey: Self.followSystemKey)
+            : true
+        if fontID != nextFont { fontID = nextFont }
+        if abs(userScale - nextScale) > 0.0001 { userScale = nextScale }
+        if followSystem != nextFollow { followSystem = nextFollow }
+    }
+
+    /// Resolved custom font family for UI text, or `nil` when using the system UI font.
+    var activeFamily: String? {
+        guard fontID != Self.defaultFontID else { return nil }
+        return FontShelf.shared.family(fontID)
+    }
+}
+
+/// 大字体: follows iOS Dynamic Type when `followSystem` is on, or the discrete in-app stop when
+/// customized (`0.92–1.24`). Views read it through `Font.yy`, so they draw again when either changes.
+@MainActor @Observable final class TextScale {
     static let shared = TextScale()
-    private(set) var factor: CGFloat = 1
+    private(set) var systemFactor: CGFloat = 1
+
+    var factor: CGFloat {
+        #if os(iOS)
+        if UITypography.shared.followSystem {
+            return systemFactor
+        }
+        return CGFloat(UITypography.shared.userScale)
+        #else
+        return CGFloat(UITypography.shared.userScale)
+        #endif
+    }
 
     private init() {
         #if os(iOS)
@@ -74,15 +189,120 @@ extension YYColor {
 
     #if os(iOS)
     private func update() {
-        factor = min(1.5, max(0.85, UIFontMetrics(forTextStyle: .body).scaledValue(for: 17) / 17))
+        systemFactor = min(1.5, max(0.85, UIFontMetrics(forTextStyle: .body).scaledValue(for: 17) / 17))
     }
     #endif
 }
 
 extension Font {
-    /// `.system(size:)` that follows 大字体.
+    /// UI font that follows 界面字体, 文字大小, and iOS Dynamic Type.
     static func yy(size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
-        .system(size: size * TextScale.shared.factor, weight: weight, design: design)
+        let scaled = size * TextScale.shared.factor
+        if design == .default, let family = UITypography.shared.activeFamily {
+            return .custom(family, fixedSize: scaled).weight(weight)
+        }
+        return .system(size: scaled, weight: weight, design: design)
+    }
+}
+
+/// Telegram-style discrete ticked slider (`A ──┼──◉──┼──┼── A`) for 文字大小, with `标准` anchored
+/// beneath the default stop so users can see and snap back to default effortlessly.
+struct YYTextSizeSlider: View {
+    let selectedIndex: Int
+    var dimmed = false
+    var accent: Color = YYTint.standard.fill
+    let onSelect: (Int) -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    private var count: Int { UITypography.stops.count }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(verbatim: "A")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(YYColor.t3)
+                .frame(height: 20)
+            GeometryReader { geo in
+                let inset: CGFloat = 9
+                let usable = max(1, geo.size.width - inset * 2)
+                let stepW = usable / CGFloat(max(1, count - 1))
+                let clampedIdx = min(count - 1, max(0, selectedIndex))
+                let activeX = inset + stepW * CGFloat(clampedIdx)
+                let defaultX = inset + stepW * CGFloat(UITypography.defaultStopIndex)
+
+                ZStack(alignment: .topLeading) {
+                    // Track background
+                    Capsule()
+                        .fill(YYColor.line)
+                        .frame(width: usable, height: 3)
+                        .offset(x: inset, y: 8.5)
+
+                    // Active track fill
+                    Capsule()
+                        .fill(accent)
+                        .frame(width: max(0, activeX - inset), height: 3)
+                        .offset(x: inset, y: 8.5)
+
+                    // Vertical tick marks
+                    ForEach(0 ..< count, id: \.self) { i in
+                        let x = inset + stepW * CGFloat(i)
+                        Capsule()
+                            .fill(i <= clampedIdx ? accent : YYColor.line)
+                            .frame(width: 2.5, height: i == UITypography.defaultStopIndex ? 11 : 9)
+                            .position(x: x, y: 10)
+                    }
+
+                    // Knob
+                    Circle()
+                        .fill(scheme == .dark ? Color(white: 0.92) : Color.white)
+                        .frame(width: 16, height: 16)
+                        .overlay(Circle().strokeBorder(accent, lineWidth: 2))
+                        .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.12), radius: 2, y: 1)
+                        .position(x: activeX, y: 10)
+
+                    // "标准" marker anchored under the default stop
+                    Text("标准")
+                        .font(.system(size: 10, weight: clampedIdx == UITypography.defaultStopIndex ? .medium : .regular))
+                        .foregroundStyle(clampedIdx == UITypography.defaultStopIndex ? YYColor.t2 : YYColor.t3)
+                        .fixedSize()
+                        .position(x: defaultX, y: 26)
+                }
+                .contentShape(.rect)
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            let frac = min(1, max(0, (value.location.x - inset) / usable))
+                            let next = Int((frac * CGFloat(count - 1)).rounded())
+                            if next != clampedIdx {
+                                onSelect(next)
+                            } else if dimmed {
+                                onSelect(clampedIdx)
+                            }
+                        }
+                )
+            }
+            .frame(height: 33)
+            .opacity(dimmed ? 0.62 : 1)
+            .animation(YYMotion.quick, value: selectedIndex)
+            .sensoryFeedback(.selection, trigger: selectedIndex)
+            Text(verbatim: "A")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(YYColor.t2)
+                .frame(height: 20)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("文字大小"))
+        .accessibilityValue(Text(UITypography.scaleLabel(UITypography.stops[min(count - 1, max(0, selectedIndex))])))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment:
+                onSelect(min(count - 1, selectedIndex + 1))
+            case .decrement:
+                onSelect(max(0, selectedIndex - 1))
+            @unknown default:
+                break
+            }
+        }
     }
 }
 

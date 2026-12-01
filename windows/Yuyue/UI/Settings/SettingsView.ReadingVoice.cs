@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Shapes;
 using Yuyue.Core;
 using Yuyue.Design;
+using Yuyue.Reader;
 using Yuyue.Speech;
 using Yuyue.UI.Controls;
 
@@ -152,57 +153,47 @@ public sealed partial class SettingsView
             PageBodyStack.Children.Add(new FluentSettingsCard(cpCap.Name, cpCap.Bg, "book-open", acts, dark: dark));
         }
 
-        var fontPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        var fontCombo = new ComboBox { Width = 176 };
-        var fontEntries = new List<(Font? F, string? Face, string Lbl)>
-        {
-            (null, null, L10n.T("系统")),
-            (Font.Sans, null, L10n.T("黑体")),
-            (Font.Serif, null, L10n.T("宋体")),
-            (Font.Kai, null, L10n.T("楷体")),
-        };
-        bool hasCustomOrPackFont = !string.IsNullOrWhiteSpace(rs.FontFace) || rs.Font == Font.WenKai;
-        if (hasCustomOrPackFont)
-        {
-            fontEntries.Insert(0, (rs.Font, rs.FontFace, ResolveActiveFontDisplayName(rs)));
-        }
-        foreach (var (_, _, l) in fontEntries) fontCombo.Items.Add(l);
-        fontCombo.SelectedIndex = hasCustomOrPackFont
-            ? 0
-            : Math.Max(0, fontEntries.FindIndex(x => x.F == rs.Font && x.Face is null));
-        fontCombo.SelectionChanged += (_, _) =>
-        {
-            if (fontCombo.SelectedIndex >= 0 && fontCombo.SelectedIndex < fontEntries.Count)
+        string activeReadingFont = FontShelfService.ResolveReaderFontId(rs, activeRes.Preset);
+        PageBodyStack.Children.Add(WindowsFontPicker.BuildFontTilesCard(
+            _ownerWindow,
+            _library,
+            () => RootGrid.XamlRoot,
+            title: "字体",
+            description: "内置字体、开源字样册、本机中文字体与导入 .ttf / .otf",
+            selectedId: activeReadingFont,
+            dark: dark,
+            onChoose: faceId =>
             {
-                var chosen = fontEntries[fontCombo.SelectedIndex];
                 var cur = _library.GetReaderSettings();
-                if (cur.Font == chosen.F && string.Equals(cur.FontFace ?? "", chosen.Face ?? "", StringComparison.Ordinal))
-                    return;
-                _library.SaveReaderSettings(cur with { Font = chosen.F, FontFace = chosen.Face });
-                BroadcastReaderSettingsWithoutSelfRefresh();
-                RenderActivePage();
-            }
-        };
-        var importFontBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("从文件添加…") };
-        importFontBtn.Click += async (_, _) =>
-        {
-            string? file = await NativePickerHelper.PickSingleFileAsync(_ownerWindow, [".ttf", ".otf", ".ttc", ".woff2"]);
-            if (!string.IsNullOrEmpty(file))
-            {
-                try
+                var updated = _library.Fonts.ApplyToReaderSettings(faceId, cur);
+                if (updated != cur)
                 {
-                    string imported = _library.Fonts.ImportFontFile(file);
-                    _library.SaveReaderSettings(_library.GetReaderSettings() with { FontFace = $"file:{imported}" });
+                    _library.SaveReaderSettings(updated);
                     BroadcastReaderSettingsWithoutSelfRefresh();
-                    RenderActivePage();
-                    _ownerWindow.ShowToast($"已导入字体 {imported}");
                 }
-                catch (Exception ex) { _ownerWindow.ShowToast($"导入字体失败：{ex.Message}"); }
-            }
-        };
-        fontPanel.Children.Add(fontCombo);
-        fontPanel.Children.Add(importFontBtn);
-        PageBodyStack.Children.Add(new FluentSettingsCard("字体", "支持系统字体与导入 .ttf / .otf 字体文件", "char-book", fontPanel, dark: dark));
+                if (!_library.Fonts.IsReady(faceId) && !_library.Fonts.IsDownloading(faceId) && _library.Fonts.FindPack(faceId) is { } pack)
+                {
+                    _ = _library.Fonts.DownloadPackAsync(pack.Id);
+                    _ownerWindow.ShowToast($"正在下载开源字体：{pack.Name}…");
+                }
+                RenderActivePage();
+            },
+            onRemoveFromRow: faceId =>
+            {
+                if (FontShelfService.RemoveFromFontRow(_library.Prefs, faceId))
+                    _library.SavePrefs();
+                var cur = _library.GetReaderSettings();
+                var curRes = PaperAppearance.Resolve(_library, cur);
+                if (string.Equals(FontShelfService.ResolveReaderFontId(cur, curRes.Preset), faceId, StringComparison.OrdinalIgnoreCase))
+                {
+                    string fb = FontShelfService.FallbackIdForKind(_library.Fonts.GetFontKind(faceId));
+                    _library.SaveReaderSettings(_library.Fonts.ApplyToReaderSettings(fb, cur));
+                    BroadcastReaderSettingsWithoutSelfRefresh();
+                }
+                RenderActivePage();
+            },
+            onDeleteFont: DeleteFontAndFallback,
+            onRefreshPage: () => RenderActivePage()));
 
         var szSlider = new Slider { Width = 180, Minimum = 12, Maximum = 32, StepFrequency = 1, Value = rs.FontSize };
         var szCard = new FluentSettingsCard("字号", $"{Math.Round(rs.FontSize)}", "sliders", szSlider, dark: dark);
@@ -461,171 +452,6 @@ public sealed partial class SettingsView
             "filter",
             replaceRulesBtn,
             dark: dark));
-
-        // Font Shelf + Local System Fonts
-        PageBodyStack.Children.Add(MakeSectionHeader("字样册", dark));
-
-        int installedPacks = _library.Fonts.Catalog.Count(pk => _library.Fonts.IsPackInstalled(pk.Id));
-        var fontShelfExp = new FluentSettingsExpander(
-            $"可以下载（已安装 {installedPacks} / {_library.Fonts.Catalog.Count}）",
-            "下载霞鹜文楷、思源宋体、思源黑体等开源字体",
-            "char-book",
-            dark: dark);
-
-        foreach (var pack in _library.Fonts.Catalog)
-        {
-            var pkCap = pack;
-            bool installed = _library.Fonts.IsPackInstalled(pkCap.Id);
-            bool downloading = _library.Fonts.IsDownloading(pkCap.Id);
-            ulong totalBytes = 0;
-            foreach (var f in pkCap.Files) totalBytes += f.Bytes;
-            double mb = Math.Max(0.1, totalBytes / (1024.0 * 1024.0));
-            bool isCur = (string.Equals(pkCap.Id, "wenkai", StringComparison.OrdinalIgnoreCase) && rs.Font == Font.WenKai && string.IsNullOrEmpty(rs.FontFace))
-                || string.Equals(rs.FontFace, pkCap.Id, StringComparison.OrdinalIgnoreCase);
-
-            var acts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-            if (downloading)
-            {
-                int pct = (int)Math.Round(_library.Fonts.GetProgress(pkCap.Id) * 100);
-                acts.Children.Add(new TextBlock
-                {
-                    Text = $"{L10n.T("下载中")} {pct}%",
-                    FontSize = 11.5,
-                    Foreground = ThemeHelper.Brush(tc.Accent),
-                    VerticalAlignment = VerticalAlignment.Center,
-                });
-                var cancelBtn = new Button
-                {
-                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                    Height = 28,
-                    MinHeight = 28,
-                    Content = L10n.T("取消"),
-                };
-                cancelBtn.Click += (_, _) => _library.Fonts.CancelDownload(pkCap.Id);
-                acts.Children.Add(cancelBtn);
-            }
-            else if (installed)
-            {
-                var useBtn = new Button
-                {
-                    Style = (Style)Application.Current.Resources[isCur ? "YYFluentSoftAccentButtonStyle" : "YYFluentButtonStyle"],
-                    Height = 28,
-                    MinHeight = 28,
-                    Content = L10n.T(isCur ? "正在用" : "选用"),
-                };
-                useBtn.Click += (_, _) =>
-                {
-                    if (string.Equals(pkCap.Id, "wenkai", StringComparison.OrdinalIgnoreCase))
-                        _library.SaveReaderSettings(_library.GetReaderSettings() with { Font = Font.WenKai, FontFace = null });
-                    else
-                    {
-                        Font fb = pkCap.Kind switch { FontKind.Hei => Font.Sans, FontKind.Kai or FontKind.Hand => Font.Kai, _ => Font.Serif };
-                        _library.SaveReaderSettings(_library.GetReaderSettings() with { Font = fb, FontFace = pkCap.Id });
-                    }
-                    BroadcastReaderSettingsWithoutSelfRefresh();
-                    RenderActivePage();
-                };
-                var delBtn = new Button
-                {
-                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                    Height = 28,
-                    MinHeight = 28,
-                    Content = L10n.T("删除"),
-                    Foreground = ThemeHelper.Brush(p.Danger),
-                };
-                delBtn.Click += (_, _) =>
-                {
-                    _library.Fonts.DeletePack(pkCap.Id);
-                    var curRs = _library.GetReaderSettings();
-                    if ((string.Equals(pkCap.Id, "wenkai", StringComparison.OrdinalIgnoreCase) && curRs.Font == Font.WenKai)
-                        || string.Equals(curRs.FontFace, pkCap.Id, StringComparison.OrdinalIgnoreCase))
-                    {
-                        _library.SaveReaderSettings(curRs with { Font = null, FontFace = null });
-                        BroadcastReaderSettingsWithoutSelfRefresh();
-                    }
-                    RenderActivePage();
-                };
-                acts.Children.Add(useBtn);
-                acts.Children.Add(delBtn);
-            }
-            else
-            {
-                var dlBtn = new Button
-                {
-                    Style = (Style)Application.Current.Resources["YYFluentAccentButtonStyle"],
-                    Height = 28,
-                    MinHeight = 28,
-                    Content = $"{L10n.T("下载")} ({mb:0.#} MB)",
-                };
-                dlBtn.Click += (_, _) =>
-                {
-                    _ = _library.Fonts.DownloadPackAsync(pkCap.Id);
-                    _ownerWindow.ShowToast($"正在下载开源字体：{pkCap.Name}…");
-                };
-                acts.Children.Add(dlBtn);
-            }
-
-            string packDesc = installed ? $"已安装 · {mb:0.#} MB" : $"开源免费 · {mb:0.#} MB";
-            fontShelfExp.AddKeyValueRow(pkCap.Name, packDesc, acts);
-        }
-        PageBodyStack.Children.Add(fontShelfExp);
-
-        // Windows Local System CJK Font Picker
-        string curLocalLabel = !string.IsNullOrWhiteSpace(rs.FontFace) && rs.FontFace.StartsWith("local:", StringComparison.OrdinalIgnoreCase)
-            ? $"当前选用本机字体：{rs.FontFace[6..].Trim()}"
-            : "挑选 Windows 已安装的宋体、楷体、仿宋、思源等中文字体作为正文";
-        var pickSysFontBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("更多字体…") };
-        pickSysFontBtn.Click += async (_, _) => await ShowSystemCjkFontPickerDialogAsync(dark);
-        PageBodyStack.Children.Add(new FluentSettingsCard("这台电脑的字体", curLocalLabel, "char-book", pickSysFontBtn, dark: dark));
-
-        // Custom imported fonts list
-        var customFonts = _library.Fonts.GetCustomFontFiles();
-        if (customFonts.Count > 0)
-        {
-            PageBodyStack.Children.Add(MakeSectionHeader($"你添加的 ({customFonts.Count})", dark));
-            foreach (var fn in customFonts)
-            {
-                string fnCap = fn;
-                string faceKey = $"file:{fnCap}";
-                bool isCur = string.Equals(rs.FontFace, faceKey, StringComparison.OrdinalIgnoreCase);
-                var rowBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-                var useBtn = new Button
-                {
-                    Style = (Style)Application.Current.Resources[isCur ? "YYFluentSoftAccentButtonStyle" : "YYFluentButtonStyle"],
-                    Height = 28,
-                    MinHeight = 28,
-                    Content = L10n.T(isCur ? "正在用" : "选用"),
-                };
-                useBtn.Click += (_, _) =>
-                {
-                    _library.SaveReaderSettings(_library.GetReaderSettings() with { FontFace = faceKey });
-                    BroadcastReaderSettingsWithoutSelfRefresh();
-                    RenderActivePage();
-                };
-                var rmBtn = new Button
-                {
-                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                    Height = 28,
-                    MinHeight = 28,
-                    Content = L10n.T("移除"),
-                    Foreground = ThemeHelper.Brush(p.Danger),
-                };
-                rmBtn.Click += (_, _) =>
-                {
-                    _library.Fonts.DeleteCustomFont(fnCap);
-                    var curRs = _library.GetReaderSettings();
-                    if (string.Equals(curRs.FontFace, faceKey, StringComparison.OrdinalIgnoreCase))
-                    {
-                        _library.SaveReaderSettings(curRs with { FontFace = null });
-                        BroadcastReaderSettingsWithoutSelfRefresh();
-                    }
-                    RenderActivePage();
-                };
-                rowBtns.Children.Add(useBtn);
-                rowBtns.Children.Add(rmBtn);
-                PageBodyStack.Children.Add(new FluentSettingsCard(_library.Fonts.GetFontFileDisplayName(fnCap), fnCap, "char-book", rowBtns, dark: dark));
-            }
-        }
     }
 
     private void BuildForeignPage(bool dark)
@@ -1452,98 +1278,6 @@ public sealed partial class SettingsView
             "sliders",
             ttsCapSeg,
             dark: dark));
-    }
-
-    private async Task ShowSystemCjkFontPickerDialogAsync(bool dark)
-    {
-        if (RootGrid.XamlRoot is not { } xr) return;
-        var p = ThemeHelper.Palette(dark);
-        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
-        ContentDialog? dlgRef = null;
-
-        var fonts = await _library.Fonts.LoadSystemCjkFontsAsync();
-        if (_disposed) return;
-
-        string curFace = _library.GetReaderSettings().FontFace ?? "";
-        var searchBox = YYChrome.MakeSearchBox("筛选本机字体名称…");
-        var listStack = new StackPanel { Spacing = 5, Padding = new Thickness(0, 2, 4, 8) };
-
-        void Rebuild(string q)
-        {
-            listStack.Children.Clear();
-            string query = q.Trim();
-            var items = string.IsNullOrEmpty(query)
-                ? fonts
-                : fonts.Where(f => f.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) || f.FamilyName.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
-
-            foreach (var entry in items)
-            {
-                var eCap = entry;
-                string faceKey = $"local:{eCap.FamilyName}";
-                bool isSel = string.Equals(curFace, faceKey, StringComparison.OrdinalIgnoreCase);
-
-                var row = new Grid { ColumnSpacing = 8 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                var meta = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-                meta.Children.Add(L10n.Skip(new TextBlock
-                {
-                    Text = eCap.DisplayName,
-                    FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(eCap.FamilyName),
-                    FontSize = 14,
-                    Foreground = ThemeHelper.Brush(isSel ? tc.Accent : p.T1),
-                }));
-                meta.Children.Add(L10n.Skip(new TextBlock
-                {
-                    Text = $"春风吹又生 · {eCap.FamilyName}",
-                    FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(eCap.FamilyName),
-                    FontSize = 11.5,
-                    Foreground = ThemeHelper.Brush(p.T3),
-                }));
-                Grid.SetColumn(meta, 0);
-                row.Children.Add(meta);
-
-                var pickBtn = new Button
-                {
-                    Style = (Style)Application.Current.Resources[isSel ? "YYFluentAccentButtonStyle" : "YYFluentButtonStyle"],
-                    Height = 28,
-                    MinHeight = 28,
-                    Content = L10n.T(isSel ? "当前" : "选用"),
-                    VerticalAlignment = VerticalAlignment.Center,
-                };
-                pickBtn.Click += (_, _) =>
-                {
-                    _library.SaveReaderSettings(_library.GetReaderSettings() with { FontFace = faceKey });
-                    BroadcastReaderSettingsWithoutSelfRefresh();
-                    dlgRef?.Hide();
-                    RenderActivePage();
-                };
-                Grid.SetColumn(pickBtn, 1);
-                row.Children.Add(pickBtn);
-
-                listStack.Children.Add(new Border
-                {
-                    CornerRadius = new CornerRadius(6),
-                    Background = ThemeHelper.Brush(isSel ? tc.Soft : p.Card),
-                    BorderBrush = ThemeHelper.Brush(isSel ? tc.Edge : p.Line),
-                    BorderThickness = new Thickness(1),
-                    Padding = new Thickness(12, 8, 12, 8),
-                    Child = row,
-                });
-            }
-        }
-
-        searchBox.TextChanged += (_, _) => Rebuild(searchBox.Text ?? "");
-        Rebuild("");
-
-        var root = new StackPanel { Spacing = 10, Padding = new Thickness(20, 16, 20, 16) };
-        root.Children.Add(YYChrome.MakeDialogHeader(L10n.T("选择本机中文字体"), L10n.T($"已发现 {fonts.Count} 款已安装的 CJK 字体"), () => dlgRef?.Hide(), dark, titleSize: 16));
-        root.Children.Add(searchBox);
-        root.Children.Add(new ScrollViewer { MaxHeight = 400, Content = listStack });
-
-        dlgRef = YYChrome.CreateFluentDialog(xr, dark, 480, root, tint: _library.Prefs.Tint);
-        await dlgRef.ShowSafeAsync(_library.Prefs.Tint);
     }
 
     private async Task ShowVoiceProviderConfigDialogAsync(CloudTtsProvider prov, bool dark)

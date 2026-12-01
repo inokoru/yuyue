@@ -417,6 +417,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
                 });
             }
         }
+        UiTypography.ApplyTree(TabStripPanel);
     }
 
     private Border BuildTabPill(
@@ -623,6 +624,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
 
         ThemeHelper.ConfigureWindowBackdrop(this, Library.Prefs.UseWarmMica);
         ThemeHelper.ApplyControlThemeResources(RootGrid.Resources, dark, Library.Prefs.Tint);
+        UiTypography.ApplyThemeFontResource(RootGrid.Resources);
         ThemeHelper.ConfigureTitleBar(this, dark);
 
         DropOverlayIcon.Content = YYIcons.Make("book-open", 30, ThemeHelper.Brush(ThemeHelper.TintColors(Library.Prefs.Tint, dark).Accent));

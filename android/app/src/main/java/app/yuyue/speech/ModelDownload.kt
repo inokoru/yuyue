@@ -89,10 +89,17 @@ object ModelDownload {
         var lastError: Exception = IOException("download failed")
         for (url in urls) {
             coroutineContext.ensureActive()
+            val hadExistingPart = partFile.isFile && partFile.length() > 0
             try {
                 streamOneSource(url, partFile, expectedBytes, expectedBlake3, onBytes)
-                if (matchesDigest(partFile, expectedBlake3)) return
+                if (matchesFile(partFile, expectedBytes, expectedBlake3)) return
                 partFile.delete()
+                if (hadExistingPart) {
+                    coroutineContext.ensureActive()
+                    streamOneSource(url, partFile, expectedBytes, expectedBlake3, onBytes)
+                    if (matchesFile(partFile, expectedBytes, expectedBlake3)) return
+                    partFile.delete()
+                }
                 lastError = IOException("digest")
             } catch (e: CancellationException) {
                 throw e
@@ -188,6 +195,13 @@ object ModelDownload {
         val slash = header?.lastIndexOf('/') ?: return null
         if (slash < 0 || slash + 1 >= header.length) return null
         return header.substring(slash + 1).trim().toLongOrNull()?.takeIf { it > 0 }
+    }
+
+    private fun matchesFile(file: File, expectedBytes: Long, expectedBlake3: String?): Boolean {
+        if (!expectedBlake3.isNullOrEmpty()) return matchesDigest(file, expectedBlake3)
+        if (!file.isFile || file.length() <= 0L) return false
+        if (expectedBytes > 0L) return file.length() == expectedBytes
+        return true
     }
 
     private fun matchesDigest(file: File, expectedBlake3: String?): Boolean {

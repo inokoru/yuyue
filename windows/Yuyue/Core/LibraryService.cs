@@ -22,6 +22,11 @@ public sealed class DevicePrefs
     public string ThemeMode { get; set; } = "system"; // light | dark | system
     public string TintId { get; set; } = YYTints.Default.Id;
     public string AppIconId { get; set; } = "default"; // default | night | camel | sage | mist | blush
+    public string UiFont { get; set; } = "system"; // system | serif | kai | wenkai | notoserif | notosans | hanrounded | file:<name> | local:<family>
+    public double UiTextScale { get; set; } = 1.0; // 0.85 .. 1.30 (step 0.05)
+    public bool FontRowCustomized { get; set; } = false;
+    public List<string> UiPinnedFontIds { get; set; } = [];
+    public bool UiFontRowCustomized { get; set; } = false;
     public bool PaperFollowAppearance { get; set; } = true;
     public string PaperLightId { get; set; } = "";
     public string PaperDarkId { get; set; } = "";

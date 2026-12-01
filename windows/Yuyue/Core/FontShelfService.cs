@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
+using Yuyue.Design;
 using Yuyue.Speech;
 
 namespace Yuyue.Core;
@@ -33,11 +34,16 @@ public sealed class FontShelfService
     private readonly object _sysFontsGate = new();
     private readonly HashSet<string> _catalogFileSet;
     private readonly Dictionary<string, double> _downloading = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _failures = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, CancellationTokenSource> _downloadCts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string? Family, string? Localized)> _familyCache = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string>? _installedFilesCache;
     private IReadOnlyList<string>? _cachedCustomFiles;
     private IReadOnlyList<SystemFontEntry>? _cachedSystemFonts;
+
+    public static readonly string[] BuiltInIds = ["system", "serif", "kai"];
+    public static readonly string[] UiBuiltInIds = ["system"];
+    public const string UiDefaultPresetId = "hanrounded";
 
     public IReadOnlyList<FontPack> Catalog { get; }
     public string FontsDir => _fontsDir;
@@ -173,6 +179,212 @@ public sealed class FontShelfService
     public double GetProgress(string packId)
     {
         lock (_gate) return _downloading.TryGetValue(packId, out var p) ? p : 0.0;
+    }
+
+    public string? GetFailure(string packId)
+    {
+        lock (_gate) return _failures.TryGetValue(packId, out var err) ? err : null;
+    }
+
+    public static bool IsBuiltIn(string? id) =>
+        string.Equals(id, "system", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, "serif", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, "kai", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsUiBuiltIn(string? id) =>
+        string.Equals(id, "system", StringComparison.OrdinalIgnoreCase);
+
+    public FontPack? FindPack(string? id) =>
+        string.IsNullOrWhiteSpace(id)
+            ? null
+            : Catalog.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+
+    public bool IsReady(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || IsBuiltIn(id)) return true;
+        if (id.StartsWith("local:", StringComparison.OrdinalIgnoreCase) ||
+            id.StartsWith("sys:", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (id.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+        {
+            string fn = Path.GetFileName(id[5..].Trim());
+            return GetCustomFontFiles().Any(f => string.Equals(f, fn, StringComparison.OrdinalIgnoreCase));
+        }
+        return IsPackInstalled(id);
+    }
+
+    public string? GetDownloadSizeLabel(string? id)
+    {
+        var pack = FindPack(id);
+        if (pack is null || IsPackInstalled(pack.Id)) return null;
+        ulong totalBytes = 0;
+        foreach (var f in pack.Files) totalBytes += f.Bytes;
+        int mb = Math.Max(1, (int)Math.Round(totalBytes / 1_000_000.0));
+        return $"{mb} MB";
+    }
+
+    public string GetDisplayName(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || string.Equals(id, "system", StringComparison.OrdinalIgnoreCase))
+            return L10n.T("系统");
+        if (string.Equals(id, "serif", StringComparison.OrdinalIgnoreCase))
+            return L10n.T("宋体");
+        if (string.Equals(id, "kai", StringComparison.OrdinalIgnoreCase))
+            return L10n.T("楷体");
+        if (FindPack(id) is { } pack)
+            return pack.Name;
+        if (id.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            return GetFontFileDisplayName(id[5..].Trim());
+        if (id.StartsWith("local:", StringComparison.OrdinalIgnoreCase) ||
+            id.StartsWith("sys:", StringComparison.OrdinalIgnoreCase))
+        {
+            string fam = id[(id.IndexOf(':') + 1)..].Trim();
+            if (_cachedSystemFonts is { } sysFonts)
+            {
+                var hit = sysFonts.FirstOrDefault(e => string.Equals(e.FamilyName, fam, StringComparison.OrdinalIgnoreCase));
+                if (hit is not null) return hit.DisplayName;
+            }
+            return fam;
+        }
+        return id;
+    }
+
+    public string FallbackFamilyForKind(FontKind kind) => kind switch
+    {
+        FontKind.Hei => YYFontFamily.Sans.WindowsFamily(),
+        FontKind.Kai or FontKind.Hand => YYFontFamily.Kaiti.WindowsFamily(),
+        _ => YYFontFamily.Serif.WindowsFamily(),
+    };
+
+    public static string FallbackIdForKind(FontKind kind) => kind switch
+    {
+        FontKind.Hei => "system",
+        FontKind.Kai or FontKind.Hand => "kai",
+        _ => "serif",
+    };
+
+    /// <summary>
+    /// Resolves a WinUI XAML <c>FontFamily</c> source string for displaying/previewing any face id,
+    /// falling back to the built-in face of its kind while a catalog pack is not yet downloaded.
+    /// </summary>
+    public string ResolveDisplayFontSource(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || string.Equals(id, "system", StringComparison.OrdinalIgnoreCase))
+            return YYFontFamily.Sans.WindowsFamily();
+        if (string.Equals(id, "serif", StringComparison.OrdinalIgnoreCase))
+            return YYFontFamily.Serif.WindowsFamily();
+        if (string.Equals(id, "kai", StringComparison.OrdinalIgnoreCase))
+            return YYFontFamily.Kaiti.WindowsFamily();
+        string fallback = FallbackFamilyForKind(GetFontKind(id));
+        if (!IsReady(id)) return fallback;
+        return ResolveXamlFontSource(id, fallback);
+    }
+
+    /// <summary>
+    /// Resolves a WinUI XAML <c>FontFamily</c> source for the app's UI font, or <c>null</c> for the default system font.
+    /// </summary>
+    public string? ResolveUiFontSource(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || string.Equals(id, "system", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return ResolveDisplayFontSource(id);
+    }
+
+    public static string ResolveReaderFontId(ReaderSettings rs, Paper? resolvedPreset = null)
+    {
+        if (!string.IsNullOrWhiteSpace(rs.FontFace)) return rs.FontFace.Trim();
+        return rs.Font switch
+        {
+            Font.Serif => "serif",
+            Font.Kai => "kai",
+            Font.WenKai => "wenkai",
+            Font.Sans => "system",
+            _ => resolvedPreset is Paper.Plain or Paper.Dark ? "system" : "serif",
+        };
+    }
+
+    public ReaderSettings ApplyToReaderSettings(string id, ReaderSettings rs)
+    {
+        string norm = string.IsNullOrWhiteSpace(id) ? "system" : id.Trim();
+        return norm.ToLowerInvariant() switch
+        {
+            "system" => rs with { Font = Font.Sans, FontFace = null },
+            "serif" => rs with { Font = Font.Serif, FontFace = null },
+            "kai" => rs with { Font = Font.Kai, FontFace = null },
+            "wenkai" => rs with { Font = Font.WenKai, FontFace = null },
+            _ => rs with
+            {
+                FontFace = norm,
+                Font = GetFontKind(norm) switch
+                {
+                    FontKind.Hei => Font.Sans,
+                    FontKind.Kai or FontKind.Hand => Font.Kai,
+                    _ => Font.Serif,
+                },
+            },
+        };
+    }
+
+    public static IReadOnlyList<string> GetFontRowIds(DevicePrefs prefs)
+    {
+        if (!prefs.FontRowCustomized && prefs.PinnedFontIds.Count == 0)
+            return ["wenkai"];
+        return prefs.PinnedFontIds
+            .Where(id => !string.IsNullOrWhiteSpace(id) && !IsBuiltIn(id))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public static bool AddToFontRow(DevicePrefs prefs, string id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || IsBuiltIn(id)) return false;
+        if (!prefs.FontRowCustomized && prefs.PinnedFontIds.Count == 0)
+            prefs.PinnedFontIds.Add("wenkai");
+        prefs.FontRowCustomized = true;
+        if (prefs.PinnedFontIds.Any(x => string.Equals(x, id, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        prefs.PinnedFontIds.Add(id);
+        return true;
+    }
+
+    public static bool RemoveFromFontRow(DevicePrefs prefs, string id)
+    {
+        if (!prefs.FontRowCustomized && prefs.PinnedFontIds.Count == 0)
+            prefs.PinnedFontIds.Add("wenkai");
+        prefs.FontRowCustomized = true;
+        int removed = prefs.PinnedFontIds.RemoveAll(x => string.Equals(x, id, StringComparison.OrdinalIgnoreCase));
+        return removed > 0;
+    }
+
+    public static IReadOnlyList<string> GetUiFontRowIds(DevicePrefs prefs)
+    {
+        if (!prefs.UiFontRowCustomized && prefs.UiPinnedFontIds.Count == 0)
+            return [UiDefaultPresetId];
+        return prefs.UiPinnedFontIds
+            .Where(id => !string.IsNullOrWhiteSpace(id) && !IsUiBuiltIn(id))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public static bool AddToUiFontRow(DevicePrefs prefs, string id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || IsUiBuiltIn(id)) return false;
+        if (!prefs.UiFontRowCustomized && prefs.UiPinnedFontIds.Count == 0)
+            prefs.UiPinnedFontIds.Add(UiDefaultPresetId);
+        prefs.UiFontRowCustomized = true;
+        if (prefs.UiPinnedFontIds.Any(x => string.Equals(x, id, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        prefs.UiPinnedFontIds.Add(id);
+        return true;
+    }
+
+    public static bool RemoveFromUiFontRow(DevicePrefs prefs, string id)
+    {
+        if (!prefs.UiFontRowCustomized && prefs.UiPinnedFontIds.Count == 0)
+            prefs.UiPinnedFontIds.Add(UiDefaultPresetId);
+        prefs.UiFontRowCustomized = true;
+        int removed = prefs.UiPinnedFontIds.RemoveAll(x => string.Equals(x, id, StringComparison.OrdinalIgnoreCase));
+        return removed > 0;
     }
 
     public void CancelDownload(string packId)
@@ -353,6 +565,7 @@ public sealed class FontShelfService
                     "wenkai" => "LXGW WenKai Lite",
                     "notoserif" => "Noto Serif SC",
                     "notosans" => "Noto Sans SC",
+                    "hanrounded" => "Resource Han Rounded CN",
                     _ => pack.PreviewFamily ?? pack.Name,
                 };
                 string fam = GetFontFileFamily(fontFile) ?? defaultPackFam;
@@ -756,6 +969,7 @@ public sealed class FontShelfService
                 linkedCts.Dispose();
                 return;
             }
+            _failures.Remove(packId);
             _downloading[packId] = 0.01;
             _downloadCts[packId] = linkedCts;
         }
@@ -822,6 +1036,11 @@ public sealed class FontShelfService
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             // Cancelled cleanly via CancelDownload(packId)
+        }
+        catch (Exception)
+        {
+            if (token.IsCancellationRequested) throw;
+            lock (_gate) _failures[packId] = L10n.T("没下载下来");
         }
         finally
         {

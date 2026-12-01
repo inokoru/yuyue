@@ -38,6 +38,8 @@ import java.util.concurrent.TimeUnit
  */
 object FontShelf {
     val builtIn = listOf("system", "serif", "wenkai")
+    val uiBuiltIn = listOf("system")
+    const val UI_DEFAULT_PRESET = "hanrounded"
     private var catalogLang: Boolean? = null
     private var cachedCatalog: List<FontPack> = emptyList()
     val catalog: List<FontPack>
@@ -132,8 +134,13 @@ object FontShelf {
     // MARK: The row of tiles
 
     private const val ROW = "fonts.row"
+    private const val UI_ROW = "appearance.fontRow"
+    private const val UI_ROW_CUSTOMIZED = "appearance.fontRowCustomized"
     /** Bumped when the row of tiles changes, so 设置 › 阅读 and Aa stay in sync. */
     var rowVersion by mutableStateOf(0)
+        private set
+    /** Bumped when the 界面字体 row changes, kept separate from 阅读's row. */
+    var uiRowVersion by mutableStateOf(0)
         private set
     fun row(): List<String> = Prefs.string(ROW, "").split('\n').filter { it.isNotEmpty() }
     fun addToRow(id: String) {
@@ -147,6 +154,29 @@ object FontShelf {
     fun removeFromRow(id: String) {
         Prefs.set(ROW, row().filter { it != id }.joinToString("\n"))
         rowVersion++
+    }
+    fun uiRow(): List<String> {
+        if (!Prefs.bool(UI_ROW_CUSTOMIZED, false)) {
+            val saved = Prefs.string(UI_ROW, "").split('\n').filter { it.isNotEmpty() }
+            if (saved.isEmpty()) return listOf(UI_DEFAULT_PRESET)
+            return saved
+        }
+        return Prefs.string(UI_ROW, "").split('\n').filter { it.isNotEmpty() }
+    }
+    fun addToUiRow(id: String) {
+        if (id in uiBuiltIn) return
+        val all = uiRow()
+        Prefs.set(UI_ROW_CUSTOMIZED, true)
+        if (id !in all) {
+            Prefs.set(UI_ROW, (all + id).joinToString("\n"))
+            uiRowVersion++
+        }
+    }
+    fun removeFromUiRow(id: String) {
+        val next = uiRow().filter { it != id }
+        Prefs.set(UI_ROW_CUSTOMIZED, true)
+        Prefs.set(UI_ROW, next.joinToString("\n"))
+        uiRowVersion++
     }
 
     // MARK: Downloading
@@ -253,6 +283,10 @@ object FontShelf {
         files.remove(id.removePrefix("file:"))
         families.remove(id)
         removeFromRow(id)
+        removeFromUiRow(id)
+        if (Prefs.isReady && Prefs.string(app.yuyue.design.Appearance.FONT_KEY, app.yuyue.design.Appearance.DEFAULT_FONT) == id) {
+            Prefs.set(app.yuyue.design.Appearance.FONT_KEY, app.yuyue.design.Appearance.DEFAULT_FONT)
+        }
         version++
         if (id == "wenkai") WenKai.arrived()
     }

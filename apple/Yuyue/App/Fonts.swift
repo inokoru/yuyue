@@ -27,6 +27,8 @@ final class FontShelf {
     private(set) var installed: Set<String> = []
     /// Faces added from files, by file name.
     private(set) var files: [String] = []
+    /// Bumped after background font registration completes so views using custom UI fonts redraw.
+    private(set) var registrationVersion = 0
     @ObservationIgnored private var dir: URL?
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var families: [String: String] = [:]
@@ -43,9 +45,26 @@ final class FontShelf {
         files = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path(percentEncoded: false))) ?? [])
             .filter { Self.isFontFile($0) && !known.contains($0) }
             .sorted()
-        let toRegister = catalog.filter { installed.contains($0.id) }.flatMap { $0.files.map(\.file) } + files
+        let activeUIFont = UserDefaults.standard.string(forKey: UITypography.fontKey) ?? UITypography.defaultFontID
+        let immediateNames: [String] = if let file = activeUIFont.fileName, files.contains(file) {
+            [file]
+        } else if installed.contains(activeUIFont), let info = info(activeUIFont) {
+            info.files.map(\.file)
+        } else {
+            []
+        }
+        if !immediateNames.isEmpty {
+            register(immediateNames)
+            registrationVersion += 1
+        }
+        let immediateSet = Set(immediateNames)
+        let toRegister = (catalog.filter { installed.contains($0.id) }.flatMap { $0.files.map(\.file) } + files)
+            .filter { !immediateSet.contains($0) }
         if !toRegister.isEmpty {
-            Task { await Self.registerInBackground(dir: dir, names: toRegister) }
+            Task { [weak self] in
+                await Self.registerInBackground(dir: dir, names: toRegister)
+                self?.registrationVersion += 1
+            }
         }
     }
 
@@ -88,6 +107,7 @@ final class FontShelf {
 
     /// The family to draw it in, or the built-in face of its kind until it is here.
     func family(_ id: String) -> String? {
+        _ = registrationVersion
         if !isReady(id) { return Self.fallbackFamily(kind(id)) }
         switch id {
         case "system": return nil
@@ -96,6 +116,7 @@ final class FontShelf {
         case "wenkai": return "LXGW WenKai Lite"
         case "notoserif": return "Noto Serif SC"
         case "notosans": return "Noto Sans SC"
+        case "hanrounded": return "Resource Han Rounded CN"
         default: break
         }
         if let file = id.fileName { return family(ofFile: file) }
@@ -200,6 +221,7 @@ final class FontShelf {
                 progress[id] = nil
                 installed.insert(id)
                 register(info.files.map(\.file))
+                registrationVersion += 1
                 NotificationCenter.default.post(name: .fontsChanged, object: nil)
             } catch is CancellationError {
                 progress[id] = nil
@@ -261,6 +283,9 @@ final class FontShelf {
         }
         installed.remove(id)
         if let file = id.fileName { files.removeAll { $0 == file } }
+        if UITypography.shared.fontID == id {
+            UITypography.shared.setFont(UITypography.defaultFontID)
+        }
         NotificationCenter.default.post(name: .fontsChanged, object: nil)
     }
 
@@ -285,7 +310,7 @@ final class FontShelf {
     }
 
     @concurrent nonisolated private static func scanMacFaces(allFamilies: [String], excluding ours: Set<String>) async -> [String] {
-        let skip: Set<String> = ["Songti SC", "Kaiti SC", "PingFang SC", "LXGW WenKai Lite", "Noto Serif SC", "Noto Sans SC", "STSong", "STKaiti", "Heiti SC", "Hiragino Sans GB"]
+        let skip: Set<String> = ["Songti SC", "Kaiti SC", "PingFang SC", "LXGW WenKai Lite", "Noto Serif SC", "Noto Sans SC", "Resource Han Rounded CN", "STSong", "STKaiti", "Heiti SC", "Hiragino Sans GB"]
         let candidates = allFamilies
             .filter { !$0.hasPrefix(".") && !skip.contains($0) && !ours.contains($0) }
             // The 繁体 twins (Heiti TC, Baoli TC…) of faces listed already.

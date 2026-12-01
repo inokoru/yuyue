@@ -41,6 +41,12 @@ public sealed partial class SettingsView : UserControl, ITabContent
     public void OnTabDeactivated() { }
     public void OnAppearanceChanged()
     {
+        if (_suppressSelfAppearanceRebuild)
+        {
+            UiTypography.ApplyThemeFontResource(RootGrid.Resources);
+            UiTypography.ApplyTree(RootGrid);
+            return;
+        }
         ApplyAppearance();
         TabMetaChanged?.Invoke();
     }
@@ -104,6 +110,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
     private string _activePage = "general";
     private string _searchQuery = "";
     private bool _suppressSelfRefresh;
+    private bool _suppressSelfAppearanceRebuild;
     private bool _suppressHistoryCapture;
     private bool _disposed;
     private DispatcherTimer? _savedPillTimer;
@@ -124,7 +131,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
     private static readonly (string? Group, string Id, string Title, string Subtitle, string Icon)[] NavSpec =
     [
         (null, "general", "通用", "语言、启动行为与导入方式", "sliders"),
-        (null, "appearance", "外观", "应用界面的外观与配色；书页纸色在「阅读」中设置", "sun"),
+        (null, "appearance", "外观", "应用界面的外观、字体与文字大小；书页纸色在「阅读」中设置", "sun"),
         ("阅读与朗读", "reading", "阅读", "默认排版；单本书可在阅读页 Aa 中单独调整", "book-open"),
         (null, "foreign", "外文", "查词、难词注释、生词与离线翻译", "char-book"),
         (null, "listening", "朗读", "朗读、查词发音与播客音色", "headphones"),
@@ -160,9 +167,49 @@ public sealed partial class SettingsView : UserControl, ITabContent
         if (_disposed) return;
         _uiQueue.TryEnqueue(() =>
         {
-            if (_disposed || _activePage != "reading") return;
+            if (_disposed || _activePage is not ("reading" or "appearance")) return;
             RenderActivePage();
+            L10n.ApplyTree(PageBodyStack);
         });
+    }
+
+    private void BroadcastAppearanceInPlace()
+    {
+        _suppressSelfAppearanceRebuild = true;
+        try { App.CurrentApp.BroadcastAppearanceChanged(); }
+        finally { _suppressSelfAppearanceRebuild = false; }
+    }
+
+    private void DeleteFontAndFallback(string faceId)
+    {
+        bool changedPrefs = FontShelfService.RemoveFromFontRow(_library.Prefs, faceId)
+            | FontShelfService.RemoveFromUiFontRow(_library.Prefs, faceId);
+        if (faceId.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            _library.Fonts.DeleteCustomFont(faceId[5..].Trim());
+        else if (_library.Fonts.FindPack(faceId) is not null)
+            _library.Fonts.DeletePack(faceId);
+
+        bool uiReset = string.Equals(_library.Prefs.UiFont, faceId, StringComparison.OrdinalIgnoreCase);
+        if (uiReset)
+        {
+            _library.Prefs.UiFont = UiTypography.DefaultFontId;
+            changedPrefs = true;
+        }
+        if (changedPrefs) _library.SavePrefs();
+
+        var curRs = _library.GetReaderSettings();
+        var curRes = PaperAppearance.Resolve(_library, curRs);
+        if (string.Equals(FontShelfService.ResolveReaderFontId(curRs, curRes.Preset), faceId, StringComparison.OrdinalIgnoreCase))
+        {
+            string fb = FontShelfService.FallbackIdForKind(_library.Fonts.GetFontKind(faceId));
+            _library.SaveReaderSettings(_library.Fonts.ApplyToReaderSettings(fb, curRs));
+            BroadcastReaderSettingsWithoutSelfRefresh();
+        }
+
+        if (uiReset)
+            App.CurrentApp.BroadcastAppearanceChanged();
+        else
+            RenderActivePage();
     }
 
     private void BroadcastReaderSettingsWithoutSelfRefresh()
@@ -311,6 +358,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
             btn.Click += (_, _) => NavigateTo(capId);
             NavStack.Children.Add(btn);
         }
+        UiTypography.ApplyTree(NavStack);
     }
 
     private void RenderActivePage()
@@ -331,6 +379,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
             PageSubtitleText.Text = L10n.T("点击任意匹配项直接跳转到对应分类");
             SetInspectorVisible(false);
             RenderSearchResults(dark);
+            UiTypography.ApplyTree(PageBodyStack);
             return;
         }
 
@@ -356,6 +405,8 @@ public sealed partial class SettingsView : UserControl, ITabContent
             case "about": BuildAboutPage(dark); break;
             default: BuildGeneralPage(dark); break;
         }
+        UiTypography.ApplyTree(PageBodyStack);
+        if (showPreview) UiTypography.ApplyTree(InspectorStack);
     }
 
     private void RenderSearchResults(bool dark)
@@ -496,6 +547,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
             TextWrapping = TextWrapping.Wrap,
         });
         sampleCard.Child = s;
+        UiTypography.PreserveAll(sampleCard);
         InspectorStack.Children.Add(sampleCard);
 
         InspectorStack.Children.Add(new TextBlock
@@ -574,6 +626,8 @@ public sealed partial class SettingsView : UserControl, ITabContent
         [nameof(DevicePrefs.ThemeMode)] = "外观主题",
         [nameof(DevicePrefs.UseWarmMica)] = "Warm Mica 材质",
         [nameof(DevicePrefs.TintId)] = "主题色",
+        [nameof(DevicePrefs.UiFont)] = "界面字体",
+        [nameof(DevicePrefs.UiTextScale)] = "文字大小",
         [nameof(DevicePrefs.AppIconId)] = "应用图标",
         [nameof(DevicePrefs.GlobalEinkMode)] = "全局墨水屏模式",
         [nameof(DevicePrefs.PaperFollowAppearance)] = "纸色跟随外观",
@@ -637,10 +691,15 @@ public sealed partial class SettingsView : UserControl, ITabContent
         catch { }
     }
 
-    private static string FormatPrefDisplayValue(string propName, object? val)
+    private string FormatPrefDisplayValue(string propName, object? val)
     {
         if (val is bool b) return L10n.T(b ? "开" : "关");
-        if (val is double d) return propName == nameof(DevicePrefs.SpeechRate) ? $"{d:0.##}×" : $"{d:0.##}";
+        if (val is double d) return propName switch
+        {
+            nameof(DevicePrefs.SpeechRate) => $"{d:0.##}×",
+            nameof(DevicePrefs.UiTextScale) => UiTypography.FormatScaleLabel(d),
+            _ => $"{d:0.##}",
+        };
         if (val is byte by && propName == nameof(DevicePrefs.GlossLevel))
             return by switch { 2 => L10n.T("四级"), 3 => L10n.T("六级"), 4 => L10n.T("考研"), 5 => L10n.T("雅思"), 6 => "GRE", _ => by.ToString() };
         if (val is List<CompanionPromptItem> list) return L10n.T($"{list.Count} 条");
@@ -649,6 +708,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         return propName switch
         {
             nameof(DevicePrefs.ThemeMode) => s switch { "light" => L10n.T("浅色"), "dark" => L10n.T("深色"), _ => L10n.T("跟随系统") },
+            nameof(DevicePrefs.UiFont) => _library.Fonts.GetDisplayName(s),
             nameof(DevicePrefs.AppIconId) => L10n.T(ThemeHelper.GetAppIconTitle(s)),
             nameof(DevicePrefs.ForeignAccent) => s == "us" ? L10n.T("美音 (US)") : L10n.T("英音 (UK)"),
             nameof(DevicePrefs.UiLanguage) => s switch { "zh-Hans" => "简体中文", "zh-Hant" => "繁體中文", "en" => "English", _ => L10n.T("跟随系统") },

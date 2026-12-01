@@ -89,11 +89,64 @@ public sealed class Win11RebuildTests : IDisposable
         Assert.Contains(SettingsSearchIndex.Search("托盘"), e => e.PageId == "general");
         Assert.Contains(SettingsSearchIndex.Search("mica"), e => e.PageId == "appearance");
         Assert.Contains(SettingsSearchIndex.Search("系统蓝"), e => e.PageId == "appearance");
+        Assert.Contains(SettingsSearchIndex.Search("界面字体"), e => e.PageId == "appearance");
+        Assert.Contains(SettingsSearchIndex.Search("文字大小"), e => e.PageId == "appearance");
+        Assert.Contains(SettingsSearchIndex.Search("ui font"), e => e.PageId == "appearance");
+        Assert.Contains(SettingsSearchIndex.Search("text size"), e => e.PageId == "appearance");
         Assert.Contains(SettingsSearchIndex.Search("空格"), e => e.PageId == "general");
         Assert.Contains(SettingsSearchIndex.Search("webdav"), e => e.PageId == "sync");
         Assert.Contains(SettingsSearchIndex.Search("obsidian"), e => e.PageId == "export");
         Assert.Contains(SettingsSearchIndex.Search("kokoro"), e => e.PageId == "listening");
         Assert.Contains(SettingsSearchIndex.Search("deepseek"), e => e.PageId == "companion");
         Assert.Empty(SettingsSearchIndex.Search("   "));
+    }
+
+    [Fact]
+    public void UiTypography_AndFontRow_ClampPersistAndResolveCleanly()
+    {
+        Assert.Equal(1.0, UiTypography.ClampScale(0));
+        Assert.Equal(1.0, UiTypography.ClampScale(double.NaN));
+        Assert.Equal(0.92, UiTypography.ClampScale(0.5));
+        Assert.Equal(1.24, UiTypography.ClampScale(2.0));
+        Assert.Equal(1.16, UiTypography.ClampScale(1.13));
+        Assert.Equal("大号", UiTypography.StopNameZh(1.13));
+        Assert.Equal("标准", UiTypography.StopNameZh(1.0));
+        Assert.True(UiTypography.IsProtectedFontSource("Segoe Fluent Icons"));
+        Assert.True(UiTypography.IsProtectedFontSource("Cascadia Mono, Consolas"));
+        Assert.False(UiTypography.IsProtectedFontSource("Microsoft YaHei UI"));
+
+        using (var lib = new LibraryService(_tempDir))
+        {
+            Assert.Equal("system", lib.Prefs.UiFont);
+            Assert.Equal(1.0, lib.Prefs.UiTextScale);
+            Assert.Equal(["wenkai"], FontShelfService.GetFontRowIds(lib.Prefs));
+            Assert.Equal(["hanrounded"], FontShelfService.GetUiFontRowIds(lib.Prefs));
+            Assert.NotNull(lib.Fonts.FindPack("hanrounded"));
+            Assert.Null(lib.Fonts.ResolveUiFontSource("system"));
+            Assert.Contains("SimSun", lib.Fonts.ResolveUiFontSource("serif") ?? "");
+            Assert.Contains("KaiTi", lib.Fonts.ResolveUiFontSource("kai") ?? "");
+
+            Assert.True(FontShelfService.AddToFontRow(lib.Prefs, "notoserif"));
+            Assert.Contains("wenkai", FontShelfService.GetFontRowIds(lib.Prefs));
+            Assert.Contains("notoserif", FontShelfService.GetFontRowIds(lib.Prefs));
+            Assert.True(FontShelfService.RemoveFromFontRow(lib.Prefs, "wenkai"));
+            Assert.DoesNotContain("wenkai", FontShelfService.GetFontRowIds(lib.Prefs));
+
+            Assert.True(FontShelfService.AddToUiFontRow(lib.Prefs, "serif"));
+            Assert.Contains("hanrounded", FontShelfService.GetUiFontRowIds(lib.Prefs));
+            Assert.Contains("serif", FontShelfService.GetUiFontRowIds(lib.Prefs));
+            Assert.True(FontShelfService.RemoveFromUiFontRow(lib.Prefs, "hanrounded"));
+            Assert.DoesNotContain("hanrounded", FontShelfService.GetUiFontRowIds(lib.Prefs));
+
+            lib.Prefs.UiFont = "serif";
+            lib.Prefs.UiTextScale = 1.16;
+            lib.SavePrefs();
+        }
+
+        using var reloaded = new LibraryService(_tempDir);
+        Assert.Equal("serif", reloaded.Prefs.UiFont);
+        Assert.Equal(1.16, reloaded.Prefs.UiTextScale, 3);
+        Assert.Equal(["notoserif"], FontShelfService.GetFontRowIds(reloaded.Prefs));
+        Assert.Equal(["serif"], FontShelfService.GetUiFontRowIds(reloaded.Prefs));
     }
 }

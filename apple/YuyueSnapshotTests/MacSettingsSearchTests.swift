@@ -68,6 +68,60 @@ struct MacSettingsSearchTests {
         #expect(hits.contains { $0.item.anchor == expected })
     }
 
+    @Test(arguments: [
+        ("界面字体", SettingsAnchor.appearanceFont),
+        ("ui font", SettingsAnchor.appearanceFont),
+        ("文字大小", SettingsAnchor.appearanceTextScale),
+        ("text size", SettingsAnchor.appearanceTextScale),
+    ])
+    func `appearance typography queries find font and text size settings`(query: String, expected: SettingsAnchor) {
+        let items = SettingsSearchIndex.allItems(liquidGlassSupported: true)
+        let hits = SettingsSearchIndex.search(query, in: items)
+        #expect(hits.contains { $0.item.anchor == expected })
+    }
+
+    @Test func `ui typography clamps scale, formats percentage, and updates active font and factor`() {
+        let prevFont = UserDefaults.standard.string(forKey: UITypography.fontKey)
+        let prevScale = UserDefaults.standard.object(forKey: UITypography.scaleKey)
+        defer {
+            if let prevFont { UserDefaults.standard.set(prevFont, forKey: UITypography.fontKey) }
+            else { UserDefaults.standard.removeObject(forKey: UITypography.fontKey) }
+            if let prevScale { UserDefaults.standard.set(prevScale, forKey: UITypography.scaleKey) }
+            else { UserDefaults.standard.removeObject(forKey: UITypography.scaleKey) }
+            UITypography.shared.reloadFromDefaults()
+        }
+
+        #expect(UITypography.clampScale(0) == 1.0)
+        #expect(UITypography.clampScale(.nan) == 1.0)
+        #expect(UITypography.clampScale(0.5) == 0.92)
+        #expect(UITypography.clampScale(2.0) == 1.24)
+        #expect(UITypography.clampScale(1.13) == 1.16)
+        #expect(!UITypography.scaleLabel(1.16).isEmpty)
+
+        UITypography.shared.setFont("serif")
+        #expect(UITypography.shared.fontID == "serif")
+        #expect(UITypography.shared.activeFamily == "Songti SC")
+
+        UITypography.shared.setScale(1.16)
+        #expect(abs(UITypography.shared.userScale - 1.16) < 0.001)
+        #expect(abs(TextScale.shared.factor - 1.16) < 0.001)
+
+        UITypography.shared.setFont("system")
+        UITypography.shared.setScale(1.0)
+        #expect(UITypography.shared.activeFamily == nil)
+        #expect(abs(TextScale.shared.factor - 1.0) < 0.001)
+
+        // Default UIFontRow preset is 资源圆体 (hanrounded) and stays separate from 阅读's FontRow.
+        let prevUIRow = UserDefaults.standard.object(forKey: UIFontRow.key)
+        defer {
+            if let prevUIRow { UserDefaults.standard.set(prevUIRow, forKey: UIFontRow.key) }
+            else { UserDefaults.standard.removeObject(forKey: UIFontRow.key) }
+        }
+        UserDefaults.standard.removeObject(forKey: UIFontRow.key)
+        #expect(UIFontRow.ids() == ["hanrounded"])
+        #expect(FontShelf.shared.info("hanrounded")?.files.first?.file == "ResourceHanRoundedCN-Medium.ttf")
+    }
+
     @Test func `listening rate search item advertises 3x upper bound`() throws {
         let items = SettingsSearchIndex.allItems(liquidGlassSupported: true)
         let rateItem = try #require(items.first { $0.anchor == .listeningRate })

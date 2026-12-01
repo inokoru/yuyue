@@ -347,7 +347,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var summary: String {
         switch self {
         case .general: String(localized: "语言、启动行为与导入方式")
-        case .appearance: String(localized: "应用界面的外观与配色；书页纸色在「阅读」中设置")
+        case .appearance: String(localized: "应用界面的外观、字体与文字大小；书页纸色在「阅读」中设置")
         case .reading: String(localized: "默认排版；单本书可在阅读页 Aa 中单独调整")
         case .foreign: String(localized: "查词、难词注释、生词与离线翻译")
         case .listening: String(localized: "朗读、查词发音与播客音色")
@@ -978,6 +978,15 @@ struct AppearanceSettings: View {
     @Environment(\.colorScheme) private var scheme
     @State private var hoverMode: AppAppearance?
     @State private var hoverIcon: AppIconChoice?
+    @State private var fontRow = UIFontRow.ids()
+    @State private var fontBook = false
+    private var typography: UITypography { UITypography.shared }
+
+    private var fontTileIDs: [String] {
+        var list = UIFontRow.builtIn + fontRow.filter { !UIFontRow.builtIn.contains($0) }
+        if !list.contains(typography.fontID) { list.append(typography.fontID) }
+        return list
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1006,6 +1015,46 @@ struct AppearanceSettings: View {
                 .padding(16)
             }
             .settingsAnchor(.appearanceTint, card: true)
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("界面字体").font(.yy(size: 12.5, weight: .medium)).foregroundStyle(YYColor.t1)
+                        Text("用于书架、设置与控制栏；书页正文排版在「阅读」中设置").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
+                    }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84, maximum: 92), spacing: 8)], spacing: 8) {
+                        ForEach(fontTileIDs, id: \.self) { id in
+                            FontTile(
+                                id: id,
+                                selected: typography.fontID == id,
+                                pick: { typography.setFont(id) },
+                                remove: UIFontRow.builtIn.contains(id) ? nil : { removeUIFontFromRow(id) }
+                            )
+                        }
+                        MoreFontsTile { fontBook = true }
+                    }
+                }
+                .padding(16)
+                .animation(YYMotion.layout, value: fontRow)
+                .settingsAnchor(.appearanceFont)
+                .sheet(isPresented: $fontBook) {
+                    FontBook(choose: { id in
+                        UIFontRow.add(id)
+                        fontRow = UIFontRow.ids()
+                        typography.setFont(id)
+                    }, current: typography.fontID, uiMode: true)
+                    .paperWindow()
+                }
+                SettingsRow(String(localized: "文字大小"), detail: String(localized: "调整书架、设置与控制栏的文字大小"), stackWhenNarrow: true) {
+                    YYTextSizeSlider(
+                        selectedIndex: UITypography.stopIndex(for: typography.userScale),
+                        accent: tint.fill
+                    ) { idx in
+                        typography.setStopIndex(idx)
+                    }
+                    .frame(width: 220)
+                }
+                .settingsAnchor(.appearanceTextScale)
+            }
             SettingsCard {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(alignment: .firstTextBaseline) {
@@ -1065,8 +1114,18 @@ struct AppearanceSettings: View {
             }
             Spacer(minLength: 0)
         }
+        .onAppear { fontRow = UIFontRow.ids() }
+        .onReceive(NotificationCenter.default.publisher(for: UIFontRow.changed)) { _ in fontRow = UIFontRow.ids() }
         .onChange(of: mode) { AppAppearance.apply() }
         .onChange(of: iconID) { AppIconChoice.applyMacDockIcon() }
+    }
+
+    private func removeUIFontFromRow(_ id: String) {
+        UIFontRow.remove(id)
+        fontRow = UIFontRow.ids()
+        if typography.fontID == id {
+            typography.setFont(UITypography.defaultFontID)
+        }
     }
 
     private func iconChoice(_ option: AppIconChoice) -> some View {
