@@ -1301,9 +1301,10 @@ final class Player {
             heard += Date().timeIntervalSince(resumedAt) * Double(old)
             self.resumedAt = Date()
         }
-        speed.rate = rate
+        speed.rate = min(3, max(0.5, rate))
         report()
         updateNowPlaying()
+        render()
     }
 
     /// 分角色: who says a line changed. Committed sentences on the audio node finish;

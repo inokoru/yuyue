@@ -2040,7 +2040,7 @@ public static class VoiceCloneAndDramaDialogs
         catch { return null; }
     }
 
-    private static async Task PlayWavBytesOnceAsync(byte[] wav)
+    private static async Task PlayWavBytesOnceAsync(byte[] wav, double playbackRate = 1.0)
     {
         StopClonePreview();
         AudioPlayer.StopActivePreview();
@@ -2070,6 +2070,8 @@ public static class VoiceCloneAndDramaDialogs
             using var reg = cts.Token.Register(() => done.TrySetResult());
 
             mp.Source = src;
+            if (Math.Abs(playbackRate - 1.0) > 0.005)
+                try { mp.PlaybackSession.PlaybackRate = Math.Clamp(playbackRate, 0.5, 3.0); } catch { }
             mp.Play();
             await Task.WhenAny(done.Task, Task.Delay(15_000, cts.Token));
         }
@@ -3141,11 +3143,11 @@ public static class VoiceCloneAndDramaDialogs
                     var (samples, sr) = AudioPlayer.DecodeWavPcm16Mono(baseWav);
                     if (samples.Length > 0)
                     {
-                        var tuned = YuyueCoreMethods.TuneSpeechPcm(samples, sr, (float)Math.Clamp(curRate * library.Prefs.SpeechRate, 0.5, 2.0), (float)curPitch);
+                        var tuned = YuyueCoreMethods.TuneSpeechPcm(samples, sr, (float)Math.Clamp(curRate, 0.5, 2.0), (float)curPitch);
                         byte[] outBytes = new byte[tuned.Length * 2];
                         System.Buffer.BlockCopy(tuned, 0, outBytes, 0, outBytes.Length);
                         byte[] tunedWav = CloudVoiceService.WrapPcm16MonoInWav(outBytes, (int)sr);
-                        await PlayWavBytesOnceAsync(tunedWav);
+                        await PlayWavBytesOnceAsync(tunedWav, library.Prefs.SpeechRate);
                         return;
                     }
                 }

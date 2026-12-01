@@ -180,7 +180,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         return Speech(sp.samples + ShortArray((quiet * sp.rate).toInt()), sp.rate)
     }
     /** Speed, 0.5–3. */
-    var rate by mutableStateOf(Prefs.float(RATE_KEY, 1f).takeIf { it > 0 } ?: 1f)
+    var rate by mutableStateOf(clampRate(Prefs.float(RATE_KEY, 1f).takeIf { it > 0 } ?: 1f))
         private set
 
     /** The ink line: the sentence, its length and how much has been read (ms at the current speed), and whether it moves. */
@@ -474,10 +474,20 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     }
 
     fun changeRate(r: Float) {
-        rate = r
-        Prefs.set(RATE_KEY, r)
-        track?.let { runCatching { it.playbackParams = PlaybackParams().setSpeed(r).setPitch(1f) } }
+        val clamped = clampRate(r)
+        rate = clamped
+        Prefs.set(RATE_KEY, clamped)
+        track?.let { applyPlaybackSpeed(it, clamped) }
         report()
+        render()
+    }
+
+    private fun applyPlaybackSpeed(t: AudioTrack, speed: Float) {
+        val params = PlaybackParams()
+            .setSpeed(speed)
+            .setPitch(1f)
+            .setAudioFallbackMode(PlaybackParams.AUDIO_FALLBACK_MODE_DEFAULT)
+        runCatching { t.playbackParams = params }
     }
 
     /** Reads `language` with another voice from now on, starting the sentence again in it. */
@@ -1048,17 +1058,17 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         track = null
         val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (min <= 0) return null
-        val halfSecEven = (rate + 1) and 1.inv() // 16-bit mono = 2 bytes/frame; keep buffer size frame-aligned
+        val bufBytes = trackBufferBytes(rate, min)
         val t = runCatching {
             AudioTrack.Builder()
                 .setAudioAttributes(attributes)
                 .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                .setBufferSizeInBytes(maxOf(min, halfSecEven)) // half a second
+                .setBufferSizeInBytes(bufBytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
         }.getOrNull() ?: return null
         if (kotlin.math.abs(this.rate - 1f) > 0.001f) {
-            runCatching { t.playbackParams = PlaybackParams().setSpeed(this.rate).setPitch(1f) }
+            applyPlaybackSpeed(t, this.rate)
         }
         if (fading) runCatching { t.setVolume(fadeVolume(sleep, fading, System.currentTimeMillis())) }
         track = t
@@ -1407,6 +1417,8 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         /** [pauseAfter]: as long as the sentence took. */
         const val PAUSE_AS_LONG = -1.0
         const val RATE_KEY = "player.rate"
+        const val MIN_RATE = 0.5f
+        const val MAX_RATE = 3.0f
         const val STEP_MODE_KEY = "listen.stepBySentence"
         /** The timer's fade, in ms. */
         const val FADE_MS = 20_000L
@@ -1416,6 +1428,17 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         internal const val THERMAL_SEVERE = 3
         internal const val THERMAL_CRITICAL = 4
         private val voicePrefChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+        internal fun clampRate(rate: Float): Float = rate.coerceIn(MIN_RATE, MAX_RATE)
+
+        /** Frame-aligned 16-bit mono AudioTrack buffer sized for up to [maxSpeed]× without rejecting PlaybackParams. */
+        internal fun trackBufferBytes(sampleRate: Int, minBufferBytes: Int, maxSpeed: Float = MAX_RATE): Int {
+            val speed = maxSpeed.coerceAtLeast(1f).toDouble()
+            val scaledMin = kotlin.math.ceil(minBufferBytes.toDouble() * speed).toInt()
+            val targetPcmBytes = kotlin.math.ceil(sampleRate.toDouble() * speed).toInt()
+            val raw = maxOf(scaledMin, targetPcmBytes, 2)
+            return (raw + 1) and 1.inv()
+        }
 
         internal fun shouldSleepAt(done: Spot, next: Spot?, sleep: Sleep, nowMs: Long): Boolean = when (sleep) {
             Sleep.Off -> false

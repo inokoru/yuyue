@@ -68,6 +68,12 @@ struct MacSettingsSearchTests {
         #expect(hits.contains { $0.item.anchor == expected })
     }
 
+    @Test func `listening rate search item advertises 3x upper bound`() throws {
+        let items = SettingsSearchIndex.allItems(liquidGlassSupported: true)
+        let rateItem = try #require(items.first { $0.anchor == .listeningRate })
+        #expect(rateItem.detail.contains("3.0×"))
+    }
+
     @Test func `multi-term query narrows across page and row terms`() throws {
         let items = SettingsSearchIndex.allItems(liquidGlassSupported: true)
         let hits = SettingsSearchIndex.search("外文 发音", in: items)

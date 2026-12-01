@@ -275,7 +275,7 @@ private fun VoiceRow(
 
 private fun sample(language: String) = if (language.lowercase().startsWith("zh")) "你好，我来给你读这本书。" else "Hello, I'll read this book to you."
 
-private val rates = listOf(0.8f, 1.0f, 1.2f, 1.5f, 2.0f)
+private val rates = listOf(0.8f, 1.0f, 1.5f, 2.0f, 2.5f, 3.0f)
 
 private fun rateText(r: Float) = if (r == r.roundToInt().toFloat()) "${r.roundToInt()}" else "%.1f".format(r)
 
@@ -289,7 +289,7 @@ private fun Speed(model: ReaderModel, player: Player) {
             Spacer(Modifier.weight(1f))
             Text(t("本%@约剩 %lld 分钟", t("章"), minutesLeft(model, player)), fontSize = 10.5.sp, color = YY.c.t3, style = YY.tnum, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.alignByBaseline())
         }
-        YYSlider(player.rate, { player.changeRate((it * 10).roundToInt() / 10f) }, 0.8f..2.0f, description = t("语速"), state = rateText(player.rate))
+        YYSlider(player.rate, { player.changeRate((it * 10).roundToInt() / 10f) }, 0.8f..3.0f, description = t("语速"), state = rateText(player.rate))
         Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             for (r in rates) {
                 val on = abs(player.rate - r) < 0.05f

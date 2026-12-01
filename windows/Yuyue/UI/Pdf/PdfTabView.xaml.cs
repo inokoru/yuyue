@@ -989,7 +989,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     private void TtsRate_Click(object sender, RoutedEventArgs e)
     {
         if (_disposed) return;
-        double[] rates = [0.8, 1.0, 1.25, 1.5, 2.0];
+        double[] rates = [0.8, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0];
         int idx = Array.FindIndex(rates, r => Math.Abs(r - _audio.Rate) < 0.05);
         double next = rates[(idx + 1) % rates.Length];
         _audio.SetRate(next);

@@ -620,7 +620,7 @@ enum SettingsSearchIndex {
             SettingsSearchItem(
                 anchor: .listeningRate,
                 title: String(localized: "语速"),
-                detail: String(localized: "调整朗读与听书播放倍速（0.8× – 2.0×）"),
+                detail: String(localized: "调整朗读与听书播放倍速（0.8× – 3.0×）"),
                 section: nil,
                 keywords: ["speed", "rate", "playback speed", "tempo", "语速", "倍速", "速度", "朗读速度"],
                 isPopular: false

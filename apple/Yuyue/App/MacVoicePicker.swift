@@ -89,7 +89,7 @@ struct ListeningPage: View {
             FlatCard {
                 HStack(spacing: 8) {
                     Text("慢").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
-                    Slider(value: Binding(get: { rate == 0 ? 1 : rate }, set: { rate = ($0 * 10).rounded() / 10 }), in: 0.8 ... 2.0)
+                    Slider(value: Binding(get: { min(3.0, max(0.8, rate == 0 ? 1 : rate)) }, set: { rate = ($0 * 10).rounded() / 10 }), in: 0.8 ... 3.0)
                         .frame(width: 150)
                         .tint(YYColor.t1)
                     Text("快").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
@@ -133,7 +133,7 @@ struct ListeningPage: View {
     /// The value doubles as a menu of the reading window's marks, plus wherever the slider left it.
     private var rateMenu: some View {
         let current = rate == 0 ? 1 : rate
-        let marks = [0.8, 1.0, 1.2, 1.5, 2.0]
+        let marks = [0.8, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0]
         let choices = marks.contains { abs($0 - current) < 0.05 } ? marks : (marks + [current]).sorted()
         return Menu {
             ForEach(choices, id: \.self) { r in

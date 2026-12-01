@@ -89,7 +89,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         _detail = _library.GetBookDetail(bookId);
         try { _recording = _library.Core.AudioRecording(bookId); } catch { }
         try { _skipSettings = _library.Core.AudiobookSkipSettings(bookId); } catch { }
-        _rate = Math.Clamp(_library.Prefs.AudiobookRate, 0.5, 2.5);
+        _rate = Math.Clamp(_library.Prefs.AudiobookRate, 0.5, 3.0);
 
         InitializeComponent();
 
@@ -1158,7 +1158,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
     private void Rate_Click(object sender, RoutedEventArgs e)
     {
         if (_disposed) return;
-        double[] rates = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+        double[] rates = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
         int idx = Array.FindIndex(rates, r => Math.Abs(r - _rate) < 0.05);
         _rate = rates[(idx + 1) % rates.Length];
         try { _player.PlaybackSession.PlaybackRate = _rate; } catch { }

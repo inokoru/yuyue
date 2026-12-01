@@ -97,8 +97,10 @@ struct PhonePdfView: View {
                         .animation(YYMotion.quick, value: model.isPlaying)
                         .frame(width: 44, height: 44)
                     Menu {
+                        let marks: [Float] = [0.8, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0]
+                        let choices = marks.contains(model.rate) ? marks : (marks + [model.rate]).sorted()
                         Picker("速度", selection: $model.rate) {
-                            ForEach([0.8, 1.0, 1.2, 1.5, 2.0] as [Float], id: \.self) { r in
+                            ForEach(choices, id: \.self) { r in
                                 Text(r.formatted(.number.precision(.fractionLength(1))) + "×").tag(r)
                             }
                         }

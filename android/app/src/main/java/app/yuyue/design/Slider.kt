@@ -139,7 +139,10 @@ fun RateMenu(rate: Float, rates: List<Float>, pick: (Float) -> Unit) {
             Icon(Icons.chevronDown, null, tint = YY.c.t3, modifier = Modifier.size(YY.s(13)))
         }
         DropdownMenu(open, { open = false }, containerColor = YY.c.card) {
-            for (r in rates) {
+            val choices = remember(rate, rates) {
+                if (rates.any { abs(it - rate) < 0.05f }) rates else (rates + rate).sorted()
+            }
+            for (r in choices) {
                 val on = abs(rate - r) < 0.05f
                 DropdownMenuItem(
                     text = { Text(rateLabel(r), style = YY.font(11.5f, if (on) FontWeight.SemiBold else FontWeight.Normal, tnum = true), color = if (on) YY.tint.accent else YY.c.t1) },

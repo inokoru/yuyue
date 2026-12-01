@@ -714,7 +714,7 @@ struct ListenCard: View {
     }
 
     /// The speed track's marks.
-    private static let rates: [Float] = [0.8, 1.0, 1.2, 1.5, 2.0]
+    private static let rates: [Float] = [0.8, 1.0, 1.5, 2.0, 2.5, 3.0]
 
     var body: some View {
         Group {
@@ -1135,18 +1135,21 @@ struct ListenCard: View {
             .monospacedDigit()
             .padding(.horizontal, 2)
             VStack(spacing: 2) {
-            Slider(value: Binding(get: { Double(rate) }, set: { rate = Float(($0 * 10).rounded() / 10) }), in: 0.8 ... 2.0)
+            Slider(value: Binding(get: { min(3.0, max(0.8, Double(rate))) }, set: { rate = Float(($0 * 10).rounded() / 10) }), in: 0.8 ... 3.0)
                 .controlSize(.small)
                 .accessibilityLabel(Text("速度"))
                 .accessibilityValue(Text(String(format: "%.1f×", rate)))
                 .tint(YYTint.standard.fill)
             GeometryReader { g in
                 ForEach(Self.rates, id: \.self) { mark in
-                    Text(rateText(mark))
-                        .font(.yy(size: 10, weight: abs(rate - mark) < 0.05 ? .bold : .regular))
-                        .foregroundStyle(abs(rate - mark) < 0.05 ? YYColor.t1 : YYColor.t3)
-                        .fixedSize()
-                        .position(x: 8 + (g.size.width - 16) * CGFloat((mark - 0.8) / 1.2), y: 7)
+                    Button { rate = mark } label: {
+                        Text(rateText(mark))
+                            .font(.yy(size: 10, weight: abs(rate - mark) < 0.05 ? .bold : .regular))
+                            .foregroundStyle(abs(rate - mark) < 0.05 ? YYColor.t1 : YYColor.t3)
+                            .fixedSize()
+                    }
+                    .buttonStyle(.plain)
+                    .position(x: 8 + (g.size.width - 16) * CGFloat((mark - 0.8) / 2.2), y: 7)
                 }
             }
             .frame(height: 14)

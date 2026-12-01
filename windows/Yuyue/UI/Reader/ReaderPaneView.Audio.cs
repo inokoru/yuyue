@@ -430,21 +430,129 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
 
     private void BuildRateFlyout()
     {
-        var menu = new MenuFlyout();
-        double[] rates = [0.8, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0];
-        double cur = _audio?.Rate ?? _library.Prefs.SpeechRate;
-        foreach (double r in rates)
+        var fly = new Flyout
         {
-            double rCap = r;
-            var mi = new ToggleMenuFlyoutItem
+            ShouldConstrainToRootBounds = true,
+            FlyoutPresenterStyle = (Style)Application.Current.Resources["YYFloatFlyoutPresenterStyle"],
+        };
+        fly.Opening += (_, _) =>
+        {
+            bool pDark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+            var p = ThemeHelper.Palette(pDark);
+            var tc = ThemeHelper.TintColors(_library.Prefs.Tint, pDark);
+            double cur = Math.Clamp(_audio?.Rate ?? _library.Prefs.SpeechRate, 0.8, 3.0);
+
+            var root = new StackPanel
             {
-                Text = $"{rCap:0.##}×",
-                IsChecked = Math.Abs(rCap - cur) < 0.04,
+                Width = 248,
+                Spacing = 8,
+                Padding = new Thickness(14, 12, 14, 12),
+                Background = ThemeHelper.Brush(p.Card),
+                RequestedTheme = pDark ? ElementTheme.Dark : ElementTheme.Light,
             };
-            mi.Click += (_, _) => ApplyTtsRate(rCap);
-            menu.Items.Add(mi);
-        }
-        TtsRateBtn.Flyout = menu;
+            ThemeHelper.ApplyControlThemeResources(root.Resources, pDark, _library.Prefs.Tint);
+
+            var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            header.Children.Add(new TextBlock
+            {
+                Text = L10n.T("语速"),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeHelper.Brush(p.T1),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            var valTb = L10n.Skip(new TextBlock
+            {
+                Text = $"{cur:0.##}×",
+                FontSize = 16,
+                FontWeight = FontWeights.Bold,
+                Foreground = ThemeHelper.Brush(p.T1),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            header.Children.Add(valTb);
+            header.Children.Add(new Border
+            {
+                Background = ThemeHelper.Brush(p.Inset),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(6, 2, 6, 2),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = L10n.T("不变调"),
+                    FontSize = 10,
+                    Foreground = ThemeHelper.Brush(p.T2),
+                },
+            });
+            root.Children.Add(header);
+
+            var slider = new Slider
+            {
+                Minimum = 0.8,
+                Maximum = 3.0,
+                StepFrequency = 0.1,
+                Value = cur,
+                IsThumbToolTipEnabled = false,
+            };
+            root.Children.Add(slider);
+
+            double[] presets = [0.8, 1.0, 1.5, 2.0, 2.5, 3.0];
+            var presetButtons = new List<(double Rate, Button Btn)>(presets.Length);
+            var presetGrid = new Grid { ColumnSpacing = 4 };
+            for (int i = 0; i < presets.Length; i++)
+            {
+                presetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                double rCap = presets[i];
+                var btn = new Button
+                {
+                    Content = L10n.Skip(new TextBlock { Text = $"{rCap:0.#}", FontSize = 11 }),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Center,
+                    MinWidth = 0,
+                    MinHeight = 26,
+                    Height = 26,
+                    Padding = new Thickness(0),
+                    CornerRadius = new CornerRadius(6),
+                    BorderThickness = new Thickness(0),
+                    UseSystemFocusVisuals = false,
+                };
+                btn.Click += (_, _) =>
+                {
+                    if (Math.Abs(slider.Value - rCap) < 0.005) ApplyTtsRate(rCap);
+                    else slider.Value = rCap;
+                };
+                Grid.SetColumn(btn, i);
+                presetGrid.Children.Add(btn);
+                presetButtons.Add((rCap, btn));
+            }
+            root.Children.Add(presetGrid);
+
+            void SyncVisuals(double r)
+            {
+                valTb.Text = $"{r:0.##}×";
+                foreach (var (pr, btn) in presetButtons)
+                {
+                    bool on = Math.Abs(pr - r) < 0.04;
+                    btn.Background = ThemeHelper.Brush(on ? tc.AccentSoft : Colors.Transparent);
+                    if (btn.Content is TextBlock tb)
+                    {
+                        tb.FontWeight = on ? FontWeights.Bold : FontWeights.Normal;
+                        tb.Foreground = ThemeHelper.Brush(on ? tc.Accent : p.T3);
+                    }
+                }
+            }
+
+            SyncVisuals(cur);
+            slider.ValueChanged += (_, args) =>
+            {
+                double nv = Math.Round(args.NewValue, 1);
+                SyncVisuals(nv);
+                if (Math.Abs(nv - (_audio?.Rate ?? _library.Prefs.SpeechRate)) < 0.005) return;
+                ApplyTtsRate(nv);
+            };
+
+            fly.Content = root;
+        };
+        TtsRateBtn.Flyout = fly;
     }
 
     private void ApplyTtsRate(double rate)
@@ -452,7 +560,6 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         _audio.SetRate(rate);
         _library.Prefs.SpeechRate = rate;
         _library.SavePrefs();
-        BuildRateFlyout();
         UpdateTtsBarVisuals();
         StateChanged?.Invoke();
     }
@@ -1487,7 +1594,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
 
     private void TtsRate_Click(object sender, RoutedEventArgs e)
     {
-        double[] rates = [0.8, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0];
+        double[] rates = [0.8, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
         int idx = Array.FindIndex(rates, r => Math.Abs(r - _audio.Rate) < 0.05);
         ApplyTtsRate(rates[(idx + 1) % rates.Length]);
     }

@@ -46,13 +46,15 @@ struct PhoneListening: View {
             YYGroup {
                 HStack(spacing: YYUI.s(8)) {
                     Text("慢").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
-                    Slider(value: Binding(get: { shownRate }, set: { rate = ($0 * 10).rounded() / 10 }), in: 0.8 ... 2.0)
+                    Slider(value: Binding(get: { min(3.0, max(0.8, shownRate)) }, set: { rate = ($0 * 10).rounded() / 10 }), in: 0.8 ... 3.0)
                         .tint(YYTint.standard.fill)
                         .accessibilityLabel(Text("语速"))
                         .accessibilityValue(Text(String(format: "%.1f×", shownRate)))
                     Text("快").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
                     Menu {
-                        ForEach([0.8, 1.0, 1.2, 1.5, 2.0], id: \.self) { r in
+                        let marks = [0.8, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0]
+                        let choices = marks.contains { abs($0 - shownRate) < 0.05 } ? marks : (marks + [shownRate]).sorted()
+                        ForEach(choices, id: \.self) { r in
                             Button { rate = r } label: {
                                 if abs(shownRate - r) < 0.05 { Label(String(format: "%.1f×", r), systemImage: "checkmark") }
                                 else { Text(String(format: "%.1f×", r)) }

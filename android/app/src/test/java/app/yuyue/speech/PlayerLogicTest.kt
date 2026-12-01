@@ -234,4 +234,33 @@ class PlayerLogicTest {
         assertEquals("cloud.edge.zh-CN-XiaoxiaoNeural", BookRoles.baseVoiceId(tuned))
         assertTrue(Player.shouldOfferOfflineFallback("kokoro.zf_001", BookRoles.baseVoiceId(tuned)))
     }
+
+    @Test
+    fun rateClampsBetweenHalfAndThreeX() {
+        assertEquals(0.5f, Player.clampRate(0.2f), 1e-6f)
+        assertEquals(0.8f, Player.clampRate(0.8f), 1e-6f)
+        assertEquals(2.7f, Player.clampRate(2.7f), 1e-6f)
+        assertEquals(3.0f, Player.clampRate(3.0f), 1e-6f)
+        assertEquals(3.0f, Player.clampRate(4.5f), 1e-6f)
+    }
+
+    @Test
+    fun trackBufferBytesAccommodatesThreeXSpeedAndStaysFrameAligned() {
+        val sampleRate = 24_000
+        // Normal low-latency minBufferSize (~100 ms = 4800 bytes at 24 kHz mono 16-bit)
+        val normalBuf = Player.trackBufferBytes(sampleRate, minBufferBytes = 4_800)
+        assertEquals(0, normalBuf % 2)
+        assertTrue(normalBuf >= 4_800 * 3)
+        assertTrue(normalBuf >= sampleRate * 3)
+
+        // High-latency Bluetooth minBufferSize (~400 ms = 19200 bytes; 3x = 57600 bytes)
+        val btBuf = Player.trackBufferBytes(sampleRate, minBufferBytes = 19_200)
+        assertEquals(0, btBuf % 2)
+        assertTrue(btBuf >= 19_200 * 3)
+
+        // Very high-latency minBufferSize exceeding 1.5 s PCM (e.g. 30001 odd bytes)
+        val hugeBuf = Player.trackBufferBytes(sampleRate, minBufferBytes = 30_001)
+        assertEquals(0, hugeBuf % 2)
+        assertTrue(hugeBuf >= 30_001 * 3)
+    }
 }

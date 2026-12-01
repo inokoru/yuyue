@@ -40,6 +40,23 @@ struct StepPlaybackTests {
         #expect(player.state == .stopped)
     }
 
+    @MainActor @Test func playerAcceptsHighPlaybackSpeedsUpToThreeX() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "speed-3x-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let core = try YuyueCore.open(dataDir: root.path, deviceName: "Test", platform: "macos")
+        let file = root.appending(path: "book.txt")
+        try Data("Test sentence.".utf8).write(to: file)
+        let book = try core.importBook(path: file.path)
+        let detail = try core.book(id: book.id)
+        let player = Player(core: core, detail: detail)
+        defer { player.close() }
+
+        player.rate = 2.7
+        #expect(abs(player.rate - 2.7) < 0.001)
+        player.rate = 3.0
+        #expect(abs(player.rate - 3.0) < 0.001)
+    }
+
     private struct EmptyVoice: Voice {
         let id = "test.empty"
         let name = "Test"

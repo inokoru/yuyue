@@ -493,9 +493,9 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
                 val shown = if (rate == 0f) 1f else rate
                 Row(Modifier.fillMaxWidth().heightIn(min = YY.s(40)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(8))) {
                     Text(t("慢"), style = YY.font(10f), color = YY.c.t3)
-                    YYSlider(shown, { rate = (it * 10).roundToInt() / 10f }, 0.8f..2f, Modifier.weight(1f), description = t("语速"), state = rateLabel(shown))
+                    YYSlider(shown, { rate = (it * 10).roundToInt() / 10f }, 0.8f..3f, Modifier.weight(1f), description = t("语速"), state = rateLabel(shown))
                     Text(t("快"), style = YY.font(10f), color = YY.c.t3)
-                    RateMenu(shown, listOf(0.8f, 1f, 1.2f, 1.5f, 2f)) { rate = it }
+                    RateMenu(shown, listOf(0.8f, 1f, 1.2f, 1.5f, 2f, 2.5f, 3f)) { rate = it }
                 }
             }
         }

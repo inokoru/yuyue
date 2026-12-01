@@ -72496,18 +72496,18 @@
         }
       }
     },
-    "调整朗读与听书播放倍速（0.8× – 2.0×）" : {
+    "调整朗读与听书播放倍速（0.8× – 3.0×）" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Adjust reading and listening playback speed (0.8× – 2.0×)"
+            "value" : "Adjust reading and listening playback speed (0.8× – 3.0×)"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "調整朗讀與聽書播放倍速（0.8× – 2.0×）"
+            "value" : "調整朗讀與聽書播放倍速（0.8× – 3.0×）"
           }
         }
       }

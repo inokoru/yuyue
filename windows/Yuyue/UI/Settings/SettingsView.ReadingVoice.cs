@@ -1024,7 +1024,7 @@ public sealed partial class SettingsView
 
         // Speech Rate with Slider + Quick Speed Preset Flyout
         var rateRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        var rateSlider = new Slider { Width = 160, Minimum = 0.7, Maximum = 2.0, StepFrequency = 0.05, Value = Math.Clamp(_library.Prefs.SpeechRate, 0.7, 2.0) };
+        var rateSlider = new Slider { Width = 160, Minimum = 0.7, Maximum = 3.0, StepFrequency = 0.05, Value = Math.Clamp(_library.Prefs.SpeechRate, 0.7, 3.0) };
         var rateMenuBtn = new Button
         {
             Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
@@ -1037,7 +1037,14 @@ public sealed partial class SettingsView
         void RebuildRateMenu()
         {
             var menu = new MenuFlyout();
-            foreach (double r in new[] { 0.8, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0 })
+            var choices = new List<double> { 0.8, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0 };
+            double curRate = Math.Clamp(_library.Prefs.SpeechRate, 0.7, 3.0);
+            if (!choices.Any(r => Math.Abs(r - curRate) < 0.04))
+            {
+                choices.Add(Math.Round(curRate, 2));
+                choices.Sort();
+            }
+            foreach (double r in choices)
             {
                 double rCap = r;
                 var mi = new ToggleMenuFlyoutItem
