@@ -539,6 +539,11 @@ yy-ink.yy-ink-lite > i {
   background-color: color-mix(in srgb, var(--yy-ink-fg) 30%, transparent);
 }
 ::highlight(yy-word) { text-decoration: underline 2px var(--yy-ink-fg); text-underline-offset: 4px; }
+#yy-content .s.yy-ink.yy-ink-pending,
+#yy-content yy-tr.yy-tr-ink.yy-ink-pending {
+  background-color: color-mix(in srgb, var(--yy-ink-fg) 13%, transparent);
+  border-radius: 3px;
+}
 
 /* 文字变色 (text — default when data-yy-ink-style is absent): pure crisp text color advancing with
    the voice via ::highlight(yy-read-text); .yy-ink-full covers reduced-motion / e-ink / fallback. */

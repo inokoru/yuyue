@@ -185,17 +185,22 @@ public sealed class CardVoiceEngine : IDisposable
         {
             try
             {
-                File.SetLastWriteTimeUtc(cacheFile, DateTime.UtcNow);
-                return await File.ReadAllBytesAsync(cacheFile, ct);
+                byte[] cached = await File.ReadAllBytesAsync(cacheFile, ct);
+                if (cached.Length > 44)
+                {
+                    _ = Task.Run(() => { try { File.SetLastWriteTimeUtc(cacheFile, DateTime.UtcNow); } catch { } });
+                    return cached;
+                }
             }
             catch { }
         }
 
+        byte[]? synthesized = null;
         await _inferGate.WaitAsync(ct);
         try
         {
             ct.ThrowIfCancellationRequested();
-            return await Task.Run(() =>
+            synthesized = await Task.Run(() =>
             {
                 var sess = EnsureSessions(core, model);
                 if (sess is null) return null;
@@ -222,9 +227,7 @@ public sealed class CardVoiceEngine : IDisposable
 
                     if (core.LiveVoiceCheck(pcm, SampleRate, plain, language, card.Rate))
                     {
-                        byte[] wav = EncodeWav24kMono16(pcm);
-                        TryWriteCache(cacheFile, wav);
-                        return wav;
+                        return EncodeWav24kMono16(pcm);
                     }
 
                     if (bestAudible is null && IsAudible(pcm))
@@ -236,9 +239,7 @@ public sealed class CardVoiceEngine : IDisposable
                 // Retain audible output from the same voice card if strict duration/silence check failed all 3 seeds.
                 if (bestAudible is not null)
                 {
-                    byte[] wav = EncodeWav24kMono16(bestAudible);
-                    TryWriteCache(cacheFile, wav);
-                    return wav;
+                    return EncodeWav24kMono16(bestAudible);
                 }
                 return null;
             }, ct);
@@ -247,6 +248,13 @@ public sealed class CardVoiceEngine : IDisposable
         {
             _inferGate.Release();
         }
+
+        if (synthesized is not null)
+        {
+            byte[] toCache = synthesized;
+            _ = Task.Run(() => TryWriteCache(cacheFile, toCache));
+        }
+        return synthesized;
     }
 
     private static bool IsAudible(float[] samples)
@@ -265,28 +273,29 @@ public sealed class CardVoiceEngine : IDisposable
 
     private Sessions? EnsureSessions(YuyueCore core, LiveVoiceModel model)
     {
-        if (!model.IsModelInstalled) return null;
-        model.RegisterIfInstalled();
         string dir = model.ModelDir;
         if (_sessions is not null && string.Equals(_sessions.DirPath, dir, StringComparison.OrdinalIgnoreCase))
             return _sessions;
+        if (!model.IsModelInstalled) return null;
+        model.RegisterIfInstalled();
 
         _sessions?.Dispose();
         _sessions = null;
 
         try
         {
-            int threads = Math.Clamp(Environment.ProcessorCount - 1, 2, 4);
+            int threads = Math.Clamp(Environment.ProcessorCount - 1, 2, 6);
             SessionOptions MakeOpts()
             {
-                var opts = new SessionOptions
+                return new SessionOptions
                 {
-                    EnableCpuMemArena = false,
-                    EnableMemoryPattern = false,
+                    EnableCpuMemArena = true,
+                    EnableMemoryPattern = true,
+                    GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+                    ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
                     IntraOpNumThreads = threads,
+                    InterOpNumThreads = 1,
                 };
-                try { opts.AddSessionConfigEntry("session.use_env_allocators", "0"); } catch { }
-                return opts;
             }
 
             using var o1 = MakeOpts();
@@ -503,6 +512,8 @@ public sealed class CardVoiceEngine : IDisposable
         return Path.Combine(dataDir, "cache", "live-voices", scope, $"{hex}.wav");
     }
 
+    private readonly object _cacheWriteLock = new();
+
     private void TryWriteCache(string path, byte[] wav)
     {
         try
@@ -510,12 +521,16 @@ public sealed class CardVoiceEngine : IDisposable
             string? folder = Path.GetDirectoryName(path);
             if (string.IsNullOrEmpty(folder)) return;
             Directory.CreateDirectory(folder);
-            File.WriteAllBytes(path, wav);
-
-            if (++_writesSinceTrim >= 16)
+            lock (_cacheWriteLock)
             {
-                _writesSinceTrim = 0;
-                TrimFolder(folder, MaxBookCacheBytes);
+                if (!File.Exists(path))
+                    File.WriteAllBytes(path, wav);
+
+                if (++_writesSinceTrim >= 16)
+                {
+                    _writesSinceTrim = 0;
+                    TrimFolder(folder, MaxBookCacheBytes);
+                }
             }
         }
         catch { }

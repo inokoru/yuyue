@@ -38,6 +38,7 @@ let total = 0;
 let spanScale = 1;
 let spanIndex = 0;
 let playing = false;
+let pending = false;
 let full = false;
 let currentStyle: InkStyle = 'text';
 // The reader's own clock: `base` ms of the sentence had elapsed at performance time `at`.
@@ -252,9 +253,10 @@ function teardown(): void {
     inkLayer.textContent = '';
     inkLayer.classList.remove('yy-ink-lite', 'yy-ink-fill', 'yy-ink-sweep', 'yy-ink-focus');
   }
-  for (const el of activeEls) el.classList.remove('yy-ink', 'yy-ink-full', 'yy-ink-lite', 'yy-tr-ink');
+  for (const el of activeEls) el.classList.remove('yy-ink', 'yy-ink-full', 'yy-ink-pending', 'yy-ink-lite', 'yy-tr-ink');
   activeEls = [];
   events = [];
+  pending = false;
 }
 
 function pageAt(e: number): number {
@@ -461,13 +463,14 @@ export function setActive(s: number | null, opts?: ActiveOptions | null): void {
   }
   const e = o.elapsedMs != null && o.elapsedMs >= 0 ? o.elapsedMs : 0;
   const play = o.playing != null ? !!o.playing : true;
+  const pend = o.durationMs != null && o.durationMs === 0 && !play && e === 0;
   const frags = fragmentsOf(s);
   const dur = o.durationMs != null && o.durationMs > 0
     ? o.durationMs
     : Math.max(1800, frags.reduce((n, f) => n + spokenLength(f), 0) * 120);
   const style = inkStyle();
 
-  if (s === active && dur === total && full === useFull() && style === currentStyle) {
+  if (s === active && dur === total && pend === pending && full === useFull() && style === currentStyle) {
     // Same sentence and style: just seek / pause / resume.
     base = Math.min(dur, e);
     at = now();
@@ -486,7 +489,7 @@ export function setActive(s: number | null, opts?: ActiveOptions | null): void {
     return;
   }
   if (s !== active) postedPage = -1;
-  build(s, dur, e, play, o.words === undefined && s === active ? lastWords : o.words ?? null);
+  build(s, dur, e, play, o.words === undefined && s === active ? lastWords : o.words ?? null, true, pend);
 }
 
 function textNodesIn(el: Element): Text[] {
@@ -496,7 +499,7 @@ function textNodesIn(el: Element): Text[] {
   return out;
 }
 
-function build(s: number, dur: number, e: number, play: boolean, list: number[] | null, announce = true): void {
+function build(s: number, dur: number, e: number, play: boolean, list: number[] | null, announce = true, pend = false): void {
   teardown();
   const rawFrags = fragmentsOf(s);
   const tr = rawFrags.every((f) => f.getClientRects().length === 0) ? translationBlockOf(s) : null;
@@ -512,13 +515,18 @@ function build(s: number, dur: number, e: number, play: boolean, list: number[] 
   base = Math.min(dur, e);
   at = now();
   playing = play;
+  pending = pend;
   full = useFull();
   currentStyle = inkStyle();
   const hasHighlightApi = !!(HighlightCtor && registry());
   document.documentElement.setAttribute('data-yy-reading', '1');
-  if (tr) tr.el.classList.add('yy-tr-ink');
+  if (tr) {
+    tr.el.classList.add('yy-tr-ink');
+    if (pend && !full) tr.el.classList.add('yy-ink-pending');
+  }
   for (const el of rawFrags) {
     el.classList.add('yy-ink');
+    if (pend && !full) el.classList.add('yy-ink-pending');
     if ((full || !hasHighlightApi) && (currentStyle === 'line' || currentStyle === 'text')) {
       el.classList.add('yy-ink-full');
     }
@@ -650,12 +658,12 @@ export function setPlaying(p: boolean): void {
 
 /** Builds the active highlight again on the sentence's new fragments, after the content was rebuilt (气泡). */
 export function rebuild(): void {
-  if (active != null) build(active, total, elapsed(), playing, lastWords, false);
+  if (active != null) build(active, total, elapsed(), playing, lastWords, false, pending);
 }
 
 /** After a relayout or a paper/motion/style change: same sentence and timing, new geometry. */
 export function refresh(): void {
-  if (active != null) build(active, total, elapsed(), playing, lastWords, false);
+  if (active != null) build(active, total, elapsed(), playing, lastWords, false, pending);
 }
 
 if (reducedMotion && reducedMotion.addEventListener) {

@@ -499,6 +499,7 @@ final class ReaderPager: PlatformView {
             if m.type == .ready {
                 let uiTag = AppLanguage.running == .en ? "en" : AppLanguage.running == .zhHant ? "zh-Hant" : "zh"
                 page.call("yy.setUi(u)", ["u": uiTag])
+                sendStepMode(to: page)
                 // First: it rebuilds the section's boxes, the rest are drawn on them.
                 if bubbles { sendBubbles(to: page) }
                 sendColorLayers(to: page)
@@ -913,6 +914,19 @@ final class ReaderPager: PlatformView {
     }
 
     private var activeInk: Ink?
+
+    /// True while step-by-sentence listening is enabled: mouse clicks on sentences post `tap` at once (0ms).
+    var stepMode = false {
+        didSet {
+            if stepMode != oldValue {
+                slots.forEach(sendStepMode)
+            }
+        }
+    }
+
+    private func sendStepMode(to page: SectionPage) {
+        page.call("yy.setStepMode(on)", ["on": stepMode])
+    }
 
     /// Draws the ink line under a sentence being read: `elapsedMs` of `durationMs` read so far.
     /// A section loaded later picks it up where it has got to.

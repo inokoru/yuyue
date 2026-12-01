@@ -205,6 +205,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             {
                 ShowReaderAlert("本书已朗读完毕");
                 TtsBarHost.Visibility = Visibility.Collapsed;
+                SyncReaderStepMode();
             }
         });
     }
@@ -321,8 +322,15 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
     private void UpdateTtsPlayPauseButton() =>
         TtsPlayPauseBtn.Content = YYIcons.Make(_audio?.IsPlaying == true ? "pause" : "play", 12, ThemeHelper.Brush(Colors.White), filled: true);
 
+    private void SyncReaderStepMode()
+    {
+        if (_pager.IsInitialized)
+            _ = _pager.Current.SetStepModeAsync(_audio.StepBySentence && TtsBarHost.Visibility == Visibility.Visible);
+    }
+
     private void UpdateTtsBarVisuals()
     {
+        SyncReaderStepMode();
         UpdateTtsPlayPauseButton();
         TtsVoiceLabel.Text = _audio?.VoiceName ?? L10n.T("朗读");
         bool pDark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
@@ -651,6 +659,8 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
     {
         string langTag = (_detail?.Summary.Language ?? "").StartsWith("en", StringComparison.OrdinalIgnoreCase) ? "en" : "zh";
         string curVoice = _library.Prefs.GetVoiceForLanguage(_detail?.Summary.Language);
+        bool wasPlayingBeforeDialog = _audio.IsPlaying;
+        bool barWasVisible = TtsBarHost.Visibility == Visibility.Visible;
         await ShowVoicePickerSheetAsync(
             L10n.T("选择朗读声音"),
             curVoice,
@@ -659,12 +669,11 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 string norm = DramaSynthService.NormalizeVoiceId(vid) ?? vid;
                 _library.Prefs.SetVoiceForLanguage(_detail?.Summary.Language, norm);
                 _library.SavePrefs();
-                bool wasPlaying = _audio.IsPlaying;
                 int resumeIdx = _speakingSentence >= 0 ? _speakingSentence : CurrentReadingSentence();
-                _audio.SetVoice(norm);
+                // BroadcastVoiceChanged calls ReloadVoicePrefs() -> _audio.SetVoice(norm) once across all open panes
                 App.CurrentApp.BroadcastVoiceChanged();
                 UpdateTtsBarVisuals();
-                if (wasPlaying && _currentSentences.Count > 0)
+                if (wasPlayingBeforeDialog && !_audio.IsPlaying && barWasVisible && _currentSentences.Count > 0)
                 {
                     _audio.Start(_currentSentences, Math.Clamp(resumeIdx, 0, _currentSentences.Count - 1));
                 }
@@ -1364,7 +1373,6 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         _audio.StepBySentence = next;
         _library.Prefs.StepBySentence = next;
         _library.SavePrefs();
-        UpdateTtsBarVisuals();
         if (next)
         {
             if (!_library.Prefs.StepGuideSeen)
@@ -1624,6 +1632,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         _audio.Pause();
         TtsBarHost.Visibility = Visibility.Collapsed;
         ListenOnlyCover.Visibility = Visibility.Collapsed;
+        SyncReaderStepMode();
         if (_pager.IsInitialized) _ = _pager.Current.SetActiveAsync(null);
         ApplyPaperAndChrome();
         StateChanged?.Invoke();

@@ -177,8 +177,12 @@ public sealed class SystemIntegrationService : IDisposable
 
     public void SetAudioPlaying(object source, bool playing, string? title = null, Action? toggleCallback = null)
     {
+        bool changed;
         lock (_activeAudioSources)
         {
+            bool prevPlaying = IsAudioPlaying;
+            string? prevTitle = ActivePlaybackTitle;
+
             _sourceInfo.TryGetValue(source, out var prev);
             string? resolvedTitle = !string.IsNullOrWhiteSpace(title) ? title : prev.Title;
             Action? resolvedToggle = toggleCallback ?? prev.Toggle;
@@ -207,8 +211,11 @@ public sealed class SystemIntegrationService : IDisposable
                 }
             }
             IsAudioPlaying = _activeAudioSources.Count > 0;
+            changed = prevPlaying != IsAudioPlaying
+                || !string.Equals(prevTitle, ActivePlaybackTitle, StringComparison.Ordinal);
         }
 
+        if (!changed) return;
         ApplyPowerStayAwake();
         UpdateTrayState();
         NotifyPlaybackStateChanged();
@@ -381,27 +388,32 @@ public sealed class SystemIntegrationService : IDisposable
         }
     }
 
+    private bool _lastTrayAnimated;
+    private bool _lastTrayPlaying;
+    private string? _lastTrayTitle;
+
     private void UpdateTrayState()
     {
         EnsureTrayVisible();
+        bool animateInTray = IsAudioPlaying && (IsMainWindowHiddenInTray?.Invoke() == true);
         lock (_trayLock)
         {
-            if (!_disposed && IsAudioPlaying)
+            if (!_disposed && animateInTray)
             {
-                _animTimer ??= new System.Threading.Timer(_ => TickTrayAnimation(), null, 80, 85); // ~12 fps per MacMenuBar.swift
+                _animTimer ??= new System.Threading.Timer(_ => TickTrayAnimation(), null, 120, 160);
             }
             else
             {
                 _animTimer?.Dispose();
                 _animTimer = null;
-                if (_trayAdded) RunOnTrayThread(() => ShowOrUpdateTrayLocked(frameTime: null));
+                if (_trayAdded) RunOnTrayThread(() => ShowOrUpdateTrayLocked(frameTime: IsAudioPlaying ? 0.35 : null));
             }
         }
     }
 
     private void TickTrayAnimation()
     {
-        if (_disposed || !IsAudioPlaying) return;
+        if (_disposed || !IsAudioPlaying || IsMainWindowHiddenInTray?.Invoke() != true) return;
         double t = _animClock.Elapsed.TotalSeconds;
         RunOnTrayThread(() =>
         {
@@ -413,6 +425,16 @@ public sealed class SystemIntegrationService : IDisposable
     {
         try
         {
+            bool isAnimatedFrame = frameTime.HasValue && frameTime.Value != 0.35;
+            if (!isAnimatedFrame
+                && _trayAdded
+                && !_lastTrayAnimated
+                && _lastTrayPlaying == IsAudioPlaying
+                && string.Equals(_lastTrayTitle, ActivePlaybackTitle, StringComparison.Ordinal))
+            {
+                return;
+            }
+
             if (_msgHwnd == IntPtr.Zero)
             {
                 _wndProc = OnTrayWndProc;
@@ -440,6 +462,9 @@ public sealed class SystemIntegrationService : IDisposable
 
             Shell_NotifyIconW(_trayAdded ? NIM_MODIFY : NIM_ADD, ref nid);
             _trayAdded = true;
+            _lastTrayAnimated = isAnimatedFrame;
+            _lastTrayPlaying = IsAudioPlaying;
+            _lastTrayTitle = ActivePlaybackTitle;
 
             if (_currentIcon != IntPtr.Zero) DestroyIcon(_currentIcon);
             _currentIcon = newIcon;
@@ -467,6 +492,8 @@ public sealed class SystemIntegrationService : IDisposable
         }
         catch { }
         _trayAdded = false;
+        _lastTrayAnimated = false;
+        _lastTrayTitle = null;
     }
 
     // 1:1 MacMenuBar.swift: 32x32 ARGB tray icon with 门 frame + 3 oscillating equalizer bars at periods [0.62, 0.9, 0.74]

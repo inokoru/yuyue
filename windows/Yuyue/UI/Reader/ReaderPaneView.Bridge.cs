@@ -344,6 +344,7 @@ public sealed partial class ReaderPaneView
         try
         {
             await host.SetUiAsync(L10n.IsEnglish ? "en" : L10n.IsTraditional ? "zh-Hant" : "zh");
+            await host.SetStepModeAsync(_audio.StepBySentence && TtsBarHost.Visibility == Visibility.Visible);
 
             if (_bubblesOn)
             {

@@ -319,6 +319,10 @@ const api = {
   setPlaying(playing: boolean): void {
     ink.setPlaying(!!playing);
   },
+  setStepMode(on: boolean): void {
+    if (on) root.setAttribute('data-yy-step', '1');
+    else root.removeAttribute('data-yy-step');
+  },
   setMarks(list: marks.MarkSpec[] | null): void {
     marks.setMarks(list);
   },

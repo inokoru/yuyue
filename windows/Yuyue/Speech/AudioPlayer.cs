@@ -69,6 +69,7 @@ public sealed class AudioPlayer : IDisposable
     private readonly Microsoft.UI.Xaml.DispatcherTimer? _tickTimer;
     private CancellationTokenSource? _cts;
     private CancellationTokenSource? _cloudPrefetchCts;
+    private CancellationTokenSource? _lookaheadDelayCts;
     private readonly Dictionary<int, PrefetchedClip<PreparedClip>> _prefetchTasks = new();
     private readonly object _prefetchLock = new();
     private const int RecentAudioCacheCapacity = 8;
@@ -104,6 +105,10 @@ public sealed class AudioPlayer : IDisposable
     private bool _dramaMode;
     private uint? _cachedDramaSectionIndex;
     private Dictionary<uint, DramaAct>? _cachedSectionActs;
+    private Role[]? _cachedBookRoles;
+    private string? _configuredVoiceSpec;
+    private int _loadedPlayerSentence = -1;
+    private string? _loadedPlayerAudioKey;
     private string _language = "zh-Hans";
     private string? _selectedKokoroId;
     private string? _selectedCardId;
@@ -245,8 +250,13 @@ public sealed class AudioPlayer : IDisposable
                 _loopRangeStart = null;
                 _loopRangeEnd = null;
                 _shadowPauseMode = 0;
-                ClearLookahead();
-                if (_currentRawDurationMs > 0) ScheduleLookahead(_currentIndex + 1);
+                PruneLookaheadKeeping(_currentIndex + 1);
+                if (_playing && _currentRawDurationMs > 0)
+                    ScheduleLookaheadDebounced(_currentIndex + 1, overrideDelayMs: 0);
+            }
+            else if (_playing && _currentRawDurationMs > 0)
+            {
+                ScheduleLookaheadDebounced(_currentIndex + 1);
             }
         }
     }
@@ -493,7 +503,10 @@ public sealed class AudioPlayer : IDisposable
             {
                 ReadyOfflineVoice = null;
                 if (string.IsNullOrWhiteSpace(_library.Prefs.GetVoiceForLanguage(_language)))
+                {
+                    _configuredVoiceSpec = null;
                     SetVoice(null);
+                }
                 return;
             }
             if (!string.IsNullOrWhiteSpace(_library.Prefs.GetVoiceForLanguage(_language)) && _library.Kokoro.ReadyOfflineVoice is null)
@@ -522,9 +535,8 @@ public sealed class AudioPlayer : IDisposable
         ReadyOfflineVoiceChanged?.Invoke(null);
         if (!string.IsNullOrEmpty(next))
         {
+            _configuredVoiceSpec = null;
             SetVoice(next);
-            if (_playing && !IsUsingPairedRecording)
-                _ = SpeakCurrentAsync();
         }
     }
 
@@ -544,6 +556,8 @@ public sealed class AudioPlayer : IDisposable
         _loopRangeEnd = null;
         _cachedDramaSectionIndex = null;
         _cachedSectionActs = null;
+        _cachedBookRoles = null;
+        _configuredVoiceSpec = null;
         if (_library is not null)
             SetVoice(_library.Prefs.GetVoiceForLanguage(_language));
     }
@@ -567,8 +581,9 @@ public sealed class AudioPlayer : IDisposable
         if (!string.IsNullOrEmpty(_bookId)) DramaSynthService.InvalidateCast(_bookId);
         _cachedDramaSectionIndex = null;
         _cachedSectionActs = null;
+        _cachedBookRoles = null;
         ClearPrefetch();
-        if (_playing && !_usePairedRecording) ScheduleLookahead(_currentIndex + 1);
+        if (_playing && !_usePairedRecording) ScheduleLookaheadDebounced(_currentIndex + 1);
     }
 
     public void UpdateSentencesInPlace(IReadOnlyList<string> sentences)
@@ -1273,11 +1288,22 @@ public sealed class AudioPlayer : IDisposable
 
     public void SetVoice(string? voiceId)
     {
+        string raw = DramaSynthService.NormalizeVoiceId(voiceId) ?? "";
+        string spec = $"{_language}|{raw}";
+        if (_configuredVoiceSpec is not null
+            && string.Equals(_configuredVoiceSpec, spec, StringComparison.Ordinal)
+            && (_selectedKokoroId is not null || _selectedCardId is not null || _selectedCloudId is not null || _selectedSystemVoice is not null))
+        {
+            return;
+        }
+        _configuredVoiceSpec = spec;
+
         ClearPrefetch();
+        _loadedPlayerSentence = -1;
+        _loadedPlayerAudioKey = null;
         _selectedKokoroId = null;
         _selectedCardId = null;
         _selectedCloudId = null;
-        string raw = DramaSynthService.NormalizeVoiceId(voiceId) ?? "";
 
         if (CloudVoiceService.TryParseFullId(raw, out var cp, out var cvId))
         {
@@ -1330,25 +1356,28 @@ public sealed class AudioPlayer : IDisposable
             _voiceDisplayName = isEn ? (preferUk ? "Clara · 免 Key 在线" : "Emma · 免 Key 在线") : "知声 · 免 Key 在线";
         }
 
-        string sysId = raw.StartsWith("sys:", StringComparison.Ordinal) ? raw[4..] : raw;
-        var voices = AvailableVoices;
-        VoiceInformation? chosen = !string.IsNullOrWhiteSpace(sysId) &&
-                                   !raw.StartsWith("kokoro.", StringComparison.Ordinal) &&
-                                   !raw.StartsWith("card.", StringComparison.Ordinal) &&
-                                   !raw.StartsWith("cloned.", StringComparison.Ordinal) &&
-                                   !raw.StartsWith("cloud.", StringComparison.Ordinal)
-            ? voices.FirstOrDefault(v => v.Id == sysId)
-            : null;
-        chosen ??= BestSystemVoice(_language);
-        _selectedSystemVoice = chosen;
-
-        if (chosen is not null && _synthLock.Wait(0))
+        if (_selectedKokoroId is not null && _library is not null)
         {
-            try { _synth.Voice = chosen; }
-            finally { _synthLock.Release(); }
+            KokoroEngine.Instance.Prewarm(_library.Core, _library.Kokoro);
         }
+
         if (_selectedKokoroId is null && _selectedCardId is null && _selectedCloudId is null)
+        {
+            string sysId = raw.StartsWith("sys:", StringComparison.Ordinal) ? raw[4..] : raw;
+            var voices = AvailableVoices;
+            VoiceInformation? chosen = !string.IsNullOrWhiteSpace(sysId)
+                ? voices.FirstOrDefault(v => v.Id == sysId)
+                : null;
+            chosen ??= BestSystemVoice(_language);
+            _selectedSystemVoice = chosen;
+
+            if (chosen is not null && _synthLock.Wait(0))
+            {
+                try { _synth.Voice = chosen; }
+                finally { _synthLock.Release(); }
+            }
             _voiceDisplayName = chosen?.DisplayName ?? "系统语音";
+        }
 
         if (_playing && !IsUsingPairedRecording)
         {
@@ -1368,6 +1397,9 @@ public sealed class AudioPlayer : IDisposable
 
     public void FallbackToSystemVoice()
     {
+        _configuredVoiceSpec = null;
+        _loadedPlayerSentence = -1;
+        _loadedPlayerAudioKey = null;
         _selectedKokoroId = null;
         _selectedCardId = null;
         _selectedCloudId = null;
@@ -1533,21 +1565,23 @@ public sealed class AudioPlayer : IDisposable
 
     internal bool TrySeekStepSentence(uint section, bool dramaMode, IReadOnlyList<string> sentences, int index)
     {
-        if (!_stepBySentence || _singleSentenceMode || IsUsingPairedRecording || _cts is null ||
-            _sectionIndex != section || _dramaMode != dramaMode || !ReferenceEquals(sentences, _sentences))
+        if (!_stepBySentence || _singleSentenceMode || IsUsingPairedRecording ||
+            _sectionIndex != section || _dramaMode != dramaMode || sentences.Count == 0)
             return false;
 
+        if (!ReferenceEquals(sentences, _sentences))
+            _sentences = sentences;
         ExpireSleepTimerIfPastDeadline();
         _isSleepFading = false;
         RestoreVolume();
-        _currentIndex = index;
+        _currentIndex = Math.Clamp(index, 0, _sentences.Count - 1);
         ReplayCurrent();
         return true;
     }
 
     public void Start(IReadOnlyList<string> sentences, int startIndex)
     {
-        StopInternal(notify: false);
+        StopInternal(notify: false, clearAudioCache: _singleSentenceMode);
         ExpireSleepTimerIfPastDeadline();
         _singleSentenceMode = false;
         _sentences = sentences;
@@ -1592,6 +1626,8 @@ public sealed class AudioPlayer : IDisposable
         }
         else if (!IsUsingPairedRecording)
         {
+            _loadedPlayerSentence = -1;
+            _loadedPlayerAudioKey = null;
             try { _player.Source = null; } catch { }
         }
     }
@@ -1628,8 +1664,8 @@ public sealed class AudioPlayer : IDisposable
         _playing = false;
         _pausedAtSentenceEnd = false;
         _cts?.Cancel();
-        if (_stepBySentence) ClearLookahead();
-        else ClearPrefetch();
+        if (_stepBySentence) PruneLookaheadForStepPause(_currentIndex + 1);
+        else ClearLookahead();
         StopPairedFillTts();
         if (IsUsingPairedRecording) _pairedPausedUtc = DateTime.UtcNow;
         _isSleepFading = false;
@@ -1695,13 +1731,53 @@ public sealed class AudioPlayer : IDisposable
             _lastSyncedAtUtc = DateTime.UtcNow;
             SentenceProgressSynced?.Invoke(_currentIndex, totalMs, elapsedMs, true);
         }
-        ScheduleLookahead(_currentIndex + 1);
+        ScheduleLookaheadDebounced(_currentIndex + 1);
     }
 
     /// <summary>Replays the current sentence from its beginning immediately (← shortcut / Play at sentence end).</summary>
     public void ReplayCurrent()
     {
         if (_currentIndex < 0 || _sentences.Count == 0) return;
+
+        // 0ms fast replay when the current sentence's MediaSource is still mounted on _player (e.g. PausedAtEnd / ←)
+        if (!IsUsingPairedRecording
+            && _currentIndex < _sentences.Count
+            && _player.Source is not null
+            && _loadedPlayerSentence == _currentIndex
+            && _currentRawDurationMs > 0)
+        {
+            string curText = _sentences[_currentIndex]?.Trim() ?? "";
+            if (_loadedPlayerAudioKey == BuildRecentAudioKey(_currentIndex, curText))
+            {
+                _cts?.Cancel();
+                _cts?.Dispose();
+                _cts = new CancellationTokenSource();
+                _pausedAtSentenceEnd = false;
+                bool wasPlayingFast = _playing;
+                _playing = true;
+                _sleepLastTickUtc = DateTime.UtcNow;
+                _sentenceStartedUtc = DateTime.UtcNow;
+                int durMs = CurrentSentenceDurationMs;
+                _lastSyncedSentence = _currentIndex;
+                _lastSyncedElapsedMs = 0;
+                _lastSyncedAtUtc = _sentenceStartedUtc;
+                if (!wasPlayingFast) NotifyPlayingState(true);
+                try
+                {
+                    _player.PlaybackSession.Position = System.TimeSpan.Zero;
+                    _player.PlaybackSession.PlaybackRate = _rate;
+                    _player.Play();
+                    SentenceStarted?.Invoke(_currentIndex, durMs, true);
+                    ScheduleLookaheadDebounced(_currentIndex + 1);
+                    return;
+                }
+                catch
+                {
+                    // Fall through to SpeakCurrentAsync if session state could not rewind
+                }
+            }
+        }
+
         _cts?.Cancel();
         _pausedAtSentenceEnd = false;
         bool wasPlaying = _playing;
@@ -1732,8 +1808,8 @@ public sealed class AudioPlayer : IDisposable
         RestoreVolume();
         try
         {
+            // Keep _player.Source mounted so ReplayCurrent (← / Space at sentence end) rewinds in 0ms.
             _player.Pause();
-            _player.Source = null;
         }
         catch { }
         NotifyPlayingState(false);
@@ -1775,6 +1851,8 @@ public sealed class AudioPlayer : IDisposable
         _pausedAtSentenceEnd = false;
         _isSleepFading = false;
         _currentRawDurationMs = 0;
+        _loadedPlayerSentence = -1;
+        _loadedPlayerAudioKey = null;
         _currentIndex = _sentences.Count > 0
             ? Math.Clamp(index, 0, _sentences.Count - 1)
             : Math.Max(0, index);
@@ -1817,8 +1895,10 @@ public sealed class AudioPlayer : IDisposable
             if (stayPaused)
             {
                 _cts?.Cancel();
-                ClearPrefetch();
+                ClearLookahead();
                 _currentRawDurationMs = 0;
+                _loadedPlayerSentence = -1;
+                _loadedPlayerAudioKey = null;
                 _sentenceStartedUtc = DateTime.UtcNow;
                 try { _player.Pause(); _player.Source = null; } catch { }
                 SentenceStarted?.Invoke(_currentIndex, 0, false);
@@ -1873,8 +1953,10 @@ public sealed class AudioPlayer : IDisposable
         if (stayPaused)
         {
             _cts?.Cancel();
-            ClearPrefetch();
+            ClearLookahead();
             _currentRawDurationMs = 0;
+            _loadedPlayerSentence = -1;
+            _loadedPlayerAudioKey = null;
             _sentenceStartedUtc = DateTime.UtcNow;
             try { _player.Pause(); _player.Source = null; } catch { }
             SentenceStarted?.Invoke(_currentIndex, 0, false);
@@ -2073,10 +2155,18 @@ public sealed class AudioPlayer : IDisposable
         ClearLookahead();
     }
 
+    private void CancelLookaheadDelayLocked()
+    {
+        _lookaheadDelayCts?.Cancel();
+        _lookaheadDelayCts?.Dispose();
+        _lookaheadDelayCts = null;
+    }
+
     private void ClearLookahead()
     {
         lock (_prefetchLock)
         {
+            CancelLookaheadDelayLocked();
             _cloudPrefetchCts?.Cancel();
             _cloudPrefetchCts?.Dispose();
             _cloudPrefetchCts = null;
@@ -2084,6 +2174,86 @@ public sealed class AudioPlayer : IDisposable
                 _ = pending.DiscardAsync();
             _prefetchTasks.Clear();
         }
+    }
+
+    private void PruneLookaheadKeeping(int keepSentenceIdx)
+    {
+        lock (_prefetchLock)
+        {
+            CancelLookaheadDelayLocked();
+            _cloudPrefetchCts?.Cancel();
+            _cloudPrefetchCts?.Dispose();
+            _cloudPrefetchCts = null;
+            foreach (int k in _prefetchTasks.Keys.Where(k => k != keepSentenceIdx).ToArray())
+            {
+                if (_prefetchTasks.Remove(k, out var pending))
+                    _ = pending.DiscardAsync();
+            }
+        }
+    }
+
+    private void PruneLookaheadForStepPause(int nextSentenceIdx)
+    {
+        lock (_prefetchLock)
+        {
+            CancelLookaheadDelayLocked();
+            _cloudPrefetchCts?.Cancel();
+            _cloudPrefetchCts?.Dispose();
+            _cloudPrefetchCts = null;
+            foreach (var kv in _prefetchTasks.ToArray())
+            {
+                if (kv.Key == nextSentenceIdx && kv.Value.IsReady)
+                    continue;
+                if (_prefetchTasks.Remove(kv.Key, out var pending))
+                    _ = pending.DiscardAsync();
+            }
+        }
+    }
+
+    private void ScheduleLookaheadDebounced(int fromIndex, int? overrideDelayMs = null)
+    {
+        if (_singleSentenceMode || !_playing || IsUsingPairedRecording || _sentences.Count == 0) return;
+
+        int delayMs = overrideDelayMs
+            ?? ((_selectedKokoroId is not null || _selectedCardId is not null) ? 140 : 0);
+
+        if (delayMs <= 0)
+        {
+            lock (_prefetchLock) CancelLookaheadDelayLocked();
+            ScheduleLookahead(fromIndex);
+            return;
+        }
+
+        CancellationToken token;
+        lock (_prefetchLock)
+        {
+            CancelLookaheadDelayLocked();
+            var cts = new CancellationTokenSource();
+            _lookaheadDelayCts = cts;
+            token = cts.Token;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delayMs, token);
+                if (token.IsCancellationRequested || !_playing || fromIndex != _currentIndex + 1) return;
+                if (_uiQueue is not null)
+                {
+                    _uiQueue.TryEnqueue(() =>
+                    {
+                        if (!token.IsCancellationRequested && _playing && fromIndex == _currentIndex + 1)
+                            ScheduleLookahead(fromIndex);
+                    });
+                }
+                else
+                {
+                    ScheduleLookahead(fromIndex);
+                }
+            }
+            catch (OperationCanceledException) { }
+        }, token);
     }
 
     private void ScheduleLookahead(int fromIndex)
@@ -2095,24 +2265,42 @@ public sealed class AudioPlayer : IDisposable
 
         lock (_prefetchLock)
         {
-            var stale = _prefetchTasks.Keys.Where(k => k < fromIndex).ToArray();
+            var stale = _prefetchTasks.Keys
+                .Where(k => _stepBySentence ? k != fromIndex : (k < fromIndex || k > fromIndex + lookaheadCount + 1))
+                .ToArray();
             foreach (var k in stale)
             {
                 if (_prefetchTasks.Remove(k, out var pending))
                     _ = pending.DiscardAsync();
             }
 
+            Task? prevCompletion = null;
             int queued = 0;
             for (int idx = fromIndex; idx < _sentences.Count && queued < lookaheadCount; idx++)
             {
                 string txt = _sentences[idx]?.Trim() ?? "";
                 if (string.IsNullOrWhiteSpace(txt) || !CardVoiceEngine.PlainSpokenText(txt).Any(char.IsLetterOrDigit)) continue;
                 queued++;
-                if (_prefetchTasks.ContainsKey(idx)) continue;
+                if (_prefetchTasks.TryGetValue(idx, out var existing))
+                {
+                    prevCompletion = existing.Completion;
+                    continue;
+                }
                 int capIdx = idx;
                 string capTxt = txt;
-                _prefetchTasks[capIdx] = new PrefetchedClip<PreparedClip>(
-                    ct => PrepareClipAsync(capIdx, capTxt, ct, isLookahead: true));
+                Task? waitPrev = prevCompletion;
+                var prefetched = new PrefetchedClip<PreparedClip>(async ct =>
+                {
+                    if (waitPrev is not null && !waitPrev.IsCompleted)
+                    {
+                        try { await waitPrev.WaitAsync(ct); }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                        catch { }
+                    }
+                    return await PrepareClipAsync(capIdx, capTxt, ct, isLookahead: true);
+                });
+                _prefetchTasks[capIdx] = prefetched;
+                prevCompletion = prefetched.Completion;
             }
         }
     }
@@ -2144,16 +2332,19 @@ public sealed class AudioPlayer : IDisposable
         }
     }
 
-    private void StopInternal(bool notify)
+    private void StopInternal(bool notify, bool clearAudioCache = true)
     {
         _cts?.Cancel();
         _cts?.Dispose();
         _cts = null;
-        ClearPrefetch();
+        if (clearAudioCache) ClearPrefetch();
+        else ClearLookahead();
         StopPairedFillTts();
         _playing = false;
         _pausedAtSentenceEnd = false;
         _lastCompletedDurationMs = 0;
+        _loadedPlayerSentence = -1;
+        _loadedPlayerAudioKey = null;
         lock (ActivePlayersGate) ActivePlayers.Remove(this);
         ReadyOfflineVoice = null;
         _library?.Kokoro.FlushDeferredVoiceIfIdle();
@@ -2193,7 +2384,7 @@ public sealed class AudioPlayer : IDisposable
         Role[] roles;
         try
         {
-            roles = _library.Core.BookRoles(_bookId);
+            roles = _cachedBookRoles ??= _library.Core.BookRoles(_bookId);
             if (!_dramaMode && roles.Length == 0) return null;
             string bookId = _bookId;
             segs = await Task.Run(() => _library.Core.RoleSentenceSegments(bookId, sec, (uint)sentenceIdx), ct);
@@ -2656,6 +2847,7 @@ public sealed class AudioPlayer : IDisposable
         await _synthLock.WaitAsync(synthCts.Token);
         try
         {
+            _selectedSystemVoice ??= BestSystemVoice(_language);
             if (_selectedSystemVoice is not null && _synth.Voice?.Id != _selectedSystemVoice.Id)
                 _synth.Voice = _selectedSystemVoice;
             stream = await _synth.SynthesizeTextToStreamAsync(plain).AsTask(synthCts.Token);
@@ -2680,6 +2872,9 @@ public sealed class AudioPlayer : IDisposable
         _cts = cts;
         var token = cts.Token;
         _currentRawDurationMs = 0;
+        _loadedPlayerSentence = -1;
+        _loadedPlayerAudioKey = null;
+        lock (_prefetchLock) CancelLookaheadDelayLocked();
         try { _player.Pause(); } catch { }
 
         while (_currentIndex >= 0 && _currentIndex < _sentences.Count)
@@ -2694,21 +2889,31 @@ public sealed class AudioPlayer : IDisposable
 
             try
             {
+                string recentKey = BuildRecentAudioKey(_currentIndex, text);
                 PreparedClip? clip = null;
                 PrefetchedClip<PreparedClip>? prefetched;
                 lock (_prefetchLock)
                 {
                     _prefetchTasks.Remove(_currentIndex, out prefetched);
-                    if (_stepBySentence)
+                    // Always prune obsolete lookaheads so jumps never wait behind stale ONNX syntheses.
+                    int maxKeep = _stepBySentence ? _currentIndex + 1 : _currentIndex + 4;
+                    foreach (int index in _prefetchTasks.Keys
+                        .Where(i => _stepBySentence ? i != _currentIndex + 1 : (i < _currentIndex || i > maxKeep))
+                        .ToArray())
                     {
-                        // A jump can leave an unrelated synthesis ahead of the requested sentence.
-                        foreach (int index in _prefetchTasks.Keys.Where(i => i != _currentIndex + 1).ToArray())
-                        {
-                            if (_prefetchTasks.Remove(index, out var obsolete))
-                                _ = obsolete.DiscardAsync();
-                        }
+                        if (_prefetchTasks.Remove(index, out var obsolete))
+                            _ = obsolete.DiscardAsync();
                     }
                 }
+
+                bool readyInMemory = (prefetched?.IsReady == true) || (!_dramaMode && TryGetRecentAudio(recentKey, out _));
+                if (!readyInMemory)
+                {
+                    // Immediately jump reader highlight, live sentence text, and page follow (< 16ms)
+                    // instead of leaving the previous sentence highlighted while synthesizing.
+                    SentenceStarted?.Invoke(_currentIndex, 0, false);
+                }
+
                 if (prefetched is not null)
                 {
                     clip = await prefetched.TakeAsync(token);
@@ -2732,12 +2937,14 @@ public sealed class AudioPlayer : IDisposable
                 _lastSyncedElapsedMs = 0;
                 _lastSyncedAtUtc = _sentenceStartedUtc;
 
+                _loadedPlayerSentence = _currentIndex;
+                _loadedPlayerAudioKey = recentKey;
                 _player.Source = clip.Source;
                 _player.PlaybackSession.PlaybackRate = _rate;
                 UpdateSmtcMetadata();
                 _player.Play();
                 SentenceStarted?.Invoke(_currentIndex, durMs, true);
-                ScheduleLookahead(_currentIndex + 1);
+                ScheduleLookaheadDebounced(_currentIndex + 1);
                 return;
             }
             catch (OperationCanceledException)
@@ -2750,6 +2957,8 @@ public sealed class AudioPlayer : IDisposable
                 // Never silently substitute a single sentence with Windows system robot voice or skip ahead;
                 // pause cleanly on the current sentence and let the listener retry or switch voices explicitly.
                 Pause();
+                _loadedPlayerSentence = -1;
+                _loadedPlayerAudioKey = null;
                 try { _player.Source = null; } catch { }
                 SynthesisError?.Invoke(ex.Message);
                 return;

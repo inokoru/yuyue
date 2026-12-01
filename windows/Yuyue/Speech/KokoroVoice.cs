@@ -87,6 +87,8 @@ public sealed class KokoroVoiceModel
     private readonly Action<string, string>? _applyPendingVoice;
     private readonly Dictionary<string, string> _pendingVoices = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _downloadCts;
+    private volatile bool _installedCached;
+    private KokoroSpeaker[]? _speakersCached;
 
     public KokoroStateKind State { get; private set; } = KokoroStateKind.Idle;
     public double DownloadProgress { get; private set; }
@@ -110,8 +112,19 @@ public sealed class KokoroVoiceModel
 
     public string ModelDir => Path.Combine(_dataDir, "models", ModelName);
 
-    public bool IsInstalled =>
-        RawFiles.All(f => File.Exists(Path.Combine(ModelDir, f.Name)));
+    public bool IsInstalled
+    {
+        get
+        {
+            if (_installedCached) return true;
+            if (RawFiles.All(f => File.Exists(Path.Combine(ModelDir, f.Name))))
+            {
+                _installedCached = true;
+                return true;
+            }
+            return false;
+        }
+    }
 
     public void RegisterIfInstalled()
     {
@@ -119,6 +132,7 @@ public sealed class KokoroVoiceModel
         {
             if (IsInstalled)
             {
+                if (State == KokoroStateKind.Ready && _speakersCached is not null) return;
                 _core.KokoroSetDir(ModelDir);
                 State = KokoroStateKind.Ready;
                 DownloadProgress = 1.0;
@@ -126,6 +140,8 @@ public sealed class KokoroVoiceModel
             }
             else if (State == KokoroStateKind.Ready)
             {
+                _installedCached = false;
+                _speakersCached = null;
                 State = KokoroStateKind.Idle;
                 DownloadProgress = 0;
                 StatusMessage = "";
@@ -136,10 +152,16 @@ public sealed class KokoroVoiceModel
 
     public IReadOnlyList<KokoroSpeaker> GetAllSpeakers()
     {
+        var cached = _speakersCached;
+        if (cached is not null) return cached;
         try
         {
             var list = _core.KokoroVoices();
-            if (list is { Length: > 0 }) return list;
+            if (list is { Length: > 0 })
+            {
+                if (_installedCached) _speakersCached = list;
+                return list;
+            }
         }
         catch { }
         return FallbackSpeakers;
@@ -418,6 +440,8 @@ public sealed class KokoroVoiceModel
     public void DeleteInstalledModel()
     {
         CancelDownload();
+        _installedCached = false;
+        _speakersCached = null;
         KokoroEngine.Instance.CloseSession();
         try { if (Directory.Exists(ModelDir)) Directory.Delete(ModelDir, true); } catch { }
         try
@@ -561,6 +585,28 @@ public sealed class KokoroEngine : IDisposable
         finally { _inferGate.Release(); }
     }
 
+    /// <summary>
+    /// Warms the ONNX session and memory-mapped style embeddings in the background when Kokoro is selected,
+    /// avoiding a 1–2s cold-load stall on the first spoken sentence.
+    /// </summary>
+    public void Prewarm(YuyueCore core, KokoroVoiceModel model)
+    {
+        string dir = model.ModelDir;
+        if (_loaded is not null && string.Equals(_loaded.DirPath, dir, StringComparison.OrdinalIgnoreCase))
+            return;
+        if (!model.IsInstalled) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _inferGate.WaitAsync();
+                try { EnsureLoaded(core, model); }
+                finally { _inferGate.Release(); }
+            }
+            catch { }
+        });
+    }
+
     public async Task<byte[]?> SynthesizeWavAsync(
         YuyueCore core,
         KokoroVoiceModel model,
@@ -583,17 +629,18 @@ public sealed class KokoroEngine : IDisposable
                 byte[] cached = await File.ReadAllBytesAsync(cachePath, ct);
                 if (cached.Length > 44)
                 {
-                    try { File.SetLastWriteTimeUtc(cachePath, DateTime.UtcNow); } catch { }
+                    _ = Task.Run(() => { try { File.SetLastWriteTimeUtc(cachePath, DateTime.UtcNow); } catch { } });
                     return cached;
                 }
             }
             catch { }
         }
 
+        byte[]? synthesized = null;
         await _inferGate.WaitAsync(ct);
         try
         {
-            return await Task.Run(() =>
+            synthesized = await Task.Run(() =>
             {
                 ct.ThrowIfCancellationRequested();
                 var h = EnsureLoaded(core, model);
@@ -646,23 +693,28 @@ public sealed class KokoroEngine : IDisposable
                     }
                 }
 
-                byte[] wav = EncodeWav24kMono16(merged);
-                TryWriteCache(cachePath, wav);
-                return wav;
+                return EncodeWav24kMono16(merged);
             }, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch { return null; }
         finally { _inferGate.Release(); }
+
+        if (synthesized is not null)
+        {
+            byte[] toCache = synthesized;
+            _ = Task.Run(() => TryWriteCache(cachePath, toCache));
+        }
+        return synthesized;
     }
 
     private Loaded? EnsureLoaded(YuyueCore core, KokoroVoiceModel model)
     {
-        if (!model.IsInstalled) return null;
-        model.RegisterIfInstalled();
         string dir = model.ModelDir;
         if (_loaded is not null && string.Equals(_loaded.DirPath, dir, StringComparison.OrdinalIgnoreCase))
             return _loaded;
+        if (!model.IsInstalled) return null;
+        model.RegisterIfInstalled();
 
         _loaded?.Dispose();
         _loaded = null;
@@ -678,9 +730,12 @@ public sealed class KokoroEngine : IDisposable
 
             using var opts = new SessionOptions
             {
-                EnableCpuMemArena = false,
-                EnableMemoryPattern = false,
-                IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount - 1, 2, 4),
+                EnableCpuMemArena = true,
+                EnableMemoryPattern = true,
+                GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+                ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
+                IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount - 1, 2, 6),
+                InterOpNumThreads = 1,
             };
             var session = new InferenceSession(onnxPath, opts);
             var map = MemoryMappedFile.CreateFromFile(voicesPath, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
@@ -742,7 +797,10 @@ public sealed class KokoroEngine : IDisposable
             NamedOnnxValue.CreateFromTensor("speed", speedTensor),
         ]);
 
-        var rawAudio = results.First().AsEnumerable<float>().ToArray();
+        var outVal = results.First();
+        float[] rawAudio = outVal.Value is DenseTensor<float> dt
+            ? dt.Buffer.Span.ToArray()
+            : outVal.AsTensor<float>().ToArray();
         if (rawAudio.Length == 0) return null;
         float[] clean = core.KokoroPostprocess(rawAudio, (uint)SampleRate);
         return clean.Length == 0 ? null : clean;
@@ -755,6 +813,8 @@ public sealed class KokoroEngine : IDisposable
         return Path.Combine(dataDir, "cache", "kokoro", $"{hex}.wav");
     }
 
+    private readonly object _cacheWriteLock = new();
+
     private void TryWriteCache(string path, byte[] wav)
     {
         try
@@ -762,19 +822,23 @@ public sealed class KokoroEngine : IDisposable
             string? folder = Path.GetDirectoryName(path);
             if (string.IsNullOrEmpty(folder)) return;
             Directory.CreateDirectory(folder);
-            File.WriteAllBytes(path, wav);
-
-            if (++_writesSinceTrim >= 24)
+            lock (_cacheWriteLock)
             {
-                _writesSinceTrim = 0;
-                var files = new DirectoryInfo(folder).GetFiles();
-                long total = files.Sum(f => f.Length);
-                if (total <= MaxCacheBytes) return;
-                foreach (var f in files.OrderBy(f => f.LastWriteTimeUtc))
+                if (!File.Exists(path))
+                    File.WriteAllBytes(path, wav);
+
+                if (++_writesSinceTrim >= 24)
                 {
-                    long len = f.Length;
-                    try { f.Delete(); total -= len; } catch { }
-                    if (total <= MaxCacheBytes * 9 / 10) break;
+                    _writesSinceTrim = 0;
+                    var files = new DirectoryInfo(folder).GetFiles();
+                    long total = files.Sum(f => f.Length);
+                    if (total <= MaxCacheBytes) return;
+                    foreach (var f in files.OrderBy(f => f.LastWriteTimeUtc))
+                    {
+                        long len = f.Length;
+                        try { f.Delete(); total -= len; } catch { }
+                        if (total <= MaxCacheBytes * 9 / 10) break;
+                    }
                 }
             }
         }

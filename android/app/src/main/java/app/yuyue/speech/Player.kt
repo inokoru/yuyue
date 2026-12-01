@@ -123,11 +123,14 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                 if (loop) loop = false
                 if (pauseAfter != 0.0) pauseAfter = 0.0
                 if (state == State.Playing || state == State.Loading) {
-                    dropStaged()
+                    pruneStagedForStepMode()
                     render()
                 }
             } else {
                 preRenderedNext = null
+                if (state == State.Playing || state == State.Loading) {
+                    render()
+                }
             }
         }
     /** True when paused cleanly at the end of a completed sentence (step-by-sentence mode). */
@@ -135,6 +138,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         private set
     private var lastCompletedDurationMs = 0.0
     private var preRenderedNext: Line? = null
+    private var lastPlayedLine: Line? = null
 
     val controlPlayState: SentencePlayState
         get() = when (state) {
@@ -227,6 +231,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     /** Sentences rendered ahead in memory, waiting to be handed to the track. */
     private val staged = ArrayDeque<Line>()
     private var nextToRender: Spot? = null
+    private var renderingSpot: Spot? = null
     private var rendering: Job? = null
     private var writer: Thread? = null
     private var track: AudioTrack? = null
@@ -298,9 +303,30 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         pausedForFocus = false
         pausedAtSentenceEnd = false
         (sleep as? Sleep.Until)?.let { if (System.currentTimeMillis() >= it.at) sleep = Sleep.Off }
-        val cachedNext = reset(preRenderedNext)
-        startWord = word?.let { Spot(from.section.toInt(), from.sentence.toInt()) to it }
+        val cachedCurrent = queued.firstOrNull { it.extra == null } ?: lastPlayedLine
+        val nextCandidate = preRenderedNext
+            ?: staged.firstOrNull { it.extra == null }
+            ?: queued.drop(1).firstOrNull { it.extra == null }
         val start = first(Spot(from.section.toInt(), from.sentence.toInt())) ?: return stop()
+
+        // Keep an already-running synthesis for `start` alive when pressing Next mid-synthesis.
+        if (word == null && rendering != null && renderingSpot == start &&
+            nextCandidate?.spot != start && cachedCurrent?.spot != start
+        ) {
+            stopAudioOnly()
+            lastPlayedLine = cachedCurrent
+            startWord = null
+            spot = start
+            nextToRender = start
+            state = State.Loading
+            Session.claim(this)
+            onSentence?.invoke(start, 0.0, 0.0, false)
+            return
+        }
+
+        val cachedNext = reset(nextCandidate)
+        lastPlayedLine = cachedCurrent
+        startWord = word?.let { Spot(from.section.toInt(), from.sentence.toInt()) to it }
         spot = start
         nextToRender = start
         state = State.Loading
@@ -324,6 +350,16 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         if (word == null && cachedNext != null && cachedNext.spot == start) {
             nextToRender = after(start)
             schedule(cachedNext)
+        } else if (word == null && cachedCurrent != null && cachedCurrent.spot == start) {
+            nextToRender = after(start)
+            schedule(cachedCurrent)
+            if (cachedNext != null && cachedNext.spot == nextToRender) {
+                nextToRender = after(cachedNext.spot)
+                schedule(cachedNext)
+            }
+        } else {
+            // Immediately move highlight, live subtitle, and page follow (< 16ms) while synthesizing.
+            onSentence?.invoke(start, 0.0, 0.0, false)
         }
         render()
     }
@@ -460,6 +496,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         val was = state
         thermalNotice = null
         readyOfflineVoice = null
+        lastPlayedLine = null
         voices.clear()
         voiceVersion++
         ttsTrackedForSession = false
@@ -673,6 +710,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
 
     fun textsChanged() {
         texts.clear()
+        lastPlayedLine = null
         if (stepMode) {
             dropStaged()
             render()
@@ -698,6 +736,20 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         fetching = null
     }
 
+    private fun stopAudioOnly() {
+        generation++
+        extraPlaying = null
+        writer?.interrupt()
+        writer = null
+        pending = java.util.concurrent.LinkedBlockingQueue()
+        queued.clear()
+        staged.clear()
+        preRenderedNext = null
+        trackRecoveries = 0
+        clearTrack()
+        main.removeCallbacks(watch)
+    }
+
     private fun reset(keepNext: Line? = null): Line? {
         cancelFetchAhead()
         generation++
@@ -705,6 +757,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         extraPlaying = null
         rendering?.cancel()
         rendering = null
+        renderingSpot = null
         writer?.interrupt()
         writer = null
         pending = java.util.concurrent.LinkedBlockingQueue()
@@ -757,6 +810,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         renderToken++
         rendering?.cancel()
         rendering = null
+        renderingSpot = null
         staged.clear()
         preRenderedNext = null
         val last = queued.lastOrNull()
@@ -764,6 +818,32 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             if (last.extra?.place == uniffi.yuyue_core.ExtraPlace.HEAD) last.spot else after(last.spot)
         } else {
             spot
+        }
+    }
+
+    private fun pruneStagedForStepMode() {
+        val last = queued.lastOrNull()
+        val immediateNext = if (last != null) {
+            if (last.extra?.place == uniffi.yuyue_core.ExtraPlace.HEAD) last.spot else after(last.spot)
+        } else {
+            spot
+        }
+        val keep = if (immediateNext != null) staged.firstOrNull { it.extra == null && it.spot == immediateNext } else null
+        if (immediateNext != null && keep != null) {
+            cancelFetchAhead()
+            renderToken++
+            rendering?.cancel()
+            rendering = null
+            renderingSpot = null
+            staged.clear()
+            staged.addLast(keep)
+            preRenderedNext = keep
+            nextToRender = after(immediateNext)
+        } else if (rendering != null && renderingSpot == immediateNext) {
+            cancelFetchAhead()
+            staged.clear()
+        } else {
+            dropStaged()
         }
     }
 
@@ -787,8 +867,8 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         return queuedSecs + stagedSecs
     }
 
-    private fun shouldKeepRendering(g: Int, token: Int): Boolean {
-        if (generation != g || renderToken != token || state == State.Paused || state == State.Stopped) return false
+    private fun shouldKeepRendering(token: Int): Boolean {
+        if (renderToken != token || state == State.Paused || state == State.Stopped) return false
         val buffered = queued.size + staged.size
         if (stepMode) return buffered < 2
         if (buffered <= AHEAD) return true
@@ -813,12 +893,17 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     /** Renders sentences until enough are queued. */
     private fun render() {
         if (rendering != null || state == State.Paused || state == State.Stopped) return
-        val g = generation
         val token = renderToken
         rendering = scope.launch {
             try {
-            while (shouldKeepRendering(g, token)) {
+            while (shouldKeepRendering(token)) {
                 val s = nextToRender ?: break
+                if (queued.isNotEmpty() && narrator == null && lastBufferMode == BufferMode.Neural) {
+                    kotlinx.coroutines.delay(120)
+                    if (!shouldKeepRendering(token) || nextToRender != s) break
+                }
+                renderingSpot = s
+                try {
                 val lib = runCatching { app.yuyue.YuyueApp.instance.library }.getOrNull()
                 if (lastRenderedSection != s.section) {
                     val enteringNextChapter = lastRenderedSection != null
@@ -846,7 +931,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                         if (wantHead || !gd.settings.headTail) {
                             wantHead = false
                             val clip = kotlinx.coroutines.withContext(Dispatchers.IO) { n0.range(head.t0, head.t1) }
-                            if (generation != g || renderToken != token) return@launch
+                            if (renderToken != token) return@launch
                             if (clip != null) schedule(Line(s, clip, extra = head))
                         } else skippedHead = head
                     }
@@ -857,14 +942,14 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                     val word = startWord?.takeIf { it.first == s }?.second
                     startWord = null
                     val speech = kotlinx.coroutines.withContext(Dispatchers.IO) { n.speech(s.section, s.sentence, word) }
-                    if (generation != g || renderToken != token) return@launch
+                    if (renderToken != token) return@launch
                     if (speech != null) {
                         nextToRender = after(s)
                         schedule(Line(s, speech))
                         // The recording's own talk after it, when it's played.
                         gd?.extraAfter(s.section, s.sentence)?.let { e ->
                             val clip = kotlinx.coroutines.withContext(Dispatchers.IO) { n.range(e.t0, e.t1) }
-                            if (generation != g || renderToken != token) return@launch
+                            if (renderToken != token) return@launch
                             if (clip != null) schedule(Line(s, clip, extra = e))
                         }
                         continue
@@ -907,7 +992,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Throwable) {
-                        if (generation != g || renderToken != token) return@launch
+                        if (renderToken != token) return@launch
                         val msg = if (e is CloudVoice.Failure && !e.message.isNullOrBlank()) {
                             e.message!!
                         } else {
@@ -916,7 +1001,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                         failed(msg, voiceId = chosenNarrator)
                         return@launch
                     }
-                    if (generation != g || renderToken != token) return@launch
+                    if (renderToken != token) return@launch
                     if (played != null) {
                         if (!ttsTrackedForSession) {
                             ttsTrackedForSession = true
@@ -936,7 +1021,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    if (generation != g || renderToken != token) return@launch
+                    if (renderToken != token) return@launch
                     failed(t("朗读出错了（%@）", e.message ?: e.toString()))
                     return@launch
                 }
@@ -951,7 +1036,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Throwable) {
-                        if (generation != g || renderToken != token) return@launch
+                        if (renderToken != token) return@launch
                         val segErr = e as? BookRoles.SegmentFailure
                         val root = segErr?.cause ?: e
                         val failedId = segErr?.voiceId ?: segPlan.firstOrNull()?.voice?.let(BookRoles::baseVoiceId)
@@ -965,7 +1050,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                         failed(msg, voiceId = failedId, roleName = failedRole)
                         return@launch
                     }
-                    if (generation != g || renderToken != token) return@launch
+                    if (renderToken != token) return@launch
                     nextToRender = after(s)
                     if (speech != null) {
                         if (!ttsTrackedForSession) {
@@ -984,7 +1069,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    if (generation != g || renderToken != token) return@launch
+                    if (renderToken != token) return@launch
                     failed(e.message ?: t("你之前选的声音当前不可用，请重新选择声音"))
                     return@launch
                 }
@@ -1001,7 +1086,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    if (generation != g || renderToken != token) return@launch
+                    if (renderToken != token) return@launch
                     val msg = if (e is CloudVoice.Failure && !e.message.isNullOrBlank()) {
                         e.message!!
                     } else {
@@ -1010,7 +1095,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                     failed(msg, voiceId = voice.id)
                     return@launch
                 }
-                if (generation != g || renderToken != token) return@launch
+                if (renderToken != token) return@launch
                 nextToRender = after(s)
                 // A sentence with nothing to say (a lone dash, say) is skipped.
                 if (speech != null) {
@@ -1023,16 +1108,22 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                     }
                     schedule(Line(s, speech.trimmingExcessTrailingSilence()))
                 }
+                } finally {
+                    if (renderToken == token && renderingSpot == s) {
+                        renderingSpot = null
+                    }
+                }
             }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                if (generation != g || renderToken != token) return@launch
+                if (renderToken != token) return@launch
                 failed(t("朗读出错了（%@）", e.message ?: e.toString()))
                 return@launch
             }
-            if (generation != g || renderToken != token) return@launch
+            if (renderToken != token) return@launch
             rendering = null
+            renderingSpot = null
             // The book is over once the last sentence has played.
             if (queued.isEmpty() && staged.isEmpty() && nextToRender == null && state == State.Loading) {
                 stop()
@@ -1061,9 +1152,15 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         } else {
             line
         }
-        if (stepMode && narrator == null && queued.isNotEmpty() && l.extra == null) {
-            // Next can be pressed before the playing sentence reaches its end.
-            preRenderedNext = l
+        if (stepMode && narrator == null && l.extra == null) {
+            if (state == State.Paused && pausedAtSentenceEnd) {
+                preRenderedNext = l
+                return
+            }
+            if (queued.isNotEmpty()) {
+                // Next can be pressed before the playing sentence reaches its end.
+                preRenderedNext = l
+            }
         }
         staged.addLast(l)
         val wasEmpty = queued.isEmpty()
@@ -1398,7 +1495,14 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
 
     /** Pauses in place at the end of a completed sentence (step-by-sentence mode). */
     private fun pauseAtEnd(done: Spot, durationMs: Double) {
-        preRenderedNext = reset(staged.firstOrNull { it.extra == null })
+        val completedCurrent = queued.firstOrNull { it.extra == null && it.spot == done } ?: lastPlayedLine
+        val readyNext = staged.firstOrNull { it.extra == null }
+        if (readyNext == null && rendering != null) {
+            stopAudioOnly()
+        } else {
+            preRenderedNext = reset(readyNext)
+        }
+        lastPlayedLine = completedCurrent
         pausedForFocus = false
         releaseFocus()
         spot = done
@@ -1891,9 +1995,15 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     init {
         SystemVoice.Engine.init(context)
         ClonedVoices.init(context)
+        runCatching { app.yuyue.YuyueApp.instance.library }.getOrNull()?.let { lib ->
+            if (KokoroModel.canRun(lib.dataDir)) {
+                KokoroVoice.Engine.prewarm(core, lib.dataDir)
+            }
+        }
         scope.launch {
             voicePrefChanged.collect {
                 readyOfflineVoice = null
+                lastPlayedLine = null
                 voices.clear()
                 chapterLayer = null
                 chapterLiveAllMade = null
@@ -1954,6 +2064,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     fun rolesChanged() {
         runCatching { app.yuyue.YuyueApp.instance.library.dramaSynth.invalidateCast(detail.summary.id) }
         roles?.reload()
+        lastPlayedLine = null
         chapterLayer = null
         chapterLiveAllMade = null
         dropStaged()

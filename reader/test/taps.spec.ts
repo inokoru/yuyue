@@ -195,3 +195,27 @@ test('touch selectionchange reports selection even if pointerup is suppressed by
   const [sel] = await waitMessages(page, 'selection');
   expect(sel.text.length).toBe(4);
 });
+
+test('stepMode fires mouse sentence taps immediately without waiting out double-click delay', async ({ page }) => {
+  await open(page, 'beiying/s/0.html');
+  const p = await pointOfSentence(page, 2);
+
+  await page.evaluate(() => (window as any).yy.setStepMode(true));
+  await clearMessages(page);
+  const t0 = await page.evaluate(() => performance.now());
+  await page.mouse.click(p.x, p.y);
+  const [tap] = await waitMessages(page, 'tap');
+  expect(tap).toMatchObject({ type: 'tap', sentence: 2 });
+  const t = await page.evaluate(() => (window as any).__yyT[0]);
+  expect(t - t0).toBeLessThan(150);
+
+  // Turning stepMode off restores the double-click guard delay.
+  await page.evaluate(() => (window as any).yy.setStepMode(false));
+  await page.waitForTimeout(320);
+  await clearMessages(page);
+  const t1 = await page.evaluate(() => performance.now());
+  await page.mouse.click(p.x, p.y);
+  await waitMessages(page, 'tap');
+  const tOff = await page.evaluate(() => (window as any).__yyT[0]);
+  expect(tOff - t1).toBeGreaterThanOrEqual(250);
+});

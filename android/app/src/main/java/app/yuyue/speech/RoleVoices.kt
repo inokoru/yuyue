@@ -114,8 +114,7 @@ class BookRoles(private val core: YuyueCore, private val bookID: String) {
                 throw SegmentFailure(baseVoiceId(seg.voice), seg.role, e)
             } ?: continue
             if (sp.samples.isEmpty()) continue
-            val floats = sp.samples.map { it / 32768f }
-            val at48 = core.dramaResample(floats, sp.rate.toUInt()).toFloatArray()
+            val at48 = resampleShortTo48k(sp.samples, sp.rate)
             if (at48.isNotEmpty()) parts += at48
         }
         if (parts.isEmpty()) return null
@@ -136,6 +135,43 @@ class BookRoles(private val core: YuyueCore, private val bookID: String) {
     companion object {
         internal fun baseVoiceId(voice: BookVoice): String =
             if (voice is TunedVoice) baseVoiceId(voice.base) else voice.id
+
+        /** Zero-boxing linear resampler matching `playback_api.rs::drama_resample` (to 48 kHz). */
+        internal fun resampleShortTo48k(samples: ShortArray, fromRate: Int): FloatArray {
+            if (samples.isEmpty()) return FloatArray(0)
+            val to = 48_000.0
+            val from = maxOf(1, fromRate).toDouble()
+            if (kotlin.math.abs(from - to) < 1.0) {
+                return FloatArray(samples.size) { samples[it] / 32768f }
+            }
+            val n = kotlin.math.round(samples.size.toDouble() * to / from).toInt()
+            val lastIdx = samples.size - 1
+            return FloatArray(n) { i ->
+                val x = i.toDouble() * from / to
+                val k = kotlin.math.floor(x).toInt()
+                val f = (x - k.toDouble()).toFloat()
+                val a = samples[minOf(k, lastIdx)] / 32768f
+                val b = samples[minOf(k + 1, lastIdx)] / 32768f
+                a + (b - a) * f
+            }
+        }
+
+        internal fun resampleFloatTo48k(samples: FloatArray, fromRate: Int): FloatArray {
+            if (samples.isEmpty()) return FloatArray(0)
+            val to = 48_000.0
+            val from = maxOf(1, fromRate).toDouble()
+            if (kotlin.math.abs(from - to) < 1.0) return samples
+            val n = kotlin.math.round(samples.size.toDouble() * to / from).toInt()
+            val lastIdx = samples.size - 1
+            return FloatArray(n) { i ->
+                val x = i.toDouble() * from / to
+                val k = kotlin.math.floor(x).toInt()
+                val f = (x - k.toDouble()).toFloat()
+                val a = samples[minOf(k, lastIdx)]
+                val b = samples[minOf(k + 1, lastIdx)]
+                a + (b - a) * f
+            }
+        }
     }
 }
 

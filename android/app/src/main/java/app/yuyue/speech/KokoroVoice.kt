@@ -364,10 +364,14 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
         val dataDir = app.library.dataDir
         if (!KokoroModel.canRun(dataDir)) return@withContext null
 
-        Engine.readCache(app.cacheDir, speaker.id, language, text)?.let { return@withContext it }
-        val speech = Engine.synthesize(core, dataDir, speaker, text, language)
+        val cacheKey = Engine.cacheKey(speaker.id, language, text)
+        Engine.readMemCache(cacheKey)?.let { return@withContext it }
+        Engine.readCache(app.cacheDir, cacheKey)?.let {
+            Engine.putMemCache(cacheKey, it)
+            return@withContext it
+        }
+        val speech = Engine.synthesize(core, dataDir, app.cacheDir, cacheKey, speaker, text, language)
         if (speech != null) {
-            Engine.writeCache(app.cacheDir, speaker.id, language, text, speech)
             return@withContext speech
         }
         throw IllegalStateException(t("离线语音合成失败，请重试或换一个声音"))
@@ -379,6 +383,7 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
         private const val STYLE_MAX_LEN = 510
         private const val CLAUSE_GAP_SAMPLES = 2_400 // 0.10 s at 24 kHz
         private const val MAX_CACHE_BYTES = 180L * 1024L * 1024L
+        private const val MAX_MEM_CACHE = 8
 
         private class Loaded(
             val dirPath: String,
@@ -392,8 +397,13 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
         }
 
         internal val dispatcher = OfflineVoiceInference.dispatcher("yuyue-kokoro")
+        private val cacheScope = CoroutineScope(Dispatchers.IO)
 
         private val lock = Mutex()
+        private val memCache = object : LinkedHashMap<String, Speech>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Speech>?): Boolean =
+                size > MAX_MEM_CACHE
+        }
         private var loaded: Loaded? = null
         private var writes = 0
 
@@ -401,14 +411,33 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
         fun close() {
             loaded?.close()
             loaded = null
+            synchronized(memCache) { memCache.clear() }
+        }
+
+        fun prewarm(core: YuyueCore, dataDir: File) {
+            val dir = KokoroModel.folder(dataDir)
+            if (loaded?.dirPath == dir.path) return
+            if (!KokoroModel.canRun(dataDir)) return
+            cacheScope.launch(dispatcher) {
+                lock.withLock {
+                    openIfNeeded(core, dataDir)
+                }
+            }
+        }
+
+        internal fun readMemCache(key: String): Speech? = synchronized(memCache) { memCache[key] }
+
+        internal fun putMemCache(key: String, speech: Speech) {
+            if (speech.samples.size > SAMPLE_RATE * 30) return
+            synchronized(memCache) { memCache[key] = speech }
         }
 
         @Synchronized
         private fun openIfNeeded(core: YuyueCore, dataDir: File): Loaded? {
-            if (!KokoroModel.canRun(dataDir)) return null
-            KokoroModel.register(core, dataDir)
             val dir = KokoroModel.folder(dataDir)
             loaded?.let { if (it.dirPath == dir.path) return it }
+            if (!KokoroModel.canRun(dataDir)) return null
+            KokoroModel.register(core, dataDir)
             loaded?.close()
             loaded = null
             return runCatching {
@@ -431,10 +460,13 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
         suspend fun synthesize(
             core: YuyueCore,
             dataDir: File,
+            cacheRoot: File,
+            cacheKey: String,
             speaker: KokoroSpeaker,
             text: String,
             language: String,
         ): Speech? = lock.withLock {
+            readMemCache(cacheKey)?.let { return@withLock it }
             val h = openIfNeeded(core, dataDir) ?: return@withLock null
             val sid = speaker.sid.toInt()
             if (sid !in 0 until h.voiceCount) return@withLock null
@@ -445,15 +477,17 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
             val chunks = ArrayList<FloatArray>(clauses.size)
             var total = 0
 
-            for (clause in clauses) {
-                coroutineContext.ensureActive()
+            for ((idx, clause) in clauses.withIndex()) {
+                if (idx == 0 || clauses.size > 2) {
+                    coroutineContext.ensureActive()
+                }
                 val inner = runCatching { core.kokoroTokens(clause, language) }.getOrDefault(emptyList())
                 if (inner.isEmpty()) continue
-                val clean = runClauseClean(core, env, h, inner, sid, 1.0f)
+                val clean = runClauseClean(env, h, inner, sid, 1.0f)
                     ?: run {
                         // Retry once with slight alignment/speed perturbation to recover from ARM INT8 STFT 0/0 or rail-pinning.
                         val nudged = if (inner.size < STYLE_MAX_LEN - 1) inner + listOf(inner.last()) else inner
-                        runClauseClean(core, env, h, nudged, sid, 1.015f)
+                        runClauseClean(env, h, nudged, sid, 1.015f)
                     }
                 if (clean != null && clean.isNotEmpty()) {
                     if (chunks.isNotEmpty()) total += CLAUSE_GAP_SAMPLES
@@ -474,11 +508,14 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
             val shorts = ShortArray(merged.size) {
                 (merged[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
             }
-            Speech(shorts, SAMPLE_RATE)
+            val speech = Speech(shorts, SAMPLE_RATE)
+            putMemCache(cacheKey, speech)
+            cacheScope.launch { writeCache(cacheRoot, cacheKey, speech) }
+            coroutineContext.ensureActive()
+            speech
         }
 
         private fun runClauseClean(
-            core: YuyueCore,
             env: OrtEnvironment,
             h: Loaded,
             inner: List<Long>,
@@ -514,36 +551,194 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
                 }
             }
             if (rawAudio.isEmpty()) return null
-            val norm = runCatching { core.kokoroPostprocess(rawAudio.asList(), SAMPLE_RATE.toUInt()) }
-                .getOrNull() ?: return null
-            return if (norm.isEmpty()) null else norm.toFloatArray()
+            val norm = postprocessPcm(rawAudio, SAMPLE_RATE)
+            return if (norm.isEmpty()) null else norm
         }
 
-        private fun cacheFile(cacheRoot: File, speakerId: String, language: String, text: String): File {
+        /**
+         * Zero-boxing primitive `FloatArray` port of `core/yuyue-core/src/drama/kokoro.rs::postprocess_pcm`,
+         * eliminating ~300,000 `java.lang.Float` allocations + UniFFI serialization per clause on Android.
+         */
+        internal fun postprocessPcm(samples: FloatArray, rate: Int): FloatArray {
+            val n = samples.size
+            if (n == 0 || rate <= 0) return FloatArray(0)
+
+            var nonFinite = 0
+            var railPinned = 0
+            var sum = 0.0
+            val clean = FloatArray(n)
+            for (i in 0 until n) {
+                val x = samples[i]
+                if (!x.isFinite()) {
+                    nonFinite++
+                    clean[i] = 0f
+                } else if (kotlin.math.abs(x) > 4.0f) {
+                    railPinned++
+                    clean[i] = 0f
+                } else {
+                    if (kotlin.math.abs(x) >= 0.995f) railPinned++
+                    sum += x.toDouble()
+                    clean[i] = x
+                }
+            }
+            if (nonFinite * 20 > n || (n >= 1200 && railPinned * 10 > n * 3)) {
+                return FloatArray(0)
+            }
+
+            val mean = (sum / n.toDouble()).toFloat()
+            for (i in 0 until n) clean[i] -= mean
+
+            val rateF = rate.toDouble()
+            if (rate >= 1_000) {
+                applyHighpass(clean, rateF, 65.0)
+            }
+            if (rate >= 20_000) {
+                applyNotch(clean, rateF, rateF / 5.0, 16.0)
+                applyNotch(clean, rateF, 2.0 * rateF / 5.0, 16.0)
+            }
+
+            var peak = 0f
+            for (x in clean) {
+                val a = kotlin.math.abs(x)
+                if (a.isFinite() && a > peak) peak = a
+            }
+            if (peak < 1e-6f) return FloatArray(0)
+
+            val thresh = peak * 0.008f
+            var first = 0
+            while (first < n && kotlin.math.abs(clean[first]) <= thresh) first++
+            if (first >= n) first = 0
+            var last = n - 1
+            while (last >= 0 && kotlin.math.abs(clean[last]) <= thresh) last--
+            if (last < 0) last = n - 1
+
+            val pad = rate / 20
+            val s = (first - pad).coerceAtLeast(0)
+            val e = (last + 1 + pad).coerceAtMost(n)
+            if (e <= s) return FloatArray(0)
+            val out = clean.copyOfRange(s, e)
+
+            val fade = minOf(out.size / 2, (rate * 8) / 1000)
+            if (fade > 0) {
+                val outLen = out.size
+                for (i in 0 until fade) {
+                    val w = (0.5 * (1.0 - kotlin.math.cos(Math.PI * i.toDouble() / fade.toDouble()))).toFloat()
+                    out[i] *= w
+                    out[outLen - 1 - i] *= w
+                }
+            }
+
+            var sumSq = 0.0
+            var active = 0
+            var slicePeak = 0f
+            for (x in out) {
+                val a = kotlin.math.abs(x)
+                if (a > slicePeak) slicePeak = a
+                if (a > 1e-3f) {
+                    val d = x.toDouble()
+                    sumSq += d * d
+                    active++
+                }
+            }
+            if (slicePeak < 1e-6f) return FloatArray(0)
+            val rms = if (active >= 64) {
+                kotlin.math.sqrt(sumSq / active.toDouble()).toFloat()
+            } else {
+                var totalSq = 0.0
+                for (x in out) {
+                    val d = x.toDouble()
+                    totalSq += d * d
+                }
+                kotlin.math.sqrt(totalSq / out.size.toDouble()).toFloat()
+            }
+            if (rms < 1e-6f) return out
+
+            var gain = minOf(0.10f / rms, 4.5f)
+            if (slicePeak * gain > 0.891f) {
+                gain = 0.891f / slicePeak
+            }
+            for (i in out.indices) {
+                out[i] = (out[i] * gain).coerceIn(-0.98f, 0.98f)
+            }
+            return out
+        }
+
+        private fun applyBiquad(samples: FloatArray, b0: Double, b1: Double, b2: Double, a1: Double, a2: Double) {
+            var x1 = 0.0
+            var x2 = 0.0
+            var y1 = 0.0
+            var y2 = 0.0
+            for (i in samples.indices) {
+                val x = samples[i].toDouble()
+                val y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+                x2 = x1
+                x1 = x
+                y2 = y1
+                y1 = y
+                samples[i] = y.toFloat()
+            }
+        }
+
+        private fun applyHighpass(samples: FloatArray, rate: Double, fc: Double) {
+            if (rate <= 0.0 || fc <= 0.0 || fc >= rate * 0.45) return
+            val w0 = 2.0 * Math.PI * fc / rate
+            val cosw = kotlin.math.cos(w0)
+            val sinw = kotlin.math.sin(w0)
+            val alpha = sinw / (2.0 * 0.70710678118654752440)
+            val a0 = 1.0 + alpha
+            val b0 = ((1.0 + cosw) * 0.5) / a0
+            val b1 = (-(1.0 + cosw)) / a0
+            val b2 = b0
+            val a1 = (-2.0 * cosw) / a0
+            val a2 = (1.0 - alpha) / a0
+            applyBiquad(samples, b0, b1, b2, a1, a2)
+        }
+
+        private fun applyNotch(samples: FloatArray, rate: Double, fc: Double, q: Double) {
+            if (rate <= 0.0 || fc <= 0.0 || fc >= rate * 0.49 || q <= 0.0) return
+            val w0 = 2.0 * Math.PI * fc / rate
+            val cosw = kotlin.math.cos(w0)
+            val sinw = kotlin.math.sin(w0)
+            val alpha = sinw / (2.0 * q)
+            val a0 = 1.0 + alpha
+            val b0 = 1.0 / a0
+            val b1 = (-2.0 * cosw) / a0
+            val b2 = b0
+            val a1 = b1
+            val a2 = (1.0 - alpha) / a0
+            applyBiquad(samples, b0, b1, b2, a1, a2)
+        }
+
+        internal fun cacheKey(speakerId: String, language: String, text: String): String {
             val md = MessageDigest.getInstance("SHA-256")
             md.update("kokoro-v1_1-v2|$speakerId|$language|$text".toByteArray())
-            val hex = md.digest().take(16).joinToString("") { "%02x".format(it) }
-            return File(cacheRoot, "kokoro/$hex.pcm")
+            return md.digest().take(16).joinToString("") { "%02x".format(it) }
         }
 
-        fun readCache(cacheRoot: File, speakerId: String, language: String, text: String): Speech? {
-            val f = cacheFile(cacheRoot, speakerId, language, text)
+        private fun cacheFile(cacheRoot: File, cacheKey: String): File =
+            File(cacheRoot, "kokoro/$cacheKey.pcm")
+
+        fun readCache(cacheRoot: File, cacheKey: String): Speech? {
+            val f = cacheFile(cacheRoot, cacheKey)
             if (!f.isFile) return null
             val bytes = runCatching { f.readBytes() }.getOrNull() ?: return null
             if (bytes.size < 4 || bytes.size % 2 != 0) return null
-            runCatching { f.setLastModified(System.currentTimeMillis()) }
+            cacheScope.launch { runCatching { f.setLastModified(System.currentTimeMillis()) } }
             val sb = java.nio.ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
             val shorts = ShortArray(sb.remaining()).also { sb.get(it) }
             return Speech(shorts, SAMPLE_RATE)
         }
 
-        fun writeCache(cacheRoot: File, speakerId: String, language: String, text: String, speech: Speech) {
+        @Synchronized
+        fun writeCache(cacheRoot: File, cacheKey: String, speech: Speech) {
             runCatching {
-                val f = cacheFile(cacheRoot, speakerId, language, text)
+                val f = cacheFile(cacheRoot, cacheKey)
                 f.parentFile?.mkdirs()
-                val bb = java.nio.ByteBuffer.allocate(speech.samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-                bb.asShortBuffer().put(speech.samples)
-                f.writeBytes(bb.array())
+                if (!f.isFile) {
+                    val bb = java.nio.ByteBuffer.allocate(speech.samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+                    bb.asShortBuffer().put(speech.samples)
+                    f.writeBytes(bb.array())
+                }
                 if (++writes % 24 == 0) {
                     CardVoice.trimFolderToBytes(f.parentFile!!, MAX_CACHE_BYTES)
                 }

@@ -73,15 +73,19 @@ final class Player {
         didSet {
             guard stepMode != oldValue else { return }
             UserDefaults.standard.set(stepMode, forKey: Self.stepModeKey)
+            onStepModeChanged?(stepMode)
             if stepMode {
                 if loop { loop = false }
                 if pauseAfter != .off { pauseAfter = .off }
                 if state == .playing || state == .loading {
-                    dropStaged()
+                    pruneStagedForStepMode()
                     render()
                 }
             } else {
                 preRenderedNext = nil
+                if state == .playing || state == .loading {
+                    render()
+                }
             }
         }
     }
@@ -91,6 +95,8 @@ final class Player {
     @ObservationIgnored private var lastCompletedDurationMs: Double = 0
     /// Pre-rendered next sentence stashed across a step-mode pause for zero-latency Next playback.
     @ObservationIgnored private var preRenderedNext: Line?
+    /// Most recently played sentence buffer, kept so ReplayCurrent (← / Space at sentence end) replays in 0ms.
+    @ObservationIgnored private var lastPlayedLine: Line?
 
     /// 单句循环: reads the same sentence over and over — or, with `loopTo`, a few sentences
     /// (from where it was when the end was chosen, to that end).
@@ -193,6 +199,8 @@ final class Player {
     @ObservationIgnored var onSmartRewind: (() -> Void)?
     /// The listener explicitly jumped to another sentence (skip / skipExtra).
     @ObservationIgnored var onSkip: (() -> Void)?
+    /// Notifies the reader WebView when step-by-sentence mode toggles so mouse sentence taps fire without delay.
+    @ObservationIgnored var onStepModeChanged: ((Bool) -> Void)?
 
     @ObservationIgnored private let detail: BookDetail
     /// 《书名》, for the 换声音 panel's 试听 line.
@@ -223,6 +231,7 @@ final class Player {
     /// Whether the first queued sentence has started.
     @ObservationIgnored private var started = false
     @ObservationIgnored private var nextToRender: Spot?
+    @ObservationIgnored private var renderingSpot: Spot?
     @ObservationIgnored private var rendering: Task<Void, Never>?
     /// Seconds of the playing sentence's audio heard before the last resume.
     @ObservationIgnored private var heard: Double = 0
@@ -315,6 +324,7 @@ final class Player {
                 guard let self else { return }
                 self.readyOfflineVoice = nil
                 self.preRenderedNext = nil
+                self.lastPlayedLine = nil
                 self.voices.removeAll()
                 self.sectionLayers.removeAll()
                 LiveCastCache.shared.invalidate(book: self.detail.summary.id)
@@ -352,6 +362,13 @@ final class Player {
             MainActor.assumeIsolated { self?.extendSleep() }
         })
         #endif
+        if let ctx = LiveVoiceModel.context, KokoroModel.installed(ctx.dataDir) {
+            let coreRef = ctx.core
+            let dirRef = ctx.dataDir
+            Task.detached(priority: .utility) {
+                await KokoroEngine.shared.prewarm(core: coreRef, dataDir: dirRef)
+            }
+        }
     }
 
     @ObservationIgnored private var ttsTrackedForRun = false
@@ -370,13 +387,38 @@ final class Player {
         pausedAt = nil
         pausedAtSentenceEnd = false
         if case .until(let date, _) = sleep, date <= Date() { sleep = .off }
+        let cachedCurrent = queued.first(where: { $0.extra == nil }) ?? lastPlayedLine
         let cachedNext = preRenderedNext
-        reset()
-        ttsTrackedForRun = false
-        startWord = word.map { (Spot(section: position.section, sentence: Int(position.sentence)), $0) }
-        guard let start = first(from: Spot(section: position.section, sentence: Int(position.sentence))) else {
+            ?? staged.first(where: { $0.extra == nil })
+            ?? queued.dropFirst().first(where: { $0.extra == nil })
+        let targetSpot = first(from: Spot(section: position.section, sentence: Int(position.sentence)))
+        guard let start = targetSpot else {
             return stop()
         }
+
+        // If the listener pressed Next while `start` is already mid-synthesis in `rendering`,
+        // keep that in-flight synthesis task alive instead of cancelling and restarting from 0%.
+        if word == nil, !paused, rendering != nil, renderingSpot == start,
+           cachedNext?.spot != start, cachedCurrent?.spot != start {
+            stopAudioOnly()
+            lastPlayedLine = cachedCurrent
+            ttsTrackedForRun = false
+            startWord = nil
+            if thermalState != .critical { thermalNotice = nil }
+            spot = start
+            nextToRender = start
+            state = .loading
+            claimRemote()
+            loadArtwork()
+            updateNowPlaying()
+            onSentence?(start, 0, 0, false)
+            return
+        }
+
+        reset()
+        lastPlayedLine = cachedCurrent
+        ttsTrackedForRun = false
+        startWord = word.map { (Spot(section: position.section, sentence: Int(position.sentence)), $0) }
         if !paused {
             let startLang = language(of: start.section)
             if !narrated {
@@ -405,6 +447,16 @@ final class Player {
         if word == nil, let cachedNext, cachedNext.spot == start {
             nextToRender = after(start)
             schedule(cachedNext)
+        } else if word == nil, let cachedCurrent, cachedCurrent.spot == start {
+            nextToRender = after(start)
+            schedule(cachedCurrent)
+            if let cachedNext, cachedNext.spot == nextToRender {
+                nextToRender = after(cachedNext.spot)
+                schedule(cachedNext)
+            }
+        } else {
+            // Immediately move highlight, live subtitle, and page follow (< 16ms) while synthesizing.
+            onSentence?(start, 0, 0, false)
         }
         render()
     }
@@ -494,6 +546,7 @@ final class Player {
         cancelFetchAhead()
         RecordingFetch.shared.stopReadingDrama(bookID: detail.summary.id)
         reset()
+        lastPlayedLine = nil
         sectionLayers.removeAll()
         voices.removeAll()
         readyOfflineVoice = nil
@@ -691,12 +744,32 @@ final class Player {
         fetchingAhead = nil
     }
 
+    private func stopAudioOnly() {
+        generation += 1
+        extraPlaying = nil
+        syncTask?.cancel()
+        syncTask = nil
+        node.stop()
+        scheduledFrames = 0
+        queued = []
+        staged = []
+        preRenderedNext = nil
+        started = false
+        heard = 0
+        resumedAt = nil
+        lastReportSpot = nil
+        lastReportElapsedMs = 0
+        lastReportAt = nil
+        lastReportPlaying = false
+    }
+
     private func reset() {
         generation += 1
         renderToken += 1
         extraPlaying = nil
         rendering?.cancel()
         rendering = nil
+        renderingSpot = nil
         cancelFetchAhead()
         syncTask?.cancel()
         syncTask = nil
@@ -722,6 +795,7 @@ final class Player {
         renderToken += 1
         rendering?.cancel()
         rendering = nil
+        renderingSpot = nil
         cancelFetchAhead()
         staged = []
         preRenderedNext = nil
@@ -729,6 +803,30 @@ final class Player {
             nextToRender = last.extra?.place == .head ? last.spot : after(last.spot)
         } else {
             nextToRender = spot
+        }
+    }
+
+    /// Keeps an already-rendered N+1 sentence when toggling step-by-sentence mode on, discarding anything beyond it.
+    private func pruneStagedForStepMode() {
+        let immediateNext: Spot? = if let last = queued.last {
+            last.extra?.place == .head ? last.spot : after(last.spot)
+        } else {
+            spot
+        }
+        if let want = immediateNext, let keep = staged.first(where: { $0.extra == nil && $0.spot == want }) {
+            renderToken += 1
+            rendering?.cancel()
+            rendering = nil
+            renderingSpot = nil
+            cancelFetchAhead()
+            staged = [keep]
+            preRenderedNext = keep
+            nextToRender = after(want)
+        } else if rendering != nil, renderingSpot == immediateNext {
+            cancelFetchAhead()
+            staged = []
+        } else {
+            dropStaged()
         }
     }
 
@@ -811,11 +909,23 @@ final class Player {
     /// Renders sentences until enough are queued.
     private func render() {
         guard rendering == nil, state != .paused, state != .stopped else { return }
-        let generation = generation
         let token = renderToken
         rendering = Task(priority: .userInitiated) { [weak self] in
-            while let self, self.generation == generation, self.renderToken == token, let spot = self.nextToRender {
+            while let self, self.renderToken == token, let spot = self.nextToRender {
                 guard self.wantsMoreBuffered() else { break }
+                // Debounce background lookahead slightly when local ONNX voices are active so rapid
+                // ↑/↓/click stepping never contends on the serial ONNX session.
+                if !self.queued.isEmpty, !self.narrated,
+                   self.buffering == .kokoro || self.buffering == .voiceCard {
+                    try? await Task.sleep(for: .milliseconds(120))
+                    guard !Task.isCancelled, self.renderToken == token, self.wantsMoreBuffered(), self.nextToRender == spot else { break }
+                }
+                self.renderingSpot = spot
+                defer {
+                    if self.renderToken == token, self.renderingSpot == spot {
+                        self.renderingSpot = nil
+                    }
+                }
                 let language = self.language(of: spot.section)
                 if self.thermalState == .critical {
                     if self.thermalNotice == nil {
@@ -837,7 +947,7 @@ final class Player {
                         if self.wantHead || !guide.settings.headTail {
                             self.wantHead = false
                             if let clip = await Self.clip(recording, head.t0, head.t1) {
-                                guard self.generation == generation, self.renderToken == token else { return }
+                                guard self.renderToken == token else { return }
                                 self.schedule(Line(spot: spot, speech: clip, extra: head))
                             }
                         } else {
@@ -877,7 +987,7 @@ final class Player {
                             speech = try await Self.playLive(self.core, dir, book: self.detail.summary.id, spot, language: language, narrator: chosenNarrator)
                         }
                     } catch {
-                        if error is CancellationError || Task.isCancelled || self.generation != generation || self.renderToken != token { return }
+                        if error is CancellationError || Task.isCancelled || self.renderToken != token { return }
                         self.failed(String(localized: "朗读出错了（\(error.localizedDescription)）"))
                         return
                     }
@@ -902,7 +1012,7 @@ final class Player {
                             segPlan = nil
                         }
                     } catch {
-                        if error is CancellationError || Task.isCancelled || self.generation != generation || self.renderToken != token { return }
+                        if error is CancellationError || Task.isCancelled || self.renderToken != token { return }
                         self.failed(String(localized: "朗读出错了（\(error.localizedDescription)）"))
                         return
                     }
@@ -919,7 +1029,7 @@ final class Player {
                                 )
                             }
                         } catch {
-                            if error is CancellationError || Task.isCancelled || self.generation != generation || self.renderToken != token { return }
+                            if error is CancellationError || Task.isCancelled || self.renderToken != token { return }
                             self.failed(String(localized: "朗读出错了（\(error.localizedDescription)）"))
                             return
                         }
@@ -928,7 +1038,7 @@ final class Player {
                         do {
                             chosenVoice = try customScriptVoice ?? self.resolveVoiceForPlayback(for: language)
                         } catch {
-                            if error is CancellationError || Task.isCancelled || self.generation != generation || self.renderToken != token { return }
+                            if error is CancellationError || Task.isCancelled || self.renderToken != token { return }
                             self.failed(error.localizedDescription)
                             return
                         }
@@ -950,7 +1060,7 @@ final class Player {
                             }
                         } catch {
                             // Another voice chosen, or a jump: this sentence was called off, nothing failed.
-                            if error is CancellationError || Task.isCancelled || self.generation != generation || self.renderToken != token { return }
+                            if error is CancellationError || Task.isCancelled || self.renderToken != token { return }
                             // 不静默切换成其他声音，明确停下并告知用户原因，由用户决定重试或换声音。
                             self.failed(String(localized: "朗读出错了（\(error.localizedDescription)）"))
                             return
@@ -958,19 +1068,20 @@ final class Player {
                     }
                     speech = speech?.trimmingExcessTrailingSilence()
                 }
-                guard self.generation == generation, self.renderToken == token else { return }
+                guard self.renderToken == token else { return }
                 self.nextToRender = self.after(spot)
                 // A sentence with nothing to say (a lone dash, say) is skipped.
                 if let speech { self.schedule(Line(spot: spot, speech: speech)) }
                 // The recording's own talk after it, when it's played.
                 if self.narrated, let recording = self.recording, let e = self.guide?.extra(after: spot.section, spot.sentence),
                    let clip = await Self.clip(recording, e.t0, e.t1) {
-                    guard self.generation == generation, self.renderToken == token else { return }
+                    guard self.renderToken == token else { return }
                     self.schedule(Line(spot: spot, speech: clip, extra: e))
                 }
             }
-            guard let self, self.generation == generation, self.renderToken == token else { return }
+            guard let self, self.renderToken == token else { return }
             self.rendering = nil
+            self.renderingSpot = nil
             // The book is over once the last sentence has played.
             if self.queued.isEmpty && self.staged.isEmpty && self.nextToRender == nil && self.state == .loading { self.stop() }
         }
@@ -1055,9 +1166,15 @@ final class Player {
         } else {
             line
         }
-        if stepMode, !narrated, !queued.isEmpty, line.extra == nil {
-            // Next can be pressed before the playing sentence reaches its end.
-            preRenderedNext = line
+        if stepMode, !narrated, line.extra == nil {
+            if state == .paused && pausedAtSentenceEnd {
+                preRenderedNext = line
+                return
+            }
+            if !queued.isEmpty {
+                // Next can be pressed before the playing sentence reaches its end.
+                preRenderedNext = line
+            }
         }
         staged.append(line)
         let wasEmpty = queued.isEmpty
@@ -1167,9 +1284,16 @@ final class Player {
     /// Pauses in place at the end of a completed sentence (step-by-sentence mode):
     /// cursor and full ink highlight stay on `done`, while any already-rendered next sentence is kept warm.
     private func pauseAtEnd(of done: Spot, durationMs: Double) {
+        let completedCurrent = queued.first(where: { $0.extra == nil && $0.spot == done }) ?? lastPlayedLine
         let cachedNext = staged.first(where: { $0.extra == nil })
-        reset()
-        preRenderedNext = cachedNext
+        if cachedNext == nil, rendering != nil {
+            // Short sentence ended while N+1 is still synthesizing: let N+1 finish into `preRenderedNext`.
+            stopAudioOnly()
+        } else {
+            reset()
+            preRenderedNext = cachedNext
+        }
+        lastPlayedLine = completedCurrent
         spot = done
         nextToRender = done
         pausedAtSentenceEnd = true
@@ -1388,6 +1512,7 @@ final class Player {
     func rolesChanged() {
         script.roles?.reload()
         sectionLayers.removeAll()
+        lastPlayedLine = nil
         LiveCastCache.shared.invalidate(book: detail.summary.id)
         dropStaged()
         render()
@@ -1426,6 +1551,7 @@ final class Player {
     /// The words changed (替换规则): sentences not yet rendered are read anew.
     func textsChanged() {
         texts = [:]
+        lastPlayedLine = nil
         if stepMode {
             dropStaged()
             render()

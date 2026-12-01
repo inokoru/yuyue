@@ -27,6 +27,7 @@ const DOUBLE_CLICK_MS = 280;
 let content: HTMLElement;
 let down: Down | null = null;
 let pending: number | null = null;
+let stepDoubleGuard: number | null = null;
 let isScrollAnimating: () => boolean = () => false;
 
 const now = (): number => (window.performance && performance.now ? performance.now() : Date.now());
@@ -105,11 +106,22 @@ function onDown(e: PointerEvent): void {
       clearTimeout(pending);
       pending = null;
     }
+    if (stepDoubleGuard != null) {
+      clearTimeout(stepDoubleGuard);
+      stepDoubleGuard = null;
+    }
     return;
   }
   // A fresh primary press replaces any stale `down` whose pointerup/pointercancel was
   // swallowed by the host scroll view or native gesture, instead of dropping this tap.
   down = null;
+  if (stepDoubleGuard != null) {
+    clearTimeout(stepDoubleGuard);
+    stepDoubleGuard = null;
+    const target = e.target as Element | null;
+    post({ type: 'doubleTap', sentence: sentenceAt(target, e.clientX, e.clientY), x: Math.round(e.clientX), y: Math.round(e.clientY) });
+    return;
+  }
   if (pending != null) {
     // Second press of a double click: drop the first tap. In a book read in another language
     // a double click translates the sentence (双击一句只翻这一句).
@@ -181,8 +193,16 @@ function onUp(e: PointerEvent): void {
     word: link ? null : wordAt(e.clientX, e.clientY),
   };
   // Touch taps fire at once unless foreign-language lookup is active (where double-tapping a
-  // sentence translates it); mouse taps on sentences wait out double-click word selection.
-  if (!link && msg.sentence != null && (d.type === 'mouse' || translatesOnDoubleTap())) {
+  // sentence translates it). In step-by-sentence read-aloud mode (`data-yy-step="1"`), mouse clicks
+  // on sentences also fire immediately (0ms) so jumping between sentences has zero double-click lag.
+  const stepImmediate =
+    root.getAttribute('data-yy-step') === '1' && d.type === 'mouse' && !translatesOnDoubleTap();
+  if (!link && msg.sentence != null && stepImmediate) {
+    post(msg);
+    stepDoubleGuard = window.setTimeout(() => {
+      stepDoubleGuard = null;
+    }, DOUBLE_CLICK_MS);
+  } else if (!link && msg.sentence != null && (d.type === 'mouse' || translatesOnDoubleTap())) {
     pending = window.setTimeout(() => {
       pending = null;
       if (!hasSelection()) post(msg);

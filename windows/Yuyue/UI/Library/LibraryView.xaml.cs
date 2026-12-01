@@ -2032,12 +2032,19 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         _library.SystemIntegration.IsPlayingTitle(book.Title)
         || string.Equals(App.CurrentApp.GetActiveAudioBookId(), book.Id, StringComparison.OrdinalIgnoreCase);
 
+    private bool _lastReportedTabPlaying;
+
     private void OnPlaybackStateChanged()
     {
         DispatcherQueue.TryEnqueue(() =>
         {
             UpdateGlobalNowPlayingDock();
-            TabMetaChanged?.Invoke();
+            bool nowPlaying = IsAudioPlaying;
+            if (nowPlaying != _lastReportedTabPlaying)
+            {
+                _lastReportedTabPlaying = nowPlaying;
+                TabMetaChanged?.Invoke();
+            }
         });
     }
 

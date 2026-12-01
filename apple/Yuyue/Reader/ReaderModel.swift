@@ -322,6 +322,10 @@ final class ReaderModel {
             loadFlags()
             let rate = UserDefaults.standard.float(forKey: Self.rateKey)
             if rate > 0 { player.rate = rate }
+            pager.stepMode = player.stepMode
+            player.onStepModeChanged = { [weak self] on in
+                self?.pager.stepMode = on
+            }
             player.onSentence = { [weak self] spot, duration, elapsed, playing in
                 self?.pager.isReadingAloud = playing
                 self?.reading(spot, durationMs: duration, elapsedMs: elapsed, playing: playing)

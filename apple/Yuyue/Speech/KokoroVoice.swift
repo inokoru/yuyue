@@ -474,9 +474,14 @@ actor KokoroEngine {
     static let shared = KokoroEngine()
 
     private static let clauseGapSamples = Int(0.10 * 24_000)
+    private static let maxCacheBytes = 180 * 1024 * 1024
+    private static let maxMemCacheEntries = 8
 
     private var openDir: URL?
     private nonisolated(unsafe) var handle: OpaquePointer?
+    private var memCache: [String: [Float]] = [:]
+    private var memOrder: [String] = []
+    private var writesSinceTrim = 0
 
     deinit {
         if let handle {
@@ -490,6 +495,12 @@ actor KokoroEngine {
             self.handle = nil
             self.openDir = nil
         }
+        memCache.removeAll()
+        memOrder.removeAll()
+    }
+
+    func prewarm(core: YuyueCore, dataDir: URL) {
+        _ = ensureSession(core: core, dataDir: dataDir)
     }
 
     func synthesize(
@@ -501,7 +512,12 @@ actor KokoroEngine {
     ) throws -> [Float]? {
         try Task.checkCancellation()
         let cacheURL = Self.cacheFile(speakerID: speaker.id, lang: language, text: text)
+        let memKey = cacheURL.lastPathComponent
+        if let hit = memCache[memKey] {
+            return hit
+        }
         if let cached = Self.readPCM(cacheURL) {
+            storeMemCache(key: memKey, samples: cached)
             return cached
         }
         guard let ort = ensureSession(core: core, dataDir: dataDir) else { return nil }
@@ -509,8 +525,10 @@ actor KokoroEngine {
         let clauses = core.kokoroClauses(text: text, lang: language)
         guard !clauses.isEmpty else { return nil }
         var out: [Float] = []
-        for clause in clauses {
-            try Task.checkCancellation()
+        for (idx, clause) in clauses.enumerated() {
+            if idx == 0 || clauses.count > 2 {
+                try Task.checkCancellation()
+            }
             let tokens = core.kokoroTokens(text: clause, lang: language)
             guard !tokens.isEmpty else { continue }
             guard let chunk = Self.runClause(ort: ort, tokens: tokens, sid: Int32(speaker.sid), speed: 1.0) else {
@@ -531,17 +549,37 @@ actor KokoroEngine {
             out.append(contentsOf: clean)
         }
         guard !out.isEmpty else { return nil }
-        Self.writePCM(out, to: cacheURL)
+        storeMemCache(key: memKey, samples: out)
+        writesSinceTrim += 1
+        let shouldTrim = writesSinceTrim >= 24
+        if shouldTrim { writesSinceTrim = 0 }
+        let samplesToWrite = out
+        Task.detached(priority: .utility) {
+            Self.writePCM(samplesToWrite, to: cacheURL, trimDir: shouldTrim)
+        }
+        try Task.checkCancellation()
         return out
     }
 
+    private func storeMemCache(key: String, samples: [Float]) {
+        guard samples.count <= 24_000 * 30 else { return }
+        if memCache[key] == nil {
+            memOrder.append(key)
+            while memOrder.count > Self.maxMemCacheEntries {
+                let old = memOrder.removeFirst()
+                memCache.removeValue(forKey: old)
+            }
+        }
+        memCache[key] = samples
+    }
+
     private func ensureSession(core: YuyueCore, dataDir: URL) -> OpaquePointer? {
-        guard !KokoroModel.deviceUnsupported, KokoroModel.installed(dataDir) else { return nil }
-        KokoroModel.register(core, dataDir)
         let dir = KokoroModel.folder(dataDir)
         if let handle, openDir == dir {
             return handle
         }
+        guard !KokoroModel.deviceUnsupported, KokoroModel.installed(dataDir) else { return nil }
+        KokoroModel.register(core, dataDir)
         if let handle {
             yy_ort_kokoro_close(handle)
             self.handle = nil
@@ -591,11 +629,32 @@ actor KokoroEngine {
         return out
     }
 
-    nonisolated private static func writePCM(_ samples: [Float], to url: URL) {
+    nonisolated private static func writePCM(_ samples: [Float], to url: URL, trimDir: Bool = false) {
         let dir = url.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let data = samples.withUnsafeBufferPointer { Data(buffer: $0) }
-        try? data.write(to: url, options: .atomic)
+        let fm = FileManager.default
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        if !fm.fileExists(atPath: url.path(percentEncoded: false)) {
+            let data = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+            try? data.write(to: url, options: .atomic)
+        }
+        guard trimDir,
+              let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey])
+        else { return }
+        var entries: [(url: URL, size: Int, date: Date)] = []
+        var total = 0
+        for u in urls {
+            guard let vals = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+                  let size = vals.fileSize else { continue }
+            total += size
+            entries.append((u, size, vals.contentModificationDate ?? .distantPast))
+        }
+        guard total > maxCacheBytes else { return }
+        let target = maxCacheBytes * 9 / 10
+        for item in entries.sorted(by: { $0.date < $1.date }) {
+            try? fm.removeItem(at: item.url)
+            total -= item.size
+            if total <= target { break }
+        }
     }
 }
 

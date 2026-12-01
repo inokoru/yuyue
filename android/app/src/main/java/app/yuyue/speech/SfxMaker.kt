@@ -44,7 +44,7 @@ object SfxMaker {
             data
         }
         val (samples, rate) = wav(bytes) ?: return@withContext null
-        core.dramaResample(samples.toList(), rate.toUInt()).toFloatArray()
+        BookRoles.resampleFloatTo48k(samples, rate)
     }
 
     /** A WAV's samples (16-bit or float, channels averaged) and rate. */

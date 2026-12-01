@@ -1,10 +1,14 @@
 #include "ort_shim.h"
 
 #include <TargetConditionals.h>
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <onnxruntime/onnxruntime_c_api.h>
 
 struct YYOrtZipVoice {
@@ -32,8 +36,10 @@ static int open_voice_session(const OrtApi *api, OrtEnv *env, const char *path,
     int32_t threads = num_threads > 0 ? num_threads : 2;
     (void)check_ok(api, api->SetIntraOpNumThreads(options, threads));
     (void)check_ok(api, api->SetInterOpNumThreads(options, 1));
+#if TARGET_OS_IOS
     (void)check_ok(api, api->DisableCpuMemArena(options));
     (void)check_ok(api, api->DisableMemPattern(options));
+#endif
     (void)check_ok(api, api->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL));
 
     int opened = 0;
@@ -306,6 +312,9 @@ struct YYOrtKokoro {
     OrtSession *sess;
     OrtMemoryInfo *mem;
     char *voices_path;
+    const float *voices_mmap;
+    size_t voices_mmap_len;
+    int32_t voice_count;
 };
 
 YYOrtKokoro *yy_ort_kokoro_open(const char *model_path,
@@ -326,9 +335,26 @@ YYOrtKokoro *yy_ort_kokoro_open(const char *model_path,
         return NULL;
     }
 
+    int fd = open(voices_path, O_RDONLY);
+    if (fd >= 0) {
+        struct stat st;
+        if (fstat(fd, &st) == 0 && st.st_size >= (off_t)(510 * 256 * sizeof(float))) {
+            void *mapped = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+            if (mapped != MAP_FAILED) {
+                h->voices_mmap = (const float *)mapped;
+                h->voices_mmap_len = (size_t)st.st_size;
+                h->voice_count = (int32_t)(h->voices_mmap_len / (510UL * 256UL * sizeof(float)));
+            }
+        }
+        close(fd);
+    }
+    if (h->voice_count <= 0) {
+        h->voice_count = 103;
+    }
+
     if (!check_ok(api, api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "yuyue-kokoro", &h->env)) ||
         !check_ok(api, api->CreateCpuMemoryInfo(OrtDeviceAllocator, OrtMemTypeDefault, &h->mem)) ||
-        !open_voice_session(api, h->env, model_path, num_threads, 0, &h->sess)) {
+        !open_voice_session(api, h->env, model_path, num_threads, 1, &h->sess)) {
         yy_ort_kokoro_close(h);
         return NULL;
     }
@@ -343,6 +369,9 @@ void yy_ort_kokoro_close(YYOrtKokoro *h) {
         if (h->mem) api->ReleaseMemoryInfo(h->mem);
         if (h->env) api->ReleaseEnv(h->env);
     }
+    if (h->voices_mmap && h->voices_mmap != (const float *)MAP_FAILED && h->voices_mmap_len > 0) {
+        munmap((void *)h->voices_mmap, h->voices_mmap_len);
+    }
     free(h->voices_path);
     free(h);
 }
@@ -353,7 +382,7 @@ int yy_ort_kokoro_synth(YYOrtKokoro *h,
                         int32_t sid,
                         float speed,
                         YYKokoroAudio *out) {
-    if (!h || !tokens || n_tokens <= 0 || sid < 0 || sid >= 103 || !out) {
+    if (!h || !tokens || n_tokens <= 0 || sid < 0 || sid >= h->voice_count || !out) {
         return -1;
     }
     memset(out, 0, sizeof(YYKokoroAudio));
@@ -367,18 +396,23 @@ int yy_ort_kokoro_synth(YYOrtKokoro *h,
     memcpy(padded + 1, tokens, (size_t)inner_len * sizeof(int64_t));
 
     float style[256];
-    FILE *vf = fopen(h->voices_path, "rb");
-    if (!vf) {
-        free(padded);
-        return -1;
-    }
-    long byte_off = ((long)sid * 510L + (long)inner_len) * 256L * (long)sizeof(float);
-    if (fseek(vf, byte_off, SEEK_SET) != 0 || fread(style, sizeof(float), 256, vf) != 256) {
+    size_t elem_off = ((size_t)sid * 510UL + (size_t)inner_len) * 256UL;
+    if (h->voices_mmap && (elem_off + 256UL) * sizeof(float) <= h->voices_mmap_len) {
+        memcpy(style, h->voices_mmap + elem_off, sizeof(style));
+    } else {
+        FILE *vf = fopen(h->voices_path, "rb");
+        if (!vf) {
+            free(padded);
+            return -1;
+        }
+        long byte_off = (long)(elem_off * sizeof(float));
+        if (fseek(vf, byte_off, SEEK_SET) != 0 || fread(style, sizeof(float), 256, vf) != 256) {
+            fclose(vf);
+            free(padded);
+            return -1;
+        }
         fclose(vf);
-        free(padded);
-        return -1;
     }
-    fclose(vf);
 
     OrtValue *v_tok = NULL, *v_sty = NULL, *v_spd = NULL, *v_out = NULL;
     int64_t tok_shape[2] = {1, padded_len};

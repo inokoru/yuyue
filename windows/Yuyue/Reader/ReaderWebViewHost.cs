@@ -317,6 +317,9 @@ public sealed class ReaderWebViewHost : IDisposable
     public Task SetPlayingAsync(bool playing) =>
         CallAsync($"window.yy && window.yy.setPlaying({(playing ? "true" : "false")});");
 
+    public Task SetStepModeAsync(bool on) =>
+        CallAsync($"window.yy && window.yy.setStepMode({(on ? "true" : "false")});");
+
     public Task SetUiAsync(string ui)
     {
         var escaped = JsonSerializer.Serialize(ui == "en" ? "en" : "zh");

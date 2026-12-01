@@ -10,6 +10,8 @@ internal sealed class PrefetchedClip<T> where T : class, IDisposable
 
     public bool IsReady => _task.IsCompletedSuccessfully && _task.Result is not null;
 
+    public Task Completion => _task;
+
     public async Task<T?> TakeAsync(CancellationToken playback)
     {
         using (_cancellation)
