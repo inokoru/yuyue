@@ -567,10 +567,12 @@ private fun TabBar(
     Column(Modifier.fillMaxWidth().then(barBg)) {
         Box(Modifier.fillMaxWidth().height(YY.s(0.5f)).background(YY.c.line))
         playing()
-        // 35px under the tabs, the system's handle included.
-        val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        // Clear the system navigation bar (0 on hardware-key phones or hidden gesture bars) plus 7dp of breathing room.
         Row(
-            Modifier.fillMaxWidth().padding(start = YY.s(4), end = YY.s(4), top = YY.s(5), bottom = maxOf(YY.s(35), inset + 7.dp)),
+            Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(start = YY.s(4), end = YY.s(4), top = YY.s(5), bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val placeIcon = chrome.icon
