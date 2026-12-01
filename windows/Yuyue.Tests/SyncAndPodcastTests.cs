@@ -29,6 +29,55 @@ public sealed class SyncAndPodcastTests
     }
 
     [Fact]
+    public void S3CoreSigningAndParsing_HandlesProvidersAndPagination()
+    {
+        var r2 = new S3Config(
+            "https://acct.r2.cloudflarestorage.com/",
+            "yuyue-books",
+            "AKIAIOSFODNN7EXAMPLE",
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "",
+            "语阅",
+            S3Addressing.Auto);
+        var resolved = YuyueCoreMethods.S3ResolveEndpoint(r2);
+        Assert.Equal("auto", resolved.Region);
+        Assert.False(resolved.VirtualHosted);
+        Assert.Equal("语阅", resolved.Prefix);
+
+        var listReq = YuyueCoreMethods.S3SignList(r2, null, 100u, 1_700_000_000L);
+        Assert.Equal("GET", listReq.Method);
+        Assert.Contains("list-type=2", listReq.Url);
+        Assert.Contains("prefix=%E8%AF%AD%E9%98%85%2F", listReq.Url);
+        using var httpReq = SyncService.S3SyncFolder.BuildRequest(listReq);
+        Assert.True(httpReq.Headers.Contains("Authorization"));
+        Assert.True(httpReq.Headers.Contains("x-amz-date"));
+        Assert.True(httpReq.Headers.Contains("x-amz-content-sha256"));
+
+        string xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+              <IsTruncated>true</IsTruncated>
+              <NextContinuationToken>next-tok</NextContinuationToken>
+              <Contents>
+                <Key>语阅/devA.yuyue-sync.json</Key>
+                <LastModified>2026-12-01T00:00:00.000Z</LastModified>
+                <ETag>"etagA"</ETag>
+                <Size>42</Size>
+              </Contents>
+            </ListBucketResult>
+            """;
+        var page = YuyueCoreMethods.S3ParseList(xml, "语阅");
+        Assert.Equal("next-tok", page.NextContinuationToken);
+        Assert.Single(page.Items);
+        Assert.Equal("devA.yuyue-sync.json", page.Items[0].Name);
+        Assert.Equal("etagA|2026-12-01T00:00:00.000Z|42", page.Items[0].Tag);
+
+        Assert.Equal(S3Addressing.Path, SyncService.ParseS3Addressing("path"));
+        Assert.Equal(S3Addressing.VirtualHosted, SyncService.ParseS3Addressing("virtual"));
+        Assert.Equal(S3Addressing.Auto, SyncService.ParseS3Addressing("auto"));
+    }
+
+    [Fact]
     public void MergeJsonObjectKeys_PreservesLocalAndAddsMissingRemoteEntries()
     {
         string local = """{"q1":{"answer":"local-a"},"q2":{"answer":"local-b"}}""";

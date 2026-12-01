@@ -31,6 +31,11 @@ struct PhoneSync: View {
                                 sync.method == .webdav ? (sync.webdav.map { $0.url.host() ?? $0.url.absoluteString } ?? "") : String(localized: "坚果云、群晖、Nextcloud…"))
                 }
                 .buttonStyle(.plain)
+                NavigationLink { PhoneS3(sync: sync) } label: {
+                    methodLabel(.s3, "cylinder.split.1x2", "S3",
+                                sync.method == .s3 ? (sync.s3?.bucket ?? "") : String(localized: "R2、MinIO、OSS、AWS S3…"))
+                }
+                .buttonStyle(.plain)
                 method(.googleDrive, "globe", "Google Drive",
                        GoogleAuth.clientID == nil ? String(localized: "适合跨 Android 同步 · 即将支持") : sync.method == .googleDrive ? (sync.googleEmail ?? String(localized: "已登录")) : String(localized: "用你自己的 Google 账号"))
                     .disabled(GoogleAuth.clientID == nil || signingIn)
@@ -109,6 +114,9 @@ struct PhoneSync: View {
                 if sync.isOn {
                     if failed, sync.method == .webdav {
                         NavigationLink { PhoneWebDAV(sync: sync, checkNow: true) } label: { Text("查一查") }
+                            .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
+                    } else if failed, sync.method == .s3 {
+                        NavigationLink { PhoneS3(sync: sync, checkNow: true) } label: { Text("查一查") }
                             .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
                     } else {
                         Button("立即同步") { sync.now() }
@@ -253,6 +261,7 @@ struct PhoneSync: View {
         guard sync.isOn else { return String(localized: "选择下方任一方式，跨设备同步进度、笔记与设置") }
         let place = switch sync.method {
         case .webdav: "WebDAV"
+        case .s3: "S3"
         case .googleDrive: "Google Drive"
         default: "iCloud"
         }
@@ -373,6 +382,154 @@ private struct PhoneWebDAV: View {
         checking = true
         Task {
             let result = await WebDAVCheck.run(account) { check = $0 }
+            check = result
+            checking = false
+            if result.passed { sync.keep(account) }
+        }
+    }
+}
+
+/// S3 (AWS Signature V4): 接入点, 存储桶, AccessKey ID, AccessKey Secret, 以及选填前缀/区域/寻址风格.
+private struct PhoneS3: View {
+    let sync: Sync
+    var checkNow = false
+    @Environment(\.dismiss) private var dismiss
+    @State private var endpoint = ""
+    @State private var bucket = ""
+    @State private var accessKeyID = ""
+    @State private var secretAccessKey = ""
+    @State private var prefix = String(localized: "语阅")
+    @State private var region = ""
+    @State private var addressing: S3Addressing = .auto
+    @State private var showSecret = false
+    @State private var check: WebDAVCheck?
+    @State private var checking = false
+
+    private var account: Sync.S3Account? {
+        let draft = Sync.S3Account(
+            endpoint: endpoint.trimmingCharacters(in: .whitespacesAndNewlines),
+            bucket: bucket.trimmingCharacters(in: .whitespacesAndNewlines),
+            accessKeyID: accessKeyID.trimmingCharacters(in: .whitespacesAndNewlines),
+            secretAccessKey: secretAccessKey.trimmingCharacters(in: .whitespacesAndNewlines),
+            region: region.trimmingCharacters(in: .whitespacesAndNewlines),
+            prefix: prefix.trimmingCharacters(in: CharacterSet(charactersIn: "/ \t\n\r")),
+            addressing: addressing
+        )
+        guard !draft.accessKeyID.isEmpty, !draft.secretAccessKey.isEmpty,
+              (try? s3ResolveEndpoint(config: draft.coreConfig)) != nil else { return nil }
+        return draft
+    }
+
+    var body: some View {
+        YYPage {
+            YYGroup {
+                YYField(label: String(localized: "接入点"), labelWidth: 56) {
+                    TextField("", text: $endpoint, prompt: Text(verbatim: "https://…").foregroundStyle(YYColor.t3))
+                        .font(YYUI.font(11, design: .monospaced))
+                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+                YYField(label: String(localized: "存储桶"), labelWidth: 56) {
+                    TextField("", text: $bucket, prompt: Text(verbatim: "my-yuyue-sync").foregroundStyle(YYColor.t3))
+                        .font(YYUI.font(11, design: .monospaced))
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+                YYField(label: "Key ID", labelWidth: 56) {
+                    TextField("", text: $accessKeyID, prompt: Text(verbatim: "AccessKey ID").foregroundStyle(YYColor.t3))
+                        .font(YYUI.font(11, design: .monospaced))
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+                YYField(label: "Secret", labelWidth: 56) {
+                    HStack(spacing: YYUI.s(8)) {
+                        Group {
+                            if showSecret {
+                                TextField("", text: $secretAccessKey).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            } else {
+                                SecureField("", text: $secretAccessKey, prompt: Text(verbatim: "AccessKey Secret"))
+                            }
+                        }
+                        .font(YYUI.font(11, design: .monospaced))
+                        Button { showSecret.toggle() } label: {
+                            Image(systemName: showSecret ? "eye.slash" : "eye").font(YYUI.font(12)).foregroundStyle(YYColor.t3)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(showSecret ? String(localized: "藏起密钥") : String(localized: "显示密钥"))
+                    }
+                }
+            }
+            .foregroundStyle(YYColor.t1)
+            .padding(.top, YYUI.s(10))
+            YYGroup {
+                YYField(label: String(localized: "目录前缀"), labelWidth: 56) {
+                    HStack(spacing: 0) {
+                        Text("/").foregroundStyle(YYColor.t3)
+                        TextField("", text: $prefix, prompt: Text("语阅")).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    }
+                }
+                YYField(label: String(localized: "区域"), labelWidth: 56) {
+                    TextField("", text: $region, prompt: Text("留空自动推断"))
+                        .font(YYUI.font(11, design: .monospaced))
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+                YYRow(title: String(localized: "寻址风格")) {
+                    YYSegments(
+                        items: [
+                            (S3Addressing.auto, String(localized: "自动")),
+                            (S3Addressing.path, String(localized: "路径")),
+                            (S3Addressing.virtualHosted, String(localized: "虚拟主机")),
+                        ],
+                        selection: $addressing
+                    )
+                }
+            }
+            .foregroundStyle(YYColor.t1)
+            .padding(.top, YYUI.s(10))
+            Group {
+                if let check {
+                    YYLabel(String(localized: "连接检查"), check.summary).padding(.top, -YYUI.s(4))
+                    WebDAVCheckCard(check: check)
+                } else {
+                    YYNote(String(localized: "密钥存在这台设备的钥匙串里。支持 Cloudflare R2、MinIO、阿里云 OSS、腾讯云 COS、AWS S3 等 V4 签名服务。"))
+                }
+            }
+            .transition(.opacity)
+            .animation(YYMotion.standard, value: check == nil)
+            Button(buttonTitle) {
+                if check?.passed == true { dismiss() } else { run() }
+            }
+            .buttonStyle(YYButtonStyle(kind: .main, size: .large, wide: true))
+            .disabled(account == nil || checking)
+            .padding(.top, YYUI.s(18))
+        }
+        .navigationTitle("S3")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if let a = sync.s3 {
+                endpoint = a.endpoint
+                bucket = a.bucket
+                accessKeyID = a.accessKeyID
+                secretAccessKey = a.secretAccessKey
+                prefix = a.prefix
+                region = a.region
+                addressing = a.addressing
+                if checkNow, check == nil { run() }
+            }
+        }
+        .onChange(of: [endpoint, bucket, accessKeyID, secretAccessKey, prefix, region, Sync.s3AddressingKey(addressing)]) {
+            if !checking, check?.passed == true { check = nil }
+        }
+    }
+
+    private var buttonTitle: String {
+        if checking { return String(localized: "正在检查…") }
+        guard let check else { return sync.method == .s3 ? String(localized: "重新连接") : String(localized: "连接") }
+        return check.passed ? String(localized: "好了") : String(localized: "重试")
+    }
+
+    private func run() {
+        guard let account else { return }
+        checking = true
+        Task {
+            let result = await S3Check.run(account) { check = $0 }
             check = result
             checking = false
             if result.passed { sync.keep(account) }

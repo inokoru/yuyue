@@ -79,6 +79,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     case syncStatus
     case syncICloud
     case syncWebDAV
+    case syncS3
     case syncGoogleDrive
     case syncContent
 
@@ -131,7 +132,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
         case .companionProviders, .companionAddProvider, .companionGlobalPrompt, .companionSelectionAction,
              .companionQuickPrompts, .companionUsage, .companionTierRouting, .companionDailyLimit:
             .companion
-        case .syncStatus, .syncICloud, .syncWebDAV, .syncGoogleDrive, .syncContent:
+        case .syncStatus, .syncICloud, .syncWebDAV, .syncS3, .syncGoogleDrive, .syncContent:
             .sync
         case .notesObsidian, .notesNotion, .notesFlomo, .notesXinzhi:
             .notes
@@ -731,6 +732,14 @@ enum SettingsSearchIndex {
                 section: String(localized: "同步方式"),
                 keywords: ["webdav", "jianguoyun", "synology", "nas", "nextcloud", "alist", "坚果云", "群晖", "网盘", "云盘", "自建", "同步"],
                 isPopular: true
+            ),
+            SettingsSearchItem(
+                anchor: .syncS3,
+                title: String(localized: "S3 对象存储同步"),
+                detail: String(localized: "Cloudflare R2、MinIO、阿里云 OSS、腾讯云 COS、AWS S3 等"),
+                section: String(localized: "同步方式"),
+                keywords: ["s3", "r2", "cloudflare", "minio", "oss", "cos", "b2", "aws", "sigv4", "bucket", "对象存储", "存储桶", "同步"],
+                isPopular: false
             ),
             SettingsSearchItem(
                 anchor: .syncGoogleDrive,

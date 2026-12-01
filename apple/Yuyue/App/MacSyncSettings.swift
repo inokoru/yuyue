@@ -15,7 +15,9 @@ final class SyncFocus {
     func active(for sync: Sync) -> Sync.Method {
         if let selected, selected != .none { return selected }
         if sync.method != .none { return sync.method }
-        return sync.webdav != nil ? .webdav : .icloud
+        if sync.webdav != nil { return .webdav }
+        if sync.s3 != nil { return .s3 }
+        return .icloud
     }
 }
 
@@ -146,16 +148,17 @@ struct SyncSettings: View {
                 ConflictsBanner(library: library, above: 12)
             }
             SettingsHeading(String(localized: "同步方式"))
-            HStack(spacing: 10) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 methodCard(.icloud, symbol: "cloud", title: "iCloud", detail: icloudDetail)
                     .settingsAnchor(.syncICloud, card: true)
                 methodCard(.webdav, symbol: "externaldrive.connected.to.line.below", title: "WebDAV", detail: webdavDetail)
                     .settingsAnchor(.syncWebDAV, card: true)
+                methodCard(.s3, symbol: "cylinder.split.1x2", title: "S3", detail: s3Detail)
+                    .settingsAnchor(.syncS3, card: true)
                 methodCard(.googleDrive, symbol: "globe", title: "Google Drive",
                            detail: GoogleAuth.clientID == nil ? String(localized: "适合跨 Android · 即将支持") : (sync.googleEmail ?? String(localized: "用你自己的 Google 账号")))
                     .settingsAnchor(.syncGoogleDrive, card: true)
             }
-            .fixedSize(horizontal: false, vertical: true)
             SettingsHeading(String(localized: "同步内容"))
             SettingsCard {
                 SettingsRow(String(localized: "进度和书签"), compact: true) { included(.reading) }
@@ -201,9 +204,18 @@ struct SyncSettings: View {
         return String(localized: "坚果云、群晖、Nextcloud…")
     }
 
+    private var s3Detail: String {
+        if sync.method == .s3, let account = sync.s3 {
+            let cleanPrefix = account.prefix.split(separator: "/").joined(separator: "/")
+            return cleanPrefix.isEmpty ? account.bucket : "\(account.bucket) · /\(cleanPrefix)"
+        }
+        return String(localized: "R2、MinIO、OSS、AWS S3…")
+    }
+
     private var place: String {
         switch sync.method {
         case .webdav: String(localized: "网盘")
+        case .s3: "S3 "
         case .googleDrive: "Google Drive "
         default: "iCloud "
         }
@@ -295,6 +307,12 @@ struct SyncSettings: View {
                 "WebDAV"
             }
         case .googleDrive: "Google Drive"
+        case .s3:
+            if let account = sync.s3 {
+                "S3（\(account.bucket)）"
+            } else {
+                "S3"
+            }
         default: String(localized: "iCloud 云盘")
         }
         return String(localized: "\(place) · 进度、笔记和设置在 \(max(1, sync.devices.count)) 台设备之间同步")
@@ -395,6 +413,8 @@ struct SyncInspector: View {
             switch active {
             case .webdav:
                 WebDAVInspector(sync: library.sync)
+            case .s3:
+                S3Inspector(sync: library.sync)
             case .googleDrive:
                 GoogleDriveInspector(sync: library.sync)
             case .icloud, .none:
@@ -889,6 +909,312 @@ private struct GoogleDriveInspector: View {
                 focus.googleProblem = Sync.message(for: error)
             }
             focus.signingInGoogle = false
+        }
+    }
+}
+
+/// Common S3-compatible services shown as quick hints in the right inspector.
+private enum S3Provider: String, CaseIterable, Identifiable {
+    case r2, oss, cos, custom
+
+    var id: String { rawValue }
+
+    var short: String {
+        switch self {
+        case .r2: "Cloudflare R2"
+        case .oss: String(localized: "阿里云 OSS")
+        case .cos: String(localized: "腾讯云 COS")
+        case .custom: String(localized: "MinIO / 自定义")
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .r2: "r2.cloudflarestorage.com"
+        case .oss: "aliyuncs.com"
+        case .cos: "myqcloud.com"
+        case .custom: "AWS S3 / B2 / MinIO"
+        }
+    }
+
+    var endpointPlaceholder: String {
+        switch self {
+        case .r2: "https://<account>.r2.cloudflarestorage.com"
+        case .oss: "https://oss-cn-hangzhou.aliyuncs.com"
+        case .cos: "https://cos.ap-guangzhou.myqcloud.com"
+        case .custom: "https://s3.amazonaws.com"
+        }
+    }
+
+    var regionPlaceholder: String {
+        switch self {
+        case .r2: "auto"
+        case .oss: String(localized: "留空自动推断（如 cn-hangzhou）")
+        case .cos: String(localized: "留空自动推断（如 ap-guangzhou）")
+        case .custom: String(localized: "留空自动推断（默认 us-east-1）")
+        }
+    }
+
+    var hint: String {
+        switch self {
+        case .r2: String(localized: "在 R2 控制台创建具备对象读写权限的 API 令牌，区域留空即可自动填 auto。")
+        case .oss: String(localized: "填地域接入点（如 https://oss-cn-hangzhou.aliyuncs.com），区域与虚拟主机风格会自动识别。")
+        case .cos: String(localized: "存储桶名需包含 AppID 后缀（如 yuyue-1250000000），区域会自动从接入点识别。")
+        case .custom: String(localized: "支持 AWS S3、Backblaze B2、MinIO、RustFS 等所有 AWS Signature V4 兼容服务。")
+        }
+    }
+
+    static func detect(endpoint: String) -> S3Provider {
+        let lower = endpoint.lowercased()
+        if lower.contains("r2.cloudflarestorage.com") { return .r2 }
+        if lower.contains("aliyuncs.com") { return .oss }
+        if lower.contains("myqcloud.com") { return .cos }
+        return .custom
+    }
+}
+
+/// S3 (AWS Signature V4) configuration & live 4-step connection check in the right column.
+private struct S3Inspector: View {
+    let sync: Sync
+    @State private var provider: S3Provider = .r2
+    @State private var endpoint = ""
+    @State private var bucket = ""
+    @State private var accessKeyID = ""
+    @State private var secretAccessKey = ""
+    @State private var prefix = String(localized: "语阅")
+    @State private var region = ""
+    @State private var addressing: S3Addressing = .auto
+    @State private var check: WebDAVCheck?
+    @State private var checking = false
+    @State private var checkTask: Task<Void, Never>?
+    @State private var loaded = false
+    @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
+
+    private var tint: YYTint { YYTint.all.first { $0.id == tintID } ?? .byDefault }
+
+    private var account: Sync.S3Account? {
+        let draft = Sync.S3Account(
+            endpoint: endpoint.trimmingCharacters(in: .whitespacesAndNewlines),
+            bucket: bucket.trimmingCharacters(in: .whitespacesAndNewlines),
+            accessKeyID: accessKeyID.trimmingCharacters(in: .whitespacesAndNewlines),
+            secretAccessKey: secretAccessKey.trimmingCharacters(in: .whitespacesAndNewlines),
+            region: region.trimmingCharacters(in: .whitespacesAndNewlines),
+            prefix: prefix.trimmingCharacters(in: CharacterSet(charactersIn: "/ \t\n\r")),
+            addressing: addressing
+        )
+        guard !draft.accessKeyID.isEmpty, !draft.secretAccessKey.isEmpty,
+              (try? s3ResolveEndpoint(config: draft.coreConfig)) != nil else { return nil }
+        return draft
+    }
+
+    private var isConnectedCurrent: Bool {
+        guard sync.method == .s3, let saved = sync.s3, let draft = account else { return false }
+        let savedResolved = try? s3ResolveEndpoint(config: saved.coreConfig)
+        let draftResolved = try? s3ResolveEndpoint(config: draft.coreConfig)
+        return (savedResolved?.endpoint ?? saved.endpoint) == (draftResolved?.endpoint ?? draft.endpoint)
+            && saved.bucket == draft.bucket
+            && saved.accessKeyID == draft.accessKeyID
+            && saved.secretAccessKey == draft.secretAccessKey
+            && saved.region == draft.region
+            && (savedResolved?.prefix ?? saved.prefix) == (draftResolved?.prefix ?? draft.prefix)
+            && saved.addressing == draft.addressing
+    }
+
+    private var endpointAtFault: Bool {
+        check?.failed == true && (check?.fixAfter == 0 || check?.fixAfter == 1)
+    }
+
+    private var authAtFault: Bool {
+        check?.failed == true && check?.fixAfter == 2
+    }
+
+    private var prefixAtFault: Bool {
+        check?.failed == true && check?.fixAfter == 3
+    }
+
+    private var actionTitle: String {
+        if checking { return String(localized: "正在检查连接…") }
+        if check?.failed == true { return String(localized: "重试连接") }
+        if isConnectedCurrent { return String(localized: "已连接 · 重新检查") }
+        return String(localized: "检查并连接")
+    }
+
+    var body: some View {
+        let _ = sync.targetRevision
+        VStack(alignment: .leading, spacing: 10) {
+            PanelHeader(
+                title: isConnectedCurrent ? "S3 · \(bucket)" : String(localized: "连接 S3 对象存储"),
+                detail: isConnectedCurrent ? String(localized: "S3 V4 · 已连上") : String(localized: "S3 V4 · 填好后逐项检查连通")
+            ) {
+                SyncMethodTile(symbol: "cylinder.split.1x2", active: sync.method == .s3, size: 30)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                ForEach(S3Provider.allCases) { pr in
+                    s3ProviderTile(pr)
+                }
+            }
+
+            PanelCard {
+                PanelField(label: String(localized: "接入点"), text: $endpoint, prompt: provider.endpointPlaceholder, mono: true, bad: endpointAtFault, submit: run)
+                PanelField(label: String(localized: "存储桶"), text: $bucket, prompt: "my-yuyue-sync", mono: true, bad: authAtFault, submit: run)
+                PanelField(label: "AccessKey ID", text: $accessKeyID, prompt: "AKIA…", mono: true, bad: authAtFault, submit: run)
+                PanelField(label: "AccessKey Secret", text: $secretAccessKey, prompt: String(localized: "密钥"), secure: true, revealable: true, mono: true, bad: authAtFault, submit: run)
+            }
+
+            PanelCard {
+                PanelField(label: String(localized: "目录前缀"), text: $prefix, prompt: String(localized: "语阅"), mono: false, bad: prefixAtFault, submit: run)
+                PanelField(label: String(localized: "区域"), text: $region, prompt: provider.regionPlaceholder, mono: true, bad: authAtFault, submit: run)
+                PanelRow { Text("寻址风格") } trailing: {
+                    Picker("", selection: $addressing) {
+                        Text("自动").tag(S3Addressing.auto)
+                        Text("路径风格").tag(S3Addressing.path)
+                        Text("虚拟主机").tag(S3Addressing.virtualHosted)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                }
+            }
+
+            let canRun = account != nil && !checking
+            PanelCard {
+                PanelButton(tint: canRun ? tint.accent : YYColor.t3) {
+                    if checking {
+                        ProgressView().controlSize(.mini).frame(width: 16)
+                    } else {
+                        Image(systemName: "waveform.path.ecg")
+                            .font(.yy(size: PanelScale.k * 12.5, weight: .medium))
+                            .frame(width: 16)
+                    }
+                    Text(actionTitle)
+                        .fontWeight(.medium)
+                    Spacer(minLength: 6)
+                    if !checking {
+                        if account == nil {
+                            Text("请填完必填项")
+                                .font(.yy(size: PanelScale.k * 11))
+                                .foregroundStyle(YYColor.t3)
+                        } else {
+                            Image(systemName: "chevron.right")
+                                .font(.yy(size: PanelScale.k * 9.5, weight: .semibold))
+                                .foregroundStyle(YYColor.t3)
+                        }
+                    }
+                } action: {
+                    run()
+                }
+                .disabled(!canRun)
+            }
+
+            if let check {
+                WebDAVCheckCard(check: check)
+                if check.passed {
+                    HStack(spacing: 7) {
+                        Image(systemName: "checkmark")
+                            .font(.yy(size: PanelScale.k * 10.5, weight: .bold))
+                        Text("已连上并开始同步")
+                            .font(.yy(size: PanelScale.k * 12, weight: .medium))
+                    }
+                    .foregroundStyle(YYColor.ok)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(YYColor.ok.opacity(0.12), in: .rect(cornerRadius: 8))
+                    .transition(.opacity)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    PanelHint(provider.hint)
+                    PanelHint(String(localized: "密钥仅保存在这台 Mac 上，不同步、不上传。"))
+                }
+            }
+
+            if sync.method == .s3 {
+                PanelDestructive(String(localized: "停止同步")) {
+                    checkTask?.cancel()
+                    checkTask = nil
+                    checking = false
+                    check = nil
+                    sync.stop()
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            if let saved = sync.s3 {
+                provider = S3Provider.detect(endpoint: saved.endpoint)
+                endpoint = saved.endpoint
+                bucket = saved.bucket
+                accessKeyID = saved.accessKeyID
+                secretAccessKey = saved.secretAccessKey
+                region = saved.region
+                prefix = saved.prefix
+                addressing = saved.addressing
+            }
+        }
+        .onChange(of: [endpoint, bucket, accessKeyID, secretAccessKey, region, prefix, Sync.s3AddressingKey(addressing)]) {
+            if !checking, check?.passed == true {
+                withAnimation(YYMotion.exit) { check = nil }
+            }
+        }
+        .onDisappear {
+            checkTask?.cancel()
+            checkTask = nil
+        }
+    }
+
+    private func s3ProviderTile(_ pr: S3Provider) -> some View {
+        let selected = provider == pr
+        return Button {
+            withAnimation(YYMotion.quick) {
+                provider = pr
+                checkTask?.cancel()
+                checkTask = nil
+                checking = false
+                check = nil
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(pr.short)
+                    .font(.yy(size: 12, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(YYColor.t1)
+                    .lineLimit(1)
+                Text(pr.subtitle)
+                    .font(.yy(size: 10))
+                    .foregroundStyle(YYColor.t3)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 10).fill(selected ? YYColor.card : YYColor.card.opacity(0.75)))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? tint.accent : YYColor.line, lineWidth: selected ? 1.5 : 0.5))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .animation(YYMotion.quick, value: selected)
+    }
+
+    private func run() {
+        guard let account, !checking else { return }
+        checkTask?.cancel()
+        checking = true
+        checkTask = Task {
+            let result = await S3Check.run(account) { progress in
+                guard !Task.isCancelled else { return }
+                withAnimation(YYMotion.standard) { check = progress }
+            }
+            guard !Task.isCancelled else { return }
+            withAnimation(YYMotion.standard) {
+                check = result
+                checking = false
+            }
+            if result.passed {
+                sync.keep(account)
+            }
         }
     }
 }

@@ -83342,6 +83342,2080 @@
           }
         }
       }
+    },
+    "AccessKey ID 不存在" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AccessKey ID not found"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AccessKey ID 不存在"
+          }
+        }
+      }
+    },
+    "AccessKey 不正确或签名不匹配" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid AccessKey or signature mismatch"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AccessKey 不正確或簽名不匹配"
+          }
+        }
+      }
+    },
+    "AccessKey 或权限不对" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid AccessKey or insufficient permissions"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AccessKey 或權限不對"
+          }
+        }
+      }
+    },
+    "Cloudflare R2、MinIO、阿里云 OSS、腾讯云 COS、AWS S3 等" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloudflare R2, MinIO, Aliyun OSS, Tencent COS, AWS S3, etc."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloudflare R2、MinIO、阿里雲 OSS、騰訊雲 COS、AWS S3 等"
+          }
+        }
+      }
+    },
+    "MinIO / 自定义" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinIO / Custom"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MinIO / 自定義"
+          }
+        }
+      }
+    },
+    "R2、MinIO、OSS、AWS S3…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "R2, MinIO, OSS, AWS S3…"
+          }
+        }
+      }
+    },
+    "S3 V4 · 填好后逐项检查连通" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S3 V4 · Fill in to test step by step"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S3 V4 · 填好後逐項檢查連通"
+          }
+        }
+      }
+    },
+    "S3 V4 · 已连上" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S3 V4 · Connected"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S3 V4 · 已連上"
+          }
+        }
+      }
+    },
+    "S3 V4 签名要求设备时间准确。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S3 Signature V4 requires an accurate device clock."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S3 V4 簽名要求裝置時間準確。"
+          }
+        }
+      }
+    },
+    "S3 对象存储同步" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S3 Object Storage Sync"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S3 對象存儲同步"
+          }
+        }
+      }
+    },
+    "http，传输未加密" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HTTP, traffic is unencrypted"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "http，傳輸未加密"
+          }
+        }
+      }
+    },
+    "一键：结合前文解读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "One-tap: Explain in context"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一鍵：結合前文解讀"
+          }
+        }
+      }
+    },
+    "不设低字数限制，也不会显示在聊天气泡里；修改后会自动避开旧的本地回答缓存。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No short length cap, and hidden from chat bubbles; edits automatically bypass stale local answer cache."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不設低字數限制，也不會顯示在聊天氣泡裡；修改後會自動避開舊的本地回答快取。"
+          }
+        }
+      }
+    },
+    "仅限已读（防剧透）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read so far (spoiler-free)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅限已讀（防劇透）"
+          }
+        }
+      }
+    },
+    "从右侧常用替换规则点「＋ 加上」，或点右上角「新建」自定义。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap “+ Add” on a preset rule on the right, or click “New” above to create your own."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從右側常用替換規則點「＋ 加上」，或點右上角「新建」自定義。"
+          }
+        }
+      }
+    },
+    "从右侧常用着色规则点「＋ 加上」，或点右上角「新建」自定义。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap “+ Add” on a preset rule on the right, or click “New” above to create your own."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從右側常用著色規則點「＋ 加上」，或點右上角「新建」自定義。"
+          }
+        }
+      }
+    },
+    "使用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用"
+          }
+        }
+      }
+    },
+    "例如 https://<账户ID>.r2.cloudflarestorage.com 或 https://oss-cn-hangzhou.aliyuncs.com。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "e.g. https://<account-id>.r2.cloudflarestorage.com or https://oss-cn-hangzhou.aliyuncs.com."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "例如 https://<賬戶ID>.r2.cloudflarestorage.com 或 https://oss-cn-hangzhou.aliyuncs.com。"
+          }
+        }
+      }
+    },
+    "例如：拆解这句语法与长难句（可粘贴长模板，不限字数）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "e.g. Break down the grammar and sentence structure (long templates supported, no length limit)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "例如：拆解這句語法與長難句（可粘貼長模板，不限字數）"
+          }
+        }
+      }
+    },
+    "例如：直接给结论，不要寒暄客套；分要点阐述；遇到专有名词举生活例子；未提及的内容不要编造。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "e.g. Start with the takeaway without filler; use bullet points; give everyday examples for jargon; never invent details not in the text."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "例如：直接給結論，不要寒暄客套；分要點闡述；遇到專有名詞舉生活例子；未提及的內容不要編造。"
+          }
+        }
+      }
+    },
+    "保存中" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saving"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存中"
+          }
+        }
+      }
+    },
+    "保存全局 Prompt" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save Global Prompt"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存全局 Prompt"
+          }
+        }
+      }
+    },
+    "先放入输入框（默认）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Insert into input box (default)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先放入輸入框（預設）"
+          }
+        }
+      }
+    },
+    "全书检索最相关片段（不发整本书），可能含后续剧透" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retrieves the most relevant passages across the book (not the full text); may include spoilers"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全書檢索最相關片段（不發整本書），可能含後續劇透"
+          }
+        }
+      }
+    },
+    "全局 Prompt" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Global Prompt"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全局 Prompt"
+          }
+        }
+      }
+    },
+    "全局 Prompt 会自动附在每次书伴对话的系统指令后，不占聊天气泡版面。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appended automatically to the system prompt in every Companion chat without cluttering chat bubbles."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全局 Prompt 會自動附在每次書伴對話的系統指令後，不佔聊天氣泡版面。"
+          }
+        }
+      }
+    },
+    "内容较长，每次书伴对话都会计入输入 Token。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Long prompt: counted toward input tokens on every Companion chat."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "內容較長，每次書伴對話都會計入輸入 Token。"
+          }
+        }
+      }
+    },
+    "内容较长，触发时会按完整内容计入输入 Token；气泡默认只显示短名称。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Long prompt: full text counts toward input tokens when triggered; bubbles show the short label by default."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "內容較長，觸發時會按完整內容計入輸入 Token；氣泡預設只顯示短名稱。"
+          }
+        }
+      }
+    },
+    "再核对一遍 AccessKey ID。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Double-check your AccessKey ID."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再核對一遍 AccessKey ID。"
+          }
+        }
+      }
+    },
+    "凭证和存储桶有效" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Credentials & bucket valid"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "憑證和存儲桶有效"
+          }
+        }
+      }
+    },
+    "凭证或权限不对" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid credentials or permissions"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "憑證或權限不對"
+          }
+        }
+      }
+    },
+    "划词点「问书伴」" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selection “Ask Companion”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "劃詞點「問書伴」"
+          }
+        }
+      }
+    },
+    "删" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Del"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪"
+          }
+        }
+      }
+    },
+    "删掉后书里的文字和朗读都会恢复原样。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deleting restores the original text and speech."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪掉後書裡的文字和朗讀都會恢復原樣。"
+          }
+        }
+      }
+    },
+    "删掉后对应文字将恢复默认纸面墨色。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deleting restores the default ink color on the page."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪掉後對應文字將恢復預設紙面墨色。"
+          }
+        }
+      }
+    },
+    "区域或寻址方式不匹配" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Region or addressing style mismatch"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "區域或尋址方式不匹配"
+          }
+        }
+      }
+    },
+    "可选 · 菜单与气泡显示" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optional · Shown in menus & bubbles"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可選 · 菜單與氣泡顯示"
+          }
+        }
+      }
+    },
+    "回答风格与约束" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Response Style & Rules"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回答風格與約束"
+          }
+        }
+      }
+    },
+    "在 R2 控制台创建具备对象读写权限的 API 令牌，区域留空即可自动填 auto。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create an API token with Object Read & Write access in the R2 dashboard; leave Region blank to default to auto."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 R2 控制台創建具備對象讀寫權限的 API 令牌，區域留空即可自動填 auto。"
+          }
+        }
+      }
+    },
+    "填地域接入点（如 https://oss-cn-hangzhou.aliyuncs.com），区域与虚拟主机风格会自动识别。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter the regional endpoint (e.g. https://oss-cn-hangzhou.aliyuncs.com); region and virtual-hosted style are detected automatically."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "填地域接入點（如 https://oss-cn-hangzhou.aliyuncs.com），區域與虛擬主機風格會自動識別。"
+          }
+        }
+      }
+    },
+    "存储桶" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bucket"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "存儲桶"
+          }
+        }
+      }
+    },
+    "存储桶名需包含 AppID 后缀（如 yuyue-1250000000），区域会自动从接入点识别。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bucket name must include the AppID suffix (e.g. yuyue-1250000000); region is inferred from the endpoint."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "存儲桶名需包含 AppID 後綴（如 yuyue-1250000000），區域會自動從接入點識別。"
+          }
+        }
+      }
+    },
+    "密钥" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Secret key"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密鑰"
+          }
+        }
+      }
+    },
+    "密钥仅保存在这台 Mac 上，不同步、不上传。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keys stay on this Mac only—never synced or uploaded."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密鑰僅保存在這台 Mac 上，不同步、不上傳。"
+          }
+        }
+      }
+    },
+    "密钥存在这台设备的钥匙串里。支持 Cloudflare R2、MinIO、阿里云 OSS、腾讯云 COS、AWS S3 等 V4 签名服务。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keys stay in this device's Keychain. Supports Cloudflare R2, MinIO, Aliyun OSS, Tencent COS, AWS S3, and other SigV4 services."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密鑰存在這台裝置的鑰匙串裡。支持 Cloudflare R2、MinIO、阿里雲 OSS、騰訊雲 COS、AWS S3 等 V4 簽名服務。"
+          }
+        }
+      }
+    },
+    "密钥缺少列出和读写对象的权限。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This key lacks permissions to list, read, and write objects."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密鑰缺少列出和讀寫對象的權限。"
+          }
+        }
+      }
+    },
+    "寻址风格" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Addressing"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尋址風格"
+          }
+        }
+      }
+    },
+    "已使用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In use"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已使用"
+          }
+        }
+      }
+    },
+    "已附全局 Prompt" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Global Prompt attached"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已附全局 Prompt"
+          }
+        }
+      }
+    },
+    "常用替换规则" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Common Replace Rules"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "常用替換規則"
+          }
+        }
+      }
+    },
+    "常用规则" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Common Rules"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "常用規則"
+          }
+        }
+      }
+    },
+    "当前使用区域 " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current region: "
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "當前使用區域 "
+          }
+        }
+      }
+    },
+    "当前推断区域为 " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inferred region: "
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "當前推斷區域為 "
+          }
+        }
+      }
+    },
+    "找不到这个存储桶" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bucket not found"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "找不到這個存儲桶"
+          }
+        }
+      }
+    },
+    "找不到这个接入点" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Endpoint host not found"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "找不到這個接入點"
+          }
+        }
+      }
+    },
+    "接入点" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Endpoint"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接入點"
+          }
+        }
+      }
+    },
+    "接入点格式有误" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid endpoint URL"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接入點格式有誤"
+          }
+        }
+      }
+    },
+    "接入点需要以 https:// 或 http:// 开头，存储桶名不能包含斜杠或空格。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Endpoint must start with https:// or http://, and bucket name cannot contain slashes or spaces."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接入點需要以 https:// 或 http:// 開頭，存儲桶名不能包含斜槓或空格。"
+          }
+        }
+      }
+    },
+    "提问与约束" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prompts & Rules"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提問與約束"
+          }
+        }
+      }
+    },
+    "支持 AWS S3、Backblaze B2、MinIO、RustFS 等所有 AWS Signature V4 兼容服务。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supports AWS S3, Backblaze B2, MinIO, RustFS, and any AWS Signature V4 compatible storage."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "支持 AWS S3、Backblaze B2、MinIO、RustFS 等所有 AWS Signature V4 兼容服務。"
+          }
+        }
+      }
+    },
+    "收起完整提问" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collapse full prompt"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起完整提問"
+          }
+        }
+      }
+    },
+    "新建替换规则" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Replace Rule"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建替換規則"
+          }
+        }
+      }
+    },
+    "旧版缓存仅保存了回答与引用出处，不含完整发送片段明细。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Older cache entries only stored answers and citations without the exact context breakdown."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "舊版快取僅保存了回答與引用出處，不含完整發送片段明細。"
+          }
+        }
+      }
+    },
+    "显示密钥" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show secret key"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示密鑰"
+          }
+        }
+      }
+    },
+    "替" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rep"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "替"
+          }
+        }
+      }
+    },
+    "未命名规则" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Untitled rule"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未命名規則"
+          }
+        }
+      }
+    },
+    "未设置 · 统一约束回答风格" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not set · Shared style rules for answers"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未設定 · 統一約束回答風格"
+          }
+        }
+      }
+    },
+    "本地缓存 · 0 token" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local cache · 0 tokens"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本地快取 · 0 token"
+          }
+        }
+      }
+    },
+    "核对存储桶名称和所在区域。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check the bucket name and region."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "核對存儲桶名稱和所在區域。"
+          }
+        }
+      }
+    },
+    "检查 AccessKey Secret 和区域（Region）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check your AccessKey Secret and Region."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "檢查 AccessKey Secret 和區域（Region）。"
+          }
+        }
+      }
+    },
+    "没有访问这个桶的权限" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Access denied to this bucket"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有訪問這個桶的權限"
+          }
+        }
+      }
+    },
+    "没有这个存储桶的访问权限" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Access denied to this bucket"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有這個存儲桶的訪問權限"
+          }
+        }
+      }
+    },
+    "没测，要先通过校验" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not tested — verify credentials first"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒測，要先通過校驗"
+          }
+        }
+      }
+    },
+    "清空全局 Prompt" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear Global Prompt"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清空全局 Prompt"
+          }
+        }
+      }
+    },
+    "点「使用」进入编辑详情，确认后再保存" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Click “Use” to edit details before saving"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點「使用」進入編輯詳情，確認後再保存"
+          }
+        }
+      }
+    },
+    "点进去可修改 / 指令名、短名称与提问内容；正文不限字数，在书伴输入框输入 / 即可快速触发。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open to edit the / command, short label, and prompt body; no length limit—type / in Companion to trigger."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點進去可修改 / 指令名、短名稱與提問內容；正文不限字數，在書伴輸入框輸入 / 即可快速觸發。"
+          }
+        }
+      }
+    },
+    "点选右侧可修改 / 指令名、短名称与提问内容；正文不限字数，在书伴输入框输入 / 即可快速触发。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select on the right to edit the / command, short label, and prompt body; no length limit—type / in Companion to trigger."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點選右側可修改 / 指令名、短名稱與提問內容；正文不限字數，在書伴輸入框輸入 / 即可快速觸發。"
+          }
+        }
+      }
+    },
+    "留空自动推断" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto if blank"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留空自動推斷"
+          }
+        }
+      }
+    },
+    "留空自动推断（如 ap-guangzhou）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto if blank (e.g. ap-guangzhou)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留空自動推斷（如 ap-guangzhou）"
+          }
+        }
+      }
+    },
+    "留空自动推断（如 cn-hangzhou）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto if blank (e.g. cn-hangzhou)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留空自動推斷（如 cn-hangzhou）"
+          }
+        }
+      }
+    },
+    "留空自动推断（默认 us-east-1）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto if blank (default us-east-1)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留空自動推斷（預設 us-east-1）"
+          }
+        }
+      }
+    },
+    "目录写不进去" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cannot write to prefix"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目錄寫不進去"
+          }
+        }
+      }
+    },
+    "目录前缀" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prefix"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目錄前綴"
+          }
+        }
+      }
+    },
+    "目录能读写" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prefix readable & writable"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目錄能讀寫"
+          }
+        }
+      }
+    },
+    "看看接入点地址和寻址风格对不对。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check the endpoint URL and addressing style."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "看看接入點地址和尋址風格對不對。"
+          }
+        }
+      }
+    },
+    "看看接入点地址对不对。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check the endpoint URL."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "看看接入點地址對不對。"
+          }
+        }
+      }
+    },
+    "短名称" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Short label"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "短名稱"
+          }
+        }
+      }
+    },
+    "确认复制完整且没有多余空格，并且这组密钥处于启用状态。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Make sure it's copied completely with no extra spaces and the key is active."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認複製完整且沒有多餘空格，並且這組密鑰處於啟用狀態。"
+          }
+        }
+      }
+    },
+    "确认服务商支持 AWS Signature V4，并且存储桶与接入点所在地域一致。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ensure the provider supports AWS Signature V4 and the bucket matches the endpoint's region."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認服務商支持 AWS Signature V4，並且存儲桶與接入點所在地域一致。"
+          }
+        }
+      }
+    },
+    "签名校验没通过" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signature verification failed"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "簽名校驗沒通過"
+          }
+        }
+      }
+    },
+    "系统时间偏差过大" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clock skew too large"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系統時間偏差過大"
+          }
+        }
+      }
+    },
+    "结合前文解读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Explain in context"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "結合前文解讀"
+          }
+        }
+      }
+    },
+    "编辑替换规则" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit Replace Rule"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編輯替換規則"
+          }
+        }
+      }
+    },
+    "能连上接入点" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Endpoint reachable"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "能連上接入點"
+          }
+        }
+      }
+    },
+    "腾讯云 COS" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tencent COS"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "騰訊雲 COS"
+          }
+        }
+      }
+    },
+    "自动附在每次书伴对话的系统指令后" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatically appended to every Companion system prompt"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動附在每次書伴對話的系統指令後"
+          }
+        }
+      }
+    },
+    "自定义书伴 / 快捷指令、短名称与提问内容" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Customize Companion / slash commands, short labels, and prompts"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定義書伴 / 快捷指令、短名稱與提問內容"
+          }
+        }
+      }
+    },
+    "自建 MinIO / RustFS 等服务请配受信任的 HTTPS 证书，或在局域网使用 http:// 地址。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use a trusted HTTPS certificate for self-hosted MinIO / RustFS, or use http:// on your local network."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自建 MinIO / RustFS 等服務請配受信任的 HTTPS 證書，或在局域網使用 http:// 地址。"
+          }
+        }
+      }
+    },
+    "自建 MinIO、Cloudflare R2 通常用路径风格；阿里云 OSS、腾讯云 COS、AWS S3 通常用虚拟主机风格。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Self-hosted MinIO and Cloudflare R2 typically use path style; Aliyun OSS, Tencent COS, and AWS S3 typically use virtual-hosted style."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自建 MinIO、Cloudflare R2 通常用路徑風格；阿里雲 OSS、騰訊雲 COS、AWS S3 通常用虛擬主機風格。"
+          }
+        }
+      }
+    },
+    "藏起密钥" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide secret key"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "藏起密鑰"
+          }
+        }
+      }
+    },
+    "虚拟主机" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Virtual"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虛擬主機"
+          }
+        }
+      }
+    },
+    "要换掉的字或匹配式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text or pattern to replace"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要換掉的字或匹配式"
+          }
+        }
+      }
+    },
+    "规则从上往下依次执行，可拖动调整顺序；只改朗读的规则不动屏幕上的字。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rules run top to bottom and can be reordered by dragging; speech-only rules leave on-screen text unchanged."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "規則從上往下依次執行，可拖動調整順序；只改朗讀的規則不動螢幕上的字。"
+          }
+        }
+      }
+    },
+    "设备时间偏差过大，请校准系统时间" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device clock skew is too large; please sync your system clock"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "裝置時間偏差過大，請校準系統時間"
+          }
+        }
+      }
+    },
+    "请为这组 AccessKey 授予目标存储桶的 ListBucket、GetObject、PutObject、DeleteObject 权限。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grant ListBucket, GetObject, PutObject, and DeleteObject permissions on this bucket to the AccessKey."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請為這組 AccessKey 授予目標存儲桶的 ListBucket、GetObject、PutObject、DeleteObject 權限。"
+          }
+        }
+      }
+    },
+    "请在云存储控制台为该密钥开启 PutObject 与 DeleteObject 权限。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enable PutObject and DeleteObject permissions for this key in your storage console."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請在雲存儲控制台為該密鑰開啟 PutObject 與 DeleteObject 權限。"
+          }
+        }
+      }
+    },
+    "请在系统设置里开启自动校准日期与时间后再试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enable automatic date & time in System Settings and try again."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請在系統設定裡開啟自動校準日期與時間後再試。"
+          }
+        }
+      }
+    },
+    "请填完必填项" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fill required fields"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請填完必填項"
+          }
+        }
+      }
+    },
+    "请核对「区域」和「寻址风格」。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check Region and Addressing style."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請核對「區域」和「尋址風格」。"
+          }
+        }
+      }
+    },
+    "请核对密钥、存储桶名与接入点。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check your keys, bucket name, and endpoint."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請核對密鑰、存儲桶名與接入點。"
+          }
+        }
+      }
+    },
+    "请检查接入点和存储桶名。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check your endpoint URL and bucket name."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請檢查接入點和存儲桶名。"
+          }
+        }
+      }
+    },
+    "请确认存储桶已经创建，且接入点地址对应这个桶所在的地域。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verify the bucket exists and the endpoint matches the bucket's region."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請確認存儲桶已經創建，且接入點地址對應這個桶所在的地域。"
+          }
+        }
+      }
+    },
+    "请结合前文解读这段话。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Please explain this passage in context."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請結合前文解讀這段話。"
+          }
+        }
+      }
+    },
+    "路径" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Path"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "路徑"
+          }
+        }
+      }
+    },
+    "路径风格" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Path style"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "路徑風格"
+          }
+        }
+      }
+    },
+    "返回编辑" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back to edit"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回編輯"
+          }
+        }
+      }
+    },
+    "这本书里暂未找到匹配内容" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No matches found in this book"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這本書裡暫未找到匹配內容"
+          }
+        }
+      }
+    },
+    "这组密钥没有写入权限。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This key does not have write permission."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這組密鑰沒有寫入權限。"
+          }
+        }
+      }
+    },
+    "连不上接入点" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cannot reach endpoint"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連不上接入點"
+          }
+        }
+      }
+    },
+    "连接 S3 对象存储" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect S3 Storage"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連接 S3 對象存儲"
+          }
+        }
+      }
+    },
+    "选中正文点击「问书伴」时的默认行为" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default action when tapping “Ask Companion” on selected text"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選中正文點擊「問書伴」時的預設行為"
+          }
+        }
+      }
+    },
+    "选择先放入输入框或绑定一条常用提问一键发送" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Insert into the input box or bind a quick prompt to send in one tap"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇先放入輸入框或綁定一條常用提問一鍵發送"
+          }
+        }
+      }
+    },
+    "配置格式有误" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid configuration"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置格式有誤"
+          }
+        }
+      }
+    },
+    "阿里云 OSS" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aliyun OSS"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "阿里雲 OSS"
+          }
+        }
+      }
+    },
+    "附加到每次书伴对话的系统回答约束与风格要求" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System response rules and style requirements appended to every Companion chat"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "附加到每次書伴對話的系統回答約束與風格要求"
+          }
+        }
+      }
+    },
+    "验证凭证时断了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connection dropped while verifying credentials"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "驗證憑證時斷了"
+          }
+        }
+      }
+    },
+    "（虚拟主机风格），可尝试切换寻址风格或手填区域。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : " (virtual-hosted style); try switching addressing style or entering Region manually."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "（虛擬主機風格），可嘗試切換尋址風格或手填區域。"
+          }
+        }
+      }
+    },
+    "（路径风格），可尝试切换寻址风格或手填区域。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : " (path style); try switching addressing style or entering Region manually."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "（路徑風格），可嘗試切換尋址風格或手填區域。"
+          }
+        }
+      }
+    },
+    "，按关键词抽少量片段，不涉及后续情节" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", pulls a few matching excerpts without later plot spoilers"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "，按關鍵詞抽少量片段，不涉及後續情節"
+          }
+        }
+      }
+    },
+    "；如果服务商要求特定区域名，请在下方「区域」栏手动填写。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "; if your provider expects a different region ID, enter it in Region below."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "；如果服務商要求特定區域名，請在下方「區域」欄手動填寫。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

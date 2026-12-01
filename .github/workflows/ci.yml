@@ -62,6 +62,8 @@ jobs:
         working-directory: core
       - name: WebDAV 跨设备同步与冲突模拟（Layer 5）
         run: node scripts/sync-webdav-e2e.mjs
+      - name: S3 SigV4 跨设备同步模拟（Layer 5）
+        run: node scripts/sync-s3-e2e.mjs
 
   reader:
     name: 书页测试

@@ -165,18 +165,18 @@ struct WebDAVCheck: Equatable {
         return done()
     }
 
-    private static let certificateCodes: Set<URLError.Code> = [
+    static let certificateCodes: Set<URLError.Code> = [
         .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
         .serverCertificateHasUnknownRoot, .secureConnectionFailed,
     ]
 
-    private static func ms(_ d: Duration) -> Int {
+    static func ms(_ d: Duration) -> Int {
         Int(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000)
     }
 }
 
 /// Looks at the server's certificate as it goes by, leaving the system to judge it.
-private final class TrustPeek: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class TrustPeek: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var notAfter: Date?
 

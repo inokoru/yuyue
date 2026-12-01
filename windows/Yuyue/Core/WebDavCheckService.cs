@@ -328,6 +328,216 @@ public static class WebDavCheckService
         }
     }
 
+    public static async Task<WebDavCheckReport> RunS3Async(
+        S3Config config,
+        CancellationToken ct = default,
+        Action<IReadOnlyList<WebDavCheckStep>>? onProgress = null)
+    {
+        var sw = Stopwatch.StartNew();
+        var steps = new WebDavCheckStep[4]
+        {
+            new("能连上接入点", WebDavStepState.Untested, "没测…"),
+            new("证书有效", WebDavStepState.Untested, "没测…"),
+            new("凭证和存储桶有效", WebDavStepState.Untested, "没测…"),
+            new("目录能读写", WebDavStepState.Untested, "没测…"),
+        };
+
+        void Emit() => onProgress?.Invoke((WebDavCheckStep[])steps.Clone());
+
+        S3ResolvedEndpoint resolved;
+        try
+        {
+            resolved = YuyueCoreMethods.S3ResolveEndpoint(config);
+        }
+        catch (Exception ex)
+        {
+            steps[0] = new("能连上接入点", WebDavStepState.Bad, "配置格式有误", $"请检查接入点地址（需以 https:// 或 http:// 开头）和存储桶名：{ex.Message}");
+            steps[1] = steps[1] with { Detail = "没测，要先连上" };
+            steps[2] = steps[2] with { Detail = "没测，要先连上" };
+            steps[3] = steps[3] with { Detail = "没测，要先连上" };
+            Emit();
+            return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
+        }
+
+        string scheme = resolved.Endpoint.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "http" : "https";
+        var probeUri = new Uri($"{scheme}://{resolved.Host}/");
+
+        X509Certificate2? leafCert = null;
+        System.Net.Security.SslPolicyErrors sslErrors = System.Net.Security.SslPolicyErrors.None;
+
+        try
+        {
+            using var handler = new SocketsHttpHandler
+            {
+                ConnectTimeout = System.TimeSpan.FromSeconds(15),
+                SslOptions = new System.Net.Security.SslClientAuthenticationOptions
+                {
+                    RemoteCertificateValidationCallback = (_, cert, _, errors) =>
+                    {
+                        leafCert?.Dispose();
+                        leafCert = cert is not null ? new X509Certificate2(cert) : null;
+                        sslErrors = errors;
+                        return errors == System.Net.Security.SslPolicyErrors.None;
+                    },
+                },
+            };
+            using var client = new HttpClient(handler) { Timeout = System.TimeSpan.FromSeconds(20) };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Yuyue/0.1");
+
+            // Step 1 & 2: HEAD reachability + TLS certificate
+            steps[0] = new("能连上接入点", WebDavStepState.Running, "正在连接…");
+            Emit();
+
+            var stepSw = Stopwatch.StartNew();
+            try
+            {
+                using var headReq = new HttpRequestMessage(HttpMethod.Head, probeUri);
+                using var headResp = await client.SendAsync(headReq, ct);
+                steps[0] = new("能连上接入点", WebDavStepState.Ok, $"{Math.Max(1, stepSw.ElapsedMilliseconds)} ms");
+                Emit();
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                steps[0] = new("能连上接入点", WebDavStepState.Untested, "已取消");
+                Emit();
+                throw;
+            }
+            catch (HttpRequestException) when (sslErrors != System.Net.Security.SslPolicyErrors.None)
+            {
+                steps[0] = new("能连上接入点", WebDavStepState.Ok, $"{Math.Max(1, stepSw.ElapsedMilliseconds)} ms");
+                steps[1] = new("证书有效", WebDavStepState.Bad, "证书不受信任", "服务器的 HTTPS 证书过期或为自签名证书；建议使用受系统信任的证书，或局域网改用 http:// 地址。");
+                steps[2] = steps[2] with { Detail = "没测，要先连上" };
+                steps[3] = steps[3] with { Detail = "没测，要先连上" };
+                Emit();
+                return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
+            }
+            catch (TaskCanceledException)
+            {
+                steps[0] = new("能连上接入点", WebDavStepState.Bad, "连接超时", "15 秒内没有收到响应，请检查接入点地址、端口或网络连接。");
+                steps[1] = steps[1] with { Detail = "没测，要先连上" };
+                steps[2] = steps[2] with { Detail = "没测，要先连上" };
+                steps[3] = steps[3] with { Detail = "没测，要先连上" };
+                Emit();
+                return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
+            }
+            catch (Exception ex)
+            {
+                steps[0] = new("能连上接入点", WebDavStepState.Bad, "无法连接", $"未能连上 {resolved.Host}：{ex.Message}");
+                steps[1] = steps[1] with { Detail = "没测，要先连上" };
+                steps[2] = steps[2] with { Detail = "没测，要先连上" };
+                steps[3] = steps[3] with { Detail = "没测，要先连上" };
+                Emit();
+                return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
+            }
+
+            if (scheme == "http")
+            {
+                steps[1] = new("证书有效", WebDavStepState.Warn, "没有加密 · http，传输未加密");
+            }
+            else
+            {
+                string expiry = leafCert is not null ? $"到 {leafCert.NotAfter:yyyy 年 M 月}" : "已验证";
+                steps[1] = new("证书有效", WebDavStepState.Ok, expiry);
+            }
+            steps[2] = new("凭证和存储桶有效", WebDavStepState.Running, "正在验证…");
+            Emit();
+
+            // Step 3: Signed ListObjectsV2 (max-keys=1)
+            try
+            {
+                var listSigned = YuyueCoreMethods.S3SignList(config, null, 1u, 0L);
+                using var listReq = SyncService.S3SyncFolder.BuildRequest(listSigned);
+                using var listResp = await client.SendAsync(listReq, ct);
+                if (!listResp.IsSuccessStatusCode)
+                {
+                    int code = (int)listResp.StatusCode;
+                    string errBody = await listResp.Content.ReadAsStringAsync(ct);
+                    var s3Err = YuyueCoreMethods.S3ParseError(errBody);
+                    steps[2] = new(
+                        "凭证和存储桶有效",
+                        WebDavStepState.Bad,
+                        s3Err?.Code ?? $"HTTP {code}",
+                        SyncService.FormatS3Error(code, s3Err?.Code, s3Err?.Message));
+                    steps[3] = steps[3] with { Detail = "没测，要先通过校验" };
+                    Emit();
+                    return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
+                }
+
+                steps[2] = new("凭证和存储桶有效", WebDavStepState.Ok, $"{config.Bucket} · {resolved.Region}");
+                steps[3] = new("目录能读写", WebDavStepState.Running, "正在测试读写…");
+                Emit();
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                steps[2] = new("凭证和存储桶有效", WebDavStepState.Untested, "已取消");
+                Emit();
+                throw;
+            }
+            catch (Exception ex)
+            {
+                steps[2] = new("凭证和存储桶有效", WebDavStepState.Bad, "校验出错", ex.Message);
+                steps[3] = steps[3] with { Detail = "没测，要先通过校验" };
+                Emit();
+                return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
+            }
+
+            // Step 4: Signed PutObject + DeleteObject probe
+            string probeName = $".yuyue-check-{Guid.NewGuid().ToString("N")[..8]}";
+            try
+            {
+                byte[] okBytes = "ok"u8.ToArray();
+                string sha = YuyueCoreMethods.S3Sha256Hex(okBytes);
+                var putSigned = YuyueCoreMethods.S3SignObject(config, "PUT", probeName, sha, 0L);
+                using var putContent = new ByteArrayContent(okBytes);
+                putContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+                using var putReq = SyncService.S3SyncFolder.BuildRequest(putSigned, putContent);
+                using var putResp = await client.SendAsync(putReq, ct);
+                if (!putResp.IsSuccessStatusCode)
+                {
+                    int code = (int)putResp.StatusCode;
+                    string errBody = await putResp.Content.ReadAsStringAsync(ct);
+                    var s3Err = YuyueCoreMethods.S3ParseError(errBody);
+                    steps[3] = new(
+                        "目录能读写",
+                        WebDavStepState.Bad,
+                        s3Err?.Code ?? $"无法写入 ({code})",
+                        "密钥缺少 PutObject 写入权限，请在云存储控制台开启读写权限。");
+                    Emit();
+                    return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
+                }
+
+                try
+                {
+                    var delSigned = YuyueCoreMethods.S3SignObject(config, "DELETE", probeName, "", 0L);
+                    using var delReq = SyncService.S3SyncFolder.BuildRequest(delSigned);
+                    using var delResp = await client.SendAsync(delReq, ct);
+                }
+                catch { }
+
+                string pathLabel = string.IsNullOrEmpty(resolved.Prefix) ? $"/{config.Bucket}" : $"/{config.Bucket}/{resolved.Prefix}";
+                steps[3] = new("目录能读写", WebDavStepState.Ok, $"{pathLabel} 可正常读写");
+                Emit();
+                return new WebDavCheckReport(true, sw.Elapsed.TotalSeconds, steps);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                steps[3] = new("目录能读写", WebDavStepState.Untested, "已取消");
+                Emit();
+                throw;
+            }
+            catch (Exception ex)
+            {
+                steps[3] = new("目录能读写", WebDavStepState.Bad, "读写测试失败", ex.Message);
+                Emit();
+                return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
+            }
+        }
+        finally
+        {
+            leafCert?.Dispose();
+        }
+    }
+
     public static UIElement BuildCheckCard(WebDavCheckReport report, YYPalette p, YYTintColors tint) =>
         BuildCheckCard(report.Steps, p, tint, isRunning: false, allPassed: report.AllPassed, elapsedSeconds: report.ElapsedSeconds);
 

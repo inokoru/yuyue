@@ -686,6 +686,36 @@ features:
           - sync-e2e:webdav.delete_no_resurrection
           - midscene:06-sync-and-snapshot.yaml
 
+  - id: sync.s3
+    title: S3 对象存储同步（AWS Signature V4，支持 R2 / MinIO / OSS / COS / AWS S3）
+    owner_layer: core+native
+    testing_ref: 五.1-5
+    platforms:
+      mac:
+        status: done
+        tests:
+          - rust:yuyue-core/src/s3.rs::sigv4_matches_aws_official_s3_vectors
+          - apple:YuyueSnapshotTests/S3SyncTests.swift::S3SyncTests
+          - sync-e2e:s3.bidirectional_sync
+      ios:
+        status: done
+        tests:
+          - rust:yuyue-core/src/s3.rs::sigv4_matches_aws_official_s3_vectors
+          - apple:YuyueSnapshotTests/S3SyncTests.swift::S3SyncTests
+          - sync-e2e:s3.sigv4_auth_and_pagination
+      android:
+        status: done
+        tests:
+          - rust:yuyue-core/src/s3.rs::sigv4_matches_aws_official_s3_vectors
+          - android:app/src/test/java/app/yuyue/sync/S3FolderTest.kt::listPaginatesAndSignsWithSigV4
+          - sync-e2e:s3.bidirectional_sync
+      windows:
+        status: done
+        tests:
+          - rust:yuyue-core/src/s3.rs::sigv4_matches_aws_official_s3_vectors
+          - windows:Yuyue.Tests/SyncAndPodcastTests.cs::S3CoreSigningAndParsing_HandlesProvidersAndPagination
+          - sync-e2e:s3.idempotent_reconvergence
+
   - id: sync.icloud
     title: iCloud Drive 同步
     owner_layer: native

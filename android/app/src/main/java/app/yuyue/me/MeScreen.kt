@@ -303,7 +303,11 @@ private fun Main(library: Library, push: (MePage) -> Unit) {
             Group(t("连接")) {
                 link(MePage.Companion, current?.provider?.title ?: t("未连接"), push)
                 val sync = library.sync
-                val place = if (sync.method == "drive") "Google Drive" else "WebDAV"
+                val place = when (sync.method) {
+                    "drive" -> "Google Drive"
+                    "s3" -> "S3"
+                    else -> "WebDAV"
+                }
                 link(MePage.Sync, when {
                     !sync.on -> t("未开启")
                     sync.state is app.yuyue.sync.Sync.State.Failed -> t("%@ · 同步未成功", place)

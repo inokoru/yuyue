@@ -11,7 +11,7 @@ import YuyueCore
 @Observable
 final class Sync {
     enum Method: String, CaseIterable {
-        case none, icloud, webdav, googleDrive
+        case none, icloud, webdav, s3, googleDrive
     }
 
     static func ago(_ date: Date) -> String {
@@ -210,6 +210,7 @@ final class Sync {
     private var folder: (any SyncFolder)? {
         switch method {
         case .webdav: webdav.map(WebDAVFolder.init)
+        case .s3: s3.map(S3Folder.init)
         case .icloud: Self.chosenFolder.map(LocalFolder.init)
         case .googleDrive: Keychain.read(Self.googleRefreshKey) != nil && GoogleAuth.clientID != nil ? GoogleDriveFolder() : nil
         case .none: nil
@@ -290,6 +291,106 @@ final class Sync {
         now()
     }
 
+    nonisolated struct S3Account: Equatable, Sendable {
+        var endpoint: String
+        var bucket: String
+        var accessKeyID: String
+        var secretAccessKey: String
+        var region = ""
+        /// Prefix inside the bucket where devices meet.
+        var prefix = String(localized: "语阅")
+        var addressing: S3Addressing = .auto
+
+        var coreConfig: S3Config {
+            S3Config(
+                endpoint: endpoint,
+                bucket: bucket,
+                accessKeyId: accessKeyID,
+                secretAccessKey: secretAccessKey,
+                region: region,
+                prefix: prefix,
+                addressing: addressing
+            )
+        }
+    }
+
+    var s3: S3Account? {
+        _ = targetRevision
+        let d = UserDefaults.standard
+        guard let endpoint = d.string(forKey: Keys.s3Endpoint), !endpoint.isEmpty,
+              let bucket = d.string(forKey: Keys.s3Bucket), !bucket.isEmpty else { return nil }
+        return S3Account(
+            endpoint: endpoint,
+            bucket: bucket,
+            accessKeyID: d.string(forKey: Keys.s3AccessKeyID) ?? "",
+            secretAccessKey: Keychain.read(Keys.s3SecretAccessKey) ?? "",
+            region: d.string(forKey: Keys.s3Region) ?? "",
+            prefix: d.string(forKey: Keys.s3Prefix) ?? String(localized: "语阅"),
+            addressing: Self.s3Addressing(from: d.string(forKey: Keys.s3Addressing))
+        )
+    }
+
+    /// Checks the S3 bucket can be listed and written, then keeps it.
+    func connect(_ account: S3Account) async throws {
+        try await S3Folder(account).prepare()
+        keep(account)
+    }
+
+    /// Keeps an S3 account 连接检查 has passed, and syncs with it.
+    func keep(_ account: S3Account) {
+        let resolved = try? s3ResolveEndpoint(config: account.coreConfig)
+        let normalized = S3Account(
+            endpoint: resolved?.endpoint ?? account.endpoint.trimmingCharacters(in: .whitespacesAndNewlines),
+            bucket: account.bucket.trimmingCharacters(in: .whitespacesAndNewlines),
+            accessKeyID: account.accessKeyID.trimmingCharacters(in: .whitespacesAndNewlines),
+            secretAccessKey: account.secretAccessKey.trimmingCharacters(in: .whitespacesAndNewlines),
+            region: account.region.trimmingCharacters(in: .whitespacesAndNewlines),
+            prefix: resolved?.prefix ?? account.prefix.trimmingCharacters(in: CharacterSet(charactersIn: "/ \t\n\r")),
+            addressing: account.addressing
+        )
+        let previous = s3
+        let targetChanged = method != .s3
+            || previous.map {
+                $0.endpoint != normalized.endpoint
+                    || $0.bucket != normalized.bucket
+                    || $0.prefix != normalized.prefix
+                    || $0.region != normalized.region
+                    || $0.addressing != normalized.addressing
+            } ?? true
+        let d = UserDefaults.standard
+        d.set(normalized.endpoint, forKey: Keys.s3Endpoint)
+        d.set(normalized.bucket, forKey: Keys.s3Bucket)
+        d.set(normalized.accessKeyID, forKey: Keys.s3AccessKeyID)
+        d.set(normalized.region, forKey: Keys.s3Region)
+        d.set(normalized.prefix, forKey: Keys.s3Prefix)
+        d.set(Self.s3AddressingKey(normalized.addressing), forKey: Keys.s3Addressing)
+        Keychain.write(Keys.s3SecretAccessKey, normalized.secretAccessKey)
+        if targetChanged {
+            running?.cancel()
+            running = nil
+            resetRemoteCache()
+        }
+        method = .s3
+        targetRevision &+= 1
+        now()
+    }
+
+    nonisolated static func s3AddressingKey(_ addressing: S3Addressing) -> String {
+        switch addressing {
+        case .auto: "auto"
+        case .path: "path"
+        case .virtualHosted: "virtual"
+        }
+    }
+
+    nonisolated static func s3Addressing(from raw: String?) -> S3Addressing {
+        switch raw {
+        case "path": .path
+        case "virtual": .virtualHosted
+        default: .auto
+        }
+    }
+
     private static var cachedFolderBookmark: (data: Data, url: URL?)?
 
     /// The iCloud Drive folder picked for 同步 (a security-scoped bookmark: the app is sandboxed).
@@ -367,6 +468,13 @@ final class Sync {
         static let webdavUser = "sync.webdav.user"
         static let webdavPassword = "sync.webdav.password"
         static let webdavFolder = "sync.webdav.folder"
+        static let s3Endpoint = "sync.s3.endpoint"
+        static let s3Bucket = "sync.s3.bucket"
+        static let s3AccessKeyID = "sync.s3.accessKeyId"
+        static let s3SecretAccessKey = "sync.s3.secretAccessKey"
+        static let s3Region = "sync.s3.region"
+        static let s3Prefix = "sync.s3.prefix"
+        static let s3Addressing = "sync.s3.addressing"
         static let folder = "sync.folder"
         static let googleEmail = "sync.google.email"
         static let leftOut = "sync.leftOut"
@@ -695,6 +803,15 @@ final class Sync {
         case SyncError.status(401), SyncError.status(403): String(localized: "账号或密码不对")
         case SyncError.status(404): String(localized: "服务器上没有这个地址")
         case SyncError.status(let code): String(localized: "服务器回了 \(code)")
+        case SyncError.s3(let status, let code, _):
+            switch code {
+            case "InvalidAccessKeyId", "SignatureDoesNotMatch": String(localized: "AccessKey 不正确或签名不匹配")
+            case "NoSuchBucket": String(localized: "找不到这个存储桶")
+            case "AccessDenied": String(localized: "没有这个存储桶的访问权限")
+            case "RequestTimeTooSkewed": String(localized: "设备时间偏差过大，请校准系统时间")
+            case "PermanentRedirect", "AuthorizationHeaderMalformed": String(localized: "区域或寻址方式不匹配")
+            default: status == 401 || status == 403 ? String(localized: "AccessKey 或权限不对") : String(localized: "服务器回了 \(status)")
+            }
         case SyncError.noFolder: String(localized: "找不到同步用的文件夹，重新选一下")
         case SyncError.signedOut: String(localized: "Google 账号要重新登录一下")
         case SyncError.signInFailed: String(localized: "Google 没让登录，再试一次")
@@ -711,6 +828,7 @@ final class Sync {
 
 nonisolated enum SyncError: Error {
     case status(Int)
+    case s3(status: Int, code: String?, message: String?)
     case noFolder
     /// Google took the sign-in back, or it ran out.
     case signedOut
