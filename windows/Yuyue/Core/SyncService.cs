@@ -882,7 +882,7 @@ public sealed class SyncService
         var url = _library.Prefs.WebDavUrl;
         var user = _library.Prefs.WebDavUser;
         var pwd = _library.Secrets.Get("sync.webdav.password");
-        var folder = string.IsNullOrWhiteSpace(_library.Prefs.WebDavFolder) ? "语阅" : _library.Prefs.WebDavFolder;
+        var folder = string.IsNullOrWhiteSpace(_library.Prefs.WebDavFolder) ? "yuyue" : _library.Prefs.WebDavFolder;
         return new WebDavClient(url, user, pwd, folder);
     }
 

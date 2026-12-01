@@ -470,7 +470,7 @@ private struct WebDAVInspector: View {
     @State private var url = WebDAVProvider.jianguoyun.defaultURL
     @State private var user = ""
     @State private var password = ""
-    @State private var folder = String(localized: "语阅")
+    @State private var folder = "yuyue"
     @State private var check: WebDAVCheck?
     @State private var checking = false
     @State private var checkTask: Task<Void, Never>?
@@ -552,7 +552,7 @@ private struct WebDAVInspector: View {
                 PanelField(label: String(localized: "地址"), text: $url, prompt: provider.urlPlaceholder, mono: true, bad: addressAtFault, submit: run)
                 PanelField(label: String(localized: "账号"), text: $user, prompt: provider.userPlaceholder, mono: false, bad: authAtFault, submit: run)
                 PanelField(label: String(localized: "密码"), text: $password, prompt: provider.passwordPlaceholder, secure: true, revealable: true, mono: true, bad: authAtFault, submit: run)
-                PanelField(label: String(localized: "文件夹"), text: $folder, prompt: String(localized: "语阅"), mono: false, bad: folderAtFault, submit: run)
+                PanelField(label: String(localized: "文件夹"), text: $folder, prompt: "yuyue", mono: true, bad: folderAtFault, submit: run)
             }
 
             // Primary action card
@@ -650,7 +650,7 @@ private struct WebDAVInspector: View {
                 url = WebDAVProvider.jianguoyun.defaultURL
                 user = ""
                 password = ""
-                folder = String(localized: "语阅")
+                folder = "yuyue"
             }
         }
         .onChange(of: [url, user, password, folder]) {
@@ -981,7 +981,7 @@ private struct S3Inspector: View {
     @State private var bucket = ""
     @State private var accessKeyID = ""
     @State private var secretAccessKey = ""
-    @State private var prefix = String(localized: "语阅")
+    @State private var prefix = "yuyue"
     @State private var region = ""
     @State private var addressing: S3Addressing = .auto
     @State private var check: WebDAVCheck?
@@ -1063,7 +1063,7 @@ private struct S3Inspector: View {
             }
 
             PanelCard {
-                PanelField(label: String(localized: "目录前缀"), text: $prefix, prompt: String(localized: "语阅"), mono: false, bad: prefixAtFault, submit: run)
+                PanelField(label: String(localized: "目录前缀"), text: $prefix, prompt: "yuyue", mono: true, bad: prefixAtFault, submit: run)
                 PanelField(label: String(localized: "区域"), text: $region, prompt: provider.regionPlaceholder, mono: true, bad: authAtFault, submit: run)
                 PanelRow { Text("寻址风格") } trailing: {
                     Picker("", selection: $addressing) {

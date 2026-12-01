@@ -1575,7 +1575,7 @@ public sealed partial class SettingsView
                 WebDavCheckReport report;
                 try
                 {
-                    string folder = string.IsNullOrWhiteSpace(_library.Prefs.WebDavFolder) ? "语阅" : _library.Prefs.WebDavFolder;
+                    string folder = string.IsNullOrWhiteSpace(_library.Prefs.WebDavFolder) ? "yuyue" : _library.Prefs.WebDavFolder;
                     report = await WebDavCheckService.RunAsync(
                         _library.Prefs.WebDavUrl,
                         _library.Prefs.WebDavUser,
@@ -1655,7 +1655,7 @@ public sealed partial class SettingsView
                 Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
                 Width = 260,
                 Text = _library.Prefs.S3Prefix,
-                PlaceholderText = L10n.T("语阅"),
+                PlaceholderText = "yuyue",
             };
             s3Prefix.TextChanged += (_, _) => { _library.Prefs.S3Prefix = (s3Prefix.Text ?? "").Trim().Trim('/'); _library.SavePrefs(); };
             PageBodyStack.Children.Add(new FluentSettingsCard("目录前缀", "桶内同步目录（留空则直接放根目录）", "folder", s3Prefix, dark: dark));

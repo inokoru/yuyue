@@ -235,7 +235,7 @@ public static class WebDavCheckService
             }
 
             // Step 4: Nested segment-by-segment MKCOL + PUT + DELETE
-            string folderName = string.IsNullOrWhiteSpace(rawFolder) ? "语阅" : rawFolder.Trim().Replace('\\', '/').Trim('/');
+            string folderName = string.IsNullOrWhiteSpace(rawFolder) ? "yuyue" : rawFolder.Trim().Replace('\\', '/').Trim('/');
             string[] segs = folderName.Split('/', StringSplitOptions.RemoveEmptyEntries);
             string escapedRel = string.Join("/", segs.Select(Uri.EscapeDataString));
             var folderUri = new Uri(baseUri, escapedRel + "/");

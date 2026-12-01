@@ -249,7 +249,7 @@ final class Sync {
         var user: String
         var password: String
         /// The folder on the share the devices meet in.
-        var folder = String(localized: "语阅")
+        var folder = "yuyue"
     }
 
     var webdav: WebDAVAccount? {
@@ -257,7 +257,7 @@ final class Sync {
         let d = UserDefaults.standard
         guard let s = d.string(forKey: Keys.webdavURL), let url = URL(string: s) else { return nil }
         return WebDAVAccount(url: url, user: d.string(forKey: Keys.webdavUser) ?? "", password: Keychain.read(Keys.webdavPassword) ?? "",
-                             folder: d.string(forKey: Keys.webdavFolder) ?? String(localized: "语阅"))
+                             folder: d.string(forKey: Keys.webdavFolder) ?? "yuyue")
     }
 
     /// Checks the account can be reached and written, then keeps it.
@@ -298,7 +298,7 @@ final class Sync {
         var secretAccessKey: String
         var region = ""
         /// Prefix inside the bucket where devices meet.
-        var prefix = String(localized: "语阅")
+        var prefix = "yuyue"
         var addressing: S3Addressing = .auto
 
         var coreConfig: S3Config {
@@ -325,7 +325,7 @@ final class Sync {
             accessKeyID: d.string(forKey: Keys.s3AccessKeyID) ?? "",
             secretAccessKey: Keychain.read(Keys.s3SecretAccessKey) ?? "",
             region: d.string(forKey: Keys.s3Region) ?? "",
-            prefix: d.string(forKey: Keys.s3Prefix) ?? String(localized: "语阅"),
+            prefix: d.string(forKey: Keys.s3Prefix) ?? "yuyue",
             addressing: Self.s3Addressing(from: d.string(forKey: Keys.s3Addressing))
         )
     }
@@ -864,12 +864,12 @@ nonisolated extension SyncFolder {
 
 // MARK: - WebDAV
 
-/// 坚果云、群晖、Nextcloud…: files under `<base>/语阅/`.
+/// 坚果云、群晖、Nextcloud…: files under `<base>/yuyue/`.
 nonisolated struct WebDAVFolder: SyncFolder {
     let base: URL
     let user: String
     let password: String
-    var folder = String(localized: "语阅")
+    var folder = "yuyue"
 
     init(_ account: Sync.WebDAVAccount) {
         base = account.url

@@ -41,7 +41,7 @@ pub struct S3Config {
     pub secret_access_key: String,
     /// Optional region; leave empty to infer from `endpoint` (defaults to `auto` on R2 or `us-east-1`).
     pub region: String,
-    /// Optional folder prefix inside the bucket (e.g. `语阅`); empty means bucket root.
+    /// Optional folder prefix inside the bucket (e.g. `yuyue`); empty means bucket root.
     pub prefix: String,
     /// Bucket addressing style (`Auto`, `Path`, or `VirtualHosted`).
     pub addressing: S3Addressing,

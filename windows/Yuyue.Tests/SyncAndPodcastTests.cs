@@ -75,6 +75,10 @@ public sealed class SyncAndPodcastTests
         Assert.Equal(S3Addressing.Path, SyncService.ParseS3Addressing("path"));
         Assert.Equal(S3Addressing.VirtualHosted, SyncService.ParseS3Addressing("virtual"));
         Assert.Equal(S3Addressing.Auto, SyncService.ParseS3Addressing("auto"));
+
+        var defaultPrefs = new DevicePrefs();
+        Assert.Equal("yuyue", defaultPrefs.WebDavFolder);
+        Assert.Equal("yuyue", defaultPrefs.S3Prefix);
     }
 
     [Fact]

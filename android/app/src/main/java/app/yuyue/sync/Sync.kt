@@ -60,7 +60,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         data class Failed(val message: String) : State
     }
 
-    data class WebDAVAccount(val url: String, val user: String, val password: String, val folder: String = t("语阅"))
+    data class WebDAVAccount(val url: String, val user: String, val password: String, val folder: String = "yuyue")
 
     data class S3Account(
         val endpoint: String,
@@ -68,7 +68,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         val accessKeyId: String,
         val secretAccessKey: String,
         val region: String = "",
-        val prefix: String = t("语阅"),
+        val prefix: String = "yuyue",
         val addressing: S3Addressing = S3Addressing.AUTO,
     ) {
         val coreConfig: S3Config
@@ -137,7 +137,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     val webdav: WebDAVAccount?
         get() {
             val url = Prefs.string(URL_KEY).takeIf { it.isNotEmpty() } ?: return null
-            return WebDAVAccount(url, Prefs.string(USER), Keys.read(PASSWORD) ?: "", Prefs.string(FOLDER, t("语阅")))
+            return WebDAVAccount(url, Prefs.string(USER), Keys.read(PASSWORD) ?: "", Prefs.string(FOLDER, "yuyue"))
         }
 
     val s3: S3Account?
@@ -150,7 +150,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
                 accessKeyId = Prefs.string(S3_ACCESS_KEY_ID),
                 secretAccessKey = Keys.read(S3_SECRET_ACCESS_KEY) ?: "",
                 region = Prefs.string(S3_REGION),
-                prefix = Prefs.string(S3_PREFIX, t("语阅")),
+                prefix = Prefs.string(S3_PREFIX, "yuyue"),
                 addressing = s3AddressingFromKey(Prefs.string(S3_ADDRESSING, "auto")),
             )
         }
