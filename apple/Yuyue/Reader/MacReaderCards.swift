@@ -818,17 +818,28 @@ struct ListenCard: View {
             HStack(spacing: 6) {
                 Text(String(localized: "听书")).font(.yy(size: 13.5, weight: .bold)).foregroundStyle(YYColor.t1)
                 Spacer()
-                HStack(spacing: 4) {
-                    Key(String(localized: "空格"))
-                    Text("暂停").padding(.trailing, 4)
-                    Key("⌘[")
-                    Key("⌘]")
-                    Text("上一句 / 下一句")
-                }
-                .font(.yy(size: 10.5))
-                .foregroundStyle(YYColor.t3)
-                if let player {
-                    sleepToggleButton(player)
+                if let player, player.stepMode {
+                    HStack(spacing: 4) {
+                        Key("↑")
+                        Key("↓")
+                        Text("上下句").padding(.trailing, 3)
+                        Key("←")
+                        Text("重播").padding(.trailing, 3)
+                        Key("→")
+                        Text("句末停")
+                    }
+                    .font(.yy(size: 10.5))
+                    .foregroundStyle(YYColor.t3)
+                } else {
+                    HStack(spacing: 4) {
+                        Key(String(localized: "空格"))
+                        Text("暂停").padding(.trailing, 4)
+                        Key("⌘[")
+                        Key("⌘]")
+                        Text("上一句 / 下一句")
+                    }
+                    .font(.yy(size: 10.5))
+                    .foregroundStyle(YYColor.t3)
                 }
             }
             #else
@@ -895,6 +906,15 @@ struct ListenCard: View {
                 }
                 .help("开启广播剧、给书里的人物换声音、调快慢高低")
             }
+            Tile(
+                icon: "arrow.down.to.line",
+                title: String(localized: "逐句模式"),
+                detail: player.stepMode ? String(localized: "每句停下") : String(localized: "关"),
+                on: player.stepMode
+            ) {
+                player.stepMode.toggle()
+            }
+            .help("每句朗读完毕自动暂停，按下一句继续")
             Tile(icon: "repeat.1", title: String(localized: "单句循环"), detail: loopDetail(player), on: player.loop) {
                 player.loop.toggle()
             }
@@ -912,14 +932,25 @@ struct ListenCard: View {
                     listenOnly.wrappedValue.toggle()
                 }
             }
+            #if os(macOS)
+            Tile(
+                icon: player.sleep == .off ? "moon.zzz" : "moon.zzz.fill",
+                title: String(localized: "睡眠定时"),
+                detail: sleepBadge(player) ?? String(localized: "关"),
+                on: player.sleep != .off
+            ) {
+                withAnimation(YYMotion.standard) { sleepOpen.toggle() }
+            }
+            .help(String(localized: "睡眠定时"))
+            #endif
         }
         #if os(iOS)
-        // Phone width can't fit four icon+two-line tiles in one row without truncating labels; 2×2 stays legible.
+        // Phone width can't fit four icon+two-line tiles in one row without truncating labels; 2-col stays legible.
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
             items
         }
         #else
-        HStack(spacing: 6) {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
             items
         }
         #endif
@@ -1124,6 +1155,7 @@ struct ListenCard: View {
         }
     }
 
+    #if !os(macOS)
     private func sleepToggleButton(_ player: Player) -> some View {
         let on = player.sleep != .off
         let highlighted = on || sleepOpen
@@ -1154,6 +1186,7 @@ struct ListenCard: View {
         .accessibilityLabel(String(localized: "睡眠定时"))
         .accessibilityValue(sleepBadge(player) ?? String(localized: "关"))
     }
+    #endif
 
     private func sleepPage(_ player: Player) -> some View {
         let chapterTitle = unit == String(localized: "章")

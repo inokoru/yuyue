@@ -687,6 +687,11 @@ public sealed partial class ReaderPaneView
                         DismissOverlays();
                         break;
                     }
+                    if (_audio is not null && _audio.StepBySentence && msg.Sentence is int stepTapSentence && stepTapSentence >= 0)
+                    {
+                        StartListenFromSentence(stepTapSentence);
+                        break;
+                    }
                     if (msg.X is double tx && BookStage.ActualWidth > 0 && _settings.Mode == LayoutMode.Paginated)
                     {
                         if (tx < BookStage.ActualWidth * 0.16)
@@ -808,16 +813,30 @@ public sealed partial class ReaderPaneView
             if (k == "3" || c == "Numpad3") { ApplySelectionStyle(MarkStyle.Pink); return; }
             if (k == "4" || c == "Numpad4") { ApplySelectionStyle(MarkStyle.Wave); return; }
         }
-        if (!ctrl && !alt && k is "ArrowRight" or "PageDown") { _ = NextPageOrSectionAsync(); return; }
-        if (!ctrl && !alt && k is "ArrowLeft" or "PageUp") { _ = PrevPageOrSectionAsync(); return; }
+        if (!ctrl && !alt && k == "ArrowRight")
+        {
+            if (TryHandleStepModeArrowKey("right")) return;
+            _ = NextPageOrSectionAsync();
+            return;
+        }
+        if (!ctrl && !alt && k == "PageDown") { _ = NextPageOrSectionAsync(); return; }
+        if (!ctrl && !alt && k == "ArrowLeft")
+        {
+            if (TryHandleStepModeArrowKey("left")) return;
+            _ = PrevPageOrSectionAsync();
+            return;
+        }
+        if (!ctrl && !alt && k == "PageUp") { _ = PrevPageOrSectionAsync(); return; }
         if (!ctrl && !alt && k == "ArrowDown")
         {
+            if (TryHandleStepModeArrowKey("down")) return;
             if (_settings.Mode == LayoutMode.Scrolled) _ = ScrollLinesAsync(down: true);
             else _ = NextPageOrSectionAsync();
             return;
         }
         if (!ctrl && !alt && k == "ArrowUp")
         {
+            if (TryHandleStepModeArrowKey("up")) return;
             if (_settings.Mode == LayoutMode.Scrolled) _ = ScrollLinesAsync(down: false);
             else _ = PrevPageOrSectionAsync();
             return;
@@ -2185,6 +2204,12 @@ public sealed partial class ReaderPaneView
                     AddItem("从正在念的这句循环到这里", () =>
                     {
                         _audio.SetLoopRange(a, ts);
+                        if (_library.Prefs.StepBySentence)
+                        {
+                            _library.Prefs.StepBySentence = false;
+                            _library.SavePrefs();
+                        }
+                        UpdateTtsBarVisuals();
                         ShowReaderAlert($"已开启 A–B 循环（第 {a + 1}–{ts + 1} 句）", "取消循环", () => { _audio.ClearLoopRange(); ShowReaderAlert("已取消区间循环"); }, seconds: 6);
                     });
                 }

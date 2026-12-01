@@ -83,6 +83,8 @@ public sealed class DevicePrefs
     public string VoiceId { get; set; } = "";
     public string VoiceIdEn { get; set; } = "";
     public double SpeechRate { get; set; } = 1.0;
+    public bool StepBySentence { get; set; } = false;
+    public bool StepGuideSeen { get; set; } = false;
     public string CloudVoiceAzureRegion { get; set; } = "eastasia";
     public bool DramaPreRenderPhone { get; set; } = false;
     public HashSet<string> DramaPreparingBooks { get; set; } = new();

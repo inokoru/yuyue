@@ -148,6 +148,10 @@ class MainActivity : ComponentActivity() {
             return true
         }
 
+        if (event.repeatCount == 0 && app.yuyue.reader.StepKeys.handler?.invoke(keyCode) == true) {
+            return true
+        }
+
         val forward = when (keyCode) {
             android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> true
             android.view.KeyEvent.KEYCODE_VOLUME_UP -> false

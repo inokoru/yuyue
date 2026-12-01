@@ -7,6 +7,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -14,15 +16,19 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,12 +43,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
@@ -792,6 +802,541 @@ fun LiquidGlassOrb(
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
+        content = content,
+    )
+}
+
+/**
+ * Compact 38 × 114 dp vertical Liquid Glass rail for Step Mode (Issue #137).
+ *
+ * Uses Kyant0 AndroidLiquidGlass (`drawBackdrop` with GPU lens refraction, chromatic dispersion,
+ * specular highlight rim, and a sliding convex glass lens over the active icon slot) on Android 13+
+ * (API 33+) whenever E-Ink is off. Backed by a WebView-safe paper-toned [rememberCanvasBackdrop]
+ * so it never places `AndroidView(WebView)` inside a live `layerBackdrop` loop.
+ */
+@Composable
+fun LiquidGlassStepRail(
+    paperBg: Color,
+    paperDark: Boolean,
+    paperInk: Color,
+    paperLine: Color,
+    eink: Boolean,
+    activeSlot: Int,
+    pressed: Boolean,
+    playing: Boolean,
+    modifier: Modifier = Modifier,
+    slotContent: @Composable BoxScope.(index: Int, highlighted: Boolean) -> Unit,
+) {
+    val reduce = YYMotion.isReduceMotion()
+    val density = LocalDensity.current
+    val useLiquid = LiquidGlass.supported && !eink
+    val innerPad = 3.dp
+    val slotHeight = 36.dp
+    val slotHeightPx = with(density) { slotHeight.toPx() }
+
+    val lensSlot by animateFloatAsState(
+        targetValue = activeSlot.coerceIn(0, 2).toFloat(),
+        animationSpec = if (reduce || eink) snap() else spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "stepRailLensSlot",
+    )
+    val pressProgress by animateFloatAsState(
+        targetValue = if (pressed && !reduce && !eink) 1f else 0f,
+        animationSpec = if (reduce || eink) snap() else spring(dampingRatio = 0.72f, stiffness = 460f),
+        label = "stepRailPress",
+    )
+
+    if (eink) {
+        Box(
+            modifier = modifier
+                .clip(CircleShape)
+                .background(paperBg)
+                .border(1.dp, paperInk, CircleShape)
+                .padding(innerPad),
+        ) {
+            if (pressed || playing) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(slotHeight)
+                        .graphicsLayer { translationY = lensSlot * slotHeightPx }
+                        .clip(CircleShape)
+                        .background(paperInk.copy(alpha = 0.12f)),
+                )
+            }
+            Column(Modifier.fillMaxSize()) {
+                for (i in 0..2) {
+                    Box(Modifier.fillMaxWidth().height(slotHeight), contentAlignment = Alignment.Center) {
+                        slotContent(i, (pressed && i == activeSlot) || (!pressed && playing && i == 1))
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    if (!useLiquid) {
+        // Android 12 and below: crisp specular frosted glass matching iOS 17–25 fallback.
+        val glassBrush = remember(paperDark, paperBg) {
+            Brush.verticalGradient(
+                if (paperDark) listOf(Color.White.copy(alpha = 0.13f), paperBg.copy(alpha = 0.72f))
+                else listOf(Color.White.copy(alpha = 0.74f), paperBg.copy(alpha = 0.62f)),
+            )
+        }
+        val rimBrush = remember(paperDark, paperLine) {
+            Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = if (paperDark) 0.30f else 0.90f), paperLine),
+            )
+        }
+        Box(
+            modifier = modifier
+                .shadow(
+                    elevation = if (paperDark) 12.dp else 10.dp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = if (paperDark) 0.38f else 0.10f),
+                    spotColor = Color.Black.copy(alpha = if (paperDark) 0.42f else 0.12f),
+                )
+                .clip(CircleShape)
+                .background(glassBrush)
+                .border(0.6.dp, rimBrush, CircleShape)
+                .padding(innerPad),
+        ) {
+            val lensAlpha = if (pressed || playing) 1f else 0.55f
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(slotHeight)
+                    .graphicsLayer {
+                        translationY = lensSlot * slotHeightPx
+                        val s = lerp(1f, 1.06f, pressProgress)
+                        scaleX = s
+                        scaleY = s
+                        alpha = lensAlpha
+                    }
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            if (paperDark) listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.09f))
+                            else listOf(Color.White.copy(alpha = 0.88f), Color(0xFFEBE7E0).copy(alpha = 0.66f)),
+                        ),
+                    )
+                    .border(
+                        0.6.dp,
+                        Brush.verticalGradient(listOf(Color.White.copy(alpha = if (paperDark) 0.32f else 0.96f), Color.Transparent)),
+                        CircleShape,
+                    ),
+            )
+            Column(Modifier.fillMaxSize()) {
+                for (i in 0..2) {
+                    Box(Modifier.fillMaxWidth().height(slotHeight), contentAlignment = Alignment.Center) {
+                        slotContent(i, (pressed && i == activeSlot) || (!pressed && playing && i == 1))
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // Android 13+ (API 33+): Real Kyant0 AndroidLiquidGlass GPU shader over WebView-safe paper backdrop.
+    val currentPaperBg by rememberUpdatedState(paperBg)
+    val currentPaperDark by rememberUpdatedState(paperDark)
+    val paperBackdrop = rememberCanvasBackdrop {
+        drawRect(currentPaperBg)
+        drawRect(
+            Brush.verticalGradient(
+                if (currentPaperDark) {
+                    listOf(Color.White.copy(alpha = 0.10f), Color.Transparent, Color.Black.copy(alpha = 0.14f))
+                } else {
+                    listOf(Color.White.copy(alpha = 0.42f), Color.Transparent, Color.Black.copy(alpha = 0.04f))
+                },
+            ),
+        )
+    }
+    val railClipPath = remember { Path() }
+    val railBackdrop = rememberLayerBackdrop {
+        val r = size.width / 2f
+        railClipPath.rewind()
+        railClipPath.addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r, r)))
+        clipPath(railClipPath) {
+            this@rememberLayerBackdrop.drawContent()
+        }
+    }
+    val activeIconsBackdrop = rememberLayerBackdrop()
+    val indicatorBackdrop = rememberCombinedBackdrop(
+        paperBackdrop,
+        railBackdrop,
+        activeIconsBackdrop,
+    )
+
+    val outerSurfaceColor = remember(paperDark) {
+        if (paperDark) Color(0xFF22201E).copy(alpha = 0.44f)
+        else Color(0xFFFAF8F4).copy(alpha = 0.36f)
+    }
+    val outerShadowColor = remember(paperDark) {
+        Color.Black.copy(alpha = if (paperDark) 0.44f else 0.12f)
+    }
+    val lensSurfaceTint = remember(paperDark) {
+        if (paperDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.42f)
+    }
+    val lensShadowColor = remember(paperDark) {
+        Color.Black.copy(alpha = if (paperDark) 0.38f else 0.13f)
+    }
+
+    Box(modifier = modifier, contentAlignment = Alignment.TopCenter) {
+        // Layer 1: Outer Liquid Glass capsule with GPU refraction + specular rim.
+        Box(
+            Modifier
+                .matchParentSize()
+                .layerBackdrop(railBackdrop)
+                .drawBackdrop(
+                    backdrop = paperBackdrop,
+                    shape = { CircleShape },
+                    effects = {
+                        vibrancy()
+                        blur(6.dp.toPx())
+                        lens(
+                            refractionHeight = 14.dp.toPx(),
+                            refractionAmount = 18.dp.toPx(),
+                            depthEffect = true,
+                        )
+                    },
+                    highlight = {
+                        if (paperDark) Highlight.Default.copy(alpha = 0.65f) else Highlight.Default
+                    },
+                    shadow = {
+                        Shadow(
+                            radius = 16.dp,
+                            offset = DpOffset(0.dp, 5.dp),
+                            color = outerShadowColor,
+                        )
+                    },
+                    onDrawSurface = { drawRect(outerSurfaceColor) },
+                ),
+        )
+
+        // Layer 2: Resting icons.
+        Column(Modifier.fillMaxSize().padding(innerPad)) {
+            for (i in 0..2) {
+                Box(Modifier.fillMaxWidth().height(slotHeight), contentAlignment = Alignment.Center) {
+                    slotContent(i, false)
+                }
+            }
+        }
+
+        // Layer 3: Offscreen accent-tinted active icons refracted by the sliding convex lens.
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(innerPad)
+                .drawWithContent {
+                    clipRect(0f, 0f, 0f, 0f) {
+                        this@drawWithContent.drawContent()
+                    }
+                }
+                .layerBackdrop(activeIconsBackdrop),
+        ) {
+            for (i in 0..2) {
+                Box(Modifier.fillMaxWidth().height(slotHeight), contentAlignment = Alignment.Center) {
+                    slotContent(i, true)
+                }
+            }
+        }
+
+        // Layer 4: Sliding convex refractive Liquid Glass lens indicator.
+        val showLensAlpha = if (pressed || playing) 1f else 0.52f
+        Box(
+            Modifier
+                .padding(innerPad)
+                .fillMaxWidth()
+                .height(slotHeight)
+                .drawBackdrop(
+                    backdrop = indicatorBackdrop,
+                    shape = { CircleShape },
+                    effects = {
+                        val p = pressProgress
+                        lens(
+                            refractionHeight = lerp(8.dp.toPx(), 14.dp.toPx(), p),
+                            refractionAmount = lerp(12.dp.toPx(), 20.dp.toPx(), p),
+                            depthEffect = true,
+                            chromaticAberration = p > 0.05f,
+                        )
+                    },
+                    highlight = {
+                        val base = if (paperDark) 0.32f else 0.68f
+                        Highlight.Default.copy(alpha = lerp(base, 1f, pressProgress) * showLensAlpha)
+                    },
+                    shadow = {
+                        Shadow(
+                            radius = lerp(6f, 14f, pressProgress).dp,
+                            offset = DpOffset(0.dp, lerp(2f, 5f, pressProgress).dp),
+                            color = lensShadowColor.copy(alpha = lensShadowColor.alpha * showLensAlpha),
+                        )
+                    },
+                    innerShadow = {
+                        if (pressProgress > 0.02f) {
+                            InnerShadow(
+                                radius = 6.dp * pressProgress,
+                                offset = DpOffset(0.dp, 1.5.dp * pressProgress),
+                                color = Color.Black.copy(alpha = 0.09f * pressProgress),
+                            )
+                        } else {
+                            null
+                        }
+                    },
+                    layerBlock = {
+                        translationY = lensSlot * slotHeightPx
+                        val s = lerp(1f, 1.09f, pressProgress)
+                        scaleX = s
+                        scaleY = s
+                        alpha = showLensAlpha
+                    },
+                    onDrawBackdrop = { drawBackdrop ->
+                        val zoom = 1f + 0.06f * pressProgress
+                        if (zoom > 1.001f) {
+                            scale(
+                                scaleX = zoom,
+                                scaleY = zoom,
+                                pivot = Offset(size.width * 0.5f, size.height * 0.5f),
+                            ) {
+                                drawBackdrop()
+                            }
+                        } else {
+                            drawBackdrop()
+                        }
+                    },
+                    onDrawSurface = {
+                        drawRect(lensSurfaceTint.copy(alpha = lensSurfaceTint.alpha * lerp(0.65f, 1f, pressProgress)))
+                    },
+                ),
+        )
+    }
+}
+
+/**
+ * Detached 38 × 38 dp circular Liquid Glass orb (used for the Step Mode Replay button below the rail),
+ * powered by Kyant0 AndroidLiquidGlass on Android 13+ over a WebView-safe paper backdrop.
+ */
+@Composable
+fun LiquidGlassStepOrb(
+    paperBg: Color,
+    paperDark: Boolean,
+    paperInk: Color,
+    paperLine: Color,
+    eink: Boolean,
+    pressed: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val reduce = YYMotion.isReduceMotion()
+    val useLiquid = LiquidGlass.supported && !eink
+    val pressProgress by animateFloatAsState(
+        targetValue = if (pressed && !reduce && !eink) 1f else 0f,
+        animationSpec = if (reduce || eink) snap() else spring(dampingRatio = 0.72f, stiffness = 440f),
+        label = "stepOrbPress",
+    )
+
+    if (eink) {
+        Box(
+            modifier = modifier
+                .clip(CircleShape)
+                .background(paperBg)
+                .border(1.dp, paperInk, CircleShape),
+            contentAlignment = Alignment.Center,
+            content = content,
+        )
+        return
+    }
+
+    if (!useLiquid) {
+        val glassBrush = remember(paperDark, paperBg) {
+            Brush.verticalGradient(
+                if (paperDark) listOf(Color.White.copy(alpha = 0.13f), paperBg.copy(alpha = 0.72f))
+                else listOf(Color.White.copy(alpha = 0.74f), paperBg.copy(alpha = 0.62f)),
+            )
+        }
+        val rimBrush = remember(paperDark, paperLine) {
+            Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = if (paperDark) 0.30f else 0.90f), paperLine),
+            )
+        }
+        Box(
+            modifier = modifier
+                .graphicsLayer {
+                    val s = lerp(1f, 0.90f, pressProgress)
+                    scaleX = s
+                    scaleY = s
+                }
+                .shadow(
+                    elevation = if (paperDark) 12.dp else 10.dp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = if (paperDark) 0.38f else 0.10f),
+                    spotColor = Color.Black.copy(alpha = if (paperDark) 0.42f else 0.12f),
+                )
+                .clip(CircleShape)
+                .background(glassBrush)
+                .border(0.6.dp, rimBrush, CircleShape),
+            contentAlignment = Alignment.Center,
+            content = content,
+        )
+        return
+    }
+
+    val currentPaperBg by rememberUpdatedState(paperBg)
+    val currentPaperDark by rememberUpdatedState(paperDark)
+    val paperBackdrop = rememberCanvasBackdrop {
+        drawRect(currentPaperBg)
+        drawRect(
+            Brush.verticalGradient(
+                if (currentPaperDark) {
+                    listOf(Color.White.copy(alpha = 0.10f), Color.Transparent, Color.Black.copy(alpha = 0.14f))
+                } else {
+                    listOf(Color.White.copy(alpha = 0.42f), Color.Transparent, Color.Black.copy(alpha = 0.04f))
+                },
+            ),
+        )
+    }
+    val surfaceColor = remember(paperDark) {
+        if (paperDark) Color(0xFF22201E).copy(alpha = 0.44f)
+        else Color(0xFFFAF8F4).copy(alpha = 0.36f)
+    }
+    val shadowColor = remember(paperDark) {
+        Color.Black.copy(alpha = if (paperDark) 0.44f else 0.12f)
+    }
+
+    Box(
+        modifier = modifier
+            .drawBackdrop(
+                backdrop = paperBackdrop,
+                shape = { CircleShape },
+                effects = {
+                    val p = pressProgress
+                    vibrancy()
+                    blur(lerp(6.dp.toPx(), 3.dp.toPx(), p))
+                    lens(
+                        refractionHeight = lerp(14.dp.toPx(), 18.dp.toPx(), p),
+                        refractionAmount = lerp(16.dp.toPx(), 22.dp.toPx(), p),
+                        depthEffect = true,
+                        chromaticAberration = p > 0.05f,
+                    )
+                },
+                highlight = {
+                    val base = if (paperDark) 0.65f else 1f
+                    Highlight.Default.copy(alpha = lerp(base, 1f, pressProgress))
+                },
+                shadow = {
+                    Shadow(
+                        radius = lerp(14f, 18f, pressProgress).dp,
+                        offset = DpOffset(0.dp, 5.dp),
+                        color = shadowColor,
+                    )
+                },
+                layerBlock = {
+                    val s = lerp(1f, 0.90f, pressProgress)
+                    scaleX = s
+                    scaleY = s
+                },
+                onDrawSurface = { drawRect(surfaceColor) },
+            ),
+        contentAlignment = Alignment.Center,
+        content = content,
+    )
+}
+
+/**
+ * Readable Liquid Glass surface for the first-time Step Mode spatial callout card anchored beside
+ * [LiquidGlassStepRail] and [LiquidGlassStepOrb]. Uses Kyant0 AndroidLiquidGlass over a WebView-safe
+ * paper backdrop on Android 13+, frosted glass fallback on Android 12-, and clean flat border on E-Ink.
+ */
+@Composable
+fun LiquidGlassStepGuideCard(
+    paperBg: Color,
+    paperGlass: Color,
+    paperDark: Boolean,
+    paperInk: Color,
+    paperLine: Color,
+    eink: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(20.dp)
+    if (eink) {
+        Box(
+            modifier = modifier
+                .clip(shape)
+                .background(paperBg)
+                .border(1.dp, paperInk, shape),
+            content = content,
+        )
+        return
+    }
+
+    val useLiquid = LiquidGlass.supported
+    if (!useLiquid) {
+        Box(
+            modifier = modifier
+                .shadow(
+                    elevation = if (paperDark) 14.dp else 12.dp,
+                    shape = shape,
+                    ambientColor = Color.Black.copy(alpha = if (paperDark) 0.40f else 0.10f),
+                    spotColor = Color.Black.copy(alpha = if (paperDark) 0.44f else 0.12f),
+                )
+                .clip(shape)
+                .background(paperGlass.copy(alpha = if (paperDark) 0.90f else 0.92f))
+                .border(0.5.dp, paperLine, shape),
+            content = content,
+        )
+        return
+    }
+
+    val currentPaperBg by rememberUpdatedState(paperBg)
+    val currentPaperDark by rememberUpdatedState(paperDark)
+    val paperBackdrop = rememberCanvasBackdrop {
+        drawRect(currentPaperBg)
+        drawRect(
+            Brush.verticalGradient(
+                if (currentPaperDark) {
+                    listOf(Color.White.copy(alpha = 0.08f), Color.Transparent, Color.Black.copy(alpha = 0.14f))
+                } else {
+                    listOf(Color.White.copy(alpha = 0.46f), Color.Transparent, Color.Black.copy(alpha = 0.03f))
+                },
+            ),
+        )
+    }
+    val surfaceColor = remember(paperDark) {
+        if (paperDark) Color(0xFF222326).copy(alpha = 0.78f)
+        else Color(0xFFFFFFFF).copy(alpha = 0.80f)
+    }
+    val shadowColor = remember(paperDark) {
+        Color.Black.copy(alpha = if (paperDark) 0.44f else 0.11f)
+    }
+
+    Box(
+        modifier = modifier
+            .drawBackdrop(
+                backdrop = paperBackdrop,
+                shape = { shape },
+                effects = {
+                    vibrancy()
+                    blur(8.dp.toPx())
+                    lens(
+                        refractionHeight = 12.dp.toPx(),
+                        refractionAmount = 14.dp.toPx(),
+                        depthEffect = true,
+                        chromaticAberration = false,
+                    )
+                },
+                highlight = {
+                    Highlight.Default.copy(alpha = if (paperDark) 0.55f else 0.92f)
+                },
+                shadow = {
+                    Shadow(
+                        radius = 16.dp,
+                        offset = DpOffset(0.dp, 6.dp),
+                        color = shadowColor,
+                    )
+                },
+                onDrawSurface = { drawRect(surfaceColor) },
+            )
+            .border(0.5.dp, paperLine, shape),
         content = content,
     )
 }

@@ -401,6 +401,14 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     val isPlaying: Boolean get() = player?.state == app.yuyue.speech.Player.State.Playing || player?.state == app.yuyue.speech.Player.State.Loading
 
+    /** 逐句朗读模式：每句读完自动停在原句。 */
+    var stepMode: Boolean
+        get() = player?.stepMode ?: Prefs.bool(app.yuyue.speech.Player.STEP_MODE_KEY, false)
+        set(v) {
+            val p = player
+            if (p != null) p.stepMode = v else Prefs.set(app.yuyue.speech.Player.STEP_MODE_KEY, v)
+        }
+
     private val following: Boolean get() = System.currentTimeMillis() >= followFrom
 
     /** Pauses; or reads on from what's on screen. Paused on a sentence still on the page, it carries on from there. */
@@ -410,7 +418,8 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             app.yuyue.speech.Player.State.Playing, app.yuyue.speech.Player.State.Loading -> p.pause()
             app.yuyue.speech.Player.State.Paused -> {
                 followFrom = 0
-                if (p.spot?.let(::isOnScreen) == true) p.resume() else pager.here()?.let { p.play(narratedStart(it)) }
+                if (p.spot?.let(::isOnScreen) == true || p.pausedAtSentenceEnd) p.resume()
+                else pager.here()?.let { p.play(narratedStart(it)) }
             }
             app.yuyue.speech.Player.State.Stopped -> {
                 followFrom = 0
@@ -422,7 +431,38 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     /** ‹ › in the capsule: a sentence while reading aloud, a page otherwise. */
     fun step(forward: Boolean) {
         val p = player
-        if (p != null && p.spot != null) p.skip(forward) else turn(forward)
+        when {
+            p != null && p.spot != null -> {
+                followFrom = 0
+                p.skip(forward)
+            }
+            p != null && p.stepMode -> {
+                followFrom = 0
+                pager.here()?.let { p.play(narratedStart(it)) }
+            }
+            else -> turn(forward)
+        }
+    }
+
+    /** Replays the current sentence from its beginning immediately (← shortcut in step mode). */
+    fun replayCurrentSentence() {
+        val p = player ?: return
+        followFrom = 0
+        if (p.spot != null) p.replayCurrentFromStart()
+        else pager.here()?.let { p.play(narratedStart(it)) }
+    }
+
+    /** Finishes the current sentence immediately and rests at its end (→ shortcut in step mode). */
+    fun finishCurrentSentence() {
+        player?.finishCurrentSentence()
+    }
+
+    /** Jumps directly to `sentence` in `section` and starts speaking immediately. */
+    fun readFromSentence(section: Int, sentence: Int) {
+        val p = player ?: return
+        dismissCards()
+        followFrom = 0
+        p.play(narratedStart(Position(section.toUInt(), maxOf(0, sentence).toUInt())))
     }
 
     private fun isOnScreen(spot: app.yuyue.speech.Player.Spot): Boolean {
@@ -1280,6 +1320,18 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
                 if (url.startsWith("http") || url.startsWith("mailto")) {
                     runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 }
+                return
+            }
+        }
+        // In step-by-sentence mode, tapping any sentence jumps to it and plays immediately.
+        // Tapping empty margins or the very top/bottom edge still opens chrome / turns pages.
+        val tappedSentence = m.sentence
+        if (stepMode && player != null && tappedSentence != null) {
+            val h = m.height ?: 0.0
+            val y = m.y ?: 0.0
+            val inEdgeChromeZone = h > 0.0 && (y < h * 0.09 || y > h * 0.91)
+            if (!inEdgeChromeZone) {
+                readFromSentence(section, tappedSentence)
                 return
             }
         }

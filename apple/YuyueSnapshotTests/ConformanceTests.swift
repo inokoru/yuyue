@@ -260,6 +260,65 @@ struct ConformanceTests {
                     let got = raw < 0 ? -1 : (raw > 0 ? 1 : 0)
                     #expect(got == sign)
                 }
+            case "assert_playback_after_sentence_end":
+                for c in (step["cases"] as? [[String: Any]]) ?? [] {
+                    let got = playbackAfterSentenceEnd(
+                        stepMode: try #require(c["step_mode"] as? Bool),
+                        sleepTriggered: try #require(c["sleep_triggered"] as? Bool),
+                        loopEnabled: try #require(c["loop_enabled"] as? Bool),
+                        loopWraps: try #require(c["loop_wraps"] as? Bool)
+                    )
+                    #expect(got == parseStepEndOutcome(try #require(c["expected"] as? String)))
+                }
+            case "assert_playback_control_action":
+                for c in (step["cases"] as? [[String: Any]]) ?? [] {
+                    let got = playbackControlAction(
+                        state: parseSentencePlayState(try #require(c["state"] as? String)),
+                        stepMode: try #require(c["step_mode"] as? Bool),
+                        input: parseStepControlInput(try #require(c["input"] as? String)),
+                        headphoneMarksHeard: try #require(c["headphone_marks_heard"] as? Bool)
+                    )
+                    #expect(got == parseStepControlAction(try #require(c["expected"] as? String)))
+                }
+            case "assert_playback_smart_rewind":
+                for c in (step["cases"] as? [[String: Any]]) ?? [] {
+                    let got = playbackShouldSmartRewind(
+                        stepMode: try #require(c["step_mode"] as? Bool),
+                        enabled: try #require(c["enabled"] as? Bool),
+                        pausedSeconds: (c["paused_seconds"] as? NSNumber)?.doubleValue ?? 0,
+                        thresholdSeconds: (c["threshold_seconds"] as? NSNumber)?.doubleValue ?? 0
+                    )
+                    #expect(got == (try #require(c["expected"] as? Bool)))
+                }
+            case "assert_capsule_geometry":
+                let vw = (step["viewport_w"] as? NSNumber)?.doubleValue ?? 0
+                let vh = (step["viewport_h"] as? NSNumber)?.doubleValue ?? 0
+                let cw = (step["capsule_w"] as? NSNumber)?.doubleValue ?? 0
+                let ch = (step["capsule_h"] as? NSNumber)?.doubleValue ?? 0
+                let il = (step["inset_left"] as? NSNumber)?.doubleValue ?? 0
+                let it = (step["inset_top"] as? NSNumber)?.doubleValue ?? 0
+                let ir = (step["inset_right"] as? NSNumber)?.doubleValue ?? 0
+                let ib = (step["inset_bottom"] as? NSNumber)?.doubleValue ?? 0
+                let initPos = capsulePositionFromRatio(
+                    xRatio: (step["x_ratio"] as? NSNumber)?.doubleValue ?? 0,
+                    yRatio: (step["y_ratio"] as? NSNumber)?.doubleValue ?? 0,
+                    viewportW: vw, viewportH: vh, capsuleW: cw, capsuleH: ch,
+                    insetLeft: il, insetTop: it, insetRight: ir, insetBottom: ib
+                )
+                #expect(abs(initPos.centerX - ((step["expected_center_x"] as? NSNumber)?.doubleValue ?? 0)) < 1e-6)
+                let dragged = capsulePositionAfterDrag(
+                    startCenterX: initPos.centerX, startCenterY: initPos.centerY,
+                    dx: (step["drag_dx"] as? NSNumber)?.doubleValue ?? 0,
+                    dy: (step["drag_dy"] as? NSNumber)?.doubleValue ?? 0,
+                    viewportW: vw, viewportH: vh, capsuleW: cw, capsuleH: ch,
+                    insetLeft: il, insetTop: it, insetRight: ir, insetBottom: ib
+                )
+                #expect(abs(dragged.centerX - ((step["expected_clamped_x"] as? NSNumber)?.doubleValue ?? 0)) < 1e-6)
+                #expect(abs(dragged.centerY - ((step["expected_clamped_y"] as? NSNumber)?.doubleValue ?? 0)) < 1e-6)
+                let tap = (step["slop_tap"] as? [NSNumber]) ?? []
+                let drag = (step["slop_drag"] as? [NSNumber]) ?? []
+                #expect(!capsuleIsDrag(dx: tap[0].doubleValue, dy: tap[1].doubleValue))
+                #expect(capsuleIsDrag(dx: drag[0].doubleValue, dy: drag[1].doubleValue))
             case "assert_review_today":
                 let core = try #require(cores[step["device"] as? String ?? ""])
                 let book = (step["book"] as? String).flatMap { vars[$0] }
@@ -424,6 +483,61 @@ struct ConformanceTests {
         case "newer": .newer
         case "both": .both
         default: fatalError("unknown choice \(s)")
+        }
+    }
+
+    private func parseStepEndOutcome(_ s: String) -> StepEndOutcome {
+        switch s {
+        case "sleep_at_loop": .sleepAtLoop
+        case "sleep_at_next": .sleepAtNext
+        case "sleep_at_done": .sleepAtDone
+        case "pause_at_done": .pauseAtDone
+        case "loop_back": .loopBack
+        case "advance": .advance
+        default: fatalError("unknown outcome \(s)")
+        }
+    }
+
+    private func parseSentencePlayState(_ s: String) -> SentencePlayState {
+        switch s {
+        case "stopped": .stopped
+        case "loading": .loading
+        case "playing": .playing
+        case "paused_mid": .pausedMid
+        case "paused_at_end": .pausedAtEnd
+        default: fatalError("unknown state \(s)")
+        }
+    }
+
+    private func parseStepControlInput(_ s: String) -> StepControlInput {
+        switch s {
+        case "play_pause": .playPause
+        case "play": .play
+        case "pause": .pause
+        case "next": .next
+        case "previous": .previous
+        case "replay_current": .replayCurrent
+        case "finish_current": .finishCurrent
+        case "media_next": .mediaNext
+        case "media_previous": .mediaPrevious
+        default: fatalError("unknown input \(s)")
+        }
+    }
+
+    private func parseStepControlAction(_ s: String) -> StepControlAction {
+        switch s {
+        case "no_op": .noOp
+        case "pause_mid": .pauseMid
+        case "resume_mid": .resumeMid
+        case "replay_current": .replayCurrent
+        case "finish_current": .finishCurrent
+        case "next_and_play": .nextAndPlay
+        case "next_stay_paused": .nextStayPaused
+        case "previous_and_play": .previousAndPlay
+        case "previous_stay_paused": .previousStayPaused
+        case "start_from_screen": .startFromScreen
+        case "mark_heard": .markHeard
+        default: fatalError("unknown action \(s)")
         }
     }
 }

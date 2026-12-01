@@ -315,6 +315,7 @@ private struct ReaderContent: View {
     @State private var sharing: QuoteShare?
     /// 第一次进阅读器: where to tap, drawn once.
     @AppStorage("reader.tapHintShown") private var tapHintShown = false
+    @AppStorage("listen.stepCapsuleX") private var stepCapsuleX: Double = 1.0
     @State private var tapHint = false
     #endif
 
@@ -443,10 +444,17 @@ private struct ReaderContent: View {
     /// iPhone Duo's inner display: two pages side by side, kept clear of the fold when half
     /// folded. The reader measures from the same full-screen rectangle as the pages.
     private var pager: some View {
-        GeometryReader { g in
-            let wide = InnerDisplay.isOn(sizeClass)
+        let wide = InnerDisplay.isOn(sizeClass)
+        let stepClear = !wide && model.stepMode && model.player != nil && !model.listenOnly
+        let stepLeading: CGFloat = stepClear && stepCapsuleX < 0.5 ? 26 : 0
+        let stepTrailing: CGFloat = stepClear && stepCapsuleX >= 0.5 ? 26 : 0
+        return GeometryReader { g in
             // The pager lays out in unmirrored UIKit coordinates.
             PagerView(pager: model.pager, spread: wide, fold: wide ? InnerDisplay.fold(in: g, layoutDirectionBehavior: .fixed) : nil)
+                .padding(.leading, stepLeading)
+                .padding(.trailing, stepTrailing)
+                .animation(YYMotion.reduce ? nil : .spring(duration: 0.28, bounce: 0), value: stepLeading)
+                .animation(YYMotion.reduce ? nil : .spring(duration: 0.28, bounce: 0), value: stepTrailing)
                 .ignoresSafeArea()
         }
         .ignoresSafeArea()

@@ -71,6 +71,10 @@ public sealed class AudioPlayer : IDisposable
     private CancellationTokenSource? _prefetchCts;
     private readonly Dictionary<int, Task<PreparedClip?>> _prefetchTasks = new();
     private readonly object _prefetchLock = new();
+    private const int RecentAudioCacheCapacity = 8;
+    private readonly Dictionary<string, CachedAudioBytes> _recentAudioCache = new(StringComparer.Ordinal);
+    private readonly LinkedList<string> _recentAudioOrder = new();
+    private readonly object _recentAudioLock = new();
     private double _currentRawDurationMs;
     private string? _coverPath;
 
@@ -78,6 +82,9 @@ public sealed class AudioPlayer : IDisposable
     private int _currentIndex = -1;
     private DateTime _sentenceStartedUtc = DateTime.UtcNow;
     private bool _singleSentenceMode;
+    private bool _stepBySentence;
+    private bool _pausedAtSentenceEnd;
+    private int _lastCompletedDurationMs;
     private bool _loopSingleSentence;
     private int? _loopRangeStart;
     private int? _loopRangeEnd;
@@ -131,6 +138,7 @@ public sealed class AudioPlayer : IDisposable
     private uint? _lastCloudPrefetchSection;
 
     private sealed record PreparedClip(MediaSource Source, double RawDurationMs);
+    private sealed record CachedAudioBytes(byte[] Bytes, string ContentType);
 
     public event Action<int, int, bool>? SentenceStarted;
     public event Action<int, int, int, bool>? SentenceProgressSynced;
@@ -216,13 +224,59 @@ public sealed class AudioPlayer : IDisposable
         }
         return "system";
     }
-    public bool LoopSingleSentence { get => _loopSingleSentence; set => _loopSingleSentence = value; }
+    public bool StepBySentence
+    {
+        get => _stepBySentence;
+        set
+        {
+            if (_stepBySentence == value) return;
+            _stepBySentence = value;
+            if (value)
+            {
+                _loopSingleSentence = false;
+                _loopRangeStart = null;
+                _loopRangeEnd = null;
+                _shadowPauseMode = 0;
+            }
+        }
+    }
+    public bool PausedAtSentenceEnd => _pausedAtSentenceEnd;
+    public SentencePlayState ControlPlayState =>
+        _currentIndex < 0
+            ? SentencePlayState.Stopped
+            : _playing
+                ? SentencePlayState.Playing
+                : (_pausedAtSentenceEnd ? SentencePlayState.PausedAtEnd : SentencePlayState.PausedMid);
+
+    public bool LoopSingleSentence
+    {
+        get => _loopSingleSentence;
+        set
+        {
+            _loopSingleSentence = value;
+            if (value) _stepBySentence = false;
+        }
+    }
     public int? LoopRangeStart => _loopRangeStart;
     public int? LoopRangeEnd => _loopRangeEnd;
     public bool HasLoopRange => _loopRangeStart.HasValue && _loopRangeEnd.HasValue;
-    public int ShadowPauseMode { get => _shadowPauseMode; set => _shadowPauseMode = Math.Clamp(value, 0, 2); }
+    public int ShadowPauseMode
+    {
+        get => _shadowPauseMode;
+        set
+        {
+            _shadowPauseMode = Math.Clamp(value, 0, 2);
+            if (_shadowPauseMode > 0) _stepBySentence = false;
+        }
+    }
     public bool StopAfterCurrentSentence { get => _stopAfterSentence; set => _stopAfterSentence = value; }
     public bool HeadphoneMarkMode { get; set; } = true;
+
+    public static StepEndOutcome EvaluateSentenceEnd(bool stepMode, bool sleepTriggered, bool loopEnabled, bool loopWraps) =>
+        YuyueCoreMethods.PlaybackAfterSentenceEnd(stepMode, sleepTriggered, loopEnabled, loopWraps);
+
+    public static StepControlAction EvaluateControl(SentencePlayState state, bool stepMode, StepControlInput input, bool headphoneMarksHeard) =>
+        YuyueCoreMethods.PlaybackControlAction(state, stepMode, input, headphoneMarksHeard);
 
     public int SleepMode => _sleepMode;
     public double SleepSecondsRemaining => _sleepMode == 1 && _sleepDeadlineUtc is DateTime dl
@@ -517,6 +571,7 @@ public sealed class AudioPlayer : IDisposable
     public void SetLoopRange(int startSentence, int endSentence)
     {
         _loopSingleSentence = false;
+        _stepBySentence = false;
         _loopRangeStart = Math.Min(startSentence, endSentence);
         _loopRangeEnd = Math.Max(startSentence, endSentence);
     }
@@ -1523,6 +1578,7 @@ public sealed class AudioPlayer : IDisposable
     {
         if (!_playing) return;
         _playing = false;
+        _pausedAtSentenceEnd = false;
         _cts?.Cancel();
         ClearPrefetch();
         StopPairedFillTts();
@@ -1539,6 +1595,11 @@ public sealed class AudioPlayer : IDisposable
         if (_currentIndex < 0 || (_sentences.Count > 0 && _currentIndex >= _sentences.Count)) return;
         ExpireSleepTimerIfPastDeadline();
         RestoreVolume();
+        if (_pausedAtSentenceEnd && !IsUsingPairedRecording)
+        {
+            ReplayCurrent();
+            return;
+        }
         _playing = true;
         _sleepLastTickUtc = DateTime.UtcNow;
         NotifyPlayingState(true);
@@ -1585,6 +1646,73 @@ public sealed class AudioPlayer : IDisposable
         ScheduleLookahead(_currentIndex + 1);
     }
 
+    /// <summary>Replays the current sentence from its beginning immediately (← shortcut / Play at sentence end).</summary>
+    public void ReplayCurrent()
+    {
+        if (_currentIndex < 0 || _sentences.Count == 0) return;
+        _cts?.Cancel();
+        _pausedAtSentenceEnd = false;
+        bool wasPlaying = _playing;
+        _playing = true;
+        _sleepLastTickUtc = DateTime.UtcNow;
+        if (!wasPlaying) NotifyPlayingState(true);
+        _ = SpeakCurrentAsync();
+    }
+
+    /// <summary>Ends the current sentence immediately and rests at PausedAtEnd keeping highlight on sentence N (→ shortcut).</summary>
+    public void FinishCurrentSentence()
+    {
+        if (EvaluateControl(ControlPlayState, _stepBySentence, StepControlInput.FinishCurrent, false) != StepControlAction.FinishCurrent)
+            return;
+        int durMs = Math.Max(1, _currentRawDurationMs > 0 ? CurrentSentenceDurationMs : _lastCompletedDurationMs);
+        PauseAtSentenceEnd(durMs);
+    }
+
+    /// <summary>Pauses in place at the end of sentence N without advancing, keeping the full ink highlight on N.</summary>
+    private void PauseAtSentenceEnd(int durMs)
+    {
+        _cts?.Cancel();
+        StopPairedFillTts();
+        _playing = false;
+        _pausedAtSentenceEnd = true;
+        _lastCompletedDurationMs = Math.Max(1, durMs);
+        _isSleepFading = false;
+        RestoreVolume();
+        try
+        {
+            _player.Pause();
+            _player.Source = null;
+        }
+        catch { }
+        NotifyPlayingState(false);
+        if (_currentIndex >= 0)
+            SentenceProgressSynced?.Invoke(_currentIndex, _lastCompletedDurationMs, _lastCompletedDurationMs, false);
+        SentenceFinished?.Invoke();
+    }
+
+    /// <summary>Dispatches a logical control input using the shared Core Layer 0 state machine.</summary>
+    public void HandleControl(StepControlInput input)
+    {
+        if (_isSleepFading)
+        {
+            ExtendSleep(10);
+            return;
+        }
+        bool marksHeard = HeadphoneMarkMode && MarkHeardRequested is not null;
+        switch (EvaluateControl(ControlPlayState, _stepBySentence, input, marksHeard))
+        {
+            case StepControlAction.PauseMid: Pause(); break;
+            case StepControlAction.ResumeMid: Resume(); break;
+            case StepControlAction.ReplayCurrent: ReplayCurrent(); break;
+            case StepControlAction.FinishCurrent: FinishCurrentSentence(); break;
+            case StepControlAction.NextAndPlay: Next(forcePlay: true); break;
+            case StepControlAction.NextStayPaused: Next(forcePlay: false); break;
+            case StepControlAction.PreviousAndPlay: Previous(forcePlay: true); break;
+            case StepControlAction.PreviousStayPaused: Previous(forcePlay: false); break;
+            case StepControlAction.MarkHeard: TriggerMarkHeard(); break;
+        }
+    }
+
     public void SetPausedPosition(int index, IReadOnlyList<string>? sentences = null)
     {
         if (sentences is not null) _sentences = sentences;
@@ -1592,6 +1720,7 @@ public sealed class AudioPlayer : IDisposable
         ClearPrefetch();
         StopPairedFillTts();
         _playing = false;
+        _pausedAtSentenceEnd = false;
         _isSleepFading = false;
         _currentRawDurationMs = 0;
         _currentIndex = _sentences.Count > 0
@@ -1609,10 +1738,12 @@ public sealed class AudioPlayer : IDisposable
         NotifyPlayingState(false);
     }
 
-    public void Next()
+    public void Next(bool? forcePlay = null)
     {
         if (_isSleepFading) { ExtendSleep(10); return; }
-        bool stayPaused = !_playing && _currentIndex >= 0;
+        bool shouldPlay = forcePlay ?? (_stepBySentence || _playing || _currentIndex < 0);
+        bool stayPaused = !shouldPlay && _currentIndex >= 0;
+        _pausedAtSentenceEnd = false;
         if (IsUsingPairedRecording && _library is not null && !string.IsNullOrEmpty(_pairedAudioBookId))
         {
             try
@@ -1641,8 +1772,9 @@ public sealed class AudioPlayer : IDisposable
                 SentenceStarted?.Invoke(_currentIndex, 0, false);
                 return;
             }
+            bool wasPlaying = _playing;
             _playing = true;
-            NotifyPlayingState(true);
+            if (!wasPlaying) NotifyPlayingState(true);
             _ = SpeakCurrentAsync();
         }
         else
@@ -1651,10 +1783,12 @@ public sealed class AudioPlayer : IDisposable
         }
     }
 
-    public void Previous()
+    public void Previous(bool? forcePlay = null)
     {
         if (_isSleepFading) { ExtendSleep(10); return; }
-        bool stayPaused = !_playing && _currentIndex >= 0;
+        bool shouldPlay = forcePlay ?? (_stepBySentence || _playing || _currentIndex < 0);
+        bool stayPaused = !shouldPlay && _currentIndex >= 0;
+        _pausedAtSentenceEnd = false;
         if (IsUsingPairedRecording && _library is not null && !string.IsNullOrEmpty(_pairedAudioBookId))
         {
             try
@@ -1694,8 +1828,9 @@ public sealed class AudioPlayer : IDisposable
             SentenceStarted?.Invoke(_currentIndex, 0, false);
             return;
         }
+        bool wasPlaying = _playing;
         _playing = true;
-        NotifyPlayingState(true);
+        if (!wasPlaying) NotifyPlayingState(true);
         _ = SpeakCurrentAsync();
     }
 
@@ -1843,8 +1978,46 @@ public sealed class AudioPlayer : IDisposable
         return mem.ToArray();
     }
 
+    private string BuildRecentAudioKey(int sentenceIdx, string text) =>
+        $"{_sectionIndex}|{(_dramaMode ? "1" : "0")}|{_selectedCloudId}|{_selectedKokoroId}|{_selectedCardId}|{_selectedSystemVoice?.Id}|{sentenceIdx}|{text}";
+
+    private bool TryGetRecentAudio(int sentenceIdx, string text, out CachedAudioBytes cached)
+    {
+        string key = BuildRecentAudioKey(sentenceIdx, text);
+        lock (_recentAudioLock)
+        {
+            return _recentAudioCache.TryGetValue(key, out cached!);
+        }
+    }
+
+    private void PutRecentAudio(int sentenceIdx, string text, byte[] bytes, string contentType)
+    {
+        if (bytes.Length <= 44 || bytes.Length > 4 * 1024 * 1024) return;
+        string key = BuildRecentAudioKey(sentenceIdx, text);
+        lock (_recentAudioLock)
+        {
+            if (_recentAudioCache.ContainsKey(key))
+            {
+                _recentAudioCache[key] = new CachedAudioBytes(bytes, contentType);
+                return;
+            }
+            _recentAudioCache[key] = new CachedAudioBytes(bytes, contentType);
+            _recentAudioOrder.AddLast(key);
+            while (_recentAudioOrder.Count > RecentAudioCacheCapacity && _recentAudioOrder.First is { } oldest)
+            {
+                _recentAudioOrder.RemoveFirst();
+                _recentAudioCache.Remove(oldest.Value);
+            }
+        }
+    }
+
     private void ClearPrefetch()
     {
+        lock (_recentAudioLock)
+        {
+            _recentAudioCache.Clear();
+            _recentAudioOrder.Clear();
+        }
         lock (_prefetchLock)
         {
             _prefetchCts?.Cancel();
@@ -1864,8 +2037,9 @@ public sealed class AudioPlayer : IDisposable
     private void ScheduleLookahead(int fromIndex)
     {
         if (_singleSentenceMode || !_playing || IsUsingPairedRecording || _sentences.Count == 0) return;
-        // Larger lookahead for local neural voices (Kokoro / CardVoice) to keep 15–60s buffered ahead (1:1 Player.swift)
-        int lookaheadCount = (_selectedKokoroId is not null || _selectedCardId is not null) ? 4 : 2;
+        // Step mode pre-renders at most the single next sentence (N+1) so pressing Next speaks instantly without queuing ahead.
+        // Continuous mode uses a larger lookahead for local neural voices (Kokoro / CardVoice) to keep 15–60s buffered (1:1 Player.swift).
+        int lookaheadCount = _stepBySentence ? 1 : ((_selectedKokoroId is not null || _selectedCardId is not null) ? 4 : 2);
 
         lock (_prefetchLock)
         {
@@ -1934,6 +2108,8 @@ public sealed class AudioPlayer : IDisposable
         ClearPrefetch();
         StopPairedFillTts();
         _playing = false;
+        _pausedAtSentenceEnd = false;
+        _lastCompletedDurationMs = 0;
         lock (ActivePlayersGate) ActivePlayers.Remove(this);
         ReadyOfflineVoice = null;
         _library?.Kokoro.FlushDeferredVoiceIfIdle();
@@ -2341,18 +2517,29 @@ public sealed class AudioPlayer : IDisposable
 
     private async Task<MediaSource?> SynthesizeMediaSourceAsync(int sentenceIdx, string text, CancellationToken ct, bool isLookahead = false)
     {
+        if (!_singleSentenceMode && TryGetRecentAudio(sentenceIdx, text, out var cachedAudio))
+            return await CreateWavSourceAsync(cachedAudio.Bytes, ct, trimTrailingSilence: false, contentType: cachedAudio.ContentType);
+
+        async Task<MediaSource> CacheAndWrapAsync(byte[] rawBytes, bool trimTrailingSilence = true, string contentType = "audio/wav")
+        {
+            byte[] ready = trimTrailingSilence ? TrimExcessTrailingSilence(rawBytes) : rawBytes;
+            if (!_singleSentenceMode)
+                PutRecentAudio(sentenceIdx, text, ready, contentType);
+            return await CreateWavSourceAsync(ready, ct, trimTrailingSilence: false, contentType: contentType);
+        }
+
         if (!_singleSentenceMode && _dramaMode)
         {
             var mixedWav = await TrySynthesizeDramaMixedWavAsync(sentenceIdx, ct);
             if (mixedWav is { Length: > 44 })
-                return await CreateWavSourceAsync(mixedWav, ct, trimTrailingSilence: false);
+                return await CacheAndWrapAsync(mixedWav, trimTrailingSilence: false);
         }
 
         if (!_singleSentenceMode)
         {
             var roleWav = await TrySynthesizeRoleSegmentedWavAsync(sentenceIdx, ct);
             if (roleWav is { Length: > 44 })
-                return await CreateWavSourceAsync(roleWav, ct);
+                return await CacheAndWrapAsync(roleWav);
         }
 
         var acting = GetDramaActForSentence(sentenceIdx);
@@ -2390,7 +2577,7 @@ public sealed class AudioPlayer : IDisposable
                         }
                     }
                 }
-                return await CreateWavSourceAsync(wav, ct);
+                return await CacheAndWrapAsync(wav);
             }
             throw new InvalidOperationException("云端语音未返回有效音频，已暂停朗读");
         }
@@ -2399,7 +2586,7 @@ public sealed class AudioPlayer : IDisposable
         {
             byte[]? wav = await SynthesizeSingleWavBytesAsync(text, _selectedKokoroId, acting, ct, reportErrors: !isLookahead);
             if (wav is { Length: > 44 })
-                return await CreateWavSourceAsync(wav, ct);
+                return await CacheAndWrapAsync(wav);
             throw new InvalidOperationException("Kokoro 离线语音这一句合成失败，请重试或换一个声音");
         }
 
@@ -2407,7 +2594,7 @@ public sealed class AudioPlayer : IDisposable
         {
             byte[]? wav = await SynthesizeSingleWavBytesAsync(text, _selectedCardId, acting, ct, reportErrors: !isLookahead);
             if (wav is { Length: > 44 })
-                return await CreateWavSourceAsync(wav, ct);
+                return await CacheAndWrapAsync(wav);
             throw new InvalidOperationException("本机声音卡这一句合成失败，请重试或换一个声音");
         }
 
@@ -2431,7 +2618,7 @@ public sealed class AudioPlayer : IDisposable
         {
             byte[] wav = new byte[stream.Size];
             await stream.ReadAsync(wav.AsBuffer(), (uint)wav.Length, InputStreamOptions.None).AsTask(synthCts.Token);
-            return await CreateWavSourceAsync(wav, synthCts.Token, contentType: stream.ContentType);
+            return await CacheAndWrapAsync(wav, contentType: stream.ContentType);
         }
     }
 
@@ -2441,6 +2628,7 @@ public sealed class AudioPlayer : IDisposable
         _cts?.Dispose();
         var cts = new CancellationTokenSource();
         _cts = cts;
+        try { _player.Pause(); } catch { }
 
         while (_currentIndex >= 0 && _currentIndex < _sentences.Count)
         {
@@ -2459,6 +2647,13 @@ public sealed class AudioPlayer : IDisposable
                 lock (_prefetchLock)
                 {
                     _prefetchTasks.Remove(_currentIndex, out prefetched);
+                }
+                bool instantlyReady = (prefetched is { IsCompletedSuccessfully: true })
+                    || (!_singleSentenceMode && TryGetRecentAudio(_currentIndex, text, out _));
+                if (!instantlyReady)
+                {
+                    // Move highlight & subtitle to the target sentence immediately while synthesizing audio.
+                    SentenceStarted?.Invoke(_currentIndex, 0, false);
                 }
                 if (prefetched is not null)
                 {
@@ -2595,6 +2790,19 @@ public sealed class AudioPlayer : IDisposable
             return;
         }
 
+        if (EvaluateSentenceEnd(_stepBySentence, sleepTriggered: false, loopEnabled: false, loopWraps: false) == StepEndOutcome.PauseAtDone)
+        {
+            int doneDurMs = Math.Max(1, CurrentSentenceDurationMs);
+            void FinishStepPause()
+            {
+                if (!_playing) return;
+                PauseAtSentenceEnd(doneDurMs);
+            }
+            if (_uiQueue is not null) _uiQueue.TryEnqueue(FinishStepPause);
+            else FinishStepPause();
+            return;
+        }
+
         int pauseMs = _shadowPauseMode switch
         {
             1 => 2000,
@@ -2688,13 +2896,10 @@ public sealed class AudioPlayer : IDisposable
             }
             switch (args.Button)
             {
-                case SystemMediaTransportControlsButton.Play: Resume(); break;
-                case SystemMediaTransportControlsButton.Pause: Pause(); break;
-                case SystemMediaTransportControlsButton.Next:
-                    if (HeadphoneMarkMode && MarkHeardRequested is not null) TriggerMarkHeard();
-                    else Next();
-                    break;
-                case SystemMediaTransportControlsButton.Previous: Previous(); break;
+                case SystemMediaTransportControlsButton.Play: HandleControl(StepControlInput.Play); break;
+                case SystemMediaTransportControlsButton.Pause: HandleControl(StepControlInput.Pause); break;
+                case SystemMediaTransportControlsButton.Next: HandleControl(StepControlInput.MediaNext); break;
+                case SystemMediaTransportControlsButton.Previous: HandleControl(StepControlInput.MediaPrevious); break;
             }
         }
         if (_uiQueue is not null && !_uiQueue.HasThreadAccess) _uiQueue.TryEnqueue(Handle);

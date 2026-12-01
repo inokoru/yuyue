@@ -67,16 +67,41 @@ final class Player {
     /// The last 20 seconds of a timer: the voice fading; a key or a shake gives 10 minutes more.
     private(set) var fading = false
     @ObservationIgnored private var fadeTask: Task<Void, Never>?
+    /// 逐句朗读模式：每句读完自动停在原句，高亮保留在刚读完的句子上。
+    nonisolated static let stepModeKey = "listen.stepBySentence"
+    var stepMode: Bool = UserDefaults.standard.bool(forKey: Player.stepModeKey) {
+        didSet {
+            guard stepMode != oldValue else { return }
+            UserDefaults.standard.set(stepMode, forKey: Self.stepModeKey)
+            if stepMode {
+                if loop { loop = false }
+                if pauseAfter != .off { pauseAfter = .off }
+                if state == .playing || state == .loading { dropStaged() }
+            }
+        }
+    }
+    /// True when paused cleanly at the end of a completed sentence (e.g. step-by-sentence mode).
+    private(set) var pausedAtSentenceEnd = false
+    /// Last completed sentence duration in ms (at current speed), kept so the ink line stays drawn.
+    @ObservationIgnored private var lastCompletedDurationMs: Double = 0
+    /// Pre-rendered next sentence stashed across a step-mode pause for zero-latency Next playback.
+    @ObservationIgnored private var preRenderedNext: Line?
+
     /// 单句循环: reads the same sentence over and over — or, with `loopTo`, a few sentences
     /// (from where it was when the end was chosen, to that end).
     var loop = false {
-        didSet { if !loop { loopRange = nil } }
+        didSet {
+            if !loop { loopRange = nil }
+            if loop && stepMode { stepMode = false }
+        }
     }
     /// 几句一起循环: the first and last sentence read over and over (in one section).
     private(set) var loopRange: LoopRange?
     /// 念完停一下: quiet after each sentence, to say it after the voice.
     enum PauseAfter: Equatable { case off, seconds(Double), asLong }
-    var pauseAfter = PauseAfter.off
+    var pauseAfter = PauseAfter.off {
+        didSet { if pauseAfter != .off && stepMode { stepMode = false } }
+    }
     /// 有声书: the narrator's recording of the book, read instead of a voice where it has the
     /// sentence. Sentences it doesn't have are read by the voice (用朗读补上).
     @ObservationIgnored var recording: Recording?
@@ -135,8 +160,18 @@ final class Player {
 
     nonisolated enum PlayedAction: Equatable, Sendable {
         case sleepAt(Spot)
+        case pauseAtDone(Spot)
         case loopTo(Spot)
         case advance
+    }
+
+    var controlPlayState: SentencePlayState {
+        switch state {
+        case .stopped: .stopped
+        case .loading: .loading
+        case .playing: .playing
+        case .paused: pausedAtSentenceEnd ? .pausedAtEnd : .pausedMid
+        }
     }
 
     /// The ink line: the sentence, its length and how much of it has been read (both in ms at
@@ -267,6 +302,7 @@ final class Player {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.readyOfflineVoice = nil
+                self.preRenderedNext = nil
                 self.voices.removeAll()
                 self.sectionLayers.removeAll()
                 LiveCastCache.shared.invalidate(book: self.detail.summary.id)
@@ -320,7 +356,9 @@ final class Player {
         failure = nil
         failedSpot = nil
         pausedAt = nil
+        pausedAtSentenceEnd = false
         if case .until(let date, _) = sleep, date <= Date() { sleep = .off }
+        let cachedNext = preRenderedNext
         reset()
         ttsTrackedForRun = false
         startWord = word.map { (Spot(section: position.section, sentence: Int(position.sentence)), $0) }
@@ -352,6 +390,10 @@ final class Player {
         claimRemote()
         loadArtwork()
         updateNowPlaying()
+        if word == nil, let cachedNext, cachedNext.spot == start {
+            nextToRender = after(start)
+            schedule(cachedNext)
+        }
         render()
     }
 
@@ -369,6 +411,7 @@ final class Player {
         heard = heardNow()
         resumedAt = nil
         pausedAt = Date()
+        pausedAtSentenceEnd = false
         node.pause()
         state = .paused
         clearFadeIfNeeded()
@@ -383,13 +426,22 @@ final class Player {
         guard state == .paused else { return }
         let lastPause = pausedAt
         pausedAt = nil
-        // Smart Rewind: after pausing ≥ 90s, gently replay the current sentence (or step back one
-        // sentence if barely into it) so the listener seamlessly reconnects with the narrative.
+        // In step-by-sentence mode, pressing Play after a sentence finished replays it from the start.
+        if pausedAtSentenceEnd, let current = spot {
+            play(from: current.position, paused: false)
+            return
+        }
+        // Smart Rewind: after pausing ≥ 90s in continuous mode, gently reconnect with the narrative.
+        // Disabled in step-by-sentence mode (Core Layer 0 rule).
         let smartRewindEnabled = UserDefaults.standard.object(forKey: "listen.smartRewind") as? Bool ?? true
-        if smartRewindEnabled,
-           let lastPause,
-           Date().timeIntervalSince(lastPause) >= Self.smartRewindThreshold,
-           let current = spot {
+        if let lastPause,
+           let current = spot,
+           playbackShouldSmartRewind(
+               stepMode: stepMode,
+               enabled: smartRewindEnabled,
+               pausedSeconds: Date().timeIntervalSince(lastPause),
+               thresholdSeconds: Self.smartRewindThreshold
+           ) {
             let target = (started && heard >= 2.0) ? current : (before(current) ?? current)
             onSmartRewind?()
             play(from: target.position, paused: false)
@@ -433,6 +485,8 @@ final class Player {
         thermalNotice = nil
         state = .stopped
         pausedAt = nil
+        pausedAtSentenceEnd = false
+        lastCompletedDurationMs = 0
         clearFadeIfNeeded()
         spot = nil
         engine.stop()
@@ -461,6 +515,70 @@ final class Player {
         return (prev?.isEmpty == true ? nil : prev, cur.isEmpty ? nil : cur, next?.isEmpty == true ? nil : next)
     }
 
+    /// Re-renders and replays the current sentence immediately (e.g. after a pronunciation rule fix).
+    func replayCurrent() {
+        textsChanged()
+        guard let current = spot else { return }
+        play(from: current.position, paused: state == .paused && !stepMode)
+    }
+
+    /// Replays the current sentence from its beginning immediately.
+    func replayCurrentFromStart() {
+        guard let current = spot else { return }
+        play(from: current.position, paused: false)
+    }
+
+    /// Ends playback of the current sentence immediately and rests at `pausedAtSentenceEnd`
+    /// with the highlight still on the current sentence (`→` shortcut in step mode).
+    func finishCurrentSentence() {
+        guard playbackControlAction(
+            state: controlPlayState,
+            stepMode: stepMode,
+            input: .finishCurrent,
+            headphoneMarksHeard: onMarkHeard != nil
+        ) == .finishCurrent, let current = spot else { return }
+        let durMs: Double = if let line = queued.first, line.extra == nil {
+            (line.spokenSeconds ?? line.speech.seconds) / Double(max(rate, 0.5)) * 1000
+        } else {
+            max(1, lastCompletedDurationMs)
+        }
+        pauseAtEnd(of: current, durationMs: durMs)
+    }
+
+    /// Dispatches a logical playback control input using the shared Core Layer 0 rules.
+    func handleControl(_ input: StepControlInput) {
+        if fading {
+            extendSleep()
+            return
+        }
+        switch playbackControlAction(
+            state: controlPlayState,
+            stepMode: stepMode,
+            input: input,
+            headphoneMarksHeard: onMarkHeard != nil
+        ) {
+        case .noOp, .startFromScreen:
+            break
+        case .pauseMid:
+            pause()
+        case .resumeMid:
+            resume()
+        case .replayCurrent:
+            replayCurrentFromStart()
+        case .finishCurrent:
+            finishCurrentSentence()
+        case .nextAndPlay:
+            skip(forward: true, forcePlay: true)
+        case .nextStayPaused:
+            skip(forward: true, forcePlay: false)
+        case .previousAndPlay:
+            skip(forward: false, forcePlay: true)
+        case .previousStayPaused:
+            skip(forward: false, forcePlay: false)
+        case .markHeard:
+            markHeard()
+        }
+    }
     /// How far into its section the voice is, 0–1.
     var sectionProgress: Double {
         guard let spot else { return 0 }
@@ -496,7 +614,8 @@ final class Player {
     func dismissHead() { skippedHead = nil }
 
     /// Moves on, or back, by one sentence — from `origin` when given, else from `spot`.
-    func skip(forward: Bool, from origin: Position? = nil) {
+    /// In step-by-sentence mode, jumping always starts speaking immediately even when paused.
+    func skip(forward: Bool, from origin: Position? = nil, forcePlay: Bool? = nil) {
         let base: Spot?
         if let origin {
             base = Spot(section: origin.section, sentence: Int(origin.sentence))
@@ -509,7 +628,8 @@ final class Player {
             while guide.skips(target.section, target.sentence), let t = forward ? after(target) : before(target) { target = t }
         }
         onSkip?()
-        play(from: target.position, paused: state == .paused)
+        let shouldPlay = forcePlay ?? (stepMode || state != .paused)
+        play(from: target.position, paused: !shouldPlay)
     }
 
     /// Stops reading and lets go of the lock screen. The player can't be used afterwards.
@@ -566,6 +686,7 @@ final class Player {
         node.stop()
         queued = []
         staged = []
+        preRenderedNext = nil
         buffering = .standard
         started = false
         nextToRender = nil
@@ -581,6 +702,7 @@ final class Player {
         rendering = nil
         cancelFetchAhead()
         staged = []
+        preRenderedNext = nil
         if let last = queued.last {
             nextToRender = last.extra?.place == .head ? last.spot : after(last.spot)
         } else {
@@ -601,6 +723,11 @@ final class Player {
 
     private func wantsMoreBuffered() -> Bool {
         guard state != .paused, state != .stopped else { return false }
+        if stepMode {
+            // Keep only the current sentence + 1 pre-rendered next sentence warm so Next plays
+            // immediately without wasting synthesis/cloud tokens while paused between sentences.
+            return queued.count + staged.count < 2
+        }
         let policy = narrated ? Buffering.standard : buffering
         return policy.wantsMore(count: queued.count + staged.count, seconds: queuedAheadSeconds(), thermal: thermalState)
     }
@@ -917,7 +1044,8 @@ final class Player {
 
     private func feedNode() {
         let generation = generation
-        while queued.count < Self.nodeAhead, !staged.isEmpty {
+        let maxOnNode = stepMode ? 1 : Self.nodeAhead
+        while queued.count < maxOnNode, !staged.isEmpty {
             let line = staged.removeFirst()
             node.scheduleBuffer(line.speech.buffer, completionCallbackType: .dataPlayedBack,
                                 completionHandler: Self.onMain { [weak self] in self?.played(generation) })
@@ -927,11 +1055,15 @@ final class Player {
 
     private func played(_ generation: Int) {
         guard generation == self.generation, !queued.isEmpty else { return }
-        let done = queued[0].spot
+        let doneLine = queued[0]
+        let done = doneLine.spot
+        let finishedMs = (doneLine.spokenSeconds ?? doneLine.speech.seconds) / Double(max(rate, 0.5)) * 1000
         let next = queued.count > 1 ? queued[1].spot : (staged.first?.spot ?? nextToRender)
-        switch Self.nextActionAfterPlayed(done: done, next: next, sleep: sleep, loop: loop, loopRange: loopRange) {
+        switch Self.nextActionAfterPlayed(done: done, next: next, sleep: sleep, loop: loop, loopRange: loopRange, stepMode: stepMode) {
         case .sleepAt(let target):
             return fallAsleep(at: target)
+        case .pauseAtDone(let target):
+            return pauseAtEnd(of: target, durationMs: finishedMs)
         case .loopTo(let target):
             return play(from: target.position)
         case .advance:
@@ -976,6 +1108,7 @@ final class Player {
         sleep: Sleep,
         loop: Bool,
         loopRange: LoopRange?,
+        stepMode: Bool = false,
         now: Date = Date()
     ) -> PlayedAction {
         let loopTarget: Spot? = if let r = loopRange, loop {
@@ -987,13 +1120,37 @@ final class Player {
         } else {
             nil
         }
-        if shouldSleep(after: done, next: next, sleep: sleep, now: now) {
-            return .sleepAt(loopTarget ?? next ?? done)
+        let outcome = playbackAfterSentenceEnd(
+            stepMode: stepMode,
+            sleepTriggered: shouldSleep(after: done, next: next, sleep: sleep, now: now),
+            loopEnabled: loop,
+            loopWraps: loopTarget != nil
+        )
+        return switch outcome {
+        case .sleepAtLoop: .sleepAt(loopTarget ?? done)
+        case .sleepAtNext: .sleepAt(next ?? done)
+        case .sleepAtDone: .sleepAt(done)
+        case .pauseAtDone: .pauseAtDone(done)
+        case .loopBack: .loopTo(loopTarget ?? done)
+        case .advance: .advance
         }
-        if let target = loopTarget {
-            return .loopTo(target)
-        }
-        return .advance
+    }
+
+    /// Pauses in place at the end of a completed sentence (step-by-sentence mode):
+    /// cursor and full ink highlight stay on `done`, while any already-rendered next sentence is kept warm.
+    private func pauseAtEnd(of done: Spot, durationMs: Double) {
+        let cachedNext = staged.first(where: { $0.extra == nil })
+        reset()
+        preRenderedNext = cachedNext
+        spot = done
+        nextToRender = done
+        pausedAtSentenceEnd = true
+        lastCompletedDurationMs = max(1, durationMs)
+        pausedAt = Date()
+        state = .paused
+        clearFadeIfNeeded()
+        report()
+        updateNowPlaying()
     }
 
     private func clearFadeIfNeeded() {
@@ -1120,7 +1277,12 @@ final class Player {
             let elapsed = min(duration, heardNow())
             onSentence?(line.spot, duration / rate * 1000, elapsed / rate * 1000, state == .playing)
         } else if state == .paused, let spot, extraPlaying == nil {
-            onSentence?(spot, 0, 0, false)
+            if pausedAtSentenceEnd {
+                let dur = max(1, lastCompletedDurationMs)
+                onSentence?(spot, dur, dur, false)
+            } else {
+                onSentence?(spot, 0, 0, false)
+            }
         }
     }
 
@@ -1185,6 +1347,7 @@ final class Player {
     /// The words changed (替换规则): sentences not yet rendered are read anew.
     func textsChanged() {
         texts = [:]
+        preRenderedNext = nil
         cancelFetchAhead()
     }
 
@@ -1295,6 +1458,7 @@ final class Player {
         let key = Self.cacheKey(for: language)
         Self.saveVoicePreference(voice.id, for: language, notify: false)
         readyOfflineVoice = nil
+        preRenderedNext = nil
         voices[key] = voice
         sectionLayers.removeAll()
         LiveCastCache.shared.invalidate(book: detail.summary.id)
@@ -1307,6 +1471,7 @@ final class Player {
         let key = Self.cacheKey(for: lang)
         let resumeAt = failedSpot ?? spot
         failure = nil
+        preRenderedNext = nil
         if let sys = SystemVoice.best(for: lang) {
             Self.saveVoicePreference(sys.id, for: lang, notify: false)
             voices[key] = sys
@@ -1455,11 +1620,11 @@ final class Player {
         Self.remoteOwner = self
         let center = MPRemoteCommandCenter.shared()
         let handlers: [(MPRemoteCommand, @MainActor @Sendable (Player) -> Void)] = [
-            (center.playCommand, { $0.resume() }),
-            (center.pauseCommand, { $0.pause() }),
-            (center.togglePlayPauseCommand, { $0.state == .playing || $0.state == .loading ? $0.pause() : $0.resume() }),
-            (center.nextTrackCommand, { $0.markHeard() }),
-            (center.previousTrackCommand, { $0.skip(forward: false) }),
+            (center.playCommand, { $0.handleControl(.play) }),
+            (center.pauseCommand, { $0.handleControl(.pause) }),
+            (center.togglePlayPauseCommand, { $0.handleControl(.playPause) }),
+            (center.nextTrackCommand, { $0.handleControl(.mediaNext) }),
+            (center.previousTrackCommand, { $0.handleControl(.mediaPrevious) }),
             // The lock screen's and the car's 书签: the sentence just heard, highlighted.
             (center.bookmarkCommand, { $0.markHeard() }),
         ]

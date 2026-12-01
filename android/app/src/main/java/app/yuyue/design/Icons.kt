@@ -105,6 +105,11 @@ object Icons {
         line("M19.25 6.25V10.75H14.75M18.7 10.2A7.5 7.5 0 1 0 19.35 14.5")
     }
 
+    /** arrow.counterclockwise (重播当前句) */
+    val counterclockwise = sf("arrow.counterclockwise") {
+        line("M4.75 6.25V10.75H9.25M5.3 10.2A7.5 7.5 0 1 1 4.65 14.5")
+    }
+
     /** arrow.triangle.2.circlepath (同步刷新) */
     val sync = sf("arrow.triangle.2.circlepath") {
         line(

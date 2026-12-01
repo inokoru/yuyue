@@ -367,6 +367,73 @@ public sealed class ConformanceTests
                         }
                         break;
                     }
+                    case "assert_playback_after_sentence_end":
+                    {
+                        foreach (var c in step.GetProperty("cases").EnumerateArray())
+                        {
+                            var got = YuyueCoreMethods.PlaybackAfterSentenceEnd(
+                                c.GetProperty("step_mode").GetBoolean(),
+                                c.GetProperty("sleep_triggered").GetBoolean(),
+                                c.GetProperty("loop_enabled").GetBoolean(),
+                                c.GetProperty("loop_wraps").GetBoolean());
+                            Assert.Equal(ParseStepEndOutcome(c.GetProperty("expected").GetString()!), got);
+                        }
+                        break;
+                    }
+                    case "assert_playback_control_action":
+                    {
+                        foreach (var c in step.GetProperty("cases").EnumerateArray())
+                        {
+                            var got = YuyueCoreMethods.PlaybackControlAction(
+                                ParseSentencePlayState(c.GetProperty("state").GetString()!),
+                                c.GetProperty("step_mode").GetBoolean(),
+                                ParseStepControlInput(c.GetProperty("input").GetString()!),
+                                c.GetProperty("headphone_marks_heard").GetBoolean());
+                            Assert.Equal(ParseStepControlAction(c.GetProperty("expected").GetString()!), got);
+                        }
+                        break;
+                    }
+                    case "assert_playback_smart_rewind":
+                    {
+                        foreach (var c in step.GetProperty("cases").EnumerateArray())
+                        {
+                            bool got = YuyueCoreMethods.PlaybackShouldSmartRewind(
+                                c.GetProperty("step_mode").GetBoolean(),
+                                c.GetProperty("enabled").GetBoolean(),
+                                c.GetProperty("paused_seconds").GetDouble(),
+                                c.GetProperty("threshold_seconds").GetDouble());
+                            Assert.Equal(c.GetProperty("expected").GetBoolean(), got);
+                        }
+                        break;
+                    }
+                    case "assert_capsule_geometry":
+                    {
+                        double vw = step.GetProperty("viewport_w").GetDouble();
+                        double vh = step.GetProperty("viewport_h").GetDouble();
+                        double cw = step.GetProperty("capsule_w").GetDouble();
+                        double ch = step.GetProperty("capsule_h").GetDouble();
+                        double il = step.GetProperty("inset_left").GetDouble();
+                        double it = step.GetProperty("inset_top").GetDouble();
+                        double ir = step.GetProperty("inset_right").GetDouble();
+                        double ib = step.GetProperty("inset_bottom").GetDouble();
+                        var init = YuyueCoreMethods.CapsulePositionFromRatio(
+                            step.GetProperty("x_ratio").GetDouble(),
+                            step.GetProperty("y_ratio").GetDouble(),
+                            vw, vh, cw, ch, il, it, ir, ib);
+                        Assert.InRange(Math.Abs(init.CenterX - step.GetProperty("expected_center_x").GetDouble()), 0, 1e-6);
+                        var dragged = YuyueCoreMethods.CapsulePositionAfterDrag(
+                            init.CenterX, init.CenterY,
+                            step.GetProperty("drag_dx").GetDouble(),
+                            step.GetProperty("drag_dy").GetDouble(),
+                            vw, vh, cw, ch, il, it, ir, ib);
+                        Assert.InRange(Math.Abs(dragged.CenterX - step.GetProperty("expected_clamped_x").GetDouble()), 0, 1e-6);
+                        Assert.InRange(Math.Abs(dragged.CenterY - step.GetProperty("expected_clamped_y").GetDouble()), 0, 1e-6);
+                        var tap = step.GetProperty("slop_tap");
+                        var drag = step.GetProperty("slop_drag");
+                        Assert.False(YuyueCoreMethods.CapsuleIsDrag(tap[0].GetDouble(), tap[1].GetDouble()));
+                        Assert.True(YuyueCoreMethods.CapsuleIsDrag(drag[0].GetDouble(), drag[1].GetDouble()));
+                        break;
+                    }
                     case "assert_review_today":
                     {
                         var core = cores[step.GetProperty("device").GetString()!];
@@ -576,6 +643,57 @@ public sealed class ConformanceTests
         "older" => ConflictChoice.Older,
         "newer" => ConflictChoice.Newer,
         "both" => ConflictChoice.Both,
+        _ => throw new ArgumentOutOfRangeException(nameof(s), s, null),
+    };
+
+    private static StepEndOutcome ParseStepEndOutcome(string s) => s switch
+    {
+        "sleep_at_loop" => StepEndOutcome.SleepAtLoop,
+        "sleep_at_next" => StepEndOutcome.SleepAtNext,
+        "sleep_at_done" => StepEndOutcome.SleepAtDone,
+        "pause_at_done" => StepEndOutcome.PauseAtDone,
+        "loop_back" => StepEndOutcome.LoopBack,
+        "advance" => StepEndOutcome.Advance,
+        _ => throw new ArgumentOutOfRangeException(nameof(s), s, null),
+    };
+
+    private static SentencePlayState ParseSentencePlayState(string s) => s switch
+    {
+        "stopped" => SentencePlayState.Stopped,
+        "loading" => SentencePlayState.Loading,
+        "playing" => SentencePlayState.Playing,
+        "paused_mid" => SentencePlayState.PausedMid,
+        "paused_at_end" => SentencePlayState.PausedAtEnd,
+        _ => throw new ArgumentOutOfRangeException(nameof(s), s, null),
+    };
+
+    private static StepControlInput ParseStepControlInput(string s) => s switch
+    {
+        "play_pause" => StepControlInput.PlayPause,
+        "play" => StepControlInput.Play,
+        "pause" => StepControlInput.Pause,
+        "next" => StepControlInput.Next,
+        "previous" => StepControlInput.Previous,
+        "replay_current" => StepControlInput.ReplayCurrent,
+        "finish_current" => StepControlInput.FinishCurrent,
+        "media_next" => StepControlInput.MediaNext,
+        "media_previous" => StepControlInput.MediaPrevious,
+        _ => throw new ArgumentOutOfRangeException(nameof(s), s, null),
+    };
+
+    private static StepControlAction ParseStepControlAction(string s) => s switch
+    {
+        "no_op" => StepControlAction.NoOp,
+        "pause_mid" => StepControlAction.PauseMid,
+        "resume_mid" => StepControlAction.ResumeMid,
+        "replay_current" => StepControlAction.ReplayCurrent,
+        "finish_current" => StepControlAction.FinishCurrent,
+        "next_and_play" => StepControlAction.NextAndPlay,
+        "next_stay_paused" => StepControlAction.NextStayPaused,
+        "previous_and_play" => StepControlAction.PreviousAndPlay,
+        "previous_stay_paused" => StepControlAction.PreviousStayPaused,
+        "start_from_screen" => StepControlAction.StartFromScreen,
+        "mark_heard" => StepControlAction.MarkHeard,
         _ => throw new ArgumentOutOfRangeException(nameof(s), s, null),
     };
 }
