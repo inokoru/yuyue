@@ -54,7 +54,7 @@ struct MacReaderView: View {
 
     private var paper: YYPaper { model.paperTokens }
     private var showsStepGuide: Bool {
-        model.stepMode && model.player != nil && !stepGuideSeen && !model.listenOnly && !barAway
+        model.stepMode && model.player != nil && !stepGuideSeen && !model.listenOnly && !barAway && !listenShown
     }
 
     var body: some View {
@@ -2715,24 +2715,8 @@ private struct MacStepGuideRibbon: View {
                 Text("· 每句读完自动停下")
                     .font(.yy(size: 12))
                     .foregroundStyle(paper.ink2)
-
-                Spacer(minLength: 16)
-
-                Button(action: dismiss) {
-                    Image(systemName: "xmark")
-                        .font(.yy(size: 9, weight: .bold))
-                        .foregroundStyle(hoverClose ? paper.ink : paper.ink2)
-                        .frame(width: 22, height: 22)
-                        .background(
-                            paper.ink.opacity(hoverClose ? (paper.isDark ? 0.16 : 0.11) : (paper.isDark ? 0.10 : 0.06)),
-                            in: .circle
-                        )
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .onHover { hoverClose = $0 }
-                .accessibilityLabel(Text("关闭提示"))
             }
+            .padding(.trailing, 32)
 
             HStack(spacing: 12) {
                 keyPair(["↑", "↓"], label: String(localized: "上下句"))
@@ -2750,10 +2734,29 @@ private struct MacStepGuideRibbon: View {
                     .lineLimit(1)
             }
         }
+        .fixedSize()
         .padding(.leading, 16)
-        .padding(.trailing, 14)
+        .padding(.trailing, 16)
         .padding(.top, 11)
         .padding(.bottom, 12)
+        .overlay(alignment: .topTrailing) {
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.yy(size: 9, weight: .bold))
+                    .foregroundStyle(hoverClose ? paper.ink : paper.ink2)
+                    .frame(width: 22, height: 22)
+                    .background(
+                        paper.ink.opacity(hoverClose ? (paper.isDark ? 0.16 : 0.11) : (paper.isDark ? 0.10 : 0.06)),
+                        in: .circle
+                    )
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .onHover { hoverClose = $0 }
+            .accessibilityLabel(Text("关闭提示"))
+            .padding(.top, 10)
+            .padding(.trailing, 12)
+        }
         .clipShape(shape)
         .modifier(RibbonGlass(shape: shape, paper: paper))
     }
@@ -2770,7 +2773,7 @@ private struct MacStepGuideRibbon: View {
                         .background(
                             paper.isEink
                                 ? paper.bg
-                                : (paper.isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.78)),
+                                : (paper.isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.84)),
                             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                         )
                         .overlay {
@@ -2788,7 +2791,10 @@ private struct MacStepGuideRibbon: View {
             Text(label)
                 .font(.yy(size: 11.5))
                 .foregroundStyle(paper.ink2)
+                .lineLimit(1)
+                .fixedSize()
         }
+        .fixedSize()
     }
 
     private struct RibbonGlass: ViewModifier {
@@ -2802,7 +2808,8 @@ private struct MacStepGuideRibbon: View {
                     .overlay(shape.strokeBorder(paper.ink, lineWidth: 1))
             } else {
                 content
-                    .yyGlass(shape, fill: paper.glass, shadow: paper.isDark ? 0.42 : 0.09, liquid: true)
+                    .background(paper.bg.opacity(paper.isDark ? 0.58 : 0.66), in: shape)
+                    .yyGlass(shape, fill: paper.glass, shadow: paper.isDark ? 0.42 : 0.11, liquid: true)
                     .overlay(shape.strokeBorder(paper.line, lineWidth: 0.5))
             }
         }
