@@ -38,7 +38,6 @@ public static class YYChrome
             Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
             Foreground = ThemeHelper.Brush(destructive ? palette.Danger : palette.T1),
             IsEnabled = enabled,
-            Opacity = enabled ? 1.0 : 0.36,
             VerticalAlignment = VerticalAlignment.Center,
         };
         AutomationProperties.SetName(btn, label);
@@ -48,6 +47,7 @@ public static class YYChrome
 
     /// <summary>
     /// Native Windows 11 Fluent 2 segmented bar (6px outer track + 4px crisp elevated active thumb).
+    /// Set <paramref name="stretch"/> to <c>true</c> for full-width equal-column tracks; otherwise hugs items cleanly on the left.
     /// </summary>
     public static Border MakeSegmentedBar(
         IReadOnlyList<(string Id, string Label)> items,
@@ -55,17 +55,31 @@ public static class YYChrome
         Action<string> onSelect,
         bool dark,
         double fontSize = 12,
-        double height = 32)
+        double height = 32,
+        bool stretch = false)
     {
         var palette = ThemeHelper.Palette(dark);
         double innerH = Math.Max(22, height - 6);
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         Color activeBorderColor = dark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(20, 42, 43, 46);
         Color inactiveHoverColor = dark ? Color.FromArgb(18, 255, 255, 255) : Color.FromArgb(12, 42, 43, 46);
         var entries = new List<(string Id, Action<bool> SetActive)>(items.Count);
 
-        foreach (var (id, label) in items)
+        Panel container;
+        if (stretch)
         {
+            var grid = new Grid { ColumnSpacing = 2 };
+            for (int i = 0; i < items.Count; i++)
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            container = grid;
+        }
+        else
+        {
+            container = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        }
+
+        for (int idx = 0; idx < items.Count; idx++)
+        {
+            var (id, label) = items[idx];
             bool active = id == activeId;
             var bgBrush = new SolidColorBrush(active ? palette.Card : Colors.Transparent);
             var hoverBgBrush = new SolidColorBrush(active ? palette.Card : inactiveHoverColor);
@@ -77,7 +91,8 @@ public static class YYChrome
                 Content = L10n.T(label),
                 Height = innerH,
                 MinHeight = innerH,
-                Padding = new Thickness(12, 0, 12, 0),
+                HorizontalAlignment = stretch ? HorizontalAlignment.Stretch : HorizontalAlignment.Left,
+                Padding = new Thickness(stretch ? 8 : 12, 0, stretch ? 8 : 12, 0),
                 CornerRadius = new CornerRadius(4),
                 BorderThickness = new Thickness(active ? 1 : 0),
                 BorderBrush = active ? ThemeHelper.Brush(activeBorderColor) : null,
@@ -112,19 +127,21 @@ public static class YYChrome
                     setActive(entryId == captured);
                 onSelect(captured);
             };
-            row.Children.Add(btn);
+            if (stretch) Grid.SetColumn(btn, idx);
+            container.Children.Add(btn);
         }
 
         return new Border
         {
             Height = height,
+            HorizontalAlignment = stretch ? HorizontalAlignment.Stretch : HorizontalAlignment.Left,
             CornerRadius = new CornerRadius(6),
             Background = ThemeHelper.Brush(palette.Inset),
             BorderBrush = ThemeHelper.Brush(palette.Line),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(2),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = row,
+            Child = container,
         };
     }
 
@@ -389,15 +406,20 @@ public static class YYChrome
         double width,
         FrameworkElement body,
         double maxHeight = 760,
-        YYTint? tint = null)
+        YYTint? tint = null,
+        double? maxWidth = null,
+        bool handleEscape = true)
     {
         var p = ThemeHelper.Palette(dark);
         Color surfaceBg = dark ? Color.FromArgb(255, 32, 30, 28) : Color.FromArgb(255, 250, 248, 244);
         Color edgeColor = dark ? Color.FromArgb(36, 255, 255, 255) : Color.FromArgb(28, 42, 43, 46);
+        double effectiveMaxW = maxWidth.HasValue ? Math.Max(width, maxWidth.Value) : width;
 
         var surface = new Border
         {
-            Width = width,
+            Width = maxWidth.HasValue ? double.NaN : width,
+            MinWidth = width,
+            MaxWidth = effectiveMaxW,
             Background = ThemeHelper.Brush(surfaceBg),
             CornerRadius = new CornerRadius(10),
             Child = body,
@@ -424,7 +446,7 @@ public static class YYChrome
         dlg.Resources["ContentDialogPadding"] = new Thickness(0);
         dlg.Resources["ContentDialogTitleMargin"] = new Thickness(0);
         dlg.Resources["ContentDialogMinWidth"] = width;
-        dlg.Resources["ContentDialogMaxWidth"] = width;
+        dlg.Resources["ContentDialogMaxWidth"] = effectiveMaxW;
         dlg.Resources["ContentDialogMinHeight"] = 0.0;
         dlg.Resources["ContentDialogMaxHeight"] = maxHeight;
         dlg.Resources["ContentDialogTopOverlay"] = new SolidColorBrush(Colors.Transparent);
@@ -432,17 +454,20 @@ public static class YYChrome
         dlg.Resources["ContentDialogSeparatorBorderBrush"] = new SolidColorBrush(Colors.Transparent);
         dlg.Resources["OverlayCornerRadius"] = new CornerRadius(10);
 
-        dlg.PreviewKeyDown += (_, e) =>
+        if (handleEscape)
         {
-            if (e.Key == VirtualKey.Escape)
+            dlg.PreviewKeyDown += (_, e) =>
             {
-                dlg.Hide();
-                e.Handled = true;
-            }
-        };
+                if (e.Key == VirtualKey.Escape)
+                {
+                    dlg.Hide();
+                    e.Handled = true;
+                }
+            };
+        }
         dlg.Opened += (_, _) =>
         {
-            UnclampDialogTemplateBounds(dlg, width, maxHeight);
+            UnclampDialogTemplateBounds(dlg, effectiveMaxW, maxHeight);
             AnimateEntrance(surface, fromY: 6f, durationMs: 140);
         };
         return dlg;

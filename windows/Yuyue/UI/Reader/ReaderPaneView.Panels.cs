@@ -70,6 +70,7 @@ public sealed partial class ReaderPaneView
     private Border? _companionStreamBubble;
     private string _companionStreamText = "";
     private bool _companionStreamThinking;
+    private string _companionDraft = "";
     private int _castRenderGen;
 
     private sealed record CompanionSlashCmd(
@@ -686,267 +687,18 @@ public sealed partial class ReaderPaneView
         }
     }
 
-    private MenuFlyout BuildCopyFlyout(Mark mark, bool dismissAfter = false)
-    {
-        var menu = new MenuFlyout();
-        if (!string.IsNullOrWhiteSpace(mark.Note))
+    private MenuFlyout BuildCopyFlyout(Mark mark, bool dismissAfter = false) =>
+        FluentNoteUI.BuildCopyFlyout(mark.Text, mark.Note, (text, toast) =>
         {
-            var copyNote = new MenuFlyoutItem { Text = L10n.T($"复制想法（{mark.Note.Trim().Length} 字）") };
-            copyNote.Click += (_, _) =>
-            {
-                CopyTextToClipboard(mark.Note.Trim(), L10n.T($"已复制想法（{mark.Note.Trim().Length} 字）"));
-                if (dismissAfter) DismissOverlays();
-            };
-            menu.Items.Add(copyNote);
-        }
-
-        var copyQuote = new MenuFlyoutItem { Text = L10n.T("复制原文") };
-        copyQuote.Click += (_, _) =>
-        {
-            CopyTextToClipboard(mark.Text, "已复制原文");
+            CopyTextToClipboard(text, toast);
             if (dismissAfter) DismissOverlays();
-        };
-        menu.Items.Add(copyQuote);
-
-        if (!string.IsNullOrWhiteSpace(mark.Note))
-        {
-            menu.Items.Add(new MenuFlyoutSeparator());
-            var copyBoth = new MenuFlyoutItem { Text = L10n.T("原文 + 想法") };
-            copyBoth.Click += (_, _) =>
-            {
-                CopyTextToClipboard(FormatQuoteAndNote(mark), "已复制原文与想法");
-                if (dismissAfter) DismissOverlays();
-            };
-            menu.Items.Add(copyBoth);
-        }
-        return menu;
-    }
-
-    private static FrameworkElement BuildDashedSeam(Color tintColor, Thickness? margin = null)
-    {
-        var seamColor = Color.FromArgb(72, tintColor.R, tintColor.G, tintColor.B);
-        var line = new Microsoft.UI.Xaml.Shapes.Line
-        {
-            X1 = 0,
-            Y1 = 0.5,
-            X2 = 240,
-            Y2 = 0.5,
-            Stroke = ThemeHelper.Brush(seamColor),
-            StrokeThickness = 0.9,
-            StrokeDashArray = new DoubleCollection { 4, 4 },
-        };
-        var host = new Grid
-        {
-            Height = 1,
-            Margin = margin ?? new Thickness(0),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Children = { line },
-        };
-        host.SizeChanged += (_, e) =>
-        {
-            if (e.NewSize.Width > 0) line.X2 = e.NewSize.Width;
-        };
-        return host;
-    }
-
-    private static Color MarkStyleDotColor(MarkStyle style, YYTintColors tc) => style switch
-    {
-        MarkStyle.Yellow => Color.FromArgb(255, 217, 166, 54),
-        MarkStyle.Blue => Color.FromArgb(255, 79, 143, 194),
-        MarkStyle.Pink => Color.FromArgb(255, 212, 107, 110),
-        MarkStyle.Wave => Color.FromArgb(255, 239, 127, 113),
-        _ => tc.Accent,
-    };
-
-    private static bool IsLineMarkStyle(MarkStyle style) =>
-        style is MarkStyle.Wave or MarkStyle.Underline or MarkStyle.Dotted;
-
-    private static FrameworkElement BuildNoteRichView(string rawText, YYPalette p, YYTintColors tc, bool clamped)
-    {
-        var bodyFg = Color.FromArgb(235, p.T1.R, p.T1.G, p.T1.B);
-        var segments = CompanionClient.ParseRichSegments(rawText, streaming: false);
-
-        void AppendInline(Paragraph para, CompanionClient.CompanionRichSegment seg)
-        {
-            switch (seg.Kind)
-            {
-                case CompanionClient.CompanionRichKind.Text:
-                    para.Inlines.Add(new Run { Text = seg.Text });
-                    break;
-                case CompanionClient.CompanionRichKind.Bold:
-                    para.Inlines.Add(new Run { Text = seg.Text, FontWeight = FontWeights.SemiBold });
-                    break;
-                case CompanionClient.CompanionRichKind.Italic:
-                    para.Inlines.Add(new Run { Text = seg.Text, FontStyle = FontStyle.Italic });
-                    break;
-                case CompanionClient.CompanionRichKind.Strike:
-                    para.Inlines.Add(new Run
-                    {
-                        Text = seg.Text,
-                        TextDecorations = TextDecorations.Strikethrough,
-                        Foreground = ThemeHelper.Brush(p.T3),
-                    });
-                    break;
-                case CompanionClient.CompanionRichKind.Code:
-                    para.Inlines.Add(new Run
-                    {
-                        Text = $" {seg.Text} ",
-                        FontFamily = new FontFamily("Cascadia Mono, Consolas"),
-                        FontSize = 11.5,
-                        Foreground = ThemeHelper.Brush(tc.Accent),
-                    });
-                    break;
-                case CompanionClient.CompanionRichKind.Bullet:
-                    para.Inlines.Add(new Run { Text = "•\u00A0", FontWeight = FontWeights.Bold, Foreground = ThemeHelper.Brush(tc.Accent) });
-                    break;
-                case CompanionClient.CompanionRichKind.QuoteBar:
-                    para.Inlines.Add(new Run { Text = "▎\u00A0", Foreground = ThemeHelper.Brush(p.T3) });
-                    break;
-                case CompanionClient.CompanionRichKind.Heading:
-                    para.Inlines.Add(new Run { Text = seg.Text, FontWeight = FontWeights.SemiBold, FontSize = 13.5 });
-                    break;
-                case CompanionClient.CompanionRichKind.Citation:
-                    para.Inlines.Add(new Run { Text = $"[{seg.CitationIndex}]" });
-                    break;
-                case CompanionClient.CompanionRichKind.Newline:
-                    para.Inlines.Add(new LineBreak());
-                    break;
-            }
-        }
-
-        if (clamped || segments.Count == 0)
-        {
-            var rtb = L10n.Skip(new RichTextBlock
-            {
-                FontSize = 12.8,
-                LineHeight = 20.5,
-                Foreground = ThemeHelper.Brush(bodyFg),
-                TextWrapping = TextWrapping.Wrap,
-                MaxLines = clamped ? 4 : 0,
-                TextTrimming = clamped ? TextTrimming.CharacterEllipsis : TextTrimming.None,
-                IsTextSelectionEnabled = true,
-            });
-            var para = new Paragraph();
-            if (segments.Count == 0)
-                para.Inlines.Add(new Run { Text = rawText });
-            else
-                foreach (var seg in segments) AppendInline(para, seg);
-            rtb.Blocks.Add(para);
-            return rtb;
-        }
-
-        // Split flat segments into lines for clean block-level hanging-indent bullets & headings
-        var lines = new List<List<CompanionClient.CompanionRichSegment>>();
-        var cur = new List<CompanionClient.CompanionRichSegment>();
-        foreach (var seg in segments)
-        {
-            if (seg.Kind == CompanionClient.CompanionRichKind.Newline)
-            {
-                lines.Add(cur);
-                cur = [];
-            }
-            else
-            {
-                cur.Add(seg);
-            }
-        }
-        lines.Add(cur);
-
-        RichTextBlock BuildLineRtb(IReadOnlyList<CompanionClient.CompanionRichSegment> inlineSegs, Color fg)
-        {
-            var rtb = L10n.Skip(new RichTextBlock
-            {
-                FontSize = 12.8,
-                LineHeight = 20.5,
-                Foreground = ThemeHelper.Brush(fg),
-                TextWrapping = TextWrapping.Wrap,
-                IsTextSelectionEnabled = true,
-            });
-            var para = new Paragraph();
-            foreach (var seg in inlineSegs) AppendInline(para, seg);
-            rtb.Blocks.Add(para);
-            return rtb;
-        }
-
-        var container = new StackPanel { Spacing = 5 };
-        foreach (var lineSegs in lines)
-        {
-            if (lineSegs.Count == 0)
-            {
-                if (container.Children.Count > 0)
-                    container.Children.Add(new Border { Height = 2 });
-                continue;
-            }
-            if (lineSegs[0].Kind == CompanionClient.CompanionRichKind.Heading)
-            {
-                container.Children.Add(L10n.Skip(new TextBlock
-                {
-                    Text = lineSegs[0].Text,
-                    FontSize = 13.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = ThemeHelper.Brush(p.T1),
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, container.Children.Count > 0 ? 3 : 0, 0, 0),
-                    IsTextSelectionEnabled = true,
-                }));
-                continue;
-            }
-            if (lineSegs[0].Kind == CompanionClient.CompanionRichKind.Bullet)
-            {
-                var row = new Grid { ColumnSpacing = 6 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.Children.Add(new TextBlock
-                {
-                    Text = "•",
-                    FontSize = 12.8,
-                    LineHeight = 20.5,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = ThemeHelper.Brush(tc.Accent),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                });
-                var body = BuildLineRtb(lineSegs.Skip(1).ToList(), bodyFg);
-                Grid.SetColumn(body, 1);
-                row.Children.Add(body);
-                container.Children.Add(row);
-                continue;
-            }
-            if (lineSegs[0].Kind == CompanionClient.CompanionRichKind.QuoteBar)
-            {
-                var row = new Grid { ColumnSpacing = 8 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.Children.Add(new Border
-                {
-                    Background = ThemeHelper.Brush(tc.Edge),
-                    CornerRadius = new CornerRadius(1),
-                });
-                var body = BuildLineRtb(lineSegs.Skip(1).ToList(), p.T2);
-                Grid.SetColumn(body, 1);
-                row.Children.Add(body);
-                container.Children.Add(row);
-                continue;
-            }
-            container.Children.Add(BuildLineRtb(lineSegs, bodyFg));
-        }
-        return container;
-    }
-
-    private static string FormatMarkShortDay(long unixMs)
-    {
-        if (unixMs <= 0) return "";
-        var dt = DateTimeOffset.FromUnixTimeMilliseconds(unixMs).ToLocalTime().Date;
-        var today = DateTimeOffset.Now.Date;
-        if (dt == today) return L10n.T("今天");
-        if (dt == today.AddDays(-1)) return L10n.T("昨天");
-        return L10n.T($"{dt.Month} 月 {dt.Day} 日");
-    }
+        }, _detail.Summary.Title, mark.Section);
 
     private ScrollViewer BuildBookNotesPane(bool dark)
     {
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
-        var stack = new StackPanel { Spacing = 11, Padding = new Thickness(12, 8, 12, 18) };
+        var stack = new StackPanel { Spacing = 10, Padding = new Thickness(12, 8, 12, 18) };
         var marks = _library.GetMarks(_bookId).OrderBy(m => m.Section).ThenBy(m => m.Start.Sentence).ToList();
 
         if (marks.Count == 0)
@@ -964,57 +716,49 @@ public sealed partial class ReaderPaneView
         {
             foreach (var mk in marks)
             {
-                bool isHere = mk.Section == _currentSection;
-                Color dotColor = MarkStyleDotColor(mk.Style, tc);
+                var captured = mk;
+                bool isHere = captured.Section == _currentSection;
 
-                // Plan B · 温润手账卡: single elevated paper card with top page badge, dashed fold seam, and full-width action footer.
+                // Windows 11 Fluent 2 Note Card: 8px radius, crisp 1px border, flat metadata header,
+                // 2px left-accent thought quote bar, and native MenuFlyout for「…」and right-click.
                 var card = new Border
                 {
-                    CornerRadius = new CornerRadius(14),
+                    CornerRadius = new CornerRadius(8),
                     Background = ThemeHelper.Brush(p.Card),
                     BorderBrush = ThemeHelper.Brush(p.Line),
                     BorderThickness = new Thickness(1),
                 };
                 var cardStack = new StackPanel { Spacing = 0 };
+                var contentZone = new StackPanel { Spacing = 8, Padding = new Thickness(12, 10, 12, 10) };
 
-                // Upper Zone: Page badge + quiet date + serif excerpt
-                var upperZone = new StackPanel
-                {
-                    Spacing = 9,
-                    Padding = new Thickness(14, 12, 14, 11),
-                };
+                // Header metadata row: crisp mark style bar + section label + quiet date
                 var metaRow = new Grid { ColumnSpacing = 8 };
-                metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                var badgeInner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-                badgeInner.Children.Add(new Border
+                var metaLeft = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
+                metaLeft.Children.Add(FluentNoteUI.BuildMarkStyleIndicator(captured.Style, tc));
+                metaLeft.Children.Add(new TextBlock
                 {
-                    Width = IsLineMarkStyle(mk.Style) ? 10 : 7,
-                    Height = IsLineMarkStyle(mk.Style) ? 2.5 : 7,
-                    CornerRadius = new CornerRadius(IsLineMarkStyle(mk.Style) ? 1.25 : 3.5),
-                    Background = ThemeHelper.Brush(dotColor),
-                    VerticalAlignment = VerticalAlignment.Center,
-                });
-                badgeInner.Children.Add(new TextBlock
-                {
-                    Text = L10n.T($"第 {mk.Section + 1} 节"),
-                    FontSize = 10.5,
-                    FontWeight = FontWeights.Medium,
+                    Text = L10n.T($"第 {captured.Section + 1} 节"),
+                    FontSize = 11.5,
+                    FontWeight = isHere ? FontWeights.SemiBold : FontWeights.Medium,
                     Foreground = ThemeHelper.Brush(isHere ? tc.Accent : p.T2),
                     VerticalAlignment = VerticalAlignment.Center,
                 });
-                var pageBadge = new Border
+                if (!string.IsNullOrWhiteSpace(captured.Note))
                 {
-                    CornerRadius = new CornerRadius(10),
-                    Background = ThemeHelper.Brush(isHere ? tc.AccentSoft : p.Inset),
-                    Padding = new Thickness(8, 2.5, 8, 2.5),
-                    Child = badgeInner,
-                };
-                metaRow.Children.Add(pageBadge);
+                    metaLeft.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = $"· {L10n.T($"{captured.Note.Trim().Length} 字")}",
+                        FontSize = 10.5,
+                        Foreground = ThemeHelper.Brush(p.T3),
+                        VerticalAlignment = VerticalAlignment.Center,
+                    }));
+                }
+                metaRow.Children.Add(metaLeft);
 
-                string dateText = FormatMarkShortDay(mk.At);
+                string dateText = FluentNoteUI.FormatMarkShortDay(captured.At);
                 if (!string.IsNullOrEmpty(dateText))
                 {
                     var dateTb = new TextBlock
@@ -1024,91 +768,51 @@ public sealed partial class ReaderPaneView
                         Foreground = ThemeHelper.Brush(p.T3),
                         VerticalAlignment = VerticalAlignment.Center,
                     };
-                    Grid.SetColumn(dateTb, 2);
+                    Grid.SetColumn(dateTb, 1);
                     metaRow.Children.Add(dateTb);
                 }
-                upperZone.Children.Add(metaRow);
+                contentZone.Children.Add(metaRow);
 
+                // Highlighted quote (click jumps to page)
                 var quote = new Button
                 {
                     Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                    Content = BookVisuals.BuildHighlightedQuote(mk, p, dark, 13.5),
+                    Content = BookVisuals.BuildHighlightedQuote(captured, p, dark, 13.5),
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = HorizontalAlignment.Stretch,
                     Padding = new Thickness(0),
                     UseSystemFocusVisuals = true,
                 };
-                AutomationProperties.SetName(quote, mk.Text);
+                AutomationProperties.SetName(quote, captured.Text);
                 AutomationProperties.SetHelpText(quote, L10n.T("回到书里这一页"));
-                quote.Click += (_, _) => JumpTo(mk.Section, (int)mk.Start.Sentence);
-                upperZone.Children.Add(quote);
-                cardStack.Children.Add(upperZone);
+                quote.Click += (_, _) => JumpTo(captured.Section, (int)captured.Start.Sentence);
+                contentZone.Children.Add(quote);
 
-                // Dashed Fold Seam + Lower Thought Zone
-                if (!string.IsNullOrWhiteSpace(mk.Note))
+                // Windows 11 Fluent 2 Thought Block (2px left accent bar, no scrapbook dashed seam)
+                if (!string.IsNullOrWhiteSpace(captured.Note))
                 {
-                    bool longNote = IsLongNote(mk.Note);
-                    bool expanded = _expandedNoteIds.Contains(mk.Id);
-                    cardStack.Children.Add(BuildDashedSeam(p.T3, new Thickness(14, 0, 14, 0)));
-
-                    var thoughtZone = new StackPanel
-                    {
-                        Spacing = 5,
-                        Padding = new Thickness(14, 10, 14, 10),
-                        Background = ThemeHelper.Brush(Color.FromArgb(dark ? (byte)92 : (byte)140, p.Bg.R, p.Bg.G, p.Bg.B)),
-                    };
-                    var eyebrow = new Grid();
-                    eyebrow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                    eyebrow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    eyebrow.Children.Add(new TextBlock
-                    {
-                        Text = L10n.T("想法"),
-                        FontSize = 10.5,
-                        Foreground = ThemeHelper.Brush(p.T3),
-                    });
-                    var countTb = new TextBlock
-                    {
-                        Text = L10n.T($"{mk.Note.Trim().Length} 字"),
-                        FontSize = 10.5,
-                        Foreground = ThemeHelper.Brush(p.T3),
-                    };
-                    Grid.SetColumn(countTb, 1);
-                    eyebrow.Children.Add(countTb);
-                    thoughtZone.Children.Add(eyebrow);
-
-                    var noteView = BuildNoteRichView(mk.Note, p, tc, clamped: longNote && !expanded);
-                    noteView.DoubleTapped += async (_, _) => await OpenThoughtEditorAsync(mk, focusMode: longNote);
-                    thoughtZone.Children.Add(noteView);
-
-                    if (longNote)
-                    {
-                        var expandBtn = new Button
+                    bool longNote = FluentNoteUI.IsLongNote(captured.Note);
+                    bool expanded = _expandedNoteIds.Contains(captured.Id);
+                    contentZone.Children.Add(FluentNoteUI.BuildFluentThoughtBlock(
+                        captured.Note,
+                        p,
+                        tc,
+                        expanded,
+                        onToggleExpand: () =>
                         {
-                            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                            Content = expanded ? L10n.T("收起") : L10n.T($"展开全文 · {mk.Note.Trim().Length} 字"),
-                            FontSize = 11,
-                            FontWeight = FontWeights.Medium,
-                            Foreground = ThemeHelper.Brush(tc.Accent),
-                            MinHeight = 20,
-                            Padding = new Thickness(0, 2, 4, 0),
-                            HorizontalAlignment = HorizontalAlignment.Left,
-                        };
-                        expandBtn.Click += (_, _) =>
-                        {
-                            if (!_expandedNoteIds.Add(mk.Id)) _expandedNoteIds.Remove(mk.Id);
+                            if (!_expandedNoteIds.Add(captured.Id)) _expandedNoteIds.Remove(captured.Id);
                             RefreshMarkViews();
-                        };
-                        thoughtZone.Children.Add(expandBtn);
-                    }
-                    cardStack.Children.Add(thoughtZone);
+                        },
+                        onDoubleTapEdit: () => _ = OpenThoughtEditorAsync(captured, focusMode: longNote)));
                 }
+                cardStack.Children.Add(contentZone);
 
-                // Full-Width Action Footer (NO capsule wrapper)
+                // Compact Fluent Action Bar (1px subtle divider + 6px buttons + native MenuFlyout)
                 cardStack.Children.Add(new Border
                 {
                     Height = 1,
                     Background = ThemeHelper.Brush(p.Line),
-                    Opacity = 0.7,
+                    Opacity = 0.55,
                 });
 
                 Button CardFooterAction(string iconName, string label, Color fg, bool medium = false)
@@ -1127,28 +831,28 @@ public sealed partial class ReaderPaneView
                     {
                         Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
                         Content = row,
-                        MinHeight = 25,
-                        Padding = new Thickness(8, 0, 8, 0),
-                        CornerRadius = new CornerRadius(7),
+                        MinHeight = 24,
+                        Padding = new Thickness(7, 0, 7, 0),
+                        CornerRadius = new CornerRadius(6),
                         UseSystemFocusVisuals = true,
                     };
                     AutomationProperties.SetName(btn, L10n.T(label));
                     return btn;
                 }
 
-                var editBtn = CardFooterAction("square.and.pencil", string.IsNullOrWhiteSpace(mk.Note) ? "写想法" : "改想法", tc.Accent, medium: true);
-                editBtn.Click += async (_, _) => await OpenThoughtEditorAsync(mk);
+                var editBtn = CardFooterAction("square.and.pencil", string.IsNullOrWhiteSpace(captured.Note) ? "写想法" : "改想法", tc.Accent, medium: true);
+                editBtn.Click += async (_, _) => await OpenThoughtEditorAsync(captured);
 
                 var copyBtn = CardFooterAction("copy", "复制", p.T2);
                 copyBtn.Click += (_, _) =>
                 {
-                    if (!string.IsNullOrWhiteSpace(mk.Note))
+                    if (!string.IsNullOrWhiteSpace(captured.Note))
                     {
-                        BuildCopyFlyout(mk).ShowAt(copyBtn);
+                        BuildCopyFlyout(captured).ShowAt(copyBtn);
                     }
                     else
                     {
-                        CopyTextToClipboard(mk.Text, "已复制原文");
+                        CopyTextToClipboard(captured.Text, "已复制原文");
                         var okRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
                         okRow.Children.Add(YYIcons.Make("checkmark", 11, ThemeHelper.Brush(p.Ok)));
                         okRow.Children.Add(new TextBlock
@@ -1183,33 +887,29 @@ public sealed partial class ReaderPaneView
                 shareBtn.Click += async (_, _) =>
                 {
                     if (RootGrid.XamlRoot is { } xr)
-                        await QuoteShareDialog.ShowAsync(_ownerWindow, xr, mk.Text, mk.Note, _detail.Summary.Title, _detail.Summary.Authors.FirstOrDefault(), _detail.Summary.CoverPath, library: _library);
+                        await QuoteShareDialog.ShowAsync(_ownerWindow, xr, captured.Text, captured.Note, _detail.Summary.Title, _detail.Summary.Authors.FirstOrDefault(), _detail.Summary.CoverPath, library: _library);
                 };
 
                 var moreBtn = new Button
                 {
                     Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
                     Content = YYIcons.Make("more", 12, ThemeHelper.Brush(p.T3)),
-                    MinWidth = 26,
-                    MinHeight = 25,
+                    MinWidth = 24,
+                    MinHeight = 24,
                     Padding = new Thickness(5, 0, 5, 0),
-                    CornerRadius = new CornerRadius(7),
+                    CornerRadius = new CornerRadius(6),
                     UseSystemFocusVisuals = true,
                 };
                 AutomationProperties.SetName(moreBtn, L10n.T("更多"));
                 ToolTipService.SetToolTip(moreBtn, L10n.T("更多"));
-                moreBtn.Click += (_, _) => BuildNoteMoreFlyout(mk, dark).ShowAt(moreBtn);
+                moreBtn.Click += (_, _) => BuildNoteActions(captured).ShowAt(moreBtn);
 
                 var leftActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
                 leftActions.Children.Add(editBtn);
                 leftActions.Children.Add(copyBtn);
                 leftActions.Children.Add(shareBtn);
 
-                var footer = new Grid
-                {
-                    Padding = new Thickness(8, 6, 8, 6),
-                    Background = ThemeHelper.Brush(p.Card),
-                };
+                var footer = new Grid { Padding = new Thickness(6, 5, 6, 5) };
                 footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 footer.Children.Add(leftActions);
@@ -1217,6 +917,7 @@ public sealed partial class ReaderPaneView
                 footer.Children.Add(moreBtn);
                 cardStack.Children.Add(footer);
 
+                card.ContextFlyout = BuildNoteActions(captured);
                 card.Child = cardStack;
                 stack.Children.Add(card);
             }
@@ -1228,226 +929,16 @@ public sealed partial class ReaderPaneView
         };
     }
 
-    private Flyout BuildNoteMoreFlyout(Mark mark, bool dark)
-    {
-        var p = ThemeHelper.Palette(dark);
-        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
-        var flyout = new Flyout();
-        var clearBrush = new SolidColorBrush(Colors.Transparent);
-        var activePillBg = ThemeHelper.Brush(dark ? Color.FromArgb(255, 69, 67, 61) : Color.FromArgb(255, 255, 255, 255));
-        var activePillRim = ThemeHelper.Brush(dark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(14, 0, 0, 0));
-
-        Button PopRow(string iconName, string label, Action onClick, string? trailing = null, bool danger = false)
-        {
-            Color fg = danger ? p.Danger : p.T1;
-            Color iconFg = danger ? p.Danger : p.T2;
-            var grid = new Grid { ColumnSpacing = 8 };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var icon = YYIcons.Make(iconName, 12, ThemeHelper.Brush(iconFg));
-            icon.HorizontalAlignment = HorizontalAlignment.Center;
-            icon.VerticalAlignment = VerticalAlignment.Center;
-            grid.Children.Add(icon);
-
-            var txt = new TextBlock
-            {
-                Text = L10n.T(label),
-                FontSize = 12.5,
-                Foreground = ThemeHelper.Brush(fg),
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            Grid.SetColumn(txt, 1);
-            grid.Children.Add(txt);
-
-            if (!string.IsNullOrEmpty(trailing))
-            {
-                var tr = new TextBlock
-                {
-                    Text = trailing,
-                    FontSize = 10.5,
-                    Foreground = ThemeHelper.Brush(p.T3),
-                    VerticalAlignment = VerticalAlignment.Center,
-                };
-                Grid.SetColumn(tr, 2);
-                grid.Children.Add(tr);
-            }
-
-            var btn = new Button
-            {
-                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                Content = grid,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                MinHeight = 30,
-                Padding = new Thickness(9, 0, 9, 0),
-                CornerRadius = new CornerRadius(8),
-                Background = clearBrush,
-            };
-            btn.Click += (_, _) =>
-            {
-                flyout.Hide();
-                onClick();
-            };
-            return btn;
-        }
-
-        Border PopSep() => new()
-        {
-            Height = 1,
-            Background = ThemeHelper.Brush(p.Line),
-            Margin = new Thickness(6, 4, 6, 4),
-            Opacity = 0.75,
-        };
-
-        void PickStyle(MarkStyle st)
-        {
-            flyout.Hide();
-            if (mark.Style == st) return;
-            try
-            {
-                _library.SetMarkStyle(_bookId, mark.Id, st);
-                DismissOverlays();
-                RefreshMarkViews();
-            }
-            catch (Exception ex)
-            {
-                ShowReaderAlert($"{L10n.T("保存失败")} · {ex.Message}");
-            }
-        }
-
-        var fillGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var (st, label, hex) in new[]
-        {
-            (MarkStyle.Yellow, "黄色", dark ? Color.FromArgb(255, 222, 192, 107) : Color.FromArgb(255, 245, 214, 120)),
-            (MarkStyle.Blue, "蓝色", dark ? Color.FromArgb(255, 133, 184, 212) : Color.FromArgb(255, 166, 212, 238)),
-            (MarkStyle.Pink, "粉色", dark ? Color.FromArgb(255, 217, 148, 138) : Color.FromArgb(255, 238, 172, 162)),
-        })
-        {
-            var stBtn = new Button
-            {
-                Padding = new Thickness(2),
-                CornerRadius = new CornerRadius(11),
-                Background = clearBrush,
-                BorderBrush = mark.Style == st ? ThemeHelper.Brush(tc.Accent) : clearBrush,
-                BorderThickness = new Thickness(1.5),
-                Content = new Border { Width = 16, Height = 16, CornerRadius = new CornerRadius(8), Background = ThemeHelper.Brush(hex) },
-            };
-            ToolTipService.SetToolTip(stBtn, L10n.T(label));
-            stBtn.Click += (_, _) => PickStyle(st);
-            fillGroup.Children.Add(stBtn);
-        }
-
-        var railPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-        foreach (var (st, label) in new[]
-        {
-            (MarkStyle.Wave, "波浪线"),
-            (MarkStyle.Underline, "下划线"),
-            (MarkStyle.Dotted, "点线"),
-        })
-        {
-            bool on = mark.Style == st;
-            var stBtn = new Button
-            {
-                Width = 26,
-                Height = 21,
-                MinWidth = 26,
-                MinHeight = 21,
-                Padding = new Thickness(0),
-                CornerRadius = new CornerRadius(10.5),
-                Background = on ? activePillBg : clearBrush,
-                BorderBrush = on ? activePillRim : clearBrush,
-                BorderThickness = new Thickness(0.5),
-                Content = BuildMarkLineGlyph(st, on, dark, p.T1, tc.Accent, 16, 13),
-            };
-            ToolTipService.SetToolTip(stBtn, L10n.T(label));
-            stBtn.Click += (_, _) => PickStyle(st);
-            railPanel.Children.Add(stBtn);
-        }
-
-        var swatchGrid = new Grid { Padding = new Thickness(6, 4, 6, 4), ColumnSpacing = 8 };
-        swatchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        swatchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        swatchGrid.Children.Add(fillGroup);
-        var railBorder = new Border
-        {
-            CornerRadius = new CornerRadius(12),
-            Background = ThemeHelper.Brush(p.Inset),
-            BorderBrush = ThemeHelper.Brush(p.Line),
-            BorderThickness = new Thickness(0.5),
-            Padding = new Thickness(2),
-            Child = railPanel,
-        };
-        Grid.SetColumn(railBorder, 1);
-        swatchGrid.Children.Add(railBorder);
-
-        var root = new StackPanel { Spacing = 2, Width = 214 };
-        root.Children.Add(PopRow("arrow-up-right", "专注写作室", () => _ = OpenThoughtEditorAsync(mark, focusMode: true), trailing: "Ctrl+Shift+F"));
-        root.Children.Add(PopRow("sliders", "在正文调整划线范围", () => _ = AdjustMarkRangeFromSidebarAsync(mark)));
-        root.Children.Add(PopRow("share", "分享书摘…", async () =>
-        {
-            if (RootGrid.XamlRoot is { } xr)
-                await QuoteShareDialog.ShowAsync(_ownerWindow, xr, mark.Text, mark.Note, _detail.Summary.Title, _detail.Summary.Authors.FirstOrDefault(), _detail.Summary.CoverPath, library: _library);
-        }));
-        root.Children.Add(PopSep());
-        root.Children.Add(swatchGrid);
-        root.Children.Add(PopSep());
-        if (!string.IsNullOrWhiteSpace(mark.Note))
-            root.Children.Add(PopRow("xmark-circle", "仅清空想法（留划线）", () => ClearThoughtWithUndo(mark)));
-        root.Children.Add(PopRow("trash", "删除划线", () => DeleteMarkWithUndo(mark), danger: true));
-
-        flyout.Content = root;
-        return flyout;
-    }
-
     private MenuFlyout BuildNoteActions(Mark mark)
     {
-        var menu = new MenuFlyout();
-        void AddCopy(string label, string text)
-        {
-            var item = new MenuFlyoutItem { Text = L10n.T(label) };
-            item.Click += (_, _) => CopyTextToClipboard(text, "已复制");
-            menu.Items.Add(item);
-        }
-
-        var focusItem = new MenuFlyoutItem { Text = L10n.T("专注写作室…") };
-        focusItem.Click += async (_, _) => await OpenThoughtEditorAsync(mark, focusMode: true);
-        menu.Items.Add(focusItem);
-
-        var rangeItem = new MenuFlyoutItem { Text = L10n.T("在正文调整划线范围") };
-        rangeItem.Click += async (_, _) => await AdjustMarkRangeFromSidebarAsync(mark);
-        menu.Items.Add(rangeItem);
-
-        var shareItem = new MenuFlyoutItem { Text = L10n.T("分享书摘…") };
-        shareItem.Click += async (_, _) =>
-        {
-            if (RootGrid.XamlRoot is { } xr)
-                await QuoteShareDialog.ShowAsync(_ownerWindow, xr, mark.Text, mark.Note, _detail.Summary.Title, _detail.Summary.Authors.FirstOrDefault(), _detail.Summary.CoverPath, library: _library);
-        };
-        menu.Items.Add(shareItem);
-
-        menu.Items.Add(new MenuFlyoutSeparator());
-        AddCopy("复制原文", mark.Text);
-        if (!string.IsNullOrWhiteSpace(mark.Note))
-        {
-            AddCopy("复制想法", mark.Note);
-            AddCopy("原文 + 想法", FormatQuoteAndNote(mark));
-        }
-
-        var styles = new MenuFlyoutSubItem { Text = L10n.T("换个样子") };
-        foreach (var (style, label) in new[]
-        {
-            (MarkStyle.Yellow, "黄色"),
-            (MarkStyle.Blue, "蓝色"),
-            (MarkStyle.Pink, "粉色"),
-            (MarkStyle.Wave, "波浪线"),
-            (MarkStyle.Underline, "下划线"),
-            (MarkStyle.Dotted, "点线"),
-        })
-        {
-            var item = new RadioMenuFlyoutItem { Text = L10n.T(label), IsChecked = mark.Style == style };
-            item.Click += (_, _) =>
+        bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        return FluentNoteUI.BuildNoteMenuFlyout(
+            mark: mark,
+            dark: dark,
+            onEdit: () => _ = OpenThoughtEditorAsync(mark),
+            onFocusWrite: () => _ = OpenThoughtEditorAsync(mark, focusMode: true),
+            onCopy: (text, toast) => CopyTextToClipboard(text, toast),
+            onChangeStyle: style =>
             {
                 if (mark.Style == style) return;
                 try
@@ -1460,22 +951,16 @@ public sealed partial class ReaderPaneView
                 {
                     ShowReaderAlert($"{L10n.T("保存失败")} · {ex.Message}");
                 }
-            };
-            styles.Items.Add(item);
-        }
-        menu.Items.Add(styles);
-
-        menu.Items.Add(new MenuFlyoutSeparator());
-        if (!string.IsNullOrWhiteSpace(mark.Note))
-        {
-            var clearItem = new MenuFlyoutItem { Text = L10n.T("仅清空想法（留划线）") };
-            clearItem.Click += (_, _) => ClearThoughtWithUndo(mark);
-            menu.Items.Add(clearItem);
-        }
-        var deleteItem = new MenuFlyoutItem { Text = L10n.T("删除划线") };
-        deleteItem.Click += (_, _) => DeleteMarkWithUndo(mark);
-        menu.Items.Add(deleteItem);
-        return menu;
+            },
+            onShare: async () =>
+            {
+                if (RootGrid.XamlRoot is { } xr)
+                    await QuoteShareDialog.ShowAsync(_ownerWindow, xr, mark.Text, mark.Note, _detail.Summary.Title, _detail.Summary.Authors.FirstOrDefault(), _detail.Summary.CoverPath, library: _library);
+            },
+            onClearThought: () => ClearThoughtWithUndo(mark),
+            onDelete: () => DeleteMarkWithUndo(mark),
+            bookTitle: _detail.Summary.Title,
+            onAdjustRange: () => _ = AdjustMarkRangeFromSidebarAsync(mark));
     }
 
     private void RefreshMarkViews()
@@ -1502,34 +987,10 @@ public sealed partial class ReaderPaneView
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        // Top scope bar: picking header OR Read-only No-Spoiler toggle + multi-pick + clear + inline model switcher pill
-        var scopeBar = new Grid { Padding = new Thickness(12, 2, 12, 8), ColumnSpacing = 8 };
-        scopeBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        // Top scope bar: picking header OR Fluent 2 segmented scope bar (仅限已读 | 全书范围) + native "…" menu
+        var scopeBar = new Grid { Padding = new Thickness(12, 2, 12, 8), ColumnSpacing = 6 };
         scopeBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        string provName = CompanionClient.FindPreset(_library.Prefs.AiProvider)?.Name
-            ?? (_library.Prefs.AiCustomProviderNames.TryGetValue(_library.Prefs.AiProvider, out var cn) && !string.IsNullOrWhiteSpace(cn) ? cn : _library.Prefs.AiProvider);
-        string shortModel = string.IsNullOrWhiteSpace(_library.Prefs.AiModel) ? provName : _library.Prefs.AiModel.Split('/').Last();
-        var modelLabelTb = L10n.Skip(new TextBlock
-        {
-            Text = $"{shortModel} ▾",
-            FontSize = 11,
-            Foreground = ThemeHelper.Brush(p.T2),
-            MaxLines = 1,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        var modelBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-            Content = modelLabelTb,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
-            Padding = new Thickness(6, 2, 6, 2),
-            MinHeight = 24,
-        };
-        ToolTipService.SetToolTip(modelBtn, L10n.T("切换服务商与模型"));
-        modelBtn.Click += (_, _) => ShowCompanionModelSwitcherFlyout(modelBtn, dark);
+        scopeBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         void ExitCompanionPicking()
         {
@@ -1541,6 +1002,9 @@ public sealed partial class ReaderPaneView
 
         if (_companionPicking)
         {
+            var selectableIds = _companionMessages.Where(m => !m.IsError).Select(m => m.Id).ToList();
+            bool allChosen = selectableIds.Count > 0 && selectableIds.All(id => _companionPickedIds.Contains(id));
+
             var pickCountTb = new TextBlock
             {
                 Text = _companionPickedIds.Count > 0
@@ -1555,7 +1019,7 @@ public sealed partial class ReaderPaneView
             var selAllBtn = new Button
             {
                 Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                Content = L10n.T("全选"),
+                Content = L10n.T(allChosen ? "取消全选" : "全选"),
                 FontSize = 11,
                 Foreground = ThemeHelper.Brush(tc.Accent),
                 Padding = new Thickness(5, 2, 5, 2),
@@ -1563,8 +1027,15 @@ public sealed partial class ReaderPaneView
             };
             selAllBtn.Click += (_, _) =>
             {
-                foreach (var m in _companionMessages)
-                    if (!m.IsError) _companionPickedIds.Add(m.Id);
+                if (allChosen)
+                {
+                    _companionPickedIds.Clear();
+                    _companionPreviewMerged = false;
+                }
+                else
+                {
+                    foreach (var id in selectableIds) _companionPickedIds.Add(id);
+                }
                 RenderRightPane();
             };
             var cancelPickTopBtn = new Button
@@ -1586,68 +1057,74 @@ public sealed partial class ReaderPaneView
         }
         else
         {
-            var noSpoilerCb = new CheckBox
-            {
-                Content = L10n.T("仅限已读"),
-                IsChecked = _companionNoSpoiler,
-                FontSize = 11.5,
-                MinWidth = 0,
-                MinHeight = 26,
-                Padding = new Thickness(6, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                VerticalContentAlignment = VerticalAlignment.Center,
-            };
-            ToolTipService.SetToolTip(noSpoilerCb, L10n.T("勾选仅检索已读范围防剧透；取消后全书检索最相关片段（均不发整本书）"));
-            noSpoilerCb.Click += (_, _) => _companionNoSpoiler = noSpoilerCb.IsChecked == true;
+            var scopeSeg = YYChrome.MakeSegmentedBar(
+                [("read", "仅限已读"), ("whole", "全书范围")],
+                _companionNoSpoiler ? "read" : "whole",
+                id =>
+                {
+                    _companionNoSpoiler = id == "read";
+                },
+                dark,
+                fontSize: 11.5,
+                height: 28,
+                stretch: true);
+            ToolTipService.SetToolTip(scopeSeg, L10n.T("仅限已读防剧透；全书范围按关键词检索最相关片段（不发整本书）"));
 
-            var rightScopeBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-            if (_companionMessages.Any(m => !m.IsError))
+            var moreMenu = new MenuFlyout();
+            var pickMi = new MenuFlyoutItem
             {
-                var multiPickBtn = new Button
-                {
-                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                    Content = L10n.T("多选"),
-                    FontSize = 11,
-                    Foreground = ThemeHelper.Brush(p.T2),
-                    Padding = new Thickness(5, 2, 5, 2),
-                    MinHeight = 24,
-                };
-                ToolTipService.SetToolTip(multiPickBtn, L10n.T("多选存为想法"));
-                multiPickBtn.Click += (_, _) =>
-                {
-                    _companionPicking = true;
-                    _companionPickedIds.Clear();
-                    _companionPreviewMerged = false;
-                    RenderRightPane();
-                };
-                rightScopeBtns.Children.Add(multiPickBtn);
-            }
-            if (_companionMessages.Count > 0)
+                Text = L10n.T("多选存为想法"),
+                IsEnabled = _companionMessages.Any(m => !m.IsError),
+            };
+            pickMi.Click += (_, _) =>
             {
-                var clearBtn = new Button
-                {
-                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                    Content = L10n.T("清空对话"),
-                    FontSize = 11,
-                    Foreground = ThemeHelper.Brush(p.T3),
-                    Padding = new Thickness(5, 2, 5, 2),
-                    MinHeight = 24,
-                };
-                clearBtn.Click += (_, _) =>
-                {
-                    _companionMessages.Clear();
-                    _companionPicking = false;
-                    _companionPickedIds.Clear();
-                    _companionPreviewMerged = false;
-                    RenderRightPane();
-                };
-                rightScopeBtns.Children.Add(clearBtn);
-            }
-            rightScopeBtns.Children.Add(modelBtn);
-            Grid.SetColumn(noSpoilerCb, 0);
-            Grid.SetColumn(rightScopeBtns, 1);
-            scopeBar.Children.Add(noSpoilerCb);
-            scopeBar.Children.Add(rightScopeBtns);
+                _companionPicking = true;
+                _companionPickedIds.Clear();
+                _companionPreviewMerged = false;
+                RenderRightPane();
+            };
+            moreMenu.Items.Add(pickMi);
+
+            var clearMi = new MenuFlyoutItem
+            {
+                Text = L10n.T("清空对话"),
+                IsEnabled = _companionMessages.Count > 0,
+            };
+            clearMi.Click += (_, _) =>
+            {
+                _companionMessages.Clear();
+                _companionPicking = false;
+                _companionPickedIds.Clear();
+                _companionPreviewMerged = false;
+                RenderRightPane();
+            };
+            moreMenu.Items.Add(clearMi);
+
+            moreMenu.Items.Add(new MenuFlyoutSeparator());
+            var settingsMi = new MenuFlyoutItem { Text = L10n.T("书伴设置…") };
+            settingsMi.Click += (_, _) => _ownerWindow.ShowSettings("companion");
+            moreMenu.Items.Add(settingsMi);
+
+            var moreMenuBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                Width = 28,
+                Height = 28,
+                MinWidth = 28,
+                MinHeight = 28,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(6),
+                VerticalAlignment = VerticalAlignment.Center,
+                Content = YYIcons.Make("more", 13.5, ThemeHelper.Brush(p.T2)),
+                Flyout = moreMenu,
+            };
+            ToolTipService.SetToolTip(moreMenuBtn, L10n.T("更多"));
+            AutomationProperties.SetName(moreMenuBtn, L10n.T("更多"));
+
+            Grid.SetColumn(scopeSeg, 0);
+            Grid.SetColumn(moreMenuBtn, 1);
+            scopeBar.Children.Add(scopeSeg);
+            scopeBar.Children.Add(moreMenuBtn);
         }
         Grid.SetRow(scopeBar, 0);
         g.Children.Add(scopeBar);
@@ -1930,11 +1407,11 @@ public sealed partial class ReaderPaneView
                         var ctxToggleBtn = new Button
                         {
                             Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                            Padding = new Thickness(6, 2, 6, 2),
+                            Padding = new Thickness(7, 2, 7, 2),
                             MinHeight = 22,
                             HorizontalAlignment = HorizontalAlignment.Left,
                             Background = ThemeHelper.Brush(p.Inset),
-                            CornerRadius = new CornerRadius(11),
+                            CornerRadius = new CornerRadius(6),
                             Content = L10n.Skip(new TextBlock
                             {
                                 Text = $"{ctxLabel} {(ctxOpen ? "▴" : "▾")}",
@@ -2230,9 +1707,9 @@ public sealed partial class ReaderPaneView
 
             var pickBar = new Border
             {
-                Margin = new Thickness(10, 4, 10, 10),
+                Margin = new Thickness(12, 4, 12, 12),
                 Padding = new Thickness(10),
-                CornerRadius = new CornerRadius(10),
+                CornerRadius = new CornerRadius(8),
                 Background = ThemeHelper.Brush(p.Card),
                 BorderBrush = ThemeHelper.Brush(p.Line),
                 BorderThickness = new Thickness(1),
@@ -2243,12 +1720,12 @@ public sealed partial class ReaderPaneView
             return g;
         }
 
-        // Slash Command popup card (shown right above input bar when "/" is active)
+        // Slash Command popup card (floats cleanly right above the unified Fluent 2 composer card)
         var slashListStack = new StackPanel { Spacing = 2 };
         var slashPopup = new Border
         {
             Visibility = Visibility.Collapsed,
-            Margin = new Thickness(10, 0, 10, 2),
+            Margin = new Thickness(12, 0, 12, 4),
             Padding = new Thickness(5),
             CornerRadius = new CornerRadius(8),
             Background = ThemeHelper.Brush(p.Card),
@@ -2259,52 +1736,264 @@ public sealed partial class ReaderPaneView
         Grid.SetRow(slashPopup, 2);
         g.Children.Add(slashPopup);
 
-        // Input bar: "/" slash command button + YYSingleLineTextBoxStyle input + Send button
-        var inputBar = new Grid { Padding = new Thickness(10, 6, 10, 10), ColumnSpacing = 6 };
-        inputBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        inputBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        inputBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var slashBtn = new Button
+        // Unified Windows 11 Fluent 2 Composer Card (optional quote strip + borderless multiline input + inline toolbar)
+        var composerCard = new Border
         {
-            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
-            Width = 30,
-            MinWidth = 30,
-            Height = 32,
-            MinHeight = 32,
-            Padding = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Content = new TextBlock { Text = "/", FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center },
+            Margin = new Thickness(12, 4, 12, 12),
+            CornerRadius = new CornerRadius(8),
+            Background = ThemeHelper.Brush(p.Card),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(1),
         };
-        ToolTipService.SetToolTip(slashBtn, L10n.T("快捷指令 (/)"));
+        var composerStack = new StackPanel { Spacing = 0 };
+
+        if (!string.IsNullOrWhiteSpace(_companionQuote))
+        {
+            var quoteGrid = new Grid
+            {
+                Padding = new Thickness(10, 8, 6, 7),
+                ColumnSpacing = 6,
+            };
+            quoteGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            quoteGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var quoteInner = new Border
+            {
+                BorderBrush = ThemeHelper.Brush(tc.Accent),
+                BorderThickness = new Thickness(2, 0, 0, 0),
+                Padding = new Thickness(8, 1, 0, 1),
+                Child = L10n.Skip(new TextBlock
+                {
+                    Text = _companionQuote,
+                    FontFamily = new FontFamily(YYFontFamily.Serif.WindowsFamily()),
+                    FontSize = 11.5,
+                    LineHeight = 17,
+                    Foreground = ThemeHelper.Brush(p.T2),
+                    MaxLines = 2,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.Wrap,
+                }),
+            };
+            var clearQuoteBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                Content = YYIcons.Make("xmark", 9.5, ThemeHelper.Brush(p.T3)),
+                Width = 22,
+                Height = 22,
+                MinWidth = 22,
+                MinHeight = 22,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(4),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            ToolTipService.SetToolTip(clearQuoteBtn, L10n.T("不带这句"));
+            clearQuoteBtn.Click += (_, _) =>
+            {
+                _companionQuote = null;
+                _companionQuoteAnchor = null;
+                RenderRightPane();
+            };
+            Grid.SetColumn(quoteInner, 0);
+            Grid.SetColumn(clearQuoteBtn, 1);
+            quoteGrid.Children.Add(quoteInner);
+            quoteGrid.Children.Add(clearQuoteBtn);
+            composerStack.Children.Add(quoteGrid);
+            composerStack.Children.Add(new Border
+            {
+                Height = 1,
+                Background = ThemeHelper.Brush(p.Line),
+                Opacity = 0.55,
+                Margin = new Thickness(10, 0, 10, 0),
+            });
+        }
 
         var inputBox = new TextBox
         {
-            PlaceholderText = L10n.T("问这本书，或输入 / …"),
+            Text = _companionDraft,
+            PlaceholderText = _companionMessages.Count == 0
+                ? L10n.T("问这本书，或输入 / …")
+                : L10n.T("继续问，或输入 / …"),
+            PlaceholderForeground = ThemeHelper.Brush(p.T3),
+            Foreground = ThemeHelper.Brush(p.T1),
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
-            MinHeight = 32,
-            MaxHeight = 88,
+            MinHeight = 38,
+            MaxHeight = 120,
             FontSize = 12.5,
-            Padding = new Thickness(10, 6, 10, 5),
-            CornerRadius = new CornerRadius(6),
-            VerticalAlignment = VerticalAlignment.Bottom,
+            Padding = new Thickness(11, 9, 11, 4),
+            VerticalAlignment = VerticalAlignment.Stretch,
             UseSystemFocusVisuals = false,
         };
-        ToolTipService.SetToolTip(inputBox, L10n.T("Enter 发送 · Shift+Enter 换行"));
+        YYChrome.StripTextBoxChrome(inputBox);
+        ScrollViewer.SetVerticalScrollBarVisibility(inputBox, ScrollBarVisibility.Auto);
+
+        Color focusBorderColor = Color.FromArgb(dark ? (byte)195 : (byte)170, tc.Accent.R, tc.Accent.G, tc.Accent.B);
+        inputBox.GotFocus += (_, _) => composerCard.BorderBrush = ThemeHelper.Brush(focusBorderColor);
+        inputBox.LostFocus += (_, _) => composerCard.BorderBrush = ThemeHelper.Brush(p.Line);
+        composerStack.Children.Add(inputBox);
+
+        // Inline bottom toolbar inside the same card: [/] + [provider/model ▾] + [↑ Send]
+        var toolRow = new Grid
+        {
+            Padding = new Thickness(7, 2, 7, 7),
+            ColumnSpacing = 4,
+        };
+        toolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        toolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        toolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var slashGlyph = new TextBlock
+        {
+            Text = "/",
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T2),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        var slashBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Width = 26,
+            MinWidth = 26,
+            Height = 26,
+            MinHeight = 26,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            Background = ThemeHelper.Brush(p.Inset),
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = slashGlyph,
+        };
+        ToolTipService.SetToolTip(slashBtn, L10n.T("快捷指令 (/)"));
+        AutomationProperties.SetName(slashBtn, L10n.T("快捷指令 (/)"));
+
+        string provName = CompanionClient.FindPreset(_library.Prefs.AiProvider)?.Name
+            ?? (_library.Prefs.AiCustomProviderNames.TryGetValue(_library.Prefs.AiProvider, out var cn) && !string.IsNullOrWhiteSpace(cn) ? cn : _library.Prefs.AiProvider);
+        string shortModel = string.IsNullOrWhiteSpace(_library.Prefs.AiModel) ? provName : _library.Prefs.AiModel.Split('/').Last();
+
+        var modelInner = new Grid { ColumnSpacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        modelInner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        modelInner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        modelInner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        FrameworkElement modelLead = ThemeHelper.CreateBrandLogoImage(_library.Prefs.AiProvider, dark, 12)
+            ?? YYIcons.Make("sparkle", 11, ThemeHelper.Brush(tc.Accent));
+        modelLead.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(modelLead, 0);
+        modelInner.Children.Add(modelLead);
+
+        var modelLabelTb = L10n.Skip(new TextBlock
+        {
+            Text = shortModel,
+            FontSize = 11.5,
+            FontWeight = FontWeights.Medium,
+            Foreground = ThemeHelper.Brush(p.T2),
+            MaxLines = 1,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        Grid.SetColumn(modelLabelTb, 1);
+        modelInner.Children.Add(modelLabelTb);
+
+        var modelChev = YYIcons.Make("chevron-down", 9, ThemeHelper.Brush(p.T3));
+        modelChev.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(modelChev, 2);
+        modelInner.Children.Add(modelChev);
+
+        var modelBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Height = 26,
+            MinHeight = 26,
+            Padding = new Thickness(7, 0, 7, 0),
+            CornerRadius = new CornerRadius(6),
+            Content = modelInner,
+        };
+        ToolTipService.SetToolTip(modelBtn, L10n.T("切换服务商与模型"));
+        AutomationProperties.SetName(modelBtn, L10n.T("切换服务商与模型"));
+        modelBtn.Click += (_, _) => ShowCompanionModelSwitcherFlyout(modelBtn, dark);
+
+        var sendIcon = YYIcons.Make("arrow-up", 13, ThemeHelper.Brush(Colors.White));
+        sendIcon.VerticalAlignment = VerticalAlignment.Center;
         var sendBtn = new Button
         {
             Style = (Style)Application.Current.Resources["YYFluentAccentButtonStyle"],
-            Height = 32,
-            MinHeight = 32,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Content = L10n.T("发送"),
-            IsEnabled = !_companionBusy,
+            Width = 28,
+            MinWidth = 28,
+            Height = 28,
+            MinHeight = 28,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            Background = ThemeHelper.Brush(tc.Fill),
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = sendIcon,
         };
+        ToolTipService.SetToolTip(sendBtn, L10n.T("Enter 发送 · Shift+Enter 换行"));
+        AutomationProperties.SetName(sendBtn, L10n.T("发送"));
+
+        var matchedSlashCmds = new List<CompanionSlashCmd>();
+        var slashItemButtons = new List<Button>();
+        int slashSelectedIdx = 0;
+
+        static bool IsImmediateControlSlash(string raw)
+        {
+            string t = raw.Trim();
+            if (!t.StartsWith('/') && !t.StartsWith('／')) return false;
+            string body = t[1..].Trim();
+            int sp = body.IndexOfAny([' ', '\t', '\r', '\n']);
+            string token = (sp >= 0 ? body[..sp] : body).ToLowerInvariant();
+            return token is "clear" or "settings" or "model" or "read" or "whole";
+        }
+
+        void SyncSlashButtonVisual()
+        {
+            bool open = slashPopup.Visibility == Visibility.Visible;
+            slashBtn.Background = ThemeHelper.Brush(open ? tc.Soft : p.Inset);
+            slashGlyph.Foreground = ThemeHelper.Brush(open ? tc.Accent : p.T2);
+        }
+
+        void UpdateSendEnabled()
+        {
+            string q = (inputBox.Text ?? "").Trim();
+            sendBtn.IsEnabled = !string.IsNullOrEmpty(q) && (!_companionBusy || IsImmediateControlSlash(q));
+        }
+
+        void RefreshSlashHighlight()
+        {
+            for (int i = 0; i < slashItemButtons.Count; i++)
+            {
+                bool active = i == slashSelectedIdx;
+                slashItemButtons[i].Background = active ? ThemeHelper.Brush(tc.Soft) : new SolidColorBrush(Colors.Transparent);
+            }
+        }
+
+        void HideSlashPopup()
+        {
+            slashPopup.Visibility = Visibility.Collapsed;
+            matchedSlashCmds.Clear();
+            slashItemButtons.Clear();
+            slashSelectedIdx = 0;
+            SyncSlashButtonVisual();
+        }
+
+        void ExecuteSlashItem(CompanionSlashCmd cmd)
+        {
+            HideSlashPopup();
+            _companionDraft = "";
+            inputBox.Text = "";
+            UpdateSendEnabled();
+            _ = ExecuteCompanionInputAsync("/" + cmd.Name, modelBtn, dark);
+        }
 
         void PopulateSlashPopup(string filterText)
         {
             slashListStack.Children.Clear();
+            matchedSlashCmds.Clear();
+            slashItemButtons.Clear();
+            slashSelectedIdx = 0;
+
             string q = filterText.Trim().TrimStart('/', '／');
             int spIdx = q.IndexOfAny([' ', '\t']);
             if (spIdx >= 0) q = q[..spIdx];
@@ -2319,13 +2008,16 @@ public sealed partial class ReaderPaneView
 
             if (matched.Length == 0)
             {
-                slashPopup.Visibility = Visibility.Collapsed;
+                HideSlashPopup();
                 return;
             }
 
-            foreach (var cmd in matched)
+            for (int ci = 0; ci < matched.Length; ci++)
             {
-                var cCap = cmd;
+                var cCap = matched[ci];
+                int idxCap = ci;
+                matchedSlashCmds.Add(cCap);
+
                 var row = new Grid { ColumnSpacing = 8 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -2364,29 +2056,31 @@ public sealed partial class ReaderPaneView
                 {
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    Background = new SolidColorBrush(Colors.Transparent),
+                    Background = idxCap == 0 ? ThemeHelper.Brush(tc.Soft) : new SolidColorBrush(Colors.Transparent),
                     BorderThickness = new Thickness(0),
                     CornerRadius = new CornerRadius(6),
                     Padding = new Thickness(8, 5, 8, 5),
                     UseSystemFocusVisuals = false,
                     Content = row,
                 };
-                itemBtn.Click += (_, _) =>
+                itemBtn.PointerEntered += (_, _) =>
                 {
-                    slashPopup.Visibility = Visibility.Collapsed;
-                    inputBox.Text = "";
-                    _ = ExecuteCompanionInputAsync("/" + cCap.Name, modelBtn, dark);
+                    slashSelectedIdx = idxCap;
+                    RefreshSlashHighlight();
                 };
+                itemBtn.Click += (_, _) => ExecuteSlashItem(cCap);
+                slashItemButtons.Add(itemBtn);
                 slashListStack.Children.Add(itemBtn);
             }
             slashPopup.Visibility = Visibility.Visible;
+            SyncSlashButtonVisual();
         }
 
         slashBtn.Click += (_, _) =>
         {
             if (slashPopup.Visibility == Visibility.Visible)
             {
-                slashPopup.Visibility = Visibility.Collapsed;
+                HideSlashPopup();
                 return;
             }
             PopulateSlashPopup("");
@@ -2395,32 +2089,81 @@ public sealed partial class ReaderPaneView
 
         inputBox.TextChanged += (_, _) =>
         {
-            string t = (inputBox.Text ?? "").TrimStart();
+            _companionDraft = inputBox.Text ?? "";
+            UpdateSendEnabled();
+            string t = _companionDraft.TrimStart();
             if (t.StartsWith('/') || t.StartsWith('／'))
             {
-                if (!t.Contains(' '))
+                if (!t.Contains(' ') && !t.Contains('\n'))
                     PopulateSlashPopup(t);
                 else
-                    slashPopup.Visibility = Visibility.Collapsed;
+                    HideSlashPopup();
             }
             else
             {
-                slashPopup.Visibility = Visibility.Collapsed;
+                HideSlashPopup();
             }
         };
 
         void Submit()
         {
             string q = (inputBox.Text ?? "").Trim();
-            if (string.IsNullOrEmpty(q) || _companionBusy) return;
-            slashPopup.Visibility = Visibility.Collapsed;
+            if (string.IsNullOrEmpty(q)) return;
+            if (_companionBusy && !IsImmediateControlSlash(q)) return;
+            HideSlashPopup();
+            _companionDraft = "";
             inputBox.Text = "";
+            UpdateSendEnabled();
             _ = ExecuteCompanionInputAsync(q, modelBtn, dark);
         }
+
         sendBtn.Click += (_, _) => Submit();
         inputBox.PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == VirtualKey.Enter)
+            if (slashPopup.Visibility == Visibility.Visible && matchedSlashCmds.Count > 0)
+            {
+                if (e.Key == VirtualKey.Down)
+                {
+                    slashSelectedIdx = (slashSelectedIdx + 1) % matchedSlashCmds.Count;
+                    RefreshSlashHighlight();
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Key == VirtualKey.Up)
+                {
+                    slashSelectedIdx = (slashSelectedIdx - 1 + matchedSlashCmds.Count) % matchedSlashCmds.Count;
+                    RefreshSlashHighlight();
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Key == VirtualKey.Tab)
+                {
+                    var picked = matchedSlashCmds[Math.Clamp(slashSelectedIdx, 0, matchedSlashCmds.Count - 1)];
+                    inputBox.Text = picked.TakesArg ? $"/{picked.Name} " : $"/{picked.Name}";
+                    inputBox.SelectionStart = inputBox.Text.Length;
+                    HideSlashPopup();
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Key == VirtualKey.Escape)
+                {
+                    HideSlashPopup();
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Key == VirtualKey.Enter)
+                {
+                    bool shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+                    if (!shift)
+                    {
+                        var picked = matchedSlashCmds[Math.Clamp(slashSelectedIdx, 0, matchedSlashCmds.Count - 1)];
+                        ExecuteSlashItem(picked);
+                        e.Handled = true;
+                        return;
+                    }
+                }
+            }
+            else if (e.Key == VirtualKey.Enter)
             {
                 bool shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
                 if (!shift)
@@ -2429,74 +2172,21 @@ public sealed partial class ReaderPaneView
                     e.Handled = true;
                 }
             }
-            else if (e.Key == VirtualKey.Escape && slashPopup.Visibility == Visibility.Visible)
-            {
-                slashPopup.Visibility = Visibility.Collapsed;
-                e.Handled = true;
-            }
         };
 
+        UpdateSendEnabled();
+
         Grid.SetColumn(slashBtn, 0);
-        Grid.SetColumn(inputBox, 1);
+        Grid.SetColumn(modelBtn, 1);
         Grid.SetColumn(sendBtn, 2);
-        inputBar.Children.Add(slashBtn);
-        inputBar.Children.Add(inputBox);
-        inputBar.Children.Add(sendBtn);
+        toolRow.Children.Add(slashBtn);
+        toolRow.Children.Add(modelBtn);
+        toolRow.Children.Add(sendBtn);
+        composerStack.Children.Add(toolRow);
 
-        var composerHost = new StackPanel { Spacing = 0 };
-        if (!string.IsNullOrWhiteSpace(_companionQuote))
-        {
-            var quoteGrid = new Grid
-            {
-                Margin = new Thickness(10, 4, 10, 0),
-                Padding = new Thickness(8, 5, 4, 5),
-                ColumnSpacing = 6,
-            };
-            quoteGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            quoteGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var quoteInner = new Border
-            {
-                BorderBrush = ThemeHelper.Brush(tc.Accent),
-                BorderThickness = new Thickness(2, 0, 0, 0),
-                Padding = new Thickness(8, 1, 0, 1),
-                Child = L10n.Skip(new TextBlock
-                {
-                    Text = _companionQuote,
-                    FontSize = 11.5,
-                    Foreground = ThemeHelper.Brush(p.T2),
-                    MaxLines = 2,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = TextWrapping.Wrap,
-                }),
-            };
-            var clearQuoteBtn = new Button
-            {
-                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                Content = YYIcons.Make("xmark", 10, ThemeHelper.Brush(p.T3)),
-                Width = 24,
-                Height = 24,
-                MinWidth = 24,
-                MinHeight = 24,
-                Padding = new Thickness(0),
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            ToolTipService.SetToolTip(clearQuoteBtn, L10n.T("不带这句"));
-            clearQuoteBtn.Click += (_, _) =>
-            {
-                _companionQuote = null;
-                _companionQuoteAnchor = null;
-                RenderRightPane();
-            };
-            Grid.SetColumn(quoteInner, 0);
-            Grid.SetColumn(clearQuoteBtn, 1);
-            quoteGrid.Children.Add(quoteInner);
-            quoteGrid.Children.Add(clearQuoteBtn);
-            composerHost.Children.Add(quoteGrid);
-        }
-        composerHost.Children.Add(inputBar);
-        Grid.SetRow(composerHost, 3);
-        g.Children.Add(composerHost);
+        composerCard.Child = composerStack;
+        Grid.SetRow(composerCard, 3);
+        g.Children.Add(composerCard);
 
         return g;
     }

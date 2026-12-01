@@ -83294,6 +83294,54 @@
           }
         }
       }
+    },
+    "展开更高释义" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expand height"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展開更高釋義"
+          }
+        }
+      }
+    },
+    "恢复适中高度" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compact height"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢復適中高度"
+          }
+        }
+      }
+    },
+    "查词命中导入词典时直接显示完整词条" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show the full entry immediately when an imported dictionary matches"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查詞命中匯入詞典時直接顯示完整詞條"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -436,6 +436,32 @@ public sealed partial class SettingsView
             colorRulesBtn,
             dark: dark));
 
+        // 替换规则（全局）
+        int globalReplaceCount = 0;
+        try { globalReplaceCount = _library.Core.ReplaceRules(null).Count(r => r.Enabled); } catch { }
+        var replaceRulesBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Content = L10n.T("管理规则…"),
+        };
+        replaceRulesBtn.Click += async (_, _) =>
+        {
+            if (RootGrid.XamlRoot is not { } xr) return;
+            await global::Yuyue.Reader.BookToolsDialogs.ShowReplaceRulesDialogAsync(
+                xr,
+                _library,
+                bookId: null,
+                bookTitle: null,
+                onRulesChanged: () => BroadcastReaderSettingsWithoutSelfRefresh());
+            RenderActivePage();
+        };
+        PageBodyStack.Children.Add(new FluentSettingsCard(
+            "替换规则",
+            globalReplaceCount > 0 ? $"已启用 {globalReplaceCount} 条全局替换规则（净化文字或修正朗读读音）" : "按词句或正则净化正文，或只改朗读读音，不动原书文件",
+            "filter",
+            replaceRulesBtn,
+            dark: dark));
+
         // Font Shelf + Local System Fonts
         PageBodyStack.Children.Add(MakeSectionHeader("字样册", dark));
 
@@ -628,24 +654,6 @@ public sealed partial class SettingsView
             height: 30);
         PageBodyStack.Children.Add(new FluentSettingsCard("英语发音口音", "用于查词读音与生词本发声", "headphones", accentSeg, dark: dark));
 
-        var expandDefinition = new ToggleSwitch { IsOn = _library.Prefs.ForeignExpandDefinition };
-        expandDefinition.Toggled += (_, _) => { _library.Prefs.ForeignExpandDefinition = expandDefinition.IsOn; _library.SavePrefs(); };
-        PageBodyStack.Children.Add(new FluentSettingsCard("点词时展开完整释义", "", "a-wen", expandDefinition, dark: dark));
-
-        var definitionHeight = new Slider
-        {
-            Width = 150, Minimum = 20, Maximum = 70, StepFrequency = 5,
-            Value = Math.Clamp(_library.Prefs.ForeignDefinitionHeightPercent, 20, 70),
-        };
-        var heightCard = new FluentSettingsCard("完整释义最大高度", $"{definitionHeight.Value / 100:P0}", "sliders", definitionHeight, dark: dark);
-        definitionHeight.ValueChanged += (_, args) =>
-        {
-            _library.Prefs.ForeignDefinitionHeightPercent = (int)args.NewValue;
-            _library.SavePrefs();
-            heightCard.Description = $"{args.NewValue / 100:P0}";
-        };
-        PageBodyStack.Children.Add(heightCard);
-
         PageBodyStack.Children.Add(MakeSectionHeader("难词注释", dark));
 
         var glossSw = new ToggleSwitch { IsOn = _library.Prefs.ForeignGlossEnabled };
@@ -713,6 +721,18 @@ public sealed partial class SettingsView
             "char-book",
             impDictBtn,
             dark: dark));
+
+        if (dicts.Count > 0)
+        {
+            var expandDefinition = new ToggleSwitch { IsOn = _library.Prefs.ForeignExpandDefinition };
+            expandDefinition.Toggled += (_, _) => { _library.Prefs.ForeignExpandDefinition = expandDefinition.IsOn; _library.SavePrefs(); };
+            PageBodyStack.Children.Add(new FluentSettingsCard(
+                "点词时展开完整释义",
+                "查词命中导入词典时直接显示完整词条，可在弹窗底边拖动调高",
+                "a-wen",
+                expandDefinition,
+                dark: dark));
+        }
 
         for (int di = 0; di < dicts.Count; di++)
         {
@@ -1059,7 +1079,9 @@ public sealed partial class SettingsView
         // 朗读高亮（单行紧凑入口，点击弹出完整设置窗，不占声音页篇幅）
         var hlRs = _library.GetReaderSettings();
         var hlDotCol = global::Yuyue.Reader.ColorRulesDialog.ResolveReadHighlightDot(hlRs.ReadHighlightColor, hlRs.ReadHighlight, dark);
-        string hlSummary = $"{global::Yuyue.Reader.ColorRulesDialog.ReadHighlightLabel(hlRs.ReadHighlight)} · {global::Yuyue.Reader.ColorRulesDialog.ReadHighlightColorLabel(hlRs.ReadHighlightColor)}";
+        string hlStyleLabel = global::Yuyue.Reader.ColorRulesDialog.ReadHighlightLabel(hlRs.ReadHighlight);
+        string hlColorLabel = global::Yuyue.Reader.ColorRulesDialog.ReadHighlightColorLabel(hlRs.ReadHighlightColor);
+        string hlSummary = $"{hlStyleLabel} · {hlColorLabel}";
         var hlRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         hlRight.Children.Add(new Border
         {

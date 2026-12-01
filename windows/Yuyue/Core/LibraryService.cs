@@ -41,7 +41,7 @@ public sealed class DevicePrefs
     public bool ForeignLookup { get; set; } = true;
     public bool ForeignSpeakOnLookup { get; set; } = true;
     public bool ForeignExpandDefinition { get; set; }
-    public int ForeignDefinitionHeightPercent { get; set; } = 45;
+    public int ForeignDefinitionHeightPx { get; set; } = 0; // 0 = adaptive default clamp(240, 45%, 480)
     public string ForeignAccent { get; set; } = "uk"; // uk | us
     public bool ForeignMarkVocab { get; set; } = true;
     public bool ForeignGlossEnabled { get; set; } = true;

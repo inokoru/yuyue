@@ -229,7 +229,6 @@ public static class SnapshotAndConflictDialogs
             }
 
             importBtn.IsEnabled = !noOp;
-            importBtn.Opacity = noOp ? 0.42 : 1.0;
         }
 
         mergeBtn.Click += (_, _) => { replaceMode = false; SyncModeVisuals(); };
@@ -374,7 +373,6 @@ public static class SnapshotAndConflictDialogs
             if (exportBtn.Content is TextBlock tb)
                 tb.Text = L10n.T($"导出 {totalBooks} 本 · CSV");
             exportBtn.IsEnabled = totalBooks > 0;
-            exportBtn.Opacity = totalBooks > 0 ? 1.0 : 0.42;
         }
 
         async Task RefreshExportPreviewAsync(ReadingSite targetSite)

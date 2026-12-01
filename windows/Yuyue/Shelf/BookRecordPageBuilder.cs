@@ -1657,67 +1657,16 @@ public sealed class BookRecordPageBuilder
         string? initialNote)
     {
         if (xamlRoot is null) return (false, null);
-        var p = ThemeHelper.Palette(dark);
-        var serif = new FontFamily(YYFontFamily.Serif.WindowsFamily());
-        ContentDialog? dlgRef = null;
-        bool saved = false;
-
-        var root = new StackPanel { Spacing = 14, Padding = new Thickness(22, 18, 22, 18) };
-        root.Children.Add(YYChrome.MakeDialogHeader(
-            "想法",
-            null,
-            () => dlgRef?.Hide(),
-            dark));
-
-        root.Children.Add(L10n.Skip(new TextBlock
-        {
-            Text = $"“{quoteText}”",
-            FontFamily = serif,
-            FontSize = 12.5,
-            LineHeight = 20,
-            Foreground = ThemeHelper.Brush(p.T2),
-            MaxLines = 3,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            TextWrapping = TextWrapping.Wrap,
-        }));
-
-        var box = new TextBox
-        {
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            MinHeight = 96,
-            Text = initialNote ?? "",
-            PlaceholderText = "写下此刻的想法…",
-            FontFamily = new FontFamily(YYFontFamily.Kaiti.WindowsFamily()),
-            FontSize = 13.5,
-            CornerRadius = new CornerRadius(6),
-            Background = ThemeHelper.Brush(p.Card),
-            BorderBrush = ThemeHelper.Brush(p.Line),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 10, 12, 10),
-        };
-        root.Children.Add(box);
-
-        var foot = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Right,
-        };
-        foot.Children.Add(YYChrome.MakeDialogButton("取消", () => dlgRef?.Hide(), dark, tint, "secondary", height: 34, horizontalPadding: 16));
-        foot.Children.Add(YYChrome.MakeDialogButton("保存", () => { saved = true; dlgRef?.Hide(); }, dark, tint, "dark", height: 34, horizontalPadding: 18));
-        root.Children.Add(foot);
-
-        dlgRef = YYChrome.CreateFluentDialog(xamlRoot, dark, 396, root, tint: tint);
-        dlgRef.Opened += (_, _) =>
-        {
-            box.Focus(FocusState.Programmatic);
-            box.SelectionStart = box.Text.Length;
-        };
-        await dlgRef.ShowSafeAsync(tint);
-        return saved
-            ? (true, string.IsNullOrWhiteSpace(box.Text) ? null : box.Text.Trim())
-            : (false, null);
+        var res = await global::Yuyue.Reader.FluentNoteUI.ShowThoughtEditorDialogAsync(
+            xamlRoot: xamlRoot,
+            dark: dark,
+            tint: tint,
+            quote: quoteText,
+            initialNote: initialNote,
+            initialStyle: MarkStyle.Yellow,
+            focusMode: global::Yuyue.Reader.FluentNoteUI.IsLongNote(initialNote),
+            allowStyleSwitch: false);
+        return (res.Saved, res.Note);
     }
 
     private FrameworkElement BuildTagsRow(BookSummary book, YYPalette p, YYTintColors tint)

@@ -15,6 +15,7 @@ public sealed partial class LibraryView
 {
     private string _notesQuery = "";
     private string _notesStyleFilter = "all"; // all | thought | yellow | blue | pink | wave
+    private readonly HashSet<string> _expandedNoteIds = new(StringComparer.Ordinal);
     private string _wordsQuery = "";
     private string _wordsFilter = "learning"; // all | learning | known
 
@@ -134,7 +135,7 @@ public sealed partial class LibraryView
             {
                 var reviewCard = new Border
                 {
-                    CornerRadius = new CornerRadius(12),
+                    CornerRadius = new CornerRadius(8),
                     Background = ThemeHelper.Brush(p.Card),
                     BorderBrush = ThemeHelper.Brush(p.Line),
                     BorderThickness = new Thickness(1),
@@ -247,140 +248,253 @@ public sealed partial class LibraryView
             }
         }
 
-        // Render note cards
+        // Render unified Windows 11 Fluent 2 note cards
+        void CopyNoteText(string text, string toast)
+        {
+            var dp = new DataPackage();
+            dp.SetText(text);
+            Clipboard.SetContent(dp);
+            ShowToast(toast);
+        }
+
+        async Task EditLibraryNoteAsync(BookSummary book, Mark mk, bool focusMode = false)
+        {
+            try
+            {
+                if (RootGrid.XamlRoot is not { } xr) return;
+                var res = await global::Yuyue.Reader.FluentNoteUI.ShowThoughtEditorDialogAsync(
+                    xamlRoot: xr,
+                    dark: dark,
+                    tint: _library.Prefs.Tint,
+                    quote: mk.Text,
+                    initialNote: mk.Note,
+                    initialStyle: mk.Style,
+                    subtitle: $"《{book.Title}》 · {L10n.T($"第 {mk.Section + 1} 节")}",
+                    focusMode: focusMode,
+                    allowStyleSwitch: true,
+                    onStyleChangedLive: st =>
+                    {
+                        try
+                        {
+                            _library.SetMarkStyle(book.Id, mk.Id, st);
+                            RenderNotesResults(resultsHost, dark);
+                        }
+                        catch { }
+                    },
+                    onCopyText: CopyNoteText);
+                if (res.Saved)
+                {
+                    _library.SetMarkNote(book.Id, mk.Id, res.Note);
+                    RefreshBooks();
+                    ShowToast("已保存想法");
+                }
+            }
+            catch (Exception ex)
+            {
+                ShowToast($"保存想法失败：{ex.Message}");
+            }
+        }
+
         var list = new StackPanel { Spacing = 10 };
         foreach (var (book, mk) in allEntries.Take(160))
         {
+            var capBook = book;
+            var capMark = mk;
+
             var card = new Border
             {
                 CornerRadius = new CornerRadius(8),
                 Background = ThemeHelper.Brush(p.Card),
                 BorderBrush = ThemeHelper.Brush(p.Line),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(16, 13, 16, 12),
+                Padding = new Thickness(16, 12, 14, 12),
             };
             var stack = new StackPanel { Spacing = 8 };
 
             var header = new Grid { ColumnSpacing = 12 };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var bookTitle = L10n.Skip(new TextBlock
+
+            var metaLeft = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
+            metaLeft.Children.Add(global::Yuyue.Reader.FluentNoteUI.BuildMarkStyleIndicator(capMark.Style, tc));
+            metaLeft.Children.Add(L10n.Skip(new TextBlock
             {
-                Text = $"《{book.Title}》",
+                Text = $"《{capBook.Title}》",
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeHelper.Brush(p.T2),
                 VerticalAlignment = VerticalAlignment.Center,
                 MaxLines = 1,
+                MaxWidth = 240,
                 TextTrimming = TextTrimming.CharacterEllipsis,
+            }));
+            metaLeft.Children.Add(new TextBlock
+            {
+                Text = L10n.T($"第 {capMark.Section + 1} 节"),
+                FontSize = 11,
+                Foreground = ThemeHelper.Brush(p.T3),
+                VerticalAlignment = VerticalAlignment.Center,
             });
-            Grid.SetColumn(bookTitle, 0);
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right };
+            string dayText = global::Yuyue.Reader.FluentNoteUI.FormatMarkShortDay(capMark.At);
+            if (!string.IsNullOrEmpty(dayText))
+            {
+                metaLeft.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = $"· {dayText}",
+                    FontSize = 11,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    VerticalAlignment = VerticalAlignment.Center,
+                }));
+            }
+            Grid.SetColumn(metaLeft, 0);
+
+            MenuFlyout BuildCardMenu() => global::Yuyue.Reader.FluentNoteUI.BuildNoteMenuFlyout(
+                mark: capMark,
+                dark: dark,
+                onEdit: () => _ = EditLibraryNoteAsync(capBook, capMark, focusMode: false),
+                onFocusWrite: () => _ = EditLibraryNoteAsync(capBook, capMark, focusMode: true),
+                onCopy: CopyNoteText,
+                onChangeStyle: style =>
+                {
+                    if (capMark.Style == style) return;
+                    try
+                    {
+                        _library.SetMarkStyle(capBook.Id, capMark.Id, style);
+                        RenderNotesResults(resultsHost, dark);
+                    }
+                    catch (Exception ex) { ShowToast($"修改样式失败：{ex.Message}"); }
+                },
+                onShare: async () =>
+                {
+                    try
+                    {
+                        if (RootGrid.XamlRoot is { } xr)
+                            await global::Yuyue.Reader.QuoteShareDialog.ShowAsync(_ownerWindow, xr, capMark.Text, capMark.Note, capBook.Title, capBook.Authors.FirstOrDefault(), capBook.CoverPath, library: _library);
+                    }
+                    catch (Exception ex) { ShowToast($"打开书摘卡失败：{ex.Message}"); }
+                },
+                onClearThought: () =>
+                {
+                    try
+                    {
+                        _library.SetMarkNote(capBook.Id, capMark.Id, null);
+                        RefreshBooks();
+                        ShowToast("已清空想法");
+                    }
+                    catch (Exception ex) { ShowToast($"清空想法失败：{ex.Message}"); }
+                },
+                onDelete: () =>
+                {
+                    try
+                    {
+                        _library.DeleteMark(capBook.Id, capMark.Id);
+                        RefreshBooks();
+                    }
+                    catch (Exception ex) { ShowToast($"删除笔记失败：{ex.Message}"); }
+                },
+                bookTitle: capBook.Title,
+                onJumpToBook: () => TryOpenBook(capBook, section: capMark.Section, sentence: (int)capMark.Start.Sentence));
+
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(actions, 1);
+
             var openBtn = new Button
             {
                 Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
                 Content = L10n.T("回到书里这一页"),
                 FontSize = 11.5,
                 MinHeight = 24,
+                CornerRadius = new CornerRadius(6),
             };
-            openBtn.Click += (_, _) => TryOpenBook(book, section: mk.Section, sentence: (int)mk.Start.Sentence);
+            openBtn.Click += (_, _) => TryOpenBook(capBook, section: capMark.Section, sentence: (int)capMark.Start.Sentence);
 
             var editNoteBtn = new Button
             {
                 Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                Content = L10n.T(string.IsNullOrWhiteSpace(mk.Note) ? "写想法…" : "改想法…"),
+                Content = L10n.T(string.IsNullOrWhiteSpace(capMark.Note) ? "写想法" : "改想法"),
+                FontSize = 11.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = ThemeHelper.Brush(tc.Accent),
+                MinHeight = 24,
+                CornerRadius = new CornerRadius(6),
+            };
+            editNoteBtn.Click += async (_, _) => await EditLibraryNoteAsync(capBook, capMark);
+
+            var copyBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                Content = L10n.T("复制"),
                 FontSize = 11.5,
                 MinHeight = 24,
+                CornerRadius = new CornerRadius(6),
             };
-            editNoteBtn.Click += async (_, _) =>
+            copyBtn.Click += (_, _) =>
             {
-                try
-                {
-                    if (RootGrid.XamlRoot is not { } xr) return;
-                    var (saved, newNote) = await global::Yuyue.Shelf.BookRecordPageBuilder.ShowThoughtEditorSheetAsync(xr, dark, _library.Prefs.Tint, mk.Text, mk.Note);
-                    if (saved)
-                    {
-                        _library.Core.SetMarkNote(book.Id, mk.Id, string.IsNullOrWhiteSpace(newNote) ? null : newNote.Trim());
-                        RefreshBooks();
-                        ShowToast("已保存想法");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    ShowToast($"保存想法失败：{ex.Message}");
-                }
+                if (!string.IsNullOrWhiteSpace(capMark.Note))
+                    global::Yuyue.Reader.FluentNoteUI.BuildCopyFlyout(capMark.Text, capMark.Note, CopyNoteText, capBook.Title, capMark.Section).ShowAt(copyBtn);
+                else
+                    CopyNoteText(capMark.Text, "已复制原文");
             };
 
             var shareBtn = new Button
             {
                 Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                Content = L10n.T("分享书摘…"),
+                Content = L10n.T("书摘"),
                 FontSize = 11.5,
                 MinHeight = 24,
+                CornerRadius = new CornerRadius(6),
             };
             shareBtn.Click += async (_, _) =>
             {
                 try
                 {
                     if (RootGrid.XamlRoot is { } xr)
-                        await global::Yuyue.Reader.QuoteShareDialog.ShowAsync(_ownerWindow, xr, mk.Text, mk.Note, book.Title, book.Authors.FirstOrDefault(), book.CoverPath, library: _library);
+                        await global::Yuyue.Reader.QuoteShareDialog.ShowAsync(_ownerWindow, xr, capMark.Text, capMark.Note, capBook.Title, capBook.Authors.FirstOrDefault(), capBook.CoverPath, library: _library);
                 }
-                catch (Exception ex)
-                {
-                    ShowToast($"打开书摘卡失败：{ex.Message}");
-                }
+                catch (Exception ex) { ShowToast($"打开书摘卡失败：{ex.Message}"); }
             };
 
-            var delBtn = new Button
+            var moreBtn = new Button
             {
                 Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                Content = L10n.T("删除划线"),
-                FontSize = 11.5,
+                Content = YYIcons.Make("more", 12, ThemeHelper.Brush(p.T3)),
+                MinWidth = 24,
                 MinHeight = 24,
-                Foreground = ThemeHelper.Brush(p.Danger),
+                Padding = new Thickness(5, 0, 5, 0),
+                CornerRadius = new CornerRadius(6),
             };
-            delBtn.Click += (_, _) =>
-            {
-                try
-                {
-                    _library.DeleteMark(book.Id, mk.Id);
-                    RefreshBooks();
-                }
-                catch (Exception ex)
-                {
-                    ShowToast($"删除笔记失败：{ex.Message}");
-                }
-            };
+            ToolTipService.SetToolTip(moreBtn, L10n.T("更多"));
+            moreBtn.Click += (_, _) => BuildCardMenu().ShowAt(moreBtn);
 
             actions.Children.Add(openBtn);
             actions.Children.Add(editNoteBtn);
+            actions.Children.Add(copyBtn);
             actions.Children.Add(shareBtn);
-            actions.Children.Add(delBtn);
-            header.Children.Add(bookTitle);
+            actions.Children.Add(moreBtn);
+            header.Children.Add(metaLeft);
             header.Children.Add(actions);
 
             stack.Children.Add(header);
-            stack.Children.Add(BookVisuals.BuildHighlightedQuote(mk, p, dark, 13.5));
+            stack.Children.Add(BookVisuals.BuildHighlightedQuote(capMark, p, dark, 13.5));
 
-            if (!string.IsNullOrWhiteSpace(mk.Note))
+            if (!string.IsNullOrWhiteSpace(capMark.Note))
             {
-                var noteGrid = new Grid { ColumnSpacing = 8 };
-                noteGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2) });
-                noteGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                noteGrid.Children.Add(new Border { Background = ThemeHelper.Brush(tc.Accent), CornerRadius = new CornerRadius(1) });
-                var ntb = L10n.Skip(new TextBlock
-                {
-                    Text = mk.Note,
-                    FontSize = 12.5,
-                    Foreground = ThemeHelper.Brush(p.T1),
-                    TextWrapping = TextWrapping.Wrap,
-                });
-                Grid.SetColumn(ntb, 1);
-                noteGrid.Children.Add(ntb);
-                stack.Children.Add(noteGrid);
+                bool longNote = global::Yuyue.Reader.FluentNoteUI.IsLongNote(capMark.Note);
+                bool expanded = _expandedNoteIds.Contains(capMark.Id);
+                stack.Children.Add(global::Yuyue.Reader.FluentNoteUI.BuildFluentThoughtBlock(
+                    capMark.Note,
+                    p,
+                    tc,
+                    expanded,
+                    onToggleExpand: () =>
+                    {
+                        if (!_expandedNoteIds.Add(capMark.Id)) _expandedNoteIds.Remove(capMark.Id);
+                        RenderNotesResults(resultsHost, dark);
+                    },
+                    onDoubleTapEdit: () => _ = EditLibraryNoteAsync(capBook, capMark, focusMode: longNote)));
             }
 
+            card.ContextFlyout = BuildCardMenu();
             card.Child = stack;
             list.Children.Add(card);
         }

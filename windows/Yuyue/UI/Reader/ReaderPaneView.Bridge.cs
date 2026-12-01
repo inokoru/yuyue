@@ -31,6 +31,10 @@ public sealed partial class ReaderPaneView
     private Task? _dictEntryInitialization;
     private ulong _dictEntryNavigationId;
     private int _dictEntryVersion;
+    private double _dictContentHeight;
+    private bool _dictResizing;
+    private double _dictResizeStartY;
+    private double _dictResizeStartHeight;
     private bool _wordAlreadySaved;
     private int _wheelAccum;
     private bool _ttsFollowPage = true;
@@ -1005,7 +1009,10 @@ public sealed partial class ReaderPaneView
         SentenceCard.Visibility = Visibility.Collapsed;
         InfoPopupCard.Visibility = Visibility.Collapsed;
         DictEntryWebView.Visibility = Visibility.Collapsed;
+        DictResizeGrip.Visibility = Visibility.Collapsed;
         _dictFullExpanded = false;
+        _dictResizing = false;
+        _dictContentHeight = 0;
         _activeSelection = null;
         _editingMark = null;
         try { _sentenceTransCts?.Cancel(); } catch { }
@@ -1061,7 +1068,8 @@ public sealed partial class ReaderPaneView
             bool on = activeStyle == st;
             btn.Background = on ? activePillBg : clearBrush;
             btn.BorderBrush = on ? activePillRim : clearBrush;
-            btn.Content = BuildMarkLineGlyph(st, on, dark, p.T1, tc.Accent, 22, 18);
+            btn.BorderThickness = new Thickness(on ? 1 : 0);
+            btn.Content = FluentNoteUI.BuildMarkLineGlyph(st, on, dark, p.T1, tc.Accent, 22, 18);
         }
 
         DeleteMarkBtn.Visibility = existingMark is not null ? Visibility.Visible : Visibility.Collapsed;
@@ -1130,7 +1138,10 @@ public sealed partial class ReaderPaneView
         SentenceCard.Visibility = Visibility.Collapsed;
         InfoPopupCard.Visibility = Visibility.Collapsed;
         DictEntryWebView.Visibility = Visibility.Collapsed;
+        DictResizeGrip.Visibility = Visibility.Collapsed;
         _dictFullExpanded = false;
+        _dictResizing = false;
+        _dictContentHeight = 0;
         _activeWordMsg = w;
         _activeWordLookup = _library.LookUpWordRich(w.Text);
 
@@ -1186,10 +1197,14 @@ public sealed partial class ReaderPaneView
         if (!_dictFullExpanded || html is null)
         {
             DictEntryWebView.Visibility = Visibility.Collapsed;
+            DictResizeGrip.Visibility = Visibility.Collapsed;
+            _dictContentHeight = 0;
             if (_activeWordMsg is not null) PositionOverlayCard(WordCard, _activeWordMsg.Rect, 356, 165);
             return;
         }
 
+        _dictContentHeight = 0;
+        DictResizeGrip.Visibility = Visibility.Collapsed;
         DictEntryWebView.Height = Math.Min(96, MaxDictEntryHeight());
         _dictEntryNavigationId = 0;
         DictEntryWebView.Opacity = 0;
@@ -1213,8 +1228,101 @@ public sealed partial class ReaderPaneView
 
     private double MaxDictEntryHeight()
     {
-        double height = BookStage.ActualHeight;
-        return Math.Max(1, Math.Min(height - 115, height * Math.Clamp(_library.Prefs.ForeignDefinitionHeightPercent, 20, 70) / 100));
+        double stageH = Math.Max(300, BookStage.ActualHeight);
+        double hardMax = Math.Max(160, stageH - 125);
+        int savedPx = _library.Prefs.ForeignDefinitionHeightPx;
+        if (savedPx > 0)
+            return Math.Clamp(savedPx, 160, hardMax);
+        double autoH = Math.Clamp(Math.Round(stageH * 0.45), 240, 480);
+        return Math.Min(autoH, hardMax);
+    }
+
+    private void UpdateDictResizeGripVisibility()
+    {
+        bool show = IsFullDictEntryVisible && (_dictContentHeight > 180 || _library.Prefs.ForeignDefinitionHeightPx > 0);
+        DictResizeGrip.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void DictResizeGrip_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_dictResizing) DictResizePill.Opacity = 0.72;
+    }
+
+    private void DictResizeGrip_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_dictResizing) DictResizePill.Opacity = 0.35;
+    }
+
+    private void DictResizeGrip_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!IsFullDictEntryVisible) return;
+        _dictResizing = true;
+        _dictResizeStartY = e.GetCurrentPoint(BookStage).Position.Y;
+        _dictResizeStartHeight = DictEntryWebView.Height;
+        DictResizeGrip.CapturePointer(e.Pointer);
+        bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        DictResizePill.Background = ThemeHelper.Brush(tc.Accent);
+        DictResizePill.Opacity = 0.92;
+        e.Handled = true;
+    }
+
+    private void DictResizeGrip_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_dictResizing || !IsFullDictEntryVisible) return;
+        double stageH = Math.Max(300, BookStage.ActualHeight);
+        double hardMax = Math.Max(160, stageH - 125);
+        double delta = e.GetCurrentPoint(BookStage).Position.Y - _dictResizeStartY;
+        double nextH = Math.Clamp(Math.Round(_dictResizeStartHeight + delta), 160, hardMax);
+        DictEntryWebView.Height = nextH;
+
+        // Keep the card inside BookStage vertically without flipping sides mid-drag
+        double estCardH = 112 + nextH;
+        double curTop = WordCard.Margin.Top;
+        double clampedTop = Math.Max(10, Math.Min(curTop, stageH - estCardH - 12));
+        if (Math.Abs(clampedTop - curTop) > 0.5)
+            WordCard.Margin = new Thickness(WordCard.Margin.Left, Math.Round(clampedTop), 0, 0);
+        e.Handled = true;
+    }
+
+    private void FinishDictResize(Pointer? pointer)
+    {
+        if (!_dictResizing) return;
+        _dictResizing = false;
+        if (pointer is not null)
+        {
+            try { DictResizeGrip.ReleasePointerCapture(pointer); } catch { }
+        }
+        bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var p = ThemeHelper.Palette(dark);
+        DictResizePill.Background = ThemeHelper.Brush(p.T3);
+        DictResizePill.Opacity = 0.35;
+        _library.Prefs.ForeignDefinitionHeightPx = (int)Math.Round(DictEntryWebView.Height);
+        _library.SavePrefs();
+    }
+
+    private void DictResizeGrip_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        FinishDictResize(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void DictResizeGrip_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        FinishDictResize(null);
+    }
+
+    private void DictResizeGrip_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (!IsFullDictEntryVisible) return;
+        _library.Prefs.ForeignDefinitionHeightPx = 0;
+        _library.SavePrefs();
+        double maxH = MaxDictEntryHeight();
+        double targetH = _dictContentHeight > 0 ? Math.Min(_dictContentHeight, maxH) : maxH;
+        DictEntryWebView.Height = targetH;
+        UpdateDictResizeGripVisibility();
+        if (_activeWordMsg is not null) PositionOverlayCard(WordCard, _activeWordMsg.Rect, 356, 112 + targetH);
+        e.Handled = true;
     }
 
     private async Task InitializeDictEntryWebViewAsync()
@@ -1238,19 +1346,26 @@ public sealed partial class ReaderPaneView
                 return;
             }
 
-            double height = MaxDictEntryHeight();
+            double maxH = MaxDictEntryHeight();
+            double height = maxH;
+            double measuredHeight = 0;
             try
             {
                 string measured = await web.ExecuteScriptAsync(
                     "Math.ceil(Math.max(document.body.getBoundingClientRect().height, document.body.scrollHeight))");
                 if (JsonSerializer.Deserialize<double?>(measured) is double contentHeight && contentHeight > 0)
-                    height = Math.Min(contentHeight, MaxDictEntryHeight());
+                {
+                    measuredHeight = contentHeight;
+                    height = Math.Min(contentHeight, maxH);
+                }
             }
             catch { }
             if (version != _dictEntryVersion || !IsFullDictEntryVisible || ev.NavigationId != _dictEntryNavigationId) return;
+            _dictContentHeight = measuredHeight;
             DictEntryWebView.Height = height;
             DictEntryWebView.Opacity = 1;
-            if (_activeWordMsg is not null) PositionOverlayCard(WordCard, _activeWordMsg.Rect, 356, 100 + height);
+            UpdateDictResizeGripVisibility();
+            if (_activeWordMsg is not null) PositionOverlayCard(WordCard, _activeWordMsg.Rect, 356, 112 + height);
         };
     }
 
@@ -1354,27 +1469,12 @@ public sealed partial class ReaderPaneView
         RefreshMarkViews();
     }
 
-    private static bool IsLongNote(string? note) =>
-        !string.IsNullOrWhiteSpace(note) && (note.Length > 120 || note.Count(c => c == '\n') >= 3);
-
     private void CopyTextToClipboard(string text, string toast)
     {
         var dp = new DataPackage();
         dp.SetText(text);
         Clipboard.SetContent(dp);
         ShowReaderAlert(toast);
-    }
-
-    private string FormatQuoteAndNote(Mark mark)
-    {
-        var sb = new StringBuilder();
-        sb.Append("> ").Append(mark.Text);
-        if (!string.IsNullOrWhiteSpace(mark.Note))
-            sb.Append("\n\n").Append(mark.Note.Trim());
-        string title = _detail.Summary.Title ?? "";
-        if (!string.IsNullOrEmpty(title))
-            sb.Append("\n\n——《").Append(title).Append("》").Append(L10n.T($"第 {mark.Section + 1} 节"));
-        return sb.ToString();
     }
 
     private async void AddThought_Click(object sender, RoutedEventArgs e) => await OpenThoughtEditorAsync();
@@ -1460,655 +1560,57 @@ public sealed partial class ReaderPaneView
         if (capturedMark is null && string.IsNullOrWhiteSpace(quote)) return;
 
         bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
-        var p = ThemeHelper.Palette(dark);
-        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
-        bool committed = false;
-        bool inFocus = focusMode;
-        bool quoteCollapsed = false;
-        bool allowDiscard = false;
-        MarkStyle activeStyle = capturedMark?.Style ?? MarkStyle.Yellow;
-        ContentDialog dlg = null!;
+        MarkStyle initialStyle = capturedMark?.Style ?? PreferredHighlightStyle();
 
-        // Header: [styleDot] 第 X 节 pill + 写想法/改想法/专注写作室 + · 未保存 | 专注写作 + ×
-        var headerDot = new Border
-        {
-            Width = 7,
-            Height = 7,
-            CornerRadius = new CornerRadius(3.5),
-            Background = ThemeHelper.Brush(MarkStyleDotColor(activeStyle, tc)),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        var badgeInner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-        badgeInner.Children.Add(headerDot);
-        badgeInner.Children.Add(new TextBlock
-        {
-            Text = L10n.T($"第 {capturedSection + 1} 节"),
-            FontSize = 11,
-            FontWeight = FontWeights.Medium,
-            Foreground = ThemeHelper.Brush(tc.Accent),
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        var headerPill = new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            Background = ThemeHelper.Brush(tc.AccentSoft),
-            Padding = new Thickness(8, 3, 8, 3),
-            Child = badgeInner,
-        };
-        var titleText = new TextBlock
-        {
-            Text = L10n.T(inFocus ? "专注写作室" : (string.IsNullOrWhiteSpace(initialNote) ? "写想法" : "改想法")),
-            FontSize = 13.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = ThemeHelper.Brush(p.T1),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        var unsavedTag = new TextBlock
-        {
-            Text = L10n.T("· 未保存"),
-            FontSize = 11.5,
-            Foreground = ThemeHelper.Brush(tc.Accent),
-            VerticalAlignment = VerticalAlignment.Center,
-            Visibility = Visibility.Collapsed,
-        };
-        var headerLeft = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children = { headerPill, titleText, unsavedTag },
-        };
-
-        var focusToggleBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-            Content = L10n.T(inFocus ? "退出专注" : "专注写作"),
-            FontSize = 11.5,
-            FontWeight = FontWeights.Medium,
-            MinHeight = 26,
-            Padding = new Thickness(9, 2, 9, 2),
-            CornerRadius = new CornerRadius(7),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        var closeBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-            Content = "×",
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = ThemeHelper.Brush(p.T2),
-            Background = ThemeHelper.Brush(p.Inset),
-            Width = 26,
-            Height = 26,
-            MinWidth = 26,
-            MinHeight = 26,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(13),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        var headerRight = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children = { focusToggleBtn, closeBtn },
-        };
-        var titleHeader = new Grid { ColumnSpacing = 8 };
-        titleHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        titleHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        titleHeader.Children.Add(headerLeft);
-        Grid.SetColumn(headerRight, 1);
-        titleHeader.Children.Add(headerRight);
-
-        // Upper Quote Zone
-        var quoteHost = new Border();
-        void RefreshQuoteVisual()
-        {
-            int lines = quoteCollapsed ? 1 : (inFocus ? 5 : 4);
-            quoteHost.Child = BookVisuals.BuildHighlightedQuote(quote, activeStyle, p, dark, 13.5, lines);
-        }
-        RefreshQuoteVisual();
-
-        var copyQuoteBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-            Content = L10n.T("复制原文"),
-            FontSize = 11.5,
-            Foreground = ThemeHelper.Brush(p.T3),
-            MinHeight = 20,
-            Padding = new Thickness(0, 0, 4, 0),
-        };
-        copyQuoteBtn.Click += (_, _) =>
-        {
-            CopyTextToClipboard(quote, "已复制原文");
-            copyQuoteBtn.Content = L10n.T("✓ 已复制原文");
-            copyQuoteBtn.Foreground = ThemeHelper.Brush(p.Ok);
-            _ = Task.Delay(1400).ContinueWith(_ => DispatcherQueue.TryEnqueue(() =>
-            {
-                copyQuoteBtn.Content = L10n.T("复制原文");
-                copyQuoteBtn.Foreground = ThemeHelper.Brush(p.T3);
-            }));
-        };
-        var toggleQuoteBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-            Content = L10n.T("收起原文"),
-            FontSize = 11.5,
-            Foreground = ThemeHelper.Brush(p.T3),
-            MinHeight = 20,
-            Padding = new Thickness(4, 0, 4, 0),
-            Visibility = quote.Length > 48 ? Visibility.Visible : Visibility.Collapsed,
-        };
-        toggleQuoteBtn.Click += (_, _) =>
-        {
-            quoteCollapsed = !quoteCollapsed;
-            RefreshQuoteVisual();
-            toggleQuoteBtn.Content = L10n.T(quoteCollapsed ? "展开原文" : "收起原文");
-        };
-        var quoteActionsRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 10,
-            Children = { copyQuoteBtn, toggleQuoteBtn },
-        };
-        var quoteZone = new StackPanel
-        {
-            Spacing = 8,
-            Children = { quoteHost, quoteActionsRow },
-        };
-
-        // Dashed Paper Fold Seam
-        var dashedSeam = BuildDashedSeam(p.T3);
-
-        // Lower Borderless Paper Writing Zone (NO inner box frame!)
-        var clearBrush = new SolidColorBrush(Colors.Transparent);
-        var noteBox = new TextBox
-        {
-            Text = initialNote,
-            PlaceholderText = L10n.T("在纸面上自由写下你的想法，支持分段与修改…"),
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            Background = clearBrush,
-            BorderBrush = clearBrush,
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(0, 2, 0, 2),
-            MinHeight = 180,
-            MaxHeight = 360,
-        };
-        noteBox.Resources["TextControlBackground"] = clearBrush;
-        noteBox.Resources["TextControlBackgroundPointerOver"] = clearBrush;
-        noteBox.Resources["TextControlBackgroundFocused"] = clearBrush;
-        noteBox.Resources["TextControlBorderBrush"] = clearBrush;
-        noteBox.Resources["TextControlBorderBrushPointerOver"] = clearBrush;
-        noteBox.Resources["TextControlBorderBrushFocused"] = clearBrush;
-        noteBox.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(0);
-        ScrollViewer.SetVerticalScrollBarVisibility(noteBox, ScrollBarVisibility.Auto);
-
-        var writingZone = new Border
-        {
-            Child = noteBox,
-        };
-
-        var countText = new TextBlock
-        {
-            Text = L10n.T($"{initialNote.Length} 字"),
-            FontSize = 11.5,
-            Foreground = ThemeHelper.Brush(p.T3),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        var copyNoteBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-            MinHeight = 24,
-            Padding = new Thickness(4, 0, 4, 0),
-            Visibility = string.IsNullOrWhiteSpace(initialNote) ? Visibility.Collapsed : Visibility.Visible,
-        };
-        void SetCopyNoteVisual(bool copied)
-        {
-            var r = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-            r.Children.Add(YYIcons.Make(copied ? "checkmark" : "copy", 10.5, ThemeHelper.Brush(copied ? p.Ok : p.T2)));
-            r.Children.Add(new TextBlock
-            {
-                Text = L10n.T(copied ? "已复制" : "复制"),
-                FontSize = 11.5,
-                Foreground = ThemeHelper.Brush(copied ? p.Ok : p.T2),
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-            copyNoteBtn.Content = r;
-        }
-        SetCopyNoteVisual(false);
-        copyNoteBtn.Click += (_, _) =>
-        {
-            var cur = noteBox.Text.Trim();
-            if (cur.Length == 0) return;
-            CopyTextToClipboard(cur, L10n.T($"已复制想法（{cur.Length} 字）"));
-            SetCopyNoteVisual(true);
-            _ = Task.Delay(1400).ContinueWith(_ => DispatcherQueue.TryEnqueue(() => SetCopyNoteVisual(false)));
-        };
-
-        var unsavedBar = new Border
-        {
-            Background = ThemeHelper.Brush(Color.FromArgb(22, p.Danger.R, p.Danger.G, p.Danger.B)),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(12, 7, 12, 7),
-            Visibility = Visibility.Collapsed,
-        };
-        var errorText = L10n.Skip(new TextBlock
-        {
-            Foreground = ThemeHelper.Brush(p.Danger),
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(24, 0, 24, 6),
-            Visibility = Visibility.Collapsed,
-        });
-
-        bool IsDirty() => noteBox.Text.Trim() != initialNote.Trim();
-        void TrySaveAndClose()
-        {
-            if (_disposed) return;
-            var text = noteBox.Text.Trim();
-            string? note = text.Length == 0 ? null : text;
-            try
-            {
-                if (capturedMark is { } existing)
+        var result = await FluentNoteUI.ShowThoughtEditorDialogAsync(
+            xamlRoot: xr,
+            dark: dark,
+            tint: _library.Prefs.Tint,
+            quote: quote,
+            initialNote: initialNote,
+            initialStyle: initialStyle,
+            subtitle: L10n.T($"第 {capturedSection + 1} 节"),
+            focusMode: focusMode,
+            allowStyleSwitch: capturedMark is not null,
+            onStyleChangedLive: capturedMark is { } styleMark
+                ? st =>
                 {
-                    if (note != existing.Note)
-                        _library.SetMarkNote(_bookId, existing.Id, note);
+                    try
+                    {
+                        _library.SetMarkStyle(_bookId, styleMark.Id, st);
+                        RefreshMarkViews();
+                    }
+                    catch (Exception ex)
+                    {
+                        ShowReaderAlert($"{L10n.T("保存失败")} · {ex.Message}");
+                    }
                 }
-                else if (capturedSelection is { } sel)
-                {
-                    _library.AddMark(
-                        _bookId, capturedSection,
-                        new TextPoint((uint)sel.Start.S, (uint)sel.Start.O),
-                        new TextPoint((uint)sel.End.S, (uint)sel.End.O),
-                        sel.Text, activeStyle, note);
-                }
-                committed = true;
-                allowDiscard = true;
-                dlg.Hide();
-            }
-            catch (Exception ex)
+                : null,
+            onCopyText: CopyTextToClipboard);
+
+        if (_disposed || !result.Saved) return;
+        try
+        {
+            if (capturedMark is { } existing)
             {
-                errorText.Text = $"{L10n.T("保存失败")} · {ex.Message}";
-                errorText.Visibility = Visibility.Visible;
+                if (result.Note != existing.Note)
+                    _library.SetMarkNote(_bookId, existing.Id, result.Note);
             }
+            else if (capturedSelection is { } sel)
+            {
+                _library.AddMark(
+                    _bookId, capturedSection,
+                    new TextPoint((uint)sel.Start.S, (uint)sel.Start.O),
+                    new TextPoint((uint)sel.End.S, (uint)sel.End.O),
+                    sel.Text, result.Style, result.Note);
+            }
+            DismissOverlays();
+            RefreshMarkViews();
         }
-        void RequestClose()
+        catch (Exception ex)
         {
-            if (!allowDiscard && IsDirty() && unsavedBar.Visibility != Visibility.Visible)
-            {
-                unsavedBar.Visibility = Visibility.Visible;
-                return;
-            }
-            allowDiscard = true;
-            dlg.Hide();
+            ShowReaderAlert($"{L10n.T("保存失败")} · {ex.Message}");
         }
-        closeBtn.Click += (_, _) => RequestClose();
-
-        noteBox.TextChanged += (_, _) =>
-        {
-            countText.Text = L10n.T($"{noteBox.Text.Length} 字");
-            copyNoteBtn.Visibility = string.IsNullOrWhiteSpace(noteBox.Text) ? Visibility.Collapsed : Visibility.Visible;
-            unsavedTag.Visibility = IsDirty() ? Visibility.Visible : Visibility.Collapsed;
-            if (unsavedBar.Visibility == Visibility.Visible) unsavedBar.Visibility = Visibility.Collapsed;
-        };
-
-        var unsavedGrid = new Grid { ColumnSpacing = 8 };
-        unsavedGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        unsavedGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        unsavedGrid.Children.Add(new TextBlock
-        {
-            Text = L10n.T("想法有未保存的改动"),
-            FontSize = 12,
-            Foreground = ThemeHelper.Brush(p.T1),
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        var keepWritingBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-            Content = L10n.T("继续写"),
-            FontSize = 12,
-            Foreground = ThemeHelper.Brush(p.T2),
-            MinHeight = 22,
-            Padding = new Thickness(4, 0, 4, 0),
-        };
-        keepWritingBtn.Click += (_, _) => unsavedBar.Visibility = Visibility.Collapsed;
-        var discardBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-            Content = L10n.T("不保存"),
-            FontSize = 12,
-            FontWeight = FontWeights.Medium,
-            Foreground = ThemeHelper.Brush(p.Danger),
-            MinHeight = 22,
-            Padding = new Thickness(4, 0, 4, 0),
-        };
-        discardBtn.Click += (_, _) =>
-        {
-            allowDiscard = true;
-            dlg.Hide();
-        };
-        var unsavedDoneBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-            Content = L10n.T("完成"),
-            FontSize = 12,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = ThemeHelper.Brush(p.Ok),
-            MinHeight = 22,
-            Padding = new Thickness(4, 0, 4, 0),
-        };
-        unsavedDoneBtn.Click += (_, _) => TrySaveAndClose();
-        var unsavedBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { keepWritingBtn, discardBtn, unsavedDoneBtn } };
-        Grid.SetColumn(unsavedBtns, 1);
-        unsavedGrid.Children.Add(unsavedBtns);
-        unsavedBar.Child = unsavedGrid;
-
-        // Style swatches (preserving MarkStyle fill swatches + line rail)
-        var styleRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 7,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        var fillButtons = new List<(MarkStyle Style, Button Btn)>();
-        var lineButtons = new List<(MarkStyle Style, Button Btn)>();
-        if (capturedMark is { } styleMark)
-        {
-            var activePillBg = ThemeHelper.Brush(dark ? Color.FromArgb(255, 69, 67, 61) : Color.FromArgb(255, 255, 255, 255));
-            var activePillRim = ThemeHelper.Brush(dark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(14, 0, 0, 0));
-
-            void SyncStyleButtons()
-            {
-                headerDot.Background = ThemeHelper.Brush(MarkStyleDotColor(activeStyle, tc));
-                RefreshQuoteVisual();
-                foreach (var (s, b) in fillButtons)
-                    b.BorderBrush = s == activeStyle ? ThemeHelper.Brush(tc.Accent) : clearBrush;
-                foreach (var (s, b) in lineButtons)
-                {
-                    bool on = s == activeStyle;
-                    b.Background = on ? activePillBg : clearBrush;
-                    b.BorderBrush = on ? activePillRim : clearBrush;
-                    b.Content = BuildMarkLineGlyph(s, on, dark, p.T1, tc.Accent, 17, 14);
-                }
-            }
-
-            void PickStyle(MarkStyle st)
-            {
-                if (activeStyle == st) return;
-                try
-                {
-                    _library.SetMarkStyle(_bookId, styleMark.Id, st);
-                    activeStyle = st;
-                    SyncStyleButtons();
-                    RefreshMarkViews();
-                }
-                catch (Exception ex)
-                {
-                    ShowReaderAlert($"{L10n.T("保存失败")} · {ex.Message}");
-                }
-            }
-
-            var fillGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-            foreach (var (st, label, hex) in new[]
-            {
-                (MarkStyle.Yellow, "黄色", dark ? Color.FromArgb(255, 222, 192, 107) : Color.FromArgb(255, 245, 214, 120)),
-                (MarkStyle.Blue, "蓝色", dark ? Color.FromArgb(255, 133, 184, 212) : Color.FromArgb(255, 166, 212, 238)),
-                (MarkStyle.Pink, "粉色", dark ? Color.FromArgb(255, 217, 148, 138) : Color.FromArgb(255, 238, 172, 162)),
-            })
-            {
-                var dot = new Border
-                {
-                    Width = 15,
-                    Height = 15,
-                    CornerRadius = new CornerRadius(7.5),
-                    Background = ThemeHelper.Brush(hex),
-                };
-                var stBtn = new Button
-                {
-                    Padding = new Thickness(2),
-                    CornerRadius = new CornerRadius(10.5),
-                    Background = clearBrush,
-                    BorderThickness = new Thickness(1.5),
-                    Content = dot,
-                };
-                ToolTipService.SetToolTip(stBtn, L10n.T(label));
-                stBtn.Click += (_, _) => PickStyle(st);
-                fillButtons.Add((st, stBtn));
-                fillGroup.Children.Add(stBtn);
-            }
-            styleRow.Children.Add(fillGroup);
-
-            var railPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-            foreach (var (st, label) in new[]
-            {
-                (MarkStyle.Wave, "波浪线"),
-                (MarkStyle.Underline, "下划线"),
-                (MarkStyle.Dotted, "点线"),
-            })
-            {
-                var stBtn = new Button
-                {
-                    Width = 26,
-                    Height = 21,
-                    MinWidth = 26,
-                    MinHeight = 21,
-                    Padding = new Thickness(0),
-                    CornerRadius = new CornerRadius(10.5),
-                    BorderThickness = new Thickness(0.5),
-                };
-                ToolTipService.SetToolTip(stBtn, L10n.T(label));
-                stBtn.Click += (_, _) => PickStyle(st);
-                lineButtons.Add((st, stBtn));
-                railPanel.Children.Add(stBtn);
-            }
-            styleRow.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(12),
-                Background = ThemeHelper.Brush(p.Inset),
-                BorderBrush = ThemeHelper.Brush(p.Line),
-                BorderThickness = new Thickness(0.5),
-                Padding = new Thickness(2),
-                Child = railPanel,
-            });
-            SyncStyleButtons();
-        }
-        else
-        {
-            styleRow.Visibility = Visibility.Collapsed;
-        }
-
-        // Bottom Action Bar: styles + copy + count | borderless 取消 + GREEN borderless ✓ 完成
-        var leftBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        if (capturedMark is not null)
-        {
-            leftBar.Children.Add(styleRow);
-            leftBar.Children.Add(new Border
-            {
-                Width = 1,
-                Height = 14,
-                Background = ThemeHelper.Brush(Color.FromArgb(62, p.T3.R, p.T3.G, p.T3.B)),
-                Margin = new Thickness(2, 0, 2, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-        }
-        leftBar.Children.Add(copyNoteBtn);
-        leftBar.Children.Add(countText);
-
-        var cancelBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-            Content = L10n.T("取消"),
-            FontSize = 12.5,
-            Foreground = ThemeHelper.Brush(p.T3),
-            MinHeight = 28,
-            Padding = new Thickness(10, 0, 10, 0),
-            CornerRadius = new CornerRadius(7),
-        };
-        cancelBtn.Click += (_, _) => RequestClose();
-
-        var doneContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        doneContent.Children.Add(YYIcons.Make("checkmark", 11.5, ThemeHelper.Brush(p.Ok)));
-        doneContent.Children.Add(new TextBlock
-        {
-            Text = L10n.T("完成"),
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = ThemeHelper.Brush(p.Ok),
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        var doneBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-            Content = doneContent,
-            MinHeight = 28,
-            Padding = new Thickness(11, 0, 11, 0),
-            CornerRadius = new CornerRadius(7),
-            Background = clearBrush,
-        };
-        ToolTipService.SetToolTip(doneBtn, "Ctrl+Enter");
-        doneBtn.Click += (_, _) => TrySaveAndClose();
-
-        var rightBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Children = { cancelBtn, doneBtn } };
-        var barGrid = new Grid { ColumnSpacing = 8 };
-        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        barGrid.Children.Add(leftBar);
-        Grid.SetColumn(rightBar, 1);
-        barGrid.Children.Add(rightBar);
-
-        var bottomBarBorder = new Border
-        {
-            Background = ThemeHelper.Brush(p.Card),
-            Child = barGrid,
-        };
-
-        var rootStack = new StackPanel
-        {
-            Spacing = 0,
-            Children = { titleHeader, quoteZone, dashedSeam, writingZone, unsavedBar, errorText, bottomBarBorder },
-        };
-        var surface = new Border
-        {
-            CornerRadius = new CornerRadius(14),
-            Child = rootStack,
-        };
-
-        void ApplyFocusLayout()
-        {
-            titleText.Text = L10n.T(inFocus ? "专注写作室" : (string.IsNullOrWhiteSpace(initialNote) ? "写想法" : "改想法"));
-            focusToggleBtn.Content = L10n.T(inFocus ? "退出专注" : "专注写作");
-            focusToggleBtn.Foreground = ThemeHelper.Brush(inFocus ? tc.Accent : p.T2);
-            focusToggleBtn.Background = inFocus ? ThemeHelper.Brush(tc.AccentSoft) : clearBrush;
-
-            surface.Width = inFocus ? 680 : 540;
-            surface.Background = ThemeHelper.Brush(inFocus ? p.Bg : p.Card);
-            titleHeader.Padding = inFocus ? new Thickness(28, 15, 22, 10) : new Thickness(22, 15, 18, 10);
-            quoteZone.Padding = inFocus ? new Thickness(40, 4, 40, 15) : new Thickness(24, 4, 24, 15);
-            dashedSeam.Margin = inFocus ? new Thickness(40, 0, 40, 0) : new Thickness(24, 0, 24, 0);
-            writingZone.Padding = inFocus ? new Thickness(40, 16, 40, 14) : new Thickness(24, 16, 24, 14);
-            writingZone.Background = inFocus
-                ? clearBrush
-                : ThemeHelper.Brush(Color.FromArgb(dark ? (byte)115 : (byte)166, p.Bg.R, p.Bg.G, p.Bg.B));
-            noteBox.MinHeight = inFocus ? 320 : 196;
-            noteBox.MaxHeight = inFocus ? 420 : 280;
-            noteBox.FontSize = inFocus ? 15.5 : 14;
-            unsavedBar.Margin = inFocus ? new Thickness(24, 6, 24, 2) : new Thickness(20, 6, 20, 2);
-
-            if (inFocus)
-            {
-                bottomBarBorder.CornerRadius = new CornerRadius(14);
-                bottomBarBorder.BorderBrush = ThemeHelper.Brush(p.Line);
-                bottomBarBorder.BorderThickness = new Thickness(1);
-                bottomBarBorder.Padding = new Thickness(14, 9, 14, 9);
-                bottomBarBorder.Margin = new Thickness(24, 8, 24, 18);
-            }
-            else
-            {
-                bottomBarBorder.CornerRadius = new CornerRadius(0, 0, 14, 14);
-                bottomBarBorder.BorderBrush = ThemeHelper.Brush(p.Line);
-                bottomBarBorder.BorderThickness = new Thickness(0, 1, 0, 0);
-                bottomBarBorder.Padding = new Thickness(20, 11, 20, 11);
-                bottomBarBorder.Margin = new Thickness(0);
-            }
-
-            if (!inFocus)
-            {
-                quoteCollapsed = false;
-                toggleQuoteBtn.Content = L10n.T("收起原文");
-            }
-            RefreshQuoteVisual();
-        }
-        focusToggleBtn.Click += (_, _) =>
-        {
-            inFocus = !inFocus;
-            ApplyFocusLayout();
-        };
-        ApplyFocusLayout();
-
-        Color edgeColor = dark ? Color.FromArgb(36, 255, 255, 255) : Color.FromArgb(28, 42, 43, 46);
-        dlg = new ContentDialog
-        {
-            XamlRoot = xr,
-            RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light,
-            Background = ThemeHelper.Brush(p.Card),
-            Foreground = ThemeHelper.Brush(p.T1),
-            BorderBrush = ThemeHelper.Brush(edgeColor),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14),
-            Content = surface,
-        };
-        dlg.Resources["ContentDialogPadding"] = new Thickness(0);
-        dlg.Resources["ContentDialogTitleMargin"] = new Thickness(0);
-        dlg.Resources["ContentDialogMinWidth"] = 540d;
-        dlg.Resources["ContentDialogMaxWidth"] = 740d;
-        dlg.Resources["ContentDialogMinHeight"] = 0d;
-        dlg.Resources["ContentDialogMaxHeight"] = 780d;
-        dlg.Resources["ContentDialogTopOverlay"] = clearBrush;
-        dlg.Resources["ContentDialogSeparatorThickness"] = new Thickness(0);
-        dlg.Resources["ContentDialogSeparatorBorderBrush"] = clearBrush;
-        dlg.Resources["OverlayCornerRadius"] = new CornerRadius(14);
-        dlg.Opened += (_, _) =>
-        {
-            noteBox.Focus(FocusState.Programmatic);
-            noteBox.SelectionStart = noteBox.Text.Length;
-        };
-        dlg.PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key == VirtualKey.Escape)
-            {
-                RequestClose();
-                e.Handled = true;
-                return;
-            }
-            bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
-            if (ctrl && e.Key == VirtualKey.Enter)
-            {
-                TrySaveAndClose();
-                e.Handled = true;
-                return;
-            }
-            bool shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
-            if (ctrl && shift && e.Key == VirtualKey.F)
-            {
-                inFocus = !inFocus;
-                ApplyFocusLayout();
-                e.Handled = true;
-            }
-        };
-        dlg.Closing += (_, args) =>
-        {
-            if (committed || allowDiscard) return;
-            if (IsDirty())
-            {
-                args.Cancel = true;
-                unsavedBar.Visibility = Visibility.Visible;
-            }
-        };
-
-        await dlg.ShowSafeAsync(_library.Prefs.Tint);
-        if (_disposed || !committed) return;
-        DismissOverlays();
-        RefreshMarkViews();
     }
 
     private void DeleteOpenMark_Click(object sender, RoutedEventArgs e)
@@ -2703,111 +2205,5 @@ public sealed partial class ReaderPaneView
         }
 
         menu.ShowAt(BookStage, new FlyoutShowOptions { Position = pos });
-    }
-
-    private static UIElement BuildMarkLineGlyph(
-        MarkStyle style,
-        bool selected,
-        bool dark,
-        Color textInk,
-        Color accent,
-        double width,
-        double height)
-    {
-        Color letterColor = selected
-            ? (dark
-                ? Color.FromArgb(255, 242, 236, 224)
-                : (style == MarkStyle.Wave ? textInk : accent))
-            : Color.FromArgb((byte)(dark ? 189 : 204), textInk.R, textInk.G, textInk.B);
-
-        Color waveInk = dark ? Color.FromArgb(255, 227, 130, 117) : Color.FromArgb(255, 222, 114, 98);
-        Color markColor = style == MarkStyle.Wave
-            ? waveInk
-            : (selected ? accent : Color.FromArgb((byte)(dark ? 209 : 199), accent.R, accent.G, accent.B));
-
-        var canvas = new Canvas { Width = 26, Height = 21 };
-
-        var aGeo = new PathGeometry { FillRule = FillRule.EvenOdd };
-        var outer = new PathFigure { StartPoint = new Point(12.88, 1.55), IsClosed = true, IsFilled = true };
-        foreach (var pt in new[]
-        {
-            new Point(8.24, 13.45), new Point(7.22, 13.56), new Point(7.22, 14.10),
-            new Point(9.74, 14.10), new Point(9.74, 13.56), new Point(8.84, 13.45),
-            new Point(10.08, 10.22), new Point(15.52, 10.22), new Point(16.78, 13.45),
-            new Point(15.82, 13.56), new Point(15.82, 14.10), new Point(18.92, 14.10),
-            new Point(18.92, 13.56), new Point(17.92, 13.45), new Point(13.34, 1.55),
-        })
-        {
-            outer.Segments.Add(new LineSegment { Point = pt });
-        }
-        var inner = new PathFigure { StartPoint = new Point(12.74, 3.35), IsClosed = true, IsFilled = true };
-        inner.Segments.Add(new LineSegment { Point = new Point(15.16, 9.52) });
-        inner.Segments.Add(new LineSegment { Point = new Point(10.36, 9.52) });
-        aGeo.Figures.Add(outer);
-        aGeo.Figures.Add(inner);
-        canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
-        {
-            Data = aGeo,
-            Fill = ThemeHelper.Brush(letterColor),
-        });
-
-        if (style == MarkStyle.Wave)
-        {
-            var waveGeo = new PathGeometry();
-            var fig = new PathFigure { StartPoint = new Point(3.2, 17.5), IsClosed = false };
-            fig.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(5.65, 15.6), Point2 = new Point(8.1, 17.5) });
-            fig.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(10.55, 19.4), Point2 = new Point(13.0, 17.5) });
-            fig.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(15.45, 15.6), Point2 = new Point(17.9, 17.5) });
-            fig.Segments.Add(new QuadraticBezierSegment { Point1 = new Point(20.35, 19.4), Point2 = new Point(22.8, 17.5) });
-            waveGeo.Figures.Add(fig);
-            canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
-            {
-                Data = waveGeo,
-                Stroke = ThemeHelper.Brush(markColor),
-                StrokeThickness = 1.45,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                StrokeLineJoin = PenLineJoin.Round,
-            });
-        }
-        else if (style == MarkStyle.Underline)
-        {
-            canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Line
-            {
-                X1 = 3.4, Y1 = 16.75, X2 = 22.6, Y2 = 16.75,
-                Stroke = ThemeHelper.Brush(markColor),
-                StrokeThickness = 1.3,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-            });
-            canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Line
-            {
-                X1 = 4.5, Y1 = 19.15, X2 = 21.5, Y2 = 19.15,
-                Stroke = ThemeHelper.Brush(Color.FromArgb((byte)(markColor.A * 0.52), markColor.R, markColor.G, markColor.B)),
-                StrokeThickness = 0.82,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-            });
-        }
-        else if (style == MarkStyle.Dotted)
-        {
-            var dotBrush = ThemeHelper.Brush(markColor);
-            foreach (double cx in new[] { 4.6, 10.2, 15.8, 21.4 })
-            {
-                var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 2.56, Height = 2.56, Fill = dotBrush };
-                Canvas.SetLeft(dot, cx - 1.28);
-                Canvas.SetTop(dot, 17.5 - 1.28);
-                canvas.Children.Add(dot);
-            }
-        }
-
-        return new Viewbox
-        {
-            Width = width,
-            Height = height,
-            Stretch = Stretch.Uniform,
-            Child = canvas,
-            IsHitTestVisible = false,
-        };
     }
 }

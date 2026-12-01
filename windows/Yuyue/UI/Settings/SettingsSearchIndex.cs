@@ -39,6 +39,7 @@ public static class SettingsSearchIndex
         new("reading", "阅读", "沉浸阅读偏好", "关闭翻页动画等沉浸设置", "immersive fullscreen animation 沉浸 动画"),
         new("reading", "阅读", "翻页音效与自定义音色", "6 种仿真翻纸与案头音效，支持音量调节、麦克风实录与导入音频", "page turn sound sfx audio volume custom paper 翻页 音效 音色 音量 自定义 轻纸 脆页 宣纸 精装 轻叩 滴墨"),
         new("reading", "阅读", "着色规则", "按符号包裹（如“”、《》）、指定词句或正则给正文上色", "color rules highlight quote dialogue regex 着色 规则 引号 对话 书名 颜色 高亮 变色"),
+        new("reading", "阅读", "替换规则", "按词句或正则净化正文，或只改朗读读音（支持导入 JSON）", "replace rules purify regex speech pronunciation legado 替换 规则 净化 正则 朗读 读音 导入"),
 
         // 外文
         new("foreign", "外文", "点词查词与自动发音", "内置简明英汉词典，支持查词自动发音与英音/美音口音切换", "lookup dictionary english ecdict speak accent uk us 查词 外文 词典 发音 口音 英音 美音"),

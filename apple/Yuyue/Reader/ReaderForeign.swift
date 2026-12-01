@@ -28,13 +28,17 @@ enum ForeignPrefs {
     static let glossVocabKey = "foreign.glossVocab"
     static let aiTranslateKey = "foreign.aiTranslate"
     static let expandDefinitionKey = "foreign.expandDefinition"
-    static let definitionHeightKey = "foreign.definitionHeightPercent"
-    static let definitionHeightRange = 20.0 ... 70.0
-    static let defaultDefinitionHeight = 45.0
+    static let definitionTallKey = "foreign.definitionTall"
 
-    static func definitionHeight(_ percent: Double, in readerHeight: CGFloat) -> CGFloat {
-        let clamped = min(max(percent, definitionHeightRange.lowerBound), definitionHeightRange.upperBound)
-        return max(1, min(readerHeight * clamped / 100, readerHeight - 150))
+    static func definitionHeight(tall: Bool, in readerHeight: CGFloat, isPhone: Bool) -> CGFloat {
+        let hardMax = max(120, readerHeight - 150)
+        if isPhone {
+            return min(hardMax, max(120, readerHeight * (tall ? 0.68 : 0.42)))
+        }
+        let ideal = tall
+            ? min(max(360, readerHeight * 0.68), 720)
+            : min(max(240, readerHeight * 0.42), 460)
+        return min(hardMax, ideal)
     }
 
     /// 难词注释's levels: the easiest exam that lists a word, 四级 marking the most.

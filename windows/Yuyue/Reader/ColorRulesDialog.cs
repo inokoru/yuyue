@@ -1,11 +1,14 @@
 using Microsoft.UI;
+using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
+using Windows.System;
 using Windows.UI;
+using Windows.UI.Core;
 using Windows.UI.Text;
 using Yuyue.Core;
 using Yuyue.Design;
@@ -186,7 +189,8 @@ public static class ColorRulesDialog
         bool allowAuto,
         bool dark,
         YYTint tint,
-        Action<string?> onPick)
+        Action<string?> onPick,
+        bool singleRow = false)
     {
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(tint, dark);
@@ -224,8 +228,8 @@ public static class ColorRulesDialog
                 Height = 28,
                 MinHeight = 28,
                 Padding = new Thickness(6, 0, 8, 0),
-                CornerRadius = new CornerRadius(14),
-                Background = ThemeHelper.Brush(isAuto ? tc.Soft : p.Inset),
+                CornerRadius = new CornerRadius(6),
+                Background = ThemeHelper.Brush(isAuto ? tc.Soft : p.Card),
                 BorderBrush = ThemeHelper.Brush(isAuto ? tc.Accent : p.Line),
                 BorderThickness = new Thickness(isAuto ? 1.5 : 1),
                 UseSystemFocusVisuals = false,
@@ -300,9 +304,9 @@ public static class ColorRulesDialog
         {
             Height = 28,
             MinHeight = 28,
-            Padding = new Thickness(6, 0, 8, 0),
-            CornerRadius = new CornerRadius(14),
-            Background = ThemeHelper.Brush(isCustom ? tc.Soft : p.Inset),
+            Padding = new Thickness(7, 0, 9, 0),
+            CornerRadius = new CornerRadius(6),
+            Background = ThemeHelper.Brush(isCustom ? tc.Soft : p.Card),
             BorderBrush = ThemeHelper.Brush(isCustom ? tc.Accent : p.Line),
             BorderThickness = new Thickness(isCustom ? 1.5 : 1),
             UseSystemFocusVisuals = false,
@@ -385,6 +389,18 @@ public static class ColorRulesDialog
         };
         items.Add(customBtn);
 
+        if (singleRow)
+        {
+            var single = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            foreach (var it in items) single.Children.Add(it);
+            return new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = single,
+            };
+        }
+
         // Two neat horizontal rows if needed so it never clips horizontally
         var row1 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         var row2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
@@ -438,7 +454,7 @@ public static class ColorRulesDialog
 
             var previewCard = new Border
             {
-                CornerRadius = new CornerRadius(10),
+                CornerRadius = new CornerRadius(8),
                 Background = ThemeHelper.Brush(paperBg),
                 BorderBrush = ThemeHelper.Brush(paperLine),
                 BorderThickness = new Thickness(1),
@@ -455,11 +471,10 @@ public static class ColorRulesDialog
                 VerticalAlignment = VerticalAlignment.Center,
             });
 
-            var dayNightBar = new StackPanel
+            var dayNightRow = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = 4,
-                HorizontalAlignment = HorizontalAlignment.Right,
+                Spacing = 2,
             };
             Button MakeThemeChip(bool isNight, string icon, string label)
             {
@@ -469,10 +484,9 @@ public static class ColorRulesDialog
                     Height = 22,
                     MinHeight = 22,
                     Padding = new Thickness(7, 0, 7, 0),
-                    CornerRadius = new CornerRadius(11),
-                    Background = ThemeHelper.Brush(active ? WithAlpha(paperInk, 26) : Colors.Transparent),
-                    BorderBrush = ThemeHelper.Brush(active ? WithAlpha(paperInk, 60) : WithAlpha(paperInk, 24)),
-                    BorderThickness = new Thickness(0.75),
+                    CornerRadius = new CornerRadius(4),
+                    Background = ThemeHelper.Brush(active ? WithAlpha(paperInk, 24) : Colors.Transparent),
+                    BorderThickness = new Thickness(0),
                     UseSystemFocusVisuals = false,
                     Content = new StackPanel
                     {
@@ -480,12 +494,12 @@ public static class ColorRulesDialog
                         Spacing = 3,
                         Children =
                         {
-                            YYIcons.Make(icon, 10.5, ThemeHelper.Brush(active ? paperInk : WithAlpha(paperInk, 150))),
+                            YYIcons.Make(icon, 10, ThemeHelper.Brush(active ? paperInk : WithAlpha(paperInk, 145))),
                             new TextBlock
                             {
                                 Text = L10n.T(label),
                                 FontSize = 10.5,
-                                Foreground = ThemeHelper.Brush(active ? paperInk : WithAlpha(paperInk, 150)),
+                                Foreground = ThemeHelper.Brush(active ? paperInk : WithAlpha(paperInk, 145)),
                                 VerticalAlignment = VerticalAlignment.Center,
                             },
                         },
@@ -494,8 +508,17 @@ public static class ColorRulesDialog
                 b.Click += (_, _) => { previewDark = isNight; Rebuild(); };
                 return b;
             }
-            dayNightBar.Children.Add(MakeThemeChip(false, "sun", "日"));
-            dayNightBar.Children.Add(MakeThemeChip(true, "moon", "夜"));
+            dayNightRow.Children.Add(MakeThemeChip(false, "sun", "日"));
+            dayNightRow.Children.Add(MakeThemeChip(true, "moon", "夜"));
+            var dayNightBar = new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Right,
+                CornerRadius = new CornerRadius(6),
+                BorderBrush = ThemeHelper.Brush(paperLine),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(2),
+                Child = dayNightRow,
+            };
             previewTop.Children.Add(dayNightBar);
             previewStack.Children.Add(previewTop);
 
@@ -789,11 +812,13 @@ public static class ColorRulesDialog
 
         bool hasBook = !string.IsNullOrWhiteSpace(bookId);
         bool scopeBook = hasBook;
-        string subMode = "list"; // list | edit | common
-        ColorRule? editingRule = null;
+        bool showsCommon = false;
+        ColorRule? activeDraft = null;
+        string? selectedRuleId = null;
         List<ColorRule> removedRules = [];
         Guid removedToken = Guid.Empty;
         CancellationTokenSource? previewCts = null;
+        Action? triggerSaveShortcut = null;
 
         bool dark = xamlRoot.Content is FrameworkElement fe && ThemeHelper.IsDark(fe.ActualTheme);
         var p = ThemeHelper.Palette(dark);
@@ -803,35 +828,92 @@ public static class ColorRulesDialog
         try { palette = YuyueCoreMethods.ColorPalette(); } catch { palette = []; }
 
         ContentDialog? dlgRef = null;
-        var host = new Grid();
+        var shell = RulesStudioChrome.CreateStudioShell(dark, out var leftHost, out var rightHost);
+
+        ColorRule[] LoadMine()
+        {
+            if (!hasBook) return [];
+            try { return library.Core.ColorRules(bookId); } catch { return []; }
+        }
+
+        ColorRule[] LoadShared()
+        {
+            try { return library.Core.ColorRules(null); } catch { return []; }
+        }
+
+        ColorRule[] ActiveRules(out ColorRule[] mine, out ColorRule[] shared)
+        {
+            mine = LoadMine();
+            shared = LoadShared();
+            return (hasBook && scopeBook) ? mine : shared;
+        }
+
+        ColorRule MakeSmartBlank(ColorRule[] current)
+        {
+            var unused = QuickDelimiters.FirstOrDefault(d =>
+                !current.Any(r => r.Kind == ColorRuleKind.Pair && r.Pattern == d.Open && r.Close == d.Close));
+            string open = string.IsNullOrEmpty(unused.Open) ? "“" : unused.Open;
+            string close = string.IsNullOrEmpty(unused.Close) ? "”" : unused.Close;
+            string color = current.Length == 0 ? "indigo" : (current.Length % 2 == 1 ? "pine" : "amber");
+            return new ColorRule(
+                Id: "",
+                Book: (hasBook && scopeBook) ? bookId : null,
+                Name: "",
+                Kind: ColorRuleKind.Pair,
+                Pattern: open,
+                Close: close,
+                IncludeDelimiters: true,
+                Color: color,
+                DarkColor: null,
+                Style: ColorRuleStyle.Text,
+                Enabled: true,
+                Order: 0);
+        }
+
+        void SyncSelection(bool reset = false)
+        {
+            var rules = ActiveRules(out _, out _);
+            if (!reset && activeDraft is not null && string.IsNullOrEmpty(activeDraft.Id) && !showsCommon)
+                return;
+
+            if (!reset && !string.IsNullOrEmpty(selectedRuleId))
+            {
+                var fresh = rules.FirstOrDefault(r => r.Id == selectedRuleId);
+                if (fresh is not null)
+                {
+                    activeDraft = fresh;
+                    return;
+                }
+            }
+
+            if (rules.Length > 0)
+            {
+                activeDraft = rules[0];
+                selectedRuleId = rules[0].Id;
+                showsCommon = false;
+            }
+            else
+            {
+                activeDraft = null;
+                selectedRuleId = null;
+                showsCommon = true;
+            }
+        }
 
         void TriggerUndoExpiry(Guid token)
         {
             _ = Task.Run(async () =>
             {
                 await Task.Delay(5000);
-                host.DispatcherQueue?.TryEnqueue(() =>
+                shell.DispatcherQueue?.TryEnqueue(() =>
                 {
                     if (removedToken == token && removedRules.Count > 0)
                     {
                         removedRules.Clear();
-                        if (subMode == "list") RenderHost();
+                        RenderLeft();
                     }
                 });
             });
-        }
-
-        void RenderHost()
-        {
-            previewCts?.Cancel();
-            host.Children.Clear();
-            if (subMode == "edit" && editingRule is not null)
-                host.Children.Add(BuildEditorView(editingRule));
-            else if (subMode == "common")
-                host.Children.Add(BuildCommonView());
-            else
-                host.Children.Add(BuildListView());
-            L10n.ApplyTree(host);
         }
 
         Border MakeRuleBadge(ColorRule rule, bool badgeDark)
@@ -847,7 +929,7 @@ public static class ColorRulesDialog
                 FontFamily = rule.Kind == ColorRuleKind.Regex
                     ? new FontFamily(YYFontFamily.Mono.WindowsFamily())
                     : serif,
-                FontSize = 12,
+                FontSize = 11.5,
                 FontWeight = FontWeights.Medium,
                 Foreground = ThemeHelper.Brush(col),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -858,13 +940,13 @@ public static class ColorRulesDialog
 
             return new Border
             {
-                MinWidth = 46,
-                Height = 28,
-                Padding = new Thickness(7, 0, 7, 0),
-                CornerRadius = new CornerRadius(7),
+                MinWidth = 42,
+                Height = 26,
+                Padding = new Thickness(6, 0, 6, 0),
+                CornerRadius = new CornerRadius(6),
                 Background = ThemeHelper.Brush(badgeBg),
                 BorderBrush = ThemeHelper.Brush(WithAlpha(col, (byte)(badgeDark ? 90 : 75))),
-                BorderThickness = new Thickness(0.75),
+                BorderThickness = new Thickness(1),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = tb,
             };
@@ -890,493 +972,419 @@ public static class ColorRulesDialog
             try { library.Core.MoveColorRule(moved.Id, newOrder); } catch { }
         }
 
-        // ---------- Sub-view: List ----------
-        UIElement BuildListView()
+        void DeleteRule(ColorRule rule)
         {
-            ColorRule[] mine = [];
-            ColorRule[] shared = [];
-            if (hasBook)
+            try
             {
-                try { mine = library.Core.ColorRules(bookId); } catch { mine = []; }
-            }
-            try { shared = library.Core.ColorRules(null); } catch { shared = []; }
-            var rules = (hasBook && scopeBook) ? mine : shared;
-
-            var root = new StackPanel { Spacing = 12, Padding = new Thickness(22, 18, 22, 18) };
-            root.Children.Add(YYChrome.MakeDialogHeader(
-                "着色规则",
-                hasBook ? bookTitle : L10n.T("全部书"),
-                () => dlgRef?.Hide(),
-                dark,
-                titleSize: 18));
-
-            if (hasBook)
-            {
-                var segGrid = new Grid { ColumnSpacing = 3 };
-                segGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                segGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-                Button MakeScopeSeg(int col, bool isBook, string label, int count)
+                library.Core.DeleteColorRule(rule.Id);
+                NotifyChanged();
+                removedRules = [rule];
+                removedToken = Guid.NewGuid();
+                TriggerUndoExpiry(removedToken);
+                if (selectedRuleId == rule.Id)
                 {
-                    bool on = scopeBook == isBook;
-                    var sp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-                    sp.Children.Add(new TextBlock { Text = L10n.T(label), FontSize = 12.5, FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal, Foreground = ThemeHelper.Brush(on ? p.T1 : p.T2) });
-                    sp.Children.Add(L10n.Skip(new TextBlock { Text = count.ToString(), FontSize = 12, Foreground = ThemeHelper.Brush(p.T3) }));
-                    var b = new Button
-                    {
-                        HorizontalAlignment = HorizontalAlignment.Stretch,
-                        Height = 30,
-                        MinHeight = 30,
-                        CornerRadius = new CornerRadius(8),
-                        BorderThickness = new Thickness(0),
-                        Background = on ? ThemeHelper.Brush(p.Card) : new SolidColorBrush(Colors.Transparent),
-                        UseSystemFocusVisuals = false,
-                        Content = sp,
-                    };
-                    b.Click += (_, _) => { scopeBook = isBook; RenderHost(); };
-                    Grid.SetColumn(b, col);
-                    return b;
+                    selectedRuleId = null;
+                    activeDraft = null;
                 }
-                segGrid.Children.Add(MakeScopeSeg(0, true, "这本书", mine.Length));
-                segGrid.Children.Add(MakeScopeSeg(1, false, "全部书", shared.Length));
-                root.Children.Add(new Border
+                SyncSelection();
+                RenderStudio();
+            }
+            catch { }
+        }
+
+        void RenderLeft()
+        {
+            var rules = ActiveRules(out var mine, out var shared);
+            bool isCreating = !showsCommon && activeDraft is not null && string.IsNullOrEmpty(activeDraft.Id);
+
+            var header = RulesStudioChrome.MakeLeftHeader("着色规则", canCreate: !isCreating, () =>
+            {
+                activeDraft = MakeSmartBlank(rules);
+                selectedRuleId = null;
+                showsCommon = false;
+                RenderStudio();
+            }, dark, library.Prefs.Tint);
+
+            var bodyStack = new StackPanel { Spacing = 8, Padding = new Thickness(10, 10, 10, 12) };
+            if (hasBook)
+            {
+                bodyStack.Children.Add(RulesStudioChrome.MakeScopeBar(scopeBook, mine.Length, shared.Length, isBook =>
                 {
-                    CornerRadius = new CornerRadius(10),
-                    Background = ThemeHelper.Brush(p.Inset),
-                    Padding = new Thickness(3),
-                    Child = segGrid,
+                    scopeBook = isBook;
+                    SyncSelection(reset: true);
+                    RenderStudio();
+                }, dark));
+            }
+            else
+            {
+                bodyStack.Children.Add(new TextBlock
+                {
+                    Text = L10n.T("作用于全部书"),
+                    FontSize = 11.5,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    Margin = new Thickness(4, 0, 4, 2),
                 });
             }
 
-            var groupStack = new StackPanel { Spacing = 0 };
-            if (rules.Length == 0)
+            var listStack = new StackPanel { Spacing = 4 };
+            if (isCreating && activeDraft is not null)
             {
-                var emptyBox = new StackPanel { Spacing = 10, Padding = new Thickness(14, 14, 14, 14) };
-                emptyBox.Children.Add(new TextBlock
+                string pendingTitle = string.IsNullOrWhiteSpace(activeDraft.Name)
+                    ? L10n.T("新建着色规则（未保存）")
+                    : activeDraft.Name;
+                string pendingSub = activeDraft.Kind == ColorRuleKind.Pair
+                    ? $"{activeDraft.Pattern}…{activeDraft.Close}"
+                    : activeDraft.Pattern;
+                listStack.Children.Add(RulesStudioChrome.MakePendingDraftRow(pendingTitle, pendingSub, dark, library.Prefs.Tint));
+            }
+
+            if (rules.Length == 0 && !isCreating)
+            {
+                listStack.Children.Add(new TextBlock
                 {
-                    Text = (hasBook && scopeBook)
-                        ? L10n.T("这本书还没有着色规则，点下方常用预设即可一键试用：")
-                        : L10n.T("还没有着色规则，点下方常用预设即可一键试用："),
-                    FontSize = 12,
-                    Foreground = ThemeHelper.Brush(p.T2),
+                    Text = L10n.T("从右侧常用着色规则点「＋ 加上」，或点右上角「新建」自定义。"),
+                    FontSize = 11.5,
+                    LineHeight = 18,
+                    Foreground = ThemeHelper.Brush(p.T3),
                     TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(4, 6, 4, 6),
                 });
-
-                CommonColorRule[] starters = [];
-                try { starters = library.Core.CommonColorRules(); } catch { }
-                if (starters.Length > 0)
+            }
+            else
+            {
+                for (int i = 0; i < rules.Length; i++)
                 {
-                    var chipGrid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
-                    chipGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                    chipGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                    int show = Math.Min(4, starters.Length);
-                    for (int r = 0; r < (show + 1) / 2; r++)
-                        chipGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    int idx = i;
+                    var rule = rules[i];
+                    bool sel = !showsCommon && !isCreating && selectedRuleId == rule.Id;
 
-                    for (int i = 0; i < show; i++)
+                    var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+                    string displayName = string.IsNullOrWhiteSpace(rule.Name) ? DefaultRuleName(rule) : rule.Name;
+                    info.Children.Add(L10n.Skip(new TextBlock
                     {
-                        var st = starters[i];
-                        var stCol = ResolvePreviewInk(st.Rule.Color, st.Rule.DarkColor, dark, tint.Accent);
-                        var chipContent = new StackPanel
+                        Text = displayName,
+                        FontSize = 12.5,
+                        FontWeight = sel ? FontWeights.SemiBold : FontWeights.Medium,
+                        Foreground = ThemeHelper.Brush(rule.Enabled ? p.T1 : p.T3),
+                        MaxLines = 1,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                    }));
+                    string desc = rule.Kind switch
+                    {
+                        ColorRuleKind.Pair => $"{rule.Pattern}…{rule.Close} · {(rule.IncludeDelimiters ? L10n.T("含符号") : L10n.T("仅内部文字"))}",
+                        ColorRuleKind.Keyword => $"{L10n.T("词句")} · {rule.Pattern}",
+                        ColorRuleKind.Regex => $"{L10n.T("正则")} · {rule.Pattern}",
+                        _ => rule.Pattern,
+                    };
+                    info.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = desc,
+                        FontSize = 10.5,
+                        Foreground = ThemeHelper.Brush(p.T3),
+                        MaxLines = 1,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                    }));
+
+                    listStack.Children.Add(RulesStudioChrome.MakeRuleListItem(
+                        selected: sel,
+                        enabled: rule.Enabled,
+                        leading: MakeRuleBadge(rule, dark),
+                        mainContent: info,
+                        onSelect: () =>
                         {
-                            Orientation = Orientation.Horizontal,
-                            Spacing = 8,
-                            VerticalAlignment = VerticalAlignment.Center,
-                            Children =
-                            {
-                                new Border
-                                {
-                                    Padding = new Thickness(6, 2, 6, 2),
-                                    CornerRadius = new CornerRadius(5),
-                                    Background = ThemeHelper.Brush(WithAlpha(stCol, (byte)(dark ? 44 : 26))),
-                                    Child = L10n.Skip(new TextBlock
-                                    {
-                                        Text = $"{st.Rule.Pattern}…{st.Rule.Close}",
-                                        FontFamily = serif,
-                                        FontSize = 11.5,
-                                        FontWeight = FontWeights.SemiBold,
-                                        Foreground = ThemeHelper.Brush(stCol),
-                                    }),
-                                },
-                                new TextBlock
-                                {
-                                    Text = L10n.T(st.Title),
-                                    FontSize = 12,
-                                    Foreground = ThemeHelper.Brush(p.T1),
-                                    VerticalAlignment = VerticalAlignment.Center,
-                                    TextTrimming = TextTrimming.CharacterEllipsis,
-                                },
-                            },
-                        };
-                        var chipBtn = new Button
-                        {
-                            HorizontalAlignment = HorizontalAlignment.Stretch,
-                            HorizontalContentAlignment = HorizontalAlignment.Left,
-                            Padding = new Thickness(9, 7, 9, 7),
-                            CornerRadius = new CornerRadius(8),
-                            Background = ThemeHelper.Brush(p.Inset),
-                            BorderBrush = ThemeHelper.Brush(p.Line),
-                            BorderThickness = new Thickness(0.75),
-                            UseSystemFocusVisuals = false,
-                            Content = chipContent,
-                        };
-                        chipBtn.Click += (_, _) =>
+                            activeDraft = rule;
+                            selectedRuleId = rule.Id;
+                            showsCommon = false;
+                            RenderStudio();
+                        },
+                        onToggle: on =>
                         {
                             try
                             {
-                                library.Core.SaveColorRule(st.Rule with { Id = "", Book = (hasBook && scopeBook) ? bookId : null, Enabled = true });
+                                library.Core.SetColorRuleEnabled(rule.Id, on);
+                                if (activeDraft?.Id == rule.Id) activeDraft = activeDraft with { Enabled = on };
                                 NotifyChanged();
-                                RenderHost();
+                                RenderLeft();
                             }
                             catch { }
-                        };
-                        Grid.SetRow(chipBtn, i / 2);
-                        Grid.SetColumn(chipBtn, i % 2);
-                        chipGrid.Children.Add(chipBtn);
-                    }
-                    emptyBox.Children.Add(chipGrid);
+                        },
+                        onMoveUp: rules.Length > 1 && idx > 0 ? () => { MoveRule(rules, idx, idx - 1); NotifyChanged(); RenderStudio(); } : null,
+                        onMoveDown: rules.Length > 1 && idx < rules.Length - 1 ? () => { MoveRule(rules, idx, idx + 1); NotifyChanged(); RenderStudio(); } : null,
+                        onDelete: () => DeleteRule(rule),
+                        dark: dark,
+                        tint: library.Prefs.Tint,
+                        dragId: rules.Length > 1 ? rule.Id : null,
+                        onDropRule: srcId =>
+                        {
+                            int from = Array.FindIndex(rules, r => r.Id == srcId);
+                            if (from >= 0 && from != idx)
+                            {
+                                MoveRule(rules, from, idx);
+                                NotifyChanged();
+                                RenderStudio();
+                            }
+                        }));
                 }
-                groupStack.Children.Add(emptyBox);
-            }
-
-            for (int i = 0; i < rules.Length; i++)
-            {
-                if (i > 0)
-                    groupStack.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(12, 0, 12, 0) });
-
-                int idx = i;
-                var rule = rules[i];
-                var row = new Grid { ColumnSpacing = 8, Padding = new Thickness(12, 9, 10, 9), Opacity = rule.Enabled ? 1.0 : 0.55 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                var badge = MakeRuleBadge(rule, dark);
-                row.Children.Add(badge);
-
-                var infoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-                string displayName = string.IsNullOrWhiteSpace(rule.Name) ? DefaultRuleName(rule) : rule.Name;
-                infoStack.Children.Add(L10n.Skip(new TextBlock
-                {
-                    Text = displayName,
-                    FontSize = 12.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = ThemeHelper.Brush(rule.Enabled ? p.T1 : p.T3),
-                    MaxLines = 1,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                }));
-
-                string desc = rule.Kind switch
-                {
-                    ColorRuleKind.Pair => $"{rule.Pattern}…{rule.Close} · {(rule.IncludeDelimiters ? L10n.T("含符号") : L10n.T("仅内部文字"))}",
-                    ColorRuleKind.Keyword => $"{L10n.T("词句")} · {rule.Pattern}",
-                    ColorRuleKind.Regex => $"{L10n.T("正则")} · {rule.Pattern}",
-                    _ => rule.Pattern,
-                };
-                infoStack.Children.Add(L10n.Skip(new TextBlock
-                {
-                    Text = desc,
-                    FontSize = 11,
-                    Foreground = ThemeHelper.Brush(p.T3),
-                    MaxLines = 1,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                }));
-
-                var editBtn = new Button
-                {
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Left,
-                    Padding = new Thickness(0),
-                    Background = new SolidColorBrush(Colors.Transparent),
-                    BorderThickness = new Thickness(0),
-                    UseSystemFocusVisuals = false,
-                    Content = infoStack,
-                };
-                editBtn.Click += (_, _) => { editingRule = rule; subMode = "edit"; RenderHost(); };
-                Grid.SetColumn(editBtn, 1);
-                row.Children.Add(editBtn);
-
-                if (rules.Length > 1)
-                {
-                    var orderBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-                    var upBtn = new Button { Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"], Content = "↑", Width = 22, Height = 24, FontSize = 11, IsEnabled = idx > 0 };
-                    upBtn.Click += (_, _) => { MoveRule(rules, idx, idx - 1); NotifyChanged(); RenderHost(); };
-                    var downBtn = new Button { Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"], Content = "↓", Width = 22, Height = 24, FontSize = 11, IsEnabled = idx < rules.Length - 1 };
-                    downBtn.Click += (_, _) => { MoveRule(rules, idx, idx + 1); NotifyChanged(); RenderHost(); };
-                    orderBtns.Children.Add(upBtn);
-                    orderBtns.Children.Add(downBtn);
-                    Grid.SetColumn(orderBtns, 2);
-                    row.Children.Add(orderBtns);
-                }
-
-                var sw = new ToggleSwitch { IsOn = rule.Enabled, MinWidth = 0, OnContent = "", OffContent = "", VerticalAlignment = VerticalAlignment.Center };
-                sw.Toggled += (_, _) =>
-                {
-                    try { library.Core.SetColorRuleEnabled(rule.Id, sw.IsOn); NotifyChanged(); RenderHost(); } catch { }
-                };
-                Grid.SetColumn(sw, 3);
-                row.Children.Add(sw);
-
-                var delBtn = new Button
-                {
-                    Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"],
-                    Content = "✕",
-                    Width = 24,
-                    Height = 24,
-                    FontSize = 11,
-                    VerticalAlignment = VerticalAlignment.Center,
-                };
-                delBtn.Click += (_, _) =>
-                {
-                    try
-                    {
-                        library.Core.DeleteColorRule(rule.Id);
-                        NotifyChanged();
-                        removedRules = [rule];
-                        removedToken = Guid.NewGuid();
-                        TriggerUndoExpiry(removedToken);
-                        RenderHost();
-                    }
-                    catch { }
-                };
-                Grid.SetColumn(delBtn, 4);
-                row.Children.Add(delBtn);
-
-                var ctx = new MenuFlyout();
-                var editMi = new MenuFlyoutItem { Text = L10n.T("编辑") };
-                editMi.Click += (_, _) => { editingRule = rule; subMode = "edit"; RenderHost(); };
-                var delMi = new MenuFlyoutItem { Text = L10n.T("删掉"), Foreground = ThemeHelper.Brush(p.Danger) };
-                delMi.Click += (_, _) =>
-                {
-                    try
-                    {
-                        library.Core.DeleteColorRule(rule.Id);
-                        NotifyChanged();
-                        removedRules = [rule];
-                        removedToken = Guid.NewGuid();
-                        TriggerUndoExpiry(removedToken);
-                        RenderHost();
-                    }
-                    catch { }
-                };
-                ctx.Items.Add(editMi);
-                ctx.Items.Add(delMi);
-                row.ContextFlyout = ctx;
-
-                groupStack.Children.Add(row);
             }
 
             if (removedRules.Count > 0)
             {
-                groupStack.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(12, 0, 12, 0) });
-                var undoGrid = new Grid { Padding = new Thickness(12, 8, 12, 8), ColumnSpacing = 8 };
-                undoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                undoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 string removedName = string.IsNullOrWhiteSpace(removedRules[0].Name) ? DefaultRuleName(removedRules[0]) : removedRules[0].Name;
                 string msg = removedRules.Count == 1
                     ? $"{L10n.T("已删除")} “{removedName}”"
                     : $"{L10n.T("已删除")} {removedRules.Count}";
-                undoGrid.Children.Add(L10n.Skip(new TextBlock { Text = msg, FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T2), VerticalAlignment = VerticalAlignment.Center, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis }));
-                var undoBtn = new Button
-                {
-                    Background = new SolidColorBrush(Colors.Transparent),
-                    BorderThickness = new Thickness(0),
-                    Padding = new Thickness(6, 2, 6, 2),
-                    FontSize = 11.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = ThemeHelper.Brush(tint.Accent),
-                    Content = L10n.T("撤销"),
-                };
-                undoBtn.Click += (_, _) =>
+                listStack.Children.Add(RulesStudioChrome.MakeUndoBanner(msg, () =>
                 {
                     foreach (var r in removedRules)
                     {
                         try { library.Core.RestoreColorRule(r.Id); } catch { }
                     }
+                    string restoredId = removedRules[0].Id;
                     removedRules.Clear();
+                    selectedRuleId = restoredId;
                     NotifyChanged();
-                    RenderHost();
-                };
-                Grid.SetColumn(undoBtn, 1);
-                undoGrid.Children.Add(undoBtn);
-                groupStack.Children.Add(undoGrid);
+                    SyncSelection();
+                    RenderStudio();
+                }, dark, library.Prefs.Tint));
             }
 
-            groupStack.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(12, 0, 12, 0) });
-            var addRuleBtn = new Button
-            {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(12, 9, 12, 9),
-                Background = new SolidColorBrush(Colors.Transparent),
-                BorderThickness = new Thickness(0),
-                FontSize = 12,
-                FontWeight = FontWeights.Medium,
-                Foreground = ThemeHelper.Brush(tint.Accent),
-                UseSystemFocusVisuals = false,
-                Content = L10n.T("＋ 新建着色规则"),
-            };
-            addRuleBtn.Click += (_, _) =>
-            {
-                editingRule = new ColorRule(
-                    Id: "",
-                    Book: (hasBook && scopeBook) ? bookId : null,
-                    Name: "",
-                    Kind: ColorRuleKind.Pair,
-                    Pattern: "“",
-                    Close: "”",
-                    IncludeDelimiters: false,
-                    Color: "indigo",
-                    DarkColor: null,
-                    Style: ColorRuleStyle.Text,
-                    Enabled: true,
-                    Order: 0);
-                subMode = "edit";
-                RenderHost();
-            };
-            groupStack.Children.Add(addRuleBtn);
-
-            root.Children.Add(new ScrollViewer
-            {
-                MaxHeight = 310,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Content = new Border
-                {
-                    CornerRadius = new CornerRadius(12),
-                    Background = ThemeHelper.Brush(p.Card),
-                    BorderBrush = ThemeHelper.Brush(p.Line),
-                    BorderThickness = new Thickness(1),
-                    Child = groupStack,
-                },
-            });
+            bodyStack.Children.Add(listStack);
 
             if (hasBook && scopeBook && shared.Length > 0)
             {
-                var crossBtn = new Button
-                {
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    Padding = new Thickness(12, 9, 12, 9),
-                    CornerRadius = new CornerRadius(11),
-                    Background = ThemeHelper.Brush(p.Card),
-                    BorderBrush = ThemeHelper.Brush(p.Line),
-                    BorderThickness = new Thickness(0.5),
-                    UseSystemFocusVisuals = false,
-                };
-                var xg = new Grid();
-                xg.Children.Add(L10n.Skip(new TextBlock { Text = $"{L10n.T("全部书的")} {shared.Length} {L10n.T("条规则也在生效")}", FontSize = 12, Foreground = ThemeHelper.Brush(p.T1) }));
-                xg.Children.Add(new TextBlock { Text = L10n.T("看看 ›"), FontSize = 11, Foreground = ThemeHelper.Brush(tint.Accent), HorizontalAlignment = HorizontalAlignment.Right });
-                crossBtn.Content = xg;
-                crossBtn.Click += (_, _) => { scopeBook = false; RenderHost(); };
-                root.Children.Add(crossBtn);
+                bodyStack.Children.Add(RulesStudioChrome.MakeCrossScopeHint(
+                    $"{L10n.T("全部书的")} {shared.Length} {L10n.T("条也在生效")}",
+                    () =>
+                    {
+                        scopeBook = false;
+                        SyncSelection(reset: true);
+                        RenderStudio();
+                    },
+                    dark,
+                    library.Prefs.Tint));
             }
 
-            root.Children.Add(new TextBlock
+            if (rules.Length > 0)
             {
-                Text = L10n.T("规则靠上的优先着色，仅改变文字视觉样式，不改动书本原文与排版，且随日间 / 夜间纸张自动适配亮度。"),
-                FontSize = 11.5,
-                LineHeight = 18,
-                Foreground = ThemeHelper.Brush(p.T3),
-                TextWrapping = TextWrapping.Wrap,
-            });
+                bodyStack.Children.Add(new TextBlock
+                {
+                    Text = L10n.T("拖动或右键可调优先级，靠上的优先着色，自动适配日夜纸色。"),
+                    FontSize = 10.5,
+                    LineHeight = 16,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(4, 2, 4, 0),
+                });
+            }
 
-            var footRow = new Grid { Margin = new Thickness(0, 4, 0, 0) };
-            var commonPill = YYChrome.MakeDialogButton(L10n.T("＋ 常用规则"), () => { subMode = "common"; RenderHost(); }, dark, library.Prefs.Tint, "secondary", height: 34, horizontalPadding: 14);
-            commonPill.HorizontalAlignment = HorizontalAlignment.Left;
-            var donePill = YYChrome.MakeDialogButton(L10n.T("好了"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, "warm", height: 34, horizontalPadding: 20);
-            donePill.HorizontalAlignment = HorizontalAlignment.Right;
-            footRow.Children.Add(commonPill);
-            footRow.Children.Add(donePill);
-            root.Children.Add(footRow);
+            var leftScroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = bodyStack,
+            };
 
-            return root;
+            var commonBtn = YYChrome.MakeDialogButton(
+                L10n.T("＋ 常用规则"),
+                () =>
+                {
+                    showsCommon = true;
+                    RenderStudio();
+                },
+                dark,
+                library.Prefs.Tint,
+                kind: showsCommon ? "warm" : "secondary",
+                height: 32,
+                horizontalPadding: 12,
+                stretch: true);
+
+            leftHost.Children.Clear();
+            leftHost.Children.Add(RulesStudioChrome.MakeColumnScaffold(header, leftScroll, commonBtn, dark, bottomLeftCorner: true));
+            L10n.ApplyTree(leftHost);
         }
 
-        // ---------- Sub-view: Live Editor ----------
-        UIElement BuildEditorView(ColorRule initial)
+        void RenderRightCommon()
         {
+            previewCts?.Cancel();
+            triggerSaveShortcut = null;
+            var rules = ActiveRules(out _, out _);
+            CommonColorRule[] presets = [];
+            try { presets = library.Core.CommonColorRules(); } catch { }
+
+            var header = RulesStudioChrome.MakeRightHeader(
+                (hasBook && scopeBook) ? "加到这本书" : "加到全部书",
+                L10n.T("常用着色规则"),
+                () => dlgRef?.Hide(),
+                dark);
+
+            var group = new StackPanel { Spacing = 0 };
+            for (int i = 0; i < presets.Length; i++)
+            {
+                if (i > 0)
+                    group.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line), Opacity = 0.65, Margin = new Thickness(14, 0, 14, 0) });
+
+                var c = presets[i];
+                var existingMatch = rules.FirstOrDefault(r => r.Kind == c.Rule.Kind && r.Pattern == c.Rule.Pattern && r.Close == c.Rule.Close);
+                bool added = existingMatch is not null;
+                Color sampleFg = ResolvePreviewInk(c.Rule.Color, c.Rule.DarkColor, dark, tint.Accent);
+                FrameworkElement? sampleView = string.IsNullOrWhiteSpace(c.Sample)
+                    ? null
+                    : L10n.Skip(new TextBlock
+                    {
+                        Text = c.Sample,
+                        FontFamily = serif,
+                        FontSize = 11,
+                        Foreground = ThemeHelper.Brush(sampleFg),
+                        MaxLines = 1,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        Margin = new Thickness(0, 1, 0, 0),
+                    });
+
+                group.Children.Add(RulesStudioChrome.MakePresetRow(
+                    leading: MakeRuleBadge(c.Rule, dark),
+                    title: c.Title,
+                    detail: c.Detail,
+                    added: added,
+                    onEditOrUse: () =>
+                    {
+                        if (existingMatch is not null)
+                        {
+                            activeDraft = existingMatch;
+                            selectedRuleId = existingMatch.Id;
+                        }
+                        else
+                        {
+                            activeDraft = c.Rule with { Id = "", Book = (hasBook && scopeBook) ? bookId : null, Enabled = true };
+                            selectedRuleId = null;
+                        }
+                        showsCommon = false;
+                        RenderStudio();
+                    },
+                    onAddDirect: () =>
+                    {
+                        try
+                        {
+                            var saved = library.Core.SaveColorRule(c.Rule with { Id = "", Book = (hasBook && scopeBook) ? bookId : null, Enabled = true });
+                            selectedRuleId = saved.Id;
+                            NotifyChanged();
+                            RenderStudio();
+                        }
+                        catch { }
+                    },
+                    dark: dark,
+                    tint: library.Prefs.Tint,
+                    samplePreview: sampleView));
+            }
+
+            var contentWrap = new Border
+            {
+                Padding = new Thickness(18, 14, 18, 16),
+                Child = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Background = ThemeHelper.Brush(p.Card),
+                    BorderBrush = ThemeHelper.Brush(p.Line),
+                    BorderThickness = new Thickness(1),
+                    Child = group,
+                },
+            };
+            var scroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = contentWrap,
+            };
+
+            var footer = new Grid { ColumnSpacing = 8 };
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            footer.Children.Add(new TextBlock
+            {
+                Text = L10n.T("点「使用」可在右侧调整细节后再保存"),
+                FontSize = 11.5,
+                Foreground = ThemeHelper.Brush(p.T3),
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            var footBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            if (rules.Length > 0)
+            {
+                footBtns.Children.Add(YYChrome.MakeDialogButton(L10n.T("返回编辑"), () =>
+                {
+                    SyncSelection();
+                    showsCommon = false;
+                    RenderStudio();
+                }, dark, library.Prefs.Tint, kind: "secondary", height: 32, horizontalPadding: 14));
+            }
+            footBtns.Children.Add(YYChrome.MakeDialogButton(L10n.T("好了"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, kind: "primary", height: 32, horizontalPadding: 18));
+            Grid.SetColumn(footBtns, 1);
+            footer.Children.Add(footBtns);
+
+            rightHost.Children.Clear();
+            rightHost.Children.Add(RulesStudioChrome.MakeColumnScaffold(header, scroll, footer, dark, bottomRightCorner: true));
+            L10n.ApplyTree(rightHost);
+        }
+
+        void RenderRightEditor(ColorRule initial, bool flashSavedOnMount = false)
+        {
+            previewCts?.Cancel();
             bool isNew = string.IsNullOrEmpty(initial.Id);
             var draft = initial;
             bool previewDark = dark;
             ColorRulePreview? lastPreview = null;
 
-            var root = new StackPanel { Spacing = 10, Padding = new Thickness(22, 18, 22, 18) };
-            root.Children.Add(YYChrome.MakeDialogHeader(
-                isNew ? "新建着色规则" : "编辑着色规则",
-                hasBook ? bookTitle : L10n.T("全部书"),
-                () => { subMode = "list"; RenderHost(); },
+            var currentRules = ActiveRules(out _, out _);
+            int curIdx = isNew ? -1 : Array.FindIndex(currentRules, r => r.Id == initial.Id);
+            FrameworkElement? priorityControls = (!isNew && curIdx >= 0 && currentRules.Length > 1)
+                ? RulesStudioChrome.MakePriorityControls(
+                    curIdx > 0 ? () => { MoveRule(currentRules, curIdx, curIdx - 1); NotifyChanged(); RenderStudio(); } : null,
+                    curIdx < currentRules.Length - 1 ? () => { MoveRule(currentRules, curIdx, curIdx + 1); NotifyChanged(); RenderStudio(); } : null,
+                    dark)
+                : null;
+
+            string headerTitle = isNew
+                ? L10n.T("新建着色规则")
+                : (string.IsNullOrWhiteSpace(draft.Name) ? DefaultRuleName(draft) : draft.Name);
+            var header = RulesStudioChrome.MakeRightHeader(
+                headerTitle,
+                hasBook ? bookTitle : null,
+                () => dlgRef?.Hide(),
                 dark,
-                titleSize: 18));
+                skipTitleL10n: !isNew,
+                trailingActions: priorityControls);
 
-            // Sticky live paper preview host
-            var previewHost = new Border();
-            root.Children.Add(previewHost);
-
-            var bodyStack = new StackPanel { Spacing = 12, Padding = new Thickness(0, 2, 8, 4) };
-
-            // Kind segmented bar
+            var previewHost = new Border { Padding = new Thickness(18, 12, 18, 10) };
             var kindHost = new Border();
-            bodyStack.Children.Add(kindHost);
-
-            // Dynamic match inputs area (Pair / Keyword / Regex)
             var matchHost = new StackPanel { Spacing = 8 };
-            bodyStack.Children.Add(matchHost);
-
-            // Color & Style section
-            var appearanceHost = new StackPanel { Spacing = 10 };
-            bodyStack.Children.Add(appearanceHost);
-
-            // Name & Scope
-            var nameBox = new TextBox
-            {
-                Header = L10n.T("规则名称（可选）"),
-                Text = draft.Name,
-                PlaceholderText = L10n.T("例如：对话引号、书名、主角名"),
-            };
-            nameBox.TextChanged += (_, _) => draft = draft with { Name = nameBox.Text };
-            bodyStack.Children.Add(nameBox);
-
+            var appearanceHost = new StackPanel { Spacing = 8 };
             var scopeHost = new Border();
-            if (hasBook) bodyStack.Children.Add(scopeHost);
-
-            var bodyScroll = new ScrollViewer
+            var errTb = new TextBlock
             {
-                MaxHeight = 360,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Content = bodyStack,
+                FontSize = 11.5,
+                Foreground = ThemeHelper.Brush(p.Danger),
+                Visibility = Visibility.Collapsed,
+                TextWrapping = TextWrapping.Wrap,
             };
-            root.Children.Add(bodyScroll);
 
-            var errTb = new TextBlock { FontSize = 11.5, Foreground = ThemeHelper.Brush(p.Danger), Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap };
-            root.Children.Add(errTb);
+            Action resetSaveVisual = () => { };
+            Action flashSaveVisual = () => { };
+            Button saveBtn = null!;
 
-            var btnRow = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 2, 0, 0) };
-            btnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            btnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            if (!isNew)
+            void UpdateSaveEnabled()
             {
-                var delBtn = YYChrome.MakeDialogButton(L10n.T("删掉"), () =>
-                {
-                    try
-                    {
-                        library.Core.DeleteColorRule(draft.Id);
-                        NotifyChanged();
-                        removedRules = [draft];
-                        removedToken = Guid.NewGuid();
-                        TriggerUndoExpiry(removedToken);
-                        subMode = "list";
-                        RenderHost();
-                    }
-                    catch { }
-                }, dark, library.Prefs.Tint, "secondary", height: 34, horizontalPadding: 14);
-                delBtn.Foreground = ThemeHelper.Brush(p.Danger);
-                btnRow.Children.Add(delBtn);
+                bool valid = !string.IsNullOrEmpty(draft.Pattern)
+                    && (draft.Kind != ColorRuleKind.Pair || !string.IsNullOrEmpty(draft.Close))
+                    && string.IsNullOrEmpty(lastPreview?.Error);
+                saveBtn.IsEnabled = valid;
             }
 
-            var saveBtn = YYChrome.MakeDialogButton(L10n.T("保存规则"), () =>
+            void MarkDraftDirty()
+            {
+                activeDraft = draft;
+                resetSaveVisual();
+                UpdateSaveEnabled();
+            }
+
+            void PerformSave()
             {
                 if (string.IsNullOrEmpty(draft.Pattern)) return;
                 if (draft.Kind == ColorRuleKind.Pair && string.IsNullOrEmpty(draft.Close)) return;
@@ -1388,24 +1396,96 @@ public static class ColorRulesDialog
                     };
                     var saved = library.Core.SaveColorRule(toSave);
                     if (hasBook) scopeBook = saved.Book is not null;
+                    activeDraft = saved;
+                    selectedRuleId = saved.Id;
                     NotifyChanged();
-                    subMode = "list";
-                    RenderHost();
+                    if (isNew)
+                    {
+                        RenderLeft();
+                        RenderRightEditor(saved, flashSavedOnMount: true);
+                    }
+                    else
+                    {
+                        draft = saved;
+                        RenderLeft();
+                        flashSaveVisual();
+                    }
                 }
                 catch (CoreException.Invalid inv) { errTb.Text = inv.detail; errTb.Visibility = Visibility.Visible; }
                 catch (Exception ex) { errTb.Text = ex.Message; errTb.Visibility = Visibility.Visible; }
-            }, dark, library.Prefs.Tint, "primary", height: 34, horizontalPadding: 18, stretch: true);
-            if (isNew)
+            }
+
+            var (sBtn, flashSaved, resetSaved) = RulesStudioChrome.MakeSaveButtonWithFeedback("保存", PerformSave, dark, library.Prefs.Tint);
+            saveBtn = sBtn;
+            flashSaveVisual = flashSaved;
+            resetSaveVisual = resetSaved;
+            triggerSaveShortcut = PerformSave;
+
+            var nameBox = new TextBox
             {
-                Grid.SetColumn(saveBtn, 0);
-                Grid.SetColumnSpan(saveBtn, 2);
+                Header = L10n.T("规则名称（可选）"),
+                Text = draft.Name,
+                PlaceholderText = L10n.T("例如：对话引号、书名、主角名"),
+            };
+            nameBox.TextChanged += (_, _) =>
+            {
+                draft = draft with { Name = nameBox.Text };
+                MarkDraftDirty();
+            };
+
+            var formStack = new StackPanel { Spacing = 10, Padding = new Thickness(18, 10, 18, 14) };
+            formStack.Children.Add(kindHost);
+            formStack.Children.Add(matchHost);
+            formStack.Children.Add(appearanceHost);
+            formStack.Children.Add(nameBox);
+            if (hasBook) formStack.Children.Add(scopeHost);
+            formStack.Children.Add(errTb);
+
+            var bodyScroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = formStack,
+            };
+
+            // Pin live paper preview sticky above the scrollable form so it is never scrolled off or half-clipped
+            var bodyPane = new Grid();
+            bodyPane.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            bodyPane.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1) });
+            bodyPane.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            Grid.SetRow(previewHost, 0);
+            bodyPane.Children.Add(previewHost);
+            var previewSep = new Border { Background = ThemeHelper.Brush(p.Line), Opacity = 0.6 };
+            Grid.SetRow(previewSep, 1);
+            bodyPane.Children.Add(previewSep);
+            Grid.SetRow(bodyScroll, 2);
+            bodyPane.Children.Add(bodyScroll);
+
+            var footer = new Grid { ColumnSpacing = 8 };
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            if (!isNew)
+            {
+                var delBtn = YYChrome.MakeSettingsActionButton("删掉这条规则", () => DeleteRule(draft), dark, destructive: true);
+                delBtn.HorizontalAlignment = HorizontalAlignment.Left;
+                footer.Children.Add(delBtn);
             }
             else
             {
-                Grid.SetColumn(saveBtn, 1);
+                footer.Children.Add(new TextBlock
+                {
+                    Text = L10n.T("保存后即刻生效"),
+                    FontSize = 11.5,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
             }
-            btnRow.Children.Add(saveBtn);
-            root.Children.Add(btnRow);
+
+            var footRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            footRight.Children.Add(YYChrome.MakeDialogButton(L10n.T("关闭"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, kind: "secondary", height: 32, horizontalPadding: 14));
+            footRight.Children.Add(saveBtn);
+            Grid.SetColumn(footRight, 1);
+            footer.Children.Add(footRight);
 
             void RenderPreview()
             {
@@ -1416,7 +1496,9 @@ public static class ColorRulesDialog
                 Color hlBg = WithAlpha(hlInk, (byte)(previewDark ? 52 : 34));
 
                 var stack = new StackPanel { Spacing = 8 };
-                var top = new Grid();
+                var top = new Grid { ColumnSpacing = 8 };
+                top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                 string statusText;
                 Color statusCol = WithAlpha(paperInk, 155);
@@ -1447,7 +1529,7 @@ public static class ColorRulesDialog
                     TextTrimming = TextTrimming.CharacterEllipsis,
                 }));
 
-                var dnBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right };
+                var dnRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
                 Button MakeChip(bool isNight, string icon, string lbl)
                 {
                     bool act = previewDark == isNight;
@@ -1456,10 +1538,9 @@ public static class ColorRulesDialog
                         Height = 22,
                         MinHeight = 22,
                         Padding = new Thickness(7, 0, 7, 0),
-                        CornerRadius = new CornerRadius(11),
-                        Background = ThemeHelper.Brush(act ? WithAlpha(paperInk, 26) : Colors.Transparent),
-                        BorderBrush = ThemeHelper.Brush(act ? WithAlpha(paperInk, 60) : WithAlpha(paperInk, 24)),
-                        BorderThickness = new Thickness(0.75),
+                        CornerRadius = new CornerRadius(4),
+                        Background = ThemeHelper.Brush(act ? WithAlpha(paperInk, 24) : Colors.Transparent),
+                        BorderThickness = new Thickness(0),
                         UseSystemFocusVisuals = false,
                         Content = new StackPanel
                         {
@@ -1467,17 +1548,26 @@ public static class ColorRulesDialog
                             Spacing = 3,
                             Children =
                             {
-                                YYIcons.Make(icon, 10.5, ThemeHelper.Brush(act ? paperInk : WithAlpha(paperInk, 150))),
-                                new TextBlock { Text = L10n.T(lbl), FontSize = 10.5, Foreground = ThemeHelper.Brush(act ? paperInk : WithAlpha(paperInk, 150)), VerticalAlignment = VerticalAlignment.Center },
+                                YYIcons.Make(icon, 10, ThemeHelper.Brush(act ? paperInk : WithAlpha(paperInk, 145))),
+                                new TextBlock { Text = L10n.T(lbl), FontSize = 10.5, Foreground = ThemeHelper.Brush(act ? paperInk : WithAlpha(paperInk, 145)), VerticalAlignment = VerticalAlignment.Center },
                             },
                         },
                     };
                     b.Click += (_, _) => { previewDark = isNight; RenderPreview(); };
                     return b;
                 }
-                dnBar.Children.Add(MakeChip(false, "sun", "日"));
-                dnBar.Children.Add(MakeChip(true, "moon", "夜"));
-                top.Children.Add(dnBar);
+                dnRow.Children.Add(MakeChip(false, "sun", "日"));
+                dnRow.Children.Add(MakeChip(true, "moon", "夜"));
+                var dnTrack = new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    BorderBrush = ThemeHelper.Brush(paperLine),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(2),
+                    Child = dnRow,
+                };
+                Grid.SetColumn(dnTrack, 1);
+                top.Children.Add(dnTrack);
                 stack.Children.Add(top);
 
                 if (lastPreview?.First is { } sample)
@@ -1508,7 +1598,7 @@ public static class ColorRulesDialog
                                 FontSize = 14,
                                 Foreground = ThemeHelper.Brush(hlInk),
                                 TextWrapping = TextWrapping.Wrap,
-                                MaxWidth = 380,
+                                MaxWidth = 400,
                             }),
                         };
                         para.Inlines.Add(new InlineUIContainer { Child = pill });
@@ -1544,7 +1634,7 @@ public static class ColorRulesDialog
 
                 previewHost.Child = new Border
                 {
-                    CornerRadius = new CornerRadius(10),
+                    CornerRadius = new CornerRadius(8),
                     Background = ThemeHelper.Brush(paperBg),
                     BorderBrush = ThemeHelper.Brush(paperLine),
                     BorderThickness = new Thickness(1),
@@ -1570,12 +1660,13 @@ public static class ColorRulesDialog
                     ColorRulePreview? pv = null;
                     try { pv = library.Core.PreviewColorRule(hasBook ? bookId : null, snap); } catch { }
                     if (token.IsCancellationRequested) return;
-                    host.DispatcherQueue?.TryEnqueue(() =>
+                    shell.DispatcherQueue?.TryEnqueue(() =>
                     {
                         if (token.IsCancellationRequested) return;
                         lastPreview = pv;
                         errTb.Visibility = Visibility.Collapsed;
                         RenderPreview();
+                        UpdateSaveEnabled();
                     });
                 }, token);
             }
@@ -1603,12 +1694,14 @@ public static class ColorRulesDialog
                         draft = nextKind == ColorRuleKind.Pair && string.IsNullOrEmpty(draft.Close)
                             ? draft with { Kind = nextKind, Pattern = "“", Close = "”" }
                             : draft with { Kind = nextKind };
+                        MarkDraftDirty();
                         RenderKindAndMatch();
                         SchedulePreview(immediate: true);
                     },
                     dark,
                     fontSize: 12,
-                    height: 30);
+                    height: 30,
+                    stretch: true);
 
                 matchHost.Children.Clear();
                 if (draft.Kind == ColorRuleKind.Pair)
@@ -1623,10 +1716,10 @@ public static class ColorRulesDialog
                             Height = 28,
                             MinHeight = 28,
                             Padding = new Thickness(9, 0, 9, 0),
-                            CornerRadius = new CornerRadius(14),
-                            Background = ThemeHelper.Brush(sel ? tint.Soft : p.Inset),
+                            CornerRadius = new CornerRadius(6),
+                            Background = ThemeHelper.Brush(sel ? tint.Soft : p.Card),
                             BorderBrush = ThemeHelper.Brush(sel ? tint.Accent : p.Line),
-                            BorderThickness = new Thickness(sel ? 1.5 : 0.75),
+                            BorderThickness = new Thickness(1),
                             UseSystemFocusVisuals = false,
                             Content = L10n.Skip(new TextBlock
                             {
@@ -1640,6 +1733,7 @@ public static class ColorRulesDialog
                         b.Click += (_, _) =>
                         {
                             draft = draft with { Pattern = oCap, Close = cCap };
+                            MarkDraftDirty();
                             RenderKindAndMatch();
                             SchedulePreview(immediate: true);
                         };
@@ -1657,8 +1751,8 @@ public static class ColorRulesDialog
                     pairGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     var openBox = new TextBox { Header = L10n.T("起始符号"), Text = draft.Pattern, PlaceholderText = "“" };
                     var closeBox = new TextBox { Header = L10n.T("结束符号"), Text = draft.Close, PlaceholderText = "”" };
-                    openBox.TextChanged += (_, _) => { draft = draft with { Pattern = openBox.Text }; SchedulePreview(); };
-                    closeBox.TextChanged += (_, _) => { draft = draft with { Close = closeBox.Text }; SchedulePreview(); };
+                    openBox.TextChanged += (_, _) => { draft = draft with { Pattern = openBox.Text }; MarkDraftDirty(); SchedulePreview(); };
+                    closeBox.TextChanged += (_, _) => { draft = draft with { Close = closeBox.Text }; MarkDraftDirty(); SchedulePreview(); };
                     pairGrid.Children.Add(openBox);
                     Grid.SetColumn(closeBox, 1);
                     pairGrid.Children.Add(closeBox);
@@ -1670,11 +1764,13 @@ public static class ColorRulesDialog
                         v =>
                         {
                             draft = draft with { IncludeDelimiters = v == "include" };
+                            MarkDraftDirty();
                             SchedulePreview(immediate: true);
                         },
                         dark,
                         fontSize: 11.5,
-                        height: 28));
+                        height: 28,
+                        stretch: true));
                 }
                 else if (draft.Kind == ColorRuleKind.Keyword)
                 {
@@ -1684,7 +1780,7 @@ public static class ColorRulesDialog
                         Text = draft.Pattern,
                         PlaceholderText = L10n.T("输入人名、地名或特定短语"),
                     };
-                    kwBox.TextChanged += (_, _) => { draft = draft with { Pattern = kwBox.Text }; SchedulePreview(); };
+                    kwBox.TextChanged += (_, _) => { draft = draft with { Pattern = kwBox.Text }; MarkDraftDirty(); SchedulePreview(); };
                     matchHost.Children.Add(kwBox);
                 }
                 else
@@ -1696,7 +1792,7 @@ public static class ColorRulesDialog
                         PlaceholderText = "“([^”]+)”",
                         FontFamily = new FontFamily(YYFontFamily.Mono.WindowsFamily()),
                     };
-                    rxBox.TextChanged += (_, _) => { draft = draft with { Pattern = rxBox.Text }; SchedulePreview(); };
+                    rxBox.TextChanged += (_, _) => { draft = draft with { Pattern = rxBox.Text }; MarkDraftDirty(); SchedulePreview(); };
                     matchHost.Children.Add(rxBox);
 
                     var capRow = new Grid();
@@ -1718,6 +1814,7 @@ public static class ColorRulesDialog
                     capSw.Toggled += (_, _) =>
                     {
                         draft = draft with { IncludeDelimiters = !capSw.IsOn };
+                        MarkDraftDirty();
                         SchedulePreview(immediate: true);
                     };
                     capRow.Children.Add(capSw);
@@ -1739,9 +1836,10 @@ public static class ColorRulesDialog
                 {
                     if (string.IsNullOrWhiteSpace(picked)) return;
                     draft = draft with { Color = picked, DarkColor = null };
+                    MarkDraftDirty();
                     RenderAppearance();
                     RenderPreview();
-                }));
+                }, singleRow: true));
 
                 appearanceHost.Children.Add(new TextBlock
                 {
@@ -1783,10 +1881,10 @@ public static class ColorRulesDialog
                     {
                         HorizontalAlignment = HorizontalAlignment.Stretch,
                         Height = 46,
-                        CornerRadius = new CornerRadius(8),
-                        Background = ThemeHelper.Brush(sel ? tint.Soft : p.Inset),
+                        CornerRadius = new CornerRadius(6),
+                        Background = ThemeHelper.Brush(sel ? tint.Soft : p.Card),
                         BorderBrush = ThemeHelper.Brush(sel ? tint.Accent : p.Line),
-                        BorderThickness = new Thickness(sel ? 1.5 : 0.75),
+                        BorderThickness = new Thickness(sel ? 1.5 : 1),
                         UseSystemFocusVisuals = false,
                         Content = new StackPanel
                         {
@@ -1802,6 +1900,7 @@ public static class ColorRulesDialog
                     stBtn.Click += (_, _) =>
                     {
                         draft = draft with { Style = stCap };
+                        MarkDraftDirty();
                         RenderAppearance();
                         RenderPreview();
                     };
@@ -1817,114 +1916,52 @@ public static class ColorRulesDialog
                 scopeHost.Child = YYChrome.MakeSegmentedBar(
                     [("book", "仅用于这本书"), ("all", "用于全部书")],
                     draft.Book is not null ? "book" : "all",
-                    v => draft = draft with { Book = v == "book" ? bookId : null },
+                    v =>
+                    {
+                        draft = draft with { Book = v == "book" ? bookId : null };
+                        MarkDraftDirty();
+                    },
                     dark,
                     fontSize: 11.5,
-                    height: 28);
+                    height: 28,
+                    stretch: true);
             }
 
             RenderKindAndMatch();
             RenderAppearance();
             RenderScope();
             RenderPreview();
+            UpdateSaveEnabled();
             if (!string.IsNullOrEmpty(draft.Pattern)) SchedulePreview(immediate: true);
 
-            return root;
+            rightHost.Children.Clear();
+            rightHost.Children.Add(RulesStudioChrome.MakeColumnScaffold(header, bodyPane, footer, dark, bottomRightCorner: true));
+            L10n.ApplyTree(rightHost);
+            if (flashSavedOnMount) flashSaveVisual();
         }
 
-        // ---------- Sub-view: Common Presets ----------
-        UIElement BuildCommonView()
+        void RenderStudio()
         {
-            ColorRule[] existing = [];
-            try { existing = library.Core.ColorRules((hasBook && scopeBook) ? bookId : null); } catch { }
-            CommonColorRule[] presets = [];
-            try { presets = library.Core.CommonColorRules(); } catch { }
-
-            var root = new StackPanel { Spacing = 12, Padding = new Thickness(22, 18, 22, 18) };
-            root.Children.Add(YYChrome.MakeDialogHeader(
-                (hasBook && scopeBook) ? "加到这本书" : "加到全部书",
-                (hasBook && scopeBook) ? bookTitle : null,
-                () => { subMode = "list"; RenderHost(); },
-                dark,
-                titleSize: 18));
-
-            var group = new StackPanel { Spacing = 0 };
-            for (int i = 0; i < presets.Length; i++)
-            {
-                if (i > 0) group.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(14, 0, 14, 0) });
-                var c = presets[i];
-                bool added = existing.Any(r => r.Kind == c.Rule.Kind && r.Pattern == c.Rule.Pattern && r.Close == c.Rule.Close);
-
-                var row = new Grid { Padding = new Thickness(12, 10, 12, 10), ColumnSpacing = 10 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                row.Children.Add(MakeRuleBadge(c.Rule, dark));
-
-                var meta = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-                meta.Children.Add(new TextBlock { Text = L10n.T(c.Title), FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
-                meta.Children.Add(new TextBlock { Text = L10n.T(c.Detail), FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T3), TextWrapping = TextWrapping.Wrap });
-                Grid.SetColumn(meta, 1);
-                row.Children.Add(meta);
-
-                var addBtn = new Button
-                {
-                    Height = 28,
-                    MinHeight = 28,
-                    Padding = new Thickness(12, 0, 12, 0),
-                    CornerRadius = new CornerRadius(14),
-                    Background = ThemeHelper.Brush(added ? p.Inset : p.Card),
-                    BorderBrush = ThemeHelper.Brush(p.Line),
-                    BorderThickness = new Thickness(added ? 0 : 0.75),
-                    Foreground = ThemeHelper.Brush(added ? p.T3 : tint.Accent),
-                    FontWeight = FontWeights.SemiBold,
-                    FontSize = 11.5,
-                    IsEnabled = !added,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    UseSystemFocusVisuals = false,
-                    Content = added ? L10n.T("✓ 已加上") : L10n.T("＋ 加上"),
-                };
-                addBtn.Click += (_, _) =>
-                {
-                    try
-                    {
-                        library.Core.SaveColorRule(c.Rule with { Id = "", Book = (hasBook && scopeBook) ? bookId : null, Enabled = true });
-                        NotifyChanged();
-                        RenderHost();
-                    }
-                    catch { }
-                };
-                Grid.SetColumn(addBtn, 2);
-                row.Children.Add(addBtn);
-                group.Children.Add(row);
-            }
-
-            root.Children.Add(new ScrollViewer
-            {
-                MaxHeight = 360,
-                Content = new Border
-                {
-                    CornerRadius = new CornerRadius(12),
-                    Background = ThemeHelper.Brush(p.Card),
-                    BorderBrush = ThemeHelper.Brush(p.Line),
-                    BorderThickness = new Thickness(0.75),
-                    Child = group,
-                },
-            });
-
-            var footRow = new Grid { Margin = new Thickness(2, 2, 0, 0) };
-            footRow.Children.Add(new TextBlock { Text = L10n.T("加上后随时可以改颜色或关闭"), FontSize = 12, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center });
-            var okBtn = YYChrome.MakeDialogButton(L10n.T("好了"), () => { subMode = "list"; RenderHost(); }, dark, library.Prefs.Tint, "warm", height: 34, horizontalPadding: 20);
-            okBtn.HorizontalAlignment = HorizontalAlignment.Right;
-            footRow.Children.Add(okBtn);
-            root.Children.Add(footRow);
-            return root;
+            RenderLeft();
+            if (showsCommon || activeDraft is null)
+                RenderRightCommon();
+            else
+                RenderRightEditor(activeDraft);
         }
 
-        RenderHost();
+        SyncSelection(reset: true);
+        RenderStudio();
 
-        dlgRef = YYChrome.CreateFluentDialog(xamlRoot, dark, 500, host, tint: library.Prefs.Tint);
+        dlgRef = YYChrome.CreateFluentDialog(xamlRoot, dark, RulesStudioChrome.StudioWidth, shell, maxHeight: RulesStudioChrome.StudioHeight + 24, tint: library.Prefs.Tint);
+        dlgRef.PreviewKeyDown += (_, e) =>
+        {
+            bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
+            if (ctrl && e.Key == VirtualKey.Enter && triggerSaveShortcut is not null)
+            {
+                triggerSaveShortcut();
+                e.Handled = true;
+            }
+        };
         await dlgRef.ShowSafeAsync(library.Prefs.Tint);
         previewCts?.Cancel();
         return anyChanged;

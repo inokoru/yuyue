@@ -1115,11 +1115,7 @@ public static class VoiceCloneAndDramaDialogs
                 {
                     cardName = nameInput.Text;
                     if (saveBtn is not null)
-                    {
-                        bool canSave = !savingCard && !string.IsNullOrWhiteSpace(cardName);
-                        saveBtn.IsEnabled = canSave;
-                        saveBtn.Opacity = canSave ? 1.0 : 0.45;
-                    }
+                        saveBtn.IsEnabled = !savingCard && !string.IsNullOrWhiteSpace(cardName);
                 };
                 Grid.SetColumn(nameInput, 1);
                 nameRow.Children.Add(nameInput);
@@ -1156,9 +1152,7 @@ public static class VoiceCloneAndDramaDialogs
                     savingCard ? "保存中…" : (existingCard is not null ? "保存新录音" : "保存这个声音"),
                     () => _ = SaveVoiceCardNowAsync(),
                     dark, useTint, kind: "warm", height: 32, horizontalPadding: 16);
-                bool canSaveInitial = !savingCard && !string.IsNullOrWhiteSpace(cardName);
-                saveBtn.IsEnabled = canSaveInitial;
-                saveBtn.Opacity = canSaveInitial ? 1.0 : 0.45;
+                saveBtn.IsEnabled = !savingCard && !string.IsNullOrWhiteSpace(cardName);
                 footer.Children.Add(saveBtn);
                 outerRoot.Children.Add(footer);
             }
@@ -1972,7 +1966,6 @@ public static class VoiceCloneAndDramaDialogs
             }, dark, useTint, kind: "warm", height: 30, horizontalPadding: 14);
             saveBtn.HorizontalAlignment = HorizontalAlignment.Right;
             saveBtn.IsEnabled = chk is { Ok: true };
-            saveBtn.Opacity = chk is { Ok: true } ? 1.0 : 0.4;
             foot.Children.Add(saveBtn);
             outer.Children.Add(foot);
 

@@ -16,8 +16,6 @@ struct ForeignSettings: View {
     @AppStorage(ForeignPrefs.levelKey) private var level = 3
     @AppStorage(ForeignPrefs.glossVocabKey) private var glossVocab = false
     @AppStorage(ForeignPrefs.aiTranslateKey) private var aiTranslate = true
-    @AppStorage(ForeignPrefs.expandDefinitionKey) private var expandDefinition = false
-    @AppStorage(ForeignPrefs.definitionHeightKey) private var definitionHeight = ForeignPrefs.defaultDefinitionHeight
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -35,17 +33,6 @@ struct ForeignSettings: View {
                         .frame(width: 120)
                 }
                 .settingsAnchor(.foreignAccent)
-                SettingsRow(String(localized: "点词时展开完整释义")) { SettingsSwitch(isOn: $expandDefinition) }
-                SettingsRow(String(localized: "完整释义最大高度"), stackWhenNarrow: true) {
-                    let percent = (definitionHeight / 100).formatted(.percent)
-                    HStack(spacing: 8) {
-                        Slider(value: $definitionHeight, in: ForeignPrefs.definitionHeightRange, step: 5) {}
-                            .frame(width: 130)
-                            .accessibilityLabel(Text("完整释义最大高度"))
-                            .accessibilityValue(Text(percent))
-                        Text(percent).font(.yy(size: 11).monospacedDigit()).foregroundStyle(YYColor.t2)
-                    }
-                }
             }
             SettingsHeading(String(localized: "MDict 词典"))
             MDictList(core: library.core)
@@ -170,6 +157,7 @@ private struct MDictList: View {
     @State private var picking = false
     @State private var importing: String?
     @State private var failed: String?
+    @AppStorage(ForeignPrefs.expandDefinitionKey) private var expandDefinition = false
 
     var body: some View {
         SettingsCard {
@@ -199,6 +187,11 @@ private struct MDictList: View {
                 } else {
                     Button("选择文件…") { picking = true }
                         .lineLimit(1).fixedSize()
+                }
+            }
+            if !list.isEmpty {
+                SettingsRow(String(localized: "点词时展开完整释义"), detail: String(localized: "查词命中导入词典时直接显示完整词条")) {
+                    SettingsSwitch(isOn: $expandDefinition)
                 }
             }
         }

@@ -1175,27 +1175,13 @@ public sealed class UpdateAndFeedbackService
         {
             bool canSend = AirFeedbackClient.CanSubmit(bodyBox.Text, attachments.Count, isSending);
             if (sendBtn is not null)
-            {
                 sendBtn.IsEnabled = canSend;
-                sendBtn.Opacity = canSend ? 1.0 : 0.42;
-            }
             if (cancelBtn is not null)
-            {
                 cancelBtn.IsEnabled = !isSending;
-                cancelBtn.Opacity = isSending ? 0.5 : 1.0;
-            }
             if (addImageBtn is not null)
-            {
-                bool canAdd = !isSending && attachments.Count < AirFeedbackClient.MaxImages;
-                addImageBtn.IsEnabled = canAdd;
-                addImageBtn.Opacity = canAdd ? 1.0 : 0.45;
-            }
+                addImageBtn.IsEnabled = !isSending && attachments.Count < AirFeedbackClient.MaxImages;
             if (snapWindowBtn is not null)
-            {
-                bool canSnap = !isSending && attachments.Count < AirFeedbackClient.MaxImages;
-                snapWindowBtn.IsEnabled = canSnap;
-                snapWindowBtn.Opacity = canSnap ? 1.0 : 0.45;
-            }
+                snapWindowBtn.IsEnabled = !isSending && attachments.Count < AirFeedbackClient.MaxImages;
             if (draftBar is not null)
             {
                 bool hasDraft = !isSending && (!string.IsNullOrWhiteSpace(bodyBox.Text) || attachments.Count > 0);

@@ -173,7 +173,8 @@ public sealed partial class ReaderPaneView
                 },
                 dark,
                 fontSize: 12,
-                height: 30));
+                height: 30,
+                stretch: true));
 
             var brHead = new Grid { Margin = new Thickness(2, 8, 0, 0) };
             brHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

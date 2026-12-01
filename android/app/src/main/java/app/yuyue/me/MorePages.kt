@@ -52,7 +52,6 @@ import app.yuyue.design.YYNote
 import app.yuyue.design.YYPage
 import app.yuyue.design.YYRow
 import app.yuyue.design.YYSegments
-import app.yuyue.design.YYSlider
 import app.yuyue.design.rememberPref
 import app.yuyue.library.Library
 import app.yuyue.reader.ForeignPrefs
@@ -62,8 +61,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.yuyue_core.BookFormat
 import java.io.File
-import java.text.NumberFormat
-import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
@@ -95,8 +92,6 @@ fun ForeignPage(core: uniffi.yuyue_core.YuyueCore) {
     var level by rememberPref(ForeignPrefs.LEVEL, 3)
     var glossVocab by rememberPref(ForeignPrefs.GLOSS_VOCAB, false)
     var aiTranslate by rememberPref(ForeignPrefs.AI_TRANSLATE, true)
-    var expandDefinition by rememberPref(ForeignPrefs.EXPAND_DEFINITION, false)
-    var definitionHeight by rememberPref(ForeignPrefs.DEFINITION_HEIGHT, ForeignPrefs.DEFAULT_DEFINITION_HEIGHT)
     YYPage {
         SettingsLead(t("查词、难词注释、生词与离线翻译"))
         YYLabel(t("查词"))
@@ -106,20 +101,6 @@ fun ForeignPage(core: uniffi.yuyue_core.YuyueCore) {
                 YYRow(t("英文发音"), trailing = {
                     YYSegments(listOf("en-GB" to t("英音"), "en-US" to t("美音")), accent, { accent = it }, small = true, modifier = Modifier.widthIn(min = YY.s(110)))
                 })
-            }
-            row { YYRow(t("点词时展开完整释义"), trailing = { Toggle(expandDefinition, { expandDefinition = it }) }) }
-            row {
-                val range = ForeignPrefs.definitionHeightRange
-                val title = t("完整释义最大高度")
-                val percent = NumberFormat.getPercentInstance().format(definitionHeight / 100.0)
-                Column(Modifier.fillMaxWidth().padding(top = YY.s(8))) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(title, style = YY.font(11.5f), color = YY.c.t1)
-                        Text(percent, style = YY.tnum, color = YY.c.t2)
-                    }
-                    YYSlider(definitionHeight.toFloat(), { definitionHeight = (it / 5).roundToInt() * 5 },
-                        range.first.toFloat()..range.last.toFloat(), description = title, state = percent)
-                }
             }
         }
         YYLabel(t("MDict 词典"))
@@ -381,6 +362,7 @@ private fun MDictList(core: uniffi.yuyue_core.YuyueCore) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var list by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(runCatching { core.dictionaries() }.getOrDefault(emptyList())) }
+    var expandDefinition by rememberPref(ForeignPrefs.EXPAND_DEFINITION, false)
     var importing by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     var failed by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     fun reload() { list = runCatching { core.dictionaries() }.getOrDefault(emptyList()) }
@@ -460,6 +442,9 @@ private fun MDictList(core: uniffi.yuyue_core.YuyueCore) {
             }
         }
         failed?.let { f -> row { Text(f, style = YY.font(10.5f), color = YY.c.danger, modifier = Modifier.padding(vertical = YY.s(6))) } }
+        if (list.isNotEmpty()) {
+            row { YYRow(t("点词时展开完整释义"), trailing = { Toggle(expandDefinition, { expandDefinition = it }) }) }
+        }
     }
     removing?.let { d ->
         ConfirmDialog(t("移除“%@”？", d.title), t("查词时不再检索；词典文件将从语阅中删除，需要时可重新导入。"), t("移除"),

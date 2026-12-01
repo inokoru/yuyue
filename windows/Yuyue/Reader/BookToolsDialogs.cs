@@ -1,13 +1,16 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.UI;
+using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Windows.Storage.Pickers;
+using Windows.System;
 using Windows.UI;
+using Windows.UI.Core;
 using Windows.UI.Text;
 using WinRT.Interop;
 using Yuyue.Core;
@@ -86,7 +89,7 @@ public static class BookToolsDialogs
         return imported;
     }
     public static async Task<bool> ShowReplaceRulesDialogAsync(
-        XamlRoot xamlRoot, LibraryService library, string bookId, string bookTitle, Action? onRulesChanged = null)
+        XamlRoot xamlRoot, LibraryService library, string? bookId, string? bookTitle, Action? onRulesChanged = null)
     {
         bool anyChanged = false;
         void NotifyRulesChanged()
@@ -94,420 +97,105 @@ public static class BookToolsDialogs
             anyChanged = true;
             try { onRulesChanged?.Invoke(); } catch { }
         }
-        bool scopeBook = true;
-        string subMode = "list"; // list | edit | common
-        ReplaceRule? editingRule = null;
+
+        bool hasBook = !string.IsNullOrWhiteSpace(bookId);
+        bool scopeBook = hasBook;
+        bool showsCommon = false;
+        ReplaceRule? activeDraft = null;
+        string? selectedRuleId = null;
         List<ReplaceRule> removedRules = [];
         Guid removedToken = Guid.Empty;
         CancellationTokenSource? previewCts = null;
+        Action? triggerSaveShortcut = null;
+        string? importNotice = null;
 
         bool dark = xamlRoot.Content is FrameworkElement fe && ThemeHelper.IsDark(fe.ActualTheme);
         var p = ThemeHelper.Palette(dark);
         var tint = ThemeHelper.TintColors(library.Prefs.Tint, dark);
 
         BookDetail? detail = null;
-        try { detail = library.GetBookDetail(bookId); } catch { }
+        if (hasBook)
+        {
+            try { detail = library.GetBookDetail(bookId!); } catch { }
+        }
+
+        CommonRule[] presets;
+        try { presets = library.Core.CommonReplaceRules(); } catch { presets = []; }
+
+        string FriendlyTitle(ReplaceRule rule)
+        {
+            var match = presets.FirstOrDefault(c => c.Rule.Find == rule.Find && c.Rule.Regex == rule.Regex);
+            if (match is not null) return L10n.T(match.Title);
+            string f = (rule.Find ?? "").Trim();
+            if (string.IsNullOrEmpty(f)) return L10n.T("未命名规则");
+            return f.Length > 22 ? f[..20] + "…" : f;
+        }
 
         ContentDialog? dlgRef = null;
-        var host = new Grid();
+        var shell = RulesStudioChrome.CreateStudioShell(dark, out var leftHost, out var rightHost);
+
+        ReplaceRule[] LoadMine()
+        {
+            if (!hasBook) return [];
+            try { return library.Core.ReplaceRules(bookId); } catch { return []; }
+        }
+
+        ReplaceRule[] LoadShared()
+        {
+            try { return library.Core.ReplaceRules(null); } catch { return []; }
+        }
+
+        ReplaceRule[] ActiveRules(out ReplaceRule[] mine, out ReplaceRule[] shared)
+        {
+            mine = LoadMine();
+            shared = LoadShared();
+            return (hasBook && scopeBook) ? mine : shared;
+        }
+
+        void SyncSelection(bool reset = false)
+        {
+            var rules = ActiveRules(out _, out _);
+            if (!reset && activeDraft is not null && string.IsNullOrEmpty(activeDraft.Id) && !showsCommon)
+                return;
+
+            if (!reset && !string.IsNullOrEmpty(selectedRuleId))
+            {
+                var fresh = rules.FirstOrDefault(r => r.Id == selectedRuleId);
+                if (fresh is not null)
+                {
+                    activeDraft = fresh;
+                    return;
+                }
+            }
+
+            if (rules.Length > 0)
+            {
+                activeDraft = rules[0];
+                selectedRuleId = rules[0].Id;
+                showsCommon = false;
+            }
+            else
+            {
+                activeDraft = null;
+                selectedRuleId = null;
+                showsCommon = true;
+            }
+        }
 
         void TriggerUndoExpiry(Guid token)
         {
             _ = Task.Run(async () =>
             {
                 await Task.Delay(5000);
-                host.DispatcherQueue?.TryEnqueue(() =>
+                shell.DispatcherQueue?.TryEnqueue(() =>
                 {
                     if (removedToken == token && removedRules.Count > 0)
                     {
                         removedRules.Clear();
-                        if (subMode == "list") RenderHost();
+                        RenderLeft();
                     }
                 });
             });
-        }
-
-        void RenderHost()
-        {
-            previewCts?.Cancel();
-            host.Children.Clear();
-            if (subMode == "edit" && editingRule is not null)
-                host.Children.Add(BuildEditorView(editingRule));
-            else if (subMode == "common")
-                host.Children.Add(BuildCommonView());
-            else
-                host.Children.Add(BuildListView());
-        }
-
-        UIElement BuildListView()
-        {
-            ReplaceRule[] mine;
-            ReplaceRule[] shared;
-            try { mine = library.Core.ReplaceRules(bookId); } catch { mine = []; }
-            try { shared = library.Core.ReplaceRules(null); } catch { shared = []; }
-            var rules = scopeBook ? mine : shared;
-
-            var root = new StackPanel { Spacing = 12, Padding = new Thickness(22, 18, 22, 18) };
-            root.Children.Add(YYChrome.MakeDialogHeader("替换规则", bookTitle, () => dlgRef?.Hide(), dark, titleSize: 18));
-
-            // Segmented scope bar with counts (1:1 reader-rule-edit/3.png: "这本书 0 | 全部书 0")
-            var segGrid = new Grid { ColumnSpacing = 3 };
-            segGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            segGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            Button MakeScopeSeg(int col, bool isBook, string label, int count)
-            {
-                bool on = scopeBook == isBook;
-                var sp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-                sp.Children.Add(new TextBlock { Text = L10n.T(label), FontSize = 12.5, FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal, Foreground = ThemeHelper.Brush(on ? p.T1 : p.T2) });
-                sp.Children.Add(new TextBlock { Text = count.ToString(), FontSize = 12, Foreground = ThemeHelper.Brush(p.T3) });
-                var b = new Button
-                {
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    Height = 30,
-                    MinHeight = 30,
-                    CornerRadius = new CornerRadius(8),
-                    BorderThickness = new Thickness(0),
-                    Background = on ? ThemeHelper.Brush(p.Card) : new SolidColorBrush(Colors.Transparent),
-                    UseSystemFocusVisuals = false,
-                    Content = sp,
-                };
-                b.Click += (_, _) => { scopeBook = isBook; RenderHost(); };
-                Grid.SetColumn(b, col);
-                return b;
-            }
-            segGrid.Children.Add(MakeScopeSeg(0, true, "这本书", mine.Length));
-            segGrid.Children.Add(MakeScopeSeg(1, false, "全部书", shared.Length));
-            root.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(10),
-                Background = ThemeHelper.Brush(p.Inset),
-                Padding = new Thickness(3),
-                Child = segGrid,
-            });
-
-            // Group card
-            var groupStack = new StackPanel { Spacing = 0 };
-            if (rules.Length == 0)
-            {
-                groupStack.Children.Add(new TextBlock
-                {
-                    Text = scopeBook ? "这本书还没有自己的规则" : "还没有用于全部书的规则",
-                    FontSize = 11.5,
-                    Foreground = ThemeHelper.Brush(p.T3),
-                    Margin = new Thickness(12, 14, 12, 14),
-                });
-            }
-
-            for (int i = 0; i < rules.Length; i++)
-            {
-                if (i > 0)
-                    groupStack.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(12, 0, 12, 0) });
-
-                int idx = i;
-                var rule = rules[i];
-                var row = new Grid { ColumnSpacing = 6, Padding = new Thickness(12, 9, 10, 9) };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                var infoStack = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
-                infoStack.Children.Add(new TextBlock
-                {
-                    Text = rule.Find,
-                    FontFamily = new FontFamily(rule.Regex ? YYFontFamily.Mono.WindowsFamily() : YYFontFamily.Sans.WindowsFamily()),
-                    FontSize = rule.Regex ? 11.5 : 12.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = ThemeHelper.Brush(rule.Enabled ? p.T1 : p.T3),
-                    MaxLines = 1,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                });
-
-                var subLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-                subLine.Children.Add(new TextBlock
-                {
-                    Text = string.IsNullOrEmpty(rule.Replace) ? "→ 删掉" : $"→ {rule.Replace}",
-                    FontSize = 11,
-                    Foreground = ThemeHelper.Brush(rule.Enabled ? p.T2 : p.T3),
-                    MaxWidth = 170,
-                    MaxLines = 1,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    VerticalAlignment = VerticalAlignment.Center,
-                });
-                if (rule.Regex)
-                {
-                    subLine.Children.Add(new Border
-                    {
-                        CornerRadius = new CornerRadius(4),
-                        Background = ThemeHelper.Brush(p.Inset),
-                        Padding = new Thickness(5, 1, 5, 1),
-                        Child = new TextBlock { Text = "正则", FontSize = 9.5, Foreground = ThemeHelper.Brush(p.T2) },
-                    });
-                }
-                if (rule.SpeechOnly)
-                {
-                    subLine.Children.Add(new Border
-                    {
-                        CornerRadius = new CornerRadius(4),
-                        Background = ThemeHelper.Brush(p.Inset),
-                        Padding = new Thickness(5, 1, 5, 1),
-                        Child = new TextBlock { Text = "只改朗读", FontSize = 9.5, Foreground = ThemeHelper.Brush(p.T2) },
-                    });
-                }
-                infoStack.Children.Add(subLine);
-
-                var editBtn = new Button
-                {
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Left,
-                    Padding = new Thickness(0),
-                    Background = new SolidColorBrush(Colors.Transparent),
-                    BorderThickness = new Thickness(0),
-                    UseSystemFocusVisuals = false,
-                    Content = infoStack,
-                };
-                editBtn.Click += (_, _) =>
-                {
-                    editingRule = rule;
-                    subMode = "edit";
-                    RenderHost();
-                };
-                row.Children.Add(editBtn);
-
-                // Reorder up / down buttons (1:1 ReplaceRules.swift:268-282 midpoint order)
-                if (rules.Length > 1)
-                {
-                    var orderBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-                    var upBtn = new Button { Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"], Content = "↑", Width = 22, Height = 24, FontSize = 11, IsEnabled = idx > 0 };
-                    upBtn.Click += (_, _) =>
-                    {
-                        MoveRule(rules, idx, idx - 1);
-                        NotifyRulesChanged();
-                        RenderHost();
-                    };
-                    var downBtn = new Button { Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"], Content = "↓", Width = 22, Height = 24, FontSize = 11, IsEnabled = idx < rules.Length - 1 };
-                    downBtn.Click += (_, _) =>
-                    {
-                        MoveRule(rules, idx, idx + 1);
-                        NotifyRulesChanged();
-                        RenderHost();
-                    };
-                    orderBtns.Children.Add(upBtn);
-                    orderBtns.Children.Add(downBtn);
-                    Grid.SetColumn(orderBtns, 1);
-                    row.Children.Add(orderBtns);
-                }
-
-                var sw = new ToggleSwitch { IsOn = rule.Enabled, MinWidth = 0, OnContent = "", OffContent = "", VerticalAlignment = VerticalAlignment.Center };
-                sw.Toggled += (_, _) =>
-                {
-                    try { library.Core.SetReplaceRuleEnabled(rule.Id, sw.IsOn); NotifyRulesChanged(); RenderHost(); } catch { }
-                };
-                Grid.SetColumn(sw, 2);
-                row.Children.Add(sw);
-
-                var delBtn = new Button
-                {
-                    Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"],
-                    Content = "✕",
-                    Width = 24,
-                    Height = 24,
-                    FontSize = 11,
-                    VerticalAlignment = VerticalAlignment.Center,
-                };
-                delBtn.Click += (_, _) =>
-                {
-                    try
-                    {
-                        library.Core.DeleteReplaceRule(rule.Id);
-                        NotifyRulesChanged();
-                        removedRules = [rule];
-                        removedToken = Guid.NewGuid();
-                        TriggerUndoExpiry(removedToken);
-                        RenderHost();
-                    }
-                    catch { }
-                };
-                Grid.SetColumn(delBtn, 3);
-                row.Children.Add(delBtn);
-
-                var ctx = new MenuFlyout();
-                var editMi = new MenuFlyoutItem { Text = "编辑" };
-                editMi.Click += (_, _) => { editingRule = rule; subMode = "edit"; RenderHost(); };
-                var delMi = new MenuFlyoutItem { Text = "删掉", Foreground = ThemeHelper.Brush(p.Danger) };
-                delMi.Click += (_, _) =>
-                {
-                    try
-                    {
-                        library.Core.DeleteReplaceRule(rule.Id);
-                        NotifyRulesChanged();
-                        removedRules = [rule];
-                        removedToken = Guid.NewGuid();
-                        TriggerUndoExpiry(removedToken);
-                        RenderHost();
-                    }
-                    catch { }
-                };
-                ctx.Items.Add(editMi);
-                ctx.Items.Add(delMi);
-                row.ContextFlyout = ctx;
-
-                groupStack.Children.Add(row);
-            }
-
-            // 5s inline undo row (1:1 ReplaceRules.swift:238-265)
-            if (removedRules.Count > 0)
-            {
-                groupStack.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(12, 0, 12, 0) });
-                var undoGrid = new Grid { Padding = new Thickness(12, 8, 12, 8), ColumnSpacing = 8 };
-                undoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                undoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                string msg = removedRules.Count == 1
-                    ? $"删掉了“{removedRules[0].Find} → {(string.IsNullOrEmpty(removedRules[0].Replace) ? "删掉" : removedRules[0].Replace)}”"
-                    : $"删掉了 {removedRules.Count} 条规则";
-                undoGrid.Children.Add(new TextBlock { Text = msg, FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T2), VerticalAlignment = VerticalAlignment.Center, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis });
-                var undoBtn = new Button
-                {
-                    Background = new SolidColorBrush(Colors.Transparent),
-                    BorderThickness = new Thickness(0),
-                    Padding = new Thickness(6, 2, 6, 2),
-                    FontSize = 11.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = ThemeHelper.Brush(tint.Accent),
-                    Content = "撤销",
-                };
-                undoBtn.Click += (_, _) =>
-                {
-                    foreach (var r in removedRules)
-                    {
-                        try { library.Core.RestoreReplaceRule(r.Id); } catch { }
-                    }
-                    removedRules.Clear();
-                    NotifyRulesChanged();
-                    RenderHost();
-                };
-                Grid.SetColumn(undoBtn, 1);
-                undoGrid.Children.Add(undoBtn);
-                groupStack.Children.Add(undoGrid);
-            }
-
-            // + 添加一条规则
-            groupStack.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(12, 0, 12, 0) });
-            var addRuleBtn = new Button
-            {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(12, 9, 12, 9),
-                Background = new SolidColorBrush(Colors.Transparent),
-                BorderThickness = new Thickness(0),
-                FontSize = 12,
-                FontWeight = FontWeights.Medium,
-                Foreground = ThemeHelper.Brush(tint.Accent),
-                UseSystemFocusVisuals = false,
-                Content = "＋ 添加一条规则",
-            };
-            addRuleBtn.Click += (_, _) =>
-            {
-                editingRule = new ReplaceRule("", scopeBook ? bookId : null, "", "", false, false, true, 0);
-                subMode = "edit";
-                RenderHost();
-            };
-            groupStack.Children.Add(addRuleBtn);
-
-            var listScroll = new ScrollViewer
-            {
-                MaxHeight = 290,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Content = new Border
-                {
-                    CornerRadius = new CornerRadius(12),
-                    Background = ThemeHelper.Brush(p.Card),
-                    BorderBrush = ThemeHelper.Brush(p.Line),
-                    BorderThickness = new Thickness(1),
-                    Child = groupStack,
-                },
-            };
-            root.Children.Add(listScroll);
-
-            // 1:1 reader-rule-edit/3.png: clean note + bottom bar (+ 常用规则 on left, 好了 on right)
-            if (scopeBook && shared.Length > 0)
-            {
-                var crossBtn = new Button
-                {
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    Padding = new Thickness(12, 9, 12, 9),
-                    CornerRadius = new CornerRadius(11),
-                    Background = ThemeHelper.Brush(p.Card),
-                    BorderBrush = ThemeHelper.Brush(p.Line),
-                    BorderThickness = new Thickness(0.5),
-                    UseSystemFocusVisuals = false,
-                };
-                var xg = new Grid();
-                xg.Children.Add(new TextBlock { Text = $"全部书的 {shared.Length} 条也在生效", FontSize = 12, Foreground = ThemeHelper.Brush(p.T1) });
-                xg.Children.Add(new TextBlock { Text = "看看 ›", FontSize = 11, Foreground = ThemeHelper.Brush(tint.Accent), HorizontalAlignment = HorizontalAlignment.Right });
-                crossBtn.Content = xg;
-                crossBtn.Click += (_, _) => { scopeBook = false; RenderHost(); };
-                root.Children.Add(crossBtn);
-            }
-
-            root.Children.Add(new TextBlock
-            {
-                Text = "规则从上往下依次执行，点右侧上下箭头可以调整顺序。只改朗读的规则不动屏幕上的字，只改读出来的音。",
-                FontSize = 11.5,
-                LineHeight = 18,
-                Foreground = ThemeHelper.Brush(p.T3),
-                TextWrapping = TextWrapping.Wrap,
-            });
-
-            var importNoticeTb = new TextBlock
-            {
-                FontSize = 11,
-                Foreground = ThemeHelper.Brush(tint.Accent),
-                Visibility = Visibility.Collapsed,
-                TextWrapping = TextWrapping.Wrap,
-            };
-            root.Children.Add(importNoticeTb);
-
-            var footRow = new Grid { Margin = new Thickness(0, 4, 0, 0) };
-            var leftActs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Left };
-            var commonPill = YYChrome.MakeDialogButton(L10n.T("＋ 常用规则"), () => { subMode = "common"; RenderHost(); }, dark, library.Prefs.Tint, "secondary", height: 36, horizontalPadding: 14);
-            var importJsonPill = YYChrome.MakeDialogButton(L10n.T("导入 JSON…"), async () =>
-            {
-                try
-                {
-                    string? filePath = await NativePickerHelper.PickSingleFileAsync(GetActiveWindow(), [".json", ".txt"]);
-                    if (string.IsNullOrEmpty(filePath)) return;
-                    string raw = await File.ReadAllTextAsync(filePath);
-                    int count = ImportReplaceRulesFromJson(library, raw, scopeBook ? bookId : null);
-                    if (count > 0)
-                    {
-                        NotifyRulesChanged();
-                        RenderHost();
-                    }
-                    else
-                    {
-                        importNoticeTb.Text = L10n.T("未在所选文件中识别到可用的替换规则（支持阅读 Legado 净化规则 JSON）。");
-                        importNoticeTb.Visibility = Visibility.Visible;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    importNoticeTb.Text = $"{L10n.T("导入失败：")}{ex.Message}";
-                    importNoticeTb.Visibility = Visibility.Visible;
-                }
-            }, dark, library.Prefs.Tint, "secondary", height: 36, horizontalPadding: 14);
-            leftActs.Children.Add(commonPill);
-            leftActs.Children.Add(importJsonPill);
-
-            var donePill = YYChrome.MakeDialogButton(L10n.T("好了"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, "warm", height: 36, horizontalPadding: 20);
-            donePill.HorizontalAlignment = HorizontalAlignment.Right;
-            footRow.Children.Add(leftActs);
-            footRow.Children.Add(donePill);
-            root.Children.Add(footRow);
-
-            return root;
         }
 
         void MoveRule(ReplaceRule[] current, int fromIdx, int toIdx)
@@ -530,174 +218,729 @@ public static class BookToolsDialogs
             try { library.Core.MoveReplaceRule(moved.Id, newOrder); } catch { }
         }
 
-        // ---------- Sub-view: ReplaceRuleEditor with 250ms live preview ----------
-        UIElement BuildEditorView(ReplaceRule initial)
+        void DeleteRule(ReplaceRule rule)
         {
+            try
+            {
+                library.Core.DeleteReplaceRule(rule.Id);
+                NotifyRulesChanged();
+                removedRules = [rule];
+                removedToken = Guid.NewGuid();
+                TriggerUndoExpiry(removedToken);
+                if (selectedRuleId == rule.Id)
+                {
+                    selectedRuleId = null;
+                    activeDraft = null;
+                }
+                SyncSelection();
+                RenderStudio();
+            }
+            catch { }
+        }
+
+        void RenderLeft()
+        {
+            var rules = ActiveRules(out var mine, out var shared);
+            bool isCreating = !showsCommon && activeDraft is not null && string.IsNullOrEmpty(activeDraft.Id);
+
+            var header = RulesStudioChrome.MakeLeftHeader("替换规则", canCreate: !isCreating, () =>
+            {
+                activeDraft = new ReplaceRule("", (hasBook && scopeBook) ? bookId : null, "", "", false, false, true, 0);
+                selectedRuleId = null;
+                showsCommon = false;
+                RenderStudio();
+            }, dark, library.Prefs.Tint);
+
+            var bodyStack = new StackPanel { Spacing = 8, Padding = new Thickness(10, 10, 10, 12) };
+            if (hasBook)
+            {
+                bodyStack.Children.Add(RulesStudioChrome.MakeScopeBar(scopeBook, mine.Length, shared.Length, isBook =>
+                {
+                    scopeBook = isBook;
+                    SyncSelection(reset: true);
+                    RenderStudio();
+                }, dark));
+            }
+            else
+            {
+                bodyStack.Children.Add(new TextBlock
+                {
+                    Text = L10n.T("作用于全部书"),
+                    FontSize = 11.5,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    Margin = new Thickness(4, 0, 4, 2),
+                });
+            }
+
+            var listStack = new StackPanel { Spacing = 4 };
+            if (isCreating && activeDraft is not null)
+            {
+                string pendingSub = string.IsNullOrWhiteSpace(activeDraft.Find)
+                    ? L10n.T("在右侧填写查找与替换内容")
+                    : $"{activeDraft.Find} → {(string.IsNullOrEmpty(activeDraft.Replace) ? L10n.T("删掉") : activeDraft.Replace)}";
+                listStack.Children.Add(RulesStudioChrome.MakePendingDraftRow("新建替换规则（未保存）", pendingSub, dark, library.Prefs.Tint));
+            }
+
+            if (rules.Length == 0 && !isCreating)
+            {
+                listStack.Children.Add(new TextBlock
+                {
+                    Text = L10n.T("从右侧常用替换规则点「＋ 加上」，或点右上角「新建」自定义。"),
+                    FontSize = 11.5,
+                    LineHeight = 18,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(4, 6, 4, 6),
+                });
+            }
+            else
+            {
+                for (int i = 0; i < rules.Length; i++)
+                {
+                    int idx = i;
+                    var rule = rules[i];
+                    bool sel = !showsCommon && !isCreating && selectedRuleId == rule.Id;
+
+                    var info = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+                    info.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = FriendlyTitle(rule),
+                        FontFamily = new FontFamily(rule.Regex && FriendlyTitle(rule) == rule.Find ? YYFontFamily.Mono.WindowsFamily() : YYFontFamily.Sans.WindowsFamily()),
+                        FontSize = 12.5,
+                        FontWeight = sel ? FontWeights.SemiBold : FontWeights.Medium,
+                        Foreground = ThemeHelper.Brush(rule.Enabled ? p.T1 : p.T3),
+                        MaxLines = 1,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                    }));
+
+                    var subLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+                    subLine.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = string.IsNullOrEmpty(rule.Replace) ? $"→ {L10n.T("删掉")}" : $"→ {rule.Replace}",
+                        FontSize = 10.5,
+                        Foreground = ThemeHelper.Brush(rule.Enabled ? p.T2 : p.T3),
+                        MaxWidth = 96,
+                        MaxLines = 1,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    }));
+                    if (rule.Regex)
+                    {
+                        subLine.Children.Add(new Border
+                        {
+                            CornerRadius = new CornerRadius(4),
+                            Background = ThemeHelper.Brush(p.Inset),
+                            Padding = new Thickness(4, 1, 4, 1),
+                            Child = new TextBlock { Text = L10n.T("正则"), FontSize = 9.5, Foreground = ThemeHelper.Brush(p.T2) },
+                        });
+                    }
+                    if (rule.SpeechOnly)
+                    {
+                        subLine.Children.Add(new Border
+                        {
+                            CornerRadius = new CornerRadius(4),
+                            Background = ThemeHelper.Brush(p.Inset),
+                            Padding = new Thickness(4, 1, 4, 1),
+                            Child = new TextBlock { Text = L10n.T("只改朗读"), FontSize = 9.5, Foreground = ThemeHelper.Brush(p.T2) },
+                        });
+                    }
+                    info.Children.Add(subLine);
+
+                    listStack.Children.Add(RulesStudioChrome.MakeRuleListItem(
+                        selected: sel,
+                        enabled: rule.Enabled,
+                        leading: null,
+                        mainContent: info,
+                        onSelect: () =>
+                        {
+                            activeDraft = rule;
+                            selectedRuleId = rule.Id;
+                            showsCommon = false;
+                            RenderStudio();
+                        },
+                        onToggle: on =>
+                        {
+                            try
+                            {
+                                library.Core.SetReplaceRuleEnabled(rule.Id, on);
+                                if (activeDraft?.Id == rule.Id) activeDraft = activeDraft with { Enabled = on };
+                                NotifyRulesChanged();
+                                RenderLeft();
+                            }
+                            catch { }
+                        },
+                        onMoveUp: rules.Length > 1 && idx > 0 ? () => { MoveRule(rules, idx, idx - 1); NotifyRulesChanged(); RenderStudio(); } : null,
+                        onMoveDown: rules.Length > 1 && idx < rules.Length - 1 ? () => { MoveRule(rules, idx, idx + 1); NotifyRulesChanged(); RenderStudio(); } : null,
+                        onDelete: () => DeleteRule(rule),
+                        dark: dark,
+                        tint: library.Prefs.Tint,
+                        dragId: rules.Length > 1 ? rule.Id : null,
+                        onDropRule: srcId =>
+                        {
+                            int from = Array.FindIndex(rules, r => r.Id == srcId);
+                            if (from >= 0 && from != idx)
+                            {
+                                MoveRule(rules, from, idx);
+                                NotifyRulesChanged();
+                                RenderStudio();
+                            }
+                        }));
+                }
+            }
+
+            if (removedRules.Count > 0)
+            {
+                string msg = removedRules.Count == 1
+                    ? $"{L10n.T("已删除")} “{FriendlyTitle(removedRules[0])}”"
+                    : $"{L10n.T("已删除")} {removedRules.Count}";
+                listStack.Children.Add(RulesStudioChrome.MakeUndoBanner(msg, () =>
+                {
+                    foreach (var r in removedRules)
+                    {
+                        try { library.Core.RestoreReplaceRule(r.Id); } catch { }
+                    }
+                    string restoredId = removedRules[0].Id;
+                    removedRules.Clear();
+                    selectedRuleId = restoredId;
+                    NotifyRulesChanged();
+                    SyncSelection();
+                    RenderStudio();
+                }, dark, library.Prefs.Tint));
+            }
+
+            bodyStack.Children.Add(listStack);
+
+            if (hasBook && scopeBook && shared.Length > 0)
+            {
+                bodyStack.Children.Add(RulesStudioChrome.MakeCrossScopeHint(
+                    $"{L10n.T("全部书的")} {shared.Length} {L10n.T("条也在生效")}",
+                    () =>
+                    {
+                        scopeBook = false;
+                        SyncSelection(reset: true);
+                        RenderStudio();
+                    },
+                    dark,
+                    library.Prefs.Tint));
+            }
+
+            if (!string.IsNullOrEmpty(importNotice))
+            {
+                bodyStack.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = importNotice,
+                    FontSize = 11,
+                    Foreground = ThemeHelper.Brush(tint.Accent),
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(4, 2, 4, 0),
+                }));
+            }
+
+            if (rules.Length > 0)
+            {
+                bodyStack.Children.Add(new TextBlock
+                {
+                    Text = L10n.T("拖动或右键可调顺序，只改朗读的规则不动屏幕上的字。"),
+                    FontSize = 10.5,
+                    LineHeight = 16,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(4, 2, 4, 0),
+                });
+            }
+
+            var leftScroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = bodyStack,
+            };
+
+            var leftFoot = new Grid { ColumnSpacing = 6 };
+            leftFoot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            leftFoot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var commonBtn = YYChrome.MakeDialogButton(
+                L10n.T("＋ 常用规则"),
+                () =>
+                {
+                    showsCommon = true;
+                    RenderStudio();
+                },
+                dark,
+                library.Prefs.Tint,
+                kind: showsCommon ? "warm" : "secondary",
+                height: 32,
+                horizontalPadding: 10,
+                stretch: true);
+            leftFoot.Children.Add(commonBtn);
+
+            var importBtn = YYChrome.MakeDialogButton(
+                L10n.T("导入…"),
+                async () =>
+                {
+                    try
+                    {
+                        string? filePath = await NativePickerHelper.PickSingleFileAsync(GetActiveWindow(), [".json", ".txt"]);
+                        if (string.IsNullOrEmpty(filePath)) return;
+                        string raw = await File.ReadAllTextAsync(filePath);
+                        int count = ImportReplaceRulesFromJson(library, raw, (hasBook && scopeBook) ? bookId : null);
+                        if (count > 0)
+                        {
+                            importNotice = L10n.T($"已导入 {count} 条替换规则");
+                            NotifyRulesChanged();
+                            SyncSelection();
+                            RenderStudio();
+                        }
+                        else
+                        {
+                            importNotice = L10n.T("未在所选文件中识别到可用的替换规则（支持阅读 Legado 净化规则 JSON）。");
+                            RenderLeft();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        importNotice = $"{L10n.T("导入失败：")}{ex.Message}";
+                        RenderLeft();
+                    }
+                },
+                dark,
+                library.Prefs.Tint,
+                kind: "secondary",
+                height: 32,
+                horizontalPadding: 10);
+            ToolTipService.SetToolTip(importBtn, L10n.T("导入替换规则 JSON（支持阅读 Legado 净化规则）"));
+            Grid.SetColumn(importBtn, 1);
+            leftFoot.Children.Add(importBtn);
+
+            leftHost.Children.Clear();
+            leftHost.Children.Add(RulesStudioChrome.MakeColumnScaffold(header, leftScroll, leftFoot, dark, bottomLeftCorner: true));
+            L10n.ApplyTree(leftHost);
+        }
+
+        void RenderRightCommon()
+        {
+            previewCts?.Cancel();
+            triggerSaveShortcut = null;
+            var rules = ActiveRules(out _, out _);
+
+            var header = RulesStudioChrome.MakeRightHeader(
+                (hasBook && scopeBook) ? "加到这本书" : "加到全部书",
+                L10n.T("常用替换规则"),
+                () => dlgRef?.Hide(),
+                dark);
+
+            var group = new StackPanel { Spacing = 0 };
+            for (int i = 0; i < presets.Length; i++)
+            {
+                if (i > 0)
+                    group.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line), Opacity = 0.65, Margin = new Thickness(14, 0, 14, 0) });
+
+                var c = presets[i];
+                var existingMatch = rules.FirstOrDefault(r => r.Find == c.Rule.Find && r.Regex == c.Rule.Regex);
+                bool added = existingMatch is not null;
+                group.Children.Add(RulesStudioChrome.MakePresetRow(
+                    leading: null,
+                    title: c.Title,
+                    detail: c.Detail,
+                    added: added,
+                    onEditOrUse: () =>
+                    {
+                        if (existingMatch is not null)
+                        {
+                            activeDraft = existingMatch;
+                            selectedRuleId = existingMatch.Id;
+                        }
+                        else
+                        {
+                            activeDraft = c.Rule with { Id = "", Book = (hasBook && scopeBook) ? bookId : null, Enabled = true };
+                            selectedRuleId = null;
+                        }
+                        showsCommon = false;
+                        RenderStudio();
+                    },
+                    onAddDirect: () =>
+                    {
+                        try
+                        {
+                            var saved = library.Core.SaveReplaceRule(c.Rule with { Id = "", Book = (hasBook && scopeBook) ? bookId : null, Enabled = true });
+                            selectedRuleId = saved.Id;
+                            NotifyRulesChanged();
+                            RenderStudio();
+                        }
+                        catch { }
+                    },
+                    dark: dark,
+                    tint: library.Prefs.Tint));
+            }
+
+            var contentWrap = new Border
+            {
+                Padding = new Thickness(18, 14, 18, 16),
+                Child = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Background = ThemeHelper.Brush(p.Card),
+                    BorderBrush = ThemeHelper.Brush(p.Line),
+                    BorderThickness = new Thickness(1),
+                    Child = group,
+                },
+            };
+            var scroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = contentWrap,
+            };
+
+            var footer = new Grid { ColumnSpacing = 8 };
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            footer.Children.Add(new TextBlock
+            {
+                Text = L10n.T("点「使用」可在右侧修改内容后再保存"),
+                FontSize = 11.5,
+                Foreground = ThemeHelper.Brush(p.T3),
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+
+            var footBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            if (rules.Length > 0)
+            {
+                footBtns.Children.Add(YYChrome.MakeDialogButton(L10n.T("返回编辑"), () =>
+                {
+                    SyncSelection();
+                    showsCommon = false;
+                    RenderStudio();
+                }, dark, library.Prefs.Tint, kind: "secondary", height: 32, horizontalPadding: 14));
+            }
+            footBtns.Children.Add(YYChrome.MakeDialogButton(L10n.T("好了"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, kind: "primary", height: 32, horizontalPadding: 18));
+            Grid.SetColumn(footBtns, 1);
+            footer.Children.Add(footBtns);
+
+            rightHost.Children.Clear();
+            rightHost.Children.Add(RulesStudioChrome.MakeColumnScaffold(header, scroll, footer, dark, bottomRightCorner: true));
+            L10n.ApplyTree(rightHost);
+        }
+
+        void RenderRightEditor(ReplaceRule initial, bool flashSavedOnMount = false)
+        {
+            previewCts?.Cancel();
             bool isNew = string.IsNullOrEmpty(initial.Id);
             var draft = initial;
-            var root = new StackPanel { Spacing = 10, Padding = new Thickness(22, 18, 22, 18) };
-            root.Children.Add(YYChrome.MakeDialogHeader(isNew ? "添加规则" : "编辑规则", bookTitle, () => { subMode = "list"; RenderHost(); }, dark, titleSize: 18));
+            RulePreview? lastPreview = null;
+
+            var currentRules = ActiveRules(out _, out _);
+            int curIdx = isNew ? -1 : Array.FindIndex(currentRules, r => r.Id == initial.Id);
+            FrameworkElement? priorityControls = (!isNew && curIdx >= 0 && currentRules.Length > 1)
+                ? RulesStudioChrome.MakePriorityControls(
+                    curIdx > 0 ? () => { MoveRule(currentRules, curIdx, curIdx - 1); NotifyRulesChanged(); RenderStudio(); } : null,
+                    curIdx < currentRules.Length - 1 ? () => { MoveRule(currentRules, curIdx, curIdx + 1); NotifyRulesChanged(); RenderStudio(); } : null,
+                    dark)
+                : null;
+
+            string headerTitle = isNew ? L10n.T("新建替换规则") : FriendlyTitle(draft);
+            var header = RulesStudioChrome.MakeRightHeader(
+                headerTitle,
+                hasBook ? bookTitle : null,
+                () => dlgRef?.Hide(),
+                dark,
+                skipTitleL10n: !isNew,
+                trailingActions: priorityControls);
 
             var findBox = new TextBox
             {
-                Header = "查找",
+                Header = L10n.T("查找"),
                 Text = draft.Find,
-                PlaceholderText = "要换掉的字",
+                PlaceholderText = L10n.T("要换掉的字"),
                 FontFamily = new FontFamily(draft.Regex ? YYFontFamily.Mono.WindowsFamily() : YYFontFamily.Sans.WindowsFamily()),
             };
             var replaceBox = new TextBox
             {
-                Header = "替换为",
+                Header = L10n.T("替换为"),
                 Text = draft.Replace,
-                PlaceholderText = "留空就是删掉",
+                PlaceholderText = L10n.T("留空就是删掉"),
                 FontFamily = new FontFamily(draft.Regex ? YYFontFamily.Mono.WindowsFamily() : YYFontFamily.Sans.WindowsFamily()),
             };
-            root.Children.Add(findBox);
-            root.Children.Add(replaceBox);
 
-            var optStack = new StackPanel { Spacing = 8 };
+            var optStack = new StackPanel { Spacing = 10 };
             var regexRow = new Grid();
-            regexRow.Children.Add(new TextBlock { Text = "正则表达式", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeHelper.Brush(p.T1) });
+            regexRow.Children.Add(new TextBlock { Text = L10n.T("正则表达式"), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeHelper.Brush(p.T1) });
             var regexSw = new ToggleSwitch { IsOn = draft.Regex, MinWidth = 0, OnContent = "", OffContent = "", HorizontalAlignment = HorizontalAlignment.Right };
             regexRow.Children.Add(regexSw);
             optStack.Children.Add(regexRow);
 
-            var whereRow = new Grid();
-            whereRow.Children.Add(new TextBlock { Text = "改哪里", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeHelper.Brush(p.T1) });
-            var whereBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right };
-            var bothBtn = new Button { Content = "显示和朗读", Height = 25, MinHeight = 25, FontSize = 11 };
-            var speechBtn = new Button { Content = "只改朗读", Height = 25, MinHeight = 25, FontSize = 11 };
-            whereBtns.Children.Add(bothBtn);
-            whereBtns.Children.Add(speechBtn);
-            whereRow.Children.Add(whereBtns);
+            var whereRow = new Grid { ColumnSpacing = 8 };
+            whereRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            whereRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            whereRow.Children.Add(new TextBlock { Text = L10n.T("改哪里"), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeHelper.Brush(p.T1) });
+            var whereHost = new Border();
+            Grid.SetColumn(whereHost, 1);
+            whereRow.Children.Add(whereHost);
             optStack.Children.Add(whereRow);
 
-            var scopeRow = new Grid();
-            scopeRow.Children.Add(new TextBlock { Text = "用于", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeHelper.Brush(p.T1) });
-            var scopeBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right };
-            var thisBookBtn = new Button { Content = "这本书", Height = 25, MinHeight = 25, FontSize = 11 };
-            var allBookBtn = new Button { Content = "全部书", Height = 25, MinHeight = 25, FontSize = 11 };
-            scopeBtns.Children.Add(thisBookBtn);
-            scopeBtns.Children.Add(allBookBtn);
-            scopeRow.Children.Add(scopeBtns);
-            optStack.Children.Add(scopeRow);
-
-            root.Children.Add(new Border
+            var scopeHost = new Border();
+            if (hasBook)
             {
-                CornerRadius = new CornerRadius(12),
+                var scopeRow = new Grid { ColumnSpacing = 8 };
+                scopeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                scopeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                scopeRow.Children.Add(new TextBlock { Text = L10n.T("用于"), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeHelper.Brush(p.T1) });
+                Grid.SetColumn(scopeHost, 1);
+                scopeRow.Children.Add(scopeHost);
+                optStack.Children.Add(scopeRow);
+            }
+
+            var optionsCard = new Border
+            {
+                CornerRadius = new CornerRadius(8),
                 Background = ThemeHelper.Brush(p.Card),
                 BorderBrush = ThemeHelper.Brush(p.Line),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 8, 12, 8),
+                Padding = new Thickness(14, 10, 14, 10),
                 Child = optStack,
-            });
+            };
 
-            // Live Preview Card (1:1 ReplaceRules.swift:520-578)
             var previewHost = new StackPanel { Spacing = 6 };
-            root.Children.Add(new Border
+            var previewCard = new Border
             {
-                CornerRadius = new CornerRadius(12),
+                CornerRadius = new CornerRadius(8),
                 Background = ThemeHelper.Brush(p.Card),
                 BorderBrush = ThemeHelper.Brush(p.Line),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 10, 12, 10),
+                Padding = new Thickness(14, 10, 14, 12),
                 Child = previewHost,
-            });
-
-            var errTb = new TextBlock { FontSize = 11.5, Foreground = ThemeHelper.Brush(p.Danger), Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap };
-            root.Children.Add(errTb);
-
-            var saveBtn = new Button
-            {
-                Style = (Style)Application.Current.Resources["YYFluentSoftAccentButtonStyle"],
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                Height = 34,
-                Content = "保存",
             };
-            root.Children.Add(saveBtn);
+
+            var errTb = new TextBlock
+            {
+                FontSize = 11.5,
+                Foreground = ThemeHelper.Brush(p.Danger),
+                Visibility = Visibility.Collapsed,
+                TextWrapping = TextWrapping.Wrap,
+            };
+
+            Action resetSaveVisual = () => { };
+            Action flashSaveVisual = () => { };
+            Button saveBtn = null!;
+
+            void UpdateSaveEnabled()
+            {
+                bool valid = !string.IsNullOrEmpty(draft.Find) && string.IsNullOrEmpty(lastPreview?.Error);
+                saveBtn.IsEnabled = valid;
+            }
+
+            void MarkDraftDirty()
+            {
+                activeDraft = draft;
+                errTb.Visibility = Visibility.Collapsed;
+                resetSaveVisual();
+                UpdateSaveEnabled();
+            }
+
+            void PerformSave()
+            {
+                if (string.IsNullOrEmpty(draft.Find)) return;
+                try
+                {
+                    var saved = library.Core.SaveReplaceRule(draft);
+                    if (hasBook) scopeBook = saved.Book is not null;
+                    activeDraft = saved;
+                    selectedRuleId = saved.Id;
+                    NotifyRulesChanged();
+                    if (isNew)
+                    {
+                        RenderLeft();
+                        RenderRightEditor(saved, flashSavedOnMount: true);
+                    }
+                    else
+                    {
+                        draft = saved;
+                        RenderLeft();
+                        flashSaveVisual();
+                    }
+                }
+                catch (CoreException.Invalid inv) { errTb.Text = inv.detail; errTb.Visibility = Visibility.Visible; }
+                catch (Exception ex) { errTb.Text = ex.Message; errTb.Visibility = Visibility.Visible; }
+            }
+
+            var (sBtn, flashSaved, resetSaved) = RulesStudioChrome.MakeSaveButtonWithFeedback("保存", PerformSave, dark, library.Prefs.Tint);
+            saveBtn = sBtn;
+            flashSaveVisual = flashSaved;
+            resetSaveVisual = resetSaved;
+            triggerSaveShortcut = PerformSave;
+
+            var previewWrap = new Border
+            {
+                Padding = new Thickness(18, 12, 18, 10),
+                Child = previewCard,
+            };
+
+            var formStack = new StackPanel { Spacing = 12, Padding = new Thickness(18, 10, 18, 14) };
+            formStack.Children.Add(findBox);
+            formStack.Children.Add(replaceBox);
+            formStack.Children.Add(optionsCard);
+            formStack.Children.Add(errTb);
+
+            var bodyScroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = formStack,
+            };
+
+            var bodyPane = new Grid();
+            bodyPane.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            bodyPane.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1) });
+            bodyPane.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            Grid.SetRow(previewWrap, 0);
+            bodyPane.Children.Add(previewWrap);
+            var previewSep = new Border { Background = ThemeHelper.Brush(p.Line), Opacity = 0.6 };
+            Grid.SetRow(previewSep, 1);
+            bodyPane.Children.Add(previewSep);
+            Grid.SetRow(bodyScroll, 2);
+            bodyPane.Children.Add(bodyScroll);
+
+            var footer = new Grid { ColumnSpacing = 8 };
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             if (!isNew)
             {
-                var delBtn = new Button
+                var delBtn = YYChrome.MakeSettingsActionButton("删掉这条规则", () => DeleteRule(draft), dark, destructive: true);
+                delBtn.HorizontalAlignment = HorizontalAlignment.Left;
+                footer.Children.Add(delBtn);
+            }
+            else
+            {
+                footer.Children.Add(new TextBlock
                 {
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    Background = new SolidColorBrush(Colors.Transparent),
-                    BorderThickness = new Thickness(0),
-                    Foreground = ThemeHelper.Brush(p.Danger),
+                    Text = L10n.T("保存后即刻生效"),
                     FontSize = 11.5,
-                    Content = "删掉这条规则",
-                };
-                delBtn.Click += (_, _) =>
-                {
-                    try
-                    {
-                        library.Core.DeleteReplaceRule(draft.Id);
-                        NotifyRulesChanged();
-                        removedRules = [draft];
-                        removedToken = Guid.NewGuid();
-                        TriggerUndoExpiry(removedToken);
-                        subMode = "list";
-                        RenderHost();
-                    }
-                    catch (Exception ex) { errTb.Text = ex.Message; errTb.Visibility = Visibility.Visible; }
-                };
-                root.Children.Add(delBtn);
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
             }
 
-            void RefreshOptionPills()
+            var footRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            footRight.Children.Add(YYChrome.MakeDialogButton(L10n.T("关闭"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, kind: "secondary", height: 32, horizontalPadding: 14));
+            footRight.Children.Add(saveBtn);
+            Grid.SetColumn(footRight, 1);
+            footer.Children.Add(footRight);
+
+            void RefreshOptionControls()
             {
-                bothBtn.Style = (Style)Application.Current.Resources[!draft.SpeechOnly ? "YYFluentSoftAccentButtonStyle" : "YYFluentButtonStyle"];
-                speechBtn.Style = (Style)Application.Current.Resources[draft.SpeechOnly ? "YYFluentSoftAccentButtonStyle" : "YYFluentButtonStyle"];
-                thisBookBtn.Style = (Style)Application.Current.Resources[draft.Book is not null ? "YYFluentSoftAccentButtonStyle" : "YYFluentButtonStyle"];
-                allBookBtn.Style = (Style)Application.Current.Resources[draft.Book is null ? "YYFluentSoftAccentButtonStyle" : "YYFluentButtonStyle"];
+                whereHost.Child = YYChrome.MakeSegmentedBar(
+                    [("both", "显示和朗读"), ("speech", "只改朗读")],
+                    draft.SpeechOnly ? "speech" : "both",
+                    val =>
+                    {
+                        draft = draft with { SpeechOnly = val == "speech" };
+                        MarkDraftDirty();
+                        SchedulePreview(immediate: true);
+                    },
+                    dark,
+                    fontSize: 11.5,
+                    height: 28);
+
+                if (hasBook)
+                {
+                    scopeHost.Child = YYChrome.MakeSegmentedBar(
+                        [("book", "这本书"), ("all", "全部书")],
+                        draft.Book is not null ? "book" : "all",
+                        val =>
+                        {
+                            draft = draft with { Book = val == "book" ? bookId : null };
+                            MarkDraftDirty();
+                        },
+                        dark,
+                        fontSize: 11.5,
+                        height: 28);
+                }
+
                 findBox.FontFamily = new FontFamily(draft.Regex ? YYFontFamily.Mono.WindowsFamily() : YYFontFamily.Sans.WindowsFamily());
                 replaceBox.FontFamily = new FontFamily(draft.Regex ? YYFontFamily.Mono.WindowsFamily() : YYFontFamily.Sans.WindowsFamily());
             }
 
             void RenderPreview(RulePreview? pv)
             {
+                lastPreview = pv;
                 previewHost.Children.Clear();
-                saveBtn.IsEnabled = !string.IsNullOrEmpty(draft.Find) && string.IsNullOrEmpty(pv?.Error);
+                UpdateSaveEnabled();
 
-                var top = new Grid();
+                var top = new Grid { ColumnSpacing = 8 };
+                top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
                 if (!string.IsNullOrEmpty(pv?.Error))
                 {
-                    top.Children.Add(new TextBlock { Text = pv.Error, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.Danger), TextWrapping = TextWrapping.Wrap });
+                    top.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = pv.Error,
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeHelper.Brush(p.Danger),
+                        TextWrapping = TextWrapping.Wrap,
+                    }));
                 }
-                else if (pv is not null && !string.IsNullOrEmpty(draft.Find))
+                else if (hasBook && pv is not null && !string.IsNullOrEmpty(draft.Find))
                 {
-                    string cntText = pv.Count == 0 ? "这本书里没有找到" : $"这本书里有 {pv.Count}{(pv.More ? "+" : "")} 处";
-                    top.Children.Add(new TextBlock { Text = cntText, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
+                    string cntText = pv.Count == 0
+                        ? L10n.T("这本书里没有找到")
+                        : L10n.T($"这本书里有 {pv.Count}{(pv.More ? "+" : "")} 处");
+                    top.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = cntText,
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeHelper.Brush(p.T1),
+                    }));
                     if (pv.First is RuleSample fst)
                     {
                         string? chap = fst.Section < (detail?.Sections.Length ?? 0) ? detail!.Sections[fst.Section].Title : null;
-                        string loc = string.IsNullOrWhiteSpace(chap) ? "第 1 处" : $"第 1 处 · {chap}";
-                        top.Children.Add(new TextBlock { Text = loc, FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), HorizontalAlignment = HorizontalAlignment.Right, MaxWidth = 200, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis });
+                        string loc = string.IsNullOrWhiteSpace(chap) ? L10n.T("第 1 处") : $"{L10n.T("第 1 处")} · {chap}";
+                        var locTb = L10n.Skip(new TextBlock
+                        {
+                            Text = loc,
+                            FontSize = 10.5,
+                            Foreground = ThemeHelper.Brush(p.T3),
+                            MaxWidth = 220,
+                            MaxLines = 1,
+                            TextTrimming = TextTrimming.CharacterEllipsis,
+                            VerticalAlignment = VerticalAlignment.Center,
+                        });
+                        Grid.SetColumn(locTb, 1);
+                        top.Children.Add(locTb);
                     }
                 }
                 else
                 {
-                    top.Children.Add(new TextBlock { Text = "预览", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
+                    top.Children.Add(new TextBlock
+                    {
+                        Text = L10n.T(hasBook ? "实时预览" : "全局替换规则"),
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeHelper.Brush(p.T1),
+                    });
                 }
                 previewHost.Children.Add(top);
 
-                if (pv?.First is RuleSample sample && string.IsNullOrEmpty(pv.Error))
+                if (hasBook && pv?.First is RuleSample sample && string.IsNullOrEmpty(pv.Error))
                 {
                     Grid MakeSampleRow(string label, bool isBefore)
                     {
                         var g = new Grid { ColumnSpacing = 8 };
                         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                        g.Children.Add(new TextBlock { Text = label, FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), Margin = new Thickness(0, 2, 0, 0) });
+                        g.Children.Add(new TextBlock { Text = L10n.T(label), FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), Margin = new Thickness(0, 2, 0, 0) });
 
-                        var tb = new TextBlock
+                        var tb = L10n.Skip(new TextBlock
                         {
                             FontFamily = new FontFamily(YYFontFamily.Serif.WindowsFamily()),
-                            FontSize = 12,
+                            FontSize = 12.5,
                             Foreground = ThemeHelper.Brush(p.T1),
                             TextWrapping = TextWrapping.Wrap,
-                            LineHeight = 19,
-                        };
+                            LineHeight = 20,
+                        });
                         if (!string.IsNullOrEmpty(sample.Lead)) tb.Inlines.Add(new Run { Text = sample.Lead });
                         if (isBefore)
                         {
@@ -713,7 +956,7 @@ public static class BookToolsDialogs
                         {
                             tb.Inlines.Add(new Run
                             {
-                                Text = string.IsNullOrEmpty(sample.Replaced) ? "（已删）" : sample.Replaced,
+                                Text = string.IsNullOrEmpty(sample.Replaced) ? L10n.T("（已删）") : sample.Replaced,
                                 Foreground = ThemeHelper.Brush(tint.Accent),
                                 FontWeight = FontWeights.SemiBold,
                             });
@@ -731,7 +974,7 @@ public static class BookToolsDialogs
                     {
                         previewHost.Children.Add(new TextBlock
                         {
-                            Text = "屏幕上还是改前的样子，只有朗读按改后的读",
+                            Text = L10n.T("屏幕上还是改前的样子，只有朗读按改后的读"),
                             FontSize = 10.5,
                             Foreground = ThemeHelper.Brush(p.T3),
                         });
@@ -739,18 +982,29 @@ public static class BookToolsDialogs
                 }
                 else if (string.IsNullOrEmpty(pv?.Error))
                 {
-                    previewHost.Children.Add(new TextBlock
+                    string hint = !hasBook
+                        ? (string.IsNullOrEmpty(draft.Find)
+                            ? L10n.T("作用于全部书；在任意书的阅读页打开可实时预览本书命中。")
+                            : $"{draft.Find}  →  {(string.IsNullOrEmpty(draft.Replace) ? L10n.T("（删掉）") : draft.Replace)}")
+                        : (string.IsNullOrEmpty(draft.Find) ? L10n.T("写好要查找的字，这里马上显示改前改后") : L10n.T("没有可以预览的地方"));
+                    previewHost.Children.Add(L10n.Skip(new TextBlock
                     {
-                        Text = string.IsNullOrEmpty(draft.Find) ? "写好要查找的字，这里马上显示改前改后" : "没有可以预览的地方",
-                        FontSize = 11,
+                        Text = hint,
+                        FontSize = 11.5,
                         Foreground = ThemeHelper.Brush(p.T3),
-                    });
+                        TextWrapping = TextWrapping.Wrap,
+                    }));
                 }
             }
 
             void SchedulePreview(bool immediate = false)
             {
                 previewCts?.Cancel();
+                if (!hasBook)
+                {
+                    RenderPreview(null);
+                    return;
+                }
                 var cts = new CancellationTokenSource();
                 previewCts = cts;
                 var snap = draft;
@@ -758,141 +1012,57 @@ public static class BookToolsDialogs
                 {
                     if (!immediate)
                     {
-                        try { await Task.Delay(250, cts.Token); } catch { return; }
+                        try { await Task.Delay(220, cts.Token); } catch { return; }
                     }
                     if (cts.IsCancellationRequested) return;
                     RulePreview? res = null;
                     if (!string.IsNullOrEmpty(snap.Find))
                     {
-                        try { res = library.Core.PreviewReplaceRule(bookId, snap); } catch { }
+                        try { res = library.Core.PreviewReplaceRule(bookId!, snap); } catch { }
                     }
-                    host.DispatcherQueue?.TryEnqueue(() =>
+                    shell.DispatcherQueue?.TryEnqueue(() =>
                     {
                         if (!cts.IsCancellationRequested) RenderPreview(res);
                     });
                 });
             }
 
-            findBox.TextChanged += (_, _) => { draft = draft with { Find = findBox.Text }; SchedulePreview(); };
-            replaceBox.TextChanged += (_, _) => { draft = draft with { Replace = replaceBox.Text }; SchedulePreview(); };
-            regexSw.Toggled += (_, _) => { draft = draft with { Regex = regexSw.IsOn }; RefreshOptionPills(); SchedulePreview(immediate: true); };
-            bothBtn.Click += (_, _) => { draft = draft with { SpeechOnly = false }; RefreshOptionPills(); SchedulePreview(immediate: true); };
-            speechBtn.Click += (_, _) => { draft = draft with { SpeechOnly = true }; RefreshOptionPills(); SchedulePreview(immediate: true); };
-            thisBookBtn.Click += (_, _) => { draft = draft with { Book = bookId }; RefreshOptionPills(); };
-            allBookBtn.Click += (_, _) => { draft = draft with { Book = null }; RefreshOptionPills(); };
+            findBox.TextChanged += (_, _) => { draft = draft with { Find = findBox.Text }; MarkDraftDirty(); SchedulePreview(); };
+            replaceBox.TextChanged += (_, _) => { draft = draft with { Replace = replaceBox.Text }; MarkDraftDirty(); SchedulePreview(); };
+            regexSw.Toggled += (_, _) => { draft = draft with { Regex = regexSw.IsOn }; MarkDraftDirty(); RefreshOptionControls(); SchedulePreview(immediate: true); };
 
-            saveBtn.Click += (_, _) =>
-            {
-                if (string.IsNullOrEmpty(draft.Find)) return;
-                try
-                {
-                    var saved = library.Core.SaveReplaceRule(draft);
-                    scopeBook = saved.Book is not null;
-                    NotifyRulesChanged();
-                    subMode = "list";
-                    RenderHost();
-                }
-                catch (CoreException.Invalid inv) { errTb.Text = inv.detail; errTb.Visibility = Visibility.Visible; }
-                catch (Exception ex) { errTb.Text = ex.Message; errTb.Visibility = Visibility.Visible; }
-            };
-
-            RefreshOptionPills();
+            RefreshOptionControls();
             RenderPreview(null);
             if (!string.IsNullOrEmpty(draft.Find)) SchedulePreview(immediate: true);
 
-            return root;
+            rightHost.Children.Clear();
+            rightHost.Children.Add(RulesStudioChrome.MakeColumnScaffold(header, bodyPane, footer, dark, bottomRightCorner: true));
+            L10n.ApplyTree(rightHost);
+            if (flashSavedOnMount) flashSaveVisual();
         }
 
-        // ---------- Sub-view: Common Presets (1:1 reader-rules-common/1.png) ----------
-        UIElement BuildCommonView()
+        void RenderStudio()
         {
-            ReplaceRule[] existing;
-            try { existing = library.Core.ReplaceRules(scopeBook ? bookId : null); } catch { existing = []; }
-
-            var root = new StackPanel { Spacing = 12, Padding = new Thickness(22, 18, 22, 18) };
-            root.Children.Add(YYChrome.MakeDialogHeader(
-                scopeBook ? "加到这本书" : "加到全部书",
-                scopeBook ? bookTitle : null,
-                () => { subMode = "list"; RenderHost(); },
-                dark,
-                titleSize: 18));
-
-            var group = new StackPanel { Spacing = 0 };
-            CommonRule[] presets;
-            try { presets = library.Core.CommonReplaceRules(); } catch { presets = []; }
-
-            for (int i = 0; i < presets.Length; i++)
-            {
-                if (i > 0) group.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(14, 0, 14, 0) });
-                var c = presets[i];
-                bool added = existing.Any(r => r.Find == c.Rule.Find && r.Regex == c.Rule.Regex);
-
-                var row = new Grid { Padding = new Thickness(14, 11, 14, 11), ColumnSpacing = 12 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                var meta = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-                meta.Children.Add(new TextBlock { Text = c.Title, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
-                meta.Children.Add(new TextBlock { Text = c.Detail, FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T3), TextWrapping = TextWrapping.Wrap });
-                row.Children.Add(meta);
-
-                var addBtn = new Button
-                {
-                    Height = 28,
-                    MinHeight = 28,
-                    Padding = new Thickness(12, 0, 12, 0),
-                    CornerRadius = new CornerRadius(14),
-                    Background = ThemeHelper.Brush(added ? p.Inset : p.Card),
-                    BorderBrush = ThemeHelper.Brush(p.Line),
-                    BorderThickness = new Thickness(added ? 0 : 0.75),
-                    Foreground = ThemeHelper.Brush(added ? p.T3 : tint.Accent),
-                    FontWeight = FontWeights.SemiBold,
-                    FontSize = 11.5,
-                    IsEnabled = !added,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    UseSystemFocusVisuals = false,
-                    Content = added ? "✓ 已加上" : "＋ 加上",
-                };
-                addBtn.Click += (_, _) =>
-                {
-                    try
-                    {
-                        library.Core.SaveReplaceRule(c.Rule with { Id = "", Book = scopeBook ? bookId : null, Enabled = true });
-                        NotifyRulesChanged();
-                        RenderHost();
-                    }
-                    catch { }
-                };
-                Grid.SetColumn(addBtn, 1);
-                row.Children.Add(addBtn);
-                group.Children.Add(row);
-            }
-
-            root.Children.Add(new ScrollViewer
-            {
-                MaxHeight = 360,
-                Content = new Border
-                {
-                    CornerRadius = new CornerRadius(12),
-                    Background = ThemeHelper.Brush(p.Card),
-                    BorderBrush = ThemeHelper.Brush(p.Line),
-                    BorderThickness = new Thickness(0.75),
-                    Child = group,
-                },
-            });
-
-            var footRow = new Grid { Margin = new Thickness(2, 2, 0, 0) };
-            footRow.Children.Add(new TextBlock { Text = "加完还能改、能关", FontSize = 12, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center });
-            var okBtn = YYChrome.MakeDialogButton("好了", () => { subMode = "list"; RenderHost(); }, dark, library.Prefs.Tint, "warm", height: 36, horizontalPadding: 20);
-            okBtn.HorizontalAlignment = HorizontalAlignment.Right;
-            footRow.Children.Add(okBtn);
-            root.Children.Add(footRow);
-            return root;
+            RenderLeft();
+            if (showsCommon || activeDraft is null)
+                RenderRightCommon();
+            else
+                RenderRightEditor(activeDraft);
         }
 
-        RenderHost();
+        SyncSelection(reset: true);
+        RenderStudio();
 
-        dlgRef = YYChrome.CreateFluentDialog(xamlRoot, dark, 472, host, tint: library.Prefs.Tint);
+        dlgRef = YYChrome.CreateFluentDialog(xamlRoot, dark, RulesStudioChrome.StudioWidth, shell, maxHeight: RulesStudioChrome.StudioHeight + 24, tint: library.Prefs.Tint);
+        dlgRef.PreviewKeyDown += (_, e) =>
+        {
+            bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
+            if (ctrl && e.Key == VirtualKey.Enter && triggerSaveShortcut is not null)
+            {
+                triggerSaveShortcut();
+                e.Handled = true;
+            }
+        };
         await dlgRef.ShowSafeAsync(library.Prefs.Tint);
         previewCts?.Cancel();
         return anyChanged;

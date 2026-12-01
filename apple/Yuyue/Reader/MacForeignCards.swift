@@ -10,7 +10,7 @@ struct WordCard: View {
     let readerHeight: CGFloat
     private let tint = YYTint.standard
     /// 完整释义 of an MDict entry, open under the short meaning.
-    @AppStorage(ForeignPrefs.definitionHeightKey) private var definitionHeight = ForeignPrefs.defaultDefinitionHeight
+    @AppStorage(ForeignPrefs.definitionTallKey) private var definitionTall = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -27,6 +27,18 @@ struct WordCard: View {
                     }
                 }
                 Spacer(minLength: 8)
+                if model.fullDefinitionShown, lookup.html != nil {
+                    Button {
+                        withAnimation(YYMotion.quick) { definitionTall.toggle() }
+                    } label: {
+                        Image(systemName: definitionTall ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .font(.yy(size: 11, weight: .medium)).foregroundStyle(YYColor.t2)
+                            .frame(width: 28, height: 28).background(YYColor.inset, in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .help(definitionTall ? String(localized: "恢复适中高度") : String(localized: "展开更高释义"))
+                    .accessibilityLabel(definitionTall ? Text("恢复适中高度") : Text("展开更高释义"))
+                }
                 Button { model.say(lookup.word) } label: {
                     Image(systemName: "headphones").font(.yy(size: 12, weight: .medium)).foregroundStyle(YYColor.t1)
                         .frame(width: 28, height: 28).background(YYColor.inset, in: .circle)
@@ -35,7 +47,7 @@ struct WordCard: View {
                 .help("再读一遍")
             }
             if model.fullDefinitionShown, let html = lookup.html {
-                DictEntryView(html: html, maxHeight: ForeignPrefs.definitionHeight(definitionHeight, in: readerHeight))
+                DictEntryView(html: html, maxHeight: ForeignPrefs.definitionHeight(tall: definitionTall, in: readerHeight, isPhone: false))
                     .id(lookup.id)
                     .padding(.top, 8)
             } else {

@@ -8,7 +8,7 @@ struct PhoneWordCard: View {
     let model: ReaderModel
     let lookup: WordLookup
     let readerHeight: CGFloat
-    @AppStorage(ForeignPrefs.definitionHeightKey) private var definitionHeight = ForeignPrefs.defaultDefinitionHeight
+    @AppStorage(ForeignPrefs.definitionTallKey) private var definitionTall = false
     private let tint = YYTint.standard
 
     @State private var dismissY: CGFloat = 0
@@ -25,6 +25,29 @@ struct PhoneWordCard: View {
         // the entry almost unmoved.
         let dismissDrag = PhoneCardDismiss.gesture(dragY: $dismissY, dismiss: { model.closeLookup() })
         VStack(alignment: .leading, spacing: YYUI.s(6)) {
+            if model.fullDefinitionShown, lookup.html != nil {
+                Button {
+                    withAnimation(YYMotion.layout) { definitionTall.toggle() }
+                } label: {
+                    Capsule()
+                        .fill(YYColor.t3.opacity(0.32))
+                        .frame(width: 36, height: 4)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, YYUI.s(4))
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 16).onEnded { value in
+                        if value.translation.height < -24, !definitionTall {
+                            withAnimation(YYMotion.layout) { definitionTall = true }
+                        } else if value.translation.height > 24, definitionTall {
+                            withAnimation(YYMotion.layout) { definitionTall = false }
+                        }
+                    }
+                )
+                .accessibilityLabel(definitionTall ? Text("恢复适中高度") : Text("展开更高释义"))
+            }
             VStack(alignment: .leading, spacing: YYUI.s(6)) {
                 HStack(alignment: .top, spacing: YYUI.s(8)) {
                     (head + pron)
@@ -59,7 +82,7 @@ struct PhoneWordCard: View {
             .contentShape(.rect)
             .gesture(dismissDrag)
             if model.fullDefinitionShown, let html = lookup.html {
-                DictEntryView(html: html, maxHeight: ForeignPrefs.definitionHeight(definitionHeight, in: readerHeight))
+                DictEntryView(html: html, maxHeight: ForeignPrefs.definitionHeight(tall: definitionTall, in: readerHeight, isPhone: true))
                     .id(lookup.id)
                     .transition(.opacity)
             }
@@ -226,6 +249,7 @@ struct PhoneMDictList: View {
     @State private var picking = false
     @State private var importing: String?
     @State private var failed: String?
+    @AppStorage(ForeignPrefs.expandDefinitionKey) private var expandDefinition = false
     private let tint = YYTint.standard
 
     var body: some View {
@@ -282,6 +306,11 @@ struct PhoneMDictList: View {
             .disabled(importing != nil)
             if let failed {
                 Text(failed).font(YYUI.font(10.5)).foregroundStyle(YYColor.danger).padding(.vertical, YYUI.s(6))
+            }
+            if !list.isEmpty {
+                YYRow(title: String(localized: "点词时展开完整释义")) {
+                    YYSwitch(isOn: $expandDefinition, label: String(localized: "点词时展开完整释义"))
+                }
             }
         }
         .onAppear(perform: reload)

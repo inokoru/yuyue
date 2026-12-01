@@ -99,12 +99,12 @@ object ForeignPrefs {
     const val GLOSS_VOCAB = "foreign.glossVocab"
     const val AI_TRANSLATE = "foreign.aiTranslate"
     const val EXPAND_DEFINITION = "foreign.expandDefinition"
-    const val DEFINITION_HEIGHT = "foreign.definitionHeightPercent"
-    const val DEFAULT_DEFINITION_HEIGHT = 45
-    val definitionHeightRange = 20..70
+    const val DEFINITION_TALL = "foreign.definitionTall"
 
-    fun definitionHeight(readerHeight: Dp): Dp =
-        readerHeight * (Prefs.int(DEFINITION_HEIGHT, DEFAULT_DEFINITION_HEIGHT).coerceIn(definitionHeightRange) / 100f)
+    fun definitionHeight(readerHeight: Dp, tall: Boolean): Dp {
+        val hardMax = (readerHeight - 150.dp).coerceAtLeast(120.dp)
+        return (readerHeight * if (tall) 0.68f else 0.42f).coerceIn(120.dp, hardMax)
+    }
 
     /** 点词时读出来. */
     val speaks get() = Prefs.bool(SPEAK, true)
@@ -412,7 +412,7 @@ fun WordCardHost(model: ReaderModel) {
             WordCardBody(
                 model,
                 lookup,
-                definitionHeight = ForeignPrefs.definitionHeight(maxHeight),
+                readerHeight = maxHeight,
                 modifier = Modifier
                     .heightIn(max = maxCardHeight)
                     .onSizeChanged {
@@ -432,7 +432,6 @@ fun WordCard(model: ReaderModel, lookup: WordLookup) {
     var cardHeightPx by remember { mutableIntStateOf(0) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val maxCardHeight = (maxHeight - 68.dp).coerceAtLeast(0.dp)
-        val definitionHeight = ForeignPrefs.definitionHeight(maxHeight)
         val top = (lookup.rect?.y ?: 200.0).toFloat().dp
         val bottom = (lookup.rect?.let { it.y + it.height } ?: 220.0).toFloat().dp
         val measuredDp = if (cardHeightPx > 0) with(density) { cardHeightPx.toDp() } else 210.dp
@@ -446,7 +445,7 @@ fun WordCard(model: ReaderModel, lookup: WordLookup) {
             WordCardBody(
                 model,
                 lookup,
-                definitionHeight = definitionHeight,
+                readerHeight = maxHeight,
                 modifier = Modifier
                     .heightIn(max = maxCardHeight)
                     .onSizeChanged { cardHeightPx = it.height },
@@ -456,16 +455,32 @@ fun WordCard(model: ReaderModel, lookup: WordLookup) {
 }
 
 @Composable
-private fun WordCardBody(model: ReaderModel, lookup: WordLookup, definitionHeight: Dp, modifier: Modifier = Modifier) {
+private fun WordCardBody(model: ReaderModel, lookup: WordLookup, readerHeight: Dp, modifier: Modifier = Modifier) {
     val tint = YY.tint
     val shape = RoundedCornerShape(14.dp)
     var full by remember(lookup.id) { mutableStateOf(lookup.html != null && Prefs.bool(ForeignPrefs.EXPAND_DEFINITION, false)) }
+    var tall by remember { mutableStateOf(Prefs.bool(ForeignPrefs.DEFINITION_TALL, false)) }
+    val definitionHeight = ForeignPrefs.definitionHeight(readerHeight, tall)
     Column(
         Modifier.padding(horizontal = 16.dp).widthIn(max = 340.dp).fillMaxWidth()
             .then(modifier)
             .shadow(16.dp, shape).clip(shape).background(YY.c.card).border(0.5.dp, YY.c.line, shape)
-            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
+            .padding(start = 16.dp, end = 16.dp, top = if (full && lookup.html != null) 8.dp else 14.dp, bottom = 12.dp),
     ) {
+        if (full && lookup.html != null) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(onClickLabel = t(if (tall) "恢复适中高度" else "展开更高释义")) {
+                        tall = !tall
+                        Prefs.set(ForeignPrefs.DEFINITION_TALL, tall)
+                    }
+                    .padding(bottom = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.width(36.dp).height(4.dp).clip(CircleShape).background(YY.c.t3.copy(alpha = 0.35f)))
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
