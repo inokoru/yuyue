@@ -37,6 +37,8 @@ class ReaderMessage(val json: JSONObject) {
     val sentence: Int? = json.optIntOrNull("sentence")
     val page: Int? = json.optIntOrNull("page")
     val progress: Double? = json.optDoubleOrNull("progress")
+    val deltaY: Double? = json.optDoubleOrNull("deltaY")
+    val offset: Int? = json.optIntOrNull("offset")
     val x: Double? = json.optDoubleOrNull("x")
     val y: Double? = json.optDoubleOrNull("y")
     val width: Double? = json.optDoubleOrNull("width")
@@ -216,8 +218,8 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
         // too far. Down a scrolled section the page's own move stands.
         fun find(expression: String) = "(function(){ const x = scrollX; const p = $expression; scrollTo(x, scrollY); return p; })()"
         val landed = when (t) {
-            Target.Start -> 0
-            Target.End -> last
+            Target.Start -> ask(find("yy.scrollToSectionEdge('start'), 0")) ?: 0
+            Target.End -> ask(find("yy.scrollToSectionEdge('end'), $last")) ?: last
             is Target.Page -> t.page.coerceIn(0, last)
             is Target.Sentence -> ask(find("yy.scrollToSentence(${t.sentence}, false, {align: '${t.align}'})"))
             is Target.Anchor -> ask(find("yy.scrollToAnchor(${JSONObject.quote(t.id)}, false, {align: '${t.align}'})"))
@@ -289,6 +291,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
                     val f = File(served.path)
                     if (f.isFile) WebResourceResponse(served.mime.substringBefore(';'), null, FileInputStream(f)) else notFound()
                 }
+                is Served.Bytes -> WebResourceResponse(served.mime.substringBefore(';'), null, ByteArrayInputStream(served.data))
                 Served.NotFound -> notFound()
             }
         }
@@ -331,6 +334,16 @@ class ReaderWebView(context: Context) : WebView(context) {
             android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> touched = false
         }
         return super.dispatchTouchEvent(e)
+    }
+
+    /** Cleanly cancels an active touch/drag when handing off to an adjacent WebView slot. */
+    fun cancelTouch() {
+        if (!touched) return
+        touched = false
+        val now = android.os.SystemClock.uptimeMillis()
+        val cancel = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        super.dispatchTouchEvent(cancel)
+        cancel.recycle()
     }
 
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {

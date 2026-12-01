@@ -5,7 +5,7 @@ import YuyueCore
 /// A message from the reader script (docs/dev/reader-contract.md §5).
 struct ReaderMessage: Decodable {
     enum Kind: String, Decodable {
-        case ready, layout, tap, doubleTap, activePage, page, scroll, log, selection, bubble, context, markDrag, markRange
+        case ready, layout, tap, doubleTap, activePage, page, scroll, continuousEdge, log, selection, bubble, context, markDrag, markRange
     }
 
     struct Link: Decodable {
@@ -64,8 +64,10 @@ struct ReaderMessage: Decodable {
     /// 气泡: which of the section's bubble lines, and the name picked on it ('' for 别人…).
     let line: Int?
     let choice: String?
-    /// A right-click: the character in `sentence` it landed on.
+    /// A right-click: the character in `sentence` it landed on; or `continuousEdge`: seam carry in px.
     let offset: Int?
+    /// `continuousEdge`: +1 forward into next section, -1 backward into previous section.
+    let deltaY: Double?
     /// `markDrag` / `markRange`: which highlight's handles are being dragged.
     let id: String?
     let dragging: Bool?
@@ -333,8 +335,14 @@ final class SectionPage {
         let last = layout.pageCount - 1
         let landed: Any?
         switch target {
-        case .start: landed = await ask("yy.scrollToPage(p, a), p", ["p": 0, "a": animated])
-        case .end: landed = await ask("yy.scrollToPage(p, a), p", ["p": last, "a": animated])
+        case .start:
+            landed = animated
+                ? await ask("yy.scrollToPage(p, a), p", ["p": 0, "a": true])
+                : await ask("yy.scrollToSectionEdge('start'), 0")
+        case .end:
+            landed = animated
+                ? await ask("yy.scrollToPage(p, a), p", ["p": last, "a": true])
+                : await ask("yy.scrollToSectionEdge('end'), p", ["p": last])
         case .page(let p): landed = await ask("yy.scrollToPage(p, a), p", ["p": min(max(p, 0), last), "a": animated])
         case .sentence(let s, let align): landed = await ask("yy.scrollToSentence(s, a, { align })", ["s": s, "a": animated, "align": align.rawValue])
         case .anchor(let id, let align): landed = await ask("yy.scrollToAnchor(id, a, { align })", ["id": id, "a": animated, "align": align.rawValue])
@@ -413,6 +421,8 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
             } else {
                 respond(task, url, status: 404)
             }
+        case .bytes(let data, let mime):
+            respond(task, url, data: data, mime: mime)
         case .notFound:
             respond(task, url, status: 404)
         }

@@ -942,7 +942,7 @@ impl YuyueCore {
         let m = self.manifest(&book)?;
         let dir = self.book_dir(&book)?;
         let mut sections = Vec::new();
-        let mut resources: Vec<(String, std::path::PathBuf)> = Vec::new();
+        let mut resources: Vec<(String, Vec<u8>)> = Vec::new();
         for (i, info) in m.sections.iter().enumerate() {
             let Ok(html) = std::fs::read_to_string(dir.join("s").join(format!("{i}.html"))) else { continue };
             // Pictures and the like the section points at, by their path under r/.
@@ -950,10 +950,11 @@ impl YuyueCore {
             while let Some(k) = rest.find("\"../r/") {
                 let tail = &rest[k + 6..];
                 let end = tail.find('"').unwrap_or(0);
-                let name = tail[..end].to_string();
+                let raw_name = &tail[..end];
+                let name = percent_encoding::percent_decode_str(raw_name).decode_utf8_lossy().into_owned();
                 if !name.is_empty() && !resources.iter().any(|r| r.0 == name)
-                    && let Some(p) = crate::book::resource_path(&dir, &name) {
-                        resources.push((name, p));
+                    && let Some(bytes) = crate::book::read_resource_bytes(&dir, m.format, &name) {
+                        resources.push((name, bytes));
                     }
                 rest = &tail[end..];
             }

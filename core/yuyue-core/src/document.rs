@@ -124,6 +124,8 @@ pub struct PageSettings {
     pub reduced_motion: bool,
     /// CSS pixels.
     pub font_size: f64,
+    /// Body font weight (`None` = default; otherwise 100..=900).
+    pub font_weight: Option<u16>,
     pub line_height: Option<f64>,
     /// Em after each paragraph.
     pub paragraph_spacing: Option<f64>,
@@ -155,6 +157,7 @@ impl Default for PageSettings {
             compress: true,
             reduced_motion: false,
             font_size: 18.0,
+            font_weight: None,
             line_height: None,
             paragraph_spacing: None,
             font: None,
@@ -177,7 +180,7 @@ pub fn section_document(manifest: &Manifest, n: u32, content: &str, settings: &P
     html.push_str("<!DOCTYPE html>\n");
     let _ = write!(
         html,
-        r#"<html lang="{}" data-yy-paper="{}" data-yy-mode="{}" data-yy-paging="{}" data-yy-justify="{}" data-yy-indent="{}" data-yy-compress="{}" data-yy-motion="{}"{}{}{} style="{}">"#,
+        r#"<html lang="{}" data-yy-paper="{}" data-yy-mode="{}" data-yy-paging="{}" data-yy-justify="{}" data-yy-indent="{}" data-yy-compress="{}" data-yy-motion="{}"{}{}{}{} style="{}">"#,
         escape(&html_lang(manifest.section_lang(n))),
         s.paper.css(),
         match s.mode {
@@ -193,6 +196,7 @@ pub fn section_document(manifest: &Manifest, n: u32, content: &str, settings: &P
         u8::from(s.compress),
         if s.reduced_motion { "reduced" } else { "full" },
         if s.font.is_some() || s.font_face.is_some() { r#" data-yy-font="1""# } else { "" },
+        if s.font_weight.is_some() { r#" data-yy-fw="1""# } else { "" },
         s.texture.map(|t| format!(r#" data-yy-texture="{t}""#)).unwrap_or_default(),
         if s.read_highlight == ReadHighlightStyle::Text {
             String::new()
@@ -253,6 +257,9 @@ fn custom_properties(s: &PageSettings) -> String {
     );
     if let Some(lh) = s.line_height.filter(|v| v.is_finite()) {
         let _ = write!(css, ";--yy-lh:{}", round(lh.clamp(1.0, 4.0)));
+    }
+    if let Some(fw) = s.font_weight {
+        let _ = write!(css, ";--yy-fw:{}", fw.clamp(100, 900));
     }
     if let Some(ps) = s.paragraph_spacing.filter(|v| v.is_finite()) {
         let _ = write!(css, ";--yy-ps:{}em", round(ps.clamp(0.0, 4.0)));
@@ -360,6 +367,7 @@ mod tests {
             compress: false,
             reduced_motion: true,
             font_size: 20.5,
+            font_weight: Some(500),
             line_height: Some(1.857),
             paragraph_spacing: Some(0.5),
             font: Some(Font::Kai),
@@ -372,8 +380,8 @@ mod tests {
             read_highlight_colors: Some(("#B8600E".into(), "#F0B65E".into(), "rgba(184,96,14,0.22)".into(), "rgba(240,182,94,0.30)".into())),
         };
         let html = section_document(&m, 1, "", &s);
-        assert!(html.contains(r#"<html lang="en" data-yy-paper="kaminight" data-yy-mode="scrolled" data-yy-paging="native" data-yy-justify="0" data-yy-indent="1" data-yy-compress="0" data-yy-motion="reduced" data-yy-font="1" data-yy-ink-style="fill""#), "{html}");
-        assert!(html.contains(r#"style="--yy-fs:20.5px;--yy-margin:24px;--yy-top:60px;--yy-bottom:90px;--yy-cols:2;--yy-lh:1.86;--yy-ps:0.5em;--yy-font:var(--yy-kaiti);--yy-font-en:var(--yy-latin-serif);--yy-read-l:#B8600E;--yy-read-d:#F0B65E;--yy-read-bg-l:rgba(184,96,14,0.22);--yy-read-bg-d:rgba(240,182,94,0.30)""#), "{html}");
+        assert!(html.contains(r#"<html lang="en" data-yy-paper="kaminight" data-yy-mode="scrolled" data-yy-paging="native" data-yy-justify="0" data-yy-indent="1" data-yy-compress="0" data-yy-motion="reduced" data-yy-font="1" data-yy-fw="1" data-yy-ink-style="fill""#), "{html}");
+        assert!(html.contains(r#"style="--yy-fs:20.5px;--yy-margin:24px;--yy-top:60px;--yy-bottom:90px;--yy-cols:2;--yy-lh:1.86;--yy-fw:500;--yy-ps:0.5em;--yy-font:var(--yy-kaiti);--yy-font-en:var(--yy-latin-serif);--yy-read-l:#B8600E;--yy-read-d:#F0B65E;--yy-read-bg-l:rgba(184,96,14,0.22);--yy-read-bg-d:rgba(240,182,94,0.30)""#), "{html}");
         assert!(html.contains(r#"data-section="1" data-kind="image""#));
         // 铅纸 (Paper::Eink) is a regular paper preset; reduced motion is controlled by device settings.
         let lead = PageSettings { paper: Paper::Eink, ..PageSettings::default() };

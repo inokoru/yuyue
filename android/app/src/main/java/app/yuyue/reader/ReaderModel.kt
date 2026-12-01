@@ -1526,6 +1526,7 @@ fun ReaderSettings.script(g: uniffi.yuyue_core.PageGeometry): JSONObject = JSONO
     put("tint", if (Prefs.isReady) Prefs.string("appearance.tint", app.yuyue.design.YYTints.Default.id) else app.yuyue.design.YYTints.Default.id)
     put("mode", if (mode == LayoutMode.SCROLLED) "scrolled" else "paginated")
     put("fontSize", fontSize)
+    put("fontWeight", fontWeight?.toInt() ?: JSONObject.NULL)
     put("lineHeight", lineHeight ?: JSONObject.NULL)
     put("paragraphSpacing", paragraphSpacing ?: JSONObject.NULL)
     put("justify", justify ?: JSONObject.NULL)

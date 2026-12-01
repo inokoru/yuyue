@@ -516,11 +516,20 @@ public sealed partial class SettingsView : UserControl, ITabContent
             FontWeight = FontWeights.SemiBold,
             Foreground = ThemeHelper.Brush(paperInk),
         });
+        var bodyWeight = rs.FontWeight switch
+        {
+            < 350 => FontWeights.Light,
+            >= 450 and < 550 => FontWeights.Medium,
+            >= 550 and < 650 => FontWeights.SemiBold,
+            >= 650 => FontWeights.Bold,
+            _ => FontWeights.Normal,
+        };
         s.Children.Add(new TextBlock
         {
             Text = "我冒了严寒，回到相隔二千余里，别了二十余年的故乡去。时候既然是深冬；渐近故乡时，天气又阴晦了，冷风吹进船舱中，呜呜的响，从篷隙向外一望，苍黄的天底下，远近横着几个萧索的荒村，没有一些活气。",
             FontFamily = bodyFont,
             FontSize = fs,
+            FontWeight = bodyWeight,
             LineHeight = Math.Round(fs * (rs.LineHeight ?? 1.9)),
             Foreground = ThemeHelper.Brush(paperInk),
             TextWrapping = TextWrapping.Wrap,

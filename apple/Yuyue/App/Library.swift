@@ -673,6 +673,17 @@ final class Library {
                 setImport(row, .failed(Self.message(for: error)))
             }
             if scoped { url.stopAccessingSecurityScopedResource() }
+            #if os(iOS)
+            // Files delivered via Share / "Open in 语阅" are copied into Documents/Inbox by iOS;
+            // remove the Inbox copy after importing so large books aren't stored twice in iOS Storage.
+            if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                let inbox = docs.appending(path: "Inbox", directoryHint: .isDirectory).standardizedFileURL.path(percentEncoded: false)
+                let importedPath = url.standardizedFileURL.path(percentEncoded: false)
+                if importedPath.hasPrefix(inbox + "/") {
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
+            #endif
         }
         reload()
         #if os(macOS)

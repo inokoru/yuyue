@@ -256,12 +256,20 @@ fn is_gutenberg_marker(line: &str) -> Option<bool> {
     }
 }
 
+fn is_trim_char(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\u{FEFF}' | '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{3164}' | '\u{2800}')
+}
+
 fn trim(line: &str) -> &str {
-    line.trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
+    line.trim_matches(is_trim_char)
 }
 
 fn indent(line: &str) -> usize {
-    line.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\u{3000}' { 2 } else { 1 }).sum()
+    line.chars()
+        .take_while(|&c| is_trim_char(c))
+        .filter(|c| c.is_whitespace() || matches!(*c, '\u{3164}' | '\u{2800}'))
+        .map(|c| if matches!(c, '\u{3000}' | '\u{3164}' | '\u{2800}') { 2 } else { 1 })
+        .sum()
 }
 
 /// How the lines of a file are laid out.
@@ -1131,5 +1139,16 @@ mod tests {
         // A 25,000-char stretch (> 4x median) is flagged.
         outline.push((Some("第22章".into()), 25_000, 22));
         assert_eq!(long_chapter(&outline), Some(22));
+    }
+
+    #[test]
+    fn leading_zero_width_chars_do_not_leak_literal_ideographic_spaces() {
+        let novel = "第一章 开始\n\u{200B}　　他推开门走了进去。\n\u{FEFF}\u{200C}　　屋子里一片安静。\n\u{3164}　　桌上放着一封信。\n";
+        let book = structure(novel);
+        assert_eq!(book.chapters.len(), 1);
+        assert_eq!(
+            book.chapters[0].paragraphs,
+            vec!["他推开门走了进去。", "屋子里一片安静。", "桌上放着一封信。"]
+        );
     }
 }

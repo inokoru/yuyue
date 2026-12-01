@@ -129,12 +129,44 @@ impl Book {
     pub fn resource_url(&self, src: &str) -> Option<String> {
         let (path, _) = split_fragment(src.trim().strip_prefix('/')?);
         let name = self.archive.name(path)?;
-        Some(format!("../r/{}", encode_path(name)))
+        let normalized = safe_relative(name)?
+            .components()
+            .filter_map(|c| c.as_os_str().to_str())
+            .collect::<Vec<_>>()
+            .join("/");
+        Some(format!("../r/{}", encode_path(&normalized)))
     }
 
-    /// Writes the images, fonts and stylesheets sections may use into `dir` (the book's `r/`).
-    pub fn extract_resources(&mut self, dir: &Path) -> Result<()> {
+    /// For EPUBs kept alongside `original.epub`: writes only synthesized inline stylesheets
+    /// (`__styles/*.css`) and decrypted/de-obfuscated font files into `dir`, leaving all raw
+    /// images/CSS/fonts inside `original.epub` to be served on demand without 2× disk duplication.
+    pub fn extract_override_resources(&mut self, dir: &Path) -> Result<()> {
+        let encrypted: Vec<String> = self.encryption.entries.keys().cloned().collect();
+        for name in encrypted {
+            let Some(rel) = safe_relative(&name) else { continue };
+            if self.archive.size(&name).is_none_or(|s| s > MAX_ENTRY) {
+                continue;
+            }
+            let Ok(mut bytes) = self.archive.read(&name) else { continue };
+            if !self.encryption.prepare_resource(&name, &mut bytes) {
+                continue;
+            }
+            let dest = dir.join(rel);
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(dest, bytes)?;
+        }
+        self.write_inline_styles(dir)
+    }
+
+    /// For MOBI/AZW3 books converted via a temporary EPUB: writes stylesheets/SVG/fonts into `dir`
+    /// while skipping `OEBPS/images/<n>.*` records, which are read directly from `original.mobi`.
+    pub fn extract_mobi_resources(&mut self, dir: &Path) -> Result<()> {
         for name in self.archive.resources() {
+            if crate::mobi::parse_image_resource_num(&name).is_some() {
+                continue;
+            }
             let Some(rel) = safe_relative(&name) else { continue };
             if self.archive.size(&name).is_none_or(|s| s > MAX_ENTRY) {
                 continue;
@@ -149,6 +181,10 @@ impl Book {
             }
             std::fs::write(dest, bytes)?;
         }
+        self.write_inline_styles(dir)
+    }
+
+    fn write_inline_styles(&self, dir: &Path) -> Result<()> {
         for (path, css) in &self.styles {
             let dest = dir.join(path);
             if let Some(parent) = dest.parent() {
@@ -161,17 +197,29 @@ impl Book {
 
     pub fn cover_bytes(&mut self) -> Option<Vec<u8>> {
         let cover = self.cover.clone()?;
-        self.archive.read(&cover).ok()
+        self.archive.read_direct(&cover).ok()
     }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Archive
 
+fn normalize_archive_key(path: &str) -> String {
+    let replaced = path.replace('\\', "/");
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in replaced.split('/') {
+        match seg {
+            "" | "." => {}
+            s => parts.push(s),
+        }
+    }
+    parts.join("/").to_lowercase()
+}
+
 struct Archive {
     zip: ZipArchive<BufReader<File>>,
-    /// Lowercased name → name as stored. Book paths are compared case-insensitively because
-    /// books made on Windows and macOS get the case of their links wrong.
+    /// Normalized lowercased path → name as stored in the ZIP. Book paths are compared
+    /// case-insensitively and tolerantly of `\` / `./` prefixes.
     names: HashMap<String, String>,
     order: Vec<String>,
     total: u64,
@@ -184,24 +232,29 @@ impl Archive {
         let mut order = Vec::new();
         for name in zip.file_names() {
             let Ok(name) = name else { continue };
-            if name.is_empty() || name.ends_with('/') {
+            if name.is_empty() || name.ends_with('/') || name.ends_with('\\') {
                 continue;
             }
-            names.entry(name.to_lowercase()).or_insert_with(|| name.to_string());
+            let key = normalize_archive_key(&name);
+            if !key.is_empty() {
+                names.entry(key).or_insert_with(|| name.to_string());
+            }
             order.push(name.to_string());
         }
         Ok(Archive { zip, names, order, total: 0 })
     }
 
     fn name(&self, path: &str) -> Option<&str> {
-        self.names.get(&path.trim_start_matches('/').to_lowercase()).map(String::as_str)
+        self.names.get(&normalize_archive_key(path)).map(String::as_str)
     }
 
     fn size(&mut self, name: &str) -> Option<u64> {
         self.zip.by_name(name).ok().map(|f| f.size())
     }
 
-    fn read(&mut self, path: &str) -> Result<Vec<u8>> {
+    /// Reads an entry up to `MAX_ENTRY` without charging the shared `MAX_TOTAL` extraction budget
+    /// (used for cover lookup/extraction after resources were already read).
+    fn read_direct(&mut self, path: &str) -> Result<Vec<u8>> {
         let name = self.name(path).ok_or_else(|| CoreError::not_found(path))?.to_string();
         let file = self.zip.by_name(&name)?;
         let mut bytes = Vec::new();
@@ -209,6 +262,11 @@ impl Archive {
         if bytes.len() as u64 > MAX_ENTRY {
             return Err(CoreError::bad_book(format!("{name} is too large")));
         }
+        Ok(bytes)
+    }
+
+    fn read(&mut self, path: &str) -> Result<Vec<u8>> {
+        let bytes = self.read_direct(path)?;
         self.total += bytes.len() as u64;
         if self.total > MAX_TOTAL {
             return Err(CoreError::bad_book("the book is too large"));
@@ -222,7 +280,7 @@ impl Archive {
         self.order
             .iter()
             .filter(|name| {
-                let lower = name.to_lowercase();
+                let lower = normalize_archive_key(name);
                 !lower.starts_with("meta-inf/") && lower != "mimetype" && !SKIP.iter().any(|ext| lower.ends_with(ext))
             })
             .cloned()
@@ -232,18 +290,91 @@ impl Archive {
 
 /// A relative path for an archive name, or `None` if it would escape the destination
 /// directory ("../", absolute paths, drive letters).
-fn safe_relative(name: &str) -> Option<PathBuf> {
-    if name.contains(['\\', '\0']) {
+pub(crate) fn safe_relative(name: &str) -> Option<PathBuf> {
+    if name.contains('\0') || name.starts_with('/') || name.starts_with('\\') {
         return None;
     }
+    let normalized = name.replace('\\', "/");
     let mut path = PathBuf::new();
-    for segment in name.split('/') {
-        if segment.is_empty() || segment == "." || segment == ".." || segment.contains(':') {
+    for segment in normalized.split('/') {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." || segment.contains(':') {
             return None;
         }
         path.push(segment);
     }
-    Some(path)
+    (!path.as_os_str().is_empty()).then_some(path)
+}
+
+struct CachedEpub {
+    path: PathBuf,
+    len: u64,
+    mtime: std::time::SystemTime,
+    archive: Archive,
+    encrypted: HashSet<String>,
+}
+
+/// Small LRU cache of open EPUB ZIP indices so on-demand `/book/<id>/r/<path>` serving reads
+/// images directly from `original.epub` without reparsing the central directory per page.
+fn epub_cache() -> &'static std::sync::Mutex<Vec<CachedEpub>> {
+    static CACHE: LazyLock<std::sync::Mutex<Vec<CachedEpub>>> = LazyLock::new(|| std::sync::Mutex::new(Vec::new()));
+    &CACHE
+}
+
+fn with_cached_epub<T>(epub_path: &Path, f: impl FnOnce(&mut CachedEpub) -> T) -> Option<T> {
+    let meta = std::fs::metadata(epub_path).ok()?;
+    let len = meta.len();
+    let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+    let mut cache = epub_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pos) = cache.iter().position(|c| c.path == epub_path && c.len == len && c.mtime == mtime) {
+        let mut entry = cache.remove(pos);
+        let out = f(&mut entry);
+        cache.push(entry);
+        return Some(out);
+    }
+    cache.retain(|c| c.path != epub_path);
+    let mut archive = Archive::open(epub_path).ok()?;
+    let encrypted = read_encryption(&mut archive)
+        .map(|e| e.entries.into_keys().map(|k| normalize_archive_key(&k)).collect())
+        .unwrap_or_default();
+    let mut entry = CachedEpub { path: epub_path.to_path_buf(), len, mtime, archive, encrypted };
+    let out = f(&mut entry);
+    if cache.len() >= 4 {
+        cache.remove(0);
+    }
+    cache.push(entry);
+    Some(out)
+}
+
+/// Reads a non-encrypted resource entry directly from `original.epub` on demand.
+pub(crate) fn read_cached_resource(epub_path: &Path, resource: &str) -> Option<Vec<u8>> {
+    safe_relative(resource)?;
+    let key = normalize_archive_key(resource);
+    with_cached_epub(epub_path, |entry| {
+        if entry.encrypted.contains(&key) {
+            return None;
+        }
+        entry.archive.read_direct(resource).ok()
+    })?
+}
+
+/// Lists all non-encrypted resource paths stored in `original.epub` (normalized with `/`).
+pub(crate) fn list_archive_resources(epub_path: &Path) -> Vec<String> {
+    with_cached_epub(epub_path, |entry| {
+        entry
+            .archive
+            .resources()
+            .into_iter()
+            .filter(|name| !entry.encrypted.contains(&normalize_archive_key(name)))
+            .filter_map(|name| {
+                let rel = safe_relative(&name)?;
+                Some(rel.components().filter_map(|c| c.as_os_str().to_str()).collect::<Vec<_>>().join("/"))
+            })
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -555,9 +686,16 @@ pub fn read(path: &Path) -> Result<Book> {
         }
     }
     let language = text::refine_language(package.language.as_deref(), &sample);
-    let start = a.sections.iter().position(|s| s.linear && s.kind == Kind::Text).unwrap_or(0) as u32;
+    let linear_images = a.sections.iter().filter(|s| s.linear && s.kind == Kind::Image).count();
+    let linear_text = a.sections.iter().filter(|s| s.linear && s.kind == Kind::Text).count();
+    let image_book = linear_text == 0 || (linear_images >= 4 && linear_images > linear_text * 2);
+    let start = if image_book {
+        a.sections.iter().position(|s| s.linear).unwrap_or(0) as u32
+    } else {
+        a.sections.iter().position(|s| s.linear && s.kind == Kind::Text).unwrap_or(0) as u32
+    };
+    let cover = resolve_cover(&package, &docs, &a.sections, &mut archive);
     let title = package.title.or_else(|| a.sections.get(start as usize).and_then(|s| s.title.clone()));
-    let cover = package.cover.and_then(|c| archive.name(&c).map(str::to_string));
 
     Ok(Book {
         title,
@@ -626,7 +764,8 @@ struct Package {
     spine: Vec<(String, bool)>,
     nav: Option<String>,
     ncx: Option<String>,
-    cover: Option<String>,
+    /// Candidate archive paths for the cover (image, SVG, or XHTML cover page), in priority order.
+    cover_candidates: Vec<String>,
 }
 
 fn find_package(archive: &mut Archive) -> Result<String> {
@@ -786,15 +925,59 @@ fn parse_package(text: &str, opf: &str) -> Result<Package> {
         .or_else(|| manifest.values().find(|i| i.media_type == "application/x-dtbncx+xml"))
         .map(|i| i.path.clone());
 
-    let cover = manifest
-        .values()
-        .find(|i| i.properties.iter().any(|p| p == "cover-image"))
-        .or_else(|| {
-            let id = metas.iter().find(|e| e.attr("name") == Some("cover"))?.attr("content")?;
-            manifest.get(id)
-        })
-        .filter(|i| i.media_type.starts_with("image/"))
-        .map(|i| i.path.clone());
+    let mut cover_candidates: Vec<String> = Vec::new();
+    let mut push_candidate = |p: String| {
+        if !p.is_empty() && !cover_candidates.iter().any(|x| x.eq_ignore_ascii_case(&p)) {
+            cover_candidates.push(p);
+        }
+    };
+    // 1. EPUB 3 manifest `properties="cover-image"`.
+    for item in manifest.values().filter(|i| i.properties.iter().any(|p| p.eq_ignore_ascii_case("cover-image"))) {
+        push_candidate(item.path.clone());
+    }
+    // 2. EPUB 2 `<meta name="cover" content="..."/>` (accepts manifest id, case-insensitive id, or href/path).
+    for meta in metas.iter().filter(|e| attr_ci(e, "name").is_some_and(|n| n.eq_ignore_ascii_case("cover"))) {
+        let Some(raw) = attr_ci(meta, "content").map(str::trim).filter(|s| !s.is_empty()) else { continue };
+        if let Some(item) = manifest.get(raw)
+            .or_else(|| manifest.iter().find(|(k, _)| k.eq_ignore_ascii_case(raw)).map(|(_, v)| v))
+        {
+            push_candidate(item.path.clone());
+            continue;
+        }
+        if let Some((resolved, _)) = resolve(&format!("{base}/package"), raw) {
+            if let Some(item) = manifest.values().find(|i| {
+                i.path.eq_ignore_ascii_case(&resolved)
+                    || i.path.eq_ignore_ascii_case(raw)
+                    || i.path.rsplit('/').next().is_some_and(|f| f.eq_ignore_ascii_case(raw))
+            }) {
+                push_candidate(item.path.clone());
+            } else {
+                push_candidate(resolved);
+            }
+        }
+    }
+    // 3. EPUB 2 `<guide><reference type="cover" href="..."/>`.
+    if let Some(guide) = root.child_elements().find(|e| e.name.eq_ignore_ascii_case("guide")) {
+        for r in guide.child_elements().filter(|e| e.name.eq_ignore_ascii_case("reference")) {
+            if attr_ci(r, "type").is_some_and(|t| t.eq_ignore_ascii_case("cover"))
+                && let Some(href) = attr_ci(r, "href")
+                && let Some((resolved, _)) = resolve(&format!("{base}/package"), href)
+            {
+                push_candidate(resolved);
+            }
+        }
+    }
+    // 4. Manifest items named `cover` / `cover-image` by id or filename stem.
+    for (id, item) in &manifest {
+        let stem = item.path.rsplit('/').next().unwrap_or(&item.path).split('.').next().unwrap_or("");
+        if id.eq_ignore_ascii_case("cover")
+            || id.eq_ignore_ascii_case("cover-image")
+            || id.eq_ignore_ascii_case("cover_image")
+            || stem.eq_ignore_ascii_case("cover")
+        {
+            push_candidate(item.path.clone());
+        }
+    }
 
     Ok(Package {
         title: field("title"),
@@ -807,8 +990,116 @@ fn parse_package(text: &str, opf: &str) -> Result<Package> {
         spine,
         nav,
         ncx,
-        cover,
+        cover_candidates,
     })
+}
+
+fn is_raster_image_bytes(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+        || bytes.starts_with(&[0x89, b'P', b'N', b'G'])
+        || bytes.starts_with(b"GIF8")
+        || bytes.starts_with(b"BM")
+        || (bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
+        || (bytes.len() >= 12 && &bytes[4..8] == b"ftyp" && (&bytes[8..12] == b"avif" || &bytes[8..12] == b"avis"))
+}
+
+fn is_markup_or_svg(path: &str, media_type: Option<&str>) -> bool {
+    let lower = path.to_ascii_lowercase();
+    if let Some(m) = media_type
+        && (m.contains("html") || m.contains("svg") || m.ends_with("+xml"))
+    {
+        return true;
+    }
+    [".xhtml", ".html", ".htm", ".svg", ".xml"].iter().any(|ext| lower.ends_with(ext))
+}
+
+fn first_image_hrefs(el: &Element, out: &mut Vec<String>) {
+    if el.is("img") {
+        if let Some(src) = el.attr("src").map(str::trim).filter(|s| !s.is_empty() && !s.starts_with("data:")) {
+            out.push(src.to_string());
+        }
+    } else if el.ns == Ns::Svg && el.name == "image" {
+        for attr in ["href", "xlink:href"] {
+            if let Some(src) = el.attr(attr).map(str::trim).filter(|s| !s.is_empty() && !s.starts_with("data:")) {
+                out.push(src.to_string());
+                break;
+            }
+        }
+    }
+    for child in el.child_elements() {
+        first_image_hrefs(child, out);
+    }
+}
+
+fn resolve_raster_candidate(path: &str, package: &Package, archive: &mut Archive, depth: u8) -> Option<String> {
+    if depth > 2 {
+        return None;
+    }
+    let name = archive.name(path)?.to_string();
+    let media_type = package
+        .manifest
+        .values()
+        .find(|i| i.path.eq_ignore_ascii_case(&name))
+        .map(|i| i.media_type.as_str());
+    let bytes = archive.read_direct(&name).ok()?;
+    if is_raster_image_bytes(&bytes) {
+        return Some(name);
+    }
+    if is_markup_or_svg(&name, media_type) {
+        let root = dom::parse_markup(&decode_markup(&bytes));
+        let mut refs = Vec::new();
+        first_image_hrefs(&root, &mut refs);
+        for href in refs {
+            let Some((resolved, _)) = resolve(&name, &href) else { continue };
+            if let Some(found) = resolve_raster_candidate(&resolved, package, archive, depth + 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn nav_landmark_cover(package: &Package, archive: &mut Archive) -> Option<String> {
+    let nav_path = package.nav.as_deref()?;
+    let bytes = archive.read_direct(nav_path).ok()?;
+    let root = dom::parse_markup(&decode_markup(&bytes));
+    let landmarks = root.find(&|e| e.is("nav") && e.has_epub_type("landmarks"))?;
+    let a = landmarks.find(&|e| e.is("a") && e.has_epub_type("cover"))?;
+    let href = a.attr("href")?;
+    let (resolved, _) = resolve(nav_path, href)?;
+    Some(resolved)
+}
+
+fn resolve_cover(package: &Package, docs: &[Doc], sections: &[Section], archive: &mut Archive) -> Option<String> {
+    for candidate in &package.cover_candidates {
+        if let Some(found) = resolve_raster_candidate(candidate, package, archive, 0) {
+            return Some(found);
+        }
+    }
+    if let Some(landmark) = nav_landmark_cover(package, archive)
+        && let Some(found) = resolve_raster_candidate(&landmark, package, archive, 0)
+    {
+        return Some(found);
+    }
+    // Final fallback: if the first spine page is a cover/image page (or has very little text),
+    // pick the first raster image embedded in it (matches Apple Books / Calibre / Moon+).
+    if let Some(first) = docs.first() {
+        let cover_like = sections.first().is_some_and(|s| s.kind == Kind::Image)
+            || first.chars <= 100
+            || first.path.to_ascii_lowercase().contains("cover");
+        if cover_like {
+            let mut refs = Vec::new();
+            first_image_hrefs(&first.body, &mut refs);
+            for href in refs {
+                // `prepare()` already rewrote doc-relative refs to archive-absolute `/path`.
+                let cleaned = href.trim_start_matches('/');
+                if let Some(found) = resolve_raster_candidate(cleaned, package, archive, 0) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1674,13 +1965,14 @@ fn has_content(body: &Element) -> bool {
     body.children.iter().any(is_meaningful)
 }
 
-/// Non-blank characters, not counting ruby annotations.
+/// Non-blank characters, not counting ruby annotations or hidden markup (`style`/`script`/SVG metadata).
 fn count_chars(nodes: &[Node]) -> usize {
     nodes
         .iter()
         .map(|n| match n {
             Node::Text(t) => t.chars().filter(|c| !c.is_whitespace()).count(),
-            Node::Element(e) if matches!(e.name.as_str(), "rt" | "rp") => 0,
+            Node::Element(e) if matches!(e.name.as_str(), "rt" | "rp" | "style" | "script") => 0,
+            Node::Element(e) if e.ns == Ns::Svg && matches!(e.name.as_str(), "title" | "desc" | "metadata") => 0,
             Node::Element(e) => count_chars(&e.children),
         })
         .sum()
@@ -1850,7 +2142,9 @@ fn dir_of(path: &str) -> String {
 /// `join("OEBPS/text", "../images/a.png")` → `OEBPS/images/a.png`. Paths never climb above the
 /// archive root: books in the wild have one `..` too many and readers cope.
 fn join(base: &str, href: &str) -> String {
-    let mut parts: Vec<&str> = base.split('/').filter(|s| !s.is_empty()).collect();
+    let base = base.replace('\\', "/");
+    let href = href.replace('\\', "/");
+    let mut parts: Vec<&str> = base.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
     for segment in href.split('/') {
         match segment {
             "" | "." => {}
@@ -2026,11 +2320,8 @@ mod tests {
         assert_eq!(book.resource_url("/OEBPS/images/dot.png").as_deref(), Some("../r/OEBPS/images/dot.png"));
         assert_eq!(book.resource_url("/OEBPS/missing.png"), None);
         assert!(book.sections[0].styles.iter().any(|s| s.ends_with("style.css")));
-        let dir = std::env::temp_dir().join(format!("yuyue-epub-test-{}", std::process::id()));
-        book.extract_resources(&dir).unwrap();
-        assert!(dir.join("OEBPS/images/dot.png").exists());
-        assert!(!dir.join("OEBPS/text/ch1.xhtml").exists());
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!book.archive.read("OEBPS/images/dot.png").unwrap().is_empty());
+        assert!(!book.archive.resources().iter().any(|r| r.ends_with("ch1.xhtml")));
     }
 
     #[test]
@@ -2179,7 +2470,7 @@ mod tests {
         assert!(plain_text(&book.sections[0].body).contains("正文已经是明文"));
 
         let res_dir = std::env::temp_dir().join(format!("yuyue-duokan-res-{}", std::process::id()));
-        book.extract_resources(&res_dir).unwrap();
+        book.extract_override_resources(&res_dir).unwrap();
         assert_eq!(std::fs::read(res_dir.join("OEBPS/Fonts/idpf.otf")).unwrap(), raw_font);
         assert!(!res_dir.join("OEBPS/Fonts/dk-locked.ttf").exists());
         let _ = std::fs::remove_dir_all(&res_dir);
@@ -2269,6 +2560,86 @@ mod tests {
         assert_eq!(book.toc[0].section, 0);
         assert_eq!(book.toc[1].section, 2);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn cover_fallback_handles_xhtml_svg_guide_and_spine_first_image() {
+        let container = br#"<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>"#;
+        let fake_jpg = [0xFFu8, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01];
+
+        // Case 1: `<meta name="cover">` points to an XHTML cover page wrapping an `<svg><image>` (without xmlns!)
+        let opf1 = r#"<?xml version="1.0" encoding="UTF-8"?>
+<package version="2.0" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <metadata>
+    <dc:title>封面测试一</dc:title><dc:language>zh</dc:language>
+    <meta name="Cover" content="coverpage"/>
+  </metadata>
+  <manifest>
+    <item id="coverpage" href="Text/cover.xhtml" media-type="application/xhtml+xml"/>
+    <item id="img0" href="Images/front.jpg" media-type="application/octet-stream"/>
+    <item id="ch1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="coverpage"/><itemref idref="ch1"/></spine>
+</package>"#.as_bytes();
+        let cover_xhtml = br#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:xlink="http://www.w3.org/1999/xlink"><body><style>body{margin:0}</style><svg viewBox="0 0 600 800"><title>Cover</title><image width="600" height="800" xlink:href="../Images/front.jpg"/></svg></body></html>"#;
+        let ch1 = "<html><body><p>正文第一句。</p></body></html>".as_bytes();
+        let p1 = write_test_epub(
+            "cover-xhtml-svg",
+            &[
+                ("META-INF/container.xml", container),
+                ("OEBPS/content.opf", opf1),
+                ("OEBPS/Text/cover.xhtml", cover_xhtml),
+                ("OEBPS/Images/front.jpg", &fake_jpg),
+                ("OEBPS/Text/ch1.xhtml", ch1),
+            ],
+        );
+        let mut b1 = read(&p1).unwrap();
+        assert_eq!(b1.cover.as_deref(), Some("OEBPS/Images/front.jpg"));
+        assert_eq!(b1.cover_bytes().as_deref(), Some(fake_jpg.as_slice()));
+        // `<body><style>` and `<svg><title>` must not misclassify a pure cover page as `Kind::Text`.
+        assert_eq!(b1.sections[0].kind, Kind::Image);
+        assert_eq!(b1.start, 1);
+        let _ = std::fs::remove_file(&p1);
+
+        // Case 2: Comic EPUB with no OPF cover metadata at all, 5 image pages + 1 trailing text colophon.
+        let opf2 = r#"<?xml version="1.0" encoding="UTF-8"?>
+<package version="3.0" unique-identifier="id" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <metadata><dc:identifier id="id">comic</dc:identifier><dc:title>漫画测试</dc:title><dc:language>zh</dc:language></metadata>
+  <manifest>
+    <item id="p0" href="p0.xhtml" media-type="application/xhtml+xml"/>
+    <item id="p1" href="p1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="p2" href="p2.xhtml" media-type="application/xhtml+xml"/>
+    <item id="p3" href="p3.xhtml" media-type="application/xhtml+xml"/>
+    <item id="p4" href="p4.xhtml" media-type="application/xhtml+xml"/>
+    <item id="colophon" href="colophon.xhtml" media-type="application/xhtml+xml"/>
+    <item id="i0" href="img/000.jpg" media-type="image/jpeg"/>
+  </manifest>
+  <spine><itemref idref="p0"/><itemref idref="p1"/><itemref idref="p2"/><itemref idref="p3"/><itemref idref="p4"/><itemref idref="colophon"/></spine>
+</package>"#.as_bytes();
+        let page = br#"<html><body><img src="img/000.jpg" alt=""/></body></html>"#;
+        let colophon = "<html><body><p>版权页：第一版。</p></body></html>".as_bytes();
+        let p2 = write_test_epub(
+            "comic-fallback",
+            &[
+                ("META-INF/container.xml", container),
+                ("OEBPS/content.opf", opf2),
+                ("OEBPS/p0.xhtml", page),
+                ("OEBPS/p1.xhtml", page),
+                ("OEBPS/p2.xhtml", page),
+                ("OEBPS/p3.xhtml", page),
+                ("OEBPS/p4.xhtml", page),
+                ("OEBPS/colophon.xhtml", colophon),
+                ("OEBPS/img/000.jpg", &fake_jpg),
+            ],
+        );
+        let b2 = read(&p2).unwrap();
+        assert_eq!(b2.cover.as_deref(), Some("OEBPS/img/000.jpg"));
+        // Comic EPUB must open on page 0, never jump straight to the trailing colophon!
+        assert_eq!(b2.start, 0);
+        let _ = std::fs::remove_file(&p2);
     }
 
 }

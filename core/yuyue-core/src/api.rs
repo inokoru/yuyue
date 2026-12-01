@@ -224,6 +224,9 @@ pub struct ReaderSettings {
     /// Read-aloud highlight color: `None` (paper default), swatch id ("indigo".."slate"), or `#RRGGBB`.
     #[uniffi(default = None)]
     pub read_highlight_color: Option<String>,
+    /// Body font weight (`None` = default; otherwise 100..=900, e.g. 300/400/500/600/700).
+    #[uniffi(default = None)]
+    pub font_weight: Option<u16>,
 }
 
 impl Default for ReaderSettings {
@@ -244,6 +247,7 @@ impl Default for ReaderSettings {
             body_width: 0.5,
             read_highlight: None,
             read_highlight_color: None,
+            font_weight: None,
         }
     }
 }
@@ -264,6 +268,7 @@ pub struct PageGeometry {
 pub enum Served {
     Html { body: String },
     File { path: String, mime: String },
+    Bytes { data: Vec<u8>, mime: String },
     NotFound,
 }
 
@@ -296,6 +301,7 @@ impl YuyueCore {
         let dir = PathBuf::from(data_dir);
         let books_dir = dir.join("books");
         std::fs::create_dir_all(&books_dir)?;
+        book::cleanup_and_prune_library(&books_dir);
         let mut store = Store::open(&dir.join("library.db"))?;
         let entity = format!("device/{}", store.device());
         let current = store.fields(&entity)?;
@@ -650,11 +656,13 @@ impl YuyueCore {
                 None => d.read_highlight,
             },
             read_highlight_color: get("readHighlightColor").as_str().and_then(crate::color_rules::normalize_color_spec),
+            font_weight: get("fontWeight").as_u64().and_then(|v| u16::try_from(v).ok()).map(|w| w.clamp(100, 900)),
         })
     }
 
     fn set_settings_at(&self, entity: &str, mut settings: ReaderSettings) -> Result<()> {
         let current = self.settings_at(entity)?;
+        settings.font_weight = settings.font_weight.map(|w| w.clamp(100, 900));
         settings.read_highlight_color = settings
             .read_highlight_color
             .as_deref()
@@ -687,6 +695,7 @@ impl YuyueCore {
         put("bodyWidth", (s.body_width - current.body_width).abs() > 1e-6, json!(s.body_width));
         put("readHighlight", s.read_highlight != current.read_highlight, json!(s.read_highlight));
         put("readHighlightColor", s.read_highlight_color != current.read_highlight_color, json!(s.read_highlight_color));
+        put("fontWeight", s.font_weight != current.font_weight, json!(s.font_weight));
         if !fields.is_empty() {
             lock(&self.store).set_fields(entity, &fields)?;
         }
@@ -936,6 +945,7 @@ impl YuyueCore {
             compress: r.compress,
             reduced_motion: g.reduced_motion,
             font_size: r.font_size,
+            font_weight: r.font_weight,
             font_face: r.font_face.as_deref().and_then(crate::fonts::css_family),
             line_height: r.line_height,
             paragraph_spacing: r.paragraph_spacing,
@@ -980,9 +990,17 @@ impl YuyueCore {
         }
         if let Some(resource) = rest.strip_prefix("r/") {
             let decoded = percent_decode_str(resource).decode_utf8_lossy();
-            let Some(file) = book::resource_path(&self.book_dir(id)?, &decoded) else { return Ok(Served::NotFound) };
+            let dir = self.book_dir(id)?;
             let mime = mime_type(&decoded).to_string();
-            return Ok(Served::File { path: file.to_string_lossy().into_owned(), mime });
+            if let Some(file) = book::resource_path(&dir, &decoded) {
+                return Ok(Served::File { path: file.to_string_lossy().into_owned(), mime });
+            }
+            if let Ok(manifest) = self.manifest(id)
+                && let Some(data) = book::read_archive_resource_bytes(&dir, manifest.format, &decoded)
+            {
+                return Ok(Served::Bytes { data, mime });
+            }
+            return Ok(Served::NotFound);
         }
         Ok(Served::NotFound)
     }
@@ -1141,12 +1159,35 @@ mod tests {
         assert!(body.contains(r#"<div class="yy-meta">读"#), "chapter openings carry the reading time");
         let css = body.split("<link rel=\"stylesheet\" href=\"../r/").nth(1).unwrap().split('"').next().unwrap();
         let served = core.serve(format!("/book/{}/r/{css}", book.id), geometry());
-        assert!(matches!(&served, Served::File { mime, path } if mime == "text/css" && Path::new(path).is_file()), "{served:?}");
+        assert!(
+            matches!(&served, Served::File { mime, path } if mime == "text/css" && Path::new(path).is_file())
+                || matches!(&served, Served::Bytes { mime, data } if mime == "text/css" && !data.is_empty()),
+            "{served:?}"
+        );
         let Served::Html { body: cover } = core.serve(format!("/book/{}/s/0.html?v=2", book.id), geometry()) else { panic!() };
         assert!(cover.contains(r#"data-kind="image""#));
         let img = cover.split("src=\"../r/").nth(1).unwrap().split('"').next().unwrap();
         let served = core.serve(format!("/book/{}/r/{img}", book.id), geometry());
-        assert!(matches!(&served, Served::File { mime, path } if mime == "image/jpeg" && Path::new(path).is_file()), "{served:?}");
+        assert!(
+            matches!(&served, Served::Bytes { mime, data } if mime == "image/jpeg" && data.starts_with(&[0xFF, 0xD8, 0xFF])),
+            "{served:?}"
+        );
+        // Raw EPUB images must NOT be duplicated on disk inside books/<id>/r/ alongside original.epub.
+        let r_dir = Path::new(&dir).join("books").join(&book.id).join("r");
+        let decoded_img = percent_decode_str(img).decode_utf8_lossy();
+        assert!(!r_dir.join(decoded_img.as_ref()).exists(), "EPUB image should be served from original.epub without duplicating into r/");
+
+        // Stale .import-* staging folders are swept on YuyueCore::open.
+        let stale_staging = Path::new(&dir).join("books").join(".import-crashed-1234");
+        std::fs::create_dir_all(&stale_staging).unwrap();
+        std::fs::write(stale_staging.join("original.epub"), b"leftover").unwrap();
+        drop(core);
+        let core = YuyueCore::open(dir.clone(), "测试 iPhone".into(), "ios".into()).unwrap();
+        assert!(!stale_staging.exists(), "stale .import-* staging dir should be removed on open");
+        assert!(matches!(
+            core.serve(format!("/book/{}/r/{img}", book.id), geometry()),
+            Served::Bytes { mime, data } if mime == "image/jpeg" && data.starts_with(&[0xFF, 0xD8, 0xFF])
+        ));
         assert_eq!(core.serve(format!("/book/{}/r/../book.json", book.id), geometry()), Served::NotFound);
         assert_eq!(core.serve("/book/../../etc/s/1.html".into(), geometry()), Served::NotFound);
         assert_eq!(core.serve(format!("/book/{}/s/999.html", book.id), geometry()), Served::NotFound);
@@ -1172,12 +1213,13 @@ mod tests {
         s.paper = Paper::Kami;
         s.font_size = 20.0;
         s.font = Some(Font::Serif);
+        s.font_weight = Some(500);
         core.set_reader_settings(s.clone()).unwrap();
         drop(core);
         let core = YuyueCore::open(dir.clone(), "测试 iPhone".into(), "ios".into()).unwrap();
         assert_eq!(core.reader_settings().unwrap(), s);
         let body = core.section_document(book.id.clone(), ch1, geometry()).unwrap();
-        assert!(body.contains(r#"data-yy-paper="kami""#) && body.contains("--yy-fs:20px") && body.contains("--yy-font:var(--yy-serif)"));
+        assert!(body.contains(r#"data-yy-paper="kami""#) && body.contains("--yy-fs:20px") && body.contains("--yy-fw:500") && body.contains(r#"data-yy-fw="1""#) && body.contains("--yy-font:var(--yy-serif)"));
 
         // A book with settings of its own keeps them; the rest follow the shared ones.
         assert_eq!(core.book_reader_settings(book.id.clone()).unwrap(), None);

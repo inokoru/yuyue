@@ -521,6 +521,17 @@ struct PhoneReading: View {
                         .frame(width: YYUI.s(20), alignment: .trailing)
                 }
                 .frame(minHeight: YYUI.s(38))
+                YYRow(title: String(localized: "字重")) {
+                    YYSegments(
+                        items: TypesetCard.weightItems,
+                        selection: Binding(
+                            get: { TypesetCard.normalizeWeight(settings.fontWeight) },
+                            set: { v in change { $0.fontWeight = v } }
+                        ),
+                        small: true
+                    )
+                    .fixedSize()
+                }
                 YYRow(title: String(localized: "行距")) {
                     YYSegments(items: [(Double?.some(1.6), String(localized: "紧")), (nil, String(localized: "适中")), (.some(2.2), String(localized: "松"))],
                                selection: Binding(get: { settings.lineHeight }, set: { v in change { $0.lineHeight = v } }), small: true)
@@ -761,7 +772,7 @@ struct PhoneReading: View {
             .font(YYUI.font(8.5))
             .foregroundStyle(paper.ink.opacity(0.45))
             Text(indent + line)
-                .font(face).lineSpacing(size * max(0, lineHeight - 1.25))
+                .font(face).fontWeight(TypesetCard.swiftWeight(settings.fontWeight)).lineSpacing(size * max(0, lineHeight - 1.25))
                 .foregroundStyle(paper.ink)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)

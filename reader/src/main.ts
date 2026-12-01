@@ -28,6 +28,14 @@ let lastGeometry = '';
 // subsequent relayouts so font-size steps and resize events do not drift across the text.
 let lastAnchor: L.Anchor | null = null;
 let settled = { x: 0, y: 0 };
+// True while the reader is parked at the very start of the section (Page 0 / scrollY == start)
+// without having navigated to a deeper page/sentence. Prevents a late-loading opening cover image
+// from pushing sentence 0 to Page 1 and making relayout jump past the cover ("flash then disappear").
+let pinnedToStart = true;
+
+function isAtStart(): boolean {
+  return L.mode() === 'paginated' ? window.pageXOffset <= 1 : window.pageYOffset <= continuous.start() + 1;
+}
 
 function geometry(): Geometry {
   const s = L.state;
@@ -53,14 +61,21 @@ function measure(): void {
   L.measure();
 }
 
-function relayout(anchor: L.Anchor | null, always: boolean): void {
+function relayout(anchor: L.Anchor | null, always: boolean, keepAtStart = false): void {
   cancelPending();
   const t0 = performance.now();
   measure();
-  L.restoreAnchor(anchor);
-  lastAnchor = anchor;
+  if (keepAtStart && pinnedToStart) {
+    if (L.mode() === 'paginated') L.scrollToPage(0, false);
+    else window.scrollTo(0, continuous.start());
+    lastAnchor = null;
+  } else {
+    L.restoreAnchor(anchor);
+    lastAnchor = anchor;
+  }
   settled = { x: window.pageXOffset, y: window.pageYOffset };
   L.clearTarget();
+  continuous.onResize();
   ink.refresh();
   marks.placeSource();
   marks.placeFills();
@@ -83,24 +98,29 @@ function relayout(anchor: L.Anchor | null, always: boolean): void {
 // ---------- deferred relayouts (resize, late images, late fonts) ----------
 
 let pendingAnchor: L.Anchor | null | undefined;
+let pendingKeepStart = false;
 let pendingTimer = 0;
 
 function cancelPending(): void {
   if (pendingTimer) clearTimeout(pendingTimer);
   pendingTimer = 0;
   pendingAnchor = undefined;
+  pendingKeepStart = false;
 }
 
-function requestRelayout(delay: number): void {
+function requestRelayout(delay: number, keepAtStart = false): void {
   if (!ready) return;
+  if (keepAtStart && pinnedToStart && isAtStart()) pendingKeepStart = true;
   // Decide the anchor now: in scrolled mode a resize has already reflowed the text.
   if (pendingAnchor === undefined) pendingAnchor = anchorNow();
   if (pendingTimer) return;
   pendingTimer = window.setTimeout(() => {
     const a = pendingAnchor === undefined ? anchorNow() : pendingAnchor;
+    const keepStart = pendingKeepStart;
     pendingTimer = 0;
     pendingAnchor = undefined;
-    relayout(a, false);
+    pendingKeepStart = false;
+    relayout(a, false, keepStart);
   }, delay);
 }
 
@@ -145,10 +165,17 @@ function onSettle(): void {
   const y = window.pageYOffset;
   if (Math.abs(x - settled.x) > 0.5 || Math.abs(y - settled.y) > 0.5) {
     settled = { x, y };
-    lastAnchor = L.captureAnchor();
-    if (pendingTimer) pendingAnchor = lastAnchor || undefined;
+    pinnedToStart = isAtStart();
+    lastAnchor = pinnedToStart ? null : L.captureAnchor();
+    if (pendingTimer) {
+      pendingAnchor = lastAnchor || undefined;
+      if (!pinnedToStart) pendingKeepStart = false;
+    }
   }
-  if (L.mode() === 'scrolled') postScroll(true);
+  if (L.mode() === 'scrolled') {
+    continuous.onSettle();
+    postScroll(true);
+  }
   else postPageIfChanged();
 }
 
@@ -235,10 +262,12 @@ const api = {
   },
   scrollToSectionEdge(edge: 'start' | 'end', carry?: number): void {
     if (L.mode() === 'paginated') {
+      pinnedToStart = edge === 'start';
       navigated(L.scrollToPage(edge === 'start' ? 0 : L.state.pageCount - 1, false));
       return;
     }
     L.clearTarget();
+    pinnedToStart = edge === 'start' && !(carry && carry > 1);
     continuous.join(edge, carry ?? (edge === 'end' ? window.innerHeight : 0));
     navigated(undefined);
   },
@@ -246,19 +275,24 @@ const api = {
     return L.firstVisibleSentence();
   },
   scrollToPage(p: number, animated?: boolean): number {
-    return navigated(L.scrollToPage(p, !!animated));
+    const landed = L.scrollToPage(p, !!animated);
+    pinnedToStart = landed === 0;
+    return navigated(landed);
   },
   nextPage(animated?: boolean): boolean {
     const ok = L.nextPage(!!animated);
+    if (ok) pinnedToStart = false;
     return ok ? navigated(ok) : ok;
   },
   prevPage(animated?: boolean): boolean {
     const ok = L.prevPage(!!animated);
+    if (ok) pinnedToStart = L.mode() === 'paginated' ? L.logicalPage() === 0 : window.pageYOffset <= continuous.start() + 1;
     return ok ? navigated(ok) : ok;
   },
   // options.align: scrolled mode only, 'top' starts the band with the sentence's line (restoring a
   // reading position), 'third' (default) puts it a third of the way down (following the voice).
   scrollToSentence(s: number, animated?: boolean, opts?: ScrollOptions | null): number {
+    pinnedToStart = false;
     const p = navigated(L.scrollToSentence(s, !!animated, alignOf(opts)));
     if (L.mode() === 'paginated') {
       // A jump to a sentence is a reading position: keep the anchor on it, so a relayout still shows
@@ -272,6 +306,7 @@ const api = {
     return p;
   },
   scrollToAnchor(id: string, animated?: boolean, opts?: ScrollOptions | null): number {
+    pinnedToStart = false;
     const p = L.scrollToAnchor(String(id || '').replace(/^#/, ''), !!animated, alignOf(opts));
     return p >= 0 ? navigated(p) : p;
   },
@@ -471,7 +506,7 @@ function boot(): void {
     'load',
     (e) => {
       const t = e.target as Element;
-      if (t && (t.nodeName === 'IMG' || t.nodeName === 'image' || t.nodeName === 'VIDEO')) requestRelayout(50);
+      if (t && (t.nodeName === 'IMG' || t.nodeName === 'image' || t.nodeName === 'VIDEO')) requestRelayout(50, true);
     },
     true,
   );
@@ -479,16 +514,23 @@ function boot(): void {
     'error',
     (e) => {
       const t = e.target as Element;
-      if (t && t.nodeName === 'IMG') requestRelayout(50);
+      if (t && t.nodeName === 'IMG') requestRelayout(50, true);
     },
     true,
   );
 
   fontsReady().then(() => {
-    const anchor = anchorNow();
+    const stayStart = pinnedToStart && isAtStart();
+    const anchor = stayStart ? null : anchorNow();
     measure();
-    L.restoreAnchor(anchor);
-    lastAnchor = anchor;
+    if (stayStart) {
+      if (L.mode() === 'paginated') L.scrollToPage(0, false);
+      else window.scrollTo(0, continuous.start());
+      lastAnchor = null;
+    } else {
+      L.restoreAnchor(anchor);
+      lastAnchor = anchor;
+    }
     settled = { x: window.pageXOffset, y: window.pageYOffset };
     postedPage = L.currentPage();
     ink.refresh();
@@ -498,7 +540,7 @@ function boot(): void {
     root.setAttribute('data-yy-ready', '');
     post({ type: 'ready', ...g });
     const fonts = (document as unknown as { fonts?: EventTarget }).fonts;
-    if (fonts && fonts.addEventListener) fonts.addEventListener('loadingdone', () => requestRelayout(0));
+    if (fonts && fonts.addEventListener) fonts.addEventListener('loadingdone', () => requestRelayout(0, true));
   });
 }
 

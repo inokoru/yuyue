@@ -198,6 +198,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     private var pullStartY = 0f
     private var pullArmed = false
     private var verticalTransitioning = false
+    private var continuousSwitching = false
+    private var pendingContinuousEdge: Pair<Boolean, Int>? = null
 
     private val pullCueBg = GradientDrawable()
     private val pullCueArrow = TextView(context).apply {
@@ -351,10 +353,61 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         slots.clear()
         slots += wanted
         if (mode == LayoutMode.SCROLLED) {
-            previousSlot?.takeIf { it.isReady }?.let { it.webView.scrollTo(0, it.webView.maxScrollY) }
-            nextSlot?.takeIf { it.isReady }?.let { it.webView.scrollTo(0, 0) }
+            slots.forEach(::syncContinuousNeighbors)
+            previousSlot?.takeIf { it.isReady }?.call("yy.scrollToSectionEdge('end')")
+            nextSlot?.takeIf { it.isReady }?.call("yy.scrollToSectionEdge('start')")
         }
         render()
+    }
+
+    private fun syncContinuousNeighbors(page: SectionPage) {
+        if (!page.isReady) return
+        val section = page.section ?: return
+        if (mode != LayoutMode.SCROLLED) {
+            page.call("yy.setContinuousNeighbors(null, null)")
+            return
+        }
+        val curSection = current?.section
+        val (prevSec, nextSec) = when {
+            page === current -> previous(section) to next(section)
+            page === previousSlot -> null to curSection
+            page === nextSlot -> curSection to null
+            else -> null to null
+        }
+        val pArg = prevSec?.let { "'$it.html?yy-preview=1'" } ?: "null"
+        val nArg = nextSec?.let { "'$it.html?yy-preview=1'" } ?: "null"
+        page.call("yy.setContinuousNeighbors($pArg, $nArg)")
+    }
+
+    private fun handleContinuousEdge(forward: Boolean, carry: Int) {
+        if (continuousSwitching || verticalTransitioning || mode != LayoutMode.SCROLLED) return
+        val cur = current ?: return
+        val target = (if (forward) nextSlot else previousSlot) ?: return
+        if (!target.isReady) {
+            pendingContinuousEdge = forward to carry
+            return
+        }
+        pendingContinuousEdge = null
+        continuousSwitching = true
+        val edge = if (forward) "start" else "end"
+        scope.launch {
+            try {
+                target.ask("yy.scrollToSectionEdge('$edge', $carry), 0")
+                if (current !== cur || mode != LayoutMode.SCROLLED) return@launch
+                if (target !== (if (forward) nextSlot else previousSlot)) return@launch
+                cur.webView.cancelTouch()
+                cur.webView.flingScroll(0, 0)
+                current = target
+                val last = maxOf(0, (target.layout?.pageCount ?: 1) - 1)
+                target.page = if (forward) 0 else last
+                position = target.page.toFloat()
+                loadNeighbours()
+                render()
+                listener?.moved(this@ReaderPager)
+            } finally {
+                continuousSwitching = false
+            }
+        }
     }
 
     private fun pageFor(section: Int, target: Target): SectionPage {
@@ -900,7 +953,9 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 if (abs(dy) > touchSlop && abs(dy) > abs(dx) * 1.2f) {
                     val dir = ScrolledPullMath.edgeDirection(dy, canScrollUp = !downAtTop, canScrollDown = !downAtBottom)
                     if (dir != 0 && !view.canScrollVertically(dir)) {
-                        if (dir < 0 && previousSlot == null) return false
+                        // Continuous scroll previews handle all interior chapter boundaries seamlessly;
+                        // only keep the end-of-book pull cue when there is no next chapter.
+                        if (dir < 0 || nextSlot != null) return false
                         pulling = true
                         pullDir = dir
                         pullStartY = e.y
@@ -1153,7 +1208,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         val target = (if (forward) nextSlot else previousSlot) ?: return
         if (!target.isReady) return
         hidePullCue(animated = false)
-        target.webView.scrollTo(0, if (forward) 0 else target.webView.maxScrollY)
+        target.call("yy.scrollToSectionEdge('${if (forward) "start" else "end"}')")
         val finish = {
             verticalTransitioning = false
             cur.webView.translationY = 0f
@@ -1205,6 +1260,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     private fun resetVerticalPull() {
         verticalAnimator?.let { verticalAnimator = null; it.cancel() }
         verticalTransitioning = false
+        continuousSwitching = false
+        pendingContinuousEdge = null
         pulling = false
         pullDir = 0
         pullArmed = false
@@ -1246,12 +1303,20 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                         position = page.page.toFloat()
                         if (shown || m.type == "layout") listener?.moved(this@ReaderPager)
                         if (slots.size == 1) loadNeighbours()
+                        else if (mode == LayoutMode.SCROLLED) syncContinuousNeighbors(page)
                     } else if (mode == LayoutMode.SCROLLED) {
-                        if (page === previousSlot) page.webView.scrollTo(0, page.webView.maxScrollY)
-                        else if (page === nextSlot) page.webView.scrollTo(0, 0)
+                        syncContinuousNeighbors(page)
+                        if (page === previousSlot) page.call("yy.scrollToSectionEdge('end')")
+                        else if (page === nextSlot) page.call("yy.scrollToSectionEdge('start')")
                     }
                     render()
-                    if (pendingTurn > 0 && page === nextSlot && page.isReady) {
+                    val pendingEdge = pendingContinuousEdge
+                    if (pendingEdge != null && mode == LayoutMode.SCROLLED && page.isReady &&
+                        ((pendingEdge.first && page === nextSlot) || (!pendingEdge.first && page === previousSlot))
+                    ) {
+                        pendingContinuousEdge = null
+                        handleContinuousEdge(forward = pendingEdge.first, carry = pendingEdge.second)
+                    } else if (pendingTurn > 0 && page === nextSlot && page.isReady) {
                         pendingTurn = 0
                         turn(true)
                     } else if (pendingTurn < 0 && page === previousSlot && page.isReady) {
@@ -1284,6 +1349,10 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 // Kept for a neighbour too: it may be moved to its end before it comes in.
                 page.scrolledTo = m.sentence
                 if (page === current) listener?.moved(this)
+            }
+            "continuousEdge" -> if (page === current && mode == LayoutMode.SCROLLED) {
+                val dy = m.deltaY ?: return
+                handleContinuousEdge(forward = dy > 0, carry = m.offset ?: 0)
             }
         }
     }
@@ -1625,7 +1694,10 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     fun callAll(expression: String) = slots.forEach { it.call(expression) }
 
     /** Reader settings changed: every loaded section lays out again. */
-    fun apply(settings: org.json.JSONObject) = callAll("yy.applySettings(${settings})")
+    fun apply(settings: org.json.JSONObject) {
+        callAll("yy.applySettings(${settings})")
+        if (mode == LayoutMode.SCROLLED) slots.forEach(::syncContinuousNeighbors)
+    }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)

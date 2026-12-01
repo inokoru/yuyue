@@ -115,6 +115,8 @@ final class ReaderPager: PlatformView {
     private var pendingTurn = 0
     private var appliedGeometry: PageGeometry?
     private var verticalTransitioning = false
+    private var continuousSwitching = false
+    private var pendingContinuousEdge: (forward: Bool, carry: Double)?
 
     #if os(iOS)
     private let outer = SectionScrollView()
@@ -294,8 +296,92 @@ final class ReaderPager: PlatformView {
         for slot in slots where !wanted.contains(where: { $0 === slot }) { recycle(slot) }
         slots = wanted
         arrange()
+        for slot in slots { syncContinuousNeighbors(for: slot) }
         // The section just left keeps the page it was on; turning back into it starts at its edge.
         for slot in slots { join(slot) }
+    }
+
+    private func syncContinuousNeighbors(for page: SectionPage) {
+        guard page.isReady, let section = page.section else { return }
+        guard mode == .scrolled else {
+            page.call("yy.setContinuousNeighbors(null, null)")
+            return
+        }
+        let curSection = current?.section
+        let prevSec: UInt32?
+        let nextSec: UInt32?
+        if page === current {
+            prevSec = try? core.previousSection(bookId: bookID, section: section, speech: false)
+            nextSec = try? core.nextSection(bookId: bookID, section: section, speech: false)
+        } else if let i = slots.firstIndex(where: { $0 === page }),
+                  let c = slots.firstIndex(where: { $0 === current }) {
+            if i < c {
+                prevSec = nil
+                nextSec = curSection
+            } else {
+                prevSec = curSection
+                nextSec = nil
+            }
+        } else {
+            prevSec = nil
+            nextSec = nil
+        }
+        let pArg: Any = prevSec.map { "\($0).html?yy-preview=1" } ?? NSNull()
+        let nArg: Any = nextSec.map { "\($0).html?yy-preview=1" } ?? NSNull()
+        page.call("yy.setContinuousNeighbors(p, n)", ["p": pArg, "n": nArg])
+    }
+
+    private func hasContinuousNeighbor(for edge: PullEdge) -> Bool {
+        guard mode == .scrolled, let section = current?.section else { return false }
+        switch edge {
+        case .previous:
+            return (try? core.previousSection(bookId: bookID, section: section, speech: false)) != nil
+        case .next:
+            return (try? core.nextSection(bookId: bookID, section: section, speech: false)) != nil
+        }
+    }
+
+    private func handleContinuousEdge(forward: Bool, carry: Double) {
+        guard !continuousSwitching, !verticalTransitioning, mode == .scrolled,
+              let cur = current, let i = slots.firstIndex(where: { $0 === cur })
+        else { return }
+        let j = forward ? i + 1 : i - 1
+        guard slots.indices.contains(j) else {
+            if forward { delegate?.pagerReachedBookEnd(self) }
+            return
+        }
+        let target = slots[j]
+        guard target.isReady else {
+            pendingContinuousEdge = (forward, carry)
+            return
+        }
+        pendingContinuousEdge = nil
+        continuousSwitching = true
+        let edge = forward ? "start" : "end"
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.continuousSwitching = false }
+            _ = await target.ask("yy.scrollToSectionEdge(e, c)", ["e": edge, "c": carry])
+            guard self.current === cur, self.mode == .scrolled,
+                  let idx = self.slots.firstIndex(where: { $0 === target })
+            else { return }
+            #if os(iOS)
+            let oldScroll = cur.webView.scrollView
+            oldScroll.panGestureRecognizer.isEnabled = false
+            oldScroll.panGestureRecognizer.isEnabled = true
+            self.current = target
+            self.arranging = true
+            self.outer.contentOffset = CGPoint(x: CGFloat(idx) * self.bounds.width, y: 0)
+            self.arranging = false
+            self.loadNeighbours()
+            self.moved()
+            #else
+            self.current = target
+            self.show(target)
+            self.loadNeighbours()
+            self.moved()
+            #endif
+        }
     }
 
     /// Puts a neighbour on the page that joins the current section: its last page when it comes
@@ -374,6 +460,7 @@ final class ReaderPager: PlatformView {
                 let arrived = await page.settle()
                 if arrived {
                     sendInk(to: page)
+                    if mode == .scrolled { syncContinuousNeighbors(for: page) }
                 } else {
                     // Laid out again, a neighbour may have moved off its joining page.
                     join(page)
@@ -390,6 +477,13 @@ final class ReaderPager: PlatformView {
                         loadNeighbours()
                         #endif
                     }
+                } else if let pending = pendingContinuousEdge, page.isReady, mode == .scrolled,
+                          let cur = current,
+                          let i = slots.firstIndex(where: { $0 === cur }),
+                          let j = slots.firstIndex(where: { $0 === page }),
+                          (pending.forward && j == i + 1) || (!pending.forward && j == i - 1) {
+                    pendingContinuousEdge = nil
+                    handleContinuousEdge(forward: pending.forward, carry: pending.carry)
                 } else if pendingTurn != 0, page.isReady,
                           let cur = current,
                           let i = slots.firstIndex(where: { $0 === cur }),
@@ -418,6 +512,10 @@ final class ReaderPager: PlatformView {
             // Kept for a neighbour too: it may have been scrolled to its target before it comes in.
             page.scrolledTo = m.sentence
             if page === current { moved() }
+        case .continuousEdge:
+            if page === current, mode == .scrolled, let dy = m.deltaY {
+                handleContinuousEdge(forward: dy > 0, carry: Double(m.offset ?? 0))
+            }
         case .selection:
             if page === current {
                 #if os(iOS)
@@ -1087,7 +1185,10 @@ final class ReaderPager: PlatformView {
         appliedGeometry = g
         if bounds.width > 0 { onGeometryChanged?(Int(g.columns), g.margin) }
         let all = settings.merging(Self.settings(for: g)) { $1 }
-        for page in slots { page.call("yy.applySettings(s)", ["s": all]) }
+        for page in slots {
+            page.call("yy.applySettings(s)", ["s": all])
+            if mode == .scrolled { syncContinuousNeighbors(for: page) }
+        }
     }
 
     private static func settings(for g: PageGeometry) -> [String: Any] {
@@ -1267,6 +1368,8 @@ final class ReaderPager: PlatformView {
 
     private func resetVerticalPull() {
         verticalTransitioning = false
+        pendingContinuousEdge = nil
+        continuousSwitching = false
         #if os(iOS)
         pullEdge = nil
         pullArmed = false
@@ -1428,6 +1531,12 @@ final class ReaderPager: PlatformView {
                 // Wait briefly after arriving at the edge so continuous wheel rolls stop there first.
                 guard now - self.macLastWheelMovedAt >= 0.22 else { return }
                 let edge: PullEdge = forward ? .next : .previous
+                if self.hasContinuousNeighbor(for: edge) {
+                    self.macWheelAccum = 0
+                    self.macWheelEdge = nil
+                    self.hidePullCue(animated: false)
+                    return
+                }
                 let neighbour = self.neighbourSlot(for: edge)
                 if edge == .previous && neighbour == nil { return }
                 if self.macWheelEdge != edge || now - self.macLastWheelEdgeAt > 0.9 {
@@ -1486,6 +1595,11 @@ final class ReaderPager: PlatformView {
                 }
             }
             guard let edge = macPull.edge else { return }
+            if hasContinuousNeighbor(for: edge) {
+                macPull.armed = false
+                hidePullCue(animated: false)
+                return
+            }
             let neighbour = neighbourSlot(for: edge)
             if edge == .previous && neighbour == nil { return }
             let delta = edge == .next ? -dy : dy
@@ -1587,8 +1701,7 @@ final class ReaderPager: PlatformView {
         let target = slots[j]
         hidePullCue(animated: false)
         if snapEdge {
-            let p = forward ? 0 : max(0, (target.layout?.pageCount ?? 1) - 1)
-            target.call("yy.scrollToPage(p, false)", ["p": p])
+            target.call("yy.scrollToSectionEdge(e)", ["e": forward ? "start" : "end"])
         }
         guard animated, !reduceMotion, bounds.height > 0 else {
             current = target
@@ -1806,7 +1919,7 @@ extension ReaderPager: UIScrollViewDelegate {
             return
         }
         let neighbour = neighbourSlot(for: over.edge)
-        if over.edge == .previous && neighbour == nil {
+        if hasContinuousNeighbor(for: over.edge) || (over.edge == .previous && neighbour == nil) {
             if pullEdge != nil {
                 pullEdge = nil
                 pullArmed = false
@@ -1864,9 +1977,7 @@ extension ReaderPager: UIScrollViewDelegate {
         else { return }
         let target = slots[j]
         if snapEdge {
-            let tsv = target.webView.scrollView
-            let tMaxY = max(0, tsv.contentSize.height - tsv.bounds.height)
-            tsv.setContentOffset(CGPoint(x: 0, y: forward ? 0 : tMaxY), animated: false)
+            target.call("yy.scrollToSectionEdge(e)", ["e": forward ? "start" : "end"])
         }
         let csv = current.webView.scrollView
         if pullOffset > 0 {

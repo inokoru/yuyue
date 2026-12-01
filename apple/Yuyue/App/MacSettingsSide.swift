@@ -394,7 +394,19 @@ struct ReadingSample: View {
 
     private var font: NSFont {
         // Two thirds of the page's size: the column is a third as wide as a book's.
-        FontShelf.shared.nsFont(FontShelf.id(of: settings), size: (settings.fontSize * 0.68).rounded())
+        let base = FontShelf.shared.nsFont(FontShelf.id(of: settings), size: (settings.fontSize * 0.68).rounded())
+        guard let w = TypesetCard.normalizeWeight(settings.fontWeight) else { return base }
+        let weight: NSFont.Weight = switch w {
+        case 300: .light
+        case 500: .medium
+        case 600: .semibold
+        case 700: .bold
+        default: .regular
+        }
+        let traits: [NSFontDescriptor.TraitKey: Any] = [.weight: weight]
+        let desc = base.fontDescriptor.addingAttributes([.traits: traits])
+        if let sized = NSFont(descriptor: desc, size: base.pointSize) { return sized }
+        return w >= 600 ? NSFontManager.shared.convert(base, toHaveTrait: .boldFontMask) : base
     }
 
     private var page: NSAttributedString {

@@ -141,14 +141,21 @@ pub fn book_id(bytes: &[u8]) -> String {
 }
 
 /// Imports a book file into `books_dir`. Importing a file that is already there returns the
-/// existing book.
+/// existing book. Streams the BLAKE3 hash and copies the file directly so large comic EPUBs/PDFs
+/// never load hundreds of megabytes into RAM at once.
 pub fn import(books_dir: &Path, source: &Path) -> Result<Manifest> {
-    let bytes = fs::read(source)?;
-    if bytes.is_empty() {
+    let mut file = std::io::BufReader::new(fs::File::open(source)?);
+    let mut header = Vec::new();
+    (&mut file).take(8192).read_to_end(&mut header)?;
+    if header.is_empty() {
         return Err(CoreError::bad_book("empty"));
     }
-    let format = detect_source(source, &bytes)?;
-    let id = book_id(&bytes);
+    let format = detect_source(source, &header)?;
+    file.rewind()?;
+    let mut hash = blake3::Hasher::new();
+    hash.update_reader(&mut file)?;
+    let id = hash.finalize().to_hex()[..32].to_string();
+    drop(file);
     let dir = books_dir.join(&id);
     if let Ok(existing) = load(&dir)
         && existing.version == FORMAT_VERSION {
@@ -157,11 +164,11 @@ pub fn import(books_dir: &Path, source: &Path) -> Result<Manifest> {
     let fallback_title = source.file_stem().and_then(|s| s.to_str()).unwrap_or("").trim().to_string();
     build_into(books_dir, &id, |tmp| {
         let original = tmp.join(format!("original.{}", format.extension()));
-        fs::write(&original, &bytes)?;
+        fs::copy(source, &original)?;
         match format {
             Format::Epub => build_epub(tmp, &id, &original, &fallback_title, Format::Epub),
-            Format::Mobi => build_mobi(tmp, &id, &bytes, &fallback_title),
-            Format::Txt => build_txt(tmp, &id, &bytes, &fallback_title, &TxtOptions::default()),
+            Format::Mobi => build_mobi(tmp, &id, &fs::read(&original)?, &fallback_title),
+            Format::Txt => build_txt(tmp, &id, &fs::read(&original)?, &fallback_title, &TxtOptions::default()),
             Format::Pdf => build_pdf(tmp, &id, &fallback_title),
             Format::Audio | Format::Podcast => Err(CoreError::bad_book("not a book file")),
         }
@@ -312,6 +319,44 @@ pub fn resource_path(dir: &Path, path: &str) -> Option<PathBuf> {
     out.is_file().then_some(out)
 }
 
+/// Reads a resource directly from `original.epub` or `original.mobi` when it is not extracted in `r/`.
+pub(crate) fn read_archive_resource_bytes(dir: &Path, format: Format, path: &str) -> Option<Vec<u8>> {
+    match format {
+        Format::Epub => {
+            let orig = original_path(dir, Format::Epub).ok()?;
+            epub::read_cached_resource(&orig, path)
+        }
+        Format::Mobi => {
+            let num = crate::mobi::parse_image_resource_num(path)?;
+            let orig = original_path(dir, Format::Mobi).ok()?;
+            crate::mobi::read_image_record(&orig, num)
+        }
+        _ => None,
+    }
+}
+
+/// Reads a resource from `r/` first, falling back to `original.epub` / `original.mobi`.
+pub(crate) fn read_resource_bytes(dir: &Path, format: Format, path: &str) -> Option<Vec<u8>> {
+    if let Some(file) = resource_path(dir, path)
+        && let Ok(bytes) = fs::read(file)
+    {
+        return Some(bytes);
+    }
+    read_archive_resource_bytes(dir, format, path)
+}
+
+/// Sweeps crashed `.import-*` / `.old-*` staging folders left behind by interrupted imports.
+pub(crate) fn cleanup_and_prune_library(books_dir: &Path) {
+    let Ok(entries) = fs::read_dir(books_dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
+        if name.starts_with(".import-") || name.starts_with(".old-") {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
+}
+
 fn is_book_extension(path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else { return false };
     matches!(ext.to_ascii_lowercase().as_str(), "epub" | "mobi" | "azw" | "azw3" | "azw4" | "pdf" | "txt" | "text")
@@ -427,12 +472,35 @@ struct Built {
     stats: Stats,
 }
 
+fn sniff_image_ext(bytes: &[u8]) -> Option<String> {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg".into())
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        Some("png".into())
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp".into())
+    } else if bytes.starts_with(b"GIF8") {
+        Some("gif".into())
+    } else if bytes.starts_with(b"BM") {
+        Some("bmp".into())
+    } else if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" && (&bytes[8..12] == b"avif" || &bytes[8..12] == b"avis") {
+        Some("avif".into())
+    } else {
+        None
+    }
+}
+
 fn build_epub(tmp: &Path, id: &str, original: &Path, fallback_title: &str, format: Format) -> Result<Manifest> {
     let mut book = epub::read(original)?;
-    book.extract_resources(&tmp.join("r"))?;
+    match format {
+        Format::Mobi => book.extract_mobi_resources(&tmp.join("r"))?,
+        _ => book.extract_override_resources(&tmp.join("r"))?,
+    }
     let cover = match (book.cover.clone(), book.cover_bytes()) {
         (Some(path), Some(bytes)) => {
-            let ext = Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or("jpg").to_ascii_lowercase();
+            let ext = sniff_image_ext(&bytes)
+                .or_else(|| Path::new(&path).extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()))
+                .unwrap_or_else(|| "jpg".into());
             let name = format!("cover.{ext}");
             fs::write(tmp.join(&name), bytes)?;
             Some(name)
@@ -664,7 +732,8 @@ mod tests {
         assert_eq!(m.section_lang(0), "zh-CN");
         assert_eq!(m.section_lang(1), "en");
         assert!(dir.join("original.epub").is_file());
-        assert!(resource_path(&dir, "OEBPS/images/dot.png").is_some());
+        assert!(resource_path(&dir, "OEBPS/images/dot.png").is_none());
+        assert!(read_resource_bytes(&dir, m.format, "OEBPS/images/dot.png").is_some_and(|b| b.starts_with(b"\x89PNG")));
         assert!(resource_path(&dir, "../book.json").is_none());
 
         let html = section_html(&dir, 0).unwrap();

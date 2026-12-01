@@ -7,6 +7,7 @@
     "activePage",
     "bubble",
     "context",
+    "continuousEdge",
     "doubleTap",
     "layout",
     "log",
@@ -104,6 +105,26 @@
             "offset",
             "x",
             "y"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "continuousEdge"
+            },
+            "deltaY": {
+              "type": "number"
+            },
+            "offset": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "deltaY",
+            "offset"
           ]
         },
         {
@@ -753,6 +774,13 @@
           ]
         },
         "fontSize": {
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "fontWeight": {
           "type": [
             "number",
             "string",

@@ -1596,6 +1596,34 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             root.Children.Add(szHeader);
             root.Children.Add(szSlider);
 
+            string fwKey = _settings.FontWeight switch
+            {
+                < 350 => "300",
+                >= 450 and < 550 => "500",
+                >= 550 and < 650 => "600",
+                >= 650 => "700",
+                _ => "auto",
+            };
+            var fwHeader = new Grid { ColumnSpacing = 10 };
+            fwHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            fwHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var fwLbl = new TextBlock { Text = L10n.T("字重"), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T2), VerticalAlignment = VerticalAlignment.Center };
+            var fwSeg = YYChrome.MakeSegmentedBar(
+                [("300", "细"), ("auto", "常规"), ("500", "中"), ("600", "偏粗"), ("700", "粗")],
+                fwKey,
+                v =>
+                {
+                    ushort? fw = v switch { "300" => 300, "500" => 500, "600" => 600, "700" => 700, _ => null };
+                    _settings = _settings with { FontWeight = fw };
+                    PushSettingsToReader(save: true);
+                },
+                dark, fontSize: 11.5, height: 28);
+            Grid.SetColumn(fwLbl, 0);
+            Grid.SetColumn(fwSeg, 1);
+            fwHeader.Children.Add(fwLbl);
+            fwHeader.Children.Add(fwSeg);
+            root.Children.Add(fwHeader);
+
             var lhHeader = new Grid { ColumnSpacing = 8 };
             lhHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             lhHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

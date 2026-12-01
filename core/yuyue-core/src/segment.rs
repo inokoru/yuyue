@@ -151,7 +151,7 @@ fn ends_with_abbreviation(s: &str) -> bool {
 
 fn trim(text: &str, s: usize, e: usize) -> Option<(usize, usize)> {
     let piece = &text[s..e];
-    let is_space = |c: char| c.is_whitespace();
+    let is_space = |c: char| c.is_whitespace() || matches!(c, '\u{3164}' | '\u{2800}');
     let lead = piece.len() - piece.trim_start_matches(is_space).len();
     let tail = piece.len() - piece.trim_end_matches(is_space).len();
     if lead + tail >= piece.len() { None } else { Some((s + lead, e - tail)) }

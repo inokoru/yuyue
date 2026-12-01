@@ -93,6 +93,10 @@ public sealed class ReaderBridgeContractTests
                 case "scroll":
                     Assert.NotNull(parsed.Progress);
                     break;
+                case "continuousEdge":
+                    Assert.NotNull(parsed.DeltaY);
+                    Assert.NotNull(parsed.Offset);
+                    break;
                 case "log":
                     Assert.False(string.IsNullOrWhiteSpace(parsed.Level));
                     Assert.NotNull(parsed.Message);

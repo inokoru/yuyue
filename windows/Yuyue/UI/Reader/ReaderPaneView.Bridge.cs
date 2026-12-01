@@ -212,6 +212,7 @@ public sealed partial class ReaderPaneView
             mode = _settings.Mode == LayoutMode.Scrolled ? "scrolled" : "paginated",
             paging = "snap",
             fontSize = _settings.FontSize,
+            fontWeight = _settings.FontWeight,
             lineHeight = _settings.LineHeight,
             paragraphSpacing = _settings.ParagraphSpacing,
             justify = _settings.Justify,
@@ -512,12 +513,24 @@ public sealed partial class ReaderPaneView
                         {
                             _pendingJumpSentence = null;
                             int clampedS = Math.Max(0, jumpS);
-                            await _pager.Current.ScrollToSentenceAsync(clampedS, animated: false, align: "top");
-                            if (_disposed || _currentSection != sectionAtStart) return;
-                            _currentSentence = clampedS;
-                            _currentPage = _settings.Mode == LayoutMode.Paginated
-                                ? await _pager.Current.CurrentPageAsync()
-                                : (_layout?.PageOf(clampedS) ?? 0);
+                            if (clampedS > 0)
+                            {
+                                await _pager.Current.ScrollToSentenceAsync(clampedS, animated: false, align: "top");
+                                if (_disposed || _currentSection != sectionAtStart) return;
+                                _currentSentence = clampedS;
+                                _currentPage = _settings.Mode == LayoutMode.Paginated
+                                    ? await _pager.Current.CurrentPageAsync()
+                                    : (_layout?.PageOf(clampedS) ?? 0);
+                            }
+                            else
+                            {
+                                // Sentence 0 opens at the very start of the section (matching Apple/Android `.start`)
+                                // so an opening cover/hero image on Page 0 is never skipped.
+                                await _pager.Current.ScrollToSectionEdgeAsync(atEnd: false);
+                                if (_disposed || _currentSection != sectionAtStart) return;
+                                _currentSentence = 0;
+                                _currentPage = 0;
+                            }
                         }
 
                         _ = _pager.PreloadNeighborsAsync(_currentSection);

@@ -26,7 +26,7 @@ class ReaderBridgeContractTest {
         val fixtureText = File(root, "fixtures/conformance/reader-messages.json").readText(Charsets.UTF_8)
         val pagerText = File(root, "android/app/src/main/java/app/yuyue/reader/ReaderPager.kt").readText(Charsets.UTF_8)
 
-        val coreTypes = listOf("ready", "layout", "tap", "doubleTap", "selection", "activePage", "bubble", "scroll", "log", "markDrag", "markRange")
+        val coreTypes = listOf("ready", "layout", "tap", "doubleTap", "selection", "activePage", "bubble", "scroll", "continuousEdge", "log", "markDrag", "markRange")
         for (t in coreTypes) {
             assertTrue("Schema missing type $t", schemaText.contains("\"$t\""))
             assertTrue("Canonical fixture missing type $t", fixtureText.contains("\"type\": \"$t\""))

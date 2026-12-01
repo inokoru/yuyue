@@ -342,11 +342,140 @@ public static class BookVisuals
 
         var layer = new Grid();
 
+        void AddPlaceholder(Grid target)
+        {
+            if (isAudio)
+            {
+                target.Children.Add(new ContentControl
+                {
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Content = YYIcons.Make("headphones", Math.Max(14, width * 0.34), ThemeHelper.Brush(palette.T3)),
+                });
+            }
+            else if (width <= 40)
+            {
+                // Miniature thumbnail (e.g. Explorer Details list): crisp spine bar + centered book/format mark (never broken text fragments)
+                target.Children.Add(new Border
+                {
+                    Width = 3,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    IsHitTestVisible = false,
+                    Background = ThemeHelper.Brush(dark ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(24, 42, 43, 46)),
+                });
+                UIElement miniMark = book.Format == BookFormat.Pdf
+                    ? new TextBlock
+                    {
+                        Text = "PDF",
+                        FontSize = 7.5,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = ThemeHelper.Brush(palette.T2),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(2, 0, 0, 0),
+                    }
+                    : new ContentControl
+                    {
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(2, 0, 0, 0),
+                        Content = YYIcons.Make("book-open", 11.5, ThemeHelper.Brush(palette.T2)),
+                    };
+                target.Children.Add(miniMark);
+            }
+            else
+            {
+                double unit = width / 100.0;
+                target.Children.Add(new Border
+                {
+                    Width = Math.Max(3, 8 * unit),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    IsHitTestVisible = false,
+                    Background = new LinearGradientBrush
+                    {
+                        StartPoint = new Windows.Foundation.Point(0, 0.5),
+                        EndPoint = new Windows.Foundation.Point(1, 0.5),
+                        GradientStops =
+                        {
+                            new GradientStop { Color = Color.FromArgb(20, 0, 0, 0), Offset = 0.0 },
+                            new GradientStop { Color = Color.FromArgb(56, 255, 255, 255), Offset = 0.35 },
+                            new GradientStop { Color = Color.FromArgb(14, 0, 0, 0), Offset = 0.68 },
+                            new GradientStop { Color = Color.FromArgb(0, 0, 0, 0), Offset = 1.0 },
+                        },
+                    },
+                });
+
+                var face = L10n.Skip(new Grid { Padding = new Thickness((isPaper ? 14 : 12) * unit, 11 * unit, 10 * unit, 10 * unit) });
+                face.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                face.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                var topStack = new StackPanel { Spacing = Math.Max(2, 4.5 * unit), VerticalAlignment = VerticalAlignment.Top };
+                topStack.Children.Add(new TextBlock
+                {
+                    Text = book.Title,
+                    FontFamily = new FontFamily(YYFontFamily.Serif.WindowsFamily()),
+                    FontSize = Math.Max(8.5, 14 * unit),
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeHelper.Brush(palette.T1),
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxLines = width < 48 ? 2 : 4,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                });
+
+                if (book.Authors.Length > 0 && width >= 40)
+                {
+                    topStack.Children.Add(new TextBlock
+                    {
+                        Text = book.Authors[0],
+                        FontFamily = new FontFamily(YYFontFamily.Serif.WindowsFamily()),
+                        FontSize = Math.Max(7.5, 9.5 * unit),
+                        Foreground = ThemeHelper.Brush(palette.T2),
+                        MaxLines = 1,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                    });
+                }
+                face.Children.Add(topStack);
+
+                if (book.Format == BookFormat.Pdf && width >= 38)
+                {
+                    var pdfPill = new Border
+                    {
+                        CornerRadius = new CornerRadius(Math.Max(2, 3 * unit)),
+                        Background = ThemeHelper.Brush(Color.FromArgb(dark ? (byte)28 : (byte)16, palette.T1.R, palette.T1.G, palette.T1.B)),
+                        Padding = new Thickness(Math.Max(3, 4.5 * unit), Math.Max(0.8, 1.4 * unit), Math.Max(3, 4.5 * unit), Math.Max(0.8, 1.4 * unit)),
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        VerticalAlignment = VerticalAlignment.Bottom,
+                        Child = new TextBlock
+                        {
+                            Text = "PDF",
+                            FontSize = Math.Max(6.5, 8 * unit),
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = ThemeHelper.Brush(palette.T2),
+                        },
+                    };
+                    Grid.SetRow(pdfPill, 1);
+                    face.Children.Add(pdfPill);
+                }
+                target.Children.Add(face);
+            }
+        }
+
         if (!string.IsNullOrEmpty(book.CoverPath) && File.Exists(book.CoverPath))
         {
+            var fallback = new Grid();
+            AddPlaceholder(fallback);
+            layer.Children.Add(fallback);
+
             var bmp = new BitmapImage { DecodePixelWidth = Math.Max(48, (int)Math.Ceiling(width * 2)) };
             bmp.UriSource = new Uri(book.CoverPath);
-            layer.Children.Add(new Image { Source = bmp, Stretch = Stretch.UniformToFill });
+            var img = new Image { Source = bmp, Stretch = Stretch.UniformToFill };
+            img.ImageOpened += (_, _) => fallback.Visibility = Visibility.Collapsed;
+            img.ImageFailed += (_, _) =>
+            {
+                img.Visibility = Visibility.Collapsed;
+                fallback.Visibility = Visibility.Visible;
+            };
+            layer.Children.Add(img);
 
             // Subtle physical book spine light/crease on real covers (non-audio)
             if (!isAudio && width >= 44)
@@ -371,119 +500,9 @@ public static class BookVisuals
                 });
             }
         }
-        else if (isAudio)
-        {
-            layer.Children.Add(new ContentControl
-            {
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                Content = YYIcons.Make("headphones", Math.Max(14, width * 0.34), ThemeHelper.Brush(palette.T3)),
-            });
-        }
-        else if (width <= 40)
-        {
-            // Miniature thumbnail (e.g. Explorer Details list): crisp spine bar + centered book/format mark (never broken text fragments)
-            layer.Children.Add(new Border
-            {
-                Width = 3,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                IsHitTestVisible = false,
-                Background = ThemeHelper.Brush(dark ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(24, 42, 43, 46)),
-            });
-            UIElement miniMark = book.Format == BookFormat.Pdf
-                ? new TextBlock
-                {
-                    Text = "PDF",
-                    FontSize = 7.5,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = ThemeHelper.Brush(palette.T2),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(2, 0, 0, 0),
-                }
-                : new ContentControl
-                {
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(2, 0, 0, 0),
-                    Content = YYIcons.Make("book-open", 11.5, ThemeHelper.Brush(palette.T2)),
-                };
-            layer.Children.Add(miniMark);
-        }
         else
         {
-            double unit = width / 100.0;
-            layer.Children.Add(new Border
-            {
-                Width = Math.Max(3, 8 * unit),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                IsHitTestVisible = false,
-                Background = new LinearGradientBrush
-                {
-                    StartPoint = new Windows.Foundation.Point(0, 0.5),
-                    EndPoint = new Windows.Foundation.Point(1, 0.5),
-                    GradientStops =
-                    {
-                        new GradientStop { Color = Color.FromArgb(20, 0, 0, 0), Offset = 0.0 },
-                        new GradientStop { Color = Color.FromArgb(56, 255, 255, 255), Offset = 0.35 },
-                        new GradientStop { Color = Color.FromArgb(14, 0, 0, 0), Offset = 0.68 },
-                        new GradientStop { Color = Color.FromArgb(0, 0, 0, 0), Offset = 1.0 },
-                    },
-                },
-            });
-
-            var face = L10n.Skip(new Grid { Padding = new Thickness((isPaper ? 14 : 12) * unit, 11 * unit, 10 * unit, 10 * unit) });
-            face.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            face.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-            var topStack = new StackPanel { Spacing = Math.Max(2, 4.5 * unit), VerticalAlignment = VerticalAlignment.Top };
-            topStack.Children.Add(new TextBlock
-            {
-                Text = book.Title,
-                FontFamily = new FontFamily(YYFontFamily.Serif.WindowsFamily()),
-                FontSize = Math.Max(8.5, 14 * unit),
-                FontWeight = FontWeights.SemiBold,
-                Foreground = ThemeHelper.Brush(palette.T1),
-                TextWrapping = TextWrapping.Wrap,
-                MaxLines = width < 48 ? 2 : 4,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            });
-
-            if (book.Authors.Length > 0 && width >= 40)
-            {
-                topStack.Children.Add(new TextBlock
-                {
-                    Text = book.Authors[0],
-                    FontFamily = new FontFamily(YYFontFamily.Serif.WindowsFamily()),
-                    FontSize = Math.Max(7.5, 9.5 * unit),
-                    Foreground = ThemeHelper.Brush(palette.T2),
-                    MaxLines = 1,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                });
-            }
-            face.Children.Add(topStack);
-
-            if (book.Format == BookFormat.Pdf && width >= 38)
-            {
-                var pdfPill = new Border
-                {
-                    CornerRadius = new CornerRadius(Math.Max(2, 3 * unit)),
-                    Background = ThemeHelper.Brush(Color.FromArgb(dark ? (byte)28 : (byte)16, palette.T1.R, palette.T1.G, palette.T1.B)),
-                    Padding = new Thickness(Math.Max(3, 4.5 * unit), Math.Max(0.8, 1.4 * unit), Math.Max(3, 4.5 * unit), Math.Max(0.8, 1.4 * unit)),
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                    VerticalAlignment = VerticalAlignment.Bottom,
-                    Child = new TextBlock
-                    {
-                        Text = "PDF",
-                        FontSize = Math.Max(6.5, 8 * unit),
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = ThemeHelper.Brush(palette.T2),
-                    },
-                };
-                Grid.SetRow(pdfPill, 1);
-                face.Children.Add(pdfPill);
-            }
-            layer.Children.Add(face);
+            AddPlaceholder(layer);
         }
 
         // Cloud / Audio / Playing bottom-right badge

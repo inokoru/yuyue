@@ -12,18 +12,97 @@ const INLINE = /^(SPAN|A|EM|I|B|STRONG|RUBY|RB|RT|RP|RTC|SUP|SUB|SMALL|BIG|CODE|
 const HEADING = /^H[1-6]$/;
 const PARA = /^(P|DIV)$/;
 
+interface LeadingSlice {
+  node: Text;
+  len: number;
+}
+
 interface Block {
   el: HTMLElement;
   tag: string;
   len: number;
   size: number;
   family: string;
-  indent: number; // em
+  weight: number;
+  indent: number; // em (CSS text-indent)
+  literalIndent: number; // em (leading `　` / `&nbsp;` / `&emsp;` outside `.s`)
+  leadSlices: LeadingSlice[];
   mt: number; // em
   mb: number; // em
   align: 'start' | 'justify' | 'center' | 'end';
   ls: number; // em
   color: string;
+}
+
+const LEAD_WS = /^[\u0020\t\r\n\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\u3164\u2800]+/;
+const WIDE_SPACE = /[\u3000\u2003\u3164\u2800]/;
+const NARROW_NBSP = /[\u00a0\u1680\u2000-\u2002\u2004-\u200a\u202f\u205f]/;
+
+/** Finds literal leading indentation spaces (`　　`, `&nbsp;&nbsp;&nbsp;&nbsp;`, `&emsp;&emsp;`)
+ *  at the start of a paragraph outside `.s` spans so CSS `text-indent` never stacks on top of them
+ *  while highlight UTF-16 offsets inside `.s` remain invariant. */
+function scanLeadingIndent(el: HTMLElement, cs: CSSStyleDeclaration): { em: number; slices: LeadingSlice[] } {
+  if (cs.whiteSpace && cs.whiteSpace.indexOf('pre') === 0) return { em: 0, slices: [] };
+  let em = 0;
+  const slices: LeadingSlice[] = [];
+  let done = false;
+  const walk = (parent: Element): void => {
+    for (let n = parent.firstChild; n && !done; n = n.nextSibling) {
+      if (n.nodeType === 3) {
+        const t = n as Text;
+        const data = t.data;
+        if (!data) continue;
+        const m = LEAD_WS.exec(data);
+        if (m) {
+          const run = m[0];
+          let runEm = 0;
+          for (let i = 0; i < run.length; i++) {
+            const ch = run[i];
+            if (WIDE_SPACE.test(ch)) runEm += 1;
+            else if (NARROW_NBSP.test(ch)) runEm += 0.5;
+          }
+          if (runEm > 0) {
+            em += runEm;
+            slices.push({ node: t, len: run.length });
+          }
+          if (run.length < data.length) {
+            done = true;
+            return;
+          }
+        } else {
+          done = true;
+          return;
+        }
+      } else if (n.nodeType === 1) {
+        const ce = n as HTMLElement;
+        const tag = ce.nodeName.toUpperCase();
+        if (ce.classList.contains('s') || NON_TEXT_INLINE.test(tag) || ce.classList.contains('yy-noteref') || !INLINE.test(tag)) {
+          done = true;
+          return;
+        }
+        walk(ce);
+      }
+    }
+  };
+  walk(el);
+  return { em: round(em), slices };
+}
+
+function wrapLeadingIndent(slices: LeadingSlice[], duplicate: boolean): void {
+  for (const { node, len } of slices) {
+    if (!node.parentNode || len <= 0 || len > node.data.length) continue;
+    const head = len < node.data.length ? (node.splitText(len), node) : node;
+    const span = document.createElement('span');
+    span.className = duplicate ? 'yy-li yy-li-dup' : 'yy-li';
+    head.parentNode!.insertBefore(span, head);
+    span.appendChild(head);
+  }
+}
+
+function indentKey(b: Block): number {
+  return b.indent > 0 && b.literalIndent > 0
+    ? round(Math.max(b.indent, b.literalIndent))
+    : round(b.indent + b.literalIndent);
 }
 
 function hasDirectText(el: Element): number {
@@ -50,27 +129,38 @@ function isPublisherInline(el: HTMLElement, tag: string): boolean {
   return !!c && !!c.replace(OWN_CLASS, ' ').trim();
 }
 
+const parseWeight = (v: string): number => {
+  const n = parseInt(v, 10);
+  return isFinite(n) && n >= 100 && n <= 900 ? n : 400;
+};
+
 /** When a paragraph wraps all of its text in one publisher inline element (e.g. Calibre's
- *  `<p class="calibre1"><span class="calibre2">…</span></p>`), its effective font is that wrapper's. */
-function blockFamily(el: HTMLElement, cs: CSSStyleDeclaration): string {
+ *  `<p class="calibre1"><span class="calibre2">…</span></p>`), its effective font/weight is that wrapper's. */
+function singleInlineWrapper(el: HTMLElement): HTMLElement | null {
   let only: HTMLElement | null = null;
   for (let c = el.firstChild; c; c = c.nextSibling) {
     if (c.nodeType === 3) {
-      if (/\S/.test((c as Text).data)) return cs.fontFamily;
+      if (/\S/.test((c as Text).data)) return null;
       continue;
     }
     if (c.nodeType !== 1) continue;
     const ce = c as HTMLElement;
     const t = ce.nodeName.toUpperCase();
     if (t === 'BR' || t === 'WBR' || ce.classList.contains('yy-noteref')) continue;
-    if (ce.classList.contains('s')) return cs.fontFamily;
-    if (only) return cs.fontFamily;
+    if (ce.classList.contains('s')) return null;
+    if (only) return null;
     only = ce;
   }
-  if (only && !NON_TEXT_INLINE.test(only.nodeName.toUpperCase())) {
-    return getComputedStyle(only).fontFamily;
+  return only && !NON_TEXT_INLINE.test(only.nodeName.toUpperCase()) ? only : null;
+}
+
+function blockStyle(el: HTMLElement, cs: CSSStyleDeclaration): { family: string; weight: number } {
+  const wrap = singleInlineWrapper(el);
+  if (wrap) {
+    const wcs = getComputedStyle(wrap);
+    return { family: wcs.fontFamily, weight: parseWeight(wcs.fontWeight) };
   }
-  return cs.fontFamily;
+  return { family: cs.fontFamily, weight: parseWeight(cs.fontWeight) };
 }
 
 function alignOf(v: string, rtl: boolean): Block['align'] {
@@ -136,16 +226,25 @@ export function classify(content: HTMLElement): void {
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.display.indexOf('inline') === 0) continue;
     const size = px(cs.fontSize) || 16;
+    const align = alignOf(cs.textAlign, cs.direction === 'rtl');
+    const lead =
+      PARA.test(tag) && (align === 'start' || align === 'justify') && !el.closest('pre, code, kbd, samp, tt')
+        ? scanLeadingIndent(el, cs)
+        : { em: 0, slices: [] };
+    const bs = blockStyle(el, cs);
     blocks.push({
       el,
       tag,
       len,
       size,
-      family: blockFamily(el, cs),
+      family: bs.family,
+      weight: bs.weight,
       indent: round(px(cs.textIndent) / size),
+      literalIndent: lead.em,
+      leadSlices: lead.slices,
       mt: round(px(cs.marginTop) / size),
       mb: round(px(cs.marginBottom) / size),
-      align: alignOf(cs.textAlign, cs.direction === 'rtl'),
+      align,
       ls: round((cs.letterSpacing === 'normal' ? 0 : px(cs.letterSpacing)) / size),
       color: cs.color,
     });
@@ -156,7 +255,7 @@ export function classify(content: HTMLElement): void {
   // publisher `<span>` font rules cannot silently override reader font settings.
   const blockOf = new Map<Element, Block>();
   for (const b of blocks) blockOf.set(b.el, b);
-  const inlineRuns: { el: HTMLElement; b: Block; family: string }[] = [];
+  const inlineRuns: { el: HTMLElement; b: Block; family: string; weight: number }[] = [];
   for (const el of styled) {
     if (el.closest('pre, code, kbd, samp, tt, rt, rp, .yy-meta, .yy-footnote, a.yy-noteref')) continue;
     let p = el.parentElement;
@@ -167,7 +266,7 @@ export function classify(content: HTMLElement): void {
     if (px(cs.fontSize) > b.size * 1.3 && cs.cssFloat === 'none' && cs.display.indexOf('inline') === 0) {
       el.classList.add('yy-lh1');
     }
-    inlineRuns.push({ el, b, family: cs.fontFamily });
+    inlineRuns.push({ el, b, family: cs.fontFamily, weight: parseWeight(cs.fontWeight) });
   }
   root.removeAttribute('data-yy-raw');
   if (!blocks.length) return;
@@ -183,7 +282,8 @@ export function classify(content: HTMLElement): void {
 
   const mSize = modal(body, (b) => Math.round(b.size * 2) / 2) || 16;
   const mFamily = modal(body, (b) => b.family);
-  const mIndent = modal(ref, (b) => b.indent);
+  const mWeight = modal(body, (b) => b.weight) || 400;
+  const mIndent = modal(ref, indentKey) ?? 0;
   const mMargins = modal(ref, (b) => b.mt + '/' + b.mb);
   const mLs = modal(body, (b) => b.ls);
   const mColor = modal(body, (b) => b.color);
@@ -217,18 +317,33 @@ export function classify(content: HTMLElement): void {
     if (b.tag !== 'PRE') c.add(b.family === mFamily ? 'yy-f' : 'yy-f-pub');
     if (b.color === mColor) c.add('yy-c');
     if (heading) continue;
+    if (b.tag !== 'PRE' && b.weight === mWeight) c.add('yy-w');
     if (b.ls === mLs) c.add('yy-l');
     const flowing = b.align === 'start' || b.align === 'justify';
     if (!flowing) continue;
     if (/^(P|DIV|LI|DD|BLOCKQUOTE)$/.test(b.tag)) c.add('yy-j');
     if (PARA.test(b.tag)) {
-      if (b.indent === mIndent) c.add('yy-i');
+      const ik = indentKey(b);
+      const sameIndent =
+        ik === mIndent
+        || (mIndent > 0 && ik > 0 && Math.abs(ik - mIndent) <= 0.35)
+        || (b.indent === 0 && mIndent === 0 && b.literalIndent >= 1.5 && b.literalIndent <= 2.5 && b.len >= 20);
+      if (sameIndent) {
+        c.add('yy-i');
+        if (b.leadSlices.length) wrapLeadingIndent(b.leadSlices, false);
+      } else if (b.indent >= 1 && b.literalIndent >= 1 && b.leadSlices.length) {
+        wrapLeadingIndent(b.leadSlices, true);
+      }
       if (b.mt + '/' + b.mb === mMargins) c.add('yy-m');
     }
   }
   for (const r of inlineRuns) {
     if (r.b.el === title || r.b.tag === 'PRE') continue;
     r.el.classList.add(r.family === mFamily ? 'yy-f' : 'yy-f-pub');
+    const tag = r.el.nodeName.toUpperCase();
+    if (tag !== 'B' && tag !== 'STRONG' && !HEADING.test(r.b.tag) && r.weight === mWeight) {
+      r.el.classList.add('yy-w');
+    }
   }
   decorateMeta(content);
 }

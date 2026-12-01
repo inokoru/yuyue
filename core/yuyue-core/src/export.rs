@@ -58,18 +58,67 @@ fn write_epub(m: &Manifest, dir: &Path, section: &dyn Fn(u32) -> Result<String>,
     let mut spine = String::new();
 
     // Resources: pictures, stylesheets and fonts, where the sections already point.
+    // Combine override files on disk in `r/` with archive-backed resources in `original.epub` / `original.mobi`.
+    let mut written_resources: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut res_index = 0usize;
     let r = dir.join("r");
     if r.is_dir() {
         let mut files = Vec::new();
         walk(&r, &mut files)?;
-        for (i, f) in files.iter().enumerate() {
+        for f in &files {
             let rel = f.strip_prefix(dir).unwrap_or(f).to_string_lossy().replace('\\', "/");
             let Some(media) = media_type(&rel) else {
                 continue;
             };
+            written_resources.insert(rel.to_lowercase());
             zip.start_file(format!("OEBPS/{rel}"), deflated).map_err(z)?;
             zip.write_all(&fs::read(f)?)?;
-            let _ = writeln!(items, r#"    <item id="r{i}" href="{}" media-type="{media}"/>"#, dom::escape(&rel));
+            let _ = writeln!(items, r#"    <item id="r{res_index}" href="{}" media-type="{media}"/>"#, dom::escape(&rel));
+            res_index += 1;
+        }
+    }
+    if m.format == crate::book::Format::Epub
+        && let Ok(orig) = crate::book::original_path(dir, crate::book::Format::Epub)
+    {
+        for name in crate::epub::list_archive_resources(&orig) {
+            let rel = format!("r/{name}");
+            if written_resources.contains(&rel.to_lowercase()) {
+                continue;
+            }
+            let Some(media) = media_type(&rel) else { continue };
+            let Some(bytes) = crate::epub::read_cached_resource(&orig, &name) else { continue };
+            written_resources.insert(rel.to_lowercase());
+            zip.start_file(format!("OEBPS/{rel}"), deflated).map_err(z)?;
+            zip.write_all(&bytes)?;
+            let _ = writeln!(items, r#"    <item id="r{res_index}" href="{}" media-type="{media}"/>"#, dom::escape(&rel));
+            res_index += 1;
+        }
+    } else if m.format == crate::book::Format::Mobi
+        && let Ok(orig) = crate::book::original_path(dir, crate::book::Format::Mobi)
+    {
+        for n in 0..m.sections.len() as u32 {
+            let Ok(html) = section(n) else { continue };
+            let mut rest = html.as_str();
+            while let Some(k) = rest.find("\"../r/") {
+                let tail = &rest[k + 6..];
+                let end = tail.find('"').unwrap_or(0);
+                let raw_name = &tail[..end];
+                let decoded = percent_encoding::percent_decode_str(raw_name).decode_utf8_lossy();
+                let rel = format!("r/{decoded}");
+                if !decoded.is_empty()
+                    && !written_resources.contains(&rel.to_lowercase())
+                    && let Some(num) = crate::mobi::parse_image_resource_num(&decoded)
+                    && let Some(media) = media_type(&rel)
+                    && let Some(bytes) = crate::mobi::read_image_record(&orig, num)
+                {
+                    written_resources.insert(rel.to_lowercase());
+                    zip.start_file(format!("OEBPS/{rel}"), deflated).map_err(z)?;
+                    zip.write_all(&bytes)?;
+                    let _ = writeln!(items, r#"    <item id="r{res_index}" href="{}" media-type="{media}"/>"#, dom::escape(&rel));
+                    res_index += 1;
+                }
+                rest = &tail[end..];
+            }
         }
     }
 

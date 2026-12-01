@@ -77,7 +77,7 @@ pub fn font_catalog() -> Vec<FontPack> {
             license: "SIL OFL".into(),
             files: vec![
                 FontFile { url: gh("lxgw/LxgwWenKai-Lite", "releases/download/v1.530/LXGWWenKaiLite-Regular.ttf"), file: "LXGWWenKaiLite-Regular.ttf".into(), weight: "100 450".into(), bytes: 13_949_472 },
-                FontFile { url: gh("lxgw/LxgwWenKai-Lite", "releases/download/v1.530/LXGWWenKaiLite-Medium.ttf"), file: "LXGWWenKaiLite-Medium.ttf".into(), weight: "451 900".into(), bytes: 13_801_408 },
+                FontFile { url: gh("lxgw/LxgwWenKai-Lite", "releases/download/v1.530/LXGWWenKaiLite-Medium.ttf"), file: "LXGWWenKaiLite-Medium.ttf".into(), weight: "451 550".into(), bytes: 13_801_408 },
             ],
             preview_family: None,
         },
@@ -168,10 +168,59 @@ pub fn faces_css(dir: &Path) -> String {
         added.sort();
         for name in added {
             let family = quote_family(&format!("yy-file:{name}"));
-            css.push_str(&format!("@font-face{{font-family:{family};src:url(\"/fonts/{}\");font-display:swap}}", crate::epub::encode_path(&name)));
+            let weight = if is_variable_font(&dir.join(&name)) { "font-weight:100 900;" } else { "" };
+            css.push_str(&format!(
+                "@font-face{{font-family:{family};src:url(\"/fonts/{}\");{weight}font-display:swap}}",
+                crate::epub::encode_path(&name)
+            ));
         }
     }
     css
+}
+
+/// Checks whether a `.ttf`, `.otf`, or `.ttc` file contains an OpenType `fvar` table (variable font)
+/// so `@font-face` unlocks `font-weight:100 900` instead of clamping the `wght` axis to 400.
+fn is_variable_font(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    let mut head = [0u8; 16];
+    if f.read_exact(&mut head).is_err() {
+        return false;
+    }
+    let sfnt_offset: u64 = if &head[0..4] == b"ttcf" {
+        let num_fonts = u32::from_be_bytes([head[8], head[9], head[10], head[11]]);
+        if num_fonts == 0 {
+            return false;
+        }
+        u32::from_be_bytes([head[12], head[13], head[14], head[15]]) as u64
+    } else {
+        0
+    };
+    if sfnt_offset > 0 && f.seek(SeekFrom::Start(sfnt_offset)).is_err() {
+        return false;
+    }
+    let mut sfnt = [0u8; 12];
+    if sfnt_offset == 0 {
+        sfnt.copy_from_slice(&head[0..12]);
+        if f.seek(SeekFrom::Start(12)).is_err() {
+            return false;
+        }
+    } else if f.read_exact(&mut sfnt).is_err() {
+        return false;
+    }
+    let tag = &sfnt[0..4];
+    if tag != [0x00, 0x01, 0x00, 0x00] && tag != b"OTTO" && tag != b"true" {
+        return false;
+    }
+    let num_tables = u16::from_be_bytes([sfnt[4], sfnt[5]]) as usize;
+    if num_tables == 0 || num_tables > 256 {
+        return false;
+    }
+    let mut dir_buf = vec![0u8; num_tables * 16];
+    if f.read_exact(&mut dir_buf).is_err() {
+        return false;
+    }
+    dir_buf.chunks_exact(16).any(|rec| &rec[0..4] == b"fvar")
 }
 
 /// The MIME type a font file is served as.
@@ -221,6 +270,19 @@ mod tests {
             css.contains(&format!("font-family:{expected_family};")),
             "faces_css family must match css_family ({expected_family}): {css}"
         );
+        // Variable font (with OpenType `fvar` table) emits `font-weight:100 900;` while static omits it.
+        let mut vf = Vec::new();
+        vf.extend_from_slice(&[0x00, 0x01, 0x00, 0x00]); // TrueType sfntVersion
+        vf.extend_from_slice(&2u16.to_be_bytes()); // numTables
+        vf.extend_from_slice(&[0u8; 6]); // searchRange, entrySelector, rangeShift
+        vf.extend_from_slice(b"head");
+        vf.extend_from_slice(&[0u8; 12]);
+        vf.extend_from_slice(b"fvar");
+        vf.extend_from_slice(&[0u8; 12]);
+        std::fs::write(dir.join("VarFont.ttf"), &vf).unwrap();
+        let css = faces_css(&dir);
+        assert!(css.contains("font-family:\"yy-file:VarFont.ttf\";src:url(\"/fonts/VarFont.ttf\");font-weight:100 900;font-display:swap"), "{css}");
+        assert!(css.contains("font-family:\"yy-file:我的字.ttf\";src:url(\"/fonts/%E6%88%91%E7%9A%84%E5%AD%97.ttf\");font-display:swap"), "{css}");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

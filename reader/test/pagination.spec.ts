@@ -234,3 +234,53 @@ test('`ready` waits for web fonts, but not for pictures', async ({ page }) => {
   expect(r.late).toBe(false);
   expect(r.ready).toBeLessThan(1200);
 });
+
+test('late opening cover image stays visible on Page 0 instead of flashing and jumping to Page 1', async ({ page }) => {
+  const coverSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="1300"><rect width="600" height="1300" fill="#468"/></svg>`;
+  const customHtml = `<!DOCTYPE html>
+<html lang="zh-CN" data-yy-paper="plain" data-yy-mode="paginated" data-yy-paging="snap"
+      data-yy-justify="auto" data-yy-indent="auto" data-yy-compress="1" data-yy-motion="full"
+      style="--yy-fs:18px;--yy-margin:24px;--yy-top:56px;--yy-bottom:88px;--yy-cols:1">
+<head>
+<meta charset="utf-8">
+<style>
+  .cover-wrap img { display: block; margin: 0 auto; }
+</style>
+<link rel="stylesheet" href="/app/reader.css">
+</head>
+<body>
+<main id="yy-content" class="yy-section" data-section="0">
+  <div class="cover-wrap"><img id="cover-img" src="../r/slow-cover.svg" alt=""></div>
+  <p><span class="s" data-s="0">这是封面下方紧接着的正文第一句，图片加载完成后绝不能跳过去导致封面闪一下消失。</span></p>
+  <p><span class="s" data-s="1">这是第二段正文内容，用来撑开后续页面。</span></p>
+</main>
+<script src="/app/reader.js"></script>
+</body>
+</html>`;
+
+  await page.route('**/book/cover-flash/s/0.html*', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: customHtml }),
+  );
+  await page.route('**/book/cover-flash/r/slow-cover.svg*', async (route) => {
+    await new Promise((r) => setTimeout(r, 150));
+    await route.fulfill({
+      status: 200,
+      contentType: 'image/svg+xml',
+      headers: { 'Cache-Control': 'no-store' },
+      body: coverSvg,
+    });
+  });
+
+  // Paginated: must stay on Page 0 showing the cover after the late image triggers relayout.
+  await open(page, 'cover-flash/s/0.html');
+  const [layout] = await waitMessages(page, 'layout');
+  expect(layout.pageCount).toBeGreaterThanOrEqual(2);
+  expect(layout.sentencePages[0]).toBeGreaterThanOrEqual(1);
+  expect(await page.evaluate(() => (window as any).yy.currentPage())).toBe(0);
+  expect(await page.evaluate(() => window.pageXOffset)).toBe(0);
+
+  // Scrolled: must stay at scrollY == 0 showing the cover too.
+  await open(page, 'cover-flash/s/0.html', { mode: 'scrolled' });
+  await waitMessages(page, 'layout');
+  expect(await page.evaluate(() => window.pageYOffset)).toBe(0);
+});

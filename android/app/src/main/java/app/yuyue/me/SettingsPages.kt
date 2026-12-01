@@ -681,6 +681,16 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
                 }
             }
             row {
+                YYRow(t("字重"), trailing = {
+                    YYSegments(
+                        app.yuyue.reader.fontWeightOptions(),
+                        app.yuyue.reader.normalizeFontWeight(s.fontWeight),
+                        { v -> change { it.copy(fontWeight = v) } },
+                        small = true,
+                    )
+                })
+            }
+            row {
                 YYRow(t("行距"), trailing = {
                     YYSegments(spacings.mapIndexed { i, v -> v to listOf(t("紧"), t("适中"), t("松"))[i] }, s.lineHeight.takeIf { it in spacings },
                         { v -> change { it.copy(lineHeight = v) } }, small = true)
@@ -866,7 +876,7 @@ private fun Sample(s: ReaderSettings, preview: CustomPaper?, eink: Boolean, modi
             }
             Text(
                 indent + t("我冒了严寒，回到相隔二千余里，别了二十余年的故乡去。"),
-                fontFamily = app.yuyue.reader.FontShelf.family(app.yuyue.reader.FontShelf.id(s)), fontSize = size.sp, lineHeight = (size * lineHeight * 0.75f).sp, color = paper.ink,
+                fontFamily = app.yuyue.reader.FontShelf.family(app.yuyue.reader.FontShelf.id(s)), fontWeight = app.yuyue.reader.composeFontWeight(s.fontWeight), fontSize = size.sp, lineHeight = (size * lineHeight * 0.75f).sp, color = paper.ink,
                 textAlign = if (s.justify ?: true) TextAlign.Justify else TextAlign.Start,
             )
         }
@@ -1084,13 +1094,14 @@ object SettingsLog {
     // Reading settings, written to the core rather than to preferences.
 
     private enum class Field(val title: () -> String) {
-        PAPER({ t("纸色") }), FONT({ t("字体") }), SIZE({ t("字号") }), LINE_HEIGHT({ t("行距") }),
+        PAPER({ t("纸色") }), FONT({ t("字体") }), SIZE({ t("字号") }), WEIGHT({ t("字重") }), LINE_HEIGHT({ t("行距") }),
         MODE({ t("翻页方式") }), JUSTIFY({ t("两端对齐") }), INDENT({ t("首行缩进") }), COMPRESS({ t("标点挤压") });
 
         fun value(s: ReaderSettings): String = when (this) {
             PAPER -> s.paperChoice
             FONT -> s.font?.name ?: ""
             SIZE -> "${s.fontSize.roundToInt()}"
+            WEIGHT -> app.yuyue.reader.normalizeFontWeight(s.fontWeight)?.toString() ?: ""
             LINE_HEIGHT -> s.lineHeight?.toString() ?: ""
             MODE -> s.mode.name
             JUSTIFY -> if (s.justify ?: true) "1" else "0"
@@ -1102,6 +1113,7 @@ object SettingsLog {
             PAPER -> paperPresets.firstOrNull { it.tokens.id == v }?.let { t(it.tokens.name) } ?: Papers.paper(v)?.name ?: v
             FONT -> fontName(Font.entries.firstOrNull { it.name == v })
             SIZE -> v
+            WEIGHT -> when (v) { "300" -> t("细"); "500" -> t("中"); "600" -> t("偏粗"); "700" -> t("粗"); "" -> t("常规"); else -> v }
             LINE_HEIGHT -> when (v) { "1.6" -> t("紧"); "2.2" -> t("松"); "" -> t("适中"); else -> v }
             MODE -> if (v == LayoutMode.SCROLLED.name) t("上下滚动") else t("左右翻页")
             JUSTIFY, INDENT, COMPRESS -> if (v == "1") t("开") else t("关")
@@ -1112,6 +1124,7 @@ object SettingsLog {
                 ?: Papers.paper(v)?.let { s.copy(customPaper = it.id, paper = uniffi.yuyue_core.paperColors(it).preset) } ?: s
             FONT -> s.copy(font = Font.entries.firstOrNull { it.name == v })
             SIZE -> s.copy(fontSize = v.toDoubleOrNull() ?: s.fontSize)
+            WEIGHT -> s.copy(fontWeight = v.toUShortOrNull())
             LINE_HEIGHT -> s.copy(lineHeight = v.toDoubleOrNull())
             MODE -> s.copy(mode = LayoutMode.entries.firstOrNull { it.name == v } ?: s.mode)
             JUSTIFY -> s.copy(justify = v == "1")

@@ -1,5 +1,5 @@
-// Windows keeps each chapter in its own reader document. The neighboring documents show
-// the actual text on either side of the seam while native switches the active chapter.
+// Each chapter stays in its own reader document; neighboring preview iframes render the
+// adjacent chapter text/images on either side of the seam while native swaps the active chapter.
 import { post } from './bridge';
 import type { Settings } from './settings';
 
@@ -9,9 +9,51 @@ let chapter: HTMLElement | null = null;
 let previous: Preview | null = null;
 let next: Preview | null = null;
 let crossing = false;
+let crossingReset = 0;
+let touching = false;
+let touchGlide = false;
+let lastScrollAt = 0;
+let touchCheckTimer = 0;
 let bridgeSettings: Settings = {};
 
 export const isPreview = window.parent !== window && new URLSearchParams(location.search).has('yy-preview');
+
+if (!isPreview) {
+  window.addEventListener(
+    'touchstart',
+    () => {
+      touching = true;
+      if (touchCheckTimer) {
+        clearTimeout(touchCheckTimer);
+        touchCheckTimer = 0;
+      }
+    },
+    { passive: true },
+  );
+  window.addEventListener(
+    'touchmove',
+    () => {
+      if (touching) touchGlide = true;
+    },
+    { passive: true },
+  );
+  const endTouch = (): void => {
+    touching = false;
+    if (!touchGlide) return;
+    if (touchCheckTimer) clearTimeout(touchCheckTimer);
+    // If finger stopped before lifting (no momentum), settle the seam promptly without waiting.
+    const delay = performance.now() - lastScrollAt > 40 ? 16 : 90;
+    touchCheckTimer = window.setTimeout(() => {
+      touchCheckTimer = 0;
+      if (!touching && performance.now() - lastScrollAt >= 60) {
+        touchGlide = false;
+        onScroll();
+      }
+    }, delay);
+  };
+  window.addEventListener('touchend', endTouch, { passive: true });
+  window.addEventListener('touchcancel', endTouch, { passive: true });
+}
 
 function preview(path: string, tail: boolean): Preview {
   const box = document.createElement('div');
@@ -69,6 +111,10 @@ export function configure(content: HTMLElement, prevPath: string | null, nextPat
     next = nextPath ? preview(nextPath, false) : null;
   }
   crossing = false;
+  if (crossingReset) {
+    clearTimeout(crossingReset);
+    crossingReset = 0;
+  }
   if (previous || next) {
     if (!chapter) {
       chapter = document.createElement('div');
@@ -90,6 +136,10 @@ export function configure(content: HTMLElement, prevPath: string | null, nextPat
   return true;
 }
 
+export function onResize(): void {
+  if (previous?.loaded) positionTail(previous);
+}
+
 export function start(): number {
   return chapter ? chapter.offsetTop : 0;
 }
@@ -100,16 +150,52 @@ export function end(): number {
 
 export function join(edge: 'start' | 'end', offset: number): void {
   crossing = true;
-  window.scrollTo(0, edge === 'start' ? start() + offset : end() - offset);
+  touching = false;
+  touchGlide = false;
+  if (crossingReset) {
+    clearTimeout(crossingReset);
+    crossingReset = 0;
+  }
+  if (touchCheckTimer) {
+    clearTimeout(touchCheckTimer);
+    touchCheckTimer = 0;
+  }
+  const s = start();
+  const e = end();
+  // Keep landed scrollY inside [s, e - 2] whenever adjacent previews exist so a short chapter
+  // or a 0-1px backward carry never immediately re-triggers the opposite continuousEdge.
+  const target =
+    edge === 'start'
+      ? next
+        ? Math.min(Math.max(s, e - 2), s + Math.max(0, offset))
+        : s + Math.max(0, offset)
+      : Math.max(s, e - Math.max(next ? 2 : 0, offset));
+  window.scrollTo(0, target);
   requestAnimationFrame(() => { crossing = false; });
+}
+
+export function onSettle(): void {
+  if (touching) return;
+  if (touchGlide) {
+    touchGlide = false;
+    onScroll();
+  }
 }
 
 export function onScroll(): void {
   if (!chapter || crossing) return;
+  lastScrollAt = performance.now();
   const y = window.scrollY;
   const forward = !!next && y >= end() - 1;
-  const backward = !!previous && y < start() - 1;
+  // On touch screens, keep dragging/gliding smoothly into the previous preview while the finger
+  // or momentum is active, and hand off seamlessly once settled or at the top of the preview.
+  const backward = !!previous && y < start() - 1 && (!(touching || touchGlide) || y <= 1);
   if (!forward && !backward) return;
   crossing = true;
+  if (crossingReset) clearTimeout(crossingReset);
+  crossingReset = window.setTimeout(() => {
+    crossing = false;
+    crossingReset = 0;
+  }, 350);
   post({ type: 'continuousEdge', deltaY: forward ? 1 : -1, offset: Math.max(0, Math.round(forward ? y - end() : start() - y)) });
 }

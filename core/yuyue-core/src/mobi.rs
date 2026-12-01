@@ -552,9 +552,85 @@ fn image_type(b: &[u8]) -> Option<(&'static str, &'static str)> {
         Some(("gif", "image/gif"))
     } else if b.starts_with(b"BM") {
         Some(("bmp", "image/bmp"))
+    } else if b.len() >= 12 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        Some(("webp", "image/webp"))
     } else {
         None
     }
+}
+
+/// Matches `OEBPS/images/<n>.<ext>` or `images/<n>.<ext>` produced by `write_epub`.
+pub(crate) fn parse_image_resource_num(resource: &str) -> Option<u32> {
+    let norm = resource.replace('\\', "/");
+    let trimmed = norm.trim_start_matches('/');
+    let rest = trimmed
+        .strip_prefix("OEBPS/images/")
+        .or_else(|| trimmed.strip_prefix("oebps/images/"))
+        .or_else(|| trimmed.strip_prefix("images/"))?;
+    if rest.contains('/') {
+        return None;
+    }
+    let stem = rest.split('.').next()?;
+    let n = stem.parse::<u32>().ok()?;
+    (n >= 1).then_some(n)
+}
+
+/// Streams a single image record (`1`-based resource index) directly from `original.mobi`
+/// without reading the entire file into memory.
+pub(crate) fn read_image_record(mobi_path: &std::path::Path, image_num: u32) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let idx = image_num.checked_sub(1)? as usize;
+    let mut file = std::fs::File::open(mobi_path).ok()?;
+    let file_len = file.metadata().ok()?.len() as usize;
+    if file_len < 78 {
+        return None;
+    }
+    let mut head = [0u8; 78];
+    file.read_exact(&mut head).ok()?;
+    let count = u16::from_be_bytes([head[76], head[77]]) as usize;
+    if count == 0 || 78 + count * 8 > file_len {
+        return None;
+    }
+    let mut table = vec![0u8; count * 8];
+    file.read_exact(&mut table).ok()?;
+    let record_range = |rec: usize| -> Option<(u64, usize)> {
+        if rec >= count {
+            return None;
+        }
+        let start = u32::from_be_bytes([table[rec * 8], table[rec * 8 + 1], table[rec * 8 + 2], table[rec * 8 + 3]]) as usize;
+        let end = if rec + 1 < count {
+            u32::from_be_bytes([table[(rec + 1) * 8], table[(rec + 1) * 8 + 1], table[(rec + 1) * 8 + 2], table[(rec + 1) * 8 + 3]]) as usize
+        } else {
+            file_len
+        };
+        if start > end || end > file_len {
+            return None;
+        }
+        Some((start as u64, end - start))
+    };
+    let (r0_off, r0_len) = record_range(0)?;
+    if r0_len < 112 {
+        return None;
+    }
+    let mut r0 = [0u8; 112];
+    file.seek(SeekFrom::Start(r0_off)).ok()?;
+    file.read_exact(&mut r0).ok()?;
+    if &r0[16..20] != b"MOBI" {
+        return None;
+    }
+    let resource_start = u32::from_be_bytes([r0[108], r0[109], r0[110], r0[111]]);
+    if resource_start == NONE {
+        return None;
+    }
+    let (img_off, img_len) = record_range(resource_start as usize + idx)?;
+    if img_len == 0 || img_len > 50 << 20 {
+        return None;
+    }
+    let mut data = vec![0u8; img_len];
+    file.seek(SeekFrom::Start(img_off)).ok()?;
+    file.read_exact(&mut data).ok()?;
+    image_type(&data)?;
+    Some(data)
 }
 
 /// Where resource `n` (from 1) goes in the EPUB.
@@ -616,6 +692,7 @@ pub fn to_epub(bytes: &[u8]) -> Result<Vec<u8>> {
         None if first.version >= 8 => Some((0, header(r0, pdb_name)?)),
         None => None,
     };
+    let kf8_exth_cover = kf8.as_ref().map(|(_, h)| (h.exth.cover, h.exth.thumb));
     let mut book = match kf8 {
         Some((start, mut h)) if h.skel != NONE && h.frag != NONE => {
             kf8_book(&pdb, r0, pdb_name, &mut first, &mut h, start, resource_start)?
@@ -623,7 +700,23 @@ pub fn to_epub(bytes: &[u8]) -> Result<Vec<u8>> {
         _ => mobi6_book(&pdb, r0, pdb_name, &mut first, resource_start)?,
     };
     if resource_start != NONE as usize {
-        book.cover = first.exth.cover.or(first.exth.thumb).filter(|&c| c != NONE).map(|c| c + 1);
+        let valid_cover = |raw: Option<u32>| -> Option<u32> {
+            let idx = raw.filter(|&c| c != NONE)?;
+            let rec = pdb.record(resource_start + idx as usize)?;
+            image_type(rec).map(|_| idx + 1)
+        };
+        let (kf8_c, kf8_t) = kf8_exth_cover.unwrap_or((None, None));
+        book.cover = valid_cover(kf8_c)
+            .or_else(|| valid_cover(first.exth.cover))
+            .or_else(|| valid_cover(kf8_t))
+            .or_else(|| valid_cover(first.exth.thumb))
+            .or_else(|| {
+                book.images.iter().copied().find(|&n| {
+                    n.checked_sub(1)
+                        .and_then(|i| pdb.record(resource_start + i as usize))
+                        .is_some_and(|data| image_type(data).is_some())
+                })
+            });
     }
     write_epub(&pdb, resource_start, &book)
 }
@@ -1376,6 +1469,59 @@ mod tests {
         assert!(manifest.sections.len() >= 4, "expected oversized chapter to split: {:?}", manifest.sections.len());
         assert!(manifest.sections.iter().any(|s| s.continued));
         assert_eq!(manifest.sections.last().and_then(|s| s.title.as_deref()), Some("跋"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn image_type_recognizes_webp() {
+        let webp = b"RIFF\x24\x00\x00\x00WEBPVP8 ";
+        assert_eq!(image_type(webp), Some(("webp", "image/webp")));
+        assert_eq!(image_type(b"RIFF\x24\x00\x00\x00WAVEfmt "), None);
+    }
+
+    #[test]
+    fn mobi_images_stream_directly_from_original_without_duplicating_into_r() {
+        let html = b"<html><body><p>Comic page:</p><img recindex=\"00001\"/></body></html>";
+        let png: &[u8] = &[
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D', b'R',
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE,
+        ];
+        let mobi_len: u32 = 232;
+        let mut r0 = vec![0u8; (16 + mobi_len) as usize];
+        r0[0..2].copy_from_slice(&1u16.to_be_bytes());
+        r0[4..8].copy_from_slice(&(html.len() as u32).to_be_bytes());
+        r0[8..10].copy_from_slice(&1u16.to_be_bytes());
+        r0[10..12].copy_from_slice(&4096u16.to_be_bytes());
+        r0[16..20].copy_from_slice(b"MOBI");
+        r0[20..24].copy_from_slice(&mobi_len.to_be_bytes());
+        r0[28..32].copy_from_slice(&65001u32.to_be_bytes());
+        r0[36..40].copy_from_slice(&6u32.to_be_bytes());
+        r0[92..96].copy_from_slice(&4u32.to_be_bytes());
+        r0[108..112].copy_from_slice(&2u32.to_be_bytes()); // first image record at index 2
+        r0[244..248].copy_from_slice(&NONE.to_be_bytes());
+        let title_bytes = "漫画测试".as_bytes();
+        let full_name_offset = r0.len() as u32;
+        r0.extend_from_slice(title_bytes);
+        r0[84..88].copy_from_slice(&full_name_offset.to_be_bytes());
+        r0[88..92].copy_from_slice(&(title_bytes.len() as u32).to_be_bytes());
+
+        let mobi_bytes = build_pdb(b"comic", b"BOOKMOBI", &[&r0, html, png], false);
+        let dir = std::env::temp_dir().join(format!("yuyue-mobi-stream-{:016x}", getrandom::u64().unwrap_or(4)));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("comic.mobi");
+        std::fs::write(&src, &mobi_bytes).unwrap();
+
+        let manifest = crate::book::import(&dir, &src).unwrap();
+        let book_dir = dir.join(&manifest.id);
+        assert!(book_dir.join("original.mobi").is_file());
+        assert!(!book_dir.join("r/OEBPS/images/1.png").exists(), "MOBI image should not be duplicated into r/");
+        assert!(!book_dir.join("r/images/1.png").exists(), "MOBI image should not be duplicated into r/");
+        let streamed = crate::book::read_resource_bytes(&book_dir, manifest.format, "OEBPS/images/1.png").unwrap();
+        assert_eq!(streamed, png);
+        assert!(manifest.cover.is_some(), "single image MOBI should fall back to first image as cover");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

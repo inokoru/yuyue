@@ -176,6 +176,28 @@ html[data-yy-mode="scrolled"][data-yy-continuous] body {
 }
 .yy-continuous-preview iframe { display: block; width: 100%; height: 100%; border: 0; }
 
+/* Picture-only chapters (manga/comic pages) in scrolled mode: keep each page at full viewport
+   height so consecutive previews stay flush and match the active document pixel-for-pixel,
+   while trimming outer top/bottom whitespace so artwork fills the screen cleanly. */
+html[data-yy-kind="image"][data-yy-mode="scrolled"] body {
+  padding-top: 12px !important;
+  padding-bottom: 12px !important;
+}
+html[data-yy-kind="image"][data-yy-mode="scrolled"][data-yy-continuous] body {
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+html[data-yy-kind="image"][data-yy-mode="scrolled"][data-yy-continuous] #yy-continuous-chapter {
+  padding: 12px 0;
+}
+html[data-yy-kind="image"][data-yy-mode="scrolled"] #yy-content[data-kind="image"] {
+  min-height: calc(var(--yy-ph, 100vh) - 24px);
+}
+html[data-yy-kind="image"][data-yy-mode="scrolled"] #yy-content[data-kind="image"] img,
+html[data-yy-kind="image"][data-yy-mode="scrolled"] #yy-content[data-kind="image"] svg {
+  max-height: calc(var(--yy-ph, 100vh) - 24px) !important;
+}
+
 /* Page markers: one per page, absolutely placed at p*W. They make the scroll width exactly
    pageCount*W (engines disagree about trailing column padding) and are the snap targets. */
 yy-pages {
@@ -252,6 +274,9 @@ html[data-yy-kind="image"][data-yy-mode="paginated"] body { -webkit-column-count
   max-height: var(--yy-imgh, var(--yy-colh)) !important;
   margin: 0 auto !important;
 }
+#yy-content[data-kind="image"] svg:not([viewBox]) {
+  height: var(--yy-imgh, var(--yy-colh)) !important;
+}
 #yy-content figure, #yy-content table, #yy-content tr { -webkit-column-break-inside: avoid; break-inside: avoid; }
 #yy-content pre { white-space: pre-wrap !important; overflow-wrap: anywhere; }
 #yy-content table { table-layout: auto; width: auto; }
@@ -265,11 +290,18 @@ html[data-yy-kind="image"][data-yy-mode="paginated"] body { -webkit-column-count
 #yy-content .yy-r { font-size: calc(var(--yy-base) * var(--yy-fr, 1)) !important; line-height: var(--yy-lh-eff) !important; }
 html:not([data-yy-raw]) body #yy-content .yy-f,
 html:not([data-yy-raw])[data-yy-font="1"] body #yy-content .yy-f-pub { font-family: var(--yy-font-eff) !important; }
+html:not([data-yy-raw])[data-yy-fw="1"] body,
+html:not([data-yy-raw])[data-yy-fw="1"] body #yy-content .yy-w { font-weight: var(--yy-fw) !important; }
+html:not([data-yy-raw])[data-yy-fw="1"] #yy-content b,
+html:not([data-yy-raw])[data-yy-fw="1"] #yy-content strong { font-weight: bolder; }
 html:not([data-yy-raw]) #yy-content .s,
 html:not([data-yy-raw]) #yy-content .pz-r,
 html:not([data-yy-raw]) #yy-content .pz-l { font-family: inherit !important; }
 #yy-content .yy-m { margin-top: 0 !important; margin-bottom: var(--yy-ps-eff) !important; }
 #yy-content .yy-i { text-indent: var(--yy-ind) !important; }
+#yy-content .yy-i .yy-li,
+#yy-content .yy-li-dup,
+html[data-yy-bubbles] #yy-content .yy-li { display: none !important; }
 #yy-content .yy-j { text-align: var(--yy-al) !important; }
 #yy-content .yy-l { letter-spacing: var(--yy-p-ls) !important; }
 #yy-content .yy-c { color: var(--yy-p-ink) !important; }

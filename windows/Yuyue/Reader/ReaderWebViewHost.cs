@@ -600,6 +600,9 @@ public sealed class ReaderWebViewHost : IDisposable
                     case Served.File file:
                         args.Response = FromBytes(env, await File.ReadAllBytesAsync(file.Path), file.Mime);
                         break;
+                    case Served.Bytes bytes:
+                        args.Response = FromBytes(env, bytes.Data, bytes.Mime);
+                        break;
                     default:
                         args.Response = NotFound(env);
                         break;

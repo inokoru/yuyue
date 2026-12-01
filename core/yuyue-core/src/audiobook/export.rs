@@ -144,7 +144,7 @@ pub struct Package<'a> {
     pub lang: &'a str,
     pub sections: Vec<(u32, String, String)>,
     pub audio: Vec<(String, std::path::PathBuf, f64)>,
-    pub resources: Vec<(String, std::path::PathBuf)>,
+    pub resources: Vec<(String, Vec<u8>)>,
     pub map: &'a SyncMap,
 }
 
@@ -214,10 +214,9 @@ pub fn write_epub(p: &Package, out: &std::path::Path) -> std::io::Result<()> {
         std::io::copy(&mut std::fs::File::open(path)?, &mut z)?;
         manifest.push_str(&format!("<item id=\"a{k}\" href=\"audio/{}\" media-type=\"{}\"/>\n", esc(name), media_type(name)));
     }
-    for (k, (name, path)) in p.resources.iter().enumerate() {
-        let Ok(mut f) = std::fs::File::open(path) else { continue };
+    for (k, (name, bytes)) in p.resources.iter().enumerate() {
         z.start_file(format!("OEBPS/r/{name}"), deflated).map_err(io)?;
-        std::io::copy(&mut f, &mut z)?;
+        z.write_all(bytes)?;
         manifest.push_str(&format!("<item id=\"r{k}\" href=\"r/{}\" media-type=\"{}\"/>\n", esc(name), media_type(name)));
     }
     z.start_file("OEBPS/nav.xhtml", deflated).map_err(io)?;

@@ -31,6 +31,35 @@ struct TypesetCard: View {
     static let sizes = 12.0 ... 34.0
     /// 紧 · 适中 · 松; nil is the paper's own.
     private static let spacings: [Double?] = [1.6, nil, 2.2]
+    /// 细 · 常规 · 中 · 偏粗 · 粗; nil is the default regular weight (400).
+    static var weightItems: [(UInt16?, String)] {
+        [
+            (300, String(localized: "细")),
+            (nil, String(localized: "常规")),
+            (500, String(localized: "中")),
+            (600, String(localized: "偏粗")),
+            (700, String(localized: "粗")),
+        ]
+    }
+    static func normalizeWeight(_ raw: UInt16?) -> UInt16? {
+        guard let w = raw else { return nil }
+        switch w {
+        case ..<350: return 300
+        case 350 ..< 450: return nil
+        case 450 ..< 550: return 500
+        case 550 ..< 650: return 600
+        default: return 700
+        }
+    }
+    static func swiftWeight(_ raw: UInt16?) -> SwiftUI.Font.Weight {
+        switch normalizeWeight(raw) {
+        case 300: .light
+        case 500: .medium
+        case 600: .semibold
+        case 700: .bold
+        default: .regular
+        }
+    }
 
     var body: some View {
         Group {
@@ -84,6 +113,22 @@ struct TypesetCard: View {
             .padding(.leading, 6).padding(.trailing, 4)
             .frame(height: 34)
             .background(YYColor.inset, in: .rect(cornerRadius: 12))
+            HStack(spacing: 8) {
+                Text("字重").font(.yy(size: 11.5)).foregroundStyle(YYColor.t2)
+                Segments(
+                    items: Self.weightItems,
+                    selection: Binding(
+                        get: { Self.normalizeWeight(model.settings.fontWeight) },
+                        set: { w in model.update { $0.fontWeight = w } }
+                    ),
+                    small: true
+                ) { w, title in
+                    Text(title)
+                        .font(.yy(size: 11, weight: Self.swiftWeight(w)))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+            }
             // 1 : 1.25.
             HStack(spacing: 8) {
                 Segments(items: Self.spacings.enumerated().map { ($0.offset, [String(localized: "行距紧"), String(localized: "行距适中"), String(localized: "行距松")][$0.offset]) },

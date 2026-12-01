@@ -221,7 +221,7 @@ pub fn parse_xhtml(src: &str) -> Result<Element, String> {
     let opts = roxmltree::ParsingOptions { allow_dtd: true, nodes_limit: u32::MAX, ..Default::default() };
     let doc = roxmltree::Document::parse_with_options(&fixed, opts).map_err(|e| e.to_string())?;
     let root = doc.root_element();
-    match convert_xml(root) {
+    match convert_xml(root, Ns::Html) {
         Some(Node::Element(e)) => Ok(e),
         _ => Err("no root element".into()),
     }
@@ -232,7 +232,7 @@ pub fn parse_xml(src: &str) -> Result<Element, String> {
     parse_xhtml(src)
 }
 
-fn convert_xml(node: roxmltree::Node) -> Option<Node> {
+fn convert_xml(node: roxmltree::Node, parent_ns: Ns) -> Option<Node> {
     if node.is_text() {
         return Some(Node::Text(node.text().unwrap_or_default().to_string()));
     }
@@ -243,6 +243,8 @@ fn convert_xml(node: roxmltree::Node) -> Option<Node> {
     let ns = match tag.namespace() {
         Some("http://www.w3.org/2000/svg") => Ns::Svg,
         Some("http://www.w3.org/1998/Math/MathML") => Ns::MathMl,
+        _ if tag.name().eq_ignore_ascii_case("svg") => Ns::Svg,
+        _ if parent_ns == Ns::Svg => Ns::Svg,
         _ => Ns::Html,
     };
     let name = if ns == Ns::Html { tag.name().to_ascii_lowercase() } else { tag.name().to_string() };
@@ -259,7 +261,8 @@ fn convert_xml(node: roxmltree::Node) -> Option<Node> {
             (format!("{prefix}{}", a.name()), a.value().to_string())
         })
         .collect();
-    let children = node.children().filter_map(convert_xml).collect();
+    let child_ns = if ns == Ns::Svg && name == "foreignObject" { Ns::Html } else { ns };
+    let children = node.children().filter_map(|c| convert_xml(c, child_ns)).collect();
     Some(Node::Element(Element { name, ns, attrs, children }))
 }
 

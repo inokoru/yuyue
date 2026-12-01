@@ -61,18 +61,18 @@ export type Message =
   | { type: 'bubble'; line: number; choice: string | null; x: number; y: number }
   | { type: 'page'; page: number }
   | { type: 'scroll'; sentence: number | null; progress: number }
+  /** Continuous vertical scroll crossed into the previous (-1) or next (+1) chapter seam. */
+  | { type: 'continuousEdge'; deltaY: number; offset: number }
   | { type: 'log'; level: 'debug' | 'info' | 'warn' | 'error'; message: string };
-
-type WindowsMessage = { type: 'continuousEdge'; deltaY: 1 | -1; offset: number };
 
 interface BridgeWindow {
   webkit?: { messageHandlers?: { yy?: { postMessage(m: unknown): void } } };
   yyNative?: { postMessage(s: string): void };
   chrome?: { webview?: { postMessage(m: unknown): void } };
-  yyOutbox?: (Message | WindowsMessage)[];
+  yyOutbox?: Message[];
 }
 
-export function post(msg: Message | WindowsMessage): void {
+export function post(msg: Message): void {
   if (previewDocument) return;
   const w = window as unknown as BridgeWindow;
   try {

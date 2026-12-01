@@ -110,6 +110,11 @@
       "progress": 0.425
     },
     {
+      "type": "continuousEdge",
+      "deltaY": 1,
+      "offset": 24
+    },
+    {
       "type": "log",
       "level": "info",
       "message": "reader booted"

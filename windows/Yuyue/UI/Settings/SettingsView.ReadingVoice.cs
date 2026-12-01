@@ -207,6 +207,29 @@ public sealed partial class SettingsView
         };
         PageBodyStack.Children.Add(szCard);
 
+        string fwKey = rs.FontWeight switch
+        {
+            < 350 => "300",
+            >= 450 and < 550 => "500",
+            >= 550 and < 650 => "600",
+            >= 650 => "700",
+            _ => "auto",
+        };
+        var fwSeg = YYChrome.MakeSegmentedBar(
+            [("300", "细"), ("auto", "常规"), ("500", "中"), ("600", "偏粗"), ("700", "粗")],
+            fwKey,
+            cap =>
+            {
+                ushort? fw = cap switch { "300" => 300, "500" => 500, "600" => 600, "700" => 700, _ => null };
+                _library.SaveReaderSettings(_library.GetReaderSettings() with { FontWeight = fw });
+                BroadcastReaderSettingsWithoutSelfRefresh();
+                RenderPaperLivePreview(dark);
+            },
+            dark,
+            fontSize: 12,
+            height: 32);
+        PageBodyStack.Children.Add(new FluentSettingsCard("字重", "调整正文字体粗细", "sliders", fwSeg, dark: dark));
+
         Script? curDefault = null;
         try { curDefault = _library.Core.DefaultScript(); } catch { }
         string scriptKey = curDefault switch { Script.Simplified => "simp", Script.Traditional => "trad", _ => "orig" };

@@ -1431,6 +1431,17 @@ private struct ReadingSettings: View {
                     }
                 }
                 .settingsAnchor(.readingFontSize)
+                SettingsRow(String(localized: "字重"), stackWhenNarrow: true) {
+                    YYSegments(
+                        items: TypesetCard.weightItems,
+                        selection: Binding(
+                            get: { TypesetCard.normalizeWeight(settings.fontWeight) },
+                            set: { v in change { $0.fontWeight = v } }
+                        ),
+                        small: true
+                    )
+                    .frame(minWidth: 210).fixedSize()
+                }
                 SettingsRow(String(localized: "书籍的简繁"), detail: String(localized: "已有的书和新加入的书都会按此显示，单本书可在阅读页 Aa 里单独调整"), stackWhenNarrow: true) {
                     YYSegments(
                         items: [(Script?.none, String(localized: "原样")), (.some(.simplified), String(localized: "简体")), (.some(.traditional), String(localized: "繁體"))],

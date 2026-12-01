@@ -20,6 +20,7 @@ export interface Settings {
   einkGray?: string | number | boolean | null;
   tint?: string | null;
   fontSize?: number | string | null;
+  fontWeight?: number | string | null;
   lineHeight?: number | string | null;
   paragraphSpacing?: number | string | null;
   font?: string | null;
@@ -147,6 +148,23 @@ export function applyToRoot(s: Settings): boolean {
     for (const name of INK_PROPS) setVar(name, own[name] || null);
   }
 
+  if ('fontWeight' in src) {
+    const fw = src.fontWeight;
+    if (isAuto(fw)) {
+      setVar('--yy-fw', null);
+      setAttr('data-yy-fw', null);
+    } else {
+      const n = Math.round(Number(fw));
+      if (isFinite(n) && n >= 100 && n <= 900) {
+        setVar('--yy-fw', String(n));
+        setAttr('data-yy-fw', '1');
+      } else {
+        setVar('--yy-fw', null);
+        setAttr('data-yy-fw', null);
+      }
+    }
+  }
+
   if ('font' in src) {
     const f = src.font as string | null;
     if (isAuto(f)) {
@@ -180,6 +198,9 @@ function latinStackOf(stack: string): string {
  *  applySettings. */
 export function normalizeRoot(): void {
   const root = document.documentElement;
+  const fw = root.style.getPropertyValue('--yy-fw').trim();
+  if (fw) root.setAttribute('data-yy-fw', '1');
+  else root.removeAttribute('data-yy-fw');
   const f = root.style.getPropertyValue('--yy-font').trim();
   if (!f) {
     root.removeAttribute('data-yy-font');
@@ -199,5 +220,6 @@ export function currentSettings(): { [k: string]: string | null } {
   for (const key in VARS) out[key] = root.style.getPropertyValue(VARS[key][0]).trim() || null;
   const f = root.style.getPropertyValue('--yy-font').trim();
   out.font = f ? keywordOf(f) || f : null;
+  out.fontWeight = root.style.getPropertyValue('--yy-fw').trim() || null;
   return out;
 }

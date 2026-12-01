@@ -100,6 +100,36 @@ test('continuous chapter previews meet both seams without changing chapter-local
   await expect(page.locator('.yy-continuous-preview')).toHaveCount(0);
 });
 
+test('continuous backward touch drag defers handoff until release and join(end, 0) stays inside chapter', async ({ page }) => {
+  await open(page, 'pride/s/3.html?mode=scrolled');
+  await page.evaluate(() => window.yy.setContinuousNeighbors('1.html?yy-preview=1', '4.html?yy-preview=1'));
+  await expect(page.frameLocator('.yy-continuous-preview iframe').first().locator('html')).toHaveAttribute('data-yy-ready', '');
+
+  // Backward join with offset 0 must not land at y >= end() - 1 and falsely trigger forward.
+  await clearMessages(page);
+  await page.evaluate(() => window.yy.scrollToSectionEdge('end', 0));
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await page.waitForTimeout(80);
+  expect(await messages(page, 'continuousEdge')).toEqual([]);
+
+  // Simulate touch drag scrolling backward past start(): should wait while dragging, then post final offset on settle.
+  await page.evaluate(() => window.yy.scrollToSectionEdge('start', 0));
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await clearMessages(page);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('touchstart'));
+    window.dispatchEvent(new Event('touchmove'));
+    window.scrollBy(0, -140);
+  });
+  await page.waitForTimeout(80);
+  expect(await messages(page, 'continuousEdge')).toEqual([]);
+  await page.evaluate(() => {
+    window.scrollBy(0, -80);
+    window.dispatchEvent(new Event('touchend'));
+  });
+  expect(await waitMessages(page, 'continuousEdge')).toEqual([expect.objectContaining({ deltaY: -1, offset: 220 })]);
+});
+
 test('scrolled TOC targets resolve named and encoded anchors in the current chapter', async ({ page }) => {
   await open(page, 'pride/s/4.html?mode=scrolled');
   const hit = await page.evaluate(() => {

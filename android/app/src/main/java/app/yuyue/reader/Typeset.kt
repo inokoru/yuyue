@@ -101,6 +101,32 @@ fun TypesetSheet(model: ReaderModel, dismiss: () -> Unit) {
 /** 紧 · 适中 · 松; null is the paper's own. */
 private val spacings = listOf(1.6, null, 2.2)
 
+/** 细 · 常规 · 中 · 偏粗 · 粗; null is the default regular weight (400). */
+internal fun fontWeightOptions(): List<Pair<UShort?, String>> = listOf(
+    300u.toUShort() to t("细"),
+    null to t("常规"),
+    500u.toUShort() to t("中"),
+    600u.toUShort() to t("偏粗"),
+    700u.toUShort() to t("粗"),
+)
+
+internal fun normalizeFontWeight(raw: UShort?): UShort? = when (val w = raw?.toInt()) {
+    null -> null
+    in Int.MIN_VALUE until 350 -> 300u
+    in 350 until 450 -> null
+    in 450 until 550 -> 500u
+    in 550 until 650 -> 600u
+    else -> 700u
+}
+
+internal fun composeFontWeight(raw: UShort?): FontWeight = when (normalizeFontWeight(raw)?.toInt()) {
+    300 -> FontWeight.Light
+    500 -> FontWeight.Medium
+    600 -> FontWeight.SemiBold
+    700 -> FontWeight.Bold
+    else -> FontWeight.Normal
+}
+
 @Composable
 private fun Main(model: ReaderModel, openMore: () -> Unit, openFonts: () -> Unit, edit: (uniffi.yuyue_core.CustomPaper) -> Unit) {
     val s = model.settings
@@ -121,6 +147,16 @@ private fun Main(model: ReaderModel, openMore: () -> Unit, openFonts: () -> Unit
         )
         Text("A", fontFamily = FontFamily.Serif, fontSize = 19.sp, color = YY.c.t1)
         Text("${s.fontSize.roundToInt()}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = YY.c.t1, style = YY.tnum, modifier = Modifier.widthIn(min = 26.dp))
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(t("字重"), fontSize = 12.sp, color = YY.c.t2, modifier = Modifier.weight(1f))
+        YYSegments(
+            fontWeightOptions(),
+            normalizeFontWeight(s.fontWeight),
+            { w -> model.update { it.copy(fontWeight = w) } },
+            small = true,
+            modifier = Modifier.width(220.dp),
+        )
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(t("行距"), fontSize = 12.sp, color = YY.c.t2, modifier = Modifier.weight(1f))

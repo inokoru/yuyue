@@ -335,3 +335,133 @@ test('EPUB publisher CSS on spans, wildcards, and secondary classes honors reade
   expect(reset.body).not.toContain('PublisherBody');
   expect(reset.quote).toContain('PublisherQuote');
 });
+
+test('literal leading spaces (full-width / nbsp) do not stack with CSS text-indent', async ({ page }) => {
+  const customHtml = `<!DOCTYPE html>
+<html lang="zh-CN" data-yy-paper="kami" data-yy-mode="scrolled" data-yy-paging="snap"
+      data-yy-justify="auto" data-yy-indent="auto" data-yy-compress="1" data-yy-motion="full"
+      style="--yy-fs:18px;--yy-margin:24px;--yy-top:56px;--yy-bottom:88px;--yy-cols:1">
+<head>
+<meta charset="utf-8">
+<style>
+  p.double { text-indent: 2em; }
+  p.center { text-align: center; }
+</style>
+<link rel="stylesheet" href="/app/reader.css">
+</head>
+<body>
+<main id="yy-content" class="yy-section" data-section="0">
+  <h2><span class="s" data-s="0">第一章</span></h2>
+  <p id="p-ideograph">　　<span class="s" data-s="1">这是用全角空格缩进的第一段正文，用来验证不会与首行缩进叠加。</span></p>
+  <p id="p-nbsp">&nbsp;&nbsp;&nbsp;&nbsp;<span class="s" data-s="2">这是用四个不换行空格缩进的第二段正文，同样不能缩进过多。</span></p>
+  <p id="p-double" class="double">　　<span class="s" data-s="3">这是出版社同时写了样式缩进和全角空格的第三段正文。</span></p>
+  <p id="p-span"><span class="w">　　</span><span class="s" data-s="4">这是包在行内标签里的全角空格缩进的第四段正文。</span></p>
+  <p id="p-center" class="center">　　<span class="s" data-s="5">居中题记</span></p>
+</main>
+<script src="/app/reader.js"></script>
+</body>
+</html>`;
+
+  await page.route('**/book/indent-test/s/0.html', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: customHtml }),
+  );
+  await open(page, 'indent-test/s/0.html');
+
+  const measureIndents = () =>
+    page.evaluate(() => {
+      const offsetOf = (id: string) => {
+        const p = document.getElementById(id)!;
+        const s = p.querySelector('.s')!;
+        const r = document.createRange();
+        r.setStart(s.firstChild!, 0);
+        r.setEnd(s.firstChild!, 1);
+        return Math.round(r.getClientRects()[0].left - p.getBoundingClientRect().left);
+      };
+      const fs = parseFloat(getComputedStyle(document.getElementById('p-ideograph')!).fontSize);
+      return {
+        fs,
+        ideograph: offsetOf('p-ideograph'),
+        nbsp: offsetOf('p-nbsp'),
+        dbl: offsetOf('p-double'),
+        span: offsetOf('p-span'),
+        centerHasLi: !!document.querySelector('#p-center .yy-li'),
+      };
+    });
+
+  // Paper kami (auto => 2em indent): every body paragraph indents ~2em, never ~4em.
+  const on = await measureIndents();
+  const twoEm = Math.round(on.fs * 2);
+  expect(Math.abs(on.ideograph - twoEm)).toBeLessThanOrEqual(4);
+  expect(Math.abs(on.nbsp - twoEm)).toBeLessThanOrEqual(4);
+  expect(Math.abs(on.dbl - twoEm)).toBeLessThanOrEqual(4);
+  expect(Math.abs(on.span - twoEm)).toBeLessThanOrEqual(4);
+  expect(on.centerHasLi).toBe(false);
+
+  // Turning indent off removes both CSS indent and literal leading spaces cleanly.
+  await apply(page, { indent: 0 });
+  const off = await measureIndents();
+  expect(off.ideograph).toBeLessThanOrEqual(2);
+  expect(off.nbsp).toBeLessThanOrEqual(2);
+  expect(off.dbl).toBeLessThanOrEqual(2);
+  expect(off.span).toBeLessThanOrEqual(2);
+});
+
+test('fontWeight overrides normal publisher body weight while preserving bold emphasis and resetting cleanly', async ({ page }) => {
+  const customHtml = `<!DOCTYPE html>
+<html lang="zh-CN" data-yy-paper="plain" data-yy-mode="paginated" data-yy-paging="snap"
+      data-yy-justify="auto" data-yy-indent="auto" data-yy-compress="1" data-yy-motion="full"
+      style="--yy-fs:18px;--yy-margin:24px;--yy-top:56px;--yy-bottom:88px;--yy-cols:1">
+<head>
+<meta charset="utf-8">
+<style>
+  p.body { font-weight: 400; }
+  span.calibre2 { font-weight: normal; }
+  span.emph { font-weight: 700; }
+</style>
+<link rel="stylesheet" href="/app/reader.css">
+</head>
+<body>
+<main id="yy-content" class="yy-section" data-section="0">
+  <h2><span class="s" data-s="0">第一章</span></h2>
+  <p class="body"><span class="calibre2"><span class="s" data-s="1">这是常规正文段落，包含足够多的文字来确定正文默认字重。</span></span></p>
+  <p class="body"><span class="s" data-s="2">这一段里有</span><strong id="st"><span class="s" data-s="3">加粗强调</span></strong><span class="s" data-s="4">和</span><span class="emph" id="em"><span class="s" data-s="5">样式粗体</span></span><span class="s" data-s="6">。</span></p>
+</main>
+<script src="/app/reader.js"></script>
+</body>
+</html>`;
+
+  await page.route('**/book/weight-test/s/0.html', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: customHtml }),
+  );
+  await open(page, 'weight-test/s/0.html');
+
+  const weights = () =>
+    page.evaluate(() => ({
+      body: getComputedStyle(document.querySelector('p.body .s[data-s="1"]')!).fontWeight,
+      plain: getComputedStyle(document.querySelector('p.body .s[data-s="2"]')!).fontWeight,
+      strong: getComputedStyle(document.querySelector('#st .s')!).fontWeight,
+      emph: getComputedStyle(document.querySelector('#em .s')!).fontWeight,
+      attr: document.documentElement.getAttribute('data-yy-fw'),
+    }));
+
+  expect((await weights()).attr).toBeNull();
+  expect((await weights()).body).toBe('400');
+
+  await apply(page, { fontWeight: 500 });
+  const w500 = await weights();
+  expect(w500.attr).toBe('1');
+  expect(w500.body).toBe('500');
+  expect(w500.plain).toBe('500');
+  expect(Number(w500.strong)).toBeGreaterThanOrEqual(700);
+  expect(Number(w500.emph)).toBe(700);
+
+  await apply(page, { fontWeight: 300 });
+  const w300 = await weights();
+  expect(w300.body).toBe('300');
+  expect(w300.plain).toBe('300');
+
+  await apply(page, { fontWeight: null });
+  const reset = await weights();
+  expect(reset.attr).toBeNull();
+  expect(reset.body).toBe('400');
+});

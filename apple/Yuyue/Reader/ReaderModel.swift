@@ -1392,6 +1392,7 @@ extension ReaderSettings {
             "mode": mode == .paginated ? "paginated" : "scrolled",
             "font": js(cssFont),
             "fontSize": fontSize,
+            "fontWeight": js(fontWeight.map { Int($0) }),
             "lineHeight": js(lineHeight),
             "paragraphSpacing": js(paragraphSpacing),
             "justify": js(justify),
