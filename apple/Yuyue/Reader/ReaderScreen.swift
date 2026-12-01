@@ -959,6 +959,7 @@ private struct TocList: View {
                     .buttonStyle(.plain)
                     .swipeActions {
                         Button("删除", role: .destructive) { model.deleteBookmark(mark) }
+                            .tint(YYColor.swipeDanger)
                     }
                 }
             }
@@ -1061,6 +1062,7 @@ private struct TocList: View {
         }
         .swipeActions {
             Button("删除", role: .destructive) { model.deleteMark(mark) }
+                .tint(YYColor.swipeDanger)
         }
     }
 

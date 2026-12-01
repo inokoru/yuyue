@@ -92,6 +92,11 @@ struct S3SyncTests {
         #expect(Sync.s3Addressing(from: Sync.s3AddressingKey(.path)) == .path)
         #expect(Sync.s3Addressing(from: Sync.s3AddressingKey(.virtualHosted)) == .virtualHosted)
         #expect(Sync.s3Addressing(from: Sync.s3AddressingKey(.auto)) == .auto)
+
+        let defaultDav = Sync.WebDAVAccount(url: URL(string: "https://dav.example.com/")!, user: "u", password: "p")
+        let defaultS3 = Sync.S3Account(endpoint: "https://s3.example.com", bucket: "b", accessKeyID: "k", secretAccessKey: "s")
+        #expect(defaultDav.folder == "yuyue")
+        #expect(defaultS3.prefix == "yuyue")
     }
 }
 #endif

@@ -267,7 +267,7 @@ private fun WebDAVSheet(sync: Sync, dismiss: () -> Unit) {
     var url by remember { mutableStateOf(a?.url ?: "") }
     var user by remember { mutableStateOf(a?.user ?: "") }
     var password by remember { mutableStateOf(a?.password ?: "") }
-    var folder by remember { mutableStateOf(a?.folder ?: t("语阅")) }
+    var folder by remember { mutableStateOf(a?.folder ?: "yuyue") }
     var checking by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -278,7 +278,7 @@ private fun WebDAVSheet(sync: Sync, dismiss: () -> Unit) {
                 row { YYField(t("地址"), 64f) { Field(url, "https://dav.jianguoyun.com/dav/") { url = it } } }
                 row { YYField(t("账号"), 64f) { Field(user, t("邮箱或用户名")) { user = it } } }
                 row { YYField(t("密码"), 64f) { Secret(password, t("坚果云填应用密码")) { password = it } } }
-                row { YYField(t("文件夹"), 64f) { Field(folder, t("语阅")) { folder = it } } }
+                row { YYField(t("文件夹"), 64f) { Field(folder, "yuyue") { folder = it } } }
             }
             YYNote(problem ?: t("密码存在这台设备上，加密保存。"), if (problem != null) YY.c.danger else YY.c.t3)
             Spacer(Modifier.height(18.dp))
@@ -308,7 +308,7 @@ private fun S3Sheet(sync: Sync, dismiss: () -> Unit) {
     var bucket by remember { mutableStateOf(a?.bucket ?: "") }
     var accessKeyId by remember { mutableStateOf(a?.accessKeyId ?: "") }
     var secretAccessKey by remember { mutableStateOf(a?.secretAccessKey ?: "") }
-    var prefix by remember { mutableStateOf(a?.prefix ?: t("语阅")) }
+    var prefix by remember { mutableStateOf(a?.prefix ?: "yuyue") }
     var region by remember { mutableStateOf(a?.region ?: "") }
     var addressing by remember { mutableStateOf(a?.addressing ?: S3Addressing.AUTO) }
     var checking by remember { mutableStateOf(false) }
@@ -328,7 +328,7 @@ private fun S3Sheet(sync: Sync, dismiss: () -> Unit) {
             }
             Spacer(Modifier.height(10.dp))
             YYGroup {
-                row { YYField(t("目录前缀"), 72f) { Field(prefix, t("语阅")) { prefix = it } } }
+                row { YYField(t("目录前缀"), 72f) { Field(prefix, "yuyue") { prefix = it } } }
                 row { YYField(t("区域"), 72f) { Field(region, t("留空自动推断")) { region = it } } }
                 row {
                     YYRow(t("寻址风格"), trailing = {

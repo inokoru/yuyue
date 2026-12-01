@@ -631,7 +631,10 @@ struct ChapterList: View {
             }
             .buttonStyle(.plain)
             .listRowBackground(Color.clear)
-            .swipeActions { Button("删除", role: .destructive) { player.deleteBookmark(b) } }
+            .swipeActions {
+                Button("删除", role: .destructive) { player.deleteBookmark(b) }
+                    .tint(YYColor.swipeDanger)
+            }
             .contextMenu { Button("删除", role: .destructive) { player.deleteBookmark(b) } }
         }
     }

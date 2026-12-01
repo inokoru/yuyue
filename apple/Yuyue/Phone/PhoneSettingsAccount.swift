@@ -285,7 +285,7 @@ private struct PhoneWebDAV: View {
     @State private var url = ""
     @State private var user = ""
     @State private var password = ""
-    @State private var folder = String(localized: "语阅")
+    @State private var folder = "yuyue"
     @State private var showPassword = false
     @State private var check: WebDAVCheck?
     @State private var checking = false
@@ -334,7 +334,9 @@ private struct PhoneWebDAV: View {
                 YYField(label: String(localized: "文件夹"), labelWidth: 44) {
                     HStack(spacing: 0) {
                         Text("/").foregroundStyle(YYColor.t3)
-                        TextField("", text: $folder).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        TextField("", text: $folder, prompt: Text(verbatim: "yuyue").foregroundStyle(YYColor.t3))
+                            .font(YYUI.font(11, design: .monospaced))
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
                 }
             }
@@ -398,7 +400,7 @@ private struct PhoneS3: View {
     @State private var bucket = ""
     @State private var accessKeyID = ""
     @State private var secretAccessKey = ""
-    @State private var prefix = String(localized: "语阅")
+    @State private var prefix = "yuyue"
     @State private var region = ""
     @State private var addressing: S3Addressing = .auto
     @State private var showSecret = false
@@ -462,7 +464,9 @@ private struct PhoneS3: View {
                 YYField(label: String(localized: "目录前缀"), labelWidth: 56) {
                     HStack(spacing: 0) {
                         Text("/").foregroundStyle(YYColor.t3)
-                        TextField("", text: $prefix, prompt: Text("语阅")).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        TextField("", text: $prefix, prompt: Text(verbatim: "yuyue").foregroundStyle(YYColor.t3))
+                            .font(YYUI.font(11, design: .monospaced))
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
                 }
                 YYField(label: String(localized: "区域"), labelWidth: 56) {

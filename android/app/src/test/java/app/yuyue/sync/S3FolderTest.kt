@@ -176,4 +176,10 @@ class S3FolderTest {
             }
         }
     }
+
+    @Test
+    fun defaultSyncFolderAndS3PrefixUseLanguageIndependentAscii() {
+        assertEquals("yuyue", Sync.WebDAVAccount("https://dav.example.com/", "u", "p").folder)
+        assertEquals("yuyue", Sync.S3Account("https://s3.example.com", "b", "k", "s").prefix)
+    }
 }

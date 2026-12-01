@@ -177,12 +177,12 @@ public sealed class DevicePrefs
     public string SyncMethod { get; set; } = "none"; // none | webdav | s3 | folder | gdrive
     public string WebDavUrl { get; set; } = "https://dav.jianguoyun.com/dav/";
     public string WebDavUser { get; set; } = "";
-    public string WebDavFolder { get; set; } = "语阅";
+    public string WebDavFolder { get; set; } = "yuyue";
     public string S3Endpoint { get; set; } = "";
     public string S3Bucket { get; set; } = "";
     public string S3AccessKeyId { get; set; } = "";
     public string S3Region { get; set; } = "";
-    public string S3Prefix { get; set; } = "语阅";
+    public string S3Prefix { get; set; } = "yuyue";
     public string S3Addressing { get; set; } = "auto"; // auto | path | virtual
     public string SyncLocalFolder { get; set; } = "";
     public string GoogleClientId { get; set; } = "";

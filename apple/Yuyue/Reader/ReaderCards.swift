@@ -895,7 +895,8 @@ struct PhoneThoughtSheet: View {
     @State private var copiedQuote = false
     @State private var detent: PresentationDetent = .medium
     @FocusState private var focused: Bool
-    private let tint = YYTint.standard
+    @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
+    private var tint: YYTint { YYTint.all.first { $0.id == tintID } ?? .byDefault }
 
     private var isDirty: Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -932,41 +933,48 @@ struct PhoneThoughtSheet: View {
                     }
                 }
                 Spacer(minLength: YYUI.s(6))
-                Button {
-                    withAnimation(YYMotion.quick) {
-                        focusMode.toggle()
-                        if focusMode {
-                            detent = .large
-                        } else {
-                            quoteCollapsed = false
+                HStack(spacing: YYUI.s(8)) {
+                    Button {
+                        withAnimation(YYMotion.quick) {
+                            focusMode.toggle()
+                            detent = focusMode ? .large : .medium
+                            if !focusMode {
+                                quoteCollapsed = false
+                            }
                         }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
+                    } label: {
                         Image(systemName: focusMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                            .font(YYUI.font(10, .medium))
-                        Text(focusMode ? String(localized: "退出专注") : String(localized: "专注写作"))
-                            .font(YYUI.font(11.5, .medium))
+                            .font(YYUI.font(10.5, .semibold))
+                            .foregroundStyle(focusMode ? tint.accent : YYColor.t2)
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: YYUI.s(28), height: YYUI.s(28))
+                            .background(focusMode ? tint.accentSoft : YYColor.inset, in: .circle)
+                            .overlay {
+                                if focusMode {
+                                    Circle().strokeBorder(tint.edge, lineWidth: 0.75)
+                                }
+                            }
+                            .contentShape(Circle().inset(by: -6))
                     }
-                    .foregroundStyle(focusMode ? tint.accent : YYColor.t2)
-                    .padding(.horizontal, YYUI.s(9))
-                    .frame(height: YYUI.s(28))
-                    .background(focusMode ? tint.accentSoft : YYColor.inset, in: .rect(cornerRadius: YYUI.s(8)))
+                    .buttonStyle(YYPressStyle(scale: 0.94))
+                    .accessibilityLabel(focusMode ? String(localized: "退出专注") : String(localized: "专注写作"))
+
+                    Button(action: requestCancel) {
+                        Image(systemName: "xmark")
+                            .font(YYUI.font(10, .bold))
+                            .foregroundStyle(YYColor.t2)
+                            .frame(width: YYUI.s(28), height: YYUI.s(28))
+                            .background(YYColor.inset, in: .circle)
+                            .contentShape(Circle().inset(by: -6))
+                    }
+                    .buttonStyle(YYPressStyle(scale: 0.94))
+                    .accessibilityLabel("关上")
                 }
-                .buttonStyle(.plain)
-                Button(action: requestCancel) {
-                    Image(systemName: "xmark").font(YYUI.font(10, .bold)).foregroundStyle(YYColor.t2)
-                        .frame(width: YYUI.s(28), height: YYUI.s(28))
-                        .background(YYColor.inset, in: .circle)
-                        .contentShape(Circle().inset(by: -6))
-                }
-                .buttonStyle(YYPressStyle(scale: 0.94))
-                .accessibilityLabel("关上")
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, YYUI.s(20))
             .padding(.top, YYUI.sheetGrabberTop)
-            .padding(.bottom, YYUI.s(10))
+            .padding(.bottom, YYUI.s(12))
 
             // Upper Quote Zone
             VStack(alignment: .leading, spacing: YYUI.s(6)) {
@@ -1104,6 +1112,14 @@ struct PhoneThoughtSheet: View {
             focusMode = initialFocus
             detent = (initialFocus || (mark.note?.count ?? 0) > 120) ? .large : .medium
             focused = true
+        }
+        .onChange(of: detent) { _, newDetent in
+            if newDetent == .medium, focusMode {
+                withAnimation(YYMotion.quick) {
+                    focusMode = false
+                    quoteCollapsed = false
+                }
+            }
         }
         .yyConfirm($confirming)
     }

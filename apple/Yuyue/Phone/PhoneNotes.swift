@@ -123,6 +123,7 @@ struct PhoneNotes: View {
     @State private var writing: NoteItem?
     @State private var selecting = false
     @State private var selected: Set<String> = []
+    @State private var openDrawerID: String?
     @State private var path = NavigationPath()
     /// Regular width (iPhone Duo open, iPad): the list on the left, a book's notes on the right.
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -182,11 +183,13 @@ struct PhoneNotes: View {
         }
         .task(id: library.books.map(\.id)) { await loadAsync() }
         .onReceive(NotificationCenter.default.publisher(for: .notesChanged)) { _ in Task { await loadAsync() } }
-        .onChange(of: kind) { stopSelecting() }
-        .onChange(of: byBook) { stopSelecting() }
+        .onChange(of: kind) { openDrawerID = nil; stopSelecting() }
+        .onChange(of: byBook) { openDrawerID = nil; stopSelecting() }
+        .onChange(of: selecting) { if selecting { openDrawerID = nil } }
         .onChange(of: chrome.notesPop) {
             path = NavigationPath()
             chosen = nil
+            openDrawerID = nil
             stopSelecting()
         }
         .noteSheets(library: library, sharing: $sharing, writing: $writing)
@@ -387,49 +390,69 @@ struct PhoneNotes: View {
     }
 
     private var timeline: some View {
-        List(selection: $selected) {
-            if let deck, !selecting, kind == .all, !deck.items.isEmpty || deck.doneToday > 0 {
-                Section {
-                    PhoneDeckCard(review: deck, library: library) { reviewing = deck }
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 20) {
+                if let deck, !selecting, kind == .all, !deck.items.isEmpty || deck.doneToday > 0 {
+                    PhoneDeckCard(review: deck, library: library) { openDrawerID = nil; reviewing = deck }
+                        .padding(.horizontal, 20)
                 }
-            }
-            ForEach(days) { day in
-                Section {
-                    ForEach(day.items) { item in
-                        NoteRow(mark: item.mark, selecting: selecting) { act($0, item) } footer: {
-                            HStack(spacing: 7) {
-                                BookCover(book: item.noted.book).frame(width: 13)
-                                Text(item.noted.book.title)
-                                    .font(.yy(size: 12, weight: .semibold))
-                                    .foregroundStyle(YYColor.t2)
-                                    .layoutPriority(1)
-                                if let chapter = item.noted.chapter(of: item.mark) {
-                                    Text("· \(chapter)").font(.yy(size: 12)).foregroundStyle(YYColor.t3)
-                                }
-                                Spacer(minLength: 6)
-                                NoteStamp(mark: item.mark, text: Notes.time(item.mark.at), size: 11.5)
-                                    .fixedSize(horizontal: true, vertical: false)
-                            }
-                            .lineLimit(1)
+                ForEach(days) { day in
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(Notes.dayName(day.id)).font(.yy(size: 15, weight: .semibold)).foregroundStyle(YYColor.t1)
+                            Text(Notes.monthDay(day.id)).font(.yy(size: 12)).foregroundStyle(YYColor.t3)
+                            Spacer()
+                            Text("\(day.items.count) 条").font(.yy(size: 12)).monospacedDigit().foregroundStyle(YYColor.t3)
                         }
-                        .tag(item.id)
+                        .padding(.horizontal, 24)
+                        ForEach(day.items) { item in
+                            NoteRow(
+                                mark: item.mark,
+                                selecting: selecting,
+                                selected: selected.contains(item.id),
+                                open: openDrawerID == item.id,
+                                onOpenChange: { isOpen in
+                                    if isOpen {
+                                        openDrawerID = item.id
+                                    } else if openDrawerID == item.id {
+                                        openDrawerID = nil
+                                    }
+                                },
+                                onDragBegan: {
+                                    if openDrawerID != nil, openDrawerID != item.id {
+                                        openDrawerID = nil
+                                    }
+                                },
+                                onToggleSelect: {
+                                    withAnimation(YYMotion.quick) {
+                                        if selected.contains(item.id) { selected.remove(item.id) } else { selected.insert(item.id) }
+                                    }
+                                },
+                                act: { act($0, item) }
+                            ) {
+                                HStack(spacing: 7) {
+                                    BookCover(book: item.noted.book).frame(width: 13)
+                                    Text(item.noted.book.title)
+                                        .font(.yy(size: 12, weight: .semibold))
+                                        .foregroundStyle(YYColor.t2)
+                                        .layoutPriority(1)
+                                    if let chapter = item.noted.chapter(of: item.mark) {
+                                        Text("· \(chapter)").font(.yy(size: 12)).foregroundStyle(YYColor.t3)
+                                    }
+                                    Spacer(minLength: 6)
+                                    NoteStamp(mark: item.mark, text: Notes.time(item.mark.at), size: 11.5)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                }
+                                .lineLimit(1)
+                            }
+                        }
                     }
-                } header: {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(Notes.dayName(day.id)).font(.yy(size: 15, weight: .semibold)).foregroundStyle(YYColor.t1)
-                        Text(Notes.monthDay(day.id)).font(.yy(size: 12)).foregroundStyle(YYColor.t3)
-                        Spacer()
-                        Text("\(day.items.count) 条").font(.yy(size: 12)).monospacedDigit().foregroundStyle(YYColor.t3)
-                    }
-                    .textCase(nil)
                 }
             }
+            .padding(.top, 10)
+            .padding(.bottom, 28)
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .environment(\.editMode, .constant(selecting ? .active : .inactive))
+        .modifier(CloseDrawerOnScroll(openDrawerID: $openDrawerID))
     }
 
     // MARK: 按书
@@ -546,6 +569,7 @@ struct PhoneNotes: View {
     // MARK: Actions
 
     private func act(_ action: NoteAction, _ item: NoteItem) {
+        openDrawerID = nil
         switch action {
         case .open:
             library.open(item.noted.id, at: Position(section: item.mark.section, sentence: item.mark.start.sentence))
@@ -558,6 +582,7 @@ struct PhoneNotes: View {
 
     private func removeMarks(_ targets: [(String, Mark)]) {
         let drop = Set(targets.map { "\($0.0)/\($0.1.id)" })
+        openDrawerID = nil
         withAnimation(YYMotion.layout) {
             notes = notes.compactMap { n in
                 let kept = n.marks.filter { !drop.contains("\(n.id)/\($0.id)") }
@@ -607,6 +632,7 @@ struct PhoneBookNotes: View {
     @State private var reviewing: Review?
     @State private var sharing: QuoteShare?
     @State private var writing: NoteItem?
+    @State private var openDrawerID: String?
     @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
     private var tint: YYTint { YYTint.all.first { $0.id == tintID } ?? .byDefault }
 
@@ -614,35 +640,53 @@ struct PhoneBookNotes: View {
         Group {
             if let noted {
                 let marks = noted.marks.filter { (!thoughtsOnly || $0.note != nil) && only.keeps($0) }
-                List {
-                    Section {
-                        header(noted).listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
-                        actions(noted).listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                        chips(noted.marks.filter { !thoughtsOnly || $0.note != nil })
-                            .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-                    }
-                    ForEach(noted.chapters(marks), id: \.0) { title, marks in
-                        Section {
-                            ForEach(marks, id: \.id) { mark in
-                                NoteRow(mark: mark, selecting: false) { act($0, NoteItem(noted: noted, mark: mark)) } footer: {
-                                    HStack {
-                                        Spacer()
-                                        NoteStamp(mark: mark, text: Notes.monthDay(Notes.date(mark.at)), size: 11.5)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 20) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            header(noted).padding(.horizontal, 20)
+                            actions(noted).padding(.horizontal, 20)
+                            chips(noted.marks.filter { !thoughtsOnly || $0.note != nil })
+                        }
+                        ForEach(noted.chapters(marks), id: \.0) { title, marks in
+                            LazyVStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    Text(title).font(.yy(size: 14, weight: .semibold)).foregroundStyle(YYColor.t1).lineLimit(1)
+                                    Spacer()
+                                    Text("\(marks.count) 条").font(.yy(size: 12)).monospacedDigit().foregroundStyle(YYColor.t3)
+                                }
+                                .padding(.horizontal, 24)
+                                ForEach(marks, id: \.id) { mark in
+                                    NoteRow(
+                                        mark: mark,
+                                        selecting: false,
+                                        open: openDrawerID == mark.id,
+                                        onOpenChange: { isOpen in
+                                            if isOpen {
+                                                openDrawerID = mark.id
+                                            } else if openDrawerID == mark.id {
+                                                openDrawerID = nil
+                                            }
+                                        },
+                                        onDragBegan: {
+                                            if openDrawerID != nil, openDrawerID != mark.id {
+                                                openDrawerID = nil
+                                            }
+                                        },
+                                        act: { act($0, NoteItem(noted: noted, mark: mark)) }
+                                    ) {
+                                        HStack {
+                                            Spacer()
+                                            NoteStamp(mark: mark, text: Notes.monthDay(Notes.date(mark.at)), size: 11.5)
+                                        }
                                     }
                                 }
                             }
-                        } header: {
-                            HStack {
-                                Text(title).font(.yy(size: 14, weight: .semibold)).foregroundStyle(YYColor.t1).lineLimit(1)
-                                Spacer()
-                                Text("\(marks.count) 条").font(.yy(size: 12)).monospacedDigit().foregroundStyle(YYColor.t3)
-                            }
-                            .textCase(nil)
                         }
                     }
+                    .padding(.top, 10)
+                    .padding(.bottom, 28)
                 }
-                .listStyle(.insetGrouped)
-                .scrollContentBackground(.hidden)
+                .modifier(CloseDrawerOnScroll(openDrawerID: $openDrawerID))
                 // A deleted highlight closes up, as the other two lists do.
                 .animation(YYMotion.layout, value: marks.map(\.id))
                 .toolbar {
@@ -667,6 +711,7 @@ struct PhoneBookNotes: View {
         .background(YYColor.bg)
         .modifier(BookNotesTitle(title: noted?.book.title ?? "", on: titled))
         .task { load() }
+        .onChange(of: only) { openDrawerID = nil }
         .onReceive(NotificationCenter.default.publisher(for: .notesChanged)) { _ in load() }
         .noteSheets(library: library, sharing: $sharing, writing: $writing)
         .sheet(item: $reviewing) { review in
@@ -729,7 +774,7 @@ struct PhoneBookNotes: View {
                     if n > 0 { chip(.style(style), "\(n)", dot: style) }
                 }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 20)
         }
         .scrollIndicators(.never)
     }
@@ -759,6 +804,7 @@ struct PhoneBookNotes: View {
     }
 
     private func act(_ action: NoteAction, _ item: NoteItem) {
+        openDrawerID = nil
         switch action {
         case .open:
             library.open(item.noted.id, at: Position(section: item.mark.section, sentence: item.mark.start.sentence))
@@ -776,16 +822,82 @@ struct PhoneBookNotes: View {
 // MARK: - One note
 
 /// A highlight as the book set it, the thought under it in 楷体, and a line of where it came from.
-/// Tap to go back to the page; swipe left for 分享 · 编辑 · 删除.
+/// Tap to go back to the page; tap ··· or swipe left to reveal the full-height action drawer.
 struct NoteRow<Footer: View>: View {
     let mark: Mark
     let selecting: Bool
+    var selected: Bool = false
+    let open: Bool
+    let onOpenChange: (Bool) -> Void
+    var onDragBegan: (() -> Void)? = nil
+    var onToggleSelect: (() -> Void)? = nil
     let act: (NoteAction) -> Void
     @ViewBuilder let footer: Footer
+
+    @Environment(\.colorScheme) private var scheme
     @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
+    @State private var offset: CGFloat = 0
+    @State private var dragStartOffset: CGFloat?
+
     private var tint: YYTint { YYTint.all.first { $0.id == tintID } ?? .byDefault }
+    private var drawerWidth: CGFloat { min(124, max(104, 108 * TextScale.shared.factor)) }
+    private var drawerGap: CGFloat { 8 }
+    private var revealDistance: CGFloat { drawerWidth + drawerGap }
+
+    private var revealProgress: CGFloat {
+        min(1, max(0, -offset / revealDistance))
+    }
 
     var body: some View {
+        HStack(spacing: 12) {
+            if selecting {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.yy(size: 22))
+                    .foregroundStyle(selected ? tint.accent : YYColor.t3)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 28, height: 28)
+                    .contentShape(.rect)
+                    .onTapGesture { onToggleSelect?() }
+                    .transition(YYMotion.reduce ? .opacity : .move(edge: .leading).combined(with: .opacity))
+            }
+
+            cardSurface
+                .offset(x: selecting ? 0 : offset)
+                .background(alignment: .trailing) {
+                    if !selecting {
+                        actionDrawer
+                            .opacity(min(1, revealProgress * 1.35))
+                            .scaleEffect(YYMotion.reduce ? 1 : (0.94 + 0.06 * revealProgress), anchor: .trailing)
+                            .offset(x: YYMotion.reduce ? 0 : (1 - revealProgress) * 10)
+                            .allowsHitTesting(open || revealProgress > 0.6)
+                            .accessibilityHidden(!open)
+                    }
+                }
+                .modifier(HorizontalSwipeModifier(
+                    enabled: !selecting,
+                    canDragRight: open || offset < -1,
+                    onChanged: handleDragChanged,
+                    onEnded: handleDragEnded
+                ))
+        }
+        .padding(.horizontal, 20)
+        .onChange(of: open) { _, isNowOpen in
+            guard dragStartOffset == nil else { return }
+            let target: CGFloat = isNowOpen ? -revealDistance : 0
+            if abs(offset - target) > 0.5 {
+                withAnimation(YYMotion.standard) { offset = target }
+            }
+        }
+        .onChange(of: selecting) { _, isSelecting in
+            if isSelecting {
+                dragStartOffset = nil
+                offset = 0
+                onOpenChange(false)
+            }
+        }
+    }
+
+    private var cardSurface: some View {
         VStack(alignment: .leading, spacing: 10) {
             MarkText(mark: mark)
                 .font(YYUI.serif(16))
@@ -798,28 +910,326 @@ struct NoteRow<Footer: View>: View {
                     .padding(.leading, 11)
                     .overlay(alignment: .leading) { Rectangle().fill(tint.accent).frame(width: 1.5) }
             }
-            footer
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                footer
+                if !selecting {
+                    moreMenu
+                }
+            }
         }
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(.rect)
-        .onTapGesture { if !selecting { act(.open) } }
-        .swipeActions(edge: .trailing) {
-            if !selecting {
-                Button("删除", systemImage: "trash", role: .destructive) { act(.delete) }
-                Button("编辑", systemImage: "pencil") { act(.write) }.tint(.orange)
-                Button("分享", systemImage: "square.and.arrow.up") { act(.share) }.tint(tint.accent)
+        .padding(.horizontal, 18)
+        .padding(.top, 15)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, minHeight: 102, alignment: .topLeading)
+        .background(YYColor.card, in: .rect(cornerRadius: YYRadius.card))
+        .overlay {
+            RoundedRectangle(cornerRadius: YYRadius.card)
+                .strokeBorder(
+                    selecting && selected
+                        ? tint.accent.opacity(0.65)
+                        : (scheme == .dark ? Color.white.opacity(0.06) : YYColor.line),
+                    lineWidth: selecting && selected ? 1.25 : 0.5
+                )
+        }
+        .shadow(color: scheme == .dark ? .clear : Color(yy: YYRGBA(51, 46, 41, 0.04)), radius: 1.5, y: 1)
+        .contentShape(.rect(cornerRadius: YYRadius.card))
+        .onTapGesture {
+            if selecting {
+                onToggleSelect?()
+            } else if open || offset < -1 {
+                closeDrawer()
+            } else {
+                act(.open)
             }
         }
         .contextMenu {
-            if !selecting {
-                Button("回到书里这一页", systemImage: "book") { act(.open) }
-                Button(mark.note == nil ? String(localized: "写想法") : String(localized: "改想法"), systemImage: "pencil") { act(.write) }
-                Button("复制", systemImage: "doc.on.doc") { act(.copy) }
-                Button("分享书摘…", systemImage: "square.and.arrow.up") { act(.share) }
-                Divider()
-                Button("删除划线", systemImage: "trash", role: .destructive) { act(.delete) }
+            if !selecting && !open {
+                noteMenuItems
             }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: mark.note == nil ? String(localized: "写想法") : String(localized: "改想法")) {
+            if !selecting { act(.write) }
+        }
+        .accessibilityAction(named: String(localized: "分享")) {
+            if !selecting { act(.share) }
+        }
+        .accessibilityAction(named: String(localized: "删除")) {
+            if !selecting { act(.delete) }
+        }
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            noteMenuItems
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.yy(size: 12, weight: .semibold))
+                .foregroundStyle(YYColor.t3)
+                .frame(width: 26, height: 26)
+                .background(YYColor.inset.opacity(0.75), in: .circle)
+                .contentShape(Circle().inset(by: -9))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("更多")
+    }
+
+    @ViewBuilder
+    private var noteMenuItems: some View {
+        Button("回到书里这一页", systemImage: "book") { act(.open) }
+        Button(mark.note == nil ? String(localized: "写想法") : String(localized: "改想法"), systemImage: "pencil") { act(.write) }
+        Button("复制", systemImage: "doc.on.doc") { act(.copy) }
+        Button("分享书摘…", systemImage: "square.and.arrow.up") { act(.share) }
+        Divider()
+        Button("删除划线", systemImage: "trash", role: .destructive) { act(.delete) }
+    }
+
+    private var actionDrawer: some View {
+        VStack(spacing: 0) {
+            drawerAction(
+                mark.note == nil ? String(localized: "写想法") : String(localized: "改想法"),
+                symbol: "square.and.pencil",
+                iconColor: tint.accent,
+                textColor: YYColor.t1
+            ) { runFromDrawer(.write) }
+            Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.horizontal, 12)
+            drawerAction(
+                String(localized: "分享"),
+                symbol: "square.and.arrow.up",
+                iconColor: YYColor.t2,
+                textColor: YYColor.t1
+            ) { runFromDrawer(.share) }
+            Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.horizontal, 12)
+            drawerAction(
+                String(localized: "删除"),
+                symbol: "trash",
+                iconColor: YYColor.danger,
+                textColor: YYColor.danger,
+                danger: true
+            ) { runFromDrawer(.delete) }
+        }
+        .frame(width: drawerWidth)
+        .frame(maxHeight: .infinity)
+        .background(YYColor.card, in: .rect(cornerRadius: YYRadius.card))
+        .clipShape(.rect(cornerRadius: YYRadius.card))
+        .overlay {
+            RoundedRectangle(cornerRadius: YYRadius.card)
+                .strokeBorder(scheme == .dark ? Color.white.opacity(0.06) : YYColor.line, lineWidth: 0.5)
+        }
+        .shadow(color: scheme == .dark ? .clear : Color(yy: YYRGBA(51, 46, 41, 0.04)), radius: 1.5, y: 1)
+    }
+
+    private func drawerAction(
+        _ title: String,
+        symbol: String,
+        iconColor: Color,
+        textColor: Color,
+        danger: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(role: danger ? .destructive : nil, action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: symbol)
+                    .symbolVariant(.none)
+                    .font(.yy(size: 13.5, weight: .medium))
+                    .foregroundStyle(iconColor)
+                    .frame(width: 17)
+                Text(title)
+                    .font(.yy(size: 13, weight: .medium))
+                    .foregroundStyle(textColor)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 13)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(.rect)
+        }
+        .buttonStyle(DrawerRowButtonStyle(danger: danger))
+    }
+
+    private func runFromDrawer(_ action: NoteAction) {
+        if action == .delete {
+            onOpenChange(false)
+            act(.delete)
+        } else {
+            closeDrawer()
+            act(action)
+        }
+    }
+
+    private func closeDrawer() {
+        dragStartOffset = nil
+        onOpenChange(false)
+        withAnimation(YYMotion.standard) { offset = 0 }
+    }
+
+    private func handleDragChanged(_ translation: CGFloat) {
+        if dragStartOffset == nil {
+            dragStartOffset = offset
+            onDragBegan?()
+        }
+        let raw = (dragStartOffset ?? 0) + translation
+        if raw > 0 {
+            offset = (dragStartOffset ?? 0) < -1 ? rubberband(raw, limit: 24) : 0
+        } else if raw < -revealDistance {
+            offset = -revealDistance - rubberband(-revealDistance - raw, limit: 42)
+        } else {
+            offset = raw
+        }
+    }
+
+    private func handleDragEnded(_ translation: CGFloat, _ velocity: CGFloat) {
+        let base = dragStartOffset ?? offset
+        dragStartOffset = nil
+        let current = base + translation
+        // Project momentum along the drag axis so a brisk flick opens or closes decisively.
+        let projected = current + (velocity / 1000) * 0.992 / (1 - 0.992)
+        let shouldOpen = projected < -(revealDistance * 0.48)
+        let target: CGFloat = shouldOpen ? -revealDistance : 0
+        if shouldOpen && !open {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+        }
+        onOpenChange(shouldOpen)
+        let settle: Animation = YYMotion.reduce
+            ? YYMotion.standard
+            : .spring(duration: shouldOpen ? 0.30 : 0.26, bounce: shouldOpen ? 0.10 : 0.04)
+        withAnimation(settle) { offset = target }
+    }
+
+    private func rubberband(_ overshoot: CGFloat, limit: CGFloat) -> CGFloat {
+        guard overshoot > 0 else { return 0 }
+        return (overshoot * limit * 0.55) / (limit + 0.55 * overshoot)
+    }
+}
+
+private struct DrawerRowButtonStyle: ButtonStyle {
+    let danger: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                configuration.isPressed
+                    ? (danger ? YYColor.danger.opacity(0.10) : YYColor.inset)
+                    : Color.clear
+            )
+            .animation(.easeOut(duration: YYMotion.reduce ? 0.01 : 0.12), value: configuration.isPressed)
+    }
+}
+
+/// Closes any open note action drawer as soon as the surrounding ScrollView starts scrolling.
+private struct CloseDrawerOnScroll: ViewModifier {
+    @Binding var openDrawerID: String?
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollPhaseChange { _, phase in
+                if phase == .interacting, openDrawerID != nil {
+                    openDrawerID = nil
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// Horizontal-only pan recognizer for NoteRow that never steals vertical scrolling or edge back-swipes.
+private struct HorizontalSwipeModifier: ViewModifier {
+    let enabled: Bool
+    let canDragRight: Bool
+    let onChanged: (CGFloat) -> Void
+    let onEnded: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
+    @State private var fallbackLockedHorizontal = false
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.gesture(
+                HorizontalSwipeGesture(
+                    enabled: enabled,
+                    canDragRight: canDragRight,
+                    onChanged: onChanged,
+                    onEnded: onEnded
+                )
+            )
+        } else {
+            content.simultaneousGesture(
+                DragGesture(minimumDistance: 14)
+                    .onChanged { value in
+                        guard enabled else { return }
+                        if !fallbackLockedHorizontal {
+                            let dx = value.translation.width
+                            let dy = value.translation.height
+                            guard abs(dx) > abs(dy) * 1.4, canDragRight || dx < 0 else { return }
+                            fallbackLockedHorizontal = true
+                        }
+                        onChanged(value.translation.width)
+                    }
+                    .onEnded { value in
+                        guard fallbackLockedHorizontal else { return }
+                        fallbackLockedHorizontal = false
+                        let velocity = value.predictedEndTranslation.width - value.translation.width
+                        onEnded(value.translation.width, velocity * 3)
+                    }
+            )
+        }
+    }
+}
+
+@available(iOS 18.0, *)
+private struct HorizontalSwipeGesture: UIGestureRecognizerRepresentable {
+    let enabled: Bool
+    let canDragRight: Bool
+    let onChanged: (CGFloat) -> Void
+    let onEnded: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator(enabled: enabled, canDragRight: canDragRight)
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.enabled = enabled
+        context.coordinator.canDragRight = canDragRight
+        recognizer.isEnabled = enabled
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        switch recognizer.state {
+        case .began:
+            recognizer.setTranslation(.zero, in: recognizer.view)
+            onChanged(0)
+        case .changed:
+            onChanged(recognizer.translation(in: recognizer.view).x)
+        case .ended, .cancelled, .failed:
+            let tx = recognizer.translation(in: recognizer.view).x
+            let vx = recognizer.velocity(in: recognizer.view).x
+            onEnded(tx, vx)
+        default:
+            break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var enabled: Bool
+        var canDragRight: Bool
+
+        init(enabled: Bool, canDragRight: Bool) {
+            self.enabled = enabled
+            self.canDragRight = canDragRight
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard enabled, let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let v = pan.velocity(in: pan.view)
+            guard abs(v.x) > abs(v.y) * 1.25 else { return false }
+            if !canDragRight && v.x > 0 { return false }
+            return true
         }
     }
 }
@@ -1184,15 +1594,17 @@ struct PhoneWords: View {
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
+        .listRowBackground(YYColor.card)
         .onTapGesture { open(w) }
         .swipeActions(edge: .leading) {
             Button(w.known ? String(localized: "再学一遍") : String(localized: "已掌握"), systemImage: w.known ? "arrow.uturn.backward" : "checkmark") { setKnown(w, !w.known) }
-                .tint(w.known ? .orange : .green)
+                .tint(w.known ? YYColor.warn : YYColor.ok)
         }
         .swipeActions(edge: .trailing) {
             Button("删除", systemImage: "trash", role: .destructive) {
                 withAnimation(YYMotion.layout) { library.deleteWord(w.word) }
             }
+            .tint(YYColor.swipeDanger)
         }
         .contextMenu {
             Button("回到书里这一句", systemImage: "book") { open(w) }
