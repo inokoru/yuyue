@@ -1543,13 +1543,13 @@ public sealed partial class ReaderPaneView
         ShowReaderAlert("拖动正文两侧圆点即可调整划线范围");
     }
 
-    private async Task OpenThoughtEditorAsync(Mark? mark = null, bool focusMode = false)
+    private async Task OpenThoughtEditorAsync(Mark? mark = null)
     {
-        try { await PromptEditThoughtAsync(mark, focusMode); }
+        try { await PromptEditThoughtAsync(mark); }
         catch (Exception ex) { ShowReaderAlert($"{L10n.T("保存失败")} · {ex.Message}"); }
     }
 
-    private async Task PromptEditThoughtAsync(Mark? mark, bool focusMode = false)
+    private async Task PromptEditThoughtAsync(Mark? mark)
     {
         if (RootGrid.XamlRoot is not { } xr) return;
         var capturedMark = mark ?? _editingMark;
@@ -1570,7 +1570,6 @@ public sealed partial class ReaderPaneView
             initialNote: initialNote,
             initialStyle: initialStyle,
             subtitle: L10n.T($"第 {capturedSection + 1} 节"),
-            focusMode: focusMode,
             allowStyleSwitch: capturedMark is not null,
             onStyleChangedLive: capturedMark is { } styleMark
                 ? st =>

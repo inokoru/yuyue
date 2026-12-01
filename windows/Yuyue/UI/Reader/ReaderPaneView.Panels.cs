@@ -791,7 +791,6 @@ public sealed partial class ReaderPaneView
                 // Windows 11 Fluent 2 Thought Block (2px left accent bar, no scrapbook dashed seam)
                 if (!string.IsNullOrWhiteSpace(captured.Note))
                 {
-                    bool longNote = FluentNoteUI.IsLongNote(captured.Note);
                     bool expanded = _expandedNoteIds.Contains(captured.Id);
                     contentZone.Children.Add(FluentNoteUI.BuildFluentThoughtBlock(
                         captured.Note,
@@ -803,7 +802,7 @@ public sealed partial class ReaderPaneView
                             if (!_expandedNoteIds.Add(captured.Id)) _expandedNoteIds.Remove(captured.Id);
                             RefreshMarkViews();
                         },
-                        onDoubleTapEdit: () => _ = OpenThoughtEditorAsync(captured, focusMode: longNote)));
+                        onDoubleTapEdit: () => _ = OpenThoughtEditorAsync(captured)));
                 }
                 cardStack.Children.Add(contentZone);
 
@@ -936,7 +935,6 @@ public sealed partial class ReaderPaneView
             mark: mark,
             dark: dark,
             onEdit: () => _ = OpenThoughtEditorAsync(mark),
-            onFocusWrite: () => _ = OpenThoughtEditorAsync(mark, focusMode: true),
             onCopy: (text, toast) => CopyTextToClipboard(text, toast),
             onChangeStyle: style =>
             {

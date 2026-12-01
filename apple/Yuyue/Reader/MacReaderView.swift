@@ -26,7 +26,6 @@ struct MacReaderView: View {
     @State private var readyVoicePickerShown = false
     @State private var pickedReadyVoiceID: String?
     @State private var thought: Mark?
-    @State private var thoughtFocus = false
     @State private var translating: String?
     @State private var sharing: QuoteShare?
     /// 沉浸阅读: the capsule comes back while the pointer is at the bottom edge.
@@ -167,7 +166,6 @@ struct MacReaderView: View {
             ThoughtSheet(
                 mark: mark,
                 subtitle: thoughtLine(mark),
-                initialFocus: thoughtFocus,
                 onCopy: { model.copyText($0) },
                 onStyleChange: { model.setStyle($0, of: mark) }
             ) { text in
@@ -1058,7 +1056,6 @@ struct MacReaderView: View {
         if let open = model.openMark {
             return [
                 ActionMenuItem(open.mark.note == nil ? String(localized: "写想法…") : String(localized: "改想法…"), symbol: "pencil") { openThought(open.mark); model.dismissCards() },
-                ActionMenuItem(String(localized: "专注编辑…"), symbol: "arrow.up.left.and.arrow.down.right") { openThought(open.mark, focus: true); model.dismissCards() },
                 ActionMenuItem(String(localized: "复制"), symbol: "doc.on.doc") { model.copySelection() },
                 ActionMenuItem(String(localized: "分享书摘…"), symbol: "square.and.arrow.up") { share(open.mark.text, note: open.mark.note, section: open.mark.section) },
                 .separator(),
@@ -1102,8 +1099,7 @@ struct MacReaderView: View {
 
     // MARK: Side panel
 
-    private func openThought(_ mark: Mark, focus: Bool = false) {
-        thoughtFocus = focus
+    private func openThought(_ mark: Mark) {
         thought = mark
     }
 
@@ -1113,7 +1109,7 @@ struct MacReaderView: View {
             case .toc:
                 TocPanel(model: model)
             case .notes:
-                NotesPanel(model: model, edit: { openThought($0, focus: $1) }, share: { share($0.text, note: $0.note, section: $0.section) })
+                NotesPanel(model: model, edit: { openThought($0) }, share: { share($0.text, note: $0.note, section: $0.section) })
             case .search: SearchPanel(model: model)
             case .companion: CompanionPanel(model: model)
             case .cast: CastPanel(model: model)
@@ -1169,24 +1165,21 @@ struct MacReaderView: View {
 
 }
 
-/// 想法: Plan B folding-seam paper writing card; ⌘↩ completes, Esc closes. Expands into a serene Paper Focus Studio.
+/// 想法: serene spacious paper writing studio; ⌘↩ completes, Esc closes.
 struct ThoughtSheet: View {
     let mark: Mark
     var subtitle: String = ""
-    var initialFocus: Bool = false
     var onCopy: ((String) -> Void)? = nil
     var onStyleChange: ((MarkStyle) -> Void)? = nil
     let save: (String?) -> Void
     let cancel: () -> Void
     @Environment(\.colorScheme) private var scheme
     @State private var text = ""
-    @State private var focusMode = false
     @State private var quoteCollapsed = false
     @State private var activeStyle: MarkStyle = .yellow
     @State private var showUnsavedGuard = false
     @State private var copiedNote = false
     @State private var copiedQuote = false
-    @State private var hoverFocus = false
     @State private var hoverCopy = false
     @State private var hoverClose = false
     @State private var paper: CGFloat = 0
@@ -1198,14 +1191,14 @@ struct ThoughtSheet: View {
             != (mark.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var sheetWidth: CGFloat { YYUI.s(focusMode ? 680 : 540) }
-    private var editorHeight: CGFloat { YYUI.s(focusMode ? 336 : 204) }
+    private var sheetWidth: CGFloat { YYUI.s(680) }
+    private var editorHeight: CGFloat { YYUI.s(336) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.leading, YYUI.s(focusMode ? 28 : 22))
-                .padding(.trailing, YYUI.s(focusMode ? 22 : 18))
+                .padding(.leading, YYUI.s(28))
+                .padding(.trailing, YYUI.s(22))
                 .padding(.top, YYUI.s(15))
                 .padding(.bottom, YYUI.s(10))
                 .yySheetBlock()
@@ -1215,7 +1208,7 @@ struct ThoughtSheet: View {
                 MarkText(mark: mark, styleOverride: activeStyle)
                     .font(YYUI.serif(13.5))
                     .foregroundStyle(YYColor.t1)
-                    .lineLimit(quoteCollapsed ? 1 : (focusMode ? 5 : 4))
+                    .lineLimit(quoteCollapsed ? 1 : 5)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                 HStack(spacing: YYUI.s(12)) {
@@ -1236,48 +1229,48 @@ struct ThoughtSheet: View {
                     }
                 }
             }
-            .padding(.horizontal, YYUI.s(focusMode ? 40 : 24))
+            .padding(.horizontal, YYUI.s(40))
             .padding(.top, YYUI.s(4))
             .padding(.bottom, YYUI.s(15))
             .yySheetBlock()
 
             // Dashed Paper Fold Seam
             DashedSeam()
-                .padding(.horizontal, YYUI.s(focusMode ? 40 : 24))
+                .padding(.horizontal, YYUI.s(40))
                 .yySheetBlock()
 
             // Lower Borderless Paper Writing Zone (NO inner box frame!)
             ZStack(alignment: .topLeading) {
                 if text.isEmpty {
                     Text("在纸面上自由写下你的想法，支持分段与修改…")
-                        .font(YYUI.font(focusMode ? 15.5 : 14))
+                        .font(YYUI.font(15.5))
                         .foregroundStyle(YYColor.t3.opacity(0.85))
                         .padding(.top, 3)
                         .padding(.leading, 4)
                         .allowsHitTesting(false)
                 }
                 #if os(macOS)
-                ThoughtEditor(text: $text, fontSize: focusMode ? 15.5 : 14, onSave: { save(text) }, onCancel: requestCancel)
+                ThoughtEditor(text: $text, fontSize: 15.5, onSave: { save(text) }, onCancel: requestCancel)
                 #else
                 TextEditor(text: $text)
-                    .font(YYUI.font(focusMode ? 15.5 : 14))
+                    .font(YYUI.font(15.5))
                     .scrollContentBackground(.hidden)
                     .scrollIndicators(.hidden)
                     .focused($focused)
                 #endif
             }
             .frame(height: editorHeight)
-            .padding(.horizontal, YYUI.s(focusMode ? 40 : 24))
+            .padding(.horizontal, YYUI.s(40))
             .padding(.top, YYUI.s(16))
             .padding(.bottom, YYUI.s(14))
-            .background(focusMode ? Color.clear : YYColor.bg.opacity(scheme == .dark ? 0.45 : 0.65))
+            .background(Color.clear)
             .yySheetBlock()
 
             bottomBar
         }
         .frame(width: sheetWidth)
         .fixedSize(horizontal: true, vertical: true)
-        .background(focusMode ? YYColor.bg : YYColor.card)
+        .background(YYColor.bg)
         .onPreferenceChange(YYSheetMeasure.self) { paper = $0 }
         .paperWindow()
         #if os(macOS)
@@ -1286,7 +1279,6 @@ struct ThoughtSheet: View {
         .onAppear {
             text = mark.note ?? ""
             activeStyle = mark.style
-            focusMode = initialFocus
             focused = true
         }
         .onChange(of: text) {
@@ -1380,28 +1372,16 @@ struct ThoughtSheet: View {
         .frame(minHeight: YYUI.s(28))
         .animation(YYMotion.quick, value: showUnsavedGuard)
 
-        return Group {
-            if focusMode {
-                barContent
-                    .padding(.horizontal, YYUI.s(14))
-                    .padding(.vertical, YYUI.s(9))
-                    .background(YYColor.card, in: .rect(cornerRadius: YYUI.s(14)))
-                    .overlay(RoundedRectangle(cornerRadius: YYUI.s(14)).strokeBorder(YYColor.line, lineWidth: 0.5))
-                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.05), radius: 8, y: 2)
-                    .padding(.horizontal, YYUI.s(24))
-                    .padding(.top, YYUI.s(8))
-                    .padding(.bottom, YYUI.s(18))
-            } else {
-                VStack(spacing: 0) {
-                    Rectangle().fill(YYColor.line).frame(height: 0.5)
-                    barContent
-                        .padding(.horizontal, YYUI.s(20))
-                        .padding(.vertical, YYUI.s(12))
-                }
-                .background(YYColor.card)
-            }
-        }
-        .yySheetBlock()
+        return barContent
+            .padding(.horizontal, YYUI.s(14))
+            .padding(.vertical, YYUI.s(9))
+            .background(YYColor.card, in: .rect(cornerRadius: YYUI.s(14)))
+            .overlay(RoundedRectangle(cornerRadius: YYUI.s(14)).strokeBorder(YYColor.line, lineWidth: 0.5))
+            .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.05), radius: 8, y: 2)
+            .padding(.horizontal, YYUI.s(24))
+            .padding(.top, YYUI.s(8))
+            .padding(.bottom, YYUI.s(18))
+            .yySheetBlock()
     }
 
     private var header: some View {
@@ -1422,7 +1402,7 @@ struct ThoughtSheet: View {
                 .padding(.vertical, 3)
                 .background(tint.accentSoft, in: .capsule)
 
-                Text(focusMode ? String(localized: "专注写作室") : (mark.note == nil ? String(localized: "写想法") : String(localized: "改想法")))
+                Text(mark.note == nil ? String(localized: "写想法") : String(localized: "改想法"))
                     .font(YYUI.font(13.5, .semibold))
                     .foregroundStyle(YYColor.t1)
                     .lineLimit(1)
@@ -1434,31 +1414,6 @@ struct ThoughtSheet: View {
                 }
             }
             Spacer(minLength: YYUI.s(6))
-            Button {
-                withAnimation(YYMotion.quick) {
-                    focusMode.toggle()
-                    if !focusMode { quoteCollapsed = false }
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: focusMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 10.5, weight: .medium))
-                    Text(focusMode ? String(localized: "退出专注") : String(localized: "专注写作"))
-                        .font(YYUI.font(11.5, .medium))
-                }
-                .foregroundStyle(focusMode ? tint.accent : (hoverFocus ? YYColor.t1 : YYColor.t2))
-                .padding(.horizontal, YYUI.s(9))
-                .frame(height: YYUI.s(26))
-                .background(
-                    focusMode ? tint.accentSoft : (hoverFocus ? YYColor.inset : .clear),
-                    in: .rect(cornerRadius: 7)
-                )
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .onHover { hoverFocus = $0 }
-            .keyboardShortcut("f", modifiers: [.command, .shift])
-            .help(focusMode ? String(localized: "返回紧凑写作卡 (⌘⇧F)") : String(localized: "展开专注写作室 (⌘⇧F)"))
             Button(action: requestCancel) {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .medium))
@@ -2000,7 +1955,7 @@ private func empty(_ title: String, _ detail: String) -> some View {
 /// 笔记: highlights and thoughts in the book's order; this page's in the accent.
 private struct NotesPanel: View {
     let model: ReaderModel
-    let edit: (Mark, Bool) -> Void
+    let edit: (Mark) -> Void
     let share: (Mark) -> Void
     @State private var tab = Tab.marks
 
@@ -2142,7 +2097,7 @@ private struct WordList: View {
 private struct NoteList: View {
     let model: ReaderModel
     let marks: [Mark]
-    let edit: (Mark, Bool) -> Void
+    let edit: (Mark) -> Void
     let share: (Mark) -> Void
     @Environment(\.colorScheme) private var scheme
     @State private var expanded: Set<String> = []
@@ -2284,7 +2239,7 @@ private struct NoteList: View {
                             color: YYColor.t1.opacity(0.92),
                             accent: tint.accent
                         )
-                        .onTapGesture(count: 2) { edit(mark, false) }
+                        .onTapGesture(count: 2) { edit(mark) }
                         if clamped {
                             LinearGradient(
                                 colors: [YYColor.bg.opacity(0), YYColor.bg.opacity(0.88)],
@@ -2323,7 +2278,7 @@ private struct NoteList: View {
             Rectangle().fill(YYColor.line).frame(height: 0.5)
             HStack(spacing: 2) {
                 NoteCardAction(symbol: "square.and.pencil", title: editTitle, tintColor: tint.accent) {
-                    edit(mark, false)
+                    edit(mark)
                 }
                 if let note = mark.note, !note.isEmpty {
                     let noteCount = note.trimmingCharacters(in: .whitespacesAndNewlines).count
@@ -2369,10 +2324,6 @@ private struct NoteList: View {
                 Spacer(minLength: 4)
                 NoteCardPopoverAction(symbol: "ellipsis", tip: String(localized: "更多")) { dismissPop in
                     VStack(alignment: .leading, spacing: 2) {
-                        NotePopRow(symbol: "arrow.up.left.and.arrow.down.right", title: String(localized: "专注写作室"), trailing: "⌘⇧F") {
-                            dismissPop()
-                            edit(mark, true)
-                        }
                         NotePopRow(symbol: "arrow.left.and.arrow.right", title: String(localized: "在正文调整划线范围")) {
                             dismissPop()
                             model.adjustRange(of: mark)
@@ -2450,8 +2401,7 @@ private struct NoteList: View {
             if over { hoveredRow = mark.id } else if hoveredRow == mark.id { hoveredRow = nil }
         }
         .contextMenu {
-            Button(editTitle) { edit(mark, false) }
-            Button("专注写作室…") { edit(mark, true) }
+            Button(editTitle) { edit(mark) }
             Button("在正文调整划线范围") { model.adjustRange(of: mark) }
             Button("分享书摘…") { share(mark) }
             Divider()

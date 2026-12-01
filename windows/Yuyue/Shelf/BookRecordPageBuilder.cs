@@ -1664,7 +1664,6 @@ public sealed class BookRecordPageBuilder
             quote: quoteText,
             initialNote: initialNote,
             initialStyle: MarkStyle.Yellow,
-            focusMode: global::Yuyue.Reader.FluentNoteUI.IsLongNote(initialNote),
             allowStyleSwitch: false);
         return (res.Saved, res.Note);
     }

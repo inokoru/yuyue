@@ -440,7 +440,6 @@ internal static class FluentNoteUI
         Mark mark,
         bool dark,
         Action onEdit,
-        Action onFocusWrite,
         Action<string, string> onCopy,
         Action<MarkStyle> onChangeStyle,
         Action onShare,
@@ -456,14 +455,6 @@ internal static class FluentNoteUI
         var editItem = new MenuFlyoutItem { Text = L10n.T(string.IsNullOrWhiteSpace(mark.Note) ? "写想法…" : "改想法…") };
         editItem.Click += (_, _) => onEdit();
         menu.Items.Add(editItem);
-
-        var focusItem = new MenuFlyoutItem
-        {
-            Text = L10n.T("专注写作室…"),
-            KeyboardAcceleratorTextOverride = "Ctrl+Shift+F",
-        };
-        focusItem.Click += (_, _) => onFocusWrite();
-        menu.Items.Add(focusItem);
 
         if (onJumpToBook is not null)
         {
@@ -542,8 +533,8 @@ internal static class FluentNoteUI
     public sealed record ThoughtEditorResult(bool Saved, string? Note, MarkStyle Style);
 
     /// <summary>
-    /// Shared Windows 11 Fluent 2 Thought &amp; Focus Writing dialog using <see cref="YYChrome.CreateFluentDialog"/>
-    /// (10px overlay radius, 6px controls, recessed Fluent command footer, Ctrl+Enter to save, Ctrl+Shift+F focus toggle).
+    /// Shared Windows 11 Fluent 2 spacious Thought Writing dialog using <see cref="YYChrome.CreateFluentDialog"/>
+    /// (716px calm writing canvas, 10px overlay radius, recessed Fluent command footer, Ctrl+Enter to save).
     /// </summary>
     public static async Task<ThoughtEditorResult> ShowThoughtEditorDialogAsync(
         XamlRoot xamlRoot,
@@ -553,7 +544,6 @@ internal static class FluentNoteUI
         string? initialNote,
         MarkStyle initialStyle,
         string? subtitle = null,
-        bool focusMode = false,
         bool allowStyleSwitch = false,
         Action<MarkStyle>? onStyleChangedLive = null,
         Action<string, string>? onCopyText = null)
@@ -564,7 +554,6 @@ internal static class FluentNoteUI
 
         string origNote = initialNote ?? "";
         bool committed = false;
-        bool inFocus = focusMode;
         bool quoteCollapsed = false;
         bool allowDiscard = false;
         MarkStyle activeStyle = initialStyle;
@@ -584,7 +573,7 @@ internal static class FluentNoteUI
         };
         var titleText = new TextBlock
         {
-            Text = L10n.T(inFocus ? "专注写作室" : (string.IsNullOrWhiteSpace(origNote) ? "写想法" : "改想法")),
+            Text = L10n.T(string.IsNullOrWhiteSpace(origNote) ? "写想法" : "改想法"),
             FontSize = 15,
             FontWeight = FontWeights.SemiBold,
             Foreground = ThemeHelper.Brush(p.T1),
@@ -599,7 +588,7 @@ internal static class FluentNoteUI
                 Foreground = ThemeHelper.Brush(p.T3),
                 VerticalAlignment = VerticalAlignment.Center,
                 MaxLines = 1,
-                MaxWidth = 220,
+                MaxWidth = 340,
                 TextTrimming = TextTrimming.CharacterEllipsis,
             });
         var unsavedTag = new TextBlock
@@ -617,22 +606,6 @@ internal static class FluentNoteUI
         if (subtitleText is not null) headerLeft.Children.Add(subtitleText);
         headerLeft.Children.Add(unsavedTag);
 
-        var focusToggleBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
-            Content = L10n.T(inFocus ? "退出专注" : "专注写作"),
-            FontSize = 12,
-            Height = 28,
-            MinHeight = 28,
-            Padding = new Thickness(10, 0, 10, 0),
-            CornerRadius = new CornerRadius(6),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        ToolTipService.SetToolTip(focusToggleBtn, "Ctrl+Shift+F");
-
-        var headerRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        headerRight.Children.Add(focusToggleBtn);
-
         void RequestClose()
         {
             if (!allowDiscard && IsDirty() && unsavedBar.Visibility != Visibility.Visible)
@@ -645,14 +618,13 @@ internal static class FluentNoteUI
         }
 
         var closeBtn = YYChrome.MakeDialogCloseButton(RequestClose, dark, size: 28);
-        headerRight.Children.Add(closeBtn);
 
-        var headerGrid = new Grid { Height = 50, Padding = new Thickness(20, 0, 14, 0), ColumnSpacing = 8 };
+        var headerGrid = new Grid { Height = 50, Padding = new Thickness(24, 0, 14, 0), ColumnSpacing = 8 };
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerGrid.Children.Add(headerLeft);
-        Grid.SetColumn(headerRight, 1);
-        headerGrid.Children.Add(headerRight);
+        Grid.SetColumn(closeBtn, 1);
+        headerGrid.Children.Add(closeBtn);
 
         // 2. Quote Context Band (6px Fluent recessed quote card with 3px left style bar)
         var quoteBar = new Border
@@ -665,7 +637,7 @@ internal static class FluentNoteUI
         var quoteHost = new Border();
         void RefreshQuoteVisual()
         {
-            int lines = quoteCollapsed ? 1 : (inFocus ? 4 : 3);
+            int lines = quoteCollapsed ? 1 : 4;
             quoteHost.Child = BookVisuals.BuildHighlightedQuote(quote, activeStyle, p, dark, 13.5, lines);
         }
         RefreshQuoteVisual();
@@ -732,13 +704,16 @@ internal static class FluentNoteUI
             Child = quoteInner,
         };
 
-        // 3. Writing Area (Fluent 6px framed card in normal mode; spacious calm paper canvas in focus mode)
+        // 3. Writing Area (spacious borderless calm paper writing canvas directly by default)
         noteBox = new TextBox
         {
             Text = origNote,
             PlaceholderText = L10n.T("写下你的想法，支持分段、列表与 Markdown…"),
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
+            MinHeight = 320,
+            MaxHeight = 420,
+            FontSize = 15,
             Padding = new Thickness(0, 2, 0, 2),
         };
         YYChrome.StripTextBoxChrome(noteBox);
@@ -747,15 +722,11 @@ internal static class FluentNoteUI
         var writingBoxBorder = new Border
         {
             CornerRadius = new CornerRadius(6),
-            Background = ThemeHelper.Brush(p.Card),
-            BorderBrush = ThemeHelper.Brush(p.Line),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 10, 12, 10),
+            Background = ThemeHelper.Brush(RulesStudioChrome.ContentBg(dark)),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(16, 14, 16, 14),
             Child = noteBox,
         };
-        Color noteFocusBorder = Color.FromArgb(dark ? (byte)195 : (byte)170, tc.Accent.R, tc.Accent.G, tc.Accent.B);
-        noteBox.GotFocus += (_, _) => writingBoxBorder.BorderBrush = ThemeHelper.Brush(noteFocusBorder);
-        noteBox.LostFocus += (_, _) => writingBoxBorder.BorderBrush = ThemeHelper.Brush(p.Line);
 
         unsavedBar = new Border
         {
@@ -794,7 +765,7 @@ internal static class FluentNoteUI
         unsavedGrid.Children.Add(unsavedBtns);
         unsavedBar.Child = unsavedGrid;
 
-        var bodyStack = new StackPanel { Spacing = 12, Padding = new Thickness(20, 14, 20, 14) };
+        var bodyStack = new StackPanel { Spacing = 12, Padding = new Thickness(32, 16, 32, 16) };
         bodyStack.Children.Add(quoteCard);
         bodyStack.Children.Add(writingBoxBorder);
         bodyStack.Children.Add(unsavedBar);
@@ -982,40 +953,12 @@ internal static class FluentNoteUI
             Child = barGrid,
         };
 
-        var rootStack = new StackPanel { Spacing = 0 };
+        var rootStack = new StackPanel { Spacing = 0, Width = 716 };
         rootStack.Children.Add(headerGrid);
         rootStack.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line) });
         rootStack.Children.Add(bodyStack);
         rootStack.Children.Add(footerBand);
 
-        void ApplyFocusLayout()
-        {
-            titleText.Text = L10n.T(inFocus ? "专注写作室" : (string.IsNullOrWhiteSpace(origNote) ? "写想法" : "改想法"));
-            focusToggleBtn.Content = L10n.T(inFocus ? "退出专注" : "专注写作");
-            focusToggleBtn.Style = (Style)Application.Current.Resources[inFocus ? "YYFluentSoftAccentButtonStyle" : "YYFluentButtonStyle"];
-
-            rootStack.Width = inFocus ? 716 : 556;
-            bodyStack.Padding = inFocus ? new Thickness(32, 16, 32, 16) : new Thickness(20, 14, 20, 14);
-            writingBoxBorder.Padding = inFocus ? new Thickness(16, 14, 16, 14) : new Thickness(12, 10, 12, 10);
-            writingBoxBorder.BorderThickness = new Thickness(inFocus ? 0 : 1);
-            writingBoxBorder.Background = ThemeHelper.Brush(inFocus ? RulesStudioChrome.ContentBg(dark) : p.Card);
-            noteBox.MinHeight = inFocus ? 320 : 186;
-            noteBox.MaxHeight = inFocus ? 420 : 280;
-            noteBox.FontSize = inFocus ? 15 : 14;
-
-            if (!inFocus)
-            {
-                quoteCollapsed = false;
-                toggleQuoteBtn.Content = L10n.T("收起原文");
-            }
-            RefreshQuoteVisual();
-        }
-
-        focusToggleBtn.Click += (_, _) =>
-        {
-            inFocus = !inFocus;
-            ApplyFocusLayout();
-        };
         noteBox.TextChanged += (_, _) =>
         {
             countText.Text = L10n.T($"{noteBox.Text.Length} 字");
@@ -1026,9 +969,7 @@ internal static class FluentNoteUI
             if (unsavedBar.Visibility == Visibility.Visible) unsavedBar.Visibility = Visibility.Collapsed;
         };
 
-        ApplyFocusLayout();
-
-        dlg = YYChrome.CreateFluentDialog(xamlRoot, dark, width: 556, body: rootStack, maxHeight: 760, tint: tint, maxWidth: 740, handleEscape: false);
+        dlg = YYChrome.CreateFluentDialog(xamlRoot, dark, width: 716, body: rootStack, maxHeight: 760, tint: tint, handleEscape: false);
         dlg.Opened += (_, _) =>
         {
             noteBox.Focus(FocusState.Programmatic);
@@ -1046,14 +987,6 @@ internal static class FluentNoteUI
             if (ctrl && e.Key == VirtualKey.Enter)
             {
                 TrySaveAndClose();
-                e.Handled = true;
-                return;
-            }
-            bool shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
-            if (ctrl && shift && e.Key == VirtualKey.F)
-            {
-                inFocus = !inFocus;
-                ApplyFocusLayout();
                 e.Handled = true;
             }
         };

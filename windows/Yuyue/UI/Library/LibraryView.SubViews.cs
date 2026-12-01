@@ -257,7 +257,7 @@ public sealed partial class LibraryView
             ShowToast(toast);
         }
 
-        async Task EditLibraryNoteAsync(BookSummary book, Mark mk, bool focusMode = false)
+        async Task EditLibraryNoteAsync(BookSummary book, Mark mk)
         {
             try
             {
@@ -270,7 +270,6 @@ public sealed partial class LibraryView
                     initialNote: mk.Note,
                     initialStyle: mk.Style,
                     subtitle: $"《{book.Title}》 · {L10n.T($"第 {mk.Section + 1} 节")}",
-                    focusMode: focusMode,
                     allowStyleSwitch: true,
                     onStyleChangedLive: st =>
                     {
@@ -351,8 +350,7 @@ public sealed partial class LibraryView
             MenuFlyout BuildCardMenu() => global::Yuyue.Reader.FluentNoteUI.BuildNoteMenuFlyout(
                 mark: capMark,
                 dark: dark,
-                onEdit: () => _ = EditLibraryNoteAsync(capBook, capMark, focusMode: false),
-                onFocusWrite: () => _ = EditLibraryNoteAsync(capBook, capMark, focusMode: true),
+                onEdit: () => _ = EditLibraryNoteAsync(capBook, capMark),
                 onCopy: CopyNoteText,
                 onChangeStyle: style =>
                 {
@@ -479,7 +477,6 @@ public sealed partial class LibraryView
 
             if (!string.IsNullOrWhiteSpace(capMark.Note))
             {
-                bool longNote = global::Yuyue.Reader.FluentNoteUI.IsLongNote(capMark.Note);
                 bool expanded = _expandedNoteIds.Contains(capMark.Id);
                 stack.Children.Add(global::Yuyue.Reader.FluentNoteUI.BuildFluentThoughtBlock(
                     capMark.Note,
@@ -491,7 +488,7 @@ public sealed partial class LibraryView
                         if (!_expandedNoteIds.Add(capMark.Id)) _expandedNoteIds.Remove(capMark.Id);
                         RenderNotesResults(resultsHost, dark);
                     },
-                    onDoubleTapEdit: () => _ = EditLibraryNoteAsync(capBook, capMark, focusMode: longNote)));
+                    onDoubleTapEdit: () => _ = EditLibraryNoteAsync(capBook, capMark)));
             }
 
             card.ContextFlyout = BuildCardMenu();
