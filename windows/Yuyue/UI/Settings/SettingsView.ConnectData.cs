@@ -1567,6 +1567,24 @@ public sealed partial class SettingsView
             davPwd.PasswordChanged += (_, _) => _library.Secrets.Set("sync.webdav.password", davPwd.Password);
             PageBodyStack.Children.Add(new FluentSettingsCard("密码", "应用专用密码，DPAPI 加密存储在本地", "lock", davPwd, dark: dark));
 
+            var davFolder = new TextBox
+            {
+                Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+                Width = 260,
+                Text = _library.Prefs.WebDavFolder,
+                PlaceholderText = "yuyue",
+            };
+            davFolder.TextChanged += (_, _) =>
+            {
+                string next = (davFolder.Text ?? "").Trim().Trim('/', '\\');
+                if (!string.Equals(_library.Prefs.WebDavFolder, next, StringComparison.Ordinal))
+                {
+                    _library.Prefs.WebDavFolder = next;
+                    _library.Sync.ResetRemoteCache();
+                }
+            };
+            PageBodyStack.Children.Add(new FluentSettingsCard("文件夹", "网盘内同步目录（默认 yuyue；旧版数据在 语阅 可改填）", "folder", davFolder, dark: dark));
+
             var checkDavBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("检查连接") };
             checkDavBtn.Click += async (_, _) =>
             {
