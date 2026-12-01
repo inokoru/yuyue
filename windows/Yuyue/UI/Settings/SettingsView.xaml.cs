@@ -575,8 +575,6 @@ public sealed partial class SettingsView : UserControl, ITabContent
             string face = rs.FontFace.Trim();
             if (face.StartsWith("local:", StringComparison.OrdinalIgnoreCase))
                 return face[6..].Trim();
-            if (face.StartsWith("sys:", StringComparison.OrdinalIgnoreCase))
-                return face[4..].Trim();
             if (face.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
                 return _library.Fonts.GetFontFileDisplayName(face[5..].Trim());
             var pack = _library.Fonts.Catalog.FirstOrDefault(pk => string.Equals(pk.Id, face, StringComparison.OrdinalIgnoreCase));
@@ -641,7 +639,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         [nameof(DevicePrefs.GlobalEinkMode)] = "全局墨水屏模式",
         [nameof(DevicePrefs.PaperFollowAppearance)] = "纸色跟随外观",
         [nameof(DevicePrefs.TwoColumns)] = "宽窗口双栏显示",
-        [nameof(DevicePrefs.ImmersiveNoAnimation)] = "关闭翻页动画",
+        [nameof(DevicePrefs.PageTurnAnimation)] = "翻页动画",
         [nameof(DevicePrefs.PageTurnSound)] = "翻页音效",
         [nameof(DevicePrefs.PageTurnSoundStyle)] = "翻页音色",
         [nameof(DevicePrefs.PageTurnSoundVolume)] = "翻页音效音量",
@@ -672,11 +670,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         [nameof(DevicePrefs.SyncSettings)] = "同步设置与规则",
         [nameof(DevicePrefs.SyncFiles)] = "同步书文件",
         [nameof(DevicePrefs.SyncRecordings)] = "同步朗读录音",
-        [nameof(DevicePrefs.ObsidianExportOn)] = "Obsidian 导出",
         [nameof(DevicePrefs.ObsidianFolder)] = "Obsidian 目录",
-        [nameof(DevicePrefs.NotionExportOn)] = "Notion 导出",
-        [nameof(DevicePrefs.FlomoExportOn)] = "flomo 导出",
-        [nameof(DevicePrefs.XinzhiExportOn)] = "新枝导出",
         [nameof(DevicePrefs.AnalyticsEnabled)] = "匿名使用统计",
     };
 
@@ -723,6 +717,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
             nameof(DevicePrefs.UiLanguage) => s switch { "zh-Hans" => "简体中文", "zh-Hant" => "繁體中文", "en" => "English", _ => L10n.T("跟随系统") },
             nameof(DevicePrefs.CloseWindowBehavior) => s switch { "always_tray" => L10n.T("最小化到托盘"), "exit" => L10n.T("直接退出"), _ => L10n.T("听书时到托盘") },
             nameof(DevicePrefs.ReaderSpaceAction) => s == "listen" ? L10n.T("朗读/暂停") : L10n.T("智能空格"),
+            nameof(DevicePrefs.PageTurnAnimation) => L10n.T(Yuyue.Reader.PageTurnStyleHelper.Parse(s).DisplayLabel()),
             nameof(DevicePrefs.SyncMethod) => s switch { "webdav" => "WebDAV", "folder" => L10n.T("同步文件夹"), "gdrive" => "Google Drive", _ => L10n.T("关闭") },
             nameof(DevicePrefs.AiDailyLlmTokenCap) => s == "0" ? L10n.T("不限") : s,
             _ => string.IsNullOrWhiteSpace(s) ? L10n.T("空") : (s.Length > 24 ? s[..24] + "…" : s),

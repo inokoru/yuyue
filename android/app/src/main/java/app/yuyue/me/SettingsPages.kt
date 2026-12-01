@@ -743,7 +743,8 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
                             listOf(
                                 app.yuyue.reader.PageTurn.SLIDE to t("滑动"),
                                 app.yuyue.reader.PageTurn.COVER to t("覆盖"),
-                                app.yuyue.reader.PageTurn.NONE to t("无动画"),
+                                app.yuyue.reader.PageTurn.CURL to t("仿真"),
+                                app.yuyue.reader.PageTurn.NONE to t("无"),
                             ),
                             app.yuyue.reader.PageTurn.of(pageTurnRaw),
                             { pageTurnRaw = it.key },

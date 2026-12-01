@@ -164,27 +164,9 @@ final class BookCompanion {
         let cacheKey = globalPrompt.isEmpty
             ? baseCacheKey
             : baseCacheKey + "|gp:" + CompanionPrompts.globalPromptHash(globalPrompt)
-        if var cached = Self.cache(model)?[cacheKey] {
-            if var ctx = cached.context {
-                ctx.fromLocalCache = true
-                cached.context = ctx
-            } else {
-                cached.context = ContextInfo(
-                    scope: scope.rawValue,
-                    queryKind: Self.queryKindTag(kind),
-                    excerptCount: cached.sources.count,
-                    excerptChars: 0,
-                    quoteChars: quote?.count ?? 0,
-                    historyTurns: earlier.count,
-                    hasGlobalPrompt: !globalPrompt.isEmpty,
-                    inputTokens: 0,
-                    cachedTokens: 0,
-                    outputTokens: 0,
-                    estimated: false,
-                    excerpts: [],
-                    fromLocalCache: true
-                )
-            }
+        if var cached = Self.cache(model)?[cacheKey], var ctx = cached.context {
+            ctx.fromLocalCache = true
+            cached.context = ctx
             turns[index].answer = cached
             return
         }

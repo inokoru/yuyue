@@ -511,17 +511,17 @@ features:
         status: done
         tests:
           - reader:bubbles.spec.ts
-          - rust:yuyue-core/src/roles.rs::same_person_merges_under_the_short_name
+          - rust:yuyue-core/src/roles.rs::roles_default_back_to_nothing
       ios:
         status: done
         tests:
           - reader:bubbles.spec.ts
-          - rust:yuyue-core/src/roles.rs::same_person_merges_under_the_short_name
+          - rust:yuyue-core/src/roles.rs::roles_default_back_to_nothing
       android:
         status: done
         tests:
           - reader:bubbles.spec.ts
-          - rust:yuyue-core/src/roles.rs::same_person_merges_under_the_short_name
+          - rust:yuyue-core/src/roles.rs::roles_default_back_to_nothing
       windows:
         status: partial
         note: 核心认人与气泡已接通，广播剧混音与 M4B 导出仍在真机验收

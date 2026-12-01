@@ -413,14 +413,6 @@ public partial class App : Application
                         OpenBook(saved.BookId, splitBookId: saved.SplitBookId);
                 }
             }
-            else if (Library.Prefs.ReopenLast)
-            {
-                var last = Library.GetShelfBooks()
-                    .Where(b => b.OpenedAt is not null)
-                    .OrderByDescending(b => b.OpenedAt)
-                    .FirstOrDefault();
-                if (last is not null) OpenBook(last.Id);
-            }
         }
 
 #if DEBUG

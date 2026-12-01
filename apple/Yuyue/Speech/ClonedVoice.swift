@@ -8,14 +8,13 @@ nonisolated struct ClonedVoice: Voice {
         var id: String
         var name: String
         var created: Date
-        /// 录音念的文字（导入或旧版本可能为空，迁移时尝试本机听写补齐）。
+        /// 录音念的文字。
         var text: String?
         var seconds: Double
-        /// ElevenLabs 侧的 voice_id（仅在用户主动开启“也用 ElevenLabs 念”或旧版已建时存在）。
+        /// ElevenLabs 侧的 voice_id（仅在用户主动开启“也用 ElevenLabs 念”时存在）。
         var remote: String?
         var engine: String?
         var useElevenLabs: Bool?
-        var needsRerecord: Bool?
     }
 
     let meta: Meta
@@ -34,19 +33,15 @@ nonisolated struct ClonedVoice: Voice {
     }
 }
 
-/// 列表与详情页展示的一条克隆声音项（合并本机 `VoiceCard` 与可选 `Meta`）。
+/// 列表与详情页展示的一条克隆声音项（合并本机 `VoiceCard` 与可选 ElevenLabs `Meta`）。
 nonisolated struct ClonedEntry: Identifiable, Sendable {
     var id: String
     var name: String
-    var card: VoiceCard?
+    var card: VoiceCard
     var meta: ClonedVoice.Meta?
 
-    var needsRerecord: Bool {
-        card == nil && (meta?.needsRerecord == true || meta?.remote == nil)
-    }
-
     var isPlayable: Bool {
-        if card != nil && LiveVoiceModel.isModelInstalled { return true }
+        if LiveVoiceModel.isModelInstalled { return true }
         if let meta, meta.remote != nil, CloneEngine.available { return true }
         return false
     }
@@ -56,25 +51,16 @@ nonisolated struct ClonedEntry: Identifiable, Sendable {
     }
 
     var subtitle: String {
-        if let card {
-            if !LiveVoiceModel.isModelInstalled {
-                return meta?.remote != nil && CloneEngine.available
-                    ? "ElevenLabs"
-                    : String(localized: "本机 · 等朗读声音下好后可用")
-            }
-            let extra = card.clips.filter { $0.style != .neutral }.count
-            if extra > 0 {
-                return String(localized: "本机 · 已录 \(extra + 1) 档语气")
-            }
-            return String(localized: "本机 · 平常语气")
+        if !LiveVoiceModel.isModelInstalled {
+            return meta?.remote != nil && CloneEngine.available
+                ? "ElevenLabs"
+                : String(localized: "本机 · 等朗读声音下好后可用")
         }
-        if meta?.needsRerecord == true {
-            return String(localized: "要重录 · 旧录音缺对应文字")
+        let extra = card.clips.filter { $0.style != .neutral }.count
+        if extra > 0 {
+            return String(localized: "本机 · 已录 \(extra + 1) 档语气")
         }
-        if meta?.remote != nil, CloneEngine.available {
-            return "ElevenLabs"
-        }
-        return String(localized: "要重录")
+        return String(localized: "本机 · 平常语气")
     }
 }
 
@@ -91,7 +77,6 @@ enum ClonedVoices {
     }
 
     nonisolated static func folder(_ id: String) -> URL { dir.appending(path: id, directoryHint: .isDirectory) }
-    nonisolated static func sample(_ id: String) -> URL { folder(id).appending(path: "sample.m4a") }
     nonisolated static func metaURL(_ id: String) -> URL { folder(id).appending(path: "meta.json") }
 
     nonisolated private static let cache = Mutex<[ClonedVoice]?>(nil)
@@ -143,21 +128,11 @@ enum ClonedVoices {
         return meta.map(ClonedVoice.init)
     }
 
-    /// 合并核心里的克隆卡（含跨设备同步过来的）与本地 `meta.json` 项。
+    /// 合并核心里的克隆卡（含跨设备同步过来的）与本地 ElevenLabs `meta.json`。
     nonisolated static func entries() -> [ClonedEntry] {
         let cards = LiveVoiceModel.context?.core.cardsCloned() ?? []
-        let allMetas = all()
-        let metas = Dictionary(uniqueKeysWithValues: allMetas.map { ($0.meta.id, $0.meta) })
-        var seen = Set<String>()
-        var out: [ClonedEntry] = []
-        for card in cards {
-            seen.insert(card.id)
-            out.append(ClonedEntry(id: card.id, name: card.name, card: card, meta: metas[card.id]))
-        }
-        for v in allMetas where !seen.contains(v.meta.id) {
-            out.append(ClonedEntry(id: v.meta.id, name: v.meta.name, card: nil, meta: v.meta))
-        }
-        return out
+        let metas = Dictionary(uniqueKeysWithValues: all().map { ($0.meta.id, $0.meta) })
+        return cards.map { ClonedEntry(id: $0.id, name: $0.name, card: $0, meta: metas[$0.id]) }
     }
 
     /// 新建本机零样本克隆声音卡（不联网、不要求任何 Key）。
@@ -211,7 +186,6 @@ enum ClonedVoices {
         meta.name = name
         meta.text = text
         meta.seconds = Double(secs)
-        meta.needsRerecord = false
         try? write(meta)
         await MainActor.run {
             NotificationCenter.default.post(name: changed, object: nil)
@@ -282,9 +256,7 @@ enum ClonedVoices {
         meta.name = name
         if on, meta.remote == nil {
             let wav = folder(id).appending(path: "neutral.wav")
-            let m4a = sample(id)
-            let uploadURL = FileManager.default.fileExists(atPath: wav.path(percentEncoded: false)) ? wav : m4a
-            meta.remote = try await CloneEngine.make(name: name, sample: uploadURL)
+            meta.remote = try await CloneEngine.make(name: name, sample: wav)
             meta.engine = CloneEngine.name
         }
         meta.useElevenLabs = on

@@ -1,2 +1,0 @@
-// 复制成同目录的 Feedback.local.xcconfig，填上 ntfy 话题名。不要提交。
-YUYUE_FEEDBACK_TOPIC =

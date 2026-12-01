@@ -147,7 +147,7 @@ public sealed class FontShelfService
     {
         try
         {
-            if (OperatingSystem.IsWindows() && File.Exists(fullPath))
+            if (File.Exists(fullPath))
                 _ = AddFontResourceExW(fullPath, FrPrivate, IntPtr.Zero);
         }
         catch { }
@@ -157,7 +157,7 @@ public sealed class FontShelfService
     {
         try
         {
-            if (OperatingSystem.IsWindows() && File.Exists(fullPath))
+            if (File.Exists(fullPath))
                 _ = RemoveFontResourceExW(fullPath, FrPrivate, IntPtr.Zero);
         }
         catch { }
@@ -202,8 +202,7 @@ public sealed class FontShelfService
     public bool IsReady(string? id)
     {
         if (string.IsNullOrWhiteSpace(id) || IsBuiltIn(id)) return true;
-        if (id.StartsWith("local:", StringComparison.OrdinalIgnoreCase) ||
-            id.StartsWith("sys:", StringComparison.OrdinalIgnoreCase))
+        if (id.StartsWith("local:", StringComparison.OrdinalIgnoreCase))
             return true;
         if (id.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
         {
@@ -235,10 +234,9 @@ public sealed class FontShelfService
             return pack.Name;
         if (id.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
             return GetFontFileDisplayName(id[5..].Trim());
-        if (id.StartsWith("local:", StringComparison.OrdinalIgnoreCase) ||
-            id.StartsWith("sys:", StringComparison.OrdinalIgnoreCase))
+        if (id.StartsWith("local:", StringComparison.OrdinalIgnoreCase))
         {
-            string fam = id[(id.IndexOf(':') + 1)..].Trim();
+            string fam = id[6..].Trim();
             if (_cachedSystemFonts is { } sysFonts)
             {
                 var hit = sysFonts.FirstOrDefault(e => string.Equals(e.FamilyName, fam, StringComparison.OrdinalIgnoreCase));
@@ -535,11 +533,6 @@ public sealed class FontShelfService
             string sysFam = CleanRegistryFontFamilyName(idOrFace[6..]);
             return string.IsNullOrEmpty(sysFam) ? fallbackFamily : $"{sysFam}, {fallbackFamily}";
         }
-        if (idOrFace.StartsWith("sys:", StringComparison.OrdinalIgnoreCase))
-        {
-            string sysFam = CleanRegistryFontFamilyName(idOrFace[4..]);
-            return string.IsNullOrEmpty(sysFam) ? fallbackFamily : $"{sysFam}, {fallbackFamily}";
-        }
         if (idOrFace.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
         {
             string fn = Path.GetFileName(idOrFace[5..]);
@@ -577,28 +570,8 @@ public sealed class FontShelfService
         return fallbackFamily;
     }
 
-    private static string FormatXamlFontFilePrefix(string fullPath)
-    {
-        try
-        {
-            string localAppData = Windows.Storage.ApplicationData.Current.LocalFolder.Path;
-            if (!string.IsNullOrEmpty(localAppData))
-            {
-                string normRoot = Path.GetFullPath(localAppData).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-                string normFile = Path.GetFullPath(fullPath);
-                if (normFile.StartsWith(normRoot, StringComparison.OrdinalIgnoreCase))
-                {
-                    string rel = normFile[normRoot.Length..].Replace('\\', '/');
-                    return $"ms-appdata:///local/{rel}";
-                }
-            }
-        }
-        catch
-        {
-            // Unpackaged desktop mode (WindowsPackageType=None): use normalized file path for DirectWrite FontFamily
-        }
-        return Path.GetFullPath(fullPath).Replace('\\', '/');
-    }
+    private static string FormatXamlFontFilePrefix(string fullPath) =>
+        Path.GetFullPath(fullPath).Replace('\\', '/');
 
     public static string CleanRegistryFontFamilyName(string rawName)
     {
@@ -811,8 +784,6 @@ public sealed class FontShelfService
             string fn = id[5..];
             return ClassifyFontKind($"{GetFontFileDisplayName(fn)} {GetFontFileFamily(fn)} {fn}");
         }
-        if (id.StartsWith("sys:", StringComparison.OrdinalIgnoreCase))
-            return ClassifyFontKind(id[4..]);
         if (id.StartsWith("local:", StringComparison.OrdinalIgnoreCase))
             return ClassifyFontKind(id[6..]);
         return ClassifyFontKind(id);

@@ -1,8 +1,8 @@
 //! Organising the shelf: reading status and collections.
 //!
-//! Registers: `book/<id>` · `status` (chosen by hand), `statusAt`, `startedAt`, `finishedAt`, and
-//! the older `finished` (still written, for apps that only know that); `collection/<id>` · `name` / `icon` /
-//! `order` / `usedAt` / `deleted`, and `member/<collection>/<book>` · `in`. Membership is one
+//! Registers: `book/<id>` · `status` (chosen by hand), `statusAt`, `startedAt`, `finishedAt`;
+//! `collection/<id>` · `name` / `icon` / `order` / `usedAt` / `deleted`, and
+//! `member/<collection>/<book>` · `in`. Membership is one
 //! register per pair, so adding a book on one device and another book on a second device
 //! both survive a sync.
 
@@ -68,12 +68,7 @@ pub(crate) fn status(fields: &BTreeMap<String, Value>, progress: f64) -> Reading
     if let Some(s) = fields.get("status").and_then(Value::as_str).and_then(ReadingStatus::from_key) {
         return s;
     }
-    match fields.get("finished").and_then(Value::as_bool) {
-        // Marked by an app from before there were five.
-        Some(true) => ReadingStatus::Finished,
-        _ if progress > 0.0 || fields.contains_key("openedAt") => ReadingStatus::Reading,
-        _ => ReadingStatus::Want,
-    }
+    if progress > 0.0 || fields.contains_key("openedAt") { ReadingStatus::Reading } else { ReadingStatus::Want }
 }
 
 /// Group memberships once for a shelf refresh. A single-book lookup keeps only its own memberships.
@@ -259,10 +254,7 @@ impl YuyueCore {
             return self.set_status(book, ReadingStatus::Finished);
         }
         self.book_dir(&book)?;
-        lock(&self.store).set_fields(
-            &format!("book/{book}"),
-            &[("status", Value::Null), ("finished", json!(false)), ("finishedAt", Value::Null)],
-        )
+        lock(&self.store).set_fields(&format!("book/{book}"), &[("status", Value::Null), ("finishedAt", Value::Null)])
     }
 
     /// Puts a book in 在读, 想读, 读过, 搁置 or 弃读. 读过 records today as the day it was finished;
@@ -276,7 +268,6 @@ impl YuyueCore {
         let mut fields = vec![
             ("status", json!(status.key())),
             ("statusAt", json!(now)),
-            ("finished", json!(status == ReadingStatus::Finished)),
             // When it was finished, for 今年读完.
             ("finishedAt", if status == ReadingStatus::Finished { json!(now) } else { Value::Null }),
         ];

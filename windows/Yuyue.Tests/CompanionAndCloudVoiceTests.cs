@@ -160,7 +160,7 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
     }
 
     [Fact]
-    public void CompanionClient_QaCacheSerializesAppleCamelCaseSchemaAndReadsLegacyWindowsSchema()
+    public void CompanionClient_QaCacheSerializesAppleCamelCaseSchema()
     {
         var sample = new CompanionClient.CompanionAnswer(
             Text: "宝玉初见黛玉便觉得眼熟 [1]。",
@@ -188,25 +188,6 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         Assert.Equal(sample.Text, roundTrip!.Text);
         Assert.Single(roundTrip.Sources);
         Assert.Equal("第三回", roundTrip.Sources[0].Chapter);
-
-        // Also reads legacy Windows PascalCase array schema seamlessly
-        const string legacyJson = """
-        {
-          "legacy_q": {
-            "Text": "旧缓存回答 [2]",
-            "Sources": [{ "Index": 2, "Section": 1, "Sentence": 4, "Snippet": "原文片段", "Later": true }],
-            "NotInRead": false,
-            "Next": ["后续问题"],
-            "Label": "DeepSeek"
-          }
-        }
-        """;
-        var legacy = CompanionClient.ParseCachedQaJson(legacyJson, "legacy_q");
-        Assert.NotNull(legacy);
-        Assert.Equal("旧缓存回答 [2]", legacy!.Text);
-        Assert.Single(legacy.Sources);
-        Assert.Equal(2, legacy.Sources[0].Index);
-        Assert.True(legacy.Sources[0].Later);
 
         // Context transparency metadata round-trips cleanly in cache JSON
         var ctxSample = sample with
@@ -273,7 +254,6 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         Assert.Contains(CloudVoiceService.FreeBuiltinVoices, v => v.Id == "en_us");
         Assert.Contains(CloudVoiceService.FreeBuiltinVoices, v => v.Id == "en_uk");
         Assert.Equal("zh_baidu", CloudVoiceService.NormalizeFreeVoiceId("zh_baidu", "en-US"));
-        Assert.Equal("zh_baidu", CloudVoiceService.NormalizeFreeVoiceId("zh_female", "en-US"));
         Assert.Equal("en_us", CloudVoiceService.NormalizeFreeVoiceId("en_us", "zh-CN"));
         Assert.Equal("en_uk", CloudVoiceService.NormalizeFreeVoiceId("en_uk", "zh-CN"));
 

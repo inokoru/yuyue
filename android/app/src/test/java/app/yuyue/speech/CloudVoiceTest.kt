@@ -88,8 +88,6 @@ class CloudVoiceTest {
     fun freeOnlineVoicesRouteAllLanguagesToSentenceCapableEndpoints() {
         assertEquals(listOf("zh_baidu", "en_us", "en_uk"), CloudVoice.freeOnlineVoices.map { it.id })
         assertEquals("baidu_zh", CloudVoice.freeOnlineRoute("zh_baidu", "你好，世界。", "zh-CN"))
-        // Legacy saved zh_youdao voice IDs must still resolve to working Chinese sentence TTS.
-        assertEquals("baidu_zh", CloudVoice.freeOnlineRoute("zh_youdao", "你好，世界。", "zh-CN"))
         assertEquals("baidu_en", CloudVoice.freeOnlineRoute("en_us", "Hello world.", "en-US"))
         assertEquals("baidu_uk", CloudVoice.freeOnlineRoute("en_uk", "Hello world.", "en-GB"))
         // Chosen speaker stays locked even when a sentence mixes CJK and English.
@@ -236,24 +234,22 @@ class CloudVoiceTest {
         assertFalse(CloudVoice.looksLikeAudio(byteArrayOf(0x66, 0x4C, 0x61, 0x43))) // too short
 
         val persistent = Files.createTempDirectory("yuyue-persist").toFile()
-        val legacy = Files.createTempDirectory("yuyue-legacy").toFile()
         try {
             val flacFile = File(persistent, "local/abc123.flac").apply {
                 parentFile?.mkdirs()
                 writeBytes(flac)
             }
-            val candidates = CloudVoice.cacheCandidates(persistent, legacy, "local", "abc123")
+            val candidates = CloudVoice.cacheCandidates(persistent, "local", "abc123")
             val hit = candidates.firstOrNull { (file, _) -> file.exists() }
             assertEquals(flacFile to "flac", hit)
 
             flacFile.delete()
             val oggFile = File(persistent, "local/abc123.ogg").apply { writeBytes(ogg) }
-            val hitOgg = CloudVoice.cacheCandidates(persistent, legacy, "local", "abc123")
+            val hitOgg = CloudVoice.cacheCandidates(persistent, "local", "abc123")
                 .firstOrNull { (file, _) -> file.exists() }
             assertEquals(oggFile to "ogg", hitOgg)
         } finally {
             persistent.deleteRecursively()
-            legacy.deleteRecursively()
         }
     }
 }

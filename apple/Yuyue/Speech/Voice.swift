@@ -209,15 +209,7 @@ enum Voices {
             return nil
         }
         if id.hasPrefix("cloned.") { return ClonedVoices.resolveVoice(id, bookID: bookID) }
-        if id.hasPrefix("cloud.") {
-            if let exact = CloudVoice.all().first(where: { $0.id == id }) { return exact }
-            if id.hasPrefix("cloud.free.") {
-                let raw = String(id.dropFirst("cloud.free.".count))
-                let isEn = raw.hasPrefix("en_") || raw == "0" || raw == "1" || raw == "2" || raw.hasPrefix("af_") || raw.hasPrefix("am_") || raw.hasPrefix("bf_")
-                return CloudVoice.all().first { $0.provider == .free && $0.speaks(isEn ? "en" : "zh") }
-            }
-            return nil
-        }
+        if id.hasPrefix("cloud.") { return CloudVoice.all().first(where: { $0.id == id }) }
         if id.hasPrefix("actor.") { return ActorVoice.all().first { $0.id == id } }
         return SystemVoice.all().first { $0.id == id }
     }

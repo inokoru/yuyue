@@ -211,11 +211,16 @@ private fun More(model: ReaderModel, back: () -> Unit) {
     if (s.mode == LayoutMode.PAGINATED) {
         Row2(t("翻页动画")) {
             YYSegments(
-                listOf(PageTurn.SLIDE to t("滑动"), PageTurn.COVER to t("覆盖"), PageTurn.NONE to t("无动画")),
+                listOf(
+                    PageTurn.SLIDE to t("滑动"),
+                    PageTurn.COVER to t("覆盖"),
+                    PageTurn.CURL to t("仿真"),
+                    PageTurn.NONE to t("无"),
+                ),
                 PageTurn.of(pageTurnRaw),
                 { pageTurnRaw = it.key },
                 small = true,
-                modifier = Modifier.widthIn(min = 176.dp),
+                modifier = Modifier.widthIn(min = 196.dp),
             )
         }
         SwitchRow(t("翻页音效"), pageTurnSound) { next ->

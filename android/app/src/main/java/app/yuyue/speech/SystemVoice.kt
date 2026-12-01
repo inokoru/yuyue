@@ -1333,13 +1333,7 @@ object Voices {
                 }
                 ClonedVoices.find(id)
             }
-            id.startsWith("cloud.") -> {
-                CloudVoice.all().firstOrNull { it.id == id } ?: if (id.startsWith("cloud.free.")) {
-                    val raw = id.removePrefix("cloud.free.")
-                    val isEn = raw.startsWith("en_") || raw.startsWith("af_") || raw.startsWith("am_") || raw.startsWith("bf_")
-                    CloudVoice.all().firstOrNull { it.provider == CloudVoice.Provider.Free && it.speaks(if (isEn) "en" else "zh") }
-                } else null
-            }
+            id.startsWith("cloud.") -> CloudVoice.all().firstOrNull { it.id == id }
             id == SystemVoice.DEFAULT_ID -> SystemVoice.Engine.defaultSystemVoice()
             else -> SystemVoice.Engine.voices().firstOrNull { it.id == id }
         }

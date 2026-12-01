@@ -94,6 +94,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private uint _accumListenSec;
     private DispatcherTimer? _alertTimer;
     private Action? _alertAction;
+    private readonly PageTurnOverlay _pageTurnOverlay = new();
+    private long _pageTurnToken;
 
     // Active paper chrome broadcast to MainWindow
     public PaperChromeTheme? CurrentPaperChrome { get; private set; }
@@ -162,10 +164,6 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             _translationsActive = true;
             _translateOnly = savedMode == "only";
         }
-        else
-        {
-            _translationsActive = _library.Prefs.BookTranslationsActive.TryGetValue(_bookId, out var savedTr) && savedTr;
-        }
         TranslateBtn.Visibility = CanTranslateBook() ? Visibility.Visible : Visibility.Collapsed;
         var perBook = _library.GetBookReaderSettings(bookId);
         _ownSettings = perBook is not null;
@@ -205,6 +203,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         _pager = new ReaderPagerHost(WebViewSlotHost, _library, _bookId, BuildGeometry);
         _pager.MessageReceived += OnReaderMessage;
         _pager.DecorateSectionBeforeReadyAsync = DecorateSectionHostAsync;
+        int webSlotIndex = BookStage.Children.IndexOf(WebViewSlotHost);
+        BookStage.Children.Insert(webSlotIndex >= 0 ? webSlotIndex + 1 : 1, _pageTurnOverlay);
 
         // Splitter wiring
         LeftSplitter.DragDelta += dx =>
@@ -400,6 +400,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         Color sidePaneBg = ShiftColor(bg, pDark ? 4 : -3);
 
         CurrentPaperChrome = new PaperChromeTheme(bg, tabStripBg, ink1, ink2, line, pDark);
+        _pageTurnOverlay.InvalidateSnapshots();
 
         RootGrid.RequestedTheme = pDark ? ElementTheme.Dark : ElementTheme.Light;
         ThemeHelper.ApplyControlThemeResources(RootGrid.Resources, pDark, _library.Prefs.Tint);
@@ -1679,6 +1680,19 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
             if (_settings.Mode == LayoutMode.Paginated)
             {
+                root.Children.Add(MakeOptionRow("翻页动画", YYChrome.MakeSegmentedBar(
+                    [("slide", "滑动"), ("cover", "覆盖"), ("curl", "仿真"), ("none", "无")],
+                    _library.Prefs.EffectivePageTurnStyle().Key(),
+                    v =>
+                    {
+                        _library.Prefs.SetPageTurnStyle(PageTurnStyleHelper.Parse(v));
+                        _library.SavePrefs();
+                        ++_pageTurnToken;
+                        _pageTurnOverlay.Cancel();
+                        PushGeometryToReader();
+                    },
+                    dark, fontSize: 11.5, height: 28, stretch: true)));
+
                 var typoSfxPickerWrap = new Border
                 {
                     Padding = new Thickness(0, 2, 0, 2),
@@ -1951,6 +1965,9 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     private void BookStage_SizeChanged(object sender, SizeChangedEventArgs e)
     {
+        ++_pageTurnToken;
+        _pageTurnOverlay.Cancel();
+        _pageTurnOverlay.InvalidateSnapshots();
         if (_pager.IsInitialized)
         {
             PushGeometryToReader();
@@ -2081,6 +2098,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         FlushReadingTime(includePartial: true);
         SaveCurrentProgress();
         _disposed = true;
+        ++_pageTurnToken;
+        _pageTurnOverlay.Dispose();
         DisposeAudioPlayer();
         try { _pager.Dispose(); } catch { }
     }

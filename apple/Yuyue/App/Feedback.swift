@@ -148,10 +148,6 @@ final class Feedback {
     #endif
 
     private init() {
-        // Clean up keys removed in earlier versions.
-        UserDefaults.standard.removeObject(forKey: "feedback.sentAt")
-        UserDefaults.standard.removeObject(forKey: "feedback.email")
-        UserDefaults.standard.removeObject(forKey: "feedback.queue")
         #if DEBUG
         // -debugFeedback 1|full: the window catalog opens the form (full: with words and screenshot).
         requested = UserDefaults.standard.string(forKey: "debugFeedback") != nil

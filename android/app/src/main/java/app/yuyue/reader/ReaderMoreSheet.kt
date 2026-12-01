@@ -624,7 +624,8 @@ fun ReaderMoreSheet(
                             val turns = listOf(
                                 PageTurn.SLIDE to t("滑动"),
                                 PageTurn.COVER to t("覆盖"),
-                                PageTurn.NONE to t("无动画"),
+                                PageTurn.CURL to t("仿真"),
+                                PageTurn.NONE to t("无"),
                             )
                             for ((pt, label) in turns) {
                                 val on = currentTurn == pt

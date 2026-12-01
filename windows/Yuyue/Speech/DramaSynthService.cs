@@ -62,9 +62,8 @@ public static class DramaSynthService
     }
 
     /// <summary>
-    /// Normalizes legacy Windows <c>"card:card.b.01"</c> / <c>"card:cloned.xxx"</c> / <c>"edge.xxx"</c> IDs to
-    /// canonical IDs (<c>"card.b.01"</c>, <c>"cloned.xxx"</c>, <c>"cloud.edge.xxx"</c>) so cross-device role sync
-    /// &amp; core lookups match 1:1.
+    /// Normalizes <c>"card:card.b.01"</c> / <c>"card:cloned.xxx"</c> IDs to canonical IDs
+    /// (<c>"card.b.01"</c>, <c>"cloned.xxx"</c>) so cross-device role sync &amp; core lookups match 1:1.
     /// </summary>
     public static string? NormalizeVoiceId(string? raw)
     {
@@ -72,8 +71,6 @@ public static class DramaSynthService
         string s = raw.Trim();
         if (s.StartsWith("card:", StringComparison.Ordinal))
             return s[5..];
-        if (s.StartsWith("edge.", StringComparison.Ordinal))
-            return "cloud." + s;
         return s;
     }
 

@@ -808,9 +808,6 @@ final class SettingsLog {
 
     // MARK: Reading settings
 
-    /// A font entry's raw value as a face id.
-    static func faceID(_ v: String) -> String { ReaderField.faceID(v) }
-
     private enum ReaderField: String, CaseIterable {
         case paper, font, size, lineHeight, mode, justify, indent, compress
 
@@ -824,15 +821,6 @@ final class SettingsLog {
             case .justify: String(localized: "两端对齐")
             case .indent: String(localized: "首行缩进")
             case .compress: String(localized: "标点挤压")
-            }
-        }
-
-        /// Entries kept before faces had ids said the built-in font's case name.
-        static func faceID(_ v: String) -> String {
-            switch v {
-            case "", "sans": "system"
-            case "wenKai": "wenkai"
-            default: v
             }
         }
 
@@ -852,7 +840,7 @@ final class SettingsLog {
         func show(_ v: String) -> String {
             switch self {
             case .paper: YYPaper.all.first { $0.id == v }?.name ?? Papers.shared.paper(v)?.name ?? v
-            case .font: FontShelf.shared.name(Self.faceID(v))
+            case .font: FontShelf.shared.name(v)
             case .size: v
             case .lineHeight: ["1.6": String(localized: "紧"), "": String(localized: "适中"), "2.2": String(localized: "松")][v] ?? v
             case .mode: v == "scrolled" ? String(localized: "上下滚动") : String(localized: "左右翻页")
@@ -870,7 +858,7 @@ final class SettingsLog {
                     s.customPaper = v
                     s.paper = paperColors(paper: mine).preset
                 }
-            case .font: FontShelf.shared.apply(Self.faceID(v), to: &s)
+            case .font: FontShelf.shared.apply(v, to: &s)
             case .size: if let d = Double(v) { s.fontSize = d }
             case .lineHeight: s.lineHeight = Double(v)
             case .mode: s.mode = v == "scrolled" ? .scrolled : .paginated

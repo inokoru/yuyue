@@ -59,6 +59,7 @@ final class ReaderPager: PlatformView {
     var background: PlatformColor {
         didSet {
             slots.forEach { $0.setBackground(background) }
+            invalidateCurlSnapshots()
             updatePullCueColors()
         }
     }
@@ -163,6 +164,29 @@ final class ReaderPager: PlatformView {
     private var coverAnimating = false
     private var coverCommitting = false
     private var coverAnimationID = 0
+    /// Curl page-turn gesture & overlay state (iOS).
+    private lazy var curlPan = UIPanGestureRecognizer(target: self, action: #selector(handleCurlPan(_:)))
+    private var curlActive = false
+    private var curlForward = true
+    private var curlFromPage = 0
+    private var curlFromSlot = 0
+    private var curlTargetPage = 0
+    private var curlTargetSlot = 0
+    private var curlCorner: PageCurlCorner = .bottomRight
+    private var curlProgress: CGFloat = 0
+    private var curlTouchPoint: CGPoint = .zero
+    private var curlDragStartX: CGFloat = 0
+    private var curlDragStartY: CGFloat = 0
+    private var curlAnimating = false
+    private var curlCommitting = false
+    private var curlIsTap = false
+    private var curlAnimStartTime: CFTimeInterval = 0
+    private var curlAnimDuration: CFTimeInterval = 0.36
+    private var curlAnimStartProgress: CGFloat = 0
+    private var curlAnimTargetProgress: CGFloat = 1
+    private var curlAnimStartY: CGFloat = 0
+    private var curlAnimVelocity: CGFloat = 0
+    private var curlSnapshotToken = 0
     #else
     private let pullCue = MacPullCueView()
     private struct MacPullState {
@@ -182,7 +206,25 @@ final class ReaderPager: PlatformView {
     private var macWheelEdge: PullEdge?
     private var macWheelAccum: CGFloat = 0
     private var macCueHideTask: Task<Void, Never>?
+    private var macCurlActive = false
+    private var macCurlForward = true
+    private var macCurlStartTime: CFTimeInterval = 0
+    private var macCurlDuration: CFTimeInterval = 0.36
+    private var macCurlTaskToken = 0
     #endif
+    private let curlView = PageCurlView()
+    private var curlDisplayLink: CADisplayLink?
+    private var curlProxy: CurlDisplayLinkProxy?
+    private struct CurlSnapshotKey: Hashable {
+        let section: UInt32
+        let page: Int
+        let width: Int
+        let height: Int
+        let version: Int
+    }
+    private var curlSnapshotCache: [CurlSnapshotKey: CGImage] = [:]
+    private var curlSnapshotOrder: [CurlSnapshotKey] = []
+    private var curlSnapshotVersion = 0
 
     init(core: YuyueCore, bookID: String, mode: LayoutMode, background: PlatformColor) {
         self.core = core
@@ -209,13 +251,18 @@ final class ReaderPager: PlatformView {
         addSubview(outer)
         coverPan.delegate = self
         addGestureRecognizer(coverPan)
+        curlPan.delegate = self
+        addGestureRecognizer(curlPan)
         addSubview(coverShadow)
+        addSubview(curlView)
         pullCue.isUserInteractionEnabled = false
         pullCue.alpha = 0
         addSubview(pullCue)
         syncScrollMode()
         #else
         wantsLayer = true
+        curlView.autoresizingMask = [.width, .height]
+        addSubview(curlView)
         pullCue.alphaValue = 0
         pullCue.isHidden = true
         addSubview(pullCue)
@@ -254,6 +301,10 @@ final class ReaderPager: PlatformView {
         }
         pendingOpen = nil
         pendingTurn = 0
+        #if os(iOS)
+        cancelCover()
+        #endif
+        cancelCurl()
         pin(section: section, target: target)
         if let current, current.section == section, current.isReady {
             Task {
@@ -277,6 +328,7 @@ final class ReaderPager: PlatformView {
 
     /// The words changed underneath (替换规则): loads the sections again, at the same place.
     func reload() {
+        invalidateCurlSnapshots()
         guard let here = position ?? current?.section.map({ Position(section: $0, sentence: 0) }) else { return }
         current = nil
         open(section: here.section, target: .sentence(Int(here.sentence)))
@@ -422,7 +474,7 @@ final class ReaderPager: PlatformView {
         // Hidden neighbours are laid out at the pager's size too, so their pages are the real ones.
         page.webView.frame = bounds
         page.webView.autoresizingMask = [.width, .height]
-        addSubview(page.webView, positioned: .below, relativeTo: pullCue)
+        addSubview(page.webView, positioned: .below, relativeTo: curlView)
         #endif
         return page
     }
@@ -587,20 +639,25 @@ final class ReaderPager: PlatformView {
     /// 沉浸阅读 can turn whole pages without sliding.
     var calm = false {
         didSet {
-            #if os(iOS)
-            if calm != oldValue { syncScrollMode() }
-            #endif
+            if calm != oldValue {
+                if calm { cancelCurl() }
+                #if os(iOS)
+                if calm { cancelCover() }
+                syncScrollMode()
+                #endif
+            }
         }
     }
-    /// Horizontal pagination animation: slide, cover (with edge shadow), or none (instant).
+    /// Horizontal pagination animation: slide, cover (with edge shadow), curl (realistic page turn), or none (instant).
     var pageTurn: PageTurn = PageTurnPrefs.current {
         didSet {
-            #if os(iOS)
             if pageTurn != oldValue {
+                cancelCurl()
+                #if os(iOS)
                 cancelCover()
                 syncScrollMode()
+                #endif
             }
-            #endif
         }
     }
     var isReadingAloud = false
@@ -618,13 +675,19 @@ final class ReaderPager: PlatformView {
         !calm && mode == .paginated && pageTurn == .cover && !UIAccessibility.isReduceMotionEnabled
     }
 
+    private var useCurl: Bool {
+        !calm && mode == .paginated && pageTurn == .curl && !UIAccessibility.isReduceMotionEnabled
+    }
+
     private func syncScrollMode() {
-        let enableNativeScroll = mode != .paginated || (!holding && !useCover)
-        outer.isScrollEnabled = mode == .paginated && !holding && !useCover
+        let customPan = useCover || useCurl
+        let enableNativeScroll = mode != .paginated || (!holding && !customPan)
+        outer.isScrollEnabled = mode == .paginated && !holding && !customPan
         for page in slots + spare {
             page.webView.scrollView.isScrollEnabled = enableNativeScroll
         }
         coverPan.isEnabled = useCover && !holding
+        curlPan.isEnabled = useCurl && !holding
     }
     #endif
 
@@ -695,6 +758,25 @@ final class ReaderPager: PlatformView {
                 }
                 return
             }
+            if useCurl {
+                if curlActive && curlAnimating {
+                    finishCurl(commit: curlCommitting)
+                }
+                if beginCurl(forward: forward, corner: .bottomRight, isTap: true) {
+                    pendingTurn = 0
+                    settleCurl(commit: true, velocity: 0)
+                } else if let cur = self.current, let l = cur.layout,
+                          let idx = slots.firstIndex(where: { $0 === cur }) {
+                    let nextPage = cur.page + (forward ? 1 : -1)
+                    if nextPage < 0 || nextPage >= l.pageCount {
+                        let j = forward ? idx + 1 : idx - 1
+                        if slots.indices.contains(j), !slots[j].isReady {
+                            pendingTurn = forward ? 1 : -1
+                        }
+                    }
+                }
+                return
+            }
             let target = current.page + (forward ? 1 : -1)
             if target >= 0 && target < layout.pageCount {
                 pendingTurn = 0
@@ -720,6 +802,11 @@ final class ReaderPager: PlatformView {
         #else
         let generation = current.generation
         let wantCover = mode == .paginated && pageTurn == .cover && !reduceMotion
+        let wantCurl = mode == .paginated && pageTurn == .curl && !reduceMotion
+        if wantCurl {
+            turnWithMacCurl(forward: forward, current: current, layout: layout, generation: generation)
+            return
+        }
         Task {
             let call = forward ? "yy.nextPage(a)" : "yy.prevPage(a)"
             // The page it turned to, or -1 at the section's edge.
@@ -831,11 +918,13 @@ final class ReaderPager: PlatformView {
     /// A section loaded later picks it up where it has got to.
     func setInk(section: UInt32, sentence: Int, durationMs: Double, elapsedMs: Double, playing: Bool, words: [Double]? = nil) {
         activeInk = Ink(section: section, sentence: sentence, durationMs: durationMs, elapsedMs: elapsedMs, playing: playing, words: words)
+        invalidateCurlSnapshots()
         slots.forEach(sendInk)
     }
 
     func clearInk() {
         activeInk = nil
+        invalidateCurlSnapshots()
         slots.forEach(sendInk)
     }
 
@@ -851,12 +940,20 @@ final class ReaderPager: PlatformView {
 
     /// The book's dialogue as bubbles.
     var bubbles = false {
-        didSet { if bubbles != oldValue { slots.forEach(sendBubbles) } }
+        didSet {
+            if bubbles != oldValue {
+                invalidateCurlSnapshots()
+                slots.forEach(sendBubbles)
+            }
+        }
     }
 
     /// Someone's side or name changed: draw the bubbles again.
     func bubblesChanged() {
-        if bubbles { slots.forEach(sendBubbles) }
+        if bubbles {
+            invalidateCurlSnapshots()
+            slots.forEach(sendBubbles)
+        }
     }
 
     /// The lines last drawn per section: a click on a bubble says which by its place in the list.
@@ -879,7 +976,12 @@ final class ReaderPager: PlatformView {
     private var marks: [Mark] = []
     /// 沉浸阅读 can leave the page without highlights for a while; they are only hidden.
     var marksHidden = false {
-        didSet { if marksHidden != oldValue { slots.forEach(sendMarks) } }
+        didSet {
+            if marksHidden != oldValue {
+                invalidateCurlSnapshots()
+                slots.forEach(sendMarks)
+            }
+        }
     }
     /// Marks made since the book was opened: shown even then, or a colour picked would leave
     /// nothing on the page.
@@ -887,13 +989,19 @@ final class ReaderPager: PlatformView {
     func keepShown(_ id: String) { madeHere.insert(id) }
     /// …and without 难词注释.
     var glossesHidden = false {
-        didSet { if glossesHidden != oldValue { slots.forEach(sendGlosses) } }
+        didSet {
+            if glossesHidden != oldValue {
+                invalidateCurlSnapshots()
+                slots.forEach(sendGlosses)
+            }
+        }
     }
     private var hits: (query: String, current: SearchHit?)?
 
     /// The book's highlights; each section draws its own.
     func setMarks(_ marks: [Mark]) {
         self.marks = marks
+        invalidateCurlSnapshots()
         slots.forEach(sendMarks)
     }
 
@@ -913,6 +1021,7 @@ final class ReaderPager: PlatformView {
 
     /// Recomputes and applies 着色规则 layers to all mounted sections without reloading HTML.
     func refreshColorLayers() {
+        invalidateCurlSnapshots()
         slots.forEach(sendColorLayers)
     }
 
@@ -942,6 +1051,7 @@ final class ReaderPager: PlatformView {
     /// Marks where `query` turns up; `current` in the solid colour. nil clears.
     func setHits(query: String?, current: SearchHit?) {
         hits = query.map { ($0, current) }
+        invalidateCurlSnapshots()
         slots.forEach(sendHits)
     }
 
@@ -950,6 +1060,7 @@ final class ReaderPager: PlatformView {
 
     func setSource(_ position: Position?) {
         source = position
+        invalidateCurlSnapshots()
         slots.forEach(sendSource)
     }
 
@@ -1096,6 +1207,7 @@ final class ReaderPager: PlatformView {
     /// 译 on or off, and whether to hide original source paragraphs (仅译文).
     func setTranslating(_ on: Bool, only: Bool = false) {
         if on == translating, only == translationOnly { return }
+        invalidateCurlSnapshots()
         let wasOn = translating
         translating = on
         translationOnly = on ? only : false
@@ -1181,6 +1293,7 @@ final class ReaderPager: PlatformView {
     /// Sends reader settings (contract §4) to the loaded sections, together with the page
     /// geometry, which may depend on them. Sections loaded later get both from the core.
     func apply(settings: [String: Any]) {
+        invalidateCurlSnapshots()
         let g = geometry()
         appliedGeometry = g
         if bounds.width > 0 { onGeometryChanged?(Int(g.columns), g.margin) }
@@ -1324,11 +1437,14 @@ final class ReaderPager: PlatformView {
         // The other mode shows the text from another start: the position is taken again from
         // what it shows, as the reader does.
         position = nil
+        cancelCurl()
+        invalidateCurlSnapshots()
         resetVerticalPull()
         #if os(iOS)
+        cancelCover()
         holding = false
         for page in slots + spare { configure(page.webView.scrollView) }
-        outer.isScrollEnabled = mode == .paginated
+        syncScrollMode()
         delegate?.pager(self, barsAway: false)
         #endif
     }
@@ -1395,11 +1511,22 @@ final class ReaderPager: PlatformView {
     override func layoutSubviews() {
         super.layoutSubviews()
         if !verticalTransitioning && outer.frame != bounds {
+            cancelCover()
+            cancelCurl()
+            invalidateCurlSnapshots()
             outer.frame = bounds
+            curlView.frame = bounds
             arrange()
+        } else if curlView.frame != bounds {
+            curlView.frame = bounds
         }
         if let edge = pullEdge { layoutPullCue(edge: edge) }
         afterLayout()
+    }
+
+    override func willMove(toSuperview newSuperview: UIView?) {
+        super.willMove(toSuperview: newSuperview)
+        if newSuperview == nil { cancelCurl() }
     }
 
     override func safeAreaInsetsDidChange() {
@@ -1410,10 +1537,20 @@ final class ReaderPager: PlatformView {
     #else
     override func layout() {
         super.layout()
+        if curlView.frame != bounds {
+            cancelCurl()
+            invalidateCurlSnapshots()
+            curlView.frame = bounds
+        }
         if let edge = macPull.edge ?? macWheelEdge, !pullCue.isHidden {
             layoutMacPullCue(edge: edge)
         }
         afterLayout()
+    }
+
+    override func viewWillMove(toSuperview newSuperview: NSView?) {
+        super.viewWillMove(toSuperview: newSuperview)
+        if newSuperview == nil { cancelCurl() }
     }
 
     override func viewDidMoveToWindow() {
@@ -2299,17 +2436,476 @@ extension ReaderPager: UIScrollViewDelegate {
         coverAnimating = false
         finishCover(commit: false)
     }
+
+    // MARK: Realistic Page Curl (iOS: 1:1 corner/horizontal drag + 120Hz interruptible spring)
+
+    @objc private func handleCurlPan(_ pan: UIPanGestureRecognizer) {
+        guard useCurl, !holding, bounds.width > 0, bounds.height > 0 else { return }
+        let loc = pan.location(in: self)
+        let vx = pan.velocity(in: self).x
+
+        switch pan.state {
+        case .began:
+            pendingTurn = 0
+            delegate?.pagerTurnedByHand(self)
+            if curlActive && curlAnimating {
+                // Mid-flight catch: seamlessly hand live presentation state back to the finger.
+                stopCurlDisplayLink()
+                curlAnimating = false
+                curlIsTap = false
+                curlDragStartX = curlForward
+                    ? (loc.x + curlProgress * bounds.width)
+                    : (loc.x - curlProgress * bounds.width)
+                curlDragStartY = loc.y
+            } else {
+                curlDragStartX = loc.x
+                curlDragStartY = loc.y
+            }
+        case .changed:
+            if !curlActive {
+                let dx = loc.x - curlDragStartX
+                guard abs(dx) > 4 else { return }
+                let forward = dx < 0
+                let corner = PageCurlMath.corner(forStartY: curlDragStartY, height: bounds.height)
+                if beginCurl(forward: forward, corner: corner, isTap: false) {
+                    curlDragStartX = loc.x
+                }
+            }
+            if curlActive {
+                let rawDelta = curlForward ? (curlDragStartX - loc.x) : (loc.x - curlDragStartX)
+                curlProgress = min(1, max(0, rawDelta / bounds.width))
+                let pt = PageCurlMath.dragTouchPoint(
+                    startX: curlDragStartX,
+                    currentX: loc.x,
+                    currentY: loc.y,
+                    width: bounds.width,
+                    height: bounds.height,
+                    forward: curlForward,
+                    corner: curlCorner
+                )
+                curlTouchPoint = pt
+                renderCurl(touchPoint: pt)
+            }
+        case .ended, .cancelled, .failed:
+            guard curlActive else { return }
+            let flingCommit = curlForward ? (vx < -380) : (vx > 380)
+            let flingCancel = curlForward ? (vx > 380) : (vx < -380)
+            let commit: Bool
+            if pan.state != .ended {
+                commit = false
+            } else if flingCommit {
+                commit = true
+            } else if flingCancel {
+                commit = false
+            } else {
+                commit = curlProgress >= 0.32
+            }
+            settleCurl(commit: commit, velocity: vx)
+        default:
+            break
+        }
+    }
+
+    private func beginCurl(forward: Bool, corner: PageCurlCorner, isTap: Bool) -> Bool {
+        cancelCurl()
+        guard let current, let layout = current.layout, let i = slots.firstIndex(where: { $0 === current }),
+              let fromSection = current.section,
+              bounds.width > 1, bounds.height > 1 else { return false }
+
+        let nextPage = current.page + (forward ? 1 : -1)
+        let targetSlot: Int
+        let targetPage: Int
+        if nextPage >= 0 && nextPage < layout.pageCount {
+            targetSlot = i
+            targetPage = nextPage
+        } else {
+            let j = forward ? i + 1 : i - 1
+            guard slots.indices.contains(j), slots[j].isReady else { return false }
+            targetSlot = j
+            targetPage = forward ? 0 : max(0, (slots[j].layout?.pageCount ?? 1) - 1)
+        }
+        guard let targetSection = slots[targetSlot].section else { return false }
+        guard let currentImg = captureIOSSnapshot(of: current.webView) else { return false }
+        storeCurlSnapshot(currentImg, section: fromSection, page: current.page)
+
+        curlActive = true
+        curlForward = forward
+        curlFromSlot = i
+        curlFromPage = current.page
+        curlTargetSlot = targetSlot
+        curlTargetPage = targetPage
+        curlCorner = corner
+        curlIsTap = isTap
+        curlProgress = 0
+
+        // Position `outer` on destination page right away so WebKit has the full turn duration to paint it.
+        arranging = true
+        let dest = slots[targetSlot]
+        dest.webView.scrollView.setContentOffset(CGPoint(x: CGFloat(targetPage) * bounds.width, y: 0), animated: false)
+        outer.contentOffset = CGPoint(x: CGFloat(targetSlot) * bounds.width, y: 0)
+        arranging = false
+
+        curlView.frame = bounds
+        bringSubviewToFront(curlView)
+        bringSubviewToFront(pullCue)
+
+        if forward {
+            curlView.configure(curlImage: currentImg, underImage: nil, paperBackground: background)
+            curlTouchPoint = CGPoint(x: bounds.width, y: corner == .topRight ? 0 : bounds.height)
+            curlView.isHidden = false
+            renderCurl(touchPoint: curlTouchPoint)
+        } else {
+            let cachedPrev = cachedCurlSnapshot(section: targetSection, page: targetPage)
+            curlView.configure(curlImage: cachedPrev, underImage: currentImg, paperBackground: background)
+            curlTouchPoint = CGPoint(x: bounds.width - bounds.width * PageCurlMath.fullTravelFactor, y: corner == .topRight ? 0 : bounds.height)
+            curlView.isHidden = false
+            renderCurl(touchPoint: curlTouchPoint)
+
+            if cachedPrev == nil {
+                curlSnapshotToken &+= 1
+                let token = curlSnapshotToken
+                let config = WKSnapshotConfiguration()
+                config.rect = dest.webView.bounds
+                config.afterScreenUpdates = true
+                Task { [weak self] in
+                    guard let image = try? await dest.webView.takeSnapshot(configuration: config),
+                          let self, self.curlActive, !self.curlForward, self.curlSnapshotToken == token,
+                          let cg = image.cgImage else { return }
+                    self.storeCurlSnapshot(cg, section: targetSection, page: targetPage)
+                    self.curlView.updateCurlImage(cg)
+                }
+            }
+        }
+        return true
+    }
+
+    private func renderCurl(touchPoint: CGPoint) {
+        let state = PageCurlMath.solve(
+            width: bounds.width,
+            height: bounds.height,
+            touchX: touchPoint.x,
+            touchY: touchPoint.y,
+            corner: curlCorner
+        )
+        curlView.render(state: state)
+    }
+
+    private func settleCurl(commit: Bool, velocity: CGFloat) {
+        guard curlActive else { return }
+        stopCurlDisplayLink()
+        curlAnimating = true
+        curlCommitting = commit
+
+        let target: CGFloat = commit ? 1 : 0
+        let remaining = abs(target - curlProgress)
+        if remaining < 0.002 {
+            finishCurl(commit: commit)
+            return
+        }
+
+        let normVel = (curlForward ? -velocity : velocity) / max(1, bounds.width)
+        let towardVel = (target > curlProgress ? normVel : -normVel)
+        let speedBoost = max(0, min(2.4, towardVel * 0.25))
+        let baseDuration: CFTimeInterval = curlIsTap ? 0.36 : 0.32
+        curlAnimDuration = max(0.14, min(0.38, Double(remaining) * baseDuration / (1 + speedBoost)))
+        curlAnimStartTime = CACurrentMediaTime()
+        curlAnimStartProgress = curlProgress
+        curlAnimTargetProgress = target
+        curlAnimStartY = curlTouchPoint.y
+        curlAnimVelocity = normVel
+
+        startCurlDisplayLink { [weak self] in
+            self?.stepIOSCurl()
+        }
+    }
+
+    private func stepIOSCurl() {
+        guard curlActive, curlAnimating else {
+            stopCurlDisplayLink()
+            return
+        }
+        let elapsed = CACurrentMediaTime() - curlAnimStartTime
+        let rawT = min(1, max(0, elapsed / max(0.01, curlAnimDuration)))
+
+        // Velocity-aware cubic ease-out: responsive launch, soft settle onto spine/flat edge.
+        let eased: CGFloat
+        if curlIsTap {
+            eased = CGFloat(1 - pow(1 - rawT, 2.3))
+        } else {
+            let t = CGFloat(rawT)
+            let oneMinus = 1 - t
+            let dist = curlAnimTargetProgress - curlAnimStartProgress
+            // Blend release velocity into initial slope without overshooting `[0, 1]`.
+            let m0: CGFloat = abs(dist) > 0.01
+                ? min(2.8, max(-0.5, (curlAnimVelocity * CGFloat(curlAnimDuration)) / dist))
+                : 0
+            let h10 = t * oneMinus * oneMinus
+            let h01 = t * t * (3 - 2 * t)
+            let hermite = min(1, max(0, h01 + h10 * m0))
+            let easeOut = 1 - oneMinus * oneMinus * oneMinus
+            eased = 0.55 * hermite + 0.45 * easeOut
+        }
+
+        let p = curlAnimStartProgress + (curlAnimTargetProgress - curlAnimStartProgress) * eased
+        curlProgress = min(1, max(0, p))
+
+        let curlFraction = curlForward ? curlProgress : (1 - curlProgress)
+        let pt: CGPoint
+        if curlIsTap {
+            pt = PageCurlMath.tapTouchPoint(progress: curlFraction, width: bounds.width, height: bounds.height)
+        } else {
+            let ax = bounds.width - bounds.width * PageCurlMath.fullTravelFactor * curlFraction
+            let restY: CGFloat = curlCorner == .topRight ? 0 : bounds.height
+            let ay = curlCorner == .horizontal ? bounds.height : (curlAnimStartY + (restY - curlAnimStartY) * eased)
+            pt = CGPoint(x: ax, y: ay)
+        }
+        curlTouchPoint = pt
+        renderCurl(touchPoint: pt)
+
+        if rawT >= 1 {
+            finishCurl(commit: curlCommitting)
+        }
+    }
+
+    private func finishCurl(commit: Bool) {
+        stopCurlDisplayLink()
+        curlSnapshotToken &+= 1
+        curlView.reset()
+        let wasActive = curlActive
+        curlActive = false
+        curlAnimating = false
+        curlCommitting = false
+        guard wasActive else { return }
+
+        if commit {
+            if slots.indices.contains(curlTargetSlot) {
+                let target = slots[curlTargetSlot]
+                target.page = curlTargetPage
+                if target !== current {
+                    current = target
+                    loadNeighbours()
+                }
+            }
+            playManualTurnSound()
+            moved()
+        } else {
+            arranging = true
+            if slots.indices.contains(curlFromSlot) {
+                let orig = slots[curlFromSlot]
+                orig.webView.scrollView.setContentOffset(CGPoint(x: CGFloat(curlFromPage) * bounds.width, y: 0), animated: false)
+                outer.contentOffset = CGPoint(x: CGFloat(curlFromSlot) * bounds.width, y: 0)
+            }
+            arranging = false
+        }
+    }
+
+    private func captureIOSSnapshot(of webView: WKWebView) -> CGImage? {
+        guard bounds.width > 1, bounds.height > 1 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        format.scale = min(max(1, traitCollection.displayScale), 2.0)
+        let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
+        let img = renderer.image { ctx in
+            background.setFill()
+            ctx.fill(bounds)
+            webView.drawHierarchy(in: bounds, afterScreenUpdates: false)
+        }
+        return img.cgImage
+    }
 }
 
 extension ReaderPager: UIGestureRecognizerDelegate {
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard gestureRecognizer === coverPan else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
-        guard useCover, !holding else { return false }
-        let v = coverPan.velocity(in: self)
-        return abs(v.x) > abs(v.y) * 1.2
+        if gestureRecognizer === coverPan {
+            guard useCover, !holding else { return false }
+            let v = coverPan.velocity(in: self)
+            return abs(v.x) > abs(v.y) * 1.2
+        }
+        if gestureRecognizer === curlPan {
+            guard useCurl, !holding else { return false }
+            let v = curlPan.velocity(in: self)
+            return abs(v.x) > abs(v.y) * 1.1
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 }
 #else
+extension ReaderPager {
+    // MARK: Realistic Page Curl (macOS: Retina WKWebView snapshot + 120Hz displayLink)
+
+    private func turnWithMacCurl(forward: Bool, current: SectionPage, layout: SectionLayout, generation: Int) {
+        finishMacCurl()
+        guard let fromSection = current.section, bounds.width > 1, bounds.height > 1 else { return }
+
+        let nextPage = current.page + (forward ? 1 : -1)
+        let sameSection = nextPage >= 0 && nextPage < layout.pageCount
+        var neighbourIdx: Int?
+        if !sameSection {
+            guard let i = slots.firstIndex(where: { $0 === current }) else { return }
+            let j = forward ? i + 1 : i - 1
+            guard slots.indices.contains(j), slots[j].isReady else { return }
+            neighbourIdx = j
+        }
+
+        macCurlTaskToken &+= 1
+        let token = macCurlTaskToken
+
+        Task { [weak self] in
+            guard let self else { return }
+            guard let outgoing = await self.captureMacSnapshot(of: current.webView),
+                  self.macCurlTaskToken == token,
+                  self.current === current,
+                  current.generation == generation
+            else { return }
+            self.storeCurlSnapshot(outgoing, section: fromSection, page: current.page)
+
+            if forward {
+                let movedOK = await self.advanceMacPageWithoutAnimation(
+                    forward: true,
+                    current: current,
+                    layout: layout,
+                    generation: generation,
+                    neighbourIdx: neighbourIdx
+                )
+                guard movedOK, self.macCurlTaskToken == token else { return }
+                self.startMacCurlAnimation(forward: true, curlImage: outgoing, underImage: nil)
+                self.playManualTurnSound()
+            } else {
+                let targetSection: UInt32?
+                let targetPage: Int
+                if sameSection {
+                    targetSection = fromSection
+                    targetPage = nextPage
+                } else if let j = neighbourIdx, self.slots.indices.contains(j) {
+                    targetSection = self.slots[j].section
+                    targetPage = max(0, (self.slots[j].layout?.pageCount ?? 1) - 1)
+                } else {
+                    return
+                }
+                let cached = targetSection.flatMap { self.cachedCurlSnapshot(section: $0, page: targetPage) }
+                // Freeze viewport on outgoing page before scrolling WebView backward so there is zero flash.
+                self.curlView.frame = self.bounds
+                self.curlView.configure(curlImage: cached, underImage: outgoing, paperBackground: self.background)
+                self.curlView.isHidden = false
+                let completeState = PageCurlMath.solve(
+                    width: self.bounds.width,
+                    height: self.bounds.height,
+                    touchX: self.bounds.width - self.bounds.width * PageCurlMath.fullTravelFactor,
+                    touchY: self.bounds.height,
+                    corner: .bottomRight
+                )
+                self.curlView.render(state: completeState)
+
+                let movedOK = await self.advanceMacPageWithoutAnimation(
+                    forward: false,
+                    current: current,
+                    layout: layout,
+                    generation: generation,
+                    neighbourIdx: neighbourIdx
+                )
+                guard movedOK, self.macCurlTaskToken == token else {
+                    self.curlView.reset()
+                    return
+                }
+
+                let incoming: CGImage?
+                if let cached {
+                    incoming = cached
+                } else {
+                    // Let WebKit paint the newly positioned page before snapshotting it.
+                    try? await Task.sleep(for: .milliseconds(16))
+                    guard self.macCurlTaskToken == token, let dest = self.current else {
+                        self.curlView.reset()
+                        return
+                    }
+                    let shot = await self.captureMacSnapshot(of: dest.webView)
+                    if let shot, let sec = dest.section {
+                        self.storeCurlSnapshot(shot, section: sec, page: dest.page)
+                    }
+                    incoming = shot
+                }
+                guard self.macCurlTaskToken == token else {
+                    self.curlView.reset()
+                    return
+                }
+                self.startMacCurlAnimation(forward: false, curlImage: incoming, underImage: outgoing)
+                self.playManualTurnSound()
+            }
+        }
+    }
+
+    private func advanceMacPageWithoutAnimation(
+        forward: Bool,
+        current: SectionPage,
+        layout: SectionLayout,
+        generation: Int,
+        neighbourIdx: Int?
+    ) async -> Bool {
+        let call = forward ? "yy.nextPage(a)" : "yy.prevPage(a)"
+        guard let landed = await current.ask("\(call) ? yy.currentPage() : -1", ["a": false]) as? Int,
+              current === self.current, current.generation == generation
+        else { return false }
+        if landed >= 0 {
+            current.page = min(landed, layout.pageCount - 1)
+            moved()
+            return true
+        }
+        guard let j = neighbourIdx, slots.indices.contains(j), slots[j].isReady else { return false }
+        move(toSlot: j, animated: false, snapEdge: true)
+        return true
+    }
+
+    private func startMacCurlAnimation(forward: Bool, curlImage: CGImage?, underImage: CGImage?) {
+        stopCurlDisplayLink()
+        curlView.frame = bounds
+        curlView.configure(curlImage: curlImage, underImage: underImage, paperBackground: background)
+        curlView.isHidden = false
+        macCurlActive = true
+        macCurlForward = forward
+        macCurlStartTime = CACurrentMediaTime()
+        macCurlDuration = 0.36
+
+        let startPt = PageCurlMath.tapTouchPoint(progress: forward ? 0 : 1, width: bounds.width, height: bounds.height)
+        curlView.render(state: PageCurlMath.solve(width: bounds.width, height: bounds.height, touchX: startPt.x, touchY: startPt.y, corner: .bottomRight))
+
+        startCurlDisplayLink { [weak self] in
+            self?.stepMacCurl()
+        }
+    }
+
+    private func stepMacCurl() {
+        guard macCurlActive else {
+            stopCurlDisplayLink()
+            return
+        }
+        let elapsed = CACurrentMediaTime() - macCurlStartTime
+        let rawT = min(1, max(0, elapsed / max(0.01, macCurlDuration)))
+        let eased = CGFloat(1 - pow(1 - rawT, 2.3))
+        let curlFraction = macCurlForward ? eased : (1 - eased)
+        let pt = PageCurlMath.tapTouchPoint(progress: curlFraction, width: bounds.width, height: bounds.height)
+        let state = PageCurlMath.solve(width: bounds.width, height: bounds.height, touchX: pt.x, touchY: pt.y, corner: .bottomRight)
+        curlView.render(state: state)
+        if rawT >= 1 {
+            finishMacCurl()
+        }
+    }
+
+    private func finishMacCurl() {
+        stopCurlDisplayLink()
+        macCurlActive = false
+        curlView.reset()
+    }
+
+    private func captureMacSnapshot(of webView: WKWebView) async -> CGImage? {
+        guard bounds.width > 1, bounds.height > 1 else { return nil }
+        let config = WKSnapshotConfiguration()
+        config.rect = webView.bounds
+        config.afterScreenUpdates = false
+        guard let image = try? await webView.takeSnapshot(configuration: config) else { return nil }
+        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    }
+}
+
 /// Minimal pill shown on macOS while scrolling past a chapter's vertical boundary.
 private final class MacPullCueView: NSView {
     private let icon = NSImageView()
@@ -2390,3 +2986,79 @@ private final class MacPullCueView: NSView {
     }
 }
 #endif
+
+// MARK: - Shared Page-Curl DisplayLink & LRU Snapshot Cache (iOS & macOS)
+
+extension ReaderPager {
+    fileprivate func cancelCurl() {
+        #if os(iOS)
+        if curlActive {
+            finishCurl(commit: false)
+        } else {
+            stopCurlDisplayLink()
+            curlSnapshotToken &+= 1
+            curlView.reset()
+        }
+        #else
+        macCurlTaskToken &+= 1
+        finishMacCurl()
+        #endif
+    }
+
+    fileprivate func startCurlDisplayLink(_ onTick: @escaping () -> Void) {
+        stopCurlDisplayLink()
+        let proxy = CurlDisplayLinkProxy(onTick)
+        curlProxy = proxy
+        #if os(iOS)
+        let link = CADisplayLink(target: proxy, selector: #selector(CurlDisplayLinkProxy.tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        curlDisplayLink = link
+        #else
+        let link = displayLink(target: proxy, selector: #selector(CurlDisplayLinkProxy.tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        curlDisplayLink = link
+        #endif
+    }
+
+    fileprivate func stopCurlDisplayLink() {
+        curlDisplayLink?.invalidate()
+        curlDisplayLink = nil
+        curlProxy = nil
+    }
+
+    fileprivate func invalidateCurlSnapshots() {
+        curlSnapshotVersion &+= 1
+        curlSnapshotCache.removeAll()
+        curlSnapshotOrder.removeAll()
+    }
+
+    fileprivate func storeCurlSnapshot(_ image: CGImage, section: UInt32, page: Int) {
+        let key = CurlSnapshotKey(
+            section: section,
+            page: page,
+            width: Int(bounds.width.rounded()),
+            height: Int(bounds.height.rounded()),
+            version: curlSnapshotVersion
+        )
+        curlSnapshotCache[key] = image
+        curlSnapshotOrder.removeAll { $0 == key }
+        curlSnapshotOrder.append(key)
+        while curlSnapshotOrder.count > 4 {
+            let evicted = curlSnapshotOrder.removeFirst()
+            curlSnapshotCache.removeValue(forKey: evicted)
+        }
+    }
+
+    fileprivate func cachedCurlSnapshot(section: UInt32, page: Int) -> CGImage? {
+        let key = CurlSnapshotKey(
+            section: section,
+            page: page,
+            width: Int(bounds.width.rounded()),
+            height: Int(bounds.height.rounded()),
+            version: curlSnapshotVersion
+        )
+        return curlSnapshotCache[key]
+    }
+}

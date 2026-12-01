@@ -90,8 +90,6 @@ targets:
         YYGoogleClientID: $(GOOGLE_CLIENT_ID)
         # AirFeedback App Attest (iOS): 10-char Apple Team ID from DEVELOPMENT_TEAM when signed.
         YuyueAppleTeamID: $(DEVELOPMENT_TEAM)
-        # 反馈: empty until Feedback.local.xcconfig fills it in. Not committed.
-        YuyueFeedbackTopic: $(YUYUE_FEEDBACK_TOPIC)
         ITSAppUsesNonExemptEncryption: false
         # 检查更新 (Mac): the newest release's appcast and its EdDSA key; UpdateCenter checks, Sparkle's
         # installer runs as its own service from the sandbox.
@@ -167,9 +165,6 @@ targets:
             UTTypeConformsTo: [public.data, public.content]
             UTTypeTagSpecification:
               public.filename-extension: [azw3]
-    configFiles:
-      Debug: Config/Feedback.xcconfig
-      Release: Config/Feedback.xcconfig
     settings:
       configs:
         Debug:
@@ -182,8 +177,6 @@ targets:
         GOOGLE_CLIENT_ID: ""
         # 检查更新: the public half of the key releases are signed with (scripts/publish-release.sh).
         SPARKLE_PUBLIC_KEY: Zy+Y3wu9H5cZ6z+pjflE/tiHWoDQMlU4QXEsMZDl4p4=
-        # YUYUE_FEEDBACK_TOPIC / _PUBLIC_KEY come only from Config/Feedback.xcconfig (and the
-        # local file it includes): a value here would win over the xcconfig. Unset expands to "".
         TARGETED_DEVICE_FAMILY: "1,2"
         # Mac 打包时分别出 Apple 芯片（arm64）与 Intel（x86_64）两个包。
         "ARCHS[sdk=macosx*]": "$(ARCHS_STANDARD)"

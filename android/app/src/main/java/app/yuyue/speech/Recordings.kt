@@ -315,8 +315,8 @@ class Recordings(private val context: Context, private val library: Library) {
     /**
      * 同步: what another device laid out comes in through the sync log. For
      * every recording on this shelf (each device brings in its own copy; the id says it's the same
-     * one), its e-book and where each sentence is are taken in; what was made here before the log
-     * kept it goes out. Called when the app starts and after each sync.
+     * one), its e-book and where each sentence is are taken in. Called when the app starts and
+     * after each sync.
      */
     fun adopt() {
         val pairs = runCatching { library.core.listeningPairs() }.getOrNull() ?: return
@@ -334,22 +334,6 @@ class Recordings(private val context: Context, private val library: Library) {
             val same = have != null && have.size == want.count { it.second >= 0 } &&
                 want.all { (at, start, end) -> start < 0 || have[at]?.let { kotlin.math.abs(it.start - start) < 0.002 && kotlin.math.abs(it.end - end) < 0.002 } == true }
             if (!same) write(pair.book, want)
-        }
-        // Made here before the log kept them.
-        val known = pairs.map { it.recording }.toSet()
-        for (ebook in dir.list().orEmpty()) {
-            val audio = audioFor(ebook) ?: continue
-            if (audio in known || making?.ebook == ebook) continue
-            val times = timings(ebook) ?: continue
-            runCatching {
-                library.core.saveListening(
-                    Listening(
-                        recording = audio, book = ebook,
-                        sentences = times.values.sortedWith(compareBy({ it.section }, { it.sentence })).map { ListenSentence(it.section.toUInt(), it.sentence.toUInt(), it.start, it.end, 1f, false) },
-                        sections = emptyList(), intro = 0.0, through = 0.0, introSkipped = false, madeMs = System.currentTimeMillis(), took = null,
-                    ),
-                )
-            }
         }
     }
 

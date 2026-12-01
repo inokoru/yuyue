@@ -285,14 +285,21 @@ public sealed partial class SettingsView
         };
         PageBodyStack.Children.Add(new FluentSettingsCard("翻页方式", "左右翻页更似纸书，上下滚动适合长文扫读", "col-scroll", modeCombo, dark: dark));
 
-        var noAnimSw = new ToggleSwitch { IsOn = _library.Prefs.ImmersiveNoAnimation };
-        noAnimSw.Toggled += (_, _) =>
-        {
-            _library.Prefs.ImmersiveNoAnimation = noAnimSw.IsOn;
-            _library.SavePrefs();
-            BroadcastReaderSettingsWithoutSelfRefresh();
-        };
-        PageBodyStack.Children.Add(new FluentSettingsCard("关闭翻页动画", "直接切换整页，无滑动过渡", "sparkle", noAnimSw, dark: dark));
+        var pageTurnSeg = YYChrome.MakeSegmentedBar(
+            [("slide", "滑动"), ("cover", "覆盖"), ("curl", "仿真"), ("none", "无动画")],
+            _library.Prefs.EffectivePageTurnStyle().Key(),
+            v =>
+            {
+                _library.Prefs.SetPageTurnStyle(PageTurnStyleHelper.Parse(v));
+                _library.SavePrefs();
+                BroadcastReaderSettingsWithoutSelfRefresh();
+            },
+            dark,
+            fontSize: 12,
+            height: 30,
+            stretch: true);
+        pageTurnSeg.Width = 236;
+        PageBodyStack.Children.Add(new FluentSettingsCard("翻页动画", "滑动、覆盖、仿真或无动画", "sparkle", pageTurnSeg, dark: dark));
 
         // 翻页音效（1:1 对齐 macOS ReadingSettings：开关 + 6 内置声学预设/自定义音效网格 + 音量滑块）
         var sfxCard = new Border

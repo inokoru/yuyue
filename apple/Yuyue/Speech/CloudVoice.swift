@@ -516,23 +516,17 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         Self.persistentCacheDir.appending(path: provider.rawValue).appending(path: "\(hashKey(text)).\(ext)")
     }
 
-    private func legacyCacheFile(_ text: String) -> URL {
-        Self.cacheDir.appending(path: provider.rawValue).appending(path: "\(hashKey(text)).wav")
-    }
-
     private static let cacheExtensions = ["mp3", "wav", "flac", "ogg"]
 
     private func hasCached(_ text: String) -> Bool {
         let fm = FileManager.default
         return Self.cacheExtensions.contains { fm.fileExists(atPath: cacheFile(text, ext: $0).path) }
-            || fm.fileExists(atPath: legacyCacheFile(text).path)
     }
 
     private func readCached(_ text: String) -> Speech? {
         let fm = FileManager.default
-        let candidates = Self.cacheExtensions.map { (cacheFile(text, ext: $0), $0) }
-            + [(legacyCacheFile(text), "wav")]
-        for (url, ext) in candidates {
+        for ext in Self.cacheExtensions {
+            let url = cacheFile(text, ext: ext)
             guard fm.fileExists(atPath: url.path) else { continue }
             if let speech = try? Self.decode(url: url) {
                 try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
@@ -1523,19 +1517,14 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         // dict.youdao.com/dictvoice 仅支持单词词典发音、整句会返回 HTTP 500，统一走百度整句语音线路。
         let v = voiceID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let l = language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let route: FreeRoute
-        if v == "zh_baidu" || v.hasPrefix("zh_") || v.hasPrefix("zf_") || v.hasPrefix("zm_") {
-            route = .baiduZh
-        } else if v == "en_uk" || v.hasPrefix("bf_") || v.hasPrefix("bm_") {
-            route = .baiduEnUk
-        } else if v == "en_us" || v.hasPrefix("en_") || v == "0" || v == "1" || v == "2" || v.hasPrefix("af_") || v.hasPrefix("am_") {
-            route = .baiduEnUs
-        } else if l.hasPrefix("en-gb") {
-            route = .baiduEnUk
-        } else if l.hasPrefix("en") {
-            route = .baiduEnUs
-        } else {
-            route = .baiduZh
+        let route: FreeRoute = switch v {
+        case "zh_baidu": .baiduZh
+        case "en_uk": .baiduEnUk
+        case "en_us": .baiduEnUs
+        default:
+            if l.hasPrefix("en-gb") { .baiduEnUk }
+            else if l.hasPrefix("en") { .baiduEnUs }
+            else { .baiduZh }
         }
 
         var lastError: Error = Failure.unreachable(.free)

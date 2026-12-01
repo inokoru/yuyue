@@ -267,7 +267,6 @@ public sealed class NoteExportService
     public async Task<(int BooksCount, int MarksCount)> ExportToFlomoAsync(BookSummary? singleBook = null, CancellationToken ct = default)
     {
         string url = _library.Secrets.Get("export.flomo.url").Trim();
-        if (string.IsNullOrEmpty(url)) url = _library.Prefs.FlomoWebhookUrl.Trim();
         if (!ValidateFlomoWebhook(url))
             throw new InvalidOperationException("请先在「设置 → 笔记导出」中填写有效的 flomo Webhook 地址");
 
@@ -385,23 +384,17 @@ public sealed class NoteExportService
         {
             case "obsidian":
                 _library.Prefs.ObsidianFolder = "";
-                _library.Prefs.ObsidianExportOn = false;
                 break;
             case "notion":
                 _library.Secrets.Set("export.notion.token", "");
                 _library.Prefs.NotionPageId = "";
                 _library.Prefs.NotionPageTitle = "";
-                _library.Prefs.NotionExportOn = false;
                 break;
             case "flomo":
                 _library.Secrets.Set("export.flomo.url", "");
-                _library.Prefs.FlomoWebhookUrl = "";
-                _library.Prefs.FlomoExportOn = false;
                 break;
             case "xinzhi":
                 _library.Secrets.Set("export.xinzhi.token", "");
-                _library.Prefs.XinzhiConnected = "";
-                _library.Prefs.XinzhiExportOn = false;
                 break;
         }
         _library.Prefs.ExportLastSummary.Remove(target);

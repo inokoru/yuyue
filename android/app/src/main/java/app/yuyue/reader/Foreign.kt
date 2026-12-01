@@ -661,7 +661,6 @@ fun ReaderModel.setTranslateMode(mode: TranslateMode) {
     }
     translateMode = mode
     if (mode != TranslateMode.OFF) lastActiveTranslateMode = mode
-    Prefs.set("translate.$bookID", mode != TranslateMode.OFF)
     Prefs.set("translateMode.$bookID", mode.key)
     pager.setTranslating(mode != TranslateMode.OFF, only = mode == TranslateMode.ONLY)
 }
@@ -731,11 +730,7 @@ fun ReaderModel.setUpForeign() {
         show(Library.Toast(Library.Toast.Icon.Error, msg, ""))
     }
     val savedRaw = Prefs.string("translateMode.$bookID", "")
-    val savedMode = when {
-        savedRaw.isNotEmpty() -> TranslateMode.of(savedRaw).takeIf { it != TranslateMode.OFF }
-        Prefs.bool("translate.$bookID", false) -> TranslateMode.BILINGUAL
-        else -> null
-    }
+    val savedMode = savedRaw.takeIf { it.isNotEmpty() }?.let { TranslateMode.of(it) }?.takeIf { it != TranslateMode.OFF }
     if (savedMode != null) {
         val aiReady = (ForeignPrefs.aiTranslate || !isForeign) && CompanionConfig.current?.isReady == true
         if (aiReady) setTranslateMode(savedMode)

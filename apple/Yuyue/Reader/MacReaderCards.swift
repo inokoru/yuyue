@@ -193,7 +193,12 @@ struct TypesetCard: View {
             if model.settings.mode == .paginated {
                 row(String(localized: "翻页动画")) {
                     Segments(
-                        items: [(PageTurn.slide, String(localized: "滑动")), (.cover, String(localized: "覆盖")), (.none, String(localized: "无动画"))],
+                        items: [
+                            (PageTurn.slide, String(localized: "滑动")),
+                            (.cover, String(localized: "覆盖")),
+                            (.curl, String(localized: "仿真")),
+                            (.none, String(localized: "无")),
+                        ],
                         selection: Binding(get: { PageTurn.of(pageTurnRaw) }, set: { pageTurnRaw = $0.rawValue; model.pager.pageTurn = $0 }),
                         small: true
                     ) { _, t in Text(t) }
@@ -2201,10 +2206,6 @@ struct CompanionPanel: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                    } else if isCache {
-                        Text(String(localized: "旧版缓存仅保存了回答与引用出处，不含完整发送片段明细。"))
-                            .font(.yy(size: 10))
-                            .foregroundStyle(YYColor.t3)
                     }
                 }
                 .padding(9)

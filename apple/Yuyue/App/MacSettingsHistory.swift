@@ -144,7 +144,7 @@ struct SettingsHistoryValue: View {
     }
 
     private var faceFont: Font {
-        let id = raw.map { SettingsLog.faceID($0) } ?? "system"
+        let id = raw ?? "system"
         return id == "system" ? .yy(size: fontSize) : FontShelf.shared.font(id, size: fontSize + 0.5)
     }
 }

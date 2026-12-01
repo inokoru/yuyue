@@ -118,8 +118,7 @@ public sealed partial class SettingsView
             string savedModel = isActive
                 ? _library.Prefs.AiModel
                 : (_library.Prefs.AiProviderModels.TryGetValue(pidCap, out var pm) && !string.IsNullOrWhiteSpace(pm) ? pm : (preset?.DefaultModel ?? ""));
-            bool hasKey = !string.IsNullOrWhiteSpace(_library.Secrets.Get($"ai.key.{pidCap}"))
-                || (isActive && !string.IsNullOrWhiteSpace(_library.Secrets.Get("ai.apiKey")));
+            bool hasKey = !string.IsNullOrWhiteSpace(_library.Secrets.Get($"ai.key.{pidCap}"));
             bool isLocal = preset is { NeedsKey: false };
 
             string statusPart = isLocal
@@ -203,8 +202,6 @@ public sealed partial class SettingsView
                 {
                     _library.Prefs.ConfiguredAiProviders.RemoveAll(x => string.Equals(x, pidCap, StringComparison.OrdinalIgnoreCase));
                     _library.Secrets.Set($"ai.key.{pidCap}", "");
-                    if (isActive && !string.IsNullOrEmpty(_library.Secrets.Get("ai.apiKey")))
-                        _library.Secrets.Set("ai.apiKey", "");
                     if (isCustom)
                     {
                         _library.Prefs.AiCustomProviderNames.Remove(pidCap);
@@ -283,7 +280,6 @@ public sealed partial class SettingsView
                     string gotKey = await CompanionClient.SignInWithOpenRouterAsync(cts.Token);
                     if (_disposed) return;
                     _library.Secrets.Set("ai.key.openrouter", gotKey);
-                    _library.Secrets.Set("ai.apiKey", "");
                     if (!_library.Prefs.ConfiguredAiProviders.Contains("openrouter", StringComparer.OrdinalIgnoreCase))
                         _library.Prefs.ConfiguredAiProviders.Insert(0, "openrouter");
                     _library.SavePrefs();
@@ -332,8 +328,6 @@ public sealed partial class SettingsView
         keyBox.PasswordChanged += (_, _) =>
         {
             _library.Secrets.Set($"ai.key.{curPid}", keyBox.Password);
-            if (!string.IsNullOrEmpty(_library.Secrets.Get("ai.apiKey")))
-                _library.Secrets.Set("ai.apiKey", "");
             if (!string.IsNullOrWhiteSpace(keyBox.Password) && !_library.Prefs.ConfiguredAiProviders.Contains(curPid, StringComparer.OrdinalIgnoreCase))
             {
                 _library.Prefs.ConfiguredAiProviders.Add(curPid);
@@ -1583,7 +1577,7 @@ public sealed partial class SettingsView
                     _library.Sync.ResetRemoteCache();
                 }
             };
-            PageBodyStack.Children.Add(new FluentSettingsCard("文件夹", "网盘内同步目录（默认 yuyue；旧版数据在 语阅 可改填）", "folder", davFolder, dark: dark));
+            PageBodyStack.Children.Add(new FluentSettingsCard("文件夹", "网盘内同步目录（默认 yuyue）", "folder", davFolder, dark: dark));
 
             var checkDavBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("检查连接") };
             checkDavBtn.Click += async (_, _) =>
@@ -2000,7 +1994,6 @@ public sealed partial class SettingsView
 
         // flomo webhook + test export
         string curFlomo = _library.Secrets.Get("export.flomo.url");
-        if (string.IsNullOrWhiteSpace(curFlomo)) curFlomo = _library.Prefs.FlomoWebhookUrl ?? "";
         var flomoPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         var flomoBox = new TextBox
         {
@@ -2012,9 +2005,7 @@ public sealed partial class SettingsView
         flomoBox.TextChanged += (_, _) =>
         {
             string v = (flomoBox.Text ?? "").Trim();
-            _library.Prefs.FlomoWebhookUrl = v;
             _library.Secrets.Set("export.flomo.url", v);
-            _library.SavePrefs();
         };
         var flomoExportBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("发送") };
         flomoExportBtn.Click += async (_, _) =>
@@ -2204,10 +2195,9 @@ public sealed partial class SettingsView
     private long ComputeAudioCacheBytes()
     {
         long total = 0;
-        foreach (string sub in new[] { "cloud-voices", "drama-live", "tts-cache", "tmp" })
+        string dir = Path.Combine(_library.DataDir, "cloud-voices");
+        if (Directory.Exists(dir))
         {
-            string dir = Path.Combine(_library.DataDir, sub);
-            if (!Directory.Exists(dir)) continue;
             try
             {
                 foreach (var fi in new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories))
@@ -2220,10 +2210,9 @@ public sealed partial class SettingsView
 
     private void ClearAudioAndTempCaches()
     {
-        foreach (string sub in new[] { "cloud-voices", "drama-live", "tts-cache", "tmp" })
+        string dir = Path.Combine(_library.DataDir, "cloud-voices");
+        if (Directory.Exists(dir))
         {
-            string dir = Path.Combine(_library.DataDir, sub);
-            if (!Directory.Exists(dir)) continue;
             try
             {
                 foreach (var fi in new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories))

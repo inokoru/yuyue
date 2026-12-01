@@ -69,7 +69,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     {
         "single" => "single",
         "double" => "double",
-        "scroll" or "continuous" => "scroll",
+        "scroll" => "scroll",
         _ => "scroll",
     };
 
@@ -111,9 +111,9 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
 
         InitializeComponent();
 
-        string rawLayout = _library.Prefs.PdfBookLayouts.TryGetValue(bookId, out var savedLay) ? savedLay : _library.Prefs.PdfLayout;
+        string rawLayout = _library.Prefs.PdfBookLayouts.TryGetValue(bookId, out var savedLay) ? savedLay : "scroll";
         _layoutMode = NormalizeLayoutMode(rawLayout);
-        _nightMode = _library.Prefs.PdfNightBooks.Contains(bookId) || _library.Prefs.PdfNight;
+        _nightMode = _library.Prefs.PdfNightBooks.Contains(bookId);
         _currentPage = initialPage is uint p0
             ? (int)p0
             : (int)(_library.GetProgress(bookId)?.Position.Sentence ?? 0);

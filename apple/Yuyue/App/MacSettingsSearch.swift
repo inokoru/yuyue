@@ -426,9 +426,9 @@ enum SettingsSearchIndex {
             SettingsSearchItem(
                 anchor: .readingPageTurnAnimation,
                 title: String(localized: "翻页动画"),
-                detail: String(localized: "滑动、覆盖或无动画"),
+                detail: String(localized: "滑动、覆盖、仿真或无动画"),
                 section: nil,
-                keywords: ["page turn", "animation", "slide", "cover", "翻页动画", "滑动", "覆盖", "无动画"],
+                keywords: ["page turn", "animation", "slide", "cover", "curl", "simulation", "翻页动画", "滑动", "覆盖", "仿真", "仿真翻页", "无动画"],
                 isPopular: false
             ),
             SettingsSearchItem(

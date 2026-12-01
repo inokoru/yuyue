@@ -154,21 +154,7 @@ class BookCompanion(private val model: ReaderModel) {
         val baseCacheKey = listOf(scope.name.lowercase(), placeTag, quote ?: "", q).joinToString("|")
         val cacheKey = if (globalPrompt.isEmpty()) baseCacheKey else "$baseCacheKey|gp:${CompanionPrompts.globalPromptHash(globalPrompt)}"
         cache()[cacheKey]?.let { hit ->
-            val hitCtx = hit.context?.copy(fromLocalCache = true) ?: ContextInfo(
-                scope = scope.name.lowercase(),
-                queryKind = kind.name.lowercase(),
-                excerptCount = hit.sources.size,
-                excerptChars = 0,
-                quoteChars = quote?.length ?: 0,
-                historyTurns = earlier.size,
-                hasGlobalPrompt = globalPrompt.isNotEmpty(),
-                inputTokens = 0,
-                cachedTokens = 0,
-                outputTokens = 0,
-                estimated = false,
-                excerpts = emptyList(),
-                fromLocalCache = true,
-            )
+            val hitCtx = hit.context?.copy(fromLocalCache = true) ?: return@let
             turns[index] = turns[index].copy(answer = hit.copy(context = hitCtx))
             return
         }

@@ -1365,8 +1365,6 @@ private fun ContextDisclosure(
                             }
                         }
                     }
-                } else if (isCache) {
-                    Text(t("旧版缓存仅保存了回答与引用出处，不含完整发送片段明细。"), fontSize = 11.5.sp, color = YY.c.t3)
                 }
             }
         }

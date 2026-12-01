@@ -1431,7 +1431,7 @@
   "缩小字号 (Ctrl+滚轮)": "Decrease Font Size (Ctrl+Wheel)",
   "缩放": "Zoom",
   "缩短停顿": "Shorten Pauses",
-  "网盘内同步目录（默认 yuyue；旧版数据在 语阅 可改填）": "Sync folder inside WebDAV (default: yuyue; enter 语阅 for legacy data)",
+  "网盘内同步目录（默认 yuyue）": "Sync folder inside WebDAV (default: yuyue)",
   "置顶": "On Top",
   "置顶合集": "Pin Collection",
   "置顶迷你听书浮窗": "Always-on-Top Mini Player",

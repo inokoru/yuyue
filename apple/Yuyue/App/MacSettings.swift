@@ -1471,11 +1471,16 @@ private struct ReadingSettings: View {
                 if settings.mode == .paginated {
                     SettingsRow(String(localized: "翻页动画"), stackWhenNarrow: true) {
                         YYSegments(
-                            items: [(PageTurn.slide, String(localized: "滑动")), (.cover, String(localized: "覆盖")), (.none, String(localized: "无动画"))],
+                            items: [
+                                (PageTurn.slide, String(localized: "滑动")),
+                                (.cover, String(localized: "覆盖")),
+                                (.curl, String(localized: "仿真")),
+                                (.none, String(localized: "无动画")),
+                            ],
                             selection: Binding(get: { PageTurn.of(pageTurnRaw) }, set: { pageTurnRaw = $0.rawValue }),
                             small: true
                         )
-                        .frame(minWidth: 180).fixedSize()
+                        .frame(minWidth: 224).fixedSize()
                     }
                     .settingsAnchor(.readingPageTurnAnimation)
                     VStack(alignment: .leading, spacing: 10) {

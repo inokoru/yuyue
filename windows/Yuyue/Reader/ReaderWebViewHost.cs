@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 using Windows.Storage.Streams;
 using Yuyue.Core;
@@ -500,6 +501,29 @@ public sealed class ReaderWebViewHost : IDisposable
     /// <summary>Switches already-rendered translations between bilingual and translation-only without re-sending them.</summary>
     public Task SetTranslationOnlyAsync(bool only) =>
         CallAsync($"window.yy && window.yy.setTranslationOnly && window.yy.setTranslationOnly({(only ? "true" : "false")});");
+
+    /// <summary>
+    /// Captures the currently visible WebView2 page into an in-memory <see cref="BitmapImage"/>
+    /// for GPU-composited Cover/Curl page-turn overlays (zero disk I/O).
+    /// </summary>
+    public async Task<BitmapImage?> CapturePreviewBitmapAsync()
+    {
+        if (!_initialized || _webView.CoreWebView2 is null) return null;
+        try
+        {
+            using var mem = new InMemoryRandomAccessStream();
+            await _webView.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, mem);
+            if (mem.Size == 0) return null;
+            mem.Seek(0);
+            var bmp = new BitmapImage();
+            await bmp.SetSourceAsync(mem);
+            return bmp;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// Saves a PNG snapshot of the currently rendered page for instant-open preview (TECH.md §3).

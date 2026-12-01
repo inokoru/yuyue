@@ -338,8 +338,6 @@ object Feedback {
     fun clearDraft(context: Context) {
         draftGeneration.incrementAndGet()
         Prefs.set(DRAFT_KEY, null)
-        Prefs.set("feedback.queue", null)
-        Prefs.set("feedback.email", null)
         synchronized(draftWriteLock) { draftDir(context).deleteRecursively() }
     }
 

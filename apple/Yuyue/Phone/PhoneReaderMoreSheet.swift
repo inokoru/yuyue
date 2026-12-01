@@ -481,7 +481,8 @@ struct PhoneReaderMoreSheet: View {
         let turns: [(PageTurn, String)] = [
             (.slide, String(localized: "滑动")),
             (.cover, String(localized: "覆盖")),
-            (.none, String(localized: "无动画")),
+            (.curl, String(localized: "仿真")),
+            (.none, String(localized: "无")),
         ]
         return VStack(spacing: 0) {
             HStack(spacing: 8) {

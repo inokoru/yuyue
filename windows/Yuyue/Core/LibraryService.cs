@@ -33,13 +33,11 @@ public sealed class DevicePrefs
     public double CoverWidth { get; set; } = 118.0;
     public bool ShowProgress { get; set; } = true;
     public bool TwoColumns { get; set; } = true;
-    public bool ReopenLast { get; set; } = false;
     public bool KeepAwakeWhileListening { get; set; } = true;
     public bool AutoCheckUpdates { get; set; } = true;
     public string UiLanguage { get; set; } = "system"; // system | zh-Hans | zh-Hant | en
     public string WatchedFolder { get; set; } = "";
     public string ObsidianFolder { get; set; } = "";
-    public bool ObsidianExportOn { get; set; } = true;
     public List<string> PinnedCollectionIds { get; set; } = [];
 
     // 外文阅读偏好（对齐 MacForeignSettings 默认值）
@@ -50,9 +48,8 @@ public sealed class DevicePrefs
     public string ForeignAccent { get; set; } = "uk"; // uk | us
     public bool ForeignMarkVocab { get; set; } = true;
     public bool ForeignGlossEnabled { get; set; } = true;
-    public byte GlossLevel { get; set; } = 3; // 2=四级, 3=六级, 4=考研, 5=雅思, 6=GRE (0=兼容旧版关闭)
+    public byte GlossLevel { get; set; } = 3; // 2=四级, 3=六级, 4=考研, 5=雅思, 6=GRE
     public bool GlossVocabOnly { get; set; } = false;
-    public Dictionary<string, bool> BookTranslationsActive { get; set; } = new();
     public Dictionary<string, string> BookTranslateModes { get; set; } = new(); // off | bilingual | only（对齐 macOS TranslateMode）
 
     // 阅读窗口亮度与护眼柔光（对齐 MacReaderBrightness）
@@ -60,27 +57,23 @@ public sealed class DevicePrefs
     public double ReaderBrightness { get; set; } = 0.72;
     public bool ReaderEyeCare { get; set; } = false;
 
-    // 沉浸阅读偏好（对齐 MacSettings ReadingSettings）
-    public bool ImmersiveAutoEnter { get; set; } = false;
-    public bool ImmersiveKeepLine { get; set; } = true;
-    public bool ImmersiveHideMarks { get; set; } = false;
-    public bool ImmersiveHideHints { get; set; } = true;
-    public bool ImmersiveNoAnimation { get; set; } = true;
-
-    // 翻页音效偏好（对齐 macOS PageTurnPrefs）
+    // 翻页动画与翻页音效偏好（对齐 macOS / Android PageTurnPrefs）
+    public string PageTurnAnimation { get; set; } = "slide"; // slide | cover | curl | none
     public bool PageTurnSound { get; set; } = false;
     public string PageTurnSoundStyle { get; set; } = "softPaper";
     public double PageTurnSoundVolume { get; set; } = 0.60;
 
+    public Yuyue.Reader.PageTurnStyle EffectivePageTurnStyle() =>
+        Yuyue.Reader.PageTurnStyleHelper.Parse(PageTurnAnimation);
+
+    public void SetPageTurnStyle(Yuyue.Reader.PageTurnStyle style) =>
+        PageTurnAnimation = Yuyue.Reader.PageTurnStyleHelper.Key(style);
+
     // PDF 阅读偏好（按书保存对齐 PdfModel.swift）
-    public string PdfLayout { get; set; } = "scroll"; // scroll | single | double
-    public bool PdfNight { get; set; } = false;
     public Dictionary<string, string> PdfBookLayouts { get; set; } = new();
     public HashSet<string> PdfNightBooks { get; set; } = new();
 
-    // 书架与系统偏好（对齐 MacShelfView & MacSettings）
-    public bool ShelfSidebarShown { get; set; } = true;
-    public HashSet<string> ClosedSidebarGroups { get; set; } = new();
+    // 系统偏好
     public bool AutoLaunchOnLogin { get; set; } = false;
     public string UpdateChannel { get; set; } = "stable"; // stable | beta
 
@@ -102,7 +95,6 @@ public sealed class DevicePrefs
     public HashSet<string> CloudVoiceEnabled { get; set; } = new();
     public HashSet<string> CloudVoiceDismissed { get; set; } = new();
     public bool AiTierRoutingEnabled { get; set; } = true;
-    public bool DramaCloudSaveNarrator { get; set; } = true;
     public long AiDailyLlmTokenCap { get; set; } = 0; // 0 = unlimited
     public long AiDailyTtsCharCap { get; set; } = 0;  // 0 = unlimited
     public Dictionary<string, string> AiProviderFastModels { get; set; } = new();
@@ -110,29 +102,17 @@ public sealed class DevicePrefs
     public string LastHighlightStyle { get; set; } = "Yellow";
     public bool GlobalEinkMode { get; set; } = false;
     public bool GlobalEinkGray { get; set; } = true;
-    public double SettingsInspectorWidth { get; set; } = 304.0;
-    public string SettingsLastPage { get; set; } = "general";
     public double ReaderPanelWidth { get; set; } = 320.0;
-    public int ReaderWindowWidth { get; set; } = 1080;
-    public int ReaderWindowHeight { get; set; } = 740;
-    public int ShelfWindowWidth { get; set; } = 1040;
-    public int ShelfWindowHeight { get; set; } = 720;
-    public int SettingsWindowWidth { get; set; } = 1020;
-    public int SettingsWindowHeight { get; set; } = 640;
-    public int AudiobookWindowWidth { get; set; } = 960;
-    public int AudiobookWindowHeight { get; set; } = 640;
-    public string ReaderLastPanel { get; set; } = "";
     public string BooksSort { get; set; } = "recent";
     public string CollectionSort { get; set; } = "custom";
     public double AudiobookRate { get; set; } = 1.0;
-    public string QuoteShareLook { get; set; } = "paper";
-    public string QuoteShareShape { get; set; } = "card";
+    public string QuoteShareLook { get; set; } = "cover";
+    public string QuoteShareShape { get; set; } = "tall";
     public bool QuoteShareIncludeThought { get; set; } = true;
     public HashSet<string> DismissedTxtDoubtBooks { get; set; } = new();
     public HashSet<string> FinishedPromptedBooks { get; set; } = new();
     public bool FeedbackAttachInfo { get; set; } = true;
     public List<string> FeedbackDraftFiles { get; set; } = [];
-    public HashSet<string> RemoteAcquiredUrls { get; set; } = new();
     public Dictionary<string, string> RemoteAcquiredBooks { get; set; } = new();
     public Dictionary<string, float> AudiobookLoudnessGain { get; set; } = new();
     public Dictionary<string, string> SyncCompanionSeenTags { get; set; } = new();
@@ -156,14 +136,9 @@ public sealed class DevicePrefs
     }
 
     // 笔记导出目标偏好（Obsidian / Notion / flomo / 新枝）
-    public bool NotionExportOn { get; set; } = false;
     public string NotionPageId { get; set; } = "";
     public string NotionPageTitle { get; set; } = "";
     public Dictionary<string, string> NotionBookPageIds { get; set; } = new();
-    public bool FlomoExportOn { get; set; } = false;
-    public string FlomoWebhookUrl { get; set; } = "";
-    public bool XinzhiExportOn { get; set; } = false;
-    public string XinzhiConnected { get; set; } = "";
     public Dictionary<string, Dictionary<string, int>> ExportSentHashes { get; set; } = new();
     public Dictionary<string, string> ExportLastSummary { get; set; } = new();
 
@@ -175,7 +150,6 @@ public sealed class DevicePrefs
     public ulong? UpdateCheckedBuild { get; set; }
     public string FeedbackDraftText { get; set; } = "";
     public Dictionary<string, long[]> SleepReturnSpots { get; set; } = new();
-    public Dictionary<string, string> AudiobookPairOverrides { get; set; } = new();
     public string RemoteSourcesJson { get; set; } = "";
     public string PodcastStudioVoiceStyle { get; set; } = "studio-duo-zh";
     public Dictionary<string, bool> PodcastRememberedVoices { get; set; } = new();
@@ -220,8 +194,7 @@ public sealed class DevicePrefs
     public string CompanionGlobalPrompt { get; set; } = "";
     public string CompanionSelectionAction { get; set; } = "";
 
-    // 笔记页与背景白噪音偏好（对齐 MacNotesView & SoundLibrary）
-    public bool NotesCoversOnly { get; set; } = false;
+    // 背景白噪音偏好（对齐 SoundLibrary）
     public string AmbientSoundId { get; set; } = ""; // "" | rain | fire | stream | night | cafe | wind
     public double AmbientSoundVolume { get; set; } = 0.25;
 

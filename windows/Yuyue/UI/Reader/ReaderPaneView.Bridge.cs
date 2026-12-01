@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.System;
@@ -48,6 +49,9 @@ public sealed partial class ReaderPaneView
     partial void TocProbeOnDecorated();
     partial void TocProbeOnInitialReady();
 
+    private bool IsPageTurnReducedMotion =>
+        _library.Prefs.GlobalEinkMode || _library.Prefs.EffectivePageTurnStyle() == PageTurnStyle.None;
+
     private PageGeometry BuildGeometry()
     {
         double width = BookStage.ActualWidth > 0 ? BookStage.ActualWidth : 940;
@@ -66,12 +70,19 @@ public sealed partial class ReaderPaneView
             Top: 28,
             Bottom: 28,
             Columns: cols,
-            ReducedMotion: _library.Prefs.ImmersiveNoAnimation || _library.Prefs.GlobalEinkMode);
+            ReducedMotion: IsPageTurnReducedMotion);
     }
 
-    private void LoadSection(uint section, bool forceReload = false, int? continuousCarry = null, bool syncAudio = false)
+    private void LoadSection(uint section, bool forceReload = false, int? continuousCarry = null, bool syncAudio = false, bool keepPageTurnOverlay = false)
     {
         ++_sectionNavigation;
+        if (!keepPageTurnOverlay)
+        {
+            ++_pageTurnToken;
+            _pageTurnOverlay.Cancel();
+        }
+        if (forceReload)
+            _pageTurnOverlay.InvalidateSnapshots();
         if (_pendingTocTarget is { } target && target.Section != section)
             _pendingTocTarget = null;
         _pendingContinuousCarry = continuousCarry;
@@ -156,6 +167,7 @@ public sealed partial class ReaderPaneView
 
     private void PushGeometryToReader()
     {
+        _pageTurnOverlay.InvalidateSnapshots();
         if (!_pager.IsInitialized) return;
         var g = BuildGeometry();
         _ = _pager.ApplySettingsAllAsync(new
@@ -307,6 +319,7 @@ public sealed partial class ReaderPaneView
 
     private async Task ApplySectionBubblesAsync()
     {
+        _pageTurnOverlay.InvalidateSnapshots();
         uint targetSection = _currentSection;
         try
         {
@@ -378,9 +391,9 @@ public sealed partial class ReaderPaneView
                 else
                     await host.SetVocabAsync([]);
 
-                if (_library.Prefs.ForeignGlossEnabled && (_library.Prefs.GlossLevel > 0 || _library.Prefs.GlossVocabOnly))
+                if (_library.Prefs.ForeignGlossEnabled)
                 {
-                    byte lvl = _library.Prefs.GlossLevel > 0 ? _library.Prefs.GlossLevel : (byte)3;
+                    byte lvl = Math.Clamp(_library.Prefs.GlossLevel, (byte)2, (byte)6);
                     bool vocabularyOnly = _library.Prefs.GlossVocabOnly;
                     var glosses = await Task.Run(() => _library.GetGlosses(_bookId, section, lvl, vocabularyOnly));
                     await host.SetGlossesAsync(glosses);
@@ -416,12 +429,14 @@ public sealed partial class ReaderPaneView
     private async Task RefreshSectionOverlaysAsync()
     {
         if (!_pager.IsInitialized) return;
+        _pageTurnOverlay.InvalidateSnapshots();
         await DecorateSectionHostAsync(_pager.Current, _currentSection);
     }
 
     public async Task RefreshColorLayersAsync()
     {
         if (_disposed || !_pager.IsInitialized) return;
+        _pageTurnOverlay.InvalidateSnapshots();
         await _pager.ForEachReadySlotAsync(async (host, sec) =>
         {
             try
@@ -911,7 +926,7 @@ public sealed partial class ReaderPaneView
     private Task ScrollLinesAsync(bool down)
     {
         if (!_pager.IsInitialized) return Task.CompletedTask;
-        string behavior = (_library.Prefs.ImmersiveNoAnimation || _library.Prefs.GlobalEinkMode) ? "auto" : "smooth";
+        string behavior = IsPageTurnReducedMotion ? "auto" : "smooth";
         int delta = down ? 120 : -120;
         return _pager.Current.CallAsync($"window.scrollBy({{ top: {delta}, behavior: '{behavior}' }});");
     }
@@ -919,11 +934,14 @@ public sealed partial class ReaderPaneView
     private async Task JumpToPageAsync(int page)
     {
         if (!_pager.IsInitialized || _disposed) return;
+        ++_pageTurnToken;
+        _pageTurnOverlay.Cancel();
         int clamped = Math.Clamp(page, 0, Math.Max(0, (_layout?.PageCount ?? 1) - 1));
         _autoTurnTargetPage = clamped;
         _currentPage = clamped;
         _currentSentence = _layout?.FirstSentenceOn(clamped) ?? _currentSentence;
-        await _pager.Current.ScrollToPageAsync(clamped, animated: !_library.Prefs.ImmersiveNoAnimation);
+        bool smoothJump = !IsPageTurnReducedMotion && _library.Prefs.EffectivePageTurnStyle() == PageTurnStyle.Slide;
+        await _pager.Current.ScrollToPageAsync(clamped, animated: smoothJump);
         if (_disposed) return;
         UpdateHeaderAndStatus();
         SaveCurrentProgress();
@@ -945,7 +963,20 @@ public sealed partial class ReaderPaneView
             _autoTurnTargetPage = null;
             _ttsFollowPage = false;
         }
-        bool moved = await host.TurnPageAsync(forward, animated: !_library.Prefs.ImmersiveNoAnimation);
+
+        PageTurnStyle turnStyle = _library.Prefs.EffectivePageTurnStyle();
+        bool useOverlay = _settings.Mode == LayoutMode.Paginated
+            && !_library.Prefs.GlobalEinkMode
+            && turnStyle is PageTurnStyle.Cover or PageTurnStyle.Curl;
+        if (useOverlay)
+        {
+            await TurnWithOverlayAsync(forward, turnStyle, readingAloud, host, navigation);
+            return;
+        }
+
+        ++_pageTurnToken;
+        _pageTurnOverlay.Cancel();
+        bool moved = await host.TurnPageAsync(forward, animated: !IsPageTurnReducedMotion);
         if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return;
         if (moved)
         {
@@ -962,6 +993,214 @@ public sealed partial class ReaderPaneView
             _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
             MoveToPreviousSection(joinAtEnd: true);
         }
+    }
+
+    private async Task TurnWithOverlayAsync(
+        bool forward,
+        PageTurnStyle style,
+        bool readingAloud,
+        ReaderWebViewHost host,
+        long navigation)
+    {
+        long token = ++_pageTurnToken;
+        _pageTurnOverlay.Cancel();
+
+        double w = BookStage.ActualWidth;
+        double h = BookStage.ActualHeight;
+        if (w <= 1 || h <= 1)
+        {
+            bool fallbackMoved = await host.TurnPageAsync(forward, animated: false);
+            if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return;
+            if (fallbackMoved)
+                _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
+            else if (forward)
+            {
+                if (_library.NextSection(_bookId, _currentSection) is not null)
+                    _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
+                MoveToNextSection();
+            }
+            else if (_library.PreviousSection(_bookId, _currentSection) is not null)
+            {
+                _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
+                MoveToPreviousSection(joinAtEnd: true);
+            }
+            return;
+        }
+
+        int totalPages = Math.Max(1, _layout?.PageCount ?? 1);
+        int fromPage = Math.Clamp(_currentPage, 0, totalPages - 1);
+        uint fromSection = _currentSection;
+        int candidatePage = fromPage + (forward ? 1 : -1);
+        bool sameSection = candidatePage >= 0 && candidatePage < totalPages;
+
+        uint? neighborSection = null;
+        int neighborPageCount = 0;
+        if (!sameSection)
+        {
+            neighborSection = forward
+                ? _library.NextSection(_bookId, fromSection)
+                : _library.PreviousSection(_bookId, fromSection);
+            if (neighborSection is null)
+            {
+                if (forward) _ = MaybeOfferFinishedSheetAsync();
+                return;
+            }
+            if (!_pager.TryGetPreloadedPageCount(neighborSection.Value, out neighborPageCount))
+            {
+                _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
+                if (forward) MoveToNextSection();
+                else MoveToPreviousSection(joinAtEnd: true);
+                return;
+            }
+        }
+
+        var outgoing = await host.CapturePreviewBitmapAsync();
+        if (_disposed || token != _pageTurnToken || navigation != _sectionNavigation || host != _pager.Current)
+            return;
+
+        if (outgoing is null)
+        {
+            bool movedNoShot = await host.TurnPageAsync(forward, animated: false);
+            if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return;
+            if (movedNoShot)
+                _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
+            else if (forward)
+            {
+                if (_library.NextSection(_bookId, _currentSection) is not null)
+                    _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
+                MoveToNextSection();
+            }
+            else if (_library.PreviousSection(_bookId, _currentSection) is not null)
+            {
+                _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
+                MoveToPreviousSection(joinAtEnd: true);
+            }
+            return;
+        }
+
+        _pageTurnOverlay.StoreSnapshot(fromSection, fromPage, w, h, outgoing);
+        Color paperBg = CurrentPaperChrome?.PaperBg ?? Color.FromArgb(255, 250, 248, 244);
+
+        if (forward)
+        {
+            if (sameSection)
+            {
+                bool moved = await host.TurnPageAsync(forward: true, animated: false);
+                if (_disposed || token != _pageTurnToken || navigation != _sectionNavigation || host != _pager.Current)
+                    return;
+                if (!moved)
+                {
+                    if (_library.NextSection(_bookId, fromSection) is uint nextSec && _pager.TryGetPreloadedPageCount(nextSec, out _))
+                    {
+                        _pendingEndOfSection = false;
+                        LoadSection(nextSec, keepPageTurnOverlay: true);
+                    }
+                    else
+                    {
+                        if (_library.NextSection(_bookId, fromSection) is not null)
+                            _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
+                        MoveToNextSection();
+                        return;
+                    }
+                }
+            }
+            else if (neighborSection is uint nextSec)
+            {
+                _pendingEndOfSection = false;
+                LoadSection(nextSec, keepPageTurnOverlay: true);
+            }
+
+            if (style == PageTurnStyle.Curl)
+                _pageTurnOverlay.PlayCurl(forward: true, curlImage: outgoing, underImage: null, paperBackground: paperBg, width: w, height: h);
+            else
+                _pageTurnOverlay.PlayCover(forward: true, movingImage: outgoing, underImage: null, width: w, height: h);
+            _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
+            return;
+        }
+
+        // Backward turn: freeze viewport on outgoing page before jumping WebView2 backward (zero flash).
+        uint targetSection = sameSection ? fromSection : neighborSection!.Value;
+        int targetPage = sameSection ? candidatePage : Math.Max(0, neighborPageCount - 1);
+        var cachedIncoming = _pageTurnOverlay.TryGetSnapshot(targetSection, targetPage, w, h);
+        _pageTurnOverlay.Freeze(outgoing, w, h);
+
+        bool crossedSection = !sameSection;
+        if (sameSection)
+        {
+            bool moved = await host.TurnPageAsync(forward: false, animated: false);
+            if (_disposed || token != _pageTurnToken || navigation != _sectionNavigation || host != _pager.Current)
+            {
+                if (!_disposed && token == _pageTurnToken) _pageTurnOverlay.Cancel();
+                return;
+            }
+            if (!moved)
+            {
+                if (_library.PreviousSection(_bookId, fromSection) is uint prevSec && _pager.TryGetPreloadedPageCount(prevSec, out int prevCount))
+                {
+                    crossedSection = true;
+                    targetSection = prevSec;
+                    targetPage = Math.Max(0, prevCount - 1);
+                    cachedIncoming = _pageTurnOverlay.TryGetSnapshot(targetSection, targetPage, w, h);
+                    _pendingEndOfSection = true;
+                    LoadSection(prevSec, keepPageTurnOverlay: true);
+                }
+                else
+                {
+                    _pageTurnOverlay.Cancel();
+                    if (_library.PreviousSection(_bookId, fromSection) is not null)
+                        _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
+                    MoveToPreviousSection(joinAtEnd: true);
+                    return;
+                }
+            }
+        }
+        else if (neighborSection is uint prevSec)
+        {
+            _pendingEndOfSection = true;
+            LoadSection(prevSec, keepPageTurnOverlay: true);
+        }
+
+        BitmapImage? incoming = cachedIncoming;
+        if (incoming is null)
+        {
+            try
+            {
+                if (crossedSection)
+                {
+                    for (int attempt = 0; attempt < 8; attempt++)
+                    {
+                        if (_disposed || token != _pageTurnToken) return;
+                        if (_pager.CurrentSection == targetSection && _pager.CurrentIsReady) break;
+                        await Task.Delay(16);
+                    }
+                }
+                if (_disposed || token != _pageTurnToken || !_pager.IsInitialized) return;
+                await _pager.Current.CallAsync("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(0))))");
+                if (_disposed || token != _pageTurnToken || !_pager.IsInitialized) return;
+                incoming = await _pager.Current.CapturePreviewBitmapAsync();
+                if (_disposed || token != _pageTurnToken) return;
+                if (incoming is not null)
+                    _pageTurnOverlay.StoreSnapshot(targetSection, targetPage, w, h, incoming);
+            }
+            catch
+            {
+                incoming = null;
+            }
+        }
+
+        if (_disposed || token != _pageTurnToken) return;
+        if (incoming is null)
+        {
+            _pageTurnOverlay.Cancel();
+            _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
+            return;
+        }
+
+        if (style == PageTurnStyle.Curl)
+            _pageTurnOverlay.PlayCurl(forward: false, curlImage: incoming, underImage: outgoing, paperBackground: paperBg, width: w, height: h);
+        else
+            _pageTurnOverlay.PlayCover(forward: false, movingImage: incoming, underImage: outgoing, width: w, height: h);
+        _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
     }
 
     private void MoveToNextSection()
@@ -1938,7 +2177,10 @@ public sealed partial class ReaderPaneView
         }
 
         if (results.Count > 0 && !cts.IsCancellationRequested && !_disposed && _currentSection == targetSec && _translationsActive)
+        {
+            _pageTurnOverlay.InvalidateSnapshots();
             await _pager.Current.SetTranslationsAsync(results, _translateOnly);
+        }
 
         if (uncached.Count == 0) return;
         if (!_library.Companion.IsConfigured)
@@ -1999,7 +2241,10 @@ public sealed partial class ReaderPaneView
 
                 SaveTranslationCache(cache);
                 if (!cts.IsCancellationRequested && !_disposed && _translationsActive && _currentSection == targetSec)
+                {
+                    _pageTurnOverlay.InvalidateSnapshots();
                     await _pager.Current.SetTranslationsAsync(results.OrderBy(x => x.Last), _translateOnly);
+                }
             }
             catch (OperationCanceledException) { break; }
             catch

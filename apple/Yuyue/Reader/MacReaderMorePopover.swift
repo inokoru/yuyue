@@ -308,6 +308,7 @@ struct MacReaderMorePopover: View {
         let turns: [(PageTurn, String)] = [
             (.slide, String(localized: "滑动")),
             (.cover, String(localized: "覆盖")),
+            (.curl, String(localized: "仿真")),
             (.none, String(localized: "无")),
         ]
         return HStack(spacing: 8) {

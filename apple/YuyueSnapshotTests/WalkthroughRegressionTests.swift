@@ -395,7 +395,7 @@ struct WalkthroughRegressionTests {
         let titledCmd = CompanionCommand.customCommands(from: titled).first
         #expect(titledCmd?.title == "深度精读")
 
-        // Legacy persisted JSON without `title` decodes cleanly.
+        // Persisted v0.1.0–v0.1.10 JSON without `title` must keep decoding cleanly.
         let legacyData = #"[{"id":"old","command":"ask1","prompt":"老提问"}]"#.data(using: .utf8)!
         let decodedLegacy = try! JSONDecoder().decode([CompanionPrompts.Item].self, from: legacyData)
         #expect(decodedLegacy.first?.title == "")
@@ -1125,6 +1125,75 @@ struct WalkthroughRegressionTests {
         #expect(throws: CustomSoundError.silentOrEmpty) {
             _ = try CustomPageTurnSounds.trimAndNormalize(samples: silent, sampleRate: sr)
         }
+    }
+
+    @Test func `page turn curl enum and Bezier geometry preserve spine, reflection, and continuity invariants`() {
+        #expect(PageTurn.allCases == [.slide, .cover, .curl, .none])
+        #expect(PageTurn.of("curl") == .curl)
+        #expect(PageTurn.of("unknown") == .slide)
+
+        let w: CGFloat = 400
+        let h: CGFloat = 800
+
+        // Corner classification across vertical thirds.
+        #expect(PageCurlMath.corner(forStartY: 120, height: h) == .topRight)
+        #expect(PageCurlMath.corner(forStartY: 400, height: h) == .horizontal)
+        #expect(PageCurlMath.corner(forStartY: 680, height: h) == .bottomRight)
+
+        // Flat (progress == 0) and complete (progress == 1) endpoints.
+        let flat = PageCurlMath.solve(width: w, height: h, touchX: w, touchY: h, corner: .bottomRight)
+        #expect(flat.isFlat)
+        #expect(!flat.isComplete)
+
+        let complete = PageCurlMath.solve(
+            width: w,
+            height: h,
+            touchX: w - w * PageCurlMath.fullTravelFactor,
+            touchY: h,
+            corner: .bottomRight
+        )
+        #expect(complete.isComplete)
+        #expect(!complete.isFlat)
+
+        // Diagonal curl invariants: spine-bound `c.x >= 0`, rigid reflection `f -> a`, fold fixed, det == -1.
+        let diag = PageCurlMath.solve(width: w, height: h, touchX: 200, touchY: 620, corner: .bottomRight)
+        #expect(!diag.isFlat && !diag.isComplete && !diag.isHorizontal)
+        #expect(diag.c.x >= -0.01)
+        let det = diag.reflection.a * diag.reflection.d - diag.reflection.b * diag.reflection.c
+        #expect(abs(det + 1) < 1e-4)
+        let reflectedF = diag.f.applying(diag.reflection)
+        #expect(hypot(reflectedF.x - diag.a.x, reflectedF.y - diag.a.y) < 1e-2)
+        let reflectedE = diag.e.applying(diag.reflection)
+        #expect(hypot(reflectedE.x - diag.e.x, reflectedE.y - diag.e.y) < 1e-2)
+        #expect(diag.flapDepth > 10)
+        #expect(diag.castShadowWidth > 4)
+
+        // Extreme upward pull stays bound to the left spine (`c.x >= 0`).
+        let extreme = PageCurlMath.solve(width: w, height: h, touchX: 40, touchY: 120, corner: .bottomRight)
+        #expect(extreme.c.x >= -0.01)
+
+        // Top-right corner is exact vertical mirror of bottom-right corner.
+        let topDiag = PageCurlMath.solve(width: w, height: h, touchX: 200, touchY: h - 620, corner: .topRight)
+        #expect(abs(topDiag.a.x - diag.a.x) < 1e-3)
+        #expect(abs((h - topDiag.a.y) - diag.a.y) < 1e-3)
+        #expect(abs((h - topDiag.d.y) - diag.d.y) < 1e-3)
+
+        // Horizontal roll tracks finger 1:1 (`delta = 200` -> `foldX = W - 200`).
+        let horizPt = PageCurlMath.dragTouchPoint(
+            startX: 350, currentX: 150, currentY: 400,
+            width: w, height: h, forward: true, corner: .horizontal
+        )
+        let horiz = PageCurlMath.solve(width: w, height: h, touchX: horizPt.x, touchY: horizPt.y, corner: .horizontal)
+        #expect(horiz.isHorizontal)
+        #expect(abs(horiz.foldX - 200) < 0.5)
+
+        // Tap arc sweeps cleanly from flat to complete with monotonic progress.
+        let tapStart = PageCurlMath.tapTouchPoint(progress: 0, width: w, height: h)
+        let tapMid = PageCurlMath.tapTouchPoint(progress: 0.4, width: w, height: h)
+        let tapEnd = PageCurlMath.tapTouchPoint(progress: 1, width: w, height: h)
+        #expect(PageCurlMath.solve(width: w, height: h, touchX: tapStart.x, touchY: tapStart.y, corner: .bottomRight).isFlat)
+        #expect(!PageCurlMath.solve(width: w, height: h, touchX: tapMid.x, touchY: tapMid.y, corner: .bottomRight).isHorizontal)
+        #expect(PageCurlMath.solve(width: w, height: h, touchX: tapEnd.x, touchY: tapEnd.y, corner: .bottomRight).isComplete)
     }
 
     @MainActor @Test func `shelf filter round-trips storage key and falls back when collection is missing`() {

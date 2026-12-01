@@ -1106,8 +1106,6 @@ struct YYButtonStyle: ButtonStyle {
     var hint: String? = nil
     /// Full 3-stage Save state (`idle → saving → saved`).
     var savePhase: YYSavePhase? = nil
-    /// Legacy boolean shorthand for in-place Save buttons (`true` → `.saved`, `false` → `.idle`).
-    var saved: Bool? = nil
     var savedTitle: String = String(localized: "已保存")
 
     func makeBody(configuration: Configuration) -> some View {
@@ -1120,7 +1118,6 @@ struct YYButtonStyle: ButtonStyle {
             ink: ink,
             hint: hint,
             savePhase: savePhase,
-            saved: saved,
             savedTitle: savedTitle
         )
     }
@@ -1135,7 +1132,6 @@ private struct YYPillButton: View {
     var ink: Color?
     var hint: String?
     var savePhase: YYSavePhase?
-    var saved: Bool?
     var savedTitle: String
     @Environment(\.isEnabled) private var enabled
     @Environment(\.colorScheme) private var scheme
@@ -1146,11 +1142,7 @@ private struct YYPillButton: View {
     private static let surfaceCurve = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.18)
     private static let stageCurve = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.19)
 
-    private var resolvedStage: YYSavePhase? {
-        if let savePhase { return savePhase }
-        if let saved { return saved ? .saved : .idle }
-        return nil
-    }
+    private var resolvedStage: YYSavePhase? { savePhase }
 
     private var isSavedSurface: Bool {
         kind == .saved || resolvedStage == .saved

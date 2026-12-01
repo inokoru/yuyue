@@ -1,10 +1,12 @@
 using System.Net.Http.Headers;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Windows.Media.MediaProperties;
 using Windows.Media.Transcoding;
 using Windows.Storage;
+using Windows.Storage.Streams;
 using Yuyue.Core;
 
 namespace Yuyue.Speech;
@@ -624,26 +626,9 @@ public sealed class CloudVoiceService
     public static string NormalizeFreeVoiceId(string? voiceId, string? language = null)
     {
         string v = (voiceId ?? "").Trim();
-        if (string.Equals(v, "zh_baidu", StringComparison.OrdinalIgnoreCase) ||
-            v.StartsWith("zh_", StringComparison.OrdinalIgnoreCase) ||
-            v.StartsWith("zf_", StringComparison.OrdinalIgnoreCase) ||
-            v.StartsWith("zm_", StringComparison.OrdinalIgnoreCase))
-        {
-            return "zh_baidu";
-        }
-        if (string.Equals(v, "en_uk", StringComparison.OrdinalIgnoreCase) ||
-            v.StartsWith("bf_", StringComparison.OrdinalIgnoreCase) ||
-            v.StartsWith("bm_", StringComparison.OrdinalIgnoreCase))
-        {
-            return "en_uk";
-        }
-        if (string.Equals(v, "en_us", StringComparison.OrdinalIgnoreCase) ||
-            v.StartsWith("af_", StringComparison.OrdinalIgnoreCase) ||
-            v.StartsWith("am_", StringComparison.OrdinalIgnoreCase) ||
-            v is "0" or "1" or "2")
-        {
-            return "en_us";
-        }
+        if (string.Equals(v, "zh_baidu", StringComparison.OrdinalIgnoreCase)) return "zh_baidu";
+        if (string.Equals(v, "en_uk", StringComparison.OrdinalIgnoreCase)) return "en_uk";
+        if (string.Equals(v, "en_us", StringComparison.OrdinalIgnoreCase)) return "en_us";
         string lang = (language ?? "").Trim();
         if (lang.StartsWith("en-GB", StringComparison.OrdinalIgnoreCase)) return "en_uk";
         if (lang.StartsWith("en", StringComparison.OrdinalIgnoreCase)) return "en_us";
@@ -790,8 +775,6 @@ public sealed class CloudVoiceService
         string? compId = CompanionSharedProviderId(p);
         if (string.IsNullOrEmpty(compId)) return null;
         string k = _library.Secrets.Get($"ai.key.{compId}").Trim();
-        if (string.IsNullOrEmpty(k) && string.Equals(_library.Prefs.AiProvider, compId, StringComparison.OrdinalIgnoreCase))
-            k = _library.Secrets.Get("ai.apiKey").Trim();
         return string.IsNullOrEmpty(k) ? null : k;
     }
 
@@ -1296,24 +1279,20 @@ public sealed class CloudVoiceService
         }
 
         string cachePath = GetCacheFilePath(pKey, fullVoiceId, plain, act, readingsKey);
-        string legacyPath = GetLegacyCacheFilePath(pKey, fullVoiceId, plain, act, readingsKey);
-        foreach (string hit in new[] { cachePath, legacyPath })
+        if (File.Exists(cachePath))
         {
-            if (File.Exists(hit))
+            try
             {
-                try
+                byte[] cached = await File.ReadAllBytesAsync(cachePath, ct);
+                if (IsValidRiffWav(cached))
                 {
-                    byte[] cached = await File.ReadAllBytesAsync(hit, ct);
-                    if (IsValidRiffWav(cached))
-                    {
-                        try { File.SetLastWriteTimeUtc(hit, DateTime.UtcNow); } catch { }
-                        if (IsPaidCloud(provider)) _library.Usage.RecordTts(plain.Length, cached: true);
-                        return cached;
-                    }
-                    try { File.Delete(hit); } catch { }
+                    try { File.SetLastWriteTimeUtc(cachePath, DateTime.UtcNow); } catch { }
+                    if (IsPaidCloud(provider)) _library.Usage.RecordTts(plain.Length, cached: true);
+                    return cached;
                 }
-                catch { }
+                try { File.Delete(cachePath); } catch { }
             }
+            catch { }
         }
 
         return await CoalesceFetchAsync(cachePath, async sharedCt =>
@@ -1666,7 +1645,37 @@ public sealed class CloudVoiceService
         string ext = SniffExt(data, "wav");
         if (ext == "wav") return data;
 
-        // Decode MP3/OGG/FLAC returned by a provider into 24 kHz mono 16-bit PCM WAV via Windows Media Foundation
+        var profile = new MediaEncodingProfile
+        {
+            Audio = AudioEncodingProperties.CreatePcm(24_000, 1, 16),
+            Container = new ContainerEncodingProperties { Subtype = MediaEncodingSubtypes.Wave },
+        };
+
+        // Fast path: in-memory stream transcode via Windows Media Foundation (zero temp files / StorageFile IPC)
+        try
+        {
+            using var inStream = new InMemoryRandomAccessStream();
+            await inStream.WriteAsync(data.AsBuffer()).AsTask(ct);
+            inStream.Seek(0);
+            using var outStream = new InMemoryRandomAccessStream();
+            var transcoder = new MediaTranscoder();
+            var prep = await transcoder.PrepareStreamTranscodeAsync(inStream, outStream, profile);
+            if (prep.CanTranscode)
+            {
+                await prep.TranscodeAsync().AsTask(ct);
+                if (outStream.Size > 44)
+                {
+                    outStream.Seek(0);
+                    byte[] decoded = new byte[outStream.Size];
+                    await outStream.ReadAsync(decoded.AsBuffer(), (uint)decoded.Length, InputStreamOptions.None).AsTask(ct);
+                    return decoded;
+                }
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { }
+
+        // Fallback: temp-file transcode for codecs requiring file-backed demuxers
         string tmpDir = Path.Combine(Path.GetTempPath(), "yuyue-tts-decode");
         Directory.CreateDirectory(tmpDir);
         string id = Guid.NewGuid().ToString("N");
@@ -1678,11 +1687,6 @@ public sealed class CloudVoiceService
             var src = await StorageFile.GetFileFromPathAsync(inFile);
             var folder = await StorageFolder.GetFolderFromPathAsync(tmpDir);
             var dst = await folder.CreateFileAsync($"{id}.wav", CreationCollisionOption.ReplaceExisting);
-            var profile = new MediaEncodingProfile
-            {
-                Audio = AudioEncodingProperties.CreatePcm(24_000, 1, 16),
-                Container = new ContainerEncodingProperties { Subtype = MediaEncodingSubtypes.Wave },
-            };
             var transcoder = new MediaTranscoder();
             var prep = await transcoder.PrepareFileTranscodeAsync(src, dst, profile);
             if (!prep.CanTranscode) return data;
@@ -1980,19 +1984,12 @@ public sealed class CloudVoiceService
     }
 
     private bool HasCached(string providerKey, string fullVoiceId, string plainText, CloudVoiceActing act, string readings) =>
-        File.Exists(GetCacheFilePath(providerKey, fullVoiceId, plainText, act, readings))
-        || File.Exists(GetLegacyCacheFilePath(providerKey, fullVoiceId, plainText, act, readings));
+        File.Exists(GetCacheFilePath(providerKey, fullVoiceId, plainText, act, readings));
 
     private string GetCacheFilePath(string providerKey, string fullVoiceId, string plainText, CloudVoiceActing act, string readings)
     {
         string hex32 = ComputeCacheHash(fullVoiceId, plainText, act, readings);
         return Path.Combine(PersistentCacheDir, providerKey, $"{hex32}.wav");
-    }
-
-    private string GetLegacyCacheFilePath(string providerKey, string fullVoiceId, string plainText, CloudVoiceActing act, string readings)
-    {
-        string hex32 = ComputeCacheHash(fullVoiceId, plainText, act, readings);
-        return Path.Combine(_library.DataDir, "cache", "yuyue-voices", providerKey, $"{hex32}.wav");
     }
 
     private static string ComputeCacheHash(string fullVoiceId, string plainText, CloudVoiceActing act, string readings)

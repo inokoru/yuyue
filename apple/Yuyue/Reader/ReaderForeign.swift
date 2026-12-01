@@ -613,12 +613,9 @@ extension ReaderModel {
         }
         // 译 left on last time comes back only when it can run as it is: a book opening (or the app
         // restoring its windows) never puts the system's download sheet up unasked.
-        let savedMode: TranslateMode? = {
-            if let raw = UserDefaults.standard.string(forKey: translateModeKey), let m = TranslateMode(rawValue: raw) {
-                return m == .off ? nil : m
-            }
-            return UserDefaults.standard.bool(forKey: translateKey) ? .bilingual : nil
-        }()
+        let savedMode: TranslateMode? = UserDefaults.standard.string(forKey: translateModeKey)
+            .flatMap(TranslateMode.init(rawValue:))
+            .flatMap { $0 == .off ? nil : $0 }
         if let savedMode {
             let aiReady = (ForeignPrefs.aiTranslate || !isForeign) && CompanionConfig.current.isReady
             if aiReady {
@@ -691,7 +688,6 @@ extension ReaderModel {
         return (await translator.translate(texts), "zh-Hans")
     }
 
-    private var translateKey: String { "translate.\(bookID)" }
     private var translateModeKey: String { "translateMode.\(bookID)" }
 
     /// 生词本 words still being learned, for the dotted line.
@@ -712,7 +708,6 @@ extension ReaderModel {
         }
         translateMode = mode
         if mode != .off { lastActiveTranslateMode = mode }
-        UserDefaults.standard.set(mode != .off, forKey: translateKey)
         UserDefaults.standard.set(mode.rawValue, forKey: translateModeKey)
         pager.setTranslating(mode != .off, only: mode == .only)
     }

@@ -50,6 +50,22 @@ public sealed class ReaderPagerHost : IDisposable
     public SectionLayout? CurrentLayout => _current?.Layout;
 
     /// <summary>
+    /// Returns true when <paramref name="section"/> is already preloaded &amp; laid out in a neighbor slot,
+    /// exposing its page count for seamless cross-chapter Cover/Curl snapshot lookups.
+    /// </summary>
+    public bool TryGetPreloadedPageCount(uint section, out int pageCount)
+    {
+        var slot = _pool.FirstOrDefault(s => !ReferenceEquals(s, _current) && s.Section == section && s.IsReady && s.Layout is not null);
+        if (slot?.Layout is { } layout)
+        {
+            pageCount = layout.PageCount;
+            return true;
+        }
+        pageCount = 0;
+        return false;
+    }
+
+    /// <summary>
     /// Optional decorator invoked on preloaded neighbor slots right after <c>ApplySettingsAsync</c>
     /// so bubbles, marks, vocab, glosses, and cached translations settle before <c>IsReady</c> and <c>JoinAtEnd</c> page calculation.
     /// </summary>

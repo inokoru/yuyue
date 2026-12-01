@@ -146,6 +146,7 @@ import kotlin.math.sqrt
 enum class PageTurn(val key: String) {
     SLIDE("slide"),
     COVER("cover"),
+    CURL("curl"),
     NONE("none");
 
     companion object {

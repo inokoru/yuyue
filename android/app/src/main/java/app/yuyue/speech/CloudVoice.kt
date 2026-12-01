@@ -292,14 +292,11 @@ class CloudVoice(
     private fun cacheFile(text: String, ext: String = "mp3"): File =
         File(persistentCacheDir, "${provider.key}/${hashKey(text)}.$ext")
 
-    private fun legacyCacheFile(text: String): File =
-        File(cacheDir, "${provider.key}/${hashKey(text)}.wav")
-
     private fun hasCached(text: String): Boolean =
-        cacheCandidates(persistentCacheDir, cacheDir, provider.key, hashKey(text)).any { (file, _) -> file.exists() }
+        cacheCandidates(persistentCacheDir, provider.key, hashKey(text)).any { (file, _) -> file.exists() }
 
     private fun readCached(text: String): Speech? {
-        for ((file, ext) in cacheCandidates(persistentCacheDir, cacheDir, provider.key, hashKey(text))) {
+        for ((file, ext) in cacheCandidates(persistentCacheDir, provider.key, hashKey(text))) {
             if (file.exists()) {
                 val decoded = decodeFile(file, ext)
                 if (decoded != null) {
@@ -580,7 +577,6 @@ class CloudVoice(
     }
 
     companion object {
-        private val cacheDir: File get() = File(YuyueApp.instance.cacheDir, "yuyue-voices")
         private val persistentCacheDir: File get() = File(YuyueApp.instance.filesDir, "cloud-voices")
         internal val cacheExtensions = listOf("mp3", "wav", "flac", "ogg")
         private const val MAX_PERSISTENT_CACHE_BYTES = 300_000_000L
@@ -589,12 +585,10 @@ class CloudVoice(
 
         internal fun cacheCandidates(
             persistentRoot: File,
-            legacyRoot: File,
             providerKey: String,
             hash: String,
         ): List<Pair<File, String>> =
-            cacheExtensions.map { ext -> File(persistentRoot, "$providerKey/$hash.$ext") to ext } +
-                (File(legacyRoot, "$providerKey/$hash.wav") to "wav")
+            cacheExtensions.map { ext -> File(persistentRoot, "$providerKey/$hash.$ext") to ext }
 
         internal fun writeFileAtomically(file: File, data: ByteArray): File {
             file.parentFile?.mkdirs()
@@ -925,9 +919,9 @@ class CloudVoice(
             val l = language.trim().lowercase()
             // 每个免费音色严格绑定所选播音员线路，绝不因句中夹杂汉字或外文而单句切换播音员。
             return when {
-                v == "zh_baidu" || v.startsWith("zh_") || v.startsWith("zf_") || v.startsWith("zm_") -> "baidu_zh"
-                v == "en_uk" || v.startsWith("bf_") || v.startsWith("bm_") -> "baidu_uk"
-                v == "en_us" || v.startsWith("en_") || v in listOf("0", "1", "2") || v.startsWith("af_") || v.startsWith("am_") -> "baidu_en"
+                v == "zh_baidu" -> "baidu_zh"
+                v == "en_uk" -> "baidu_uk"
+                v == "en_us" -> "baidu_en"
                 l.startsWith("en-gb") -> "baidu_uk"
                 l.startsWith("en") -> "baidu_en"
                 else -> "baidu_zh"

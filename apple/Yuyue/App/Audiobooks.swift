@@ -446,7 +446,7 @@ final class Audiobooks {
 
     /// What another device laid out comes in through the sync log: where each sentence is and
     /// which e-book the recording goes with. Here it's taken in for every recording this device
-    /// has (its own copy, same id), and what this device made before the log kept it goes out.
+    /// has (its own copy, same id).
     private func adopt() {
         guard let pairs = try? core.listeningPairs() else { return }
         var changed = false
@@ -480,11 +480,6 @@ final class Audiobooks {
                 write(a)
                 changed = true
             }
-        }
-        // Made here before the log kept them: out they go.
-        let known = Set(pairs.map(\.recording))
-        for a in all where !known.contains(a.id) && a.book != nil && a.made != nil {
-            if let t = timings(a) { push(a, t) }
         }
         if changed {
             recordings = [:]

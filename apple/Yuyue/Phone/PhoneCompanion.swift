@@ -796,10 +796,6 @@ struct PhoneCompanion: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                    } else if isCache {
-                        Text(String(localized: "旧版缓存仅保存了回答与引用出处，不含完整发送片段明细。"))
-                            .font(.yy(size: 11.5))
-                            .foregroundStyle(YYColor.t3)
                     }
                 }
                 .padding(11)

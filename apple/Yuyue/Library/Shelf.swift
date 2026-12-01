@@ -36,7 +36,7 @@ enum ShelfFilter: Hashable, Sendable {
     static func parse(_ raw: String?) -> ShelfFilter {
         guard let raw, !raw.isEmpty else { return .all }
         return switch raw {
-        case "books", "all": .all
+        case "books": .all
         case "progress": .books
         case "audio": .audio
         case "podcasts": .podcasts

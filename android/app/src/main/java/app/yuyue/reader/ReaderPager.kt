@@ -107,19 +107,37 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     var insetBottom = 0
     /** 墨水屏 and 沉浸 with still pages: pages switch at once, never slide. */
     var calm = false
-    /** Horizontal pagination transition: slide, cover (with edge shadow), or none (instant). */
+        set(v) {
+            if (field != v) {
+                field = v
+                if (v) {
+                    cancelCover()
+                    cancelCurl()
+                }
+            }
+        }
+    /** Horizontal pagination transition: slide, cover (with edge shadow), curl (realistic page turn), or none (instant). */
     var pageTurn: PageTurn = PageTurn.SLIDE
+        set(v) {
+            if (field != v) {
+                field = v
+                cancelCover()
+                cancelCurl()
+            }
+        }
     /** Plays a light synthesized paper turn sound on manual turns when not reading aloud. */
     var soundEnabled: Boolean = false
     var hapticEnabled: Boolean = false
     var isReadingAloud: Boolean = false
     private val instantTurn: Boolean get() = calm || pageTurn == PageTurn.NONE
     private val useCover: Boolean get() = !calm && mode == LayoutMode.PAGINATED && pageTurn == PageTurn.COVER
+    private val useCurl: Boolean get() = !calm && mode == LayoutMode.PAGINATED && pageTurn == PageTurn.CURL
     var background: Int = 0
         set(v) {
             field = v
             setBackgroundColor(v)
             (slots + spare).forEach { it.setBackground(v) }
+            invalidateCurlCache()
             updatePullCueColors()
         }
     /** Ink & accent colours from the active paper, used for the scrolled chapter-pull cue. */
@@ -182,6 +200,24 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         isFocusable = false
     }
 
+    // Realistic page-curl overlay (recycled bitmaps + single-slot backward cache).
+    private data class CurlCacheKey(val section: Int, val page: Int, val width: Int, val height: Int, val version: Int)
+    private var curlBitmap: android.graphics.Bitmap? = null
+    private var curlUnderBitmap: android.graphics.Bitmap? = null
+    private var curlCacheBitmap: android.graphics.Bitmap? = null
+    private var curlCacheKey: CurlCacheKey? = null
+    private var curlCacheVersion = 0
+    private var curlActive = false
+    private var curlForward = true
+    private var curlIsTap = false
+    private var curlCorner = PageCurlCorner.BOTTOM_RIGHT
+    private var curlFromPos = 0f
+    private var curlTargetPos = 0f
+    private var curlProgress = 0f
+    private var curlTouchPoint = CurlPt(0f, 0f)
+    private var dragStartY = 0f
+    private val curlView = PageCurlView(context)
+
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val minFling = ViewConfiguration.get(context).scaledMinimumFlingVelocity
     private var downX = 0f
@@ -237,6 +273,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         val shadowWidth = (22f * resources.displayMetrics.density).roundToInt()
         addView(coverOverlay, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         addView(coverShadow, LayoutParams(shadowWidth, ViewGroup.LayoutParams.MATCH_PARENT))
+        addView(curlView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         addView(pullCue, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM))
         updatePullCueColors()
     }
@@ -307,6 +344,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         pendingOpen = null
         pendingTurn = 0
         cancelCover()
+        cancelCurl()
         resetVerticalPull()
         val cur = current
         if (cur != null && cur.section == section && cur.isReady) {
@@ -333,6 +371,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
 
     /** The words changed underneath (替换规则): loads the sections again, at the same place. */
     fun reload() {
+        invalidateCurlCache()
         val here = here() ?: return
         current = null
         open(here.section.toInt(), Target.Sentence(here.sentence.toInt()))
@@ -568,6 +607,10 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             settleCover(commit = true, initialVelocity = 0f)
             return
         }
+        if (useCurl && beginCurl(forward, PageCurlCorner.BOTTOM_RIGHT, isTap = true)) {
+            settleCurl(commit = true, initialVelocity = 0f)
+            return
+        }
         settle(target.toFloat(), animated = !instantTurn)
     }
 
@@ -603,11 +646,13 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             words = words,
             atMs = android.os.SystemClock.elapsedRealtime(),
         )
+        invalidateCurlCache()
         for (s in slots) sendInk(s)
     }
 
     fun clearInk() {
         activeInk = null
+        invalidateCurlCache()
         callAll("yy.setActive(null)")
     }
 
@@ -895,6 +940,243 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         render()
     }
 
+    // MARK: Realistic Page Curl (Bezier corner/horizontal curl with specular lighting & shadows)
+
+    private fun invalidateCurlCache() {
+        curlCacheVersion++
+        curlCacheKey = null
+    }
+
+    private fun obtainReusableBitmap(existing: android.graphics.Bitmap?): android.graphics.Bitmap? {
+        if (width <= 0 || height <= 0) return null
+        if (existing != null && !existing.isRecycled && existing.width == width && existing.height == height) {
+            return existing
+        }
+        existing?.recycle()
+        return runCatching {
+            android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+        }.getOrNull()
+    }
+
+    private fun captureWebViewPage(view: View, scrollX: Int, scrollY: Int, into: android.graphics.Bitmap): Boolean {
+        return runCatching {
+            val canvas = android.graphics.Canvas(into)
+            canvas.drawColor(background)
+            canvas.save()
+            canvas.translate(-scrollX.toFloat(), -scrollY.toFloat())
+            view.draw(canvas)
+            canvas.restore()
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun storeCurlCache(source: android.graphics.Bitmap, section: Int, page: Int) {
+        val dst = obtainReusableBitmap(curlCacheBitmap) ?: return
+        curlCacheBitmap = dst
+        runCatching {
+            val c = android.graphics.Canvas(dst)
+            c.drawBitmap(source, 0f, 0f, null)
+            curlCacheKey = CurlCacheKey(section, page, width, height, curlCacheVersion)
+        }
+    }
+
+    private fun beginCurl(forward: Boolean, corner: PageCurlCorner, isTap: Boolean): Boolean {
+        if (curlActive) cancelCurl()
+        val cur = current ?: return false
+        val fromSection = cur.section ?: return false
+        val n = cur.layout?.pageCount ?: 1
+        val target = cur.page + if (forward) 1 else -1
+        if (target >= n && nextSlot?.isReady != true) return false
+        if (target < 0 && previousSlot?.isReady != true) return false
+        if (width <= 1 || height <= 1) return false
+
+        val w = width.toFloat()
+        val h = height.toFloat()
+
+        if (forward) {
+            val bmp = obtainReusableBitmap(curlBitmap) ?: return false
+            curlBitmap = bmp
+            if (!captureWebViewPage(cur.webView, cur.webView.scrollX, cur.webView.scrollY, bmp)) return false
+            storeCurlCache(bmp, fromSection, cur.page)
+
+            for (s in slots) {
+                s.webView.translationX = 10f * w
+                s.webView.translationY = 0f
+            }
+            val destView: View
+            if (target < n) {
+                cur.webView.scrollTo((target * pageWidthPx(cur)).roundToInt(), 0)
+                destView = cur.webView
+            } else {
+                val nx = nextSlot ?: return false
+                nx.webView.scrollTo(0, 0)
+                destView = nx.webView
+            }
+            destView.translationX = 0f
+            bringChildToFront(destView)
+            bringChildToFront(curlView)
+            bringChildToFront(pullCue)
+
+            curlActive = true
+            curlForward = true
+            curlIsTap = isTap
+            curlCorner = corner
+            curlFromPos = cur.page.toFloat()
+            curlTargetPos = target.toFloat()
+            curlProgress = 0f
+            curlTouchPoint = CurlPt(w, if (corner == PageCurlCorner.TOP_RIGHT) 0f else h)
+            curlView.configure(curlBitmap = bmp, underBitmap = null, paperBackground = background)
+            renderCurl(curlTouchPoint)
+            return true
+        } else {
+            val underBmp = obtainReusableBitmap(curlUnderBitmap) ?: return false
+            curlUnderBitmap = underBmp
+            if (!captureWebViewPage(cur.webView, cur.webView.scrollX, cur.webView.scrollY, underBmp)) return false
+
+            val targetSection: Int
+            val targetPage: Int
+            val destView: View
+            val targetScrollX: Int
+            if (target >= 0) {
+                targetSection = fromSection
+                targetPage = target
+                targetScrollX = (target * pageWidthPx(cur)).roundToInt()
+                cur.webView.scrollTo(targetScrollX, 0)
+                destView = cur.webView
+            } else {
+                val prev = previousSlot ?: return false
+                targetSection = prev.section ?: return false
+                val last = (prev.layout?.pageCount ?: 1) - 1
+                targetPage = last
+                targetScrollX = (last * pageWidthPx(prev)).roundToInt()
+                prev.webView.scrollTo(targetScrollX, 0)
+                destView = prev.webView
+            }
+
+            val wantedKey = CurlCacheKey(targetSection, targetPage, width, height, curlCacheVersion)
+            val frontBmp: android.graphics.Bitmap = if (curlCacheKey == wantedKey && curlCacheBitmap?.isRecycled == false) {
+                curlCacheBitmap!!
+            } else {
+                val bmp = obtainReusableBitmap(curlBitmap) ?: return false
+                curlBitmap = bmp
+                if (!captureWebViewPage(destView, targetScrollX, destView.scrollY, bmp)) return false
+                bmp
+            }
+
+            for (s in slots) {
+                s.webView.translationX = 10f * w
+                s.webView.translationY = 0f
+            }
+            destView.translationX = 0f
+            bringChildToFront(destView)
+            bringChildToFront(curlView)
+            bringChildToFront(pullCue)
+
+            curlActive = true
+            curlForward = false
+            curlIsTap = isTap
+            curlCorner = corner
+            curlFromPos = cur.page.toFloat()
+            curlTargetPos = target.toFloat()
+            curlProgress = 0f
+            curlTouchPoint = CurlPt(w - w * PageCurlMath.FULL_TRAVEL_FACTOR, if (corner == PageCurlCorner.TOP_RIGHT) 0f else h)
+            curlView.configure(curlBitmap = frontBmp, underBitmap = underBmp, paperBackground = background)
+            renderCurl(curlTouchPoint)
+            return true
+        }
+    }
+
+    private fun renderCurl(touch: CurlPt) {
+        val state = PageCurlMath.solve(
+            width = width.toFloat(),
+            height = height.toFloat(),
+            touchX = touch.x,
+            touchY = touch.y,
+            corner = curlCorner,
+        )
+        curlView.render(state)
+    }
+
+    private fun settleCurl(commit: Boolean, initialVelocity: Float) {
+        cancelAnimator()
+        val target = if (commit) 1f else 0f
+        val startProgress = curlProgress
+        val remaining = abs(target - startProgress)
+        if (instantTurn || remaining < 0.002f) {
+            finishCurl(commit)
+            return
+        }
+        val towardVel = if (target > startProgress) initialVelocity else -initialVelocity
+        val speedBoost = (towardVel * 0.22f).coerceIn(0f, 2.2f)
+        val baseSec = if (curlIsTap) 0.36f else 0.32f
+        val durationSec = (remaining * baseSec / (1f + speedBoost)).coerceIn(0.14f, 0.38f)
+        val startY = curlTouchPoint.y
+        val restY = if (curlCorner == PageCurlCorner.TOP_RIGHT) 0f else height.toFloat()
+        val dist = target - startProgress
+        val m0 = if (abs(dist) > 0.01f) ((initialVelocity * durationSec) / dist).coerceIn(-0.5f, 2.8f) else 0f
+
+        val anim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = (durationSec * 1000f).roundToInt().toLong()
+            interpolator = LinearInterpolator()
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                val oneMinus = 1f - t
+                val eased = if (curlIsTap) {
+                    1f - Math.pow(oneMinus.toDouble(), 2.3).toFloat()
+                } else {
+                    val h10 = t * oneMinus * oneMinus
+                    val h01 = t * t * (3f - 2f * t)
+                    val hermite = (h01 + h10 * m0).coerceIn(0f, 1f)
+                    val easeOut = 1f - oneMinus * oneMinus * oneMinus
+                    0.55f * hermite + 0.45f * easeOut
+                }
+                curlProgress = (startProgress + dist * eased).coerceIn(0f, 1f)
+                val curlFraction = if (curlForward) curlProgress else (1f - curlProgress)
+                val pt = if (curlIsTap) {
+                    PageCurlMath.tapTouchPoint(curlFraction, width.toFloat(), height.toFloat())
+                } else {
+                    val ax = width.toFloat() - width.toFloat() * PageCurlMath.FULL_TRAVEL_FACTOR * curlFraction
+                    val ay = if (curlCorner == PageCurlCorner.HORIZONTAL) height.toFloat() else (startY + (restY - startY) * eased)
+                    CurlPt(ax, ay)
+                }
+                curlTouchPoint = pt
+                renderCurl(pt)
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (animator === animation) finishCurl(commit)
+                }
+            })
+        }
+        animator = anim
+        anim.start()
+    }
+
+    private fun finishCurl(commit: Boolean) {
+        animator = null
+        curlView.reset()
+        val wasActive = curlActive
+        curlActive = false
+        if (!wasActive) return
+        if (commit) {
+            position = curlTargetPos
+            landed()
+        } else {
+            pendingManualSound = false
+            position = curlFromPos
+            render()
+        }
+    }
+
+    private fun cancelCurl() {
+        if (!curlActive) return
+        cancelAnimator()
+        curlView.reset()
+        curlActive = false
+        position = curlFromPos
+        render()
+    }
+
     // MARK: Touch
 
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
@@ -977,6 +1259,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         pendingTurn = 0
         dragging = true
         startPosition = position
+        dragStartY = downY
         parent?.requestDisallowInterceptTouchEvent(true)
         listener?.turnedByHand(this)
     }
@@ -1006,6 +1289,32 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                             return true
                         }
                     }
+                    if (useCurl) {
+                        if (!curlActive && abs(dx) > 2f) {
+                            val forward = dx < 0f
+                            val corner = PageCurlMath.cornerForStartY(dragStartY, height.toFloat())
+                            if (beginCurl(forward, corner, isTap = false)) {
+                                pendingManualSound = true
+                                downX = e.x
+                            }
+                        }
+                        if (curlActive) {
+                            val rawDelta = if (curlForward) (downX - e.x) else (e.x - downX)
+                            curlProgress = if (width > 0) (rawDelta / width).coerceIn(0f, 1f) else 0f
+                            val pt = PageCurlMath.dragTouchPoint(
+                                startX = downX,
+                                currentX = e.x,
+                                currentY = e.y,
+                                width = width.toFloat(),
+                                height = height.toFloat(),
+                                forward = curlForward,
+                                corner = curlCorner,
+                            )
+                            curlTouchPoint = pt
+                            renderCurl(pt)
+                            return true
+                        }
+                    }
                     var p = startPosition - dx / width
                     // Past the book's first or last page the strip gives asymptotically.
                     val low = if (previousSlot?.isReady == true) -1f else 0f
@@ -1031,6 +1340,21 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                         }
                         val v0 = if (width > 0) (if (coverForward) -v else v) / width else 0f
                         settleCover(commit = commit, initialVelocity = v0)
+                        velocity?.recycle()
+                        velocity = null
+                        return true
+                    }
+                    if (curlActive) {
+                        val flingCommit = if (curlForward) v < -minFling * 2.0f else v > minFling * 2.0f
+                        val flingCancel = if (curlForward) v > minFling * 2.0f else v < -minFling * 2.0f
+                        val commit = when {
+                            e.actionMasked != MotionEvent.ACTION_UP -> false
+                            flingCommit -> true
+                            flingCancel -> false
+                            else -> curlProgress >= 0.32f
+                        }
+                        val v0 = if (width > 0) (if (curlForward) -v else v) / width else 0f
+                        settleCurl(commit = commit, initialVelocity = v0)
                         velocity?.recycle()
                         velocity = null
                         return true
@@ -1372,10 +1696,13 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
 
     /** The book's dialogue as bubbles. */
     var bubbles = false
-        set(v) { if (v != field) { field = v; slots.forEach(::sendBubbles) } }
+        set(v) { if (v != field) { field = v; invalidateCurlCache(); slots.forEach(::sendBubbles) } }
 
     fun bubblesChanged() {
-        if (bubbles) slots.forEach(::sendBubbles)
+        if (bubbles) {
+            invalidateCurlCache()
+            slots.forEach(::sendBubbles)
+        }
     }
 
     /** The lines last drawn per section: a tap on a bubble says which by its place in the list. */
@@ -1401,13 +1728,14 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     private var hits: Pair<String, uniffi.yuyue_core.SearchHit?>? = null
     /** 沉浸阅读 can hide the highlights. */
     var marksHidden = false
-        set(v) { field = v; slots.forEach(::sendMarks) }
+        set(v) { field = v; invalidateCurlCache(); slots.forEach(::sendMarks) }
     /** Marks made since the book was opened: shown even then, or a colour picked would leave nothing on the page. */
     private val madeHere = mutableSetOf<String>()
     fun keepShown(id: String) { madeHere.add(id) }
 
     fun setMarks(list: List<uniffi.yuyue_core.Mark>) {
         marks = list
+        invalidateCurlCache()
         slots.forEach(::sendMarks)
     }
 
@@ -1427,6 +1755,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
 
     /** Recomputes and applies 着色规则 layers to all mounted sections without reloading HTML. */
     fun refreshColorLayers() {
+        invalidateCurlCache()
         slots.forEach(::sendColorLayers)
     }
 
@@ -1461,6 +1790,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     /** Marks where `query` turns up; `current` in the solid colour. null clears. */
     fun setHits(query: String?, current: uniffi.yuyue_core.SearchHit?) {
         hits = query?.let { it to current }
+        invalidateCurlCache()
         slots.forEach(::sendHits)
     }
 
@@ -1481,6 +1811,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
 
     fun setSource(p: Position?) {
         source = p
+        invalidateCurlCache()
         slots.forEach(::sendSource)
     }
 
@@ -1524,6 +1855,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         set(value) {
             if (field == value) return
             field = value
+            invalidateCurlCache()
             slots.forEach(::sendGlosses)
         }
 
@@ -1549,6 +1881,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     /** 译 on or off, and whether to hide original source paragraphs (仅译文). */
     fun setTranslating(on: Boolean, only: Boolean = false) {
         if (on == translating && only == translationOnly) return
+        invalidateCurlCache()
         val wasOn = translating
         translating = on
         translationOnly = if (on) only else false
@@ -1695,12 +2028,16 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
 
     /** Reader settings changed: every loaded section lays out again. */
     fun apply(settings: org.json.JSONObject) {
+        invalidateCurlCache()
         callAll("yy.applySettings(${settings})")
         if (mode == LayoutMode.SCROLLED) slots.forEach(::syncContinuousNeighbors)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        cancelCover()
+        cancelCurl()
+        invalidateCurlCache()
         pendingOpen?.let { (s, t) -> post { open(s, t) } }
         geometryChanged()
         render()
@@ -1712,8 +2049,16 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         scrollAnimator?.cancel()
         verticalAnimator?.cancel()
         cancelCover()
+        cancelCurl()
         coverBitmap?.recycle()
         coverBitmap = null
+        curlBitmap?.recycle()
+        curlBitmap = null
+        curlUnderBitmap?.recycle()
+        curlUnderBitmap = null
+        curlCacheBitmap?.recycle()
+        curlCacheBitmap = null
+        curlCacheKey = null
         scope.cancel()
         (slots + spare).forEach { it.webView.destroy() }
         slots.clear()

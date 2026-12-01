@@ -54,19 +54,16 @@ public sealed class UpstreamParityTests : IDisposable
     public void DevicePrefs_EinkGrayAndResizableWidthsPersist()
     {
         Assert.True(_library.Prefs.GlobalEinkGray);
-        Assert.Equal(304.0, _library.Prefs.SettingsInspectorWidth);
         Assert.Equal(320.0, _library.Prefs.ReaderPanelWidth);
 
         _library.Prefs.GlobalEinkMode = true;
         _library.Prefs.GlobalEinkGray = false;
-        _library.Prefs.SettingsInspectorWidth = 360.0;
         _library.Prefs.ReaderPanelWidth = 400.0;
         _library.SavePrefs();
 
         using var reloaded = new LibraryService(_tempDir);
         Assert.True(reloaded.Prefs.GlobalEinkMode);
         Assert.False(reloaded.Prefs.GlobalEinkGray);
-        Assert.Equal(360.0, reloaded.Prefs.SettingsInspectorWidth);
         Assert.Equal(400.0, reloaded.Prefs.ReaderPanelWidth);
     }
 

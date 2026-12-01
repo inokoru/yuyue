@@ -120,17 +120,13 @@ class DramaSynth(private val context: android.content.Context, private val libra
     fun clipsFolder(book: String) = File(library.dataDir, "drama/$book/clips")
     /** A clip's file: AAC, one channel at 48 kHz (`ClipAudio`). */
     fun clipFile(book: String, key: String) = File(clipsFolder(book), "$key.m4a")
-    /** Where clips made before they were compressed were kept (raw float); still read. */
-    private fun oldClipFile(book: String, key: String) = File(clipsFolder(book), "$key.f32")
-    fun clipMade(book: String, key: String) = clipFile(book, key).isFile || oldClipFile(book, key).isFile
+    fun clipMade(book: String, key: String) = clipFile(book, key).isFile
     /** Clip `key`'s samples, mono 48 kHz; null when it isn't made. */
-    fun readClip(book: String, key: String): FloatArray? =
-        ClipAudio.read(clipFile(book, key).takeIf { it.isFile } ?: oldClipFile(book, key))
+    fun readClip(book: String, key: String): FloatArray? = ClipAudio.read(clipFile(book, key))
     /** Keeps `samples` (mono 48 kHz) as clip `key`, capping each book's clip cache at 500 MB. */
     private var clipsWrittenSinceTrim = 0
     fun writeClip(book: String, key: String, samples: FloatArray) {
         ClipAudio.write(samples, clipFile(book, key))
-        oldClipFile(book, key).delete()
         if (++clipsWrittenSinceTrim >= 12) {
             clipsWrittenSinceTrim = 0
             CardVoice.trimFolderToBytes(clipsFolder(book), CardVoice.MAX_BOOK_CACHE_BYTES)

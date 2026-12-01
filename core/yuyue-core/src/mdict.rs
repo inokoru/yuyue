@@ -150,19 +150,10 @@ impl YuyueCore {
             for c in &candidates {
                 if let Some((headword, html)) = find(&conn, c)? {
                     let summary = summarize(&html, &headword);
-                    let has_css = conn.query_row(
-                        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'stylesheet')",
-                        [],
-                        |r| r.get::<_, bool>(0),
-                    )?;
-                    let html = if has_css {
-                        let css: Option<String> = conn.query_row("SELECT css FROM stylesheet LIMIT 1", [], |r| r.get(0)).optional()?;
-                        match css {
-                            Some(css) => styled_entry(&css, &html),
-                            None => html,
-                        }
-                    } else {
-                        html
+                    let css: Option<String> = conn.query_row("SELECT css FROM stylesheet LIMIT 1", [], |r| r.get(0)).optional()?;
+                    let html = match css {
+                        Some(css) => styled_entry(&css, &html),
+                        None => html,
                     };
                     return Ok(Some(DictEntry { dictionary: d.title.clone(), headword, html: unlock_entry_scroll(&html), summary }));
                 }

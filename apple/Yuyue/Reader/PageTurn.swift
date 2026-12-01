@@ -12,6 +12,7 @@ import UIKit
 nonisolated enum PageTurn: String, CaseIterable, Hashable, Sendable {
     case slide
     case cover
+    case curl
     case none
 
     static func of(_ raw: String?) -> PageTurn {

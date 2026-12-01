@@ -179,8 +179,7 @@ public sealed class CompanionClient
             var preset = FindPreset(p.AiProvider);
             if (preset is { NeedsKey: false } || p.AiProvider.StartsWith("custom.", StringComparison.OrdinalIgnoreCase))
                 return true;
-            return !string.IsNullOrWhiteSpace(_library.Secrets.Get("ai.apiKey"))
-                || !string.IsNullOrWhiteSpace(_library.Secrets.Get($"ai.key.{p.AiProvider}"));
+            return !string.IsNullOrWhiteSpace(_library.Secrets.Get($"ai.key.{p.AiProvider}"));
         }
     }
 
@@ -437,24 +436,9 @@ public sealed class CompanionClient
             : $"{baseCacheKey}|gp:{CompanionPromptsHelper.GlobalPromptHash(globalPrompt)}";
 
         // Cache lookup (skip when multi-turn history exists so follow-ups reflect prior turns)
-        if ((history is null || history.Count == 0) && TryLoadCachedQa(bookId, cacheKey) is { } cached)
+        if ((history is null || history.Count == 0) && TryLoadCachedQa(bookId, cacheKey) is { Context: not null } cached)
         {
-            var hitCtx = cached.Context is not null
-                ? cached.Context with { FromLocalCache = true }
-                : new CompanionContextInfo(
-                    Scope: scopeKey,
-                    ExcerptCount: cached.Sources.Count,
-                    ExcerptChars: 0,
-                    QuoteChars: selectedQuote?.Length ?? 0,
-                    HistoryTurns: 0,
-                    HasGlobalPrompt: !string.IsNullOrEmpty(globalPrompt),
-                    InputTokens: 0,
-                    CachedTokens: 0,
-                    OutputTokens: 0,
-                    Estimated: false,
-                    Excerpts: Array.Empty<CompanionSource>(),
-                    FromLocalCache: true);
-            return cached with { Context = hitCtx };
+            return cached with { Context = cached.Context with { FromLocalCache = true } };
         }
 
         var picked = new List<(uint Section, uint Sentence)>();
@@ -1048,54 +1032,34 @@ public sealed class CompanionClient
 
         static CompanionSource ParseSourceObj(JsonElement srcObj, int fallbackIdx)
         {
-            int idx = srcObj.TryGetProperty("Index", out var ip) && ip.ValueKind == JsonValueKind.Number && ip.TryGetInt32(out int vi)
+            int idx = srcObj.TryGetProperty("index", out var ip) && ip.ValueKind == JsonValueKind.Number && ip.TryGetInt32(out int vi)
                 ? vi
-                : (srcObj.TryGetProperty("index", out var ip2) && ip2.ValueKind == JsonValueKind.Number && ip2.TryGetInt32(out int vi2) ? vi2 : fallbackIdx);
-            uint sec = GetUInt(srcObj, "section") ?? GetUInt(srcObj, "Section") ?? 0;
-            uint sent = GetUInt(srcObj, "sentence") ?? GetUInt(srcObj, "Sentence") ?? 0;
-            string? chap = GetStr(srcObj, "chapter") ?? GetStr(srcObj, "Chapter");
-            string quote = GetStr(srcObj, "quote") ?? GetStr(srcObj, "Snippet") ?? GetStr(srcObj, "snippet") ?? "";
-            bool later = GetBool(srcObj, "later") ?? GetBool(srcObj, "Later") ?? false;
+                : fallbackIdx;
+            uint sec = GetUInt(srcObj, "section") ?? 0;
+            uint sent = GetUInt(srcObj, "sentence") ?? 0;
+            string? chap = GetStr(srcObj, "chapter");
+            string quote = GetStr(srcObj, "quote") ?? "";
+            bool later = GetBool(srcObj, "later") ?? false;
             return new CompanionSource(idx, sec, sent, quote, later, chap);
         }
 
-        string text = GetStr(el, "text") ?? GetStr(el, "Text") ?? "";
+        string text = GetStr(el, "text") ?? "";
         if (string.IsNullOrWhiteSpace(text)) return null;
 
-        bool notYet = GetBool(el, "notYet") ?? GetBool(el, "NotInRead") ?? false;
-        string? label = GetStr(el, "label") ?? GetStr(el, "Label");
-        var next = GetStrList(el, "next") ?? GetStrList(el, "Next");
+        bool notYet = GetBool(el, "notYet") ?? false;
+        string? label = GetStr(el, "label");
+        var next = GetStrList(el, "next");
 
         var sources = new List<CompanionSource>();
-        if (el.TryGetProperty("sources", out var srcEl) || el.TryGetProperty("Sources", out srcEl))
+        if (el.TryGetProperty("sources", out var srcEl) && srcEl.ValueKind == JsonValueKind.Object)
         {
-            if (srcEl.ValueKind == JsonValueKind.Object)
+            foreach (var prop in srcEl.EnumerateObject())
             {
-                foreach (var prop in srcEl.EnumerateObject())
-                {
-                    if (prop.Value.ValueKind != JsonValueKind.Object) continue;
-                    int idx = int.TryParse(prop.Name, out int parsedIdx) ? parsedIdx : (sources.Count + 1);
-                    sources.Add(ParseSourceObj(prop.Value, idx));
-                }
-                sources.Sort((a, b) => a.Index.CompareTo(b.Index));
+                if (prop.Value.ValueKind != JsonValueKind.Object) continue;
+                int idx = int.TryParse(prop.Name, out int parsedIdx) ? parsedIdx : (sources.Count + 1);
+                sources.Add(ParseSourceObj(prop.Value, idx));
             }
-            else if (srcEl.ValueKind == JsonValueKind.Array)
-            {
-                var arr = srcEl.EnumerateArray().ToArray();
-                for (int i = 0; i < arr.Length; i++)
-                {
-                    if (arr[i].ValueKind == JsonValueKind.Object)
-                    {
-                        sources.Add(ParseSourceObj(arr[i], sources.Count + 1));
-                    }
-                    else if (arr[i].ValueKind == JsonValueKind.Number && arr[i].TryGetInt32(out int altIdx) &&
-                             i + 1 < arr.Length && arr[i + 1].ValueKind == JsonValueKind.Object)
-                    {
-                        sources.Add(ParseSourceObj(arr[i + 1], altIdx));
-                        i++;
-                    }
-                }
-            }
+            sources.Sort((a, b) => a.Index.CompareTo(b.Index));
         }
 
         CompanionContextInfo? parsedContext = null;
@@ -1168,8 +1132,6 @@ public sealed class CompanionClient
         var baseUrl = (p.AiBaseUrl?.Trim().TrimEnd('/') is { Length: > 0 } u ? u : preset?.BaseUrl?.TrimEnd('/')) ?? "";
         var primaryModel = (p.AiModel?.Trim() is { Length: > 0 } m ? m : preset?.DefaultModel) ?? "";
         var rawKey = _library.Secrets.Get($"ai.key.{p.AiProvider}");
-        if (string.IsNullOrWhiteSpace(rawKey))
-            rawKey = _library.Secrets.Get("ai.apiKey");
         if (string.IsNullOrWhiteSpace(rawKey) && preset is { DefaultKey.Length: > 0 })
             rawKey = preset.DefaultKey;
 
@@ -1530,8 +1492,6 @@ public sealed class CompanionClient
         if (string.IsNullOrEmpty(baseUrl)) return [];
 
         string key = overrideKey ?? _library.Secrets.Get($"ai.key.{providerId}");
-        if (string.IsNullOrWhiteSpace(key) && providerId == _library.Prefs.AiProvider)
-            key = _library.Secrets.Get("ai.apiKey");
         if (string.IsNullOrWhiteSpace(key) && preset is { DefaultKey.Length: > 0 })
             key = preset.DefaultKey;
 

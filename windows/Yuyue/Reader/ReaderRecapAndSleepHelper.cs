@@ -28,11 +28,6 @@ public static class ReaderRecapAndSleepHelper
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
-    private static readonly JsonSerializerOptions ReadJsonOpts = new()
-    {
-        PropertyNameCaseInsensitive = true,
-    };
-
     // ---------- 1. 前情提要 (ReaderRecap.swift) ----------
 
     private static string GetRecapCachePath(LibraryService library, string bookId)
@@ -49,35 +44,7 @@ public static class ReaderRecapAndSleepHelper
             string path = GetRecapCachePath(library, bookId);
             if (!File.Exists(path)) return new();
             string raw = File.ReadAllText(path);
-            using var doc = JsonDocument.Parse(raw);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return new();
-
-            var result = new Dictionary<string, RecapDto>(StringComparer.Ordinal);
-            foreach (var prop in doc.RootElement.EnumerateObject())
-            {
-                if (prop.Value.ValueKind != JsonValueKind.Object) continue;
-                JsonElement linesEl = default;
-                bool hasLines = prop.Value.TryGetProperty("lines", out linesEl)
-                    || prop.Value.TryGetProperty("Lines", out linesEl);
-                if (!hasLines || linesEl.ValueKind != JsonValueKind.Array) continue;
-
-                var lines = linesEl.EnumerateArray()
-                    .Where(x => x.ValueKind == JsonValueKind.String)
-                    .Select(x => x.GetString() ?? "")
-                    .Where(x => !string.IsNullOrWhiteSpace(x))
-                    .ToArray();
-
-                int days = 1;
-                if ((prop.Value.TryGetProperty("days", out var daysEl) || prop.Value.TryGetProperty("Days", out daysEl))
-                    && daysEl.TryGetInt32(out int parsedDays))
-                {
-                    days = parsedDays;
-                }
-
-                result[prop.Name] = new RecapDto(lines, days);
-            }
-            if (result.Count > 0) return result;
-            return JsonSerializer.Deserialize<Dictionary<string, RecapDto>>(raw, ReadJsonOpts) ?? new();
+            return JsonSerializer.Deserialize<Dictionary<string, RecapDto>>(raw, WriteJsonOpts) ?? new();
         }
         catch { }
         return new();

@@ -8,7 +8,7 @@
 //! page takes that preset's typography, with this paper's colours over it.
 //!
 //! Registers: `settings/paper/<id>` · `name` / `bg` / `ink` / `layout` / `texture` / `order` /
-//! `deleted` (`grain` from before textures reads as `texture: grain`). Under `settings/`, so they
+//! `deleted`. Under `settings/`, so they
 //! sync and back up with the other settings.
 
 use std::collections::BTreeMap;
@@ -369,11 +369,7 @@ fn read(id: &str, f: &BTreeMap<String, Value>) -> Option<(f64, CustomPaper)> {
             bg,
             ink: f.get("ink").and_then(Value::as_str).and_then(Rgb::parse).map(Rgb::hex),
             layout: f.get("layout").cloned().and_then(|v| serde_json::from_value(v).ok()).map_or(Paper::Plain, layout_of),
-            texture: match f.get("texture") {
-                Some(t) => serde_json::from_value(t.clone()).unwrap_or(PaperTexture::None),
-                None if f.get("grain") == Some(&json!(true)) => PaperTexture::Grain,
-                None => PaperTexture::None,
-            },
+            texture: f.get("texture").and_then(|t| serde_json::from_value(t.clone()).ok()).unwrap_or(PaperTexture::None),
         },
     ))
 }

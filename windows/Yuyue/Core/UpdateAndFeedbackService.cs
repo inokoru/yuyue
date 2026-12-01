@@ -118,27 +118,12 @@ public sealed class UpdateAndFeedbackService
             using var doc = JsonDocument.Parse(updateJson);
             var root = doc.RootElement;
             string? url = null, sha = null;
-            if (root.TryGetProperty("windows", out var winObj) && winObj.ValueKind == JsonValueKind.Object)
+            if (root.TryGetProperty("windows", out var winObj) && winObj.ValueKind == JsonValueKind.Object &&
+                winObj.TryGetProperty(targetArch, out var archObj) && archObj.ValueKind == JsonValueKind.Object)
             {
-                if (winObj.TryGetProperty(targetArch, out var archObj) && archObj.ValueKind == JsonValueKind.Object)
-                {
-                    if (archObj.TryGetProperty("url", out var au)) url = au.GetString();
-                    if (archObj.TryGetProperty("sha256", out var asha)) sha = asha.GetString();
-                }
-                if (string.IsNullOrWhiteSpace(url) && winObj.TryGetProperty("url", out var u)) url = u.GetString();
-                if (string.IsNullOrWhiteSpace(sha) && winObj.TryGetProperty("sha256", out var s)) sha = s.GetString();
+                if (archObj.TryGetProperty("url", out var au)) url = au.GetString();
+                if (archObj.TryGetProperty("sha256", out var asha)) sha = asha.GetString();
             }
-            if (string.IsNullOrWhiteSpace(url) && root.TryGetProperty("win", out var winStr))
-            {
-                if (winStr.ValueKind == JsonValueKind.String) url = winStr.GetString();
-                else if (winStr.ValueKind == JsonValueKind.Object)
-                {
-                    if (winStr.TryGetProperty("url", out var u)) url = u.GetString();
-                    if (winStr.TryGetProperty("sha256", out var s)) sha = s.GetString();
-                }
-            }
-            if (string.IsNullOrWhiteSpace(url) && root.TryGetProperty("winUrl", out var wu)) url = wu.GetString();
-            if (string.IsNullOrWhiteSpace(sha) && root.TryGetProperty("winSha256", out var ws)) sha = ws.GetString();
             if (!string.IsNullOrWhiteSpace(url) && url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                 return (url.Trim(), string.IsNullOrWhiteSpace(sha) ? null : sha.Trim().ToLowerInvariant());
         }

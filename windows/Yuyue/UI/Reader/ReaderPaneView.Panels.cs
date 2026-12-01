@@ -1485,16 +1485,6 @@ public sealed partial class ReaderPaneView
                                     detailStack.Children.Add(exBtn);
                                 }
                             }
-                            else if (isCache)
-                            {
-                                detailStack.Children.Add(new TextBlock
-                                {
-                                    Text = L10n.T("旧版缓存仅保存了回答与引用出处，不含完整发送片段明细。"),
-                                    FontSize = 10,
-                                    Foreground = ThemeHelper.Brush(p.T3),
-                                    TextWrapping = TextWrapping.Wrap,
-                                });
-                            }
 
                             bStack.Children.Add(new Border
                             {
@@ -2209,8 +2199,7 @@ public sealed partial class ReaderPaneView
             var preset = CompanionClient.FindPreset(pid);
             bool isCurrent = string.Equals(pid, prefs.AiProvider, StringComparison.OrdinalIgnoreCase);
             bool inConfigured = prefs.ConfiguredAiProviders.Contains(pid, StringComparer.OrdinalIgnoreCase);
-            bool hasSavedKey = !string.IsNullOrWhiteSpace(_library.Secrets.Get($"ai.key.{pid}"))
-                || (isCurrent && !string.IsNullOrWhiteSpace(_library.Secrets.Get("ai.apiKey")));
+            bool hasSavedKey = !string.IsNullOrWhiteSpace(_library.Secrets.Get($"ai.key.{pid}"));
             bool keylessReady = preset is { NeedsKey: false } && (inConfigured || isCurrent);
 
             if (isCurrent || hasSavedKey || keylessReady || (inConfigured && !string.IsNullOrWhiteSpace(preset?.DefaultKey)))
@@ -2259,14 +2248,6 @@ public sealed partial class ReaderPaneView
         var preset = CompanionClient.FindPreset(providerId);
         bool sameProvider = string.Equals(prefs.AiProvider, providerId, StringComparison.OrdinalIgnoreCase);
 
-        string? existingPerProviderKey = _library.Secrets.Get($"ai.key.{providerId}");
-        if (!sameProvider && !string.IsNullOrWhiteSpace(prefs.AiProvider))
-        {
-            string curKey = _library.Secrets.Get("ai.apiKey") ?? "";
-            if (!string.IsNullOrWhiteSpace(curKey))
-                _library.Secrets.Set($"ai.key.{prefs.AiProvider}", curKey);
-        }
-
         prefs.AiProvider = providerId;
         prefs.AiModel = modelId.Trim();
         prefs.AiProviderModels[providerId] = modelId.Trim();
@@ -2280,11 +2261,6 @@ public sealed partial class ReaderPaneView
 
         if (!prefs.ConfiguredAiProviders.Contains(providerId, StringComparer.OrdinalIgnoreCase))
             prefs.ConfiguredAiProviders.Insert(0, providerId);
-
-        if (!string.IsNullOrWhiteSpace(existingPerProviderKey))
-            _library.Secrets.Set("ai.apiKey", existingPerProviderKey);
-        else if (!sameProvider)
-            _library.Secrets.Set("ai.apiKey", preset?.DefaultKey ?? "");
 
         _library.Companion.RecordModelUsed(providerId, modelId.Trim());
         _library.SavePrefs();

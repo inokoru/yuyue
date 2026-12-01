@@ -570,7 +570,12 @@ struct PhoneReading: View {
                     .padding(.vertical, YYUI.s(8))
                     YYRow(title: String(localized: "翻页动画")) {
                         YYSegments(
-                            items: [(PageTurn.slide, String(localized: "滑动")), (.cover, String(localized: "覆盖")), (.none, String(localized: "无动画"))],
+                            items: [
+                                (PageTurn.slide, String(localized: "滑动")),
+                                (.cover, String(localized: "覆盖")),
+                                (.curl, String(localized: "仿真")),
+                                (.none, String(localized: "无")),
+                            ],
                             selection: Binding(get: { PageTurn.of(pageTurnRaw) }, set: { pageTurnRaw = $0.rawValue }),
                             small: true
                         )

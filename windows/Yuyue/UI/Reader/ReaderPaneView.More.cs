@@ -270,18 +270,21 @@ public sealed partial class ReaderPaneView
             Grid.SetColumn(ptTb, 1);
             ptRow.Children.Add(ptTb);
             var ptSeg = YYChrome.MakeSegmentedBar(
-                [("slide", "滑动"), ("none", "无")],
-                _library.Prefs.ImmersiveNoAnimation ? "none" : "slide",
+                [("slide", "滑动"), ("cover", "覆盖"), ("curl", "仿真"), ("none", "无")],
+                _library.Prefs.EffectivePageTurnStyle().Key(),
                 v =>
                 {
-                    _library.Prefs.ImmersiveNoAnimation = v == "none";
+                    _library.Prefs.SetPageTurnStyle(PageTurnStyleHelper.Parse(v));
                     _library.SavePrefs();
+                    ++_pageTurnToken;
+                    _pageTurnOverlay.Cancel();
                     PushGeometryToReader();
                 },
                 dark,
                 fontSize: 11,
-                height: 26);
-            ptSeg.Width = 120;
+                height: 26,
+                stretch: true);
+            ptSeg.Width = 172;
             Grid.SetColumn(ptSeg, 2);
             ptRow.Children.Add(ptSeg);
             root.Children.Add(ptRow);
@@ -512,7 +515,6 @@ public sealed partial class ReaderPaneView
         if (persist)
         {
             _library.Prefs.BookTranslateModes[_bookId] = wantActive ? mode : "off";
-            _library.Prefs.BookTranslationsActive[_bookId] = wantActive;
             _library.SavePrefs();
         }
         ApplyPaperAndChrome();

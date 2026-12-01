@@ -38,7 +38,7 @@ public static class SettingsSearchIndex
         new("reading", "阅读", "纸色与自定义纸", "素白、纸本、芦苇、铅纸、暗黑、纸本 · 夜及自定义纸，支持跟随外观", "paper kami sage dark plain follow 纸张 纸色 纸本 芦苇 素白 夜间"),
         new("reading", "阅读", "字体、字号与行距", "调整正文默认字体、字号、行距、边距、段距与导入本地字体", "font size lineheight typography measure 字体 字号 行距 边距 宋体 楷体"),
         new("reading", "阅读", "翻页方式与宽窗口双栏", "左右翻页、上下滚动与宽窗口下双栏显示", "paginated scroll column 分页 滚动 双页 单页 双栏 单栏"),
-        new("reading", "阅读", "沉浸阅读偏好", "关闭翻页动画等沉浸设置", "immersive fullscreen animation 沉浸 动画"),
+        new("reading", "阅读", "翻页动画", "滑动、覆盖、仿真或无动画", "page turn animation slide cover curl simulation immersive 翻页 动画 滑动 覆盖 仿真 仿真翻页 无动画 沉浸"),
         new("reading", "阅读", "翻页音效与自定义音色", "6 种仿真翻纸与案头音效，支持音量调节、麦克风实录与导入音频", "page turn sound sfx audio volume custom paper 翻页 音效 音色 音量 自定义 轻纸 脆页 宣纸 精装 轻叩 滴墨"),
         new("reading", "阅读", "着色规则", "按符号包裹（如“”、《》）、指定词句或正则给正文上色", "color rules highlight quote dialogue regex 着色 规则 引号 对话 书名 颜色 高亮 变色"),
         new("reading", "阅读", "替换规则", "按词句或正则净化正文，或只改朗读读音（支持导入 JSON）", "replace rules purify regex speech pronunciation legado 替换 规则 净化 正则 朗读 读音 导入"),

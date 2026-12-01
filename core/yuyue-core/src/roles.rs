@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::api::{YuyueCore, lock};
 use crate::error::Result;
-use crate::script::{Line, same_person};
+use crate::script::same_person;
 
 /// Someone who speaks in the book, as far as it has been read.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -75,44 +75,6 @@ pub struct Role {
     pub voice: RoleVoice,
 }
 
-/// Groups the cast page counts under one name: everyone in `lines` with a name, merged when
-/// they're the same person written two ways.
-fn tally(per_section: &[Vec<Line>], here: usize) -> Vec<CastMember> {
-    let mut members: Vec<CastMember> = Vec::new();
-    for (i, ls) in per_section.iter().enumerate() {
-        for l in ls {
-            let Some(who) = &l.who else { continue };
-            let m = match members.iter_mut().position(|m| same(&m.name, who) || m.aliases.iter().any(|a| a == who)) {
-                Some(k) => &mut members[k],
-                None => {
-                    members.push(CastMember { name: who.clone(), aliases: Vec::new(), lines_here: 0, lines_so_far: 0, avatar: String::new(), color: String::new(), gender: None, maybe_same: None });
-                    members.last_mut().unwrap()
-                }
-            };
-            if *who != m.name && !m.aliases.contains(who) {
-                // The shorter one is the name; the longer one an alias.
-                if who.chars().count() < m.name.chars().count() {
-                    let old = std::mem::replace(&mut m.name, who.clone());
-                    m.aliases.push(old);
-                } else {
-                    m.aliases.push(who.clone());
-                }
-                m.aliases.sort_by_key(|a| std::cmp::Reverse(a.chars().count()));
-            }
-            m.lines_so_far += 1;
-            if i == here {
-                m.lines_here += 1;
-            }
-        }
-    }
-    members
-}
-
-/// Not anyone to give a voice to: crowds and the unnamed (众人, 丫头, 孩子们).
-fn is_group(name: &str) -> bool {
-    crate::script::GROUPS.contains(&name) || name.ends_with('們') || name.ends_with('们') || ["孩子", "有人", "一个", "一個"].contains(&name)
-}
-
 /// 凤姐 and 凤姐儿 are one person.
 fn same(a: &str, b: &str) -> bool {
     let trim = |s: &str| s.trim_end_matches(['儿', '兒']).to_string();
@@ -125,23 +87,7 @@ impl YuyueCore {
     /// those who spoke before it. Crowds (众人, 二人) aren't anyone to give a voice to and are left
     /// out. Nobody after `section` is shown: no spoilers.
     pub fn book_cast(&self, book_id: String, section: u32) -> Result<Vec<CastMember>> {
-        if let Ok(v) = self.drama_cast_members(&book_id, section) {
-            return Ok(v);
-        }
-        let n = self.manifest(&book_id)?.sections.len() as u32;
-        let upto = section.min(n.saturating_sub(1));
-        let mut per = Vec::with_capacity(upto as usize + 1);
-        for s in 0..=upto {
-            per.push(self.section_script(book_id.clone(), s).map(|x| x.lines).unwrap_or_default());
-        }
-        let mut cast: Vec<CastMember> = tally(&per, upto as usize).into_iter().filter(|m| !is_group(&m.name)).collect();
-        let names = self.section_script(book_id.clone(), upto)?.cast;
-        for m in &mut cast {
-            m.avatar = avatar(&m.name, &names);
-            m.color = color(&m.name).to_string();
-        }
-        cast.sort_by(|a, b| (b.lines_here > 0).cmp(&(a.lines_here > 0)).then(b.lines_here.cmp(&a.lines_here)).then(b.lines_so_far.cmp(&a.lines_so_far)).then(a.name.cmp(&b.name)));
-        Ok(cast)
+        self.drama_cast_members(&book_id, section)
     }
 
     /// How each of the cast that has settings is read. Anyone not here reads with the narrator.
@@ -172,26 +118,7 @@ impl YuyueCore {
     /// Who says each sentence of a section, for the player: the cast name (as `book_cast` gives
     /// it) of the line a sentence belongs to, or None for narration and lines nobody is sure of.
     pub fn section_roles(&self, book_id: String, section: u32) -> Result<Vec<Option<String>>> {
-        if let Ok(v) = self.drama_sentence_roles(&book_id, section) {
-            return Ok(v);
-        }
-        let n = self.sentences(book_id.clone(), section)?.len();
-        let script = self.section_script(book_id, section)?;
-        let mut out = vec![None; n];
-        for l in &script.lines {
-            let Some(who) = &l.who else { continue };
-            if is_group(who) {
-                continue;
-            }
-            // The cast page's name for them: the shortest one the script uses for the same person.
-            let name = script.cast.iter().filter(|c| same(c, who)).min_by_key(|c| c.chars().count()).cloned().unwrap_or_else(|| who.clone());
-            for s in l.first..=l.last {
-                if let Some(slot) = out.get_mut(s as usize) {
-                    *slot = Some(name.clone());
-                }
-            }
-        }
-        Ok(out)
+        self.drama_sentence_roles(&book_id, section)
     }
 }
 
@@ -246,24 +173,7 @@ impl YuyueCore {
 
     /// The section's quotes as the reader draws them in 气泡模式.
     pub fn section_bubbles(&self, book_id: String, section: u32) -> Result<Vec<BubbleLine>> {
-        if let Ok(v) = self.drama_bubbles(&book_id, section) {
-            return Ok(v);
-        }
-        let script = self.section_script(book_id.clone(), section)?;
-        let roles = self.book_roles(book_id)?;
-        let name_of = |who: &str| script.cast.iter().filter(|c| same(c, who)).min_by_key(|c| c.chars().count()).cloned().unwrap_or_else(|| who.to_string());
-        Ok(script
-            .lines
-            .iter()
-            .map(|l| {
-                let who = l.who.as_deref().map(name_of);
-                let (avatar, color, right) = match &who {
-                    Some(n) => (avatar(n, &script.cast), color(n).to_string(), role_for(&roles, n).is_some_and(|r| r.right)),
-                    None => ("?".into(), "#888888".into(), false),
-                };
-                BubbleLine { first: l.first, last: l.last, start: l.start, end: l.end, who, avatar, color, right, choices: vec![], line_start: l.start.saturating_sub(1) }
-            })
-            .collect())
+        self.drama_bubbles(&book_id, section)
     }
 }
 
@@ -275,22 +185,6 @@ pub fn role_for<'a>(roles: &'a [Role], name: &str) -> Option<&'a RoleVoice> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::script::How;
-
-    fn line(who: Option<&str>) -> Line {
-        Line { first: 0, last: 0, start: 0, end: 0, who: who.map(str::to_string), how: How::Named }
-    }
-
-    #[test]
-    fn same_person_merges_under_the_short_name() {
-        let per = vec![vec![line(Some("贾宝玉")), line(Some("黛玉"))], vec![line(Some("宝玉")), line(Some("宝玉")), line(None)]];
-        let cast = tally(&per, 1);
-        let bao = cast.iter().find(|m| m.name == "宝玉").unwrap();
-        assert_eq!(bao.aliases, vec!["贾宝玉".to_string()]);
-        assert_eq!((bao.lines_here, bao.lines_so_far), (2, 3));
-        let dai = cast.iter().find(|m| m.name == "黛玉").unwrap();
-        assert_eq!((dai.lines_here, dai.lines_so_far), (0, 1));
-    }
 
     #[test]
     fn roles_default_back_to_nothing() {

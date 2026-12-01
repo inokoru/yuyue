@@ -10,9 +10,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * 广播剧's clips as kept on the device: AAC in MP4, one channel at 48 kHz, 64 kbps — a twentieth of
- * the float samples they're made as. Clips made before were kept as raw float (`.f32`) and are
- * still read.
+ * 广播剧's clips as kept on the device: AAC in MP4, one channel at 48 kHz, 40 kbps.
  */
 object ClipAudio {
     private const val RATE = 48_000
@@ -81,14 +79,9 @@ object ClipAudio {
         }
     }
 
-    /** A clip's samples (mono, 48 kHz): AAC decoded with the encoder's lead-in taken off; or an
-     *  old raw float clip. */
+    /** A clip's samples (mono, 48 kHz): AAC decoded with the encoder's lead-in taken off. */
     fun read(file: File): FloatArray? {
         if (!file.isFile) return null
-        if (file.name.endsWith(".f32")) {
-            val fb = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
-            return FloatArray(fb.remaining()).also { fb.get(it) }
-        }
         val (samples, said) = decode(file) ?: return null
         val from = (said ?: lead).coerceIn(0, samples.size)
         return samples.copyOfRange(from, samples.size)

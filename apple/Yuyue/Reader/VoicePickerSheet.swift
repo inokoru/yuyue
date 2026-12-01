@@ -351,9 +351,7 @@ struct VoiceCatalogSections: View {
             .accessibilityLabel(previewingHere ? Text("停止试听") : Text("试听"))
 
             Button {
-                if entry.needsRerecord {
-                    onOpenClone(entry.id, entry.name)
-                } else if let resolved, entry.isPlayable {
+                if let resolved, entry.isPlayable {
                     onSelect(resolved)
                 } else {
                     onOpenCloneDetail(entry.id)
@@ -369,7 +367,7 @@ struct VoiceCatalogSections: View {
                         }
                         Text(usedByLabel?(entry.id) ?? entry.subtitle)
                             .font(YYUI.font(10.5))
-                            .foregroundStyle(entry.needsRerecord ? YYColor.warn : YYColor.t3)
+                            .foregroundStyle(YYColor.t3)
                             .lineLimit(1)
                         if failedHere {
                             Text(PreviewState.shared.failedMessage ?? String(localized: "试听暂不可用，请检查网络或稍后再试"))

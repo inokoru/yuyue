@@ -358,7 +358,7 @@ struct MacVoicePickerPanel: View {
                 if !row.detail.isEmpty {
                     Text(row.detail)
                         .font(.yy(size: 10.5))
-                        .foregroundStyle(row.clone?.needsRerecord == true ? YYColor.warn : YYColor.t3)
+                        .foregroundStyle(YYColor.t3)
                         .lineLimit(1)
                 }
             }
@@ -531,7 +531,6 @@ struct MacVoicePickerPanel: View {
     private func choose(_ row: Row) {
         hoverPreview?.cancel()
         if let clone = row.clone {
-            if clone.needsRerecord { return onOpenClone(clone.id, clone.name) }
             guard let voice = row.voice else { return onOpenCloneDetail(clone.id) }
             return onSelect(voice)
         }
@@ -590,7 +589,7 @@ struct MacVoicePickerPanel: View {
         var mine: [Row] = catalog.clones.map { e in
             let resolved = e.isPlayable ? ClonedVoices.resolveVoice(e.id, bookID: bookID) : nil
             return Row(id: e.id, name: e.name, badge: String(localized: "克隆"), narrator: false,
-                       detail: e.subtitle, female: e.card.flatMap { Self.female($0.gender) }, voice: resolved, clone: e)
+                       detail: e.subtitle, female: Self.female(e.card.gender), voice: resolved, clone: e)
         }
         mine += catalog.bookCards.filter { $0.speaks(language) }.map { v in
             Row(id: v.id, name: v.name, badge: String(localized: "本书角色"), narrator: false,

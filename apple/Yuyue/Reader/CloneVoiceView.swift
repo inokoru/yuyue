@@ -786,7 +786,6 @@ struct ClonedCardDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var entry: ClonedEntry?
     @State private var recordingStyle: CardStyle?
-    @State private var showingRerecord = false
     @State private var renaming = false
     @State private var newName = ""
     @State private var confirmingDelete: YYConfirm?
@@ -816,53 +815,31 @@ struct ClonedCardDetailView: View {
                     LiveVoicePrepBanner(language: language, alwaysShowIdle: true, pill: true)
                 }
 
-                if let card = entry.card {
-                    HStack {
-                        Text("加上语气").font(YYUI.font(11, .semibold)).foregroundStyle(YYColor.t1)
-                        Spacer()
-                        Text("可只录几档，没录的用平常语气").font(YYUI.font(11)).foregroundStyle(YYColor.t2)
-                    }
-                    .padding(.bottom, -YYUI.s(4))
-                    VStack(spacing: 0) {
-                        ForEach(Array(Self.extraStyles.enumerated()), id: \.element.style) { i, item in
-                            if i > 0 { Rectangle().fill(YYColor.line).frame(height: 0.5) }
-                            styleRow(card: card, style: item.style, label: String(localized: String.LocalizationValue(item.title)))
-                        }
-                    }
-                    .padding(.horizontal, YYUI.s(10)).padding(.vertical, YYUI.s(2))
-                    .background(YYColor.bg, in: .rect(cornerRadius: YYUI.s(12)))
-                    .overlay(RoundedRectangle(cornerRadius: YYUI.s(12)).strokeBorder(YYColor.line, lineWidth: 0.5))
-
-                    VStack(spacing: 0) {
-                        syncRow(card: card)
-                        if CloneEngine.available {
-                            Rectangle().fill(YYColor.line).frame(height: 0.5)
-                            elevenLabsRow(entry: entry)
-                        }
-                    }
-                    .padding(.horizontal, YYUI.s(2))
-                } else {
-                    YYGroup {
-                        VStack(alignment: .leading, spacing: YYUI.s(8)) {
-                            Text("这段旧克隆录音还没有本机文字特征，重录一句 8 秒的话即可在本机离线使用。")
-                                .font(YYUI.font(11.5))
-                                .foregroundStyle(YYColor.t2)
-                            Button {
-                                showingRerecord = true
-                            } label: {
-                                Text("重录一句")
-                                    .font(YYUI.font(12, .semibold))
-                                    .foregroundStyle(YYTint.standard.onBlack)
-                                    .padding(.horizontal, YYUI.s(14))
-                                    .frame(height: YYUI.s(32))
-                                    .background(YYTint.standard.black, in: .capsule)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(.vertical, YYUI.s(10))
-                    }
-                    .padding(.top, YYUI.s(10))
+                let card = entry.card
+                HStack {
+                    Text("加上语气").font(YYUI.font(11, .semibold)).foregroundStyle(YYColor.t1)
+                    Spacer()
+                    Text("可只录几档，没录的用平常语气").font(YYUI.font(11)).foregroundStyle(YYColor.t2)
                 }
+                .padding(.bottom, -YYUI.s(4))
+                VStack(spacing: 0) {
+                    ForEach(Array(Self.extraStyles.enumerated()), id: \.element.style) { i, item in
+                        if i > 0 { Rectangle().fill(YYColor.line).frame(height: 0.5) }
+                        styleRow(card: card, style: item.style, label: String(localized: String.LocalizationValue(item.title)))
+                    }
+                }
+                .padding(.horizontal, YYUI.s(10)).padding(.vertical, YYUI.s(2))
+                .background(YYColor.bg, in: .rect(cornerRadius: YYUI.s(12)))
+                .overlay(RoundedRectangle(cornerRadius: YYUI.s(12)).strokeBorder(YYColor.line, lineWidth: 0.5))
+
+                VStack(spacing: 0) {
+                    syncRow(card: card)
+                    if CloneEngine.available {
+                        Rectangle().fill(YYColor.line).frame(height: 0.5)
+                        elevenLabsRow(entry: entry)
+                    }
+                }
+                .padding(.horizontal, YYUI.s(2))
 
                 Rectangle().fill(YYColor.line).frame(height: 0.5)
                 HStack {
@@ -905,23 +882,6 @@ struct ClonedCardDetailView: View {
                 }
                 .presentationBackground(YYColor.bg)
             }
-        }
-        .sheet(isPresented: $showingRerecord) {
-            NavigationStack {
-                CloneVoiceView(
-                    core: core,
-                    dataDir: dataDir,
-                    language: language,
-                    existingID: entryID,
-                    initialName: entry?.name ?? "",
-                    onSaved: { _ in
-                        showingRerecord = false
-                        reload()
-                    },
-                    onClose: { showingRerecord = false }
-                )
-            }
-            .presentationBackground(YYColor.bg)
         }
         .yyPrompt(
             String(localized: "重命名"),

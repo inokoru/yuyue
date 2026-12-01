@@ -303,10 +303,7 @@ public static class WindowsTranscriber
         string? GetCompanionKey(string providerId)
         {
             string? k = library.Secrets.Get($"ai.key.{providerId}");
-            if (!string.IsNullOrWhiteSpace(k)) return k;
-            if (string.Equals(library.Prefs.AiProvider, providerId, StringComparison.OrdinalIgnoreCase))
-                return library.Secrets.Get("ai.apiKey");
-            return null;
+            return !string.IsNullOrWhiteSpace(k) ? k : null;
         }
 
         string? openAiKey = library.Secrets.Get("tts.openai.key");

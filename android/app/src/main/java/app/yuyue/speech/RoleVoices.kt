@@ -162,8 +162,7 @@ class ClonedVoice(val meta: JSONObject) : BookVoice {
     override val qualityName: String? = t("克隆")
     override val isOffline: Boolean = false
     val remote: String? = meta.optString("remote").ifEmpty { null }
-    val useElevenLabs: Boolean = if (meta.has("alsoElevenLabs")) meta.optBoolean("alsoElevenLabs", false) else remote != null
-    val needsRerecord: Boolean = meta.optBoolean("needsRerecord", false)
+    val useElevenLabs: Boolean = meta.optBoolean("alsoElevenLabs", false)
     val isReady: Boolean get() = remote != null && useElevenLabs && CloudVoice.Provider.ElevenLabs.apiKey != null
     override fun speaks(tag: String) = true
 
@@ -216,8 +215,6 @@ object ClonedVoices {
         if (!meta.has("created")) meta.put("created", System.currentTimeMillis())
         meta.put("seconds", seconds)
         meta.put("text", neutralText)
-        meta.put("migrated", true)
-        meta.put("needsRerecord", false)
         if (!meta.has("alsoElevenLabs")) meta.put("alsoElevenLabs", false)
         metaFile.writeText(meta.toString(2))
     }
