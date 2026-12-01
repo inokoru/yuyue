@@ -89,6 +89,17 @@ pub fn releases_after(text: String, current: String) -> Vec<Release> {
     parse_changelog(text).into_iter().filter(|r| compare_versions(r.version.clone(), current.clone()) > 0).collect()
 }
 
+/// One ABI-specific Android APK inside `update.json`'s `apks` list.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, uniffi::Record)]
+#[serde(default)]
+pub struct UpdateApk {
+    /// Android ABI name, e.g. `"arm64-v8a"` or `"armeabi-v7a"`.
+    pub abi: String,
+    pub apk: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
 /// `update.json`: the newest version, published with each release.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, uniffi::Record)]
 #[serde(default)]
@@ -99,10 +110,15 @@ pub struct UpdateInfo {
     pub date: String,
     /// The release's page, for a download by hand (iPhone).
     pub page: String,
-    /// Android: the APK, its size and SHA-256 (hex).
+    /// Android: the universal APK, its size and SHA-256 (hex). Kept at the top level so
+    /// older clients (<= 0.1.10) keep updating cleanly.
     pub apk: String,
     pub size: u64,
     pub sha256: String,
+    /// Optional per-ABI Android APKs (`arm64-v8a`, `armeabi-v7a`). Newer Android clients
+    /// pick the first entry matching `Build.SUPPORTED_ABIS` and fall back to top-level `apk`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apks: Vec<UpdateApk>,
     /// The whole `CHANGELOG.md` of that release: the notes of the versions in between.
     pub changelog: String,
     pub notes: Notes,
@@ -186,8 +202,20 @@ mod tests {
     fn reads_update_json() {
         let u = parse_update(r#"{"version":"0.2.0","code":3,"apk":"https://x/a.apk","notes":{"zh":["好"],"en":["Good"]}}"#.into()).unwrap();
         assert_eq!((u.version.as_str(), u.code, u.notes.zh[0].as_str()), ("0.2.0", 3, "好"));
+        assert!(u.apks.is_empty());
         assert!(parse_update("{}".into()).is_err());
         assert_eq!(update_release(u).notes_en, ["Good"]);
+
+        let multi = parse_update(
+            r#"{"version":"0.2.1","code":4,"apk":"https://x/u.apk","size":50,"sha256":"aaa","apks":[{"abi":"arm64-v8a","apk":"https://x/64.apk","size":30,"sha256":"bbb"}]}"#
+                .into(),
+        )
+        .unwrap();
+        assert_eq!(multi.apks.len(), 1);
+        assert_eq!(multi.apks[0], UpdateApk { abi: "arm64-v8a".into(), apk: "https://x/64.apk".into(), size: 30, sha256: "bbb".into() });
+        let roundtrip = serde_json::to_string(&multi).unwrap();
+        assert!(roundtrip.contains("\"apks\""));
+        assert!(!serde_json::to_string(&UpdateInfo { version: "0.2.0".into(), ..Default::default() }).unwrap().contains("\"apks\""));
     }
 
     #[test]

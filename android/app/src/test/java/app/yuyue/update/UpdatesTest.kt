@@ -4,6 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.yuyue_core.Notes
+import uniffi.yuyue_core.UpdateApk
+import uniffi.yuyue_core.UpdateInfo
 import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
@@ -98,5 +101,69 @@ class UpdatesTest {
         assertEquals(4, UpdateVerifier.editionOf("0.1.3", versions, cmp))
         assertEquals(null, UpdateVerifier.editionOf("0.0.9", versions, cmp))
         assertEquals(null, UpdateVerifier.editionOf("0.1.2", emptyList(), cmp))
+    }
+
+    @Test
+    fun selectApkPicksPreferredDeviceAbiAndFallsBackToUniversal() {
+        val info = UpdateInfo(
+            version = "0.1.11",
+            code = 13uL,
+            date = "2026-12-01",
+            page = "https://github.com/inokoru/yuyue/releases/tag/v0.1.11",
+            apk = "https://example.com/Yuyue-android.apk",
+            size = 48_000_000uL,
+            sha256 = "u".repeat(64),
+            apks = listOf(
+                UpdateApk(
+                    abi = "armeabi-v7a",
+                    apk = "https://example.com/Yuyue-android-armeabi-v7a.apk",
+                    size = 27_000_000uL,
+                    sha256 = "7".repeat(64),
+                ),
+                UpdateApk(
+                    abi = "arm64-v8a",
+                    apk = "https://example.com/Yuyue-android-arm64-v8a.apk",
+                    size = 29_000_000uL,
+                    sha256 = "6".repeat(64),
+                ),
+            ),
+            changelog = "",
+            notes = Notes(zh = emptyList(), en = emptyList()),
+        )
+
+        // 64-bit phone lists arm64-v8a before armeabi-v7a; must pick arm64-v8a regardless of JSON list order.
+        val arm64 = UpdateVerifier.selectApk(info, listOf("arm64-v8a", "armeabi-v7a", "armeabi"))
+        assertEquals("arm64-v8a", arm64.abi)
+        assertEquals("https://example.com/Yuyue-android-arm64-v8a.apk", arm64.url)
+        assertEquals(29_000_000L, arm64.size)
+        assertEquals("6".repeat(64), arm64.sha256)
+
+        // 32-bit device picks armeabi-v7a.
+        val armv7 = UpdateVerifier.selectApk(info, listOf("armeabi-v7a", "armeabi"))
+        assertEquals("armeabi-v7a", armv7.abi)
+        assertEquals("https://example.com/Yuyue-android-armeabi-v7a.apk", armv7.url)
+        assertEquals(27_000_000L, armv7.size)
+
+        // Unmatched ABI (e.g. x86_64 emulator) falls back to universal APK.
+        val fallback = UpdateVerifier.selectApk(info, listOf("x86_64", "x86"))
+        assertEquals(null, fallback.abi)
+        assertEquals("https://example.com/Yuyue-android.apk", fallback.url)
+        assertEquals(48_000_000L, fallback.size)
+
+        // Legacy update.json without per-ABI entries falls back to universal APK.
+        val legacy = info.copy(apks = emptyList())
+        val legacyPicked = UpdateVerifier.selectApk(legacy, listOf("arm64-v8a"))
+        assertEquals(null, legacyPicked.abi)
+        assertEquals("https://example.com/Yuyue-android.apk", legacyPicked.url)
+
+        // Incomplete per-ABI entry is skipped in favor of next valid ABI.
+        val brokenArm64 = info.copy(
+            apks = listOf(
+                UpdateApk(abi = "arm64-v8a", apk = "https://example.com/broken.apk", size = 0uL, sha256 = ""),
+                UpdateApk(abi = "armeabi-v7a", apk = "https://example.com/Yuyue-android-armeabi-v7a.apk", size = 27_000_000uL, sha256 = "7".repeat(64)),
+            ),
+        )
+        val skippedBroken = UpdateVerifier.selectApk(brokenArm64, listOf("arm64-v8a", "armeabi-v7a"))
+        assertEquals("armeabi-v7a", skippedBroken.abi)
     }
 }

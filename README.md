@@ -87,9 +87,12 @@ API Key 与网盘密码使用 Windows DPAPI（当前用户范围）加密保存�
 
 ### Android（8.0 及以上）
 
-- 直接下载最新版（`.apk`）：[国内直链](https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-android.apk) · [GitHub](https://github.com/inokoru/yuyue/releases/latest/download/Yuyue-android.apk)
+- 直接下载最新版（`.apk`）：
+  - arm64-v8a（推荐，绝大多数手机与平板）：[国内直链](https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-android-arm64-v8a.apk) · [GitHub](https://github.com/inokoru/yuyue/releases/latest/download/Yuyue-android-arm64-v8a.apk)
+  - 通用版（含 64 位与 32 位，兼容老设备/32 位墨水屏）：[国内直链](https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-android.apk) · [GitHub](https://github.com/inokoru/yuyue/releases/latest/download/Yuyue-android.apk)
+  - 如需单独的 32 位包（`armeabi-v7a`），请在 [国内高速镜像](https://cnb.cool/inokoru/yuyue/-/releases) 或 [GitHub Releases](https://github.com/inokoru/yuyue/releases) 对应版本的附件列表中下载。
 
-允许浏览器或文件管理器安装未知来源的应用后即可安装。
+允许浏览器或文件管理器安装未知来源的应用后即可安装，后续新版会在应用内按设备架构自动更新。
 
 ### iPhone、iPad（iOS 17 及以上，进阶用户）
 

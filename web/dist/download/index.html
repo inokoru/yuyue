@@ -149,11 +149,14 @@
             <span class="platform-tag"><span class="i18n-zh">推荐</span><span class="i18n-en">Ready</span></span>
           </div>
         </div>
-        <div class="platform-req"><span class="i18n-zh">Android 8.0 及以上</span><span class="i18n-en">Android 8.0+</span></div>
-        <p><span class="i18n-zh">直接安装 <code>.apk</code>，后续新版会在应用内提醒更新。</span><span class="i18n-en">Install the <code>.apk</code> directly; future updates appear inside the app.</span></p>
+        <div class="platform-req"><span class="i18n-zh">arm64-v8a / 通用 · Android 8.0 及以上</span><span class="i18n-en">arm64-v8a / Universal · Android 8.0+</span></div>
+        <p><span class="i18n-zh">直接安装 <code>.apk</code>，绝大多数设备选 arm64-v8a 即可；后续新版会在应用内按设备架构自动更新。</span><span class="i18n-en">Install the <code>.apk</code> directly (arm64-v8a fits almost all devices); future in-app updates match your ABI automatically.</span></p>
         <div class="dl-card-actions">
-          <a class="btn btn-primary btn-sm" href="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-android.apk" data-dl-cn="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-android.apk" data-dl-gh="https://github.com/inokoru/yuyue/releases/latest/download/Yuyue-android.apk">
-            <span class="i18n-zh">下载 Android (.apk)</span><span class="i18n-en">Download Android (.apk)</span>
+          <a class="btn btn-primary btn-sm" href="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-android-arm64-v8a.apk" data-dl-cn="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-android-arm64-v8a.apk" data-dl-gh="https://github.com/inokoru/yuyue/releases/latest/download/Yuyue-android-arm64-v8a.apk">
+            <span class="i18n-zh">arm64-v8a (.apk)</span><span class="i18n-en">arm64-v8a (.apk)</span>
+          </a>
+          <a class="btn btn-ghost btn-sm" href="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-android.apk" data-dl-cn="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-android.apk" data-dl-gh="https://github.com/inokoru/yuyue/releases/latest/download/Yuyue-android.apk">
+            <span class="i18n-zh">通用版 (.apk)</span><span class="i18n-en">Universal (.apk)</span>
           </a>
         </div>
       </article>
@@ -214,8 +217,8 @@
       </div>
 
       <h2 id="android"><span class="i18n-zh">Android（Android 8.0 及以上）</span><span class="i18n-en">Android (Android 8.0+)</span></h2>
-      <p class="i18n-zh"><strong>同样非常顺手</strong>。下载 <code>.apk</code> 文件后点击安装，在系统提示时允许来自浏览器或文件管理器的安装即可；后续新版会在应用内直接提醒你更新。</p>
-      <p class="i18n-en"><strong>Quick to install</strong>. Download the <code>.apk</code>, allow installation when prompted, and you’ll get update notices right inside the app.</p>
+      <p class="i18n-zh"><strong>同样非常顺手</strong>。绝大多数现代手机与平板直接下载体积更小的 <code>arm64-v8a</code> 安装包即可；老款 32 位设备或部分墨水屏可选「通用版」（或在 Releases 附件中下载 <code>armeabi-v7a</code> 单架构包）。在系统提示时允许来自浏览器或文件管理器的安装，后续新版会在应用内按本机架构自动提醒更新。</p>
+      <p class="i18n-en"><strong>Quick to install</strong>. Pick the smaller <code>arm64-v8a</code> APK on almost all modern phones and tablets, or the Universal APK (or <code>armeabi-v7a</code> from Releases) on older 32-bit devices. Allow installation when prompted, and future in-app updates will automatically fetch the right ABI.</p>
 
       <h2 id="ios"><span class="i18n-zh">iPhone &amp; iPad（iOS / iPadOS 17 及以上）</span><span class="i18n-en">iPhone &amp; iPad (iOS / iPadOS 17+)</span></h2>
       <div class="i18n-zh">

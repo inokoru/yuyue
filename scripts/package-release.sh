@@ -1,6 +1,6 @@
 #!/bin/bash
-# 打包发布文件到 dist/：Mac 的 .dmg（Apple 芯片 + Intel）、iPhone 未签名的 .ipa、Android 的 .apk。
-# 用法：scripts/package-release.sh [mac | mac-arm64 | mac-x86_64] [ios] [android]     不写就全打
+# 打包发布文件到 dist/：Mac 的 .dmg（Apple 芯片 + Intel）、iPhone 未签名的 .ipa、Android 的 .apk（arm64-v8a / armeabi-v7a / 通用）。
+# 用法：scripts/package-release.sh [mac | mac-arm64 | mac-x86_64] [ios] [android | android-arm64]     不写就全打
 #
 # Mac 和 iPhone 不用开发者证书：Mac 是临时签名，.ipa 由用户安装时自己签。
 # Android 要 android/keystore.properties。没有的话用调试密钥签，文件名带 -test，只能自己试，
@@ -19,6 +19,7 @@ wants() { [[ " ${want[*]} " == *" $1 "* ]]; }
 wants_mac_arm64() { wants mac || wants mac-arm64; }
 wants_mac_x86_64() { wants mac || wants mac-x86_64 || wants mac-intel; }
 wants_any_mac() { wants_mac_arm64 || wants_mac_x86_64; }
+wants_any_android() { wants android || wants android-arm64; }
 
 VERSION="$(sed -n 's/^ *MARKETING_VERSION: *//p' "$ROOT/apple/project.yml" | head -1)"
 ANDROID_VERSION="$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' "$ROOT/android/app/build.gradle.kts" | head -1)"
@@ -28,7 +29,7 @@ if [ "$VERSION" != "$ANDROID_VERSION" ]; then
 fi
 mkdir -p "$DIST"
 
-if wants_any_mac || wants ios || wants android; then
+if wants_any_mac || wants ios || wants_any_android; then
   (cd "$ROOT/reader" && node scripts/build.mjs)
 fi
 
@@ -85,13 +86,32 @@ fi
 
 if wants android; then
   "$ROOT/android/build-core.sh"
-  (cd "$ROOT/android" && ./gradlew --quiet :app:assembleRelease)
+  (cd "$ROOT/android" && ./gradlew --quiet :app:assembleRelease -PsplitApks)
+  suffix=""
+  if [ ! -f "$ROOT/android/keystore.properties" ]; then
+    suffix="-test"
+    echo "没有 android/keystore.properties：这些 APK 用调试密钥签名，不能发布。" >&2
+  fi
+  apk_dir="$ROOT/android/app/build/outputs/apk/release"
+  for pair in \
+    "app-arm64-v8a-release.apk:Yuyue-$VERSION-android-arm64-v8a$suffix.apk" \
+    "app-armeabi-v7a-release.apk:Yuyue-$VERSION-android-armeabi-v7a$suffix.apk" \
+    "app-universal-release.apk:Yuyue-$VERSION-android$suffix.apk"
+  do
+    src="$apk_dir/${pair%%:*}"
+    out="$DIST/${pair##*:}"
+    cp "$src" "$out"
+    echo "$out"
+  done
+elif wants android-arm64; then
+  "$ROOT/android/build-core.sh" --arm64
+  (cd "$ROOT/android" && ./gradlew --quiet :app:assembleRelease -Pabi=arm64-v8a)
   suffix=""
   if [ ! -f "$ROOT/android/keystore.properties" ]; then
     suffix="-test"
     echo "没有 android/keystore.properties：这个 APK 用调试密钥签名，不能发布。" >&2
   fi
-  out="$DIST/Yuyue-$VERSION-android$suffix.apk"
+  out="$DIST/Yuyue-$VERSION-android-arm64-v8a$suffix.apk"
   cp "$ROOT/android/app/build/outputs/apk/release/app-release.apk" "$out"
   echo "$out"
 fi

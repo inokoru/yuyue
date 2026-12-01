@@ -10,6 +10,14 @@ plugins {
     id("com.android.compose.screenshot")
 }
 
+val isPlay = project.hasProperty("play")
+val splitApks = project.hasProperty("splitApks") && !isPlay
+val customAbis = (project.findProperty("abi") as String?)
+    ?.split(",")
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.takeIf { it.isNotEmpty() }
+
 android {
     namespace = "app.yuyue"
     compileSdk = 37
@@ -21,7 +29,9 @@ android {
         targetSdk = 36
         versionCode = 12
         versionName = "0.1.10"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        if (!splitApks) {
+            ndk { abiFilters += (customAbis ?: listOf("arm64-v8a", "armeabi-v7a")) }
+        }
         // 反馈. android/feedback.properties is not committed (ntfy topic).
         val feedbackFile = rootProject.file("feedback.properties")
         val feedback = Properties()
@@ -29,7 +39,20 @@ android {
         fun cfg(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
         buildConfigField("String", "FEEDBACK_TOPIC", cfg(feedback.getProperty("topic", "")))
         // 检查更新: the APK from GitHub updates itself; Google Play's (`-Pplay`) leaves it to the store.
-        buildConfigField("boolean", "SELF_UPDATE", (!project.hasProperty("play")).toString())
+        buildConfigField("boolean", "SELF_UPDATE", (!isPlay).toString())
+    }
+
+    if (splitApks) {
+        // Direct-download release splits (`-PsplitApks`): arm64-v8a, armeabi-v7a, plus universal fallback.
+        // All outputs share the same `versionCode` for in-app self-update and cross-platform build parity.
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "armeabi-v7a")
+                isUniversalApk = true
+            }
+        }
     }
 
     signingConfigs {
@@ -72,9 +95,21 @@ android {
     sourceSets["main"].assets.directories.add("src/main/assets-dict")
 
     // Google Play's build (`-Pplay`): no permission to install apps.
-    if (project.hasProperty("play")) sourceSets["release"].manifest.srcFile("src/play/AndroidManifest.xml")
+    if (isPlay) sourceSets["release"].manifest.srcFile("src/play/AndroidManifest.xml")
 
-    packaging { jniLibs { useLegacyPackaging = false } }
+    // Direct-download APKs (GitHub/CNB) compress .so to cut download size (~50% smaller); all bundled
+    // .so ELF LOAD segments are 16 KB aligned so Android 15+ 16 KB page devices stay compatible.
+    // Google Play AAB (`-Pplay`) keeps uncompressed jniLibs for Play Store delivery.
+    // Also exclude unsupported ABIs from transitive AARs (onnxruntime/jna) so `-PsplitApks`'s universal
+    // APK only contains arm64-v8a and armeabi-v7a (matching libyuyue_core.so).
+    val activeAbis = if (splitApks) setOf("arm64-v8a", "armeabi-v7a") else (customAbis?.toSet() ?: setOf("arm64-v8a", "armeabi-v7a"))
+    val unusedAbis = listOf("arm64-v8a", "armeabi-v7a", "armeabi", "x86", "x86_64", "mips", "mips64").filter { it !in activeAbis }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = !isPlay
+            excludes += unusedAbis.map { "lib/$it/**" }
+        }
+    }
 
     testOptions {
         unitTests.all { test ->
@@ -130,83 +165,96 @@ tasks.configureEach {
 // Guard against R8 9.4.x emitting invalid 8-bit register operands (VerifyError at startup)
 // when a single DEX method crosses 255 registers (e.g. a huge Compose lambda).
 val verifyReleaseDexRegisters = tasks.register("verifyReleaseDexRegisters") {
-    val apkProvider = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
+    val releaseDirProvider = layout.buildDirectory.dir("outputs/apk/release")
     doLast {
-        val apk = apkProvider.get().asFile
-        if (!apk.isFile) return@doLast
+        val releaseDir = releaseDirProvider.get().asFile
+        if (!releaseDir.isDirectory) return@doLast
+        val meta = releaseDir.resolve("output-metadata.json")
+        val apks = if (meta.isFile) {
+            Regex(""""outputFile"\s*:\s*"([^"]+\.apk)"""")
+                .findAll(meta.readText())
+                .map { releaseDir.resolve(it.groupValues[1]) }
+                .filter { it.isFile }
+                .toList()
+        } else {
+            releaseDir.listFiles { f -> f.isFile && f.extension == "apk" }?.sortedBy { it.name }.orEmpty()
+        }
+        if (apks.isEmpty()) return@doLast
         val offenders = mutableListOf<String>()
         var maxRegs = 0
         var maxMethod = ""
-        ZipFile(apk).use { zip ->
-            val dexEntries = zip.entries().asSequence()
-                .filter { it.name.matches(Regex("""classes\d*\.dex""")) }
-                .toList()
-            for (entry in dexEntries) {
-                val bytes = zip.getInputStream(entry).readBytes()
-                val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-                if (bytes.size < 112 || String(bytes, 0, 4) != "dex\n") continue
-                val stringIdsOff = buf.getInt(0x3C)
-                val typeIdsOff = buf.getInt(0x44)
-                val methodIdsOff = buf.getInt(0x5C)
-                val classDefsSize = buf.getInt(0x60)
-                val classDefsOff = buf.getInt(0x64)
+        for (apk in apks) {
+            ZipFile(apk).use { zip ->
+                val dexEntries = zip.entries().asSequence()
+                    .filter { it.name.matches(Regex("""classes\d*\.dex""")) }
+                    .toList()
+                for (entry in dexEntries) {
+                    val bytes = zip.getInputStream(entry).readBytes()
+                    val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                    if (bytes.size < 112 || String(bytes, 0, 4) != "dex\n") continue
+                    val stringIdsOff = buf.getInt(0x3C)
+                    val typeIdsOff = buf.getInt(0x44)
+                    val methodIdsOff = buf.getInt(0x5C)
+                    val classDefsSize = buf.getInt(0x60)
+                    val classDefsOff = buf.getInt(0x64)
 
-                fun readUleb128(pos: IntArray): Int {
-                    var result = 0
-                    var shift = 0
-                    while (true) {
-                        val b = bytes[pos[0]++].toInt() and 0xFF
-                        result = result or ((b and 0x7F) shl shift)
-                        if ((b and 0x80) == 0) break
-                        shift += 7
+                    fun readUleb128(pos: IntArray): Int {
+                        var result = 0
+                        var shift = 0
+                        while (true) {
+                            val b = bytes[pos[0]++].toInt() and 0xFF
+                            result = result or ((b and 0x7F) shl shift)
+                            if ((b and 0x80) == 0) break
+                            shift += 7
+                        }
+                        return result
                     }
-                    return result
-                }
 
-                fun readString(idx: Int): String {
-                    val dataOff = buf.getInt(stringIdsOff + idx * 4)
-                    val p = intArrayOf(dataOff)
-                    readUleb128(p) // UTF-16 length
-                    var end = p[0]
-                    while (end < bytes.size && bytes[end] != 0.toByte()) end++
-                    return String(bytes, p[0], end - p[0], Charsets.UTF_8)
-                }
-
-                fun methodName(methodIdx: Int): String {
-                    val off = methodIdsOff + methodIdx * 8
-                    val clsIdx = buf.getShort(off).toInt() and 0xFFFF
-                    val nameIdx = buf.getInt(off + 4)
-                    val clsDesc = readString(buf.getInt(typeIdsOff + clsIdx * 4))
-                    val name = readString(nameIdx)
-                    return "$clsDesc->$name"
-                }
-
-                for (i in 0 until classDefsSize) {
-                    val classDataOff = buf.getInt(classDefsOff + i * 32 + 24)
-                    if (classDataOff == 0) continue
-                    val p = intArrayOf(classDataOff)
-                    val staticFields = readUleb128(p)
-                    val instanceFields = readUleb128(p)
-                    val directMethods = readUleb128(p)
-                    val virtualMethods = readUleb128(p)
-                    repeat(staticFields + instanceFields) {
-                        readUleb128(p)
-                        readUleb128(p)
+                    fun readString(idx: Int): String {
+                        val dataOff = buf.getInt(stringIdsOff + idx * 4)
+                        val p = intArrayOf(dataOff)
+                        readUleb128(p) // UTF-16 length
+                        var end = p[0]
+                        while (end < bytes.size && bytes[end] != 0.toByte()) end++
+                        return String(bytes, p[0], end - p[0], Charsets.UTF_8)
                     }
-                    for (count in intArrayOf(directMethods, virtualMethods)) {
-                        var methodIdx = 0
-                        repeat(count) {
-                            methodIdx += readUleb128(p)
-                            readUleb128(p) // access_flags
-                            val codeOff = readUleb128(p)
-                            if (codeOff != 0) {
-                                val regs = buf.getShort(codeOff).toInt() and 0xFFFF
-                                if (regs > maxRegs) {
-                                    maxRegs = regs
-                                    maxMethod = "${entry.name}: ${methodName(methodIdx)}"
-                                }
-                                if (regs >= 256) {
-                                    offenders += "${entry.name}: ${methodName(methodIdx)} (registers=$regs)"
+
+                    fun methodName(methodIdx: Int): String {
+                        val off = methodIdsOff + methodIdx * 8
+                        val clsIdx = buf.getShort(off).toInt() and 0xFFFF
+                        val nameIdx = buf.getInt(off + 4)
+                        val clsDesc = readString(buf.getInt(typeIdsOff + clsIdx * 4))
+                        val name = readString(nameIdx)
+                        return "$clsDesc->$name"
+                    }
+
+                    for (i in 0 until classDefsSize) {
+                        val classDataOff = buf.getInt(classDefsOff + i * 32 + 24)
+                        if (classDataOff == 0) continue
+                        val p = intArrayOf(classDataOff)
+                        val staticFields = readUleb128(p)
+                        val instanceFields = readUleb128(p)
+                        val directMethods = readUleb128(p)
+                        val virtualMethods = readUleb128(p)
+                        repeat(staticFields + instanceFields) {
+                            readUleb128(p)
+                            readUleb128(p)
+                        }
+                        for (count in intArrayOf(directMethods, virtualMethods)) {
+                            var methodIdx = 0
+                            repeat(count) {
+                                methodIdx += readUleb128(p)
+                                readUleb128(p) // access_flags
+                                val codeOff = readUleb128(p)
+                                if (codeOff != 0) {
+                                    val regs = buf.getShort(codeOff).toInt() and 0xFFFF
+                                    if (regs > maxRegs) {
+                                        maxRegs = regs
+                                        maxMethod = "${apk.name}!${entry.name}: ${methodName(methodIdx)}"
+                                    }
+                                    if (regs >= 256) {
+                                        offenders += "${apk.name}!${entry.name}: ${methodName(methodIdx)} (registers=$regs)"
+                                    }
                                 }
                             }
                         }
@@ -214,7 +262,7 @@ val verifyReleaseDexRegisters = tasks.register("verifyReleaseDexRegisters") {
                 }
             }
         }
-        logger.lifecycle("verifyReleaseDexRegisters: max registers = $maxRegs ($maxMethod)")
+        logger.lifecycle("verifyReleaseDexRegisters (${apks.size} APK(s)): max registers = $maxRegs ($maxMethod)")
         if (offenders.isNotEmpty()) {
             throw GradleException(
                 "Release DEX contains method(s) with >= 256 registers, which triggers an R8 8-bit register truncation VerifyError on ART:\n" +

@@ -65,13 +65,20 @@ DMG="$DIST/Yuyue-$VERSION-mac-arm64.dmg"
 DMG_X64="$DIST/Yuyue-$VERSION-mac-x86_64.dmg"
 IPA="$DIST/Yuyue-$VERSION-ios-unsigned.ipa"
 APK="$DIST/Yuyue-$VERSION-android.apk"
+APK_ARM64="$DIST/Yuyue-$VERSION-android-arm64-v8a.apk"
+APK_ARMV7="$DIST/Yuyue-$VERSION-android-armeabi-v7a.apk"
 APP="$ROOT/apple/build/release-mac/Build/Products/Release/Yuyue.app"
 APP_X64="$ROOT/apple/build/release-mac-x86_64/Build/Products/Release/Yuyue.app"
-if [ ! -f "$APK" ]; then
-  if [ "$LOCAL" = 1 ] && [ -f "$DIST/Yuyue-$VERSION-android-test.apk" ]; then
+if [ ! -f "$APK" ] || [ ! -f "$APK_ARM64" ] || [ ! -f "$APK_ARMV7" ]; then
+  if [ "$LOCAL" = 1 ] \
+    && [ -f "$DIST/Yuyue-$VERSION-android-test.apk" ] \
+    && [ -f "$DIST/Yuyue-$VERSION-android-arm64-v8a-test.apk" ] \
+    && [ -f "$DIST/Yuyue-$VERSION-android-armeabi-v7a-test.apk" ]; then
     APK="$DIST/Yuyue-$VERSION-android-test.apk"
+    APK_ARM64="$DIST/Yuyue-$VERSION-android-arm64-v8a-test.apk"
+    APK_ARMV7="$DIST/Yuyue-$VERSION-android-armeabi-v7a-test.apk"
   else
-    echo "没有正式签名的 APK（要 android/keystore.properties）。本机试可以加 --local。" >&2
+    echo "没有正式签名的 Android 全套 APK（universal / arm64-v8a / armeabi-v7a，需要 android/keystore.properties）。本机试可以加 --local。" >&2
     exit 1
   fi
 fi
@@ -143,11 +150,23 @@ write_appcast "$OUT/appcast-x86_64.xml" "$ZIP_X64" "$SIG_X64"
 
 # —— Android、iPhone：update.json ——
 APK_NAME="Yuyue-android.apk"
+APK_ARM64_NAME="Yuyue-android-arm64-v8a.apk"
+APK_ARMV7_NAME="Yuyue-android-armeabi-v7a.apk"
 cp "$APK" "$OUT/$APK_NAME"
+cp "$APK_ARM64" "$OUT/$APK_ARM64_NAME"
+cp "$APK_ARMV7" "$OUT/$APK_ARMV7_NAME"
 SIZE="$(stat -f %z "$OUT/$APK_NAME")"
 SHA="$(shasum -a 256 "$OUT/$APK_NAME" | cut -d' ' -f1)"
+SIZE_ARM64="$(stat -f %z "$OUT/$APK_ARM64_NAME")"
+SHA_ARM64="$(shasum -a 256 "$OUT/$APK_ARM64_NAME" | cut -d' ' -f1)"
+SIZE_ARMV7="$(stat -f %z "$OUT/$APK_ARMV7_NAME")"
+SHA_ARMV7="$(shasum -a 256 "$OUT/$APK_ARMV7_NAME" | cut -d' ' -f1)"
 PAGE="https://github.com/$REPO/releases/tag/$TAG"
-yuyue update-json "$ROOT/CHANGELOG.md" "$VERSION" "$CODE" "$PAGE" "$BASE/$APK_NAME" "$SIZE" "$SHA" "$BASE/CHANGELOG.md" > "$OUT/update.json"
+yuyue update-json "$ROOT/CHANGELOG.md" "$VERSION" "$CODE" "$PAGE" \
+  "$BASE/$APK_NAME" "$SIZE" "$SHA" "$BASE/CHANGELOG.md" \
+  --abi arm64-v8a "$BASE/$APK_ARM64_NAME" "$SIZE_ARM64" "$SHA_ARM64" \
+  --abi armeabi-v7a "$BASE/$APK_ARMV7_NAME" "$SIZE_ARMV7" "$SHA_ARMV7" \
+  > "$OUT/update.json"
 # 测试版和它的正式版同一个版本号，更新提示里要分得开：显示成 0.2.0-beta.1。新旧按编号比，不看这个。
 if [ -n "$BETA" ]; then
   python3 - "$OUT/update.json" "$SHOWN" <<'PY'

@@ -160,6 +160,8 @@ def prepare_cnb_stage(release_dir: Path, stage_dir: Path, cnb_repo: str, tag: st
     if version:
         stable_suffixes = [
             "android.apk",
+            "android-arm64-v8a.apk",
+            "android-armeabi-v7a.apk",
             "mac-arm64.dmg",
             "mac-x86_64.dmg",
             "ios-unsigned.ipa",
@@ -291,6 +293,8 @@ def verify_public_urls(cnb_repo: str, tag: str, filenames: list[str], check_late
             if n in {
                 "update.json",
                 "Yuyue-android.apk",
+                "Yuyue-android-arm64-v8a.apk",
+                "Yuyue-android-armeabi-v7a.apk",
                 "Yuyue-mac-arm64.dmg",
                 "Yuyue-mac-x86_64.dmg",
                 "Yuyue-ios-unsigned.ipa",

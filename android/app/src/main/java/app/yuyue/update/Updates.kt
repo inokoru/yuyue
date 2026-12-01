@@ -52,10 +52,18 @@ enum class UpdateChannel(val key: String) {
     }
 }
 
+/** Chosen APK artifact for this device's ABI (or universal fallback). */
+data class ResolvedApk(val abi: String?, val url: String, val size: Long, val sha256: String)
+
 /** A newer version and the notes of every version since this one, newest first. */
-data class UpdateOffer(val info: UpdateInfo, val releases: List<Release>, val edition: Int? = null) {
+data class UpdateOffer(
+    val info: UpdateInfo,
+    val releases: List<Release>,
+    val edition: Int? = null,
+    val targetApk: ResolvedApk = UpdateVerifier.selectApk(info, Build.SUPPORTED_ABIS?.toList().orEmpty()),
+) {
     val display get() = info.version
-    val size get() = info.size.toLong()
+    val size get() = targetApk.size
 }
 
 sealed interface UpdatePhase {
@@ -361,9 +369,10 @@ object Updates {
         val between = uniffi.yuyue_core.releasesAfter(log, BuildConfig.VERSION_NAME)
         val releases = if (between.any { it.version == parsed.version }) between else listOf(uniffi.yuyue_core.updateRelease(parsed)) + between
         val edition = UpdateVerifier.editionOf(parsed.version, all.map { it.version }) { a, b -> uniffi.yuyue_core.compareVersions(a, b) }
-        val file = apkFile(context, parsed)
-        val ready = UpdateVerifier.validateCachedApk(file, parsed.size.toLong(), parsed.sha256) { sameSigner(context, it) }
-        return UpdateOffer(parsed, releases, edition) to file.takeIf { ready }
+        val target = UpdateVerifier.selectApk(parsed, Build.SUPPORTED_ABIS?.toList().orEmpty())
+        val file = apkFile(context, parsed, target)
+        val ready = UpdateVerifier.validateCachedApk(file, target.size, target.sha256) { sameSigner(context, it) }
+        return UpdateOffer(parsed, releases, edition, target) to file.takeIf { ready }
     }
 
     fun skip() {
@@ -403,7 +412,10 @@ object Updates {
         return t("上次查到的还是%s，当时已是最新。书和笔记不受影响。", phrase(at))
     }
 
-    private fun apkFile(context: Context, info: UpdateInfo) = File(File(context.cacheDir, "updates").apply { mkdirs() }, "yuyue-${info.version}.apk")
+    private fun apkFile(context: Context, info: UpdateInfo, target: ResolvedApk): File {
+        val suffix = target.abi?.takeIf { it.isNotEmpty() }?.let { "-$it" } ?: ""
+        return File(File(context.cacheDir, "updates").apply { mkdirs() }, "yuyue-${info.version}$suffix.apk")
+    }
 
     private fun apkCandidates(primaryUrl: String): List<String> {
         val ghPrefix = "https://github.com/inokoru/yuyue/releases/download/"
@@ -421,23 +433,24 @@ object Updates {
         val o = offer ?: return
         if (phase is UpdatePhase.Downloading) return
         val info = o.info
+        val target = o.targetApk
         apk = null
         phase = UpdatePhase.Downloading(0f)
         phase = try {
             withContext(Dispatchers.IO) {
-                val out = apkFile(context, info)
+                val out = apkFile(context, info, target)
                 out.parentFile?.listFiles()?.forEach { it.delete() }
                 val part = File(out.path + ".part")
                 try {
                     var lastErr: Throwable? = null
                     var downloaded = false
-                    for (apkUrl in apkCandidates(info.apk)) {
+                    for (apkUrl in apkCandidates(target.url)) {
                         try {
                             part.delete()
                             http.newCall(Request.Builder().url(apkUrl).build()).execute().use { r ->
                                 if (!r.isSuccessful) error("HTTP ${r.code}")
                                 val body = r.body!!
-                                val total = body.contentLength().takeIf { it > 0 } ?: info.size.toLong()
+                                val total = body.contentLength().takeIf { it > 0 } ?: target.size
                                 body.byteStream().use { input ->
                                     part.outputStream().use { output ->
                                         val buf = ByteArray(64 * 1024)
@@ -466,7 +479,7 @@ object Updates {
                         }
                     }
                     if (!downloaded && lastErr != null) throw lastErr
-                    check(part.length() == info.size.toLong() && sha256(part) == info.sha256.lowercase()) { t("安装包不完整，请重新下载") }
+                    check(part.length() == target.size && sha256(part) == target.sha256.lowercase()) { t("安装包不完整，请重新下载") }
                     check(sameSigner(context, part)) { t("安装包签名不对，不能安装") }
                     check((!out.exists() || out.delete()) && part.renameTo(out)) { t("读写文件时出了问题，再试一次") }
                 } catch (e: Throwable) {
@@ -549,14 +562,14 @@ object Updates {
         val file = apk ?: return
         if (!mayInstall(context)) { phase = UpdatePhase.NeedPermission; return }
         if (!installing.compareAndSet(false, true)) return
-        val expectedInfo = offer?.info
+        val expectedApk = offer?.targetApk
         phase = UpdatePhase.Ready
         try {
             val check = withContext(Dispatchers.IO) {
                 val verified = UpdateVerifier.validateForInstall(
                     file = file,
-                    expectedSize = expectedInfo?.size?.toLong(),
-                    expectedSha256 = expectedInfo?.sha256,
+                    expectedSize = expectedApk?.size,
+                    expectedSha256 = expectedApk?.sha256,
                     verifySigner = { sameSigner(context, it) },
                 )
                 if (verified != UpdateVerifier.InstallCheckResult.Ok) return@withContext verified
@@ -655,6 +668,22 @@ object Updates {
 /** Pure APK integrity & signer verification helpers (kept free of Prefs/Android init for JVM tests). */
 internal object UpdateVerifier {
     enum class InstallCheckResult { Ok, MissingOrCorrupt, WrongSigner }
+
+    /** Picks the first per-ABI APK matching the device's preferred `supportedAbis`, or falls back to the universal APK. */
+    fun selectApk(info: UpdateInfo, supportedAbis: List<String>): ResolvedApk {
+        for (abi in supportedAbis) {
+            val match = info.apks.firstOrNull {
+                it.abi.equals(abi, ignoreCase = true) &&
+                    it.apk.isNotBlank() &&
+                    it.size.toLong() > 0L &&
+                    it.sha256.isNotBlank()
+            }
+            if (match != null) {
+                return ResolvedApk(match.abi, match.apk, match.size.toLong(), match.sha256)
+            }
+        }
+        return ResolvedApk(null, info.apk, info.size.toLong(), info.sha256)
+    }
 
     /** 1-based release ordinal (oldest = 1) for `version` in a newest-first changelog. */
     fun editionOf(

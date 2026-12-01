@@ -403,11 +403,26 @@ fn run(args: &[String]) -> Result<(), String> {
             print!("{out}");
             Ok(())
         }
-        // update.json for the apps: the version, Android's code and APK, and the notes.
-        ["update-json", log, version, code, page, apk, size, sha256, changelog] => {
-            use yuyue_core::changelog::{Notes, UpdateInfo, parse_changelog};
+        // update.json for the apps: the version, Android's code and APK (universal + optional --abi splits), and the notes.
+        ["update-json", log, version, code, page, apk, size, sha256, changelog, rest @ ..] => {
+            use yuyue_core::changelog::{Notes, UpdateApk, UpdateInfo, parse_changelog};
             let text = fs::read_to_string(log).map_err(|e| e.to_string())?;
             let r = parse_changelog(text).into_iter().find(|r| r.version == *version).ok_or_else(|| format!("CHANGELOG has no {version}"))?;
+            let mut apks = Vec::new();
+            let mut i = 0;
+            while i < rest.len() {
+                if rest[i] == "--abi" && i + 4 < rest.len() {
+                    apks.push(UpdateApk {
+                        abi: rest[i + 1].to_string(),
+                        apk: rest[i + 2].to_string(),
+                        size: rest[i + 3].parse().map_err(|_| "abi size: a number")?,
+                        sha256: rest[i + 4].to_string(),
+                    });
+                    i += 5;
+                } else {
+                    return Err("usage: update-json <log> <version> <code> <page> <apk> <size> <sha256> <changelog> [--abi <abi> <apk> <size> <sha256>]...".into());
+                }
+            }
             let u = UpdateInfo {
                 version: r.version,
                 code: code.parse().map_err(|_| "code: a number")?,
@@ -416,6 +431,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 apk: apk.to_string(),
                 size: size.parse().map_err(|_| "size: a number")?,
                 sha256: sha256.to_string(),
+                apks,
                 changelog: changelog.to_string(),
                 notes: Notes { zh: r.notes_zh, en: r.notes_en },
             };
