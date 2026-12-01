@@ -306,6 +306,7 @@ private struct ReaderWindowShape: NSViewRepresentable {
 private struct ReaderContent: View {
     @AppStorage(ImmersivePrefs.statusKey) private var hidesStatusBar = true
     @AppStorage(PageTurnPrefs.key) private var pageTurnRaw = PageTurn.slide.rawValue
+    @AppStorage("reader.twoColumns") private var twoColumns = true
     @Bindable var model: ReaderModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -329,6 +330,9 @@ private struct ReaderContent: View {
             .preferredColorScheme(paper.isDark ? .dark : .light)
             .onChange(of: pageTurnRaw, initial: true) { _, raw in
                 model.pager.pageTurn = PageTurn.of(raw)
+            }
+            .onChange(of: twoColumns, initial: true) { _, on in
+                model.pager.prefersTwoColumns = on
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { model.flush() }

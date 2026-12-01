@@ -74,6 +74,15 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         private set
     var pageCount by mutableIntStateOf(1)
         private set
+    /** Active column count (1 or 2) and outer margin in dp from the pager's geometry. */
+    var activeColumns by mutableIntStateOf(1)
+        private set
+    var activeSideMargin by mutableStateOf(24.0)
+        private set
+    /** True when the current viewport is wide enough for dual-page spread reading. */
+    var canUseTwoColumns by mutableStateOf(false)
+        private set
+    val isPodcast: Boolean get() = detail?.summary?.format == BookFormat.PODCAST
     /** The sentence the reader is at: the one read aloud, or the first on the page. */
     var sentence by mutableIntStateOf(0)
     var marks by mutableStateOf<List<Mark>>(emptyList())
@@ -245,6 +254,13 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         pager.fontSize = s.fontSize
         pager.bodyWidth = s.bodyWidth
         pager.mode = s.mode
+        pager.chat = isPodcast
+        pager.prefersTwoColumns = if (Prefs.isReady) Prefs.bool(ReaderColumns.KEY, ReaderColumns.DEFAULT) else ReaderColumns.DEFAULT
+        pager.onGeometryChanged = { cols, margin, canTwo ->
+            activeColumns = cols
+            activeSideMargin = margin
+            canUseTwoColumns = canTwo
+        }
         pager.calm = EInk.on
         pager.pageTurn = PageTurnPrefs.current
         pager.soundEnabled = PageTurnPrefs.sound
@@ -930,7 +946,9 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         pager.ink = paperTokens.ink.toArgb()
         pager.accent = paperTokens.accent.toArgb()
         applyImmersive()
-        pager.apply(s.script(pager.geometry()))
+        val g = pager.geometry()
+        pager.recordGeometry(g)
+        pager.apply(s.script(g))
         if (modeChanged) pager.reload()
     }
 
@@ -1511,6 +1529,7 @@ fun ReaderSettings.script(g: uniffi.yuyue_core.PageGeometry): JSONObject = JSONO
     put("margin", g.margin)
     put("top", g.top)
     put("bottom", g.bottom)
+    put("cols", g.columns.toInt())
     put("motion", if (g.reducedMotion) "reduced" else "full")
     put("eink", EInk.on)
     put("einkGray", EInk.grayscaleImages)

@@ -386,6 +386,7 @@ struct PhoneReading: View {
     @AppStorage(PageTurnPrefs.soundKey) private var pageTurnSound = false
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(PageTurnPrefs.hapticKey) private var pageTurnHaptic = false
+    @AppStorage("reader.twoColumns") private var twoColumns = true
     @State private var editingPaper: PaperDraft?
     @State private var previewPaper: CustomPaper?
     @State private var renamingPaper: CustomPaper?
@@ -501,6 +502,15 @@ struct PhoneReading: View {
                         .fixedSize()
                 }
                 if settings.mode == .paginated {
+                    HStack(spacing: YYUI.s(10)) {
+                        VStack(alignment: .leading, spacing: YYUI.s(1)) {
+                            Text("宽屏双栏阅读").font(YYUI.font(11.5)).foregroundStyle(YYColor.t1)
+                            Text("平板横屏或宽屏时左右并排显示两页").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
+                        }
+                        Spacer(minLength: YYUI.s(8))
+                        YYSwitch(isOn: $twoColumns, label: String(localized: "宽屏双栏阅读"))
+                    }
+                    .padding(.vertical, YYUI.s(8))
                     YYRow(title: String(localized: "翻页动画")) {
                         YYSegments(
                             items: [(PageTurn.slide, String(localized: "滑动")), (.cover, String(localized: "覆盖")), (.none, String(localized: "无动画"))],

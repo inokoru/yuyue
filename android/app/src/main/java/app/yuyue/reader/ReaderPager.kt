@@ -73,11 +73,35 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     }
 
     var listener: Listener? = null
+    @Volatile
     var mode: LayoutMode = LayoutMode.PAGINATED
     /** Used for the line length, which decides the side margins. */
+    @Volatile
     var fontSize = 18.0
     /** 0...1 typography 边距; ignored on phones (automatic 34 em). */
     var bodyWidth = 0.5
+    /** 单栏 / 双栏: two pages side by side when the viewport is wide enough. */
+    @Volatile
+    var prefersTwoColumns: Boolean = ReaderColumns.DEFAULT
+        set(v) {
+            if (field == v) return
+            field = v
+            geometryChanged()
+        }
+    /** 播客: dialogue scripts keep one centred column. */
+    @Volatile
+    var chat: Boolean = false
+        set(v) {
+            if (field == v) return
+            field = v
+            geometryChanged()
+        }
+    /** Notifies Compose chrome when effective columns, outer margin, or wide-screen eligibility change. */
+    var onGeometryChanged: ((columns: Int, marginDp: Double, canUseTwoColumns: Boolean) -> Unit)? = null
+        set(v) {
+            field = v
+            if (width > 0 && height > 0) notifyGeometry(appliedGeometry ?: geometry())
+        }
     /** Top and bottom space the page keeps clear of the system bars, in px. */
     var insetTop = 0
     var insetBottom = 0
@@ -219,14 +243,56 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
 
     fun geometry(): PageGeometry {
         val density = resources.displayMetrics.density
-        val width = width / density.toDouble()
-        // About 34 characters to a line at most; wider pages get wider margins instead.
-        val measure = fontSize * 34
-        val margin = maxOf(if (width < 500) 24.0 else 40.0, (width - measure) / 2).roundToInt().toDouble()
+        val widthDp = width / density.toDouble()
+        val heightDp = height / density.toDouble()
+        val columns = ReaderColumns.columnCount(
+            widthDp = widthDp,
+            heightDp = heightDp,
+            prefersTwoColumns = prefersTwoColumns,
+            chat = chat,
+            mode = mode,
+        )
+        val margin = ReaderColumns.sideMargin(widthDp, fontSize, columns)
         val top = (insetTop / density + 28).roundToInt().toDouble()
         val extraBottom = if (mode == LayoutMode.SCROLLED) 68.0 else 44.0
         val bottom = (insetBottom / density + extraBottom).roundToInt().toDouble()
-        return PageGeometry(Paging.NATIVE, margin, top, bottom, 1u, calm)
+        return PageGeometry(Paging.NATIVE, margin, top, bottom, columns, calm)
+    }
+
+    internal fun recordGeometry(g: PageGeometry) {
+        appliedGeometry = g
+        notifyGeometry(g)
+    }
+
+    private fun notifyGeometry(g: PageGeometry) {
+        val density = resources.displayMetrics.density
+        val canTwo = if (width > 0 && height > 0) {
+            ReaderColumns.canUseTwoColumns(width / density.toDouble(), height / density.toDouble())
+        } else {
+            false
+        }
+        onGeometryChanged?.invoke(g.columns.toInt(), g.margin, canTwo)
+    }
+
+    private fun geometryChanged() {
+        if (width <= 0 || height <= 0) return
+        val g = geometry()
+        if (g == appliedGeometry) {
+            notifyGeometry(g)
+            return
+        }
+        val first = appliedGeometry == null
+        appliedGeometry = g
+        notifyGeometry(g)
+        if (!first) {
+            apply(
+                org.json.JSONObject()
+                    .put("margin", g.margin)
+                    .put("top", g.top)
+                    .put("bottom", g.bottom)
+                    .put("cols", g.columns.toInt()),
+            )
+        }
     }
 
     // MARK: Opening
@@ -1529,11 +1595,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         pendingOpen?.let { (s, t) -> post { open(s, t) } }
-        val g = geometry()
-        if (appliedGeometry != null && g != appliedGeometry) {
-            apply(org.json.JSONObject().put("margin", g.margin).put("top", g.top).put("bottom", g.bottom))
-        }
-        appliedGeometry = g
+        geometryChanged()
         render()
     }
 
@@ -1549,6 +1611,55 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         (slots + spare).forEach { it.webView.destroy() }
         slots.clear()
         spare.clear()
+    }
+}
+
+/** Pure dual-column geometry & eligibility math for Android tablets and foldables (unit-tested on JVM). */
+internal object ReaderColumns {
+    const val KEY = "reader.twoColumns"
+    const val DEFAULT = true
+
+    /**
+     * Landscape tablets (including 8–9" compact tablets, excluding landscape phones whose height
+     * stays under 460 dp) and unfolded book-style foldables (nearly square inner displays,
+     * excluding portrait tablets and 50/50 split screens).
+     */
+    fun canUseTwoColumns(widthDp: Double, heightDp: Double): Boolean {
+        if (heightDp < 460.0) return false
+        val landscapeTablet = widthDp >= 720.0 && widthDp > heightDp
+        val unfoldedBook = widthDp >= 680.0 && heightDp <= widthDp * 1.2
+        return landscapeTablet || unfoldedBook
+    }
+
+    fun columnCount(
+        widthDp: Double,
+        heightDp: Double,
+        prefersTwoColumns: Boolean,
+        chat: Boolean,
+        mode: LayoutMode,
+    ): UByte = if (prefersTwoColumns && !chat && mode == LayoutMode.PAGINATED && canUseTwoColumns(widthDp, heightDp)) {
+        2u
+    } else {
+        1u
+    }
+
+    /**
+     * Side margin matching reader.css (`column-gap = 2 * --yy-margin`, pitch `W / cols`).
+     * Keeps each single column at ~34 chars and each spread column at ~31 chars at most.
+     */
+    fun sideMargin(widthDp: Double, fontSize: Double, columns: UByte): Double {
+        val cols = columns.toInt().coerceAtLeast(1)
+        val measure = fontSize * if (cols == 2) 31.0 else 34.0
+        val minMargin = if (cols == 2) {
+            when {
+                widthDp < 820.0 -> 24.0
+                widthDp < 1000.0 -> 32.0
+                else -> 40.0
+            }
+        } else {
+            if (widthDp < 500.0) 24.0 else 40.0
+        }
+        return maxOf(minMargin, (widthDp / cols - measure) / 2.0).roundToInt().toDouble()
     }
 }
 

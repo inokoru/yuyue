@@ -103,6 +103,9 @@ final class ReaderModel {
     private(set) var section: UInt32?
     private(set) var page = 0
     private(set) var pageCount = 1
+    /// Active column count (1 or 2) and outer margin in points reported by the pager.
+    private(set) var activeColumns = 1
+    private(set) var activeSideMargin: CGFloat = 24
     var chromeShown = false {
         didSet {
             if chromeShown { barsAway = false }
@@ -298,6 +301,8 @@ final class ReaderModel {
         self.appliedPaper = resolved
         let initialPaper = EInk.on ? EInk.paper : resolved.tokens
         pager = ReaderPager(core: core, bookID: bookID, mode: settings.mode, background: initialPaper.platformBackground)
+        pager.prefersTwoColumns = UserDefaults.standard.object(forKey: "reader.twoColumns") as? Bool ?? true
+        pager.chat = detail?.summary.format == .podcast
         pager.ink = initialPaper.platformInk
         pager.accent = initialPaper.platformAccent
         player = detail.map { Player(core: core, detail: $0) }
@@ -307,6 +312,10 @@ final class ReaderModel {
         pager.bodyWidth = settings.bodyWidth
         pager.pageTurn = PageTurnPrefs.current
         pager.chapterTitle = { [weak self] section in self?.detail?.chapterTitle(for: section) }
+        pager.onGeometryChanged = { [weak self] columns, margin in
+            self?.activeColumns = columns
+            self?.activeSideMargin = CGFloat(margin)
+        }
         pager.delegate = self
         if let player {
             player.recording = Audiobooks.shared?.recording(for: bookID)

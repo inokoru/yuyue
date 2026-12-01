@@ -1085,6 +1085,7 @@ final class ReaderPager: PlatformView {
     func apply(settings: [String: Any]) {
         let g = geometry()
         appliedGeometry = g
+        if bounds.width > 0 { onGeometryChanged?(Int(g.columns), g.margin) }
         let all = settings.merging(Self.settings(for: g)) { $1 }
         for page in slots { page.call("yy.applySettings(s)", ["s": all]) }
     }
@@ -1093,6 +1094,15 @@ final class ReaderPager: PlatformView {
         ["margin": g.margin, "top": g.top, "bottom": g.bottom, "cols": Int(g.columns),
          "paging": g.paging == .native ? "native" : "snap", "motion": g.reducedMotion ? "reduced" : "full",
          "eink": EInk.on, "einkGray": EInk.grayscaleImages]
+    }
+
+    /// Notifies SwiftUI chrome whenever effective column count or outer side margin updates.
+    var onGeometryChanged: ((Int, Double) -> Void)? {
+        didSet {
+            guard bounds.width > 0 else { return }
+            let g = appliedGeometry ?? geometry()
+            onGeometryChanged?(Int(g.columns), g.margin)
+        }
     }
 
     /// The page geometry each device decides for itself (`PageGeometry`).
@@ -1204,6 +1214,7 @@ final class ReaderPager: PlatformView {
         guard g != appliedGeometry else { return }
         let first = appliedGeometry == nil
         appliedGeometry = g
+        onGeometryChanged?(Int(g.columns), g.margin)
         if !first { apply(settings: [:]) }
     }
 

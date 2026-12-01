@@ -354,12 +354,27 @@ struct PhoneReaderChrome: View {
         } else {
             VStack(spacing: 0) {
                 topBar
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: 560)
                 Spacer(minLength: 0)
                 bottom
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: 560)
+                if bottomMode == .footer {
+                    if model.activeColumns == 2 {
+                        readingFooter
+                            .padding(.horizontal, max(16, model.activeSideMargin))
+                            .frame(maxWidth: .infinity)
+                            .transition(.opacity)
+                    } else {
+                        readingFooter
+                            .padding(.horizontal, 24)
+                            .frame(maxWidth: 560)
+                            .transition(.opacity)
+                    }
+                }
             }
-            .padding(.horizontal, 12)
             .padding(.bottom, 4)
-            .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
             .overlay(alignment: .bottom) { immersiveNote }
         }
@@ -506,10 +521,7 @@ struct PhoneReaderChrome: View {
                 // Left/right here means the screen side, even in RTL.
                 .environment(\.layoutDirection, .leftToRight)
                 .transition(.opacity)
-            case .footer:
-                readingFooter
-                    .transition(.opacity)
-            case .none:
+            case .footer, .none:
                 EmptyView()
             }
         }
@@ -529,7 +541,6 @@ struct PhoneReaderChrome: View {
         }
         .font(.yy(size: 11))
         .foregroundStyle(paper.ink2.opacity(0.8))
-        .padding(.horizontal, 12)
         .padding(.bottom, 4)
         .allowsHitTesting(false)
         .accessibilityHidden(true)

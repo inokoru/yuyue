@@ -130,6 +130,22 @@ private fun Main(model: ReaderModel, openMore: () -> Unit, openFonts: () -> Unit
             small = true, modifier = Modifier.width(196.dp),
         )
     }
+    if (model.canUseTwoColumns && s.mode == LayoutMode.PAGINATED && !model.isPodcast) {
+        var twoColumns by rememberPref(ReaderColumns.KEY, ReaderColumns.DEFAULT)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(t("分栏"), fontSize = 12.sp, color = YY.c.t2, modifier = Modifier.weight(1f))
+            YYSegments(
+                listOf(false to t("单栏"), true to t("双栏")),
+                twoColumns,
+                {
+                    twoColumns = it
+                    model.pager.prefersTwoColumns = it
+                },
+                small = true,
+                modifier = Modifier.width(196.dp),
+            )
+        }
+    }
     Column {
         SwitchRow(t("只用于这本书"), model.ownSettings) { model.setOwn(it) }
         Row(Modifier.fillMaxWidth().height(44.dp).clickable(onClick = openMore), verticalAlignment = Alignment.CenterVertically) {

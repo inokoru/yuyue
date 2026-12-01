@@ -553,6 +553,7 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
         app.yuyue.reader.PageTurnSoundStyle.SOFT_PAPER.key,
     )
     var pageTurnHaptic by rememberPref(app.yuyue.reader.PageTurnPrefs.HAPTIC_KEY, false)
+    var twoColumns by rememberPref(app.yuyue.reader.ReaderColumns.KEY, app.yuyue.reader.ReaderColumns.DEFAULT)
     val view = androidx.compose.ui.platform.LocalView.current
     var editingPaper by remember { mutableStateOf<CustomPaper?>(null) }
     var previewPaper by remember { mutableStateOf<CustomPaper?>(null) }
@@ -719,6 +720,13 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
                 })
             }
             if (s.mode == LayoutMode.PAGINATED) {
+                row {
+                    DetailSwitch(
+                        t("宽屏双栏阅读"),
+                        t("平板横屏或宽屏时左右并排显示两页"),
+                        twoColumns,
+                    ) { twoColumns = it }
+                }
                 row {
                     YYRow(t("翻页动画"), trailing = {
                         YYSegments(
@@ -980,6 +988,7 @@ object SettingsLog {
         Shelf.COVER_SIZE to Watched({ t("封面大小") }, MePage.Appearance, 100f, look = "mono") { "${(it as? Float ?: 100f).roundToInt()}" },
         Shelf.SHOW_PROGRESS to Watched({ t("封面下显示进度") }, MePage.Appearance, true),
         app.yuyue.reader.PaperAppearance.FOLLOW_KEY to Watched({ t("纸色跟随外观") }, MePage.Reading, true),
+        app.yuyue.reader.ReaderColumns.KEY to Watched({ t("宽屏双栏阅读") }, MePage.Reading, app.yuyue.reader.ReaderColumns.DEFAULT),
         ImmersivePrefs.ALWAYS to Watched({ t("打开书籍时自动进入") }, MePage.Reading, false),
         ImmersivePrefs.LINE to Watched({ t("进度细线") }, MePage.Reading, true),
         ImmersivePrefs.MARKS to Watched({ t("沉浸时隐藏划线") }, MePage.Reading, false),

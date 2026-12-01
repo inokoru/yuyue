@@ -190,9 +190,11 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
     val pageTurnSound by app.yuyue.design.rememberPref(PageTurnPrefs.SOUND_KEY, false)
     val pageTurnSoundStyleRaw by app.yuyue.design.rememberPref(PageTurnPrefs.SOUND_STYLE_KEY, PageTurnSoundStyle.SOFT_PAPER.key)
     val pageTurnHaptic by app.yuyue.design.rememberPref(PageTurnPrefs.HAPTIC_KEY, false)
+    val twoColumns by app.yuyue.design.rememberPref(ReaderColumns.KEY, ReaderColumns.DEFAULT)
     model.pager.pageTurn = PageTurn.of(pageTurnRaw)
     model.pager.soundEnabled = pageTurnSound
     model.pager.hapticEnabled = pageTurnHaptic
+    model.pager.prefersTwoColumns = twoColumns
     model.pager.isReadingAloud = model.isPlaying
     LaunchedEffect(pageTurnSound, pageTurnSoundStyleRaw) {
         if (pageTurnSound) PageTurnSound.prepareSelection(context, pageTurnSoundStyleRaw)
@@ -607,8 +609,28 @@ private fun Chrome(
                 }
             }
         }
+        // Mutually exclusive bottom chrome state:
+        // - Search → SearchCapsule
+        // - Center tap / actionable recording alert / reading aloud (unless tucked) → single unified FullCapsule
+        // - Manual tuck / scrolling while listening → corner MiniListenOrb
+        // - Pure reading (non-immersive) → quiet single-line ReadingFooter clear of text
+        val bottomMode = when {
+            popupOpen -> BottomBarMode.None
+            model.searchShown -> BottomBarMode.Search
+            showsStepCapsule && model.capsuleAlert == null ->
+                if (!model.immersive && !model.barsAway) BottomBarMode.Footer else BottomBarMode.None
+            model.playerTucked && model.capsuleAlert == null -> BottomBarMode.MiniOrb
+            model.chromeShown || (model.capsuleAlert != null && !model.immersive && !model.barsAway) -> BottomBarMode.FullCapsule
+            !model.immersive && model.isPlaying -> if (model.barsAway) BottomBarMode.MiniOrb else BottomBarMode.FullCapsule
+            !model.immersive && !model.barsAway -> BottomBarMode.Footer
+            else -> BottomBarMode.None
+        }
+        Column(
+            Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 4.dp).fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
         SharedTransitionLayout(
-            Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal = 12.dp).padding(bottom = 4.dp).widthIn(max = 560.dp),
+            Modifier.padding(horizontal = 12.dp).widthIn(max = 560.dp),
         ) {
         val sharedScope = this@SharedTransitionLayout
         val listenDock = rememberSharedContentState(key = "listenDock")
@@ -616,22 +638,6 @@ private fun Chrome(
             Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Mutually exclusive bottom chrome state:
-            // - Search → SearchCapsule
-            // - Center tap / actionable recording alert / reading aloud (unless tucked) → single unified FullCapsule
-            // - Manual tuck / scrolling while listening → corner MiniListenOrb
-            // - Pure reading (non-immersive) → quiet single-line ReadingFooter clear of text
-            val bottomMode = when {
-                popupOpen -> BottomBarMode.None
-                model.searchShown -> BottomBarMode.Search
-                showsStepCapsule && model.capsuleAlert == null ->
-                    if (!model.immersive && !model.barsAway) BottomBarMode.Footer else BottomBarMode.None
-                model.playerTucked && model.capsuleAlert == null -> BottomBarMode.MiniOrb
-                model.chromeShown || (model.capsuleAlert != null && !model.immersive && !model.barsAway) -> BottomBarMode.FullCapsule
-                !model.immersive && model.isPlaying -> if (model.barsAway) BottomBarMode.MiniOrb else BottomBarMode.FullCapsule
-                !model.immersive && !model.barsAway -> BottomBarMode.Footer
-                else -> BottomBarMode.None
-            }
             var lastBottomMode by remember { mutableStateOf(bottomMode) }
             val fromOrb = lastBottomMode == BottomBarMode.MiniOrb
             val toOrb = bottomMode == BottomBarMode.MiniOrb
@@ -762,13 +768,6 @@ private fun Chrome(
                     MiniListenOrb(model, paper, haze)
                 }
             }
-            AnimatedVisibility(
-                bottomMode == BottomBarMode.Footer,
-                enter = fadeIn(YYMotion.standard()),
-                exit = fadeOut(YYMotion.exit()),
-            ) {
-                ReadingFooter(model, paper)
-            }
             AnimatedVisibility(bottomMode == BottomBarMode.None && model.immersive && !popupOpen, enter = fadeIn(YYMotion.standard()), exit = fadeOut(YYMotion.exit())) {
                 if (!ImmersivePrefs.hidesProgress) {
                     Text(model.capsuleNote, fontSize = 12.sp, color = paper.ink2, style = YY.tnum, modifier = Modifier.padding(bottom = 2.dp))
@@ -780,6 +779,19 @@ private fun Chrome(
                     })
                 }
             }
+        }
+        }
+        AnimatedVisibility(
+            bottomMode == BottomBarMode.Footer,
+            enter = fadeIn(YYMotion.standard()),
+            exit = fadeOut(YYMotion.exit()),
+        ) {
+            val footerModifier = if (model.activeColumns == 2) {
+                Modifier.fillMaxWidth().padding(horizontal = maxOf(16, model.activeSideMargin.roundToInt()).dp)
+            } else {
+                Modifier.padding(horizontal = 12.dp).widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 12.dp)
+            }
+            ReadingFooter(model, paper, footerModifier)
         }
         }
     }
@@ -1062,11 +1074,11 @@ internal fun ReaderCapsuleBar(
 
 /** Quiet single-line reading footer shown during pure reading when full chrome is tucked away. */
 @Composable
-private fun ReadingFooter(model: ReaderModel, paper: YYPaper) {
+private fun ReadingFooter(model: ReaderModel, paper: YYPaper, modifier: Modifier = Modifier) {
     val label = model.chapterTitle ?: model.detail?.summary?.title ?: ""
     val ink = paper.ink2.copy(alpha = 0.8f)
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 4.dp),
+        modifier.padding(bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

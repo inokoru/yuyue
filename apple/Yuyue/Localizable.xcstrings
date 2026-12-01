@@ -85752,6 +85752,38 @@
           }
         }
       }
+    },
+    "宽屏双栏阅读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Two-column reading on wide screens"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "寬螢幕雙欄閱讀"
+          }
+        }
+      }
+    },
+    "平板横屏或宽屏时左右并排显示两页" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show two pages side by side on landscape tablets and wide screens"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "平板橫向或寬螢幕時左右並排顯示兩頁"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
