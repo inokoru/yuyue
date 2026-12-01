@@ -156,11 +156,7 @@ object FontShelf {
         rowVersion++
     }
     fun uiRow(): List<String> {
-        if (!Prefs.bool(UI_ROW_CUSTOMIZED, false)) {
-            val saved = Prefs.string(UI_ROW, "").split('\n').filter { it.isNotEmpty() }
-            if (saved.isEmpty()) return listOf(UI_DEFAULT_PRESET)
-            return saved
-        }
+        if (!Prefs.bool(UI_ROW_CUSTOMIZED, false)) return listOf(UI_DEFAULT_PRESET)
         return Prefs.string(UI_ROW, "").split('\n').filter { it.isNotEmpty() }
     }
     fun addToUiRow(id: String) {
