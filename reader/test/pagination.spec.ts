@@ -284,3 +284,43 @@ test('late opening cover image stays visible on Page 0 instead of flashing and j
   await waitMessages(page, 'layout');
   expect(await page.evaluate(() => window.pageYOffset)).toBe(0);
 });
+
+test('tall opening picture right after chapter heading fits on Page 0 without blank page or trailing spillover', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  const tallSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="800" viewBox="0 0 400 800"><rect width="400" height="800" fill="#468cbe"/></svg>`;
+  const customHtml = `<!DOCTYPE html>
+<html lang="zh-CN" data-yy-paper="plain" data-yy-mode="paginated" data-yy-paging="native"
+      data-yy-justify="auto" data-yy-indent="auto" data-yy-compress="1" data-yy-motion="full"
+      style="--yy-fs:20px;--yy-margin:24px;--yy-top:68px;--yy-bottom:88px;--yy-cols:1">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="/app/reader.css">
+</head>
+<body>
+<main id="yy-content" class="yy-section" data-section="0">
+  <h1><span class="s" data-s="0">至情鸟</span></h1>
+  <div class="yy-meta">读 1 分钟 · 听 1 分钟</div>
+  <p><img id="bird" src="../r/bird.svg" alt="至情鸟"></p>
+</main>
+<script src="/app/reader.js"></script>
+</body>
+</html>`;
+
+  await page.route('**/book/open-pic/s/0.html*', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: customHtml }),
+  );
+  await page.route('**/book/open-pic/r/bird.svg*', (route) =>
+    route.fulfill({ status: 200, contentType: 'image/svg+xml', body: tallSvg }),
+  );
+
+  await open(page, 'open-pic/s/0.html');
+  const g = await page.evaluate(() => (window as any).yy.geometry());
+  expect(g.pageCount).toBe(1);
+  const imgBox = await page.evaluate(() => {
+    const r = document.getElementById('bird')!.getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
+  });
+  expect(imgBox.x).toBeGreaterThanOrEqual(24);
+  expect(imgBox.x + imgBox.w).toBeLessThanOrEqual(360 - 24 + 1);
+  expect(imgBox.h).toBeGreaterThan(200);
+});

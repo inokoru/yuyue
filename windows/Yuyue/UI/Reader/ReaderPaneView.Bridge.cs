@@ -56,14 +56,33 @@ public sealed partial class ReaderPaneView
     {
         double width = BookStage.ActualWidth > 0 ? BookStage.ActualWidth : 940;
         byte cols = EffectiveColumnCount();
-        double measure = _settings.FontSize * 31.0;
+        double bw = Math.Clamp(_settings.BodyWidth, 0.0, 1.0);
+        bool scrolledCustom = _settings.Mode == LayoutMode.Scrolled && _library.Prefs.ReaderScrollWidth is > 0 and <= 100;
         if (_settings.Mode == LayoutMode.Scrolled)
-        {
             cols = 1;
-            if (_library.Prefs.ReaderScrollWidth is > 0 and <= 100)
-                measure = width * _library.Prefs.ReaderScrollWidth / 100.0;
+        double minMargin = cols == 2
+            ? Math.Max(16.0, 38.0 + (0.5 - bw) * 24.0)
+            : (width < 520 ? (34.0 - 22.0 * bw) : (54.0 - 32.0 * bw));
+        double margin;
+        if (scrolledCustom)
+        {
+            double measure = width * _library.Prefs.ReaderScrollWidth / 100.0;
+            margin = Math.Round(Math.Max(minMargin, (width - measure) / 2.0));
         }
-        double margin = Math.Round(Math.Max(width < 520 ? 22 : 38, (width / cols - measure) / 2.0));
+        else if (bw >= 0.99)
+        {
+            margin = Math.Round(minMargin);
+        }
+        else
+        {
+            double narrowChars = cols == 2 ? 24.0 : 26.0;
+            double wideChars = cols == 2 ? 46.0 : 56.0;
+            double chars = bw <= 0.5
+                ? narrowChars + (bw / 0.5) * (31.0 - narrowChars)
+                : 31.0 + ((bw - 0.5) / 0.5) * (wideChars - 31.0);
+            double measure = _settings.FontSize * chars;
+            margin = Math.Round(Math.Max(minMargin, (width / cols - measure) / 2.0));
+        }
         return new PageGeometry(
             Paging: Paging.Snap,
             Margin: margin,

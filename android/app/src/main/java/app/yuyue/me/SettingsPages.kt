@@ -697,6 +697,16 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
                 })
             }
             row {
+                YYRow(t("边距"), trailing = {
+                    YYSegments(
+                        app.yuyue.reader.bodyWidthOptions(),
+                        app.yuyue.reader.normalizeBodyWidth(s.bodyWidth),
+                        { v -> change { it.copy(bodyWidth = v) } },
+                        small = true,
+                    )
+                })
+            }
+            row {
                 Column(Modifier.fillMaxWidth().padding(vertical = YY.s(8)), verticalArrangement = Arrangement.spacedBy(YY.s(8))) {
                     Column(verticalArrangement = Arrangement.spacedBy(YY.s(2))) {
                         Text(t("书籍的简繁"), style = YY.font(11.5f), color = YY.c.t1)
@@ -1096,7 +1106,7 @@ object SettingsLog {
 
     private enum class Field(val title: () -> String) {
         PAPER({ t("纸色") }), FONT({ t("字体") }), SIZE({ t("字号") }), WEIGHT({ t("字重") }), LINE_HEIGHT({ t("行距") }),
-        MODE({ t("翻页方式") }), JUSTIFY({ t("两端对齐") }), INDENT({ t("首行缩进") }), COMPRESS({ t("标点挤压") });
+        BODY_WIDTH({ t("边距") }), MODE({ t("翻页方式") }), JUSTIFY({ t("两端对齐") }), INDENT({ t("首行缩进") }), COMPRESS({ t("标点挤压") });
 
         fun value(s: ReaderSettings): String = when (this) {
             PAPER -> s.paperChoice
@@ -1104,6 +1114,7 @@ object SettingsLog {
             SIZE -> "${s.fontSize.roundToInt()}"
             WEIGHT -> app.yuyue.reader.normalizeFontWeight(s.fontWeight)?.toString() ?: ""
             LINE_HEIGHT -> s.lineHeight?.toString() ?: ""
+            BODY_WIDTH -> app.yuyue.reader.normalizeBodyWidth(s.bodyWidth).toString()
             MODE -> s.mode.name
             JUSTIFY -> if (s.justify ?: true) "1" else "0"
             INDENT -> if (s.indent ?: true) "1" else "0"
@@ -1116,6 +1127,7 @@ object SettingsLog {
             SIZE -> v
             WEIGHT -> when (v) { "300" -> t("细"); "500" -> t("中"); "600" -> t("偏粗"); "700" -> t("粗"); "" -> t("常规"); else -> v }
             LINE_HEIGHT -> when (v) { "1.6" -> t("紧"); "2.2" -> t("松"); "" -> t("适中"); else -> v }
+            BODY_WIDTH -> when (v) { "1.0" -> t("窄"); "0.0" -> t("宽"); else -> t("适中") }
             MODE -> if (v == LayoutMode.SCROLLED.name) t("上下滚动") else t("左右翻页")
             JUSTIFY, INDENT, COMPRESS -> if (v == "1") t("开") else t("关")
         }
@@ -1127,6 +1139,7 @@ object SettingsLog {
             SIZE -> s.copy(fontSize = v.toDoubleOrNull() ?: s.fontSize)
             WEIGHT -> s.copy(fontWeight = v.toUShortOrNull())
             LINE_HEIGHT -> s.copy(lineHeight = v.toDoubleOrNull())
+            BODY_WIDTH -> s.copy(bodyWidth = v.toDoubleOrNull() ?: s.bodyWidth)
             MODE -> s.copy(mode = LayoutMode.entries.firstOrNull { it.name == v } ?: s.mode)
             JUSTIFY -> s.copy(justify = v == "1")
             INDENT -> s.copy(indent = v == "1")

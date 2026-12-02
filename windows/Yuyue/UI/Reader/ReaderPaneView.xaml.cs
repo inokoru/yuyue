@@ -1784,6 +1784,17 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                 v => { _library.Prefs.TwoColumns = v == "2"; _library.SavePrefs(); PushSettingsToReader(save: false); UpdateHeaderAndStatus(); },
                 dark, fontSize: 11.5, height: 28)));
 
+            root.Children.Add(MakeOptionRow("边距", YYChrome.MakeSegmentedBar(
+                [("1.0", "窄"), ("0.5", "适中"), ("0.0", "宽")],
+                _settings.BodyWidth switch { >= 0.75 => "1.0", <= 0.25 => "0.0", _ => "0.5" },
+                v =>
+                {
+                    double bw = v switch { "1.0" => 1.0, "0.0" => 0.0, _ => 0.5 };
+                    _settings = _settings with { BodyWidth = bw };
+                    PushSettingsToReader(save: true);
+                },
+                dark, fontSize: 11.5, height: 28)));
+
             root.Children.Add(MakeOptionRow("段距", YYChrome.MakeSegmentedBar(
                 [("0", "无"), ("0.5", "适中"), ("1.0", "宽")],
                 _settings.ParagraphSpacing switch { <= 0.1 => "0", >= 0.8 => "1.0", _ => "0.5" },

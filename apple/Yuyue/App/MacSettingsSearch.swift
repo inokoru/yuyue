@@ -32,6 +32,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     case readingFontSize
     case readingScript
     case readingLineHeight
+    case readingMargin
     case readingLayoutMode
     case readingPageTurnAnimation
     case readingPageTurnSound
@@ -120,7 +121,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
              .appearanceCoverSize, .appearanceShowProgress,
              .appearanceShelfStyle, .appearanceWoodLedge, .appearanceLiquidGlass:
             .appearance
-        case .readingPaper, .readingFont, .readingFontSize, .readingScript, .readingLineHeight, .readingLayoutMode,
+        case .readingPaper, .readingFont, .readingFontSize, .readingScript, .readingLineHeight, .readingMargin, .readingLayoutMode,
              .readingPageTurnAnimation, .readingPageTurnSound, .readingTwoColumns, .readingJustify,
              .readingIndent, .readingCompressPunctuation, .readingColorRules, .readingImmersiveShortcut, .readingImmersiveAlways,
              .readingImmersiveLine, .readingImmersiveMarks, .readingImmersiveHints, .readingImmersiveStill,
@@ -413,6 +414,14 @@ enum SettingsSearchIndex {
                 detail: String(localized: "紧、适中或松的行间距"),
                 section: nil,
                 keywords: ["line height", "line spacing", "leading", "行距", "行间距", "排版"],
+                isPopular: false
+            ),
+            SettingsSearchItem(
+                anchor: .readingMargin,
+                title: String(localized: "边距"),
+                detail: String(localized: "窄、适中或宽的页面左右留白"),
+                section: nil,
+                keywords: ["margin", "margins", "padding", "body width", "line width", "边距", "页边距", "留白", "左右间距", "行宽", "排版"],
                 isPopular: false
             ),
             SettingsSearchItem(

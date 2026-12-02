@@ -101,6 +101,19 @@ fun TypesetSheet(model: ReaderModel, dismiss: () -> Unit) {
 /** 紧 · 适中 · 松; null is the paper's own. */
 private val spacings = listOf(1.6, null, 2.2)
 
+/** 窄 · 适中 · 宽: `bodyWidth` 1.0 = narrow side margin (wide text), 0.5 = balanced, 0.0 = wide margin. */
+internal fun bodyWidthOptions(): List<Pair<Double, String>> = listOf(
+    1.0 to t("窄"),
+    0.5 to t("适中"),
+    0.0 to t("宽"),
+)
+
+internal fun normalizeBodyWidth(raw: Double): Double = when {
+    raw >= 0.75 -> 1.0
+    raw <= 0.25 -> 0.0
+    else -> 0.5
+}
+
 /** 细 · 常规 · 中 · 偏粗 · 粗; null is the default regular weight (400). */
 internal fun fontWeightOptions(): List<Pair<UShort?, String>> = listOf(
     300u.toUShort() to t("细"),
@@ -163,6 +176,15 @@ private fun Main(model: ReaderModel, openMore: () -> Unit, openFonts: () -> Unit
         YYSegments(
             spacings.mapIndexed { i, _ -> i to listOf(t("紧"), t("适中"), t("松"))[i] },
             spacings.indexOf(s.lineHeight).takeIf { it >= 0 } ?: 1, { i -> model.update { it.copy(lineHeight = spacings[i]) } },
+            small = true, modifier = Modifier.width(196.dp),
+        )
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(t("边距"), fontSize = 12.sp, color = YY.c.t2, modifier = Modifier.weight(1f))
+        YYSegments(
+            bodyWidthOptions(),
+            normalizeBodyWidth(s.bodyWidth),
+            { w -> model.update { it.copy(bodyWidth = w) } },
             small = true, modifier = Modifier.width(196.dp),
         )
     }

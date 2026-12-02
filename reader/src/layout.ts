@@ -103,24 +103,72 @@ function setMarkers(n: number, W: number): void {
 
 /** Picture-only sections (core: data-kind="image") must stay on one page. reader.css centres the
  *  picture and limits it to the column height; when a caption or a second picture pushes the
- *  section past that, shrink the pictures by the excess. */
+ *  section past that, shrink the pictures by the excess.
+ *  Also, in text sections that open with a chapter title/meta immediately followed by a tall
+ *  illustration (e.g. picture chapters like `至情鸟`), shrink the opening picture to fit the
+ *  remaining space on Page 1 rather than pushing it to Page 2 and leaving Page 1 blank. */
 function fitPictures(): void {
-  if (content.getAttribute('data-kind') !== 'image') return;
-  root.style.removeProperty('--yy-imgh');
-  const colh = parseFloat(getComputedStyle(content).minHeight);
-  const over = content.offsetHeight - colh;
-  if (!(colh > 0) || over <= 0.5) return;
-  let tallest = 0;
-  let sum = 0;
-  const pics = content.querySelectorAll('img, svg, video');
-  for (let i = 0; i < pics.length; i++) {
-    const h = pics[i].getBoundingClientRect().height;
-    tallest = Math.max(tallest, h);
-    sum += h;
+  const prevOpen = content.querySelectorAll('.yy-open-pic');
+  for (let i = 0; i < prevOpen.length; i++) prevOpen[i].classList.remove('yy-open-pic');
+  root.style.removeProperty('--yy-open-imgh');
+
+  if (content.getAttribute('data-kind') === 'image') {
+    root.style.removeProperty('--yy-imgh');
+    const colh = parseFloat(getComputedStyle(content).minHeight);
+    const over = content.offsetHeight - colh;
+    if (!(colh > 0) || over <= 0.5) return;
+    let tallest = 0;
+    let sum = 0;
+    const pics = content.querySelectorAll('img, svg, video');
+    for (let i = 0; i < pics.length; i++) {
+      const h = pics[i].getBoundingClientRect().height;
+      tallest = Math.max(tallest, h);
+      sum += h;
+    }
+    if (!sum) return;
+    const scale = Math.max(0.3, (sum - over) / sum);
+    root.style.setProperty('--yy-imgh', Math.floor(tallest * scale) + 'px');
+    return;
   }
-  if (!sum) return;
-  const scale = Math.max(0.3, (sum - over) / sum);
-  root.style.setProperty('--yy-imgh', Math.floor(tallest * scale) + 'px');
+
+  const header = (content.querySelector('.yy-meta') || content.querySelector('.yy-t')) as HTMLElement | null;
+  if (!header) return;
+  const pic = content.querySelector('img, svg') as HTMLElement | null;
+  if (!pic || !(header.compareDocumentPosition(pic) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+  // Only apply when the picture immediately opens the chapter (no substantial prose before it).
+  const between = document.createRange();
+  between.setStartAfter(header);
+  between.setEndBefore(pic);
+  if (between.toString().replace(/\s+/g, '').length > 40) return;
+
+  const hr = header.getBoundingClientRect();
+  const pr = pic.getBoundingClientRect();
+  if (!(pr.height > 0) || !(state.W > 0)) return;
+  const x = window.pageXOffset;
+  const headerPage = Math.floor((hr.left + x + hr.width / 2) / state.W);
+  const picPage = Math.floor((pr.left + x + pr.width / 2) / state.W);
+  if (headerPage !== 0 || picPage <= 0) return;
+
+  const top = topInset();
+  const colh = state.H - top - cssPx('--yy-bottom', 88);
+  const headerMb = parseFloat(getComputedStyle(header).marginBottom) || 0;
+  const fig = pic.closest('figure');
+  const container = (fig || pic.parentElement) as HTMLElement | null;
+  const containerCs = container && container !== content ? getComputedStyle(container) : null;
+  const containerMt = containerCs ? parseFloat(containerCs.marginTop) || 0 : 0;
+  const containerMb = containerCs ? parseFloat(containerCs.marginBottom) || 0 : 0;
+  const containerPadV = containerCs
+    ? (parseFloat(containerCs.paddingTop) || 0) + (parseFloat(containerCs.paddingBottom) || 0)
+    : 0;
+  const gapBetween = Math.max(headerMb, containerMt);
+  const headerBottom = hr.bottom - top + gapBetween + containerPadV + containerMb;
+  const cap = fig ? fig.querySelector('figcaption') : null;
+  const capH = cap ? cap.getBoundingClientRect().height + 12 : 0;
+  const avail = Math.floor(colh - headerBottom - capH - 12);
+  if (avail >= Math.max(160, Math.floor(colh * 0.38))) {
+    pic.classList.add('yy-open-pic');
+    root.style.setProperty('--yy-open-imgh', avail + 'px');
+  }
 }
 
 /** Measures the page box, counts pages, places the markers and computes the geometry. */

@@ -299,10 +299,14 @@ fn filter_style(style: &str) -> Option<String> {
 
 fn rewrite_resource(e: &mut Element, attr: &str, ctx: &Context) {
     let Some(v) = e.attr(attr).map(str::to_string) else { return };
-    if v.starts_with("data:") {
+    let trimmed = v.trim();
+    if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
+        if trimmed != v {
+            e.set_attr(attr, trimmed.to_string());
+        }
         return;
     }
-    match (ctx.resource)(&v) {
+    match (ctx.resource)(trimmed) {
         Some(url) => e.set_attr(attr, url),
         None => {
             e.remove_attr(attr);

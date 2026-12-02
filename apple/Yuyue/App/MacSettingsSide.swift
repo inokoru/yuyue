@@ -808,7 +808,7 @@ final class SettingsLog {
     // MARK: Reading settings
 
     private enum ReaderField: String, CaseIterable {
-        case paper, font, size, lineHeight, mode, justify, indent, compress
+        case paper, font, size, lineHeight, bodyWidth, mode, justify, indent, compress
 
         var title: String {
             switch self {
@@ -816,6 +816,7 @@ final class SettingsLog {
             case .font: String(localized: "字体")
             case .size: String(localized: "字号")
             case .lineHeight: String(localized: "行距")
+            case .bodyWidth: String(localized: "边距")
             case .mode: String(localized: "翻页方式")
             case .justify: String(localized: "两端对齐")
             case .indent: String(localized: "首行缩进")
@@ -829,6 +830,7 @@ final class SettingsLog {
             case .font: FontShelf.id(of: s)
             case .size: "\(Int(s.fontSize.rounded()))"
             case .lineHeight: s.lineHeight.map { "\($0)" } ?? ""
+            case .bodyWidth: "\(TypesetCard.normalizeBodyWidth(s.bodyWidth))"
             case .mode: s.mode == .scrolled ? "scrolled" : "paginated"
             case .justify: s.justify ?? true ? "1" : "0"
             case .indent: s.indent ?? true ? "1" : "0"
@@ -842,6 +844,7 @@ final class SettingsLog {
             case .font: FontShelf.shared.name(v)
             case .size: v
             case .lineHeight: ["1.6": String(localized: "紧"), "": String(localized: "适中"), "2.2": String(localized: "松")][v] ?? v
+            case .bodyWidth: ["1.0": String(localized: "窄"), "0.0": String(localized: "宽")][v] ?? String(localized: "适中")
             case .mode: v == "scrolled" ? String(localized: "上下滚动") : String(localized: "左右翻页")
             case .justify, .indent, .compress: v == "1" ? String(localized: "开") : String(localized: "关")
             }
@@ -860,6 +863,7 @@ final class SettingsLog {
             case .font: FontShelf.shared.apply(v, to: &s)
             case .size: if let d = Double(v) { s.fontSize = d }
             case .lineHeight: s.lineHeight = Double(v)
+            case .bodyWidth: if let d = Double(v) { s.bodyWidth = d }
             case .mode: s.mode = v == "scrolled" ? .scrolled : .paginated
             case .justify: s.justify = v == "1"
             case .indent: s.indent = v == "1"

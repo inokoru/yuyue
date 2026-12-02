@@ -247,7 +247,11 @@ fn convert_xml(node: roxmltree::Node, parent_ns: Ns) -> Option<Node> {
         _ if parent_ns == Ns::Svg => Ns::Svg,
         _ => Ns::Html,
     };
-    let name = if ns == Ns::Html { tag.name().to_ascii_lowercase() } else { tag.name().to_string() };
+    let name = if ns == Ns::Html || (ns == Ns::Svg && tag.name().eq_ignore_ascii_case("image")) {
+        tag.name().to_ascii_lowercase()
+    } else {
+        tag.name().to_string()
+    };
     let attrs = node
         .attributes()
         .map(|a| {
@@ -258,7 +262,12 @@ fn convert_xml(node: roxmltree::Node, parent_ns: Ns) -> Option<Node> {
                 Some("http://www.idpf.org/2007/opf") => "opf:",
                 _ => "",
             };
-            (format!("{prefix}{}", a.name()), a.value().to_string())
+            let attr_name = if ns == Ns::Html || !prefix.is_empty() {
+                a.name().to_ascii_lowercase()
+            } else {
+                a.name().to_string()
+            };
+            (format!("{prefix}{attr_name}"), a.value().to_string())
         })
         .collect();
     let child_ns = if ns == Ns::Svg && name == "foreignObject" { Ns::Html } else { ns };

@@ -461,8 +461,12 @@ extension ReaderModel {
 
     /// 0–1 through the current chapter, matching the progress line on the reading capsule.
     var chapterProgress: Double {
+        if settings.mode == .paginated, pageCount > 1, sentenceCount <= 1 {
+            return min(1, Double(page + 1) / Double(pageCount))
+        }
         let n = sentenceCount
-        return n > 0 ? min(1, Double(sentence + 1) / Double(n)) : 0
+        if n > 0 { return min(1, Double(sentence + 1) / Double(n)) }
+        return pageCount > 0 ? min(1, Double(page + 1) / Double(pageCount)) : 0
     }
 
     nonisolated static func capsuleProgressText(chapterProgress: Double, minutesLeft: Int, isPodcast: Bool) -> String {

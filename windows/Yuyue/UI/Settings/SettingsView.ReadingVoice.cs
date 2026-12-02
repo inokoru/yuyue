@@ -264,6 +264,22 @@ public sealed partial class SettingsView
         };
         PageBodyStack.Children.Add(lhCard);
 
+        string bwKey = rs.BodyWidth switch { >= 0.75 => "1.0", <= 0.25 => "0.0", _ => "0.5" };
+        var bwSeg = YYChrome.MakeSegmentedBar(
+            [("1.0", "窄"), ("0.5", "适中"), ("0.0", "宽")],
+            bwKey,
+            cap =>
+            {
+                double bw = cap switch { "1.0" => 1.0, "0.0" => 0.0, _ => 0.5 };
+                _library.SaveReaderSettings(_library.GetReaderSettings() with { BodyWidth = bw });
+                BroadcastReaderSettingsWithoutSelfRefresh();
+                RenderPaperLivePreview(dark);
+            },
+            dark,
+            fontSize: 12,
+            height: 32);
+        PageBodyStack.Children.Add(new FluentSettingsCard("边距", "窄、适中或宽的页面左右留白", "sliders", bwSeg, dark: dark));
+
         var twoColSw = new ToggleSwitch { IsOn = _library.Prefs.TwoColumns };
         twoColSw.Toggled += (_, _) =>
         {

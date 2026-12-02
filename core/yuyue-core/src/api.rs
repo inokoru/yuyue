@@ -995,13 +995,25 @@ impl YuyueCore {
         if let Some(resource) = rest.strip_prefix("r/") {
             let decoded = percent_decode_str(resource).decode_utf8_lossy();
             let dir = self.book_dir(id)?;
-            let mime = mime_type(&decoded).to_string();
             if let Some(file) = book::resource_path(&dir, &decoded) {
-                return Ok(Served::File { path: file.to_string_lossy().into_owned(), mime });
+                let mut mime = mime_type(&decoded);
+                if mime == "application/octet-stream"
+                    && let Ok(mut f) = std::fs::File::open(&file)
+                {
+                    use std::io::Read as _;
+                    let mut head = [0u8; 64];
+                    if let Ok(n) = f.read(&mut head)
+                        && let Some(sniffed) = sniff_image_mime(&head[..n])
+                    {
+                        mime = sniffed;
+                    }
+                }
+                return Ok(Served::File { path: file.to_string_lossy().into_owned(), mime: mime.to_string() });
             }
             if let Ok(manifest) = self.manifest(id)
                 && let Some(data) = book::read_archive_resource_bytes(&dir, manifest.format, &decoded)
             {
+                let mime = sniff_resource_mime(&decoded, &data).to_string();
                 return Ok(Served::Bytes { data, mime });
             }
             return Ok(Served::NotFound);
@@ -1048,13 +1060,16 @@ fn mime_type(path: &str) -> &'static str {
     let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "css" => "text/css",
-        "jpg" | "jpeg" => "image/jpeg",
+        "jpg" | "jpeg" | "jpe" | "jfif" => "image/jpeg",
         "png" => "image/png",
         "gif" => "image/gif",
         "webp" => "image/webp",
         "svg" => "image/svg+xml",
         "avif" => "image/avif",
         "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        "tif" | "tiff" => "image/tiff",
+        "heic" | "heif" => "image/heic",
         "ttf" => "font/ttf",
         "otf" => "font/otf",
         "woff" => "font/woff",
@@ -1063,6 +1078,45 @@ fn mime_type(path: &str) -> &'static str {
         "m4a" | "mp4" => "audio/mp4",
         _ => "application/octet-stream",
     }
+}
+
+/// Sniffs magic bytes for raster/SVG images so extensionless or mis-extended EPUB image entries
+/// (e.g. WebP bytes stored with `.jpg` or no extension) still get an accurate `Content-Type`.
+fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        Some("image/png")
+    } else if bytes.starts_with(b"GIF8") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.starts_with(b"BM") {
+        Some("image/bmp")
+    } else if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
+        Some("image/x-icon")
+    } else if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" && matches!(&bytes[8..12], b"avif" | b"avis") {
+        Some("image/avif")
+    } else if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" && matches!(&bytes[8..12], b"heic" | b"heix" | b"mif1") {
+        Some("image/heic")
+    } else {
+        let head = bytes.trim_ascii_start();
+        if head.starts_with(b"<svg") || (head.starts_with(b"<?xml") && head.windows(4).any(|w| w == b"<svg")) {
+            Some("image/svg+xml")
+        } else {
+            None
+        }
+    }
+}
+
+fn sniff_resource_mime(path: &str, bytes: &[u8]) -> &'static str {
+    let by_ext = mime_type(path);
+    if by_ext == "application/octet-stream" || by_ext.starts_with("image/") {
+        if let Some(sniffed) = sniff_image_mime(bytes) {
+            return sniffed;
+        }
+    }
+    by_ext
 }
 
 impl From<Format> for BookFormat {
@@ -1309,5 +1363,42 @@ mod tests {
         assert_eq!(b.reader_settings().unwrap().paper, Paper::Dark);
         std::fs::remove_dir_all(&da).unwrap();
         std::fs::remove_dir_all(&db).unwrap();
+    }
+
+    #[test]
+    fn serve_sniffs_extensionless_and_mismatched_epub_images() {
+        use std::io::Write as _;
+        let dir = temp("sniff-img");
+        let epub = std::env::temp_dir().join(format!("yuyue-sniff-{}.epub", std::process::id()));
+        let webp = b"RIFF\x1a\x00\x00\x00WEBPVP8 \x0e\x00\x00\x00\x00\x00\x00\x00";
+        let png = [0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+        {
+            let file = std::fs::File::create(&epub).unwrap();
+            let mut z = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            for (name, data) in [
+                ("META-INF/container.xml", br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#.as_slice()),
+                ("OEBPS/content.opf", r#"<?xml version="1.0"?><package version="3.0" unique-identifier="id" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:identifier id="id">s</dc:identifier><dc:title>嗅探测试</dc:title><dc:language>zh</dc:language></metadata><manifest><item id="c" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="i1" href="img/rawimg" media-type="image/png"/><item id="i2" href="img/fake.jpg" media-type="image/jpeg"/></manifest><spine><itemref idref="c"/></spine></package>"#.as_bytes()),
+                ("OEBPS/ch1.xhtml", r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>至情鸟</h1><p><img src="img/rawimg"/><img src="img/fake.jpg"/></p></body></html>"#.as_bytes()),
+                ("OEBPS/img/rawimg", png.as_slice()),
+                ("OEBPS/img/fake.jpg", webp.as_slice()),
+            ] {
+                z.start_file(name, opts).unwrap();
+                z.write_all(data).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let core = YuyueCore::open(dir.clone(), "Mac".into(), "macos".into()).unwrap();
+        let book = core.import_book(epub.to_string_lossy().into_owned()).unwrap();
+        assert!(matches!(
+            core.serve(format!("/book/{}/r/OEBPS/img/rawimg", book.id), geometry()),
+            Served::Bytes { ref mime, ref data } if mime == "image/png" && data.starts_with(&png)
+        ));
+        assert!(matches!(
+            core.serve(format!("/book/{}/r/OEBPS/img/fake.jpg", book.id), geometry()),
+            Served::Bytes { ref mime, ref data } if mime == "image/webp" && data.starts_with(b"RIFF")
+        ));
+        let _ = std::fs::remove_file(&epub);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

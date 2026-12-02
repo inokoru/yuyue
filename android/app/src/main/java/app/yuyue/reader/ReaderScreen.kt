@@ -786,11 +786,7 @@ private fun Chrome(
             enter = fadeIn(YYMotion.standard()),
             exit = fadeOut(YYMotion.exit()),
         ) {
-            val footerModifier = if (model.activeColumns == 2) {
-                Modifier.fillMaxWidth().padding(horizontal = maxOf(16, model.activeSideMargin.roundToInt()).dp)
-            } else {
-                Modifier.padding(horizontal = 12.dp).widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 12.dp)
-            }
+            val footerModifier = Modifier.fillMaxWidth().padding(horizontal = maxOf(12, model.activeSideMargin.roundToInt()).dp)
             ReadingFooter(model, paper, footerModifier)
         }
         }

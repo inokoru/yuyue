@@ -1460,6 +1460,18 @@ private struct ReadingSettings: View {
                         .frame(minWidth: 160).fixedSize()
                 }
                 .settingsAnchor(.readingLineHeight)
+                SettingsRow(String(localized: "边距"), stackWhenNarrow: true) {
+                    YYSegments(
+                        items: TypesetCard.marginItems,
+                        selection: Binding(
+                            get: { TypesetCard.normalizeBodyWidth(settings.bodyWidth) },
+                            set: { v in change { $0.bodyWidth = v } }
+                        ),
+                        small: true
+                    )
+                    .frame(minWidth: 160).fixedSize()
+                }
+                .settingsAnchor(.readingMargin)
             }
             SettingsCard {
                 SettingsRow(String(localized: "翻页方式"), stackWhenNarrow: true) {

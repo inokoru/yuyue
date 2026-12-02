@@ -465,3 +465,62 @@ test('fontWeight overrides normal publisher body weight while preserving bold em
   expect(reset.attr).toBeNull();
   expect(reset.body).toBe('400');
 });
+
+test('publisher outer horizontal margins do not stack on --yy-margin while boxed callouts keep padding', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  const customHtml = `<!DOCTYPE html>
+<html lang="zh-CN" data-yy-paper="plain" data-yy-mode="paginated" data-yy-paging="snap"
+      data-yy-justify="auto" data-yy-indent="auto" data-yy-compress="1" data-yy-motion="full"
+      style="--yy-fs:22px;--yy-margin:24px;--yy-top:56px;--yy-bottom:88px;--yy-cols:1">
+<head>
+<meta charset="utf-8">
+<style>
+  div.intro { margin: 0 1em; padding: 0 0.5em; }
+  p.body { margin: 0 1em 0.6em 1em; text-indent: 2em; }
+  div.callout { border-left: 3px solid #999; padding: 0 12px; }
+</style>
+<link rel="stylesheet" href="/app/reader.css">
+</head>
+<body>
+<main id="yy-content" class="yy-section" data-section="0">
+  <div class="intro">
+    <p class="body" id="p1"><span class="s" data-s="0">可惜灿烂的东西总是短暂的，短暂的“寒武纪”之后，地球生命又进入了长达五六亿年的龟速进化时代。</span></p>
+    <p class="body" id="p2"><span class="s" data-s="1">而人类，也在乌龟的赛跑中快了别人半拍，成为了地球生命的佼佼者。</span></p>
+    <div class="callout" id="box"><p><span class="s" data-s="2">带边框提示框保留自身内边距。</span></p></div>
+  </div>
+</main>
+<script src="/app/reader.js"></script>
+</body>
+</html>`;
+
+  await page.route('**/book/pub-margins/s/0.html', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: customHtml }),
+  );
+  await open(page, 'pub-margins/s/0.html');
+
+  const measure = () =>
+    page.evaluate(() => {
+      const p = document.getElementById('p1')!.getBoundingClientRect();
+      const box = document.getElementById('box')!;
+      return {
+        pLeft: Math.round(p.left),
+        pRight: Math.round(360 - p.right),
+        boxPadLeft: parseFloat(getComputedStyle(box).paddingLeft),
+      };
+    });
+
+  const m24 = await measure();
+  expect(m24.pLeft).toBe(24);
+  expect(m24.pRight).toBe(24);
+  expect(m24.boxPadLeft).toBe(12);
+
+  await apply(page, { margin: 14 });
+  const m14 = await measure();
+  expect(m14.pLeft).toBe(14);
+  expect(m14.pRight).toBe(14);
+
+  await apply(page, { margin: 32 });
+  const m32 = await measure();
+  expect(m32.pLeft).toBe(32);
+  expect(m32.pRight).toBe(32);
+});

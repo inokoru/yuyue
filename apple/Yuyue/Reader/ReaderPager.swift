@@ -51,7 +51,7 @@ final class ReaderPager: PlatformView {
     let bookID: String
     /// Used for the line length, which decides the side margins.
     var fontSize: Double = 18
-    /// 0...1 typography 边距: 0.5 适中. Ignored on iPhone (automatic).
+    /// 0...1 typography 边距: 1.0 窄 (wide text), 0.5 适中, 0.0 宽 (narrow text).
     var bodyWidth: Double = 0.5
     var mode: LayoutMode {
         didSet { if mode != oldValue { modeChanged() } }
@@ -1370,6 +1370,36 @@ final class ReaderPager: PlatformView {
         return book || (prefersTwoColumns && !chat && wideEnough && mode == .paginated) ? 2 : 1
     }
 
+    /// Side margin matching `reader.css` (`column-gap = 2 × --yy-margin`, pitch `W / cols`).
+    /// At `bodyWidth = 0.5` (适中), keeps each column around 31 chars at most (24 pt on phone,
+    /// 40 pt on wider screens); `1.0` (窄) widens text to the minimum margin, and `0.0` (宽)
+    /// adds wider margins / shorter lines.
+    nonisolated static func sideMargin(
+        width: Double,
+        fontSize: Double,
+        columns: UInt8,
+        bodyWidth: Double = 0.5
+    ) -> Double {
+        let cols = max(1, Int(columns))
+        let bw = min(1.0, max(0.0, bodyWidth))
+        let minMargin: Double = if cols == 2 {
+            max(16.0, 40.0 + (0.5 - bw) * 24.0)
+        } else {
+            width < 500 ? (36.0 - 24.0 * bw) : (56.0 - 32.0 * bw)
+        }
+        if bw >= 0.99 { return minMargin.rounded() }
+        let defaultChars = 31.0
+        let narrowChars = cols == 2 ? 24.0 : 26.0
+        let wideChars = cols == 2 ? 46.0 : 56.0
+        let chars = if bw <= 0.5 {
+            narrowChars + (bw / 0.5) * (defaultChars - narrowChars)
+        } else {
+            defaultChars + ((bw - 0.5) / 0.5) * (wideChars - defaultChars)
+        }
+        let measure = fontSize * chars
+        return max(minMargin, (width / Double(cols) - measure) / 2).rounded()
+    }
+
     func geometry() -> PageGeometry {
         let width = Double(bounds.width)
         let height = Double(bounds.height)
@@ -1386,25 +1416,30 @@ final class ReaderPager: PlatformView {
             prefersTwoColumns: prefersTwoColumns, chat: chat, mode: mode, requireLandscape: false
         )
         #endif
-        // About 30 characters to a line at most (460 wide at 15); wider pages get
-        // wider margins instead.
-        let measure = fontSize * 31
+        let bw = min(1.0, max(0.0, bodyWidth))
+        let chars = if bw <= 0.5 {
+            24.0 + (bw / 0.5) * (31.0 - 24.0)
+        } else {
+            31.0 + ((bw - 0.5) / 0.5) * (46.0 - 31.0)
+        }
+        let measure = fontSize * chars
         #if os(iOS)
         let margin: Double
         if book {
             margin = spreadMargin(width: width, measure: measure)
         } else if spread, mode == .scrolled {
-            // Scrolling on the inner display: one column, no line longer than 640 pt, centred.
-            margin = max(40, (width - min(measure, 640)) / 2).rounded()
+            // Scrolling on the inner display: one column, centred.
+            let minMargin = 56.0 - 32.0 * bw
+            margin = (bw >= 0.99 ? minMargin : max(minMargin, (width - min(measure, 640)) / 2)).rounded()
         } else {
-            margin = max(width < 500 ? 24 : 40, (width / Double(columns) - measure) / 2).rounded()
+            margin = Self.sideMargin(width: width, fontSize: fontSize, columns: columns, bodyWidth: bodyWidth)
         }
         let top = Double(safeAreaInsets.top) + 28
         let extraBottom: Double = book ? Self.spreadBottom : (mode == .scrolled ? 68 : 44)
         let bottom = Double(safeAreaInsets.bottom) + extraBottom
         let paging = Paging.native
         #else
-        let margin = max(width < 500 ? 24 : 40, (width / Double(columns) - measure) / 2).rounded()
+        let margin = Self.sideMargin(width: width, fontSize: fontSize, columns: columns, bodyWidth: bodyWidth)
         // The reading capsule floats over the bottom of the page.
         let top = 40.0
         let bottom = 96.0
@@ -1415,11 +1450,14 @@ final class ReaderPager: PlatformView {
 
 
     #if os(iOS)
-    /// A book's spread: 32 at the outer edges, 64 between the pages, and no line longer than
-    /// 560 pt. Half folded, each page's text stops 16 pt short of the fold. The margin is the
-    /// only knob: the columns' gap is always twice it, so pages stay a whole screen apart.
+    /// A book's spread: 32 at the outer edges (adjusted by `bodyWidth`), 64 between the pages,
+    /// and no line longer than 560 pt at balanced width. Half folded, each page's text stops
+    /// 16 pt short of the fold. The margin is the only knob: the columns' gap is always twice it,
+    /// so pages stay a whole screen apart.
     private func spreadMargin(width: Double, measure: Double) -> Double {
-        var margin = max(Self.spreadMargin, (width / 2 - min(measure, 560)) / 2)
+        let bw = min(1.0, max(0.0, bodyWidth))
+        let minMargin = max(16.0, Self.spreadMargin + (0.5 - bw) * 24.0)
+        var margin = bw >= 0.99 ? minMargin : max(minMargin, (width / 2 - min(measure, 560)) / 2)
         if let fold, fold.width > 0, fold.height > fold.width {
             // The left page ends at width/2 - margin, the right one starts at width/2 + margin.
             margin = max(margin, width / 2 - Double(fold.minX) + 16, Double(fold.maxX) - width / 2 + 16)

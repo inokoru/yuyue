@@ -998,7 +998,13 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     /** 0–1 through the current chapter, matching the progress bar on the reading capsule. */
     val chapterProgress: Double
-        get() = if (sentenceCount > 0) minOf(1.0, (sentence + 1).toDouble() / sentenceCount) else 0.0
+        get() = when {
+            settings.mode == LayoutMode.PAGINATED && pageCount > 1 && sentenceCount <= 1 ->
+                minOf(1.0, (page + 1).toDouble() / pageCount)
+            sentenceCount > 0 -> minOf(1.0, (sentence + 1).toDouble() / sentenceCount)
+            pageCount > 0 -> minOf(1.0, (page + 1).toDouble() / pageCount)
+            else -> 0.0
+        }
 
     /** The capsule's second line: `本章 57% · 还剩 3 分钟`, matching the chapter progress bar. */
     val capsuleNote: String

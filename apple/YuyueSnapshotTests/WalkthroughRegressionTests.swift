@@ -160,6 +160,35 @@ struct WalkthroughRegressionTests {
         #expect(clamped.contains("100%"))
     }
 
+    @Test func `side margin responds to bodyWidth across phone, wide single-column, and spread`() {
+        // Phone (393 pt, 18 pt font): 窄 = 12, 适中 = 24, 宽 = 36
+        #expect(ReaderPager.sideMargin(width: 393, fontSize: 18, columns: 1, bodyWidth: 1.0) == 12)
+        #expect(ReaderPager.sideMargin(width: 393, fontSize: 18, columns: 1, bodyWidth: 0.5) == 24)
+        #expect(ReaderPager.sideMargin(width: 393, fontSize: 18, columns: 1, bodyWidth: 0.0) == 36)
+
+        // Wide single column (1024 pt, 18 pt font): 窄 < 适中 < 宽
+        let narrow1 = ReaderPager.sideMargin(width: 1024, fontSize: 18, columns: 1, bodyWidth: 1.0)
+        let medium1 = ReaderPager.sideMargin(width: 1024, fontSize: 18, columns: 1, bodyWidth: 0.5)
+        let wide1 = ReaderPager.sideMargin(width: 1024, fontSize: 18, columns: 1, bodyWidth: 0.0)
+        #expect(narrow1 == 24)
+        #expect(medium1 == 233)
+        #expect(wide1 == 278)
+        #expect(narrow1 < medium1 && medium1 < wide1)
+
+        // Dual-column spread (1280 pt, 18 pt font): 窄 < 适中 < 宽
+        let narrow2 = ReaderPager.sideMargin(width: 1280, fontSize: 18, columns: 2, bodyWidth: 1.0)
+        let medium2 = ReaderPager.sideMargin(width: 1280, fontSize: 18, columns: 2, bodyWidth: 0.5)
+        let wide2 = ReaderPager.sideMargin(width: 1280, fontSize: 18, columns: 2, bodyWidth: 0.0)
+        #expect(narrow2 == 28)
+        #expect(medium2 == 41)
+        #expect(wide2 == 104)
+        #expect(narrow2 < medium2 && medium2 < wide2)
+
+        #expect(TypesetCard.normalizeBodyWidth(0.95) == 1.0)
+        #expect(TypesetCard.normalizeBodyWidth(0.5) == 0.5)
+        #expect(TypesetCard.normalizeBodyWidth(0.1) == 0.0)
+    }
+
     @Test func `TOC boilerplate detection separates license entries from main chapters`() {
         let kinds: [SectionKind] = [.boilerplate, .text, .text, .boilerplate]
         #expect(TocChapter.isBoilerplateRange(0..<1, in: kinds) == true)

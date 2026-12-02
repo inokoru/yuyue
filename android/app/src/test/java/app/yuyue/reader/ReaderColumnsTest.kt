@@ -73,4 +73,31 @@ class ReaderColumnsTest {
         val colWidth = 1280.0 / 2.0 - 2.0 * m1280
         assertTrue(colWidth <= 18.0 * 31.0 + 1.0)
     }
+
+    @Test
+    fun bodyWidthControlsSideMarginOnPhoneTabletAndSpread() {
+        // Phone (360 dp, 23 px font): 窄 = 12 dp, 适中 = 24 dp, 宽 = 36 dp
+        assertEquals(12.0, ReaderColumns.sideMargin(360.0, 23.0, 1u, bodyWidth = 1.0), 1e-6)
+        assertEquals(24.0, ReaderColumns.sideMargin(360.0, 23.0, 1u, bodyWidth = 0.5), 1e-6)
+        assertEquals(36.0, ReaderColumns.sideMargin(360.0, 23.0, 1u, bodyWidth = 0.0), 1e-6)
+
+        // Wide single column (1024 dp, 18 px): 窄 < 适中 < 宽
+        val narrow1 = ReaderColumns.sideMargin(1024.0, 18.0, 1u, bodyWidth = 1.0)
+        val medium1 = ReaderColumns.sideMargin(1024.0, 18.0, 1u, bodyWidth = 0.5)
+        val wide1 = ReaderColumns.sideMargin(1024.0, 18.0, 1u, bodyWidth = 0.0)
+        assertEquals(24.0, narrow1, 1e-6)
+        assertEquals(206.0, medium1, 1e-6)
+        assertEquals(278.0, wide1, 1e-6)
+        assertTrue(narrow1 < medium1 && medium1 < wide1)
+
+        // Dual column spread (1280 dp, 18 px): 窄 < 适中 < 宽, gutter stays >= 32 dp
+        val narrow2 = ReaderColumns.sideMargin(1280.0, 18.0, 2u, bodyWidth = 1.0)
+        val medium2 = ReaderColumns.sideMargin(1280.0, 18.0, 2u, bodyWidth = 0.5)
+        val wide2 = ReaderColumns.sideMargin(1280.0, 18.0, 2u, bodyWidth = 0.0)
+        assertEquals(28.0, narrow2, 1e-6)
+        assertEquals(41.0, medium2, 1e-6)
+        assertEquals(104.0, wide2, 1e-6)
+        assertTrue(narrow2 < medium2 && medium2 < wide2)
+        assertTrue(ReaderColumns.sideMargin(720.0, 18.0, 2u, bodyWidth = 1.0) >= 16.0)
+    }
 }

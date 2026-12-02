@@ -78,7 +78,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     /** Used for the line length, which decides the side margins. */
     @Volatile
     var fontSize = 18.0
-    /** 0...1 typography 边距; ignored on phones (automatic 34 em). */
+    /** 0...1 typography 边距: 1.0 窄 (wide text), 0.5 适中, 0.0 宽 (narrow text). */
+    @Volatile
     var bodyWidth = 0.5
     /** 单栏 / 双栏: two pages side by side when the viewport is wide enough. */
     @Volatile
@@ -295,7 +296,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             chat = chat,
             mode = mode,
         )
-        val margin = ReaderColumns.sideMargin(widthDp, fontSize, columns)
+        val margin = ReaderColumns.sideMargin(widthDp, fontSize, columns, bodyWidth)
         val top = (insetTop / density + 28).roundToInt().toDouble()
         val extraBottom = if (mode == LayoutMode.SCROLLED) 68.0 else 44.0
         val bottom = (insetBottom / density + extraBottom).roundToInt().toDouble()
@@ -2145,20 +2146,33 @@ internal object ReaderColumns {
 
     /**
      * Side margin matching reader.css (`column-gap = 2 * --yy-margin`, pitch `W / cols`).
-     * Keeps each single column at ~34 chars and each spread column at ~31 chars at most.
+     * At the default `bodyWidth = 0.5` (适中), keeps each single column at ~34 chars and each
+     * spread column at ~31 chars at most; `1.0` (窄) widens text to the minimum margin, and
+     * `0.0` (宽) widens margins / shortens lines.
      */
-    fun sideMargin(widthDp: Double, fontSize: Double, columns: UByte): Double {
+    fun sideMargin(widthDp: Double, fontSize: Double, columns: UByte, bodyWidth: Double = 0.5): Double {
         val cols = columns.toInt().coerceAtLeast(1)
-        val measure = fontSize * if (cols == 2) 31.0 else 34.0
+        val bw = bodyWidth.coerceIn(0.0, 1.0)
         val minMargin = if (cols == 2) {
-            when {
+            val base = when {
                 widthDp < 820.0 -> 24.0
                 widthDp < 1000.0 -> 32.0
                 else -> 40.0
             }
+            maxOf(16.0, base + (0.5 - bw) * 24.0)
         } else {
-            if (widthDp < 500.0) 24.0 else 40.0
+            if (widthDp < 500.0) 36.0 - 24.0 * bw else 56.0 - 32.0 * bw
         }
+        if (bw >= 0.99) return minMargin.roundToInt().toDouble()
+        val defaultChars = if (cols == 2) 31.0 else 34.0
+        val narrowChars = if (cols == 2) 24.0 else 26.0
+        val wideChars = if (cols == 2) 46.0 else 56.0
+        val chars = if (bw <= 0.5) {
+            narrowChars + (bw / 0.5) * (defaultChars - narrowChars)
+        } else {
+            defaultChars + ((bw - 0.5) / 0.5) * (wideChars - defaultChars)
+        }
+        val measure = fontSize * chars
         return maxOf(minMargin, (widthDp / cols - measure) / 2.0).roundToInt().toDouble()
     }
 }

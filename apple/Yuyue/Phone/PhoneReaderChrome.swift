@@ -361,17 +361,10 @@ struct PhoneReaderChrome: View {
                     .padding(.horizontal, 12)
                     .frame(maxWidth: 560)
                 if bottomMode == .footer {
-                    if model.activeColumns == 2 {
-                        readingFooter
-                            .padding(.horizontal, max(16, model.activeSideMargin))
-                            .frame(maxWidth: .infinity)
-                            .transition(.opacity)
-                    } else {
-                        readingFooter
-                            .padding(.horizontal, 24)
-                            .frame(maxWidth: 560)
-                            .transition(.opacity)
-                    }
+                    readingFooter
+                        .padding(.horizontal, max(12, model.activeSideMargin))
+                        .frame(maxWidth: .infinity)
+                        .transition(.opacity)
                 }
             }
             .padding(.bottom, 4)

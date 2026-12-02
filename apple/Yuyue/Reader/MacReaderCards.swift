@@ -31,6 +31,19 @@ struct TypesetCard: View {
     static let sizes = 12.0 ... 34.0
     /// 紧 · 适中 · 松; nil is the paper's own.
     private static let spacings: [Double?] = [1.6, nil, 2.2]
+    /// 窄 · 适中 · 宽: `bodyWidth` 1.0 = narrow margin (wide text), 0.5 = balanced, 0.0 = wide margin.
+    static var marginItems: [(Double, String)] {
+        [
+            (1.0, String(localized: "窄")),
+            (0.5, String(localized: "适中")),
+            (0.0, String(localized: "宽")),
+        ]
+    }
+    static func normalizeBodyWidth(_ raw: Double) -> Double {
+        if raw >= 0.75 { return 1.0 }
+        if raw <= 0.25 { return 0.0 }
+        return 0.5
+    }
     /// 细 · 常规 · 中 · 偏粗 · 粗; nil is the default regular weight (400).
     static var weightItems: [(UInt16?, String)] {
         [
@@ -152,6 +165,19 @@ struct TypesetCard: View {
                     }
                 }
                 .disabled(model.settings.mode == .scrolled)
+            }
+            HStack(spacing: 8) {
+                Text("边距").font(.yy(size: 11.5)).foregroundStyle(YYColor.t2)
+                Segments(
+                    items: Self.marginItems,
+                    selection: Binding(
+                        get: { Self.normalizeBodyWidth(model.settings.bodyWidth) },
+                        set: { w in model.update { $0.bodyWidth = w } }
+                    ),
+                    small: true
+                ) { _, title in
+                    Text(title).lineLimit(1)
+                }
             }
             VStack(spacing: 0) {
                 switchRow(String(localized: "只用于这本书"), Binding(get: { model.ownSettings }, set: { model.setOwnSettings($0) }))
@@ -289,9 +315,6 @@ struct TypesetCard: View {
                 }
                 .buttonStyle(.plain)
             }
-            Text("页边距随窗口宽度自动调节，保持舒适行宽。")
-                .font(.yy(size: 11))
-                .foregroundStyle(YYColor.t3)
         }
     }
 

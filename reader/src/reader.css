@@ -241,9 +241,27 @@ yy-page {
   -webkit-column-break-inside: avoid;
   break-inside: avoid;
 }
-#yy-content img { height: auto; }
+#yy-content img { height: auto; vertical-align: bottom; }
+#yy-content svg[viewBox] { height: auto; }
+#yy-content .yy-pic { text-indent: 0 !important; text-align: center; }
+#yy-content .yy-pic > img,
+#yy-content .yy-pic > picture > img,
+#yy-content .yy-pic > svg {
+  display: block !important;
+  width: auto;
+  height: auto;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+#yy-content .yy-pic > svg { width: 100%; }
+#yy-content .yy-open-pic {
+  max-height: var(--yy-open-imgh, var(--yy-colh)) !important;
+  width: auto !important;
+  height: auto !important;
+}
+#yy-content svg.yy-open-pic { width: 100% !important; }
 /* A picture in a figure leaves room for two lines of caption on the same page. */
-#yy-content figure img, #yy-content figure svg { max-height: calc(var(--yy-colh) - 6em) !important; }
+#yy-content figure img, #yy-content figure svg { display: block; margin-left: auto; margin-right: auto; max-height: calc(var(--yy-colh) - 6em) !important; }
 #yy-content .yy-hide { display: none !important; }
 
 /* Picture-only sections (core: data-kind="image": covers, full-page illustrations): one page,
@@ -298,6 +316,8 @@ html:not([data-yy-raw]) #yy-content .s,
 html:not([data-yy-raw]) #yy-content .pz-r,
 html:not([data-yy-raw]) #yy-content .pz-l { font-family: inherit !important; }
 #yy-content .yy-m { margin-top: 0 !important; margin-bottom: var(--yy-ps-eff) !important; }
+#yy-content .yy-hm { margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; }
+#yy-content .yy-wrap { margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; width: auto !important; }
 #yy-content .yy-i { text-indent: var(--yy-ind) !important; }
 #yy-content .yy-i .yy-li,
 #yy-content .yy-li-dup,

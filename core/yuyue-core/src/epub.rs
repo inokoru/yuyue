@@ -127,8 +127,14 @@ impl Book {
 
     /// The URL a section document uses for an image in the archive, relative to the document.
     pub fn resource_url(&self, src: &str) -> Option<String> {
-        let (path, _) = split_fragment(src.trim().strip_prefix('/')?);
-        let name = self.archive.name(path)?;
+        let raw = src.trim().strip_prefix('/')?;
+        let name = self
+            .archive
+            .name(raw)
+            .or_else(|| {
+                let (path, _) = split_fragment(raw);
+                self.archive.name(path)
+            })?;
         let normalized = safe_relative(name)?
             .components()
             .filter_map(|c| c.as_os_str().to_str())
@@ -218,45 +224,129 @@ fn normalize_archive_key(path: &str) -> String {
 
 struct Archive {
     zip: ZipArchive<BufReader<File>>,
-    /// Normalized lowercased path → name as stored in the ZIP. Book paths are compared
-    /// case-insensitively and tolerantly of `\` / `./` prefixes.
+    /// Normalized lowercased path → name as stored in the ZIP (decoded to UTF-8 for legacy GBK ZIPs).
+    /// Book paths are compared case-insensitively and tolerantly of `\` / `./` prefixes.
     names: HashMap<String, String>,
+    /// Normalized lowercased path → ZIP entry index (works even when the raw ZIP name isn't UTF-8).
+    indices: HashMap<String, usize>,
+    /// Lowercased basename → `Some(stored_name)` when unambiguous among non-markup resources, `None` when duplicated.
+    unique_basenames: HashMap<String, Option<String>>,
     order: Vec<String>,
     total: u64,
 }
 
 impl Archive {
     fn open(path: &Path) -> Result<Archive> {
-        let zip = ZipArchive::new(BufReader::new(File::open(path)?))?;
+        let mut zip = ZipArchive::new(BufReader::new(File::open(path)?))?;
         let mut names = HashMap::new();
+        let mut indices = HashMap::new();
+        let mut unique_basenames: HashMap<String, Option<String>> = HashMap::new();
         let mut order = Vec::new();
-        for name in zip.file_names() {
-            let Ok(name) = name else { continue };
+        const SKIP_BASENAME: &[&str] = &[".opf", ".ncx", ".xhtml", ".html", ".htm", ".xml", ".js", ".css"];
+        for i in 0..zip.len() {
+            let raw = match zip.by_index_raw(i) {
+                Ok(file) => file.name_raw().to_vec(),
+                Err(_) => continue,
+            };
+            let name = match std::str::from_utf8(&raw) {
+                Ok(s) => s.to_string(),
+                Err(_) => encoding_rs::GB18030.decode(&raw).0.into_owned(),
+            };
             if name.is_empty() || name.ends_with('/') || name.ends_with('\\') {
                 continue;
             }
             let key = normalize_archive_key(&name);
             if !key.is_empty() {
-                names.entry(key).or_insert_with(|| name.to_string());
+                names.entry(key.clone()).or_insert_with(|| name.clone());
+                indices.entry(key.clone()).or_insert(i);
+                if !key.starts_with("meta-inf/")
+                    && key != "mimetype"
+                    && !SKIP_BASENAME.iter().any(|ext| key.ends_with(ext))
+                    && let Some(base) = key.rsplit('/').next().filter(|b| !b.is_empty())
+                {
+                    unique_basenames
+                        .entry(base.to_string())
+                        .and_modify(|slot| *slot = None)
+                        .or_insert_with(|| Some(name.clone()));
+                }
             }
-            order.push(name.to_string());
+            order.push(name);
         }
-        Ok(Archive { zip, names, order, total: 0 })
+        Ok(Archive { zip, names, indices, unique_basenames, order, total: 0 })
     }
 
     fn name(&self, path: &str) -> Option<&str> {
         self.names.get(&normalize_archive_key(path)).map(String::as_str)
     }
 
+    /// Resolves a resource reference (`<img src>`, `<svg><image href>`) from `doc` against the
+    /// archive, tolerating literal `#`/`%` filenames, OPF-relative / archive-root-relative paths
+    /// missing `../`, and unambiguous basename matches.
+    fn find_resource(&self, doc: &str, package_dir: &str, raw_href: &str) -> Option<&str> {
+        let href = raw_href.trim();
+        if href.is_empty() || has_scheme(href) {
+            return None;
+        }
+        let doc_dir = dir_of(doc);
+        let no_query = href.split('?').next().unwrap_or(href);
+        let (no_frag, _) = split_fragment(no_query);
+        let decoded_full = percent_decode_str(no_query).decode_utf8_lossy();
+        let decoded_no_frag = percent_decode_str(no_frag).decode_utf8_lossy();
+
+        let try_under = |base: &str, rel: &str| -> Option<&str> {
+            let p = if rel.starts_with('/') { join("", rel) } else { join(base, rel) };
+            self.name(&p)
+        };
+
+        // 1. Exact relative to document (literal first for filenames containing `#` or `%`, then decoded).
+        if let Some(hit) = try_under(&doc_dir, href)
+            .or_else(|| try_under(&doc_dir, no_query))
+            .or_else(|| try_under(&doc_dir, &decoded_no_frag))
+            .or_else(|| try_under(&doc_dir, &decoded_full))
+        {
+            return Some(hit);
+        }
+        // 2. Relative to OPF directory (e.g. `src="Images/a.jpg"` inside `OEBPS/Text/ch1.xhtml`).
+        if !package_dir.is_empty() && package_dir != doc_dir {
+            if let Some(hit) = try_under(package_dir, href)
+                .or_else(|| try_under(package_dir, &decoded_no_frag))
+                .or_else(|| try_under(package_dir, &decoded_full))
+            {
+                return Some(hit);
+            }
+        }
+        // 3. Archive-root relative (e.g. `src="OEBPS/Images/a.jpg"` missing leading `/`).
+        if let Some(hit) = self
+            .name(&join("", href))
+            .or_else(|| self.name(&join("", &decoded_no_frag)))
+            .or_else(|| self.name(&join("", &decoded_full)))
+        {
+            return Some(hit);
+        }
+        // 4. Unique resource basename fallback (only when unambiguous in the archive).
+        for candidate in [decoded_no_frag.as_ref(), decoded_full.as_ref(), no_frag, href] {
+            let norm = candidate.replace('\\', "/");
+            if let Some(base) = norm.rsplit('/').next().filter(|b| !b.is_empty())
+                && let Some(Some(stored)) = self.unique_basenames.get(&base.to_lowercase())
+            {
+                return Some(stored.as_str());
+            }
+        }
+        None
+    }
+
     fn size(&mut self, name: &str) -> Option<u64> {
-        self.zip.by_name(name).ok().map(|f| f.size())
+        let idx = *self.indices.get(&normalize_archive_key(name))?;
+        self.zip.by_index(idx).ok().map(|f| f.size())
     }
 
     /// Reads an entry up to `MAX_ENTRY` without charging the shared `MAX_TOTAL` extraction budget
     /// (used for cover lookup/extraction after resources were already read).
     fn read_direct(&mut self, path: &str) -> Result<Vec<u8>> {
-        let name = self.name(path).ok_or_else(|| CoreError::not_found(path))?.to_string();
-        let file = self.zip.by_name(&name)?;
+        let key = normalize_archive_key(path);
+        let idx = *self.indices.get(&key).ok_or_else(|| CoreError::not_found(path))?;
+        let name = self.names.get(&key).cloned().unwrap_or_else(|| path.to_string());
+        let file = self.zip.by_index(idx)?;
         let mut bytes = Vec::new();
         file.take(MAX_ENTRY + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_ENTRY {
@@ -348,15 +438,18 @@ fn with_cached_epub<T>(epub_path: &Path, f: impl FnOnce(&mut CachedEpub) -> T) -
     Some(out)
 }
 
-/// Reads a non-encrypted resource entry directly from `original.epub` on demand.
+/// Reads a resource entry directly from `original.epub` on demand. Entries listed in
+/// `META-INF/encryption.xml` are still served if their bytes are already plaintext assets
+/// (common in decrypted / 脱壳 EPUBs), while ciphertext stays hidden.
 pub(crate) fn read_cached_resource(epub_path: &Path, resource: &str) -> Option<Vec<u8>> {
     safe_relative(resource)?;
     let key = normalize_archive_key(resource);
     with_cached_epub(epub_path, |entry| {
-        if entry.encrypted.contains(&key) {
+        let bytes = entry.archive.read_direct(resource).ok()?;
+        if entry.encrypted.contains(&key) && !is_known_asset_header(&bytes) {
             return None;
         }
-        entry.archive.read_direct(resource).ok()
+        Some(bytes)
     })?
 }
 
@@ -509,6 +602,9 @@ fn is_known_asset_header(bytes: &[u8]) -> bool {
         || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
         || bytes.starts_with(b"GIF8")
         || bytes.starts_with(b"RIFF")
+        || bytes.starts_with(b"BM")
+        || bytes.starts_with(&[0x00, 0x00, 0x01, 0x00])
+        || (bytes.len() >= 12 && &bytes[4..8] == b"ftyp" && matches!(&bytes[8..12], b"avif" | b"avis" | b"heic" | b"heix" | b"mif1"))
     {
         return true;
     }
@@ -655,8 +751,9 @@ pub fn read(path: &Path) -> Result<Book> {
             item.path = name.to_string();
         }
     }
+    let package_dir = dir_of(&opf);
     let toc = read_toc(&mut archive, &package);
-    let (docs, styles) = read_docs(&mut archive, &package, &encryption)?;
+    let (docs, styles) = read_docs(&mut archive, &package, &package_dir, &encryption)?;
     if docs.is_empty() {
         if encryption.drm_marked {
             return Err(CoreError::Protected);
@@ -1226,6 +1323,7 @@ struct Doc {
 fn read_docs(
     archive: &mut Archive,
     package: &Package,
+    package_dir: &str,
     encryption: &Encryption,
 ) -> Result<(Vec<Doc>, Vec<(String, String)>)> {
     let mut docs = Vec::new();
@@ -1266,7 +1364,7 @@ fn read_docs(
                 encrypted_docs += 1;
                 continue;
             }
-            read_document(&bytes, &item.path, *linear, docs.len(), &mut inline)
+            read_document(&bytes, &item.path, package_dir, archive, *linear, docs.len(), &mut inline)
         } else {
             continue;
         };
@@ -1284,7 +1382,15 @@ fn read_docs(
     Ok((docs, inline))
 }
 
-fn read_document(bytes: &[u8], path: &str, linear: bool, index: usize, inline: &mut Vec<(String, String)>) -> Doc {
+fn read_document(
+    bytes: &[u8],
+    path: &str,
+    package_dir: &str,
+    archive: &Archive,
+    linear: bool,
+    index: usize,
+    inline: &mut Vec<(String, String)>,
+) -> Doc {
     let root = dom::parse_markup(&decode_markup(bytes));
     let mut styles = Vec::new();
     if let Some(head) = root.first_child("head") {
@@ -1322,7 +1428,7 @@ fn read_document(bytes: &[u8], path: &str, linear: bool, index: usize, inline: &
             body
         }
     };
-    prepare(&mut body, path, index);
+    prepare(&mut body, path, package_dir, archive, index);
     let lang = ["lang", "xml:lang"]
         .iter()
         .find_map(|a| root.attr(a).or_else(|| body.attr(a)))
@@ -1334,9 +1440,61 @@ fn read_document(bytes: &[u8], path: &str, linear: bool, index: usize, inline: &
     Doc { path: path.to_string(), body_class: body.attr("class").map(str::to_string), body, styles, lang, linear, chars, text_dump }
 }
 
+fn first_srcset_url(srcset: &str) -> Option<String> {
+    for candidate in srcset.split(',') {
+        let url = candidate.split_whitespace().next().unwrap_or("").trim();
+        if !url.is_empty() {
+            return Some(url.to_string());
+        }
+    }
+    None
+}
+
+fn is_placeholder_src(src: Option<&str>) -> bool {
+    let Some(s) = src.map(str::trim) else { return true };
+    if s.is_empty() || s == "#" || s.eq_ignore_ascii_case("about:blank") {
+        return true;
+    }
+    // 1x1 transparent GIF/PNG data URIs used as lazy-load placeholders in web-scraped EPUBs.
+    let lower = s.to_ascii_lowercase();
+    lower.starts_with("data:image/gif;base64,r0lgodlhaqab") || lower.starts_with("data:image/svg+xml") && s.len() < 160
+}
+
+fn promote_lazy_img_src(img: &mut Element) {
+    if !is_placeholder_src(img.attr("src")) {
+        return;
+    }
+    for attr in ["data-src", "data-original", "data-actualsrc", "data-lazy-src", "data-url"] {
+        if let Some(v) = img.attr(attr).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string) {
+            img.set_attr("src", v);
+            return;
+        }
+    }
+    if let Some(url) = img.attr("srcset").and_then(first_srcset_url) {
+        img.set_attr("src", url);
+    }
+}
+
 /// Makes every link and resource reference archive-absolute (`/OEBPS/ch1.xhtml#n1`), so it can
 /// be resolved however the document is cut up later, and tags elements that have an id.
-fn prepare(el: &mut Element, doc: &str, index: usize) {
+fn prepare(el: &mut Element, doc: &str, package_dir: &str, archive: &Archive, index: usize) {
+    // `<picture><source srcset="..."><img .../></picture>`: if `<img>` lacks a usable `src`, promote from `<source>`.
+    if el.is("picture") {
+        let fallback = el
+            .child_elements()
+            .filter(|c| c.is("source"))
+            .find_map(|s| s.attr("srcset").and_then(first_srcset_url).or_else(|| s.attr("src").map(str::trim).filter(|v| !v.is_empty()).map(str::to_string)));
+        if let Some(url) = fallback {
+            for child in &mut el.children {
+                if let Node::Element(img) = child
+                    && img.is("img")
+                    && is_placeholder_src(img.attr("src"))
+                {
+                    img.set_attr("src", url.clone());
+                }
+            }
+        }
+    }
     for child in &mut el.children {
         let Node::Element(e) = child else { continue };
         if e.is("a") && e.attr("id").is_none()
@@ -1346,23 +1504,37 @@ fn prepare(el: &mut Element, doc: &str, index: usize) {
         if e.attr("id").is_some() {
             e.set_attr(SRC_ATTR, index.to_string());
         }
-        let attrs: &[&str] = match (e.ns, e.name.as_str()) {
-            (Ns::Html, "a" | "area") => &["href"],
-            (Ns::Html, "img" | "source") => &["src"],
-            (Ns::Html, "video") => &["poster"],
-            (Ns::Svg, "image") => &["href", "xlink:href"],
-            _ => &[],
-        };
-        for attr in attrs {
-            let absolute = e.attr(attr).and_then(|v| resolve(doc, v)).map(|(path, fragment)| match fragment {
-                Some(f) => format!("/{path}#{f}"),
-                None => format!("/{path}"),
-            });
-            if let Some(url) = absolute {
-                e.set_attr(attr, url);
+        if e.is("img") {
+            promote_lazy_img_src(e);
+        }
+        if e.is("a") || e.is("area") {
+            if let Some((path, fragment)) = e.attr("href").and_then(|v| resolve(doc, v)) {
+                let url = match fragment {
+                    Some(f) => format!("/{path}#{f}"),
+                    None => format!("/{path}"),
+                };
+                e.set_attr("href", url);
+            }
+        } else {
+            let attrs: &[&str] = match (e.ns, e.name.as_str()) {
+                (Ns::Html, "img" | "source") => &["src"],
+                (Ns::Html, "video") => &["poster"],
+                (Ns::Svg, "image") => &["href", "xlink:href"],
+                _ => &[],
+            };
+            for attr in attrs {
+                let resolved = e.attr(attr).and_then(|v| {
+                    archive
+                        .find_resource(doc, package_dir, v)
+                        .map(|stored| format!("/{stored}"))
+                        .or_else(|| resolve(doc, v).map(|(path, _)| format!("/{path}")))
+                });
+                if let Some(url) = resolved {
+                    e.set_attr(attr, url);
+                }
             }
         }
-        prepare(e, doc, index);
+        prepare(e, doc, package_dir, archive, index);
     }
 }
 
@@ -1380,26 +1552,81 @@ fn rebase_css(css: &str, doc_dir: &str) -> String {
         if value.is_empty() || value.starts_with(['#', '/']) || has_scheme(value) {
             return c[0].to_string();
         }
-        let rebased = format!("../{}", join(doc_dir, value));
+        let rebased = format!("../{}", encode_path(&join(doc_dir, value)));
         if import { format!("@import \"{rebased}\"") } else { format!("url(\"{rebased}\")") }
     })
     .into_owned()
 }
 
-/// Text whose blocks hold several paragraphs each (breaks inside a block: a blank line, or a line
-/// starting with "　　"), or Chinese text broken into lines, which a browser would render with a
-/// space at every line end. Markup with one paragraph per block never has either, however its
-/// source is wrapped.
+/// Detects plain-text dumps wrapped inside a handful of huge `<p>`/`<div>` elements (such as
+/// Project Gutenberg's 紅樓夢 #24264) where a single element contains multiple paragraphs separated
+/// by blank lines or `\n　　`. Never triggers on normal HTML EPUBs that contain images, figures,
+/// tables, multiple headings, or normal-length paragraphs (pretty-printed source newlines between
+/// CJK characters are already cleaned cleanly by `normalize.rs` without discarding HTML).
 fn is_text_dump(body: &Element, chars: usize) -> bool {
-    if chars < 5_000 {
+    if chars < 5_000 || has_rich_markup(body) {
         return false;
     }
-    let (mut blank_breaks, mut cjk_breaks) = (0, 0);
-    count_breaks(body, &mut blank_breaks, &mut cjk_breaks);
-    blank_breaks >= 3 || cjk_breaks * TEXT_DUMP_BREAK_CHARS >= chars
+    if max_leaf_block_chars(body) < 2_000 {
+        return false;
+    }
+    let (mut blank_breaks, mut indent_breaks, mut cjk_breaks) = (0, 0, 0);
+    count_breaks(body, &mut blank_breaks, &mut indent_breaks, &mut cjk_breaks);
+    blank_breaks >= 3 || indent_breaks >= 5 || cjk_breaks * TEXT_DUMP_BREAK_CHARS >= chars
 }
 
-fn count_breaks(el: &Element, blank_breaks: &mut usize, cjk_breaks: &mut usize) {
+fn has_rich_markup(body: &Element) -> bool {
+    fn walk(el: &Element, headings: &mut usize) -> bool {
+        for child in &el.children {
+            let Node::Element(e) = child else { continue };
+            if is_boilerplate(e) {
+                continue;
+            }
+            if is_media(e) || matches!(e.name.as_str(), "figure" | "table" | "picture") {
+                return true;
+            }
+            if is_heading_element(e) {
+                *headings += 1;
+                if *headings >= 3 {
+                    return true;
+                }
+            }
+            if walk(e, headings) {
+                return true;
+            }
+        }
+        false
+    }
+    walk(body, &mut 0)
+}
+
+fn max_leaf_block_chars(el: &Element) -> usize {
+    let mut best = 0usize;
+    let mut direct_chars = 0usize;
+    let mut has_child_block = false;
+    for child in &el.children {
+        match child {
+            Node::Text(t) => direct_chars += t.chars().filter(|c| !c.is_whitespace()).count(),
+            Node::Element(e) => {
+                if is_boilerplate(e) || matches!(e.name.as_str(), "pre" | "code" | "style" | "script" | "rt" | "rp") {
+                    continue;
+                }
+                if is_block(e) {
+                    has_child_block = true;
+                    best = best.max(max_leaf_block_chars(e));
+                } else {
+                    direct_chars += count_chars(&e.children);
+                }
+            }
+        }
+    }
+    if !has_child_block || direct_chars > best {
+        best = best.max(direct_chars);
+    }
+    best
+}
+
+fn count_breaks(el: &Element, blank_breaks: &mut usize, indent_breaks: &mut usize, cjk_breaks: &mut usize) {
     for child in &el.children {
         match child {
             Node::Text(t) => {
@@ -1415,7 +1642,10 @@ fn count_breaks(el: &Element, blank_breaks: &mut usize, cjk_breaks: &mut usize) 
                         let wraps = p.chars().last().is_some_and(is_wide) && trimmed.chars().next().is_some_and(is_wide);
                         if blank {
                             *blank_breaks += 1;
-                        } else if line.starts_with('\u{3000}') || wraps {
+                        } else if line.starts_with('\u{3000}') {
+                            *indent_breaks += 1;
+                            *cjk_breaks += 1;
+                        } else if wraps {
                             *cjk_breaks += 1;
                         }
                     }
@@ -1423,7 +1653,9 @@ fn count_breaks(el: &Element, blank_breaks: &mut usize, cjk_breaks: &mut usize) 
                     blank = false;
                 }
             }
-            Node::Element(e) if !is_boilerplate(e) => count_breaks(e, blank_breaks, cjk_breaks),
+            Node::Element(e) if !is_boilerplate(e) && !matches!(e.name.as_str(), "pre" | "code" | "style" | "script") => {
+                count_breaks(e, blank_breaks, indent_breaks, cjk_breaks)
+            }
             Node::Element(_) => {}
         }
     }
@@ -2640,6 +2872,78 @@ mod tests {
         // Comic EPUB must open on page 0, never jump straight to the trailing colophon!
         assert_eq!(b2.start, 0);
         let _ = std::fs::remove_file(&p2);
+    }
+
+    #[test]
+    fn pretty_printed_cjk_chapter_with_images_is_not_treated_as_text_dump() {
+        let container = br#"<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>"#;
+        let opf = r#"<?xml version="1.0" encoding="UTF-8"?>
+<package version="3.0" unique-identifier="id" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <metadata><dc:identifier id="id">progit</dc:identifier><dc:title>图文排布测试</dc:title><dc:language>zh-CN</dc:language></metadata>
+  <manifest>
+    <item id="ch1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="i1" href="Images/fig1.png" media-type="image/png"/>
+    <item id="i2" href="Images/pic#2.png" media-type="image/png"/>
+    <item id="i3" href="Images/lazy.png" media-type="image/png"/>
+    <item id="i4" href="Images/unique_only.png" media-type="image/png"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>"#.as_bytes();
+        let fake_png = [0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+        let mut ch1 = String::from(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><body>
+<h1>第一章</h1>
+<figure><img SRC="Images/fig1.png" alt="OPF相对路径与大写SRC"/></figure>
+<p><img src="../Images/pic#2.png" alt="含井号文件名"/></p>
+<p><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-src="../Images/lazy.png" alt="懒加载"/></p>
+<picture><source srcset="../wrong/dir/unique_only.png 1x"/><img alt="唯一文件名兜底"/></picture>
+<pre>code line 1
+
+code line 2
+
+code line 3
+
+code line 4</pre>
+"#,
+        );
+        // > 5,000 CJK chars with pretty-printed newlines inside `<p>`, like AsciiDoc / Pro Git.
+        for _ in 0..120 {
+            ch1.push_str("<p>这是一段带有源换行符的中文段落，第一句写在这里。\n第二句紧接在换行之后，普通电子书排版器经常这样生成源代码。\n第三句继续补充说明图文混排。</p>\n");
+        }
+        ch1.push_str("</body></html>");
+
+        let path = write_test_epub(
+            "pretty-cjk-images",
+            &[
+                ("META-INF/container.xml", container),
+                ("OEBPS/content.opf", opf),
+                ("OEBPS/Text/ch1.xhtml", ch1.as_bytes()),
+                ("OEBPS/Images/fig1.png", &fake_png),
+                ("OEBPS/Images/pic#2.png", &fake_png),
+                ("OEBPS/Images/lazy.png", &fake_png),
+                ("OEBPS/Images/unique_only.png", &fake_png),
+            ],
+        );
+        let book = read(&path).unwrap();
+        assert_eq!(book.sections.len(), 1);
+        let mut imgs = Vec::new();
+        book.sections[0].body.find_all(&|e| e.is("img"), &mut imgs);
+        assert_eq!(imgs.len(), 4, "all 4 <img> tags must be preserved");
+        let urls: Vec<Option<String>> = imgs.iter().map(|i| i.attr("src").and_then(|s| book.resource_url(s))).collect();
+        assert_eq!(
+            urls,
+            vec![
+                Some("../r/OEBPS/Images/fig1.png".into()),
+                Some("../r/OEBPS/Images/pic%232.png".into()),
+                Some("../r/OEBPS/Images/lazy.png".into()),
+                Some("../r/OEBPS/Images/unique_only.png".into()),
+            ]
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
 }

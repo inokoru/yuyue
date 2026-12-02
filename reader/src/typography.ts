@@ -11,6 +11,7 @@
 const INLINE = /^(SPAN|A|EM|I|B|STRONG|RUBY|RB|RT|RP|RTC|SUP|SUB|SMALL|BIG|CODE|KBD|SAMP|VAR|MARK|Q|CITE|ABBR|ACRONYM|DFN|TIME|U|S|STRIKE|DEL|INS|FONT|BDI|BDO|WBR|BR|IMG|SVG|MATH|LABEL|TT|NOBR)$/;
 const HEADING = /^H[1-6]$/;
 const PARA = /^(P|DIV)$/;
+const WRAPPER = /^(DIV|SECTION|ARTICLE|MAIN|BLOCKQUOTE)$/;
 
 interface LeadingSlice {
   node: Text;
@@ -29,9 +30,50 @@ interface Block {
   leadSlices: LeadingSlice[];
   mt: number; // em
   mb: number; // em
+  ml: number; // em
+  mr: number; // em
+  pl: number; // em
+  pr: number; // em
+  boxed: boolean;
   align: 'start' | 'justify' | 'center' | 'end';
   ls: number; // em
   color: string;
+}
+
+function hasBoxDecoration(cs: CSSStyleDeclaration): boolean {
+  const bw = (w: string, st: string): boolean => st !== 'none' && st !== 'hidden' && px(w) > 0.25;
+  if (
+    bw(cs.borderLeftWidth, cs.borderLeftStyle)
+    || bw(cs.borderRightWidth, cs.borderRightStyle)
+    || bw(cs.borderTopWidth, cs.borderTopStyle)
+    || bw(cs.borderBottomWidth, cs.borderBottomStyle)
+  ) {
+    return true;
+  }
+  const bg = cs.backgroundColor;
+  if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') return true;
+  return !!cs.backgroundImage && cs.backgroundImage !== 'none';
+}
+
+function isStandalonePictureContainer(el: HTMLElement): boolean {
+  if ((el.textContent || '').trim()) return false;
+  let hasPic = false;
+  for (let c = el.firstChild; c; c = c.nextSibling) {
+    if (c.nodeType === 3) {
+      if ((c as Text).data.trim()) return false;
+      continue;
+    }
+    if (c.nodeType !== 1) continue;
+    const tag = c.nodeName.toUpperCase();
+    if (tag === 'IMG' || tag === 'SVG' || tag === 'PICTURE') {
+      hasPic = true;
+    } else if (tag === 'BR' || tag === 'WBR') {
+      continue;
+    } else {
+      return false;
+    }
+  }
+  return hasPic;
 }
 
 const LEAD_WS = /^[\u0020\t\r\n\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\u3164\u2800]+/;
@@ -211,6 +253,7 @@ export function classify(content: HTMLElement): void {
   root.setAttribute('data-yy-raw', '');
   const blocks: Block[] = [];
   const styled: HTMLElement[] = [];
+  const wrappers: HTMLElement[] = [];
   const all = content.getElementsByTagName('*');
   for (let i = 0; i < all.length; i++) {
     const el = all[i] as HTMLElement;
@@ -221,10 +264,21 @@ export function classify(content: HTMLElement): void {
     }
     if (tag === 'YY-PAGES' || el.classList.contains('yy-meta')) continue;
     if (el.closest('.yy-meta, .yy-footnote')) continue;
-    const len = hasDirectText(el);
-    if (!len) continue;
+    if (PARA.test(tag) && isStandalonePictureContainer(el)) {
+      el.classList.add('yy-pic');
+    }
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.display.indexOf('inline') === 0) continue;
+    if (
+      WRAPPER.test(tag)
+      && !el.closest('pre, table')
+      && !hasBoxDecoration(cs)
+      && (px(cs.marginLeft) > 0.5 || px(cs.marginRight) > 0.5 || px(cs.paddingLeft) > 0.5 || px(cs.paddingRight) > 0.5)
+    ) {
+      wrappers.push(el);
+    }
+    const len = hasDirectText(el);
+    if (!len) continue;
     const size = px(cs.fontSize) || 16;
     const align = alignOf(cs.textAlign, cs.direction === 'rtl');
     const lead =
@@ -244,6 +298,11 @@ export function classify(content: HTMLElement): void {
       leadSlices: lead.slices,
       mt: round(px(cs.marginTop) / size),
       mb: round(px(cs.marginBottom) / size),
+      ml: round(px(cs.marginLeft) / size),
+      mr: round(px(cs.marginRight) / size),
+      pl: round(px(cs.paddingLeft) / size),
+      pr: round(px(cs.paddingRight) / size),
+      boxed: hasBoxDecoration(cs),
       align,
       ls: round((cs.letterSpacing === 'normal' ? 0 : px(cs.letterSpacing)) / size),
       color: cs.color,
@@ -285,8 +344,21 @@ export function classify(content: HTMLElement): void {
   const mWeight = modal(body, (b) => b.weight) || 400;
   const mIndent = modal(ref, indentKey) ?? 0;
   const mMargins = modal(ref, (b) => b.mt + '/' + b.mb);
+  const mHInset = modal(ref, (b) => b.ml + '/' + b.mr + '/' + b.pl + '/' + b.pr);
   const mLs = modal(body, (b) => b.ls);
   const mColor = modal(body, (b) => b.color);
+
+  // Unboxed full-section wrappers (e.g. `<div class="intro">`, `<section>`, full-page `<blockquote>`)
+  // that add outer horizontal margin/padding would stack on top of Yuyue's own `--yy-margin`.
+  for (const w of wrappers) {
+    let wrappedLen = 0;
+    for (const b of blocks) {
+      if (w.contains(b.el)) wrappedLen += b.len;
+    }
+    if (allLen > 0 && wrappedLen >= allLen * 0.8) {
+      w.classList.add('yy-wrap');
+    }
+  }
 
   const title = findTitle(content, blocks);
 
@@ -335,6 +407,13 @@ export function classify(content: HTMLElement): void {
         wrapLeadingIndent(b.leadSlices, true);
       }
       if (b.mt + '/' + b.mb === mMargins) c.add('yy-m');
+      if (
+        !b.boxed
+        && b.ml + '/' + b.mr + '/' + b.pl + '/' + b.pr === mHInset
+        && (b.ml > 0 || b.mr > 0 || b.pl > 0 || b.pr > 0)
+      ) {
+        c.add('yy-hm');
+      }
     }
   }
   for (const r of inlineRuns) {

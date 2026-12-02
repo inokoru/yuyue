@@ -531,6 +531,17 @@ struct PhoneReading: View {
                                selection: Binding(get: { settings.lineHeight }, set: { v in change { $0.lineHeight = v } }), small: true)
                         .fixedSize()
                 }
+                YYRow(title: String(localized: "边距")) {
+                    YYSegments(
+                        items: TypesetCard.marginItems,
+                        selection: Binding(
+                            get: { TypesetCard.normalizeBodyWidth(settings.bodyWidth) },
+                            set: { v in change { $0.bodyWidth = v } }
+                        ),
+                        small: true
+                    )
+                    .fixedSize()
+                }
                 VStack(alignment: .leading, spacing: YYUI.s(8)) {
                     VStack(alignment: .leading, spacing: YYUI.s(2)) {
                         Text(String(localized: "书籍的简繁")).font(YYUI.font(11.5)).foregroundStyle(YYColor.t1)
