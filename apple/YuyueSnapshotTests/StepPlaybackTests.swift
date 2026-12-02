@@ -57,12 +57,49 @@ struct StepPlaybackTests {
         #expect(abs(player.rate - 3.0) < 0.001)
     }
 
+    @MainActor @Test func changingVoiceDuringSynthesisRestartsTheSameSentence() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "voice-switch-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let core = try YuyueCore.open(dataDir: root.path, deviceName: "Test", platform: "macos")
+        let file = root.appending(path: "book.txt")
+        try Data("Test sentence.".utf8).write(to: file)
+        let book = try core.importBook(path: file.path)
+        let detail = try core.book(id: book.id)
+        let language = "qaa"
+        let previous = Player.savedVoiceID(for: language)
+        var requested: [Int] = []
+        let script = Player.Script(
+            sentences: { _ in ["Test sentence."] }, next: { _ in nil }, previous: { _ in nil },
+            language: { _ in language }, title: { _ in nil },
+            voice: { _, index, _ in
+                requested.append(index)
+                return EmptyVoice(delay: requested.count == 1 ? .seconds(30) : .zero)
+            }
+        )
+        let player = Player(core: core, detail: detail, script: script)
+        defer {
+            player.close()
+            Player.saveVoicePreference(previous, for: language, notify: false)
+        }
+        player.play(from: Position(section: 0, sentence: 0))
+        for _ in 0..<200 where requested.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(requested == [0])
+        player.choose(EmptyVoice(), for: language)
+        for _ in 0..<200 where player.state == .loading { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(requested == [0, 0])
+        #expect(player.state == .stopped)
+    }
+
     private struct EmptyVoice: Voice {
+        var delay: Duration = .zero
         let id = "test.empty"
         let name = "Test"
         let qualityName: String? = nil
         let isOffline = true
         func speaks(_ language: String) -> Bool { true }
-        func render(_ text: String, language: String) async throws -> Speech? { nil }
+        func render(_ text: String, language: String) async throws -> Speech? {
+            if delay > .zero { try await Task.sleep(for: delay) }
+            return nil
+        }
     }
 }

@@ -477,14 +477,13 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
             val chunks = ArrayList<FloatArray>(clauses.size)
             var total = 0
 
-            for ((idx, clause) in clauses.withIndex()) {
-                if (idx == 0 || clauses.size > 2) {
-                    coroutineContext.ensureActive()
-                }
+            for (clause in clauses) {
+                coroutineContext.ensureActive()
                 val inner = runCatching { core.kokoroTokens(clause, language) }.getOrDefault(emptyList())
                 if (inner.isEmpty()) continue
                 val clean = runClauseClean(env, h, inner, sid, 1.0f)
                     ?: run {
+                        coroutineContext.ensureActive()
                         // Retry once with slight alignment/speed perturbation to recover from ARM INT8 STFT 0/0 or rail-pinning.
                         val nudged = if (inner.size < STYLE_MAX_LEN - 1) inner + listOf(inner.last()) else inner
                         runClauseClean(env, h, nudged, sid, 1.015f)
@@ -509,6 +508,7 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
                 (merged[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
             }
             val speech = Speech(shorts, SAMPLE_RATE)
+            coroutineContext.ensureActive()
             putMemCache(cacheKey, speech)
             cacheScope.launch { writeCache(cacheRoot, cacheKey, speech) }
             coroutineContext.ensureActive()

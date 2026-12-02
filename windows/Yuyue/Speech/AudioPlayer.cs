@@ -2066,7 +2066,7 @@ public sealed class AudioPlayer : IDisposable
     }
 
     private string BuildRecentAudioKey(int sentenceIdx, string text) =>
-        $"{_sectionIndex}|{(_dramaMode ? "1" : "0")}|{_selectedCloudId}|{_selectedKokoroId}|{_selectedCardId}|{_selectedSystemVoice?.Id}|{sentenceIdx}|{text}";
+        $"{Volatile.Read(ref _recentAudioGeneration)}|{_sectionIndex}|{(_dramaMode ? "1" : "0")}|{_selectedCloudId}|{_selectedKokoroId}|{_selectedCardId}|{_selectedSystemVoice?.Id}|{sentenceIdx}|{text}";
 
     private bool TryGetRecentAudio(string key, out CachedAudioBytes cached)
     {

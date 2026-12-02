@@ -96,7 +96,12 @@ final class Player {
     @ObservationIgnored private var startWord: (Spot, Double)?
     /// 原声: listening to the recording rather than a voice.
     var usesRecording = true {
-        didSet { if usesRecording != oldValue { restartHere() } }
+        didSet {
+            if usesRecording != oldValue {
+                invalidateRenderedSpeech()
+                restartHere()
+            }
+        }
     }
     /// Whether the narrator is reading now.
     var narrated: Bool { recording != nil && usesRecording }
@@ -188,6 +193,7 @@ final class Player {
     private struct Line {
         let spot: Spot
         let speech: Speech
+        var canReplay = true
         /// The recording's own talk after `spot`, not in the book.
         var extra: ExtraSpan? = nil
         /// The ink finishes at the end of speech, before any requested pause.
@@ -298,8 +304,7 @@ final class Player {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.readyOfflineVoice = nil
-                self.preRenderedNext = nil
-                self.lastPlayedLine = nil
+                self.invalidateRenderedSpeech()
                 self.voices.removeAll()
                 self.sectionLayers.removeAll()
                 LiveCastCache.shared.invalidate(book: self.detail.summary.id)
@@ -362,10 +367,10 @@ final class Player {
         pausedAt = nil
         pausedAtSentenceEnd = false
         if case .until(let date, _) = sleep, date <= Date() { sleep = .off }
-        let cachedCurrent = queued.first(where: { $0.extra == nil }) ?? lastPlayedLine
+        let cachedCurrent = queued.first(where: { $0.extra == nil && $0.canReplay }) ?? lastPlayedLine
         let cachedNext = preRenderedNext
             ?? staged.first(where: { $0.extra == nil })
-            ?? queued.dropFirst().first(where: { $0.extra == nil })
+            ?? queued.dropFirst().first(where: { $0.extra == nil && $0.canReplay })
         let targetSpot = first(from: Spot(section: position.section, sentence: Int(position.sentence)))
         guard let start = targetSpot else {
             return stop()
@@ -779,6 +784,13 @@ final class Player {
         } else {
             nextToRender = spot
         }
+    }
+
+    /// Committed audio may finish, but replay must use the new voice, roles and text.
+    private func invalidateRenderedSpeech() {
+        for i in queued.indices { queued[i].canReplay = false }
+        lastPlayedLine = nil
+        dropStaged()
     }
 
     /// Keeps an already-rendered N+1 sentence when toggling step-by-sentence mode on, discarding anything beyond it.
@@ -1211,7 +1223,7 @@ final class Player {
     /// Pauses in place at the end of a completed sentence (step-by-sentence mode):
     /// cursor and full ink highlight stay on `done`, while any already-rendered next sentence is kept warm.
     private func pauseAtEnd(of done: Spot, durationMs: Double) {
-        let completedCurrent = queued.first(where: { $0.extra == nil && $0.spot == done }) ?? lastPlayedLine
+        let completedCurrent = queued.first(where: { $0.extra == nil && $0.spot == done && $0.canReplay }) ?? lastPlayedLine
         let cachedNext = staged.first(where: { $0.extra == nil })
         if cachedNext == nil, rendering != nil {
             // Short sentence ended while N+1 is still synthesizing: let N+1 finish into `preRenderedNext`.
@@ -1431,7 +1443,7 @@ final class Player {
     func speakersChanged() {
         script.roles?.reload()
         LiveCastCache.shared.invalidate(book: detail.summary.id)
-        dropStaged()
+        invalidateRenderedSpeech()
         render()
     }
 
@@ -1439,9 +1451,8 @@ final class Player {
     func rolesChanged() {
         script.roles?.reload()
         sectionLayers.removeAll()
-        lastPlayedLine = nil
         LiveCastCache.shared.invalidate(book: detail.summary.id)
-        dropStaged()
+        invalidateRenderedSpeech()
         render()
     }
 
@@ -1478,14 +1489,8 @@ final class Player {
     /// The words changed (替换规则): sentences not yet rendered are read anew.
     func textsChanged() {
         texts = [:]
-        lastPlayedLine = nil
-        if stepMode {
-            dropStaged()
-            render()
-        } else {
-            preRenderedNext = nil
-            cancelFetchAhead()
-        }
+        invalidateRenderedSpeech()
+        render()
     }
 
     private func sentences(_ section: UInt32) -> [String] {
@@ -1578,7 +1583,7 @@ final class Player {
         let key = Self.cacheKey(for: language)
         Self.saveVoicePreference(voice.id, for: language, notify: false)
         readyOfflineVoice = nil
-        preRenderedNext = nil
+        invalidateRenderedSpeech()
         voices[key] = voice
         sectionLayers.removeAll()
         LiveCastCache.shared.invalidate(book: detail.summary.id)
@@ -1591,8 +1596,8 @@ final class Player {
         let key = Self.cacheKey(for: lang)
         let resumeAt = failedSpot ?? spot
         failure = nil
-        preRenderedNext = nil
         if let sys = SystemVoice.best(for: lang) {
+            invalidateRenderedSpeech()
             Self.saveVoicePreference(sys.id, for: lang, notify: false)
             voices[key] = sys
             sectionLayers.removeAll()

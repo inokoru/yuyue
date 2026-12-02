@@ -626,18 +626,19 @@ public sealed class KokoroEngine : IDisposable
         {
             try
             {
-                byte[] cached = await File.ReadAllBytesAsync(cachePath, ct);
+                byte[] cached = await File.ReadAllBytesAsync(cachePath, ct).ConfigureAwait(false);
                 if (cached.Length > 44)
                 {
                     _ = Task.Run(() => { try { File.SetLastWriteTimeUtc(cachePath, DateTime.UtcNow); } catch { } });
                     return cached;
                 }
             }
-            catch { }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         byte[]? synthesized = null;
-        await _inferGate.WaitAsync(ct);
+        await _inferGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             synthesized = await Task.Run(() =>
@@ -645,6 +646,9 @@ public sealed class KokoroEngine : IDisposable
                 ct.ThrowIfCancellationRequested();
                 var h = EnsureLoaded(core, model);
                 if (h is null) return null;
+                // A skipped sentence can terminate its own native run without closing the shared session.
+                using var run = new RunOptions();
+                using var registration = ct.Register(() => run.Terminate = true);
 
                 int sid = (int)speaker.Sid;
                 if (sid < 0 || sid >= h.VoiceCount) return null;
@@ -661,11 +665,11 @@ public sealed class KokoroEngine : IDisposable
                     long[] inner = core.KokoroTokens(clause, lang);
                     if (inner.Length == 0) continue;
 
-                    float[]? clean = RunClauseClean(core, h, inner, sid, 1.0f);
+                    float[]? clean = RunClauseClean(core, h, inner, sid, 1.0f, run, ct);
                     if (clean is null || clean.Length == 0)
                     {
                         long[] nudged = inner.Length < StyleMaxLen - 1 ? [.. inner, inner[^1]] : inner;
-                        clean = RunClauseClean(core, h, nudged, sid, 1.015f);
+                        clean = RunClauseClean(core, h, nudged, sid, 1.015f, run, ct);
                     }
                     if (clean is null || clean.Length == 0) continue;
 
@@ -693,13 +697,16 @@ public sealed class KokoroEngine : IDisposable
                     }
                 }
 
+                ct.ThrowIfCancellationRequested();
                 return EncodeWav24kMono16(merged);
-            }, ct);
+            }, ct).ConfigureAwait(false);
         }
+        catch (OnnxRuntimeException) when (ct.IsCancellationRequested) { throw new OperationCanceledException(ct); }
         catch (OperationCanceledException) { throw; }
         catch { return null; }
         finally { _inferGate.Release(); }
 
+        ct.ThrowIfCancellationRequested();
         if (synthesized is not null)
         {
             byte[] toCache = synthesized;
@@ -775,8 +782,10 @@ public sealed class KokoroEngine : IDisposable
         return ms.ToArray();
     }
 
-    private static float[]? RunClauseClean(YuyueCore core, Loaded h, long[] inner, int sid, float speed)
+    private static float[]? RunClauseClean(YuyueCore core, Loaded h, long[] inner, int sid, float speed,
+        RunOptions run, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         int cappedLen = Math.Min(inner.Length, StyleMaxLen);
         long[] padded = new long[cappedLen + 2];
         Array.Copy(inner, 0, padded, 1, cappedLen);
@@ -795,8 +804,9 @@ public sealed class KokoroEngine : IDisposable
             NamedOnnxValue.CreateFromTensor("tokens", tokTensor),
             NamedOnnxValue.CreateFromTensor("style", styleTensor),
             NamedOnnxValue.CreateFromTensor("speed", speedTensor),
-        ]);
+        ], h.Session.OutputNames, run);
 
+        ct.ThrowIfCancellationRequested();
         var outVal = results.First();
         float[] rawAudio = outVal.Value is DenseTensor<float> dt
             ? dt.Buffer.Span.ToArray()

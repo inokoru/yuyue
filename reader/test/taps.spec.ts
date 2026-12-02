@@ -219,3 +219,16 @@ test('stepMode fires mouse sentence taps immediately without waiting out double-
   const tOff = await page.evaluate(() => (window as any).__yyT[0]);
   expect(tOff - t1).toBeGreaterThanOrEqual(250);
 });
+
+test('step mode distinguishes rapid sentence changes from a double click on one word', async ({ page }) => {
+  await open(page, 'beiying/s/0.html');
+  await page.evaluate(() => (window as any).yy.setStepMode(true));
+  const first = await pointOfSentence(page, 1);
+  const second = await pointOfSentence(page, 2);
+  await clearMessages(page);
+  await page.mouse.click(first.x, first.y);
+  await page.mouse.click(second.x, second.y);
+  await page.mouse.click(second.x, second.y);
+  const taps = (await messages(page)).filter(m => m.type === 'tap' || m.type === 'doubleTap');
+  expect(taps.map(m => [m.type, m.sentence])).toEqual([['tap', 1], ['tap', 2], ['doubleTap', 2]]);
+});

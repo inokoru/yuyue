@@ -522,17 +522,17 @@ actor KokoroEngine {
         let clauses = core.kokoroClauses(text: text, lang: language)
         guard !clauses.isEmpty else { return nil }
         var out: [Float] = []
-        for (idx, clause) in clauses.enumerated() {
-            if idx == 0 || clauses.count > 2 {
-                try Task.checkCancellation()
-            }
+        for clause in clauses {
+            try Task.checkCancellation()
             let tokens = core.kokoroTokens(text: clause, lang: language)
             guard !tokens.isEmpty else { continue }
             guard let chunk = Self.runClause(ort: ort, tokens: tokens, sid: Int32(speaker.sid), speed: 1.0) else {
                 return nil
             }
+            try Task.checkCancellation()
             var clean = core.kokoroPostprocess(samples: chunk, rate: 24_000)
             if clean.isEmpty {
+                try Task.checkCancellation()
                 // Retry once with slight token/speed perturbation if INT8 STFT hits 0/0 NaN or rail-pinning.
                 let nudged = tokens.count < 508 ? tokens + [tokens.last!] : tokens
                 if let retry = Self.runClause(ort: ort, tokens: nudged, sid: Int32(speaker.sid), speed: 1.015) {
@@ -545,6 +545,7 @@ actor KokoroEngine {
             }
             out.append(contentsOf: clean)
         }
+        try Task.checkCancellation()
         guard !out.isEmpty else { return nil }
         storeMemCache(key: memKey, samples: out)
         writesSinceTrim += 1

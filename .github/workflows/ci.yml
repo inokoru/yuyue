@@ -251,6 +251,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
@@ -284,6 +286,22 @@ jobs:
       - name: WinUI 3 编译
         shell: pwsh
         run: dotnet build windows/Yuyue/Yuyue.csproj -c Release -p:Platform=x64 --warnaserror:false
+      - name: 准备 Kokoro 真模型切句测试
+        shell: pwsh
+        env:
+          DIFF_BASE: ${{ github.event.before || 'HEAD^' }}
+        run: |
+          git cat-file -e $env:DIFF_BASE 2>$null
+          if ($LASTEXITCODE -eq 0 -and $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') {
+            $changed = git diff --name-only $env:DIFF_BASE HEAD -- windows/Yuyue/Speech/KokoroVoice.cs windows/Yuyue.Tests/KokoroPlaybackTests.cs
+            if (-not $changed) { exit 0 }
+          }
+          $dir = New-Item -ItemType Directory -Force models/kokoro-v1_1-1
+          $source = 'https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_1/resolve/1355334be009ccce397060ee639a874137a128fa'
+          foreach ($file in 'model.int8.onnx','voices.bin','tokens.txt','lexicon-zh.txt','lexicon-us-en.txt') {
+            curl.exe --fail --location --silent --show-error --retry 3 --output (Join-Path $dir.FullName $file) "$source/$file"
+            if ($LASTEXITCODE -ne 0) { throw "Could not download $file" }
+          }
       - name: Windows 单元测试
         shell: pwsh
-        run: dotnet test windows/Yuyue.Tests/Yuyue.Tests.csproj -c Release -p:Platform=x64 --verbosity minimal
+        run: dotnet test windows/Yuyue.Tests/Yuyue.Tests.csproj -c Release -p:Platform=x64 --logger "console;verbosity=detailed"
