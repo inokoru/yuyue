@@ -60,16 +60,16 @@ OUT="$DIST/release-$VERSION"
 
 # 每发一版，四端的版本号和内部构建号一起同步：Mac 按 CURRENT_PROJECT_VERSION，Android 按 versionCode，Windows 按 FileVersion 末位。
 if [ "$VERSION" != "$ANDROID_VERSION" ] || [ "$VERSION" != "$WIN_VERSION" ]; then
-  echo "版本号不一致：Apple=$VERSION，Android=$ANDROID_VERSION，Windows=$WIN_VERSION" >&2
+  echo "版本号不一致：Apple=${VERSION}，Android=${ANDROID_VERSION}，Windows=${WIN_VERSION}" >&2
   exit 1
 fi
 if [ "$BUILD" != "$CODE" ] || [ "$BUILD" != "$WIN_BUILD" ]; then
-  echo "构建号不一致：Apple=$BUILD，Android=$CODE，Windows=$WIN_BUILD" >&2
+  echo "构建号不一致：Apple=${BUILD}，Android=${CODE}，Windows=${WIN_BUILD}" >&2
   exit 1
 fi
 case "$WIN_ARCH" in
   both|x64|arm64) ;;
-  *) echo "不支持的 WINDOWS_ARCH：$WIN_ARCH（可选 both / x64 / arm64）" >&2; exit 1 ;;
+  *) echo "不支持的 WINDOWS_ARCH：${WIN_ARCH}（可选 both / x64 / arm64）" >&2; exit 1 ;;
 esac
 [ -f "$KEY" ] || { echo "没有签名私钥：$KEY" >&2; exit 1; }
 
@@ -86,7 +86,7 @@ fi
 
 dispatch_windows() {
   if [ -n "$WIN_RUN_ID" ]; then
-    echo "=== 复用已有 Windows Release 运行：#$WIN_RUN_ID（arch=$WIN_ARCH） ==="
+    echo "=== 复用已有 Windows Release 运行：#${WIN_RUN_ID}（arch=${WIN_ARCH}） ==="
     return
   fi
 
@@ -99,7 +99,7 @@ dispatch_windows() {
     exit 1
   fi
 
-  echo "=== 触发 GitHub Actions 打包 Windows（v$VERSION build $BUILD，arch=$WIN_ARCH）==="
+  echo "=== 触发 GitHub Actions 打包 Windows（v${VERSION} build ${BUILD}，arch=${WIN_ARCH}）==="
   local prev_id out_text
   prev_id="$(gh run list --repo "$REPO" --workflow=release-windows.yml --event=workflow_dispatch --limit 1 \
     --json databaseId --jq '.[0].databaseId // 0' 2>/dev/null || echo 0)"
@@ -129,11 +129,11 @@ for r in runs:
     done
   fi
   [ -n "$WIN_RUN_ID" ] || { echo "未能获取刚触发的 Windows Release 运行 ID，请去 Actions 页面查看并通过 WINDOWS_RUN_ID=<id> 重试。" >&2; exit 1; }
-  echo "Windows 云端打包已启动（run #$WIN_RUN_ID），同时开始本机 Mac / iOS / Android 打包…"
+  echo "Windows 云端打包已启动（run #${WIN_RUN_ID}），同时开始本机 Mac / iOS / Android 打包…"
 }
 
 collect_windows() {
-  echo "=== 等待 Windows 云端打包完成（run #$WIN_RUN_ID）==="
+  echo "=== 等待 Windows 云端打包完成（run #${WIN_RUN_ID}）==="
   if ! gh run watch "$WIN_RUN_ID" --repo "$REPO" --exit-status; then
     echo "Windows 云端打包失败：https://github.com/$REPO/actions/runs/$WIN_RUN_ID" >&2
     echo "修复后可带 SKIP_PACKAGE=1 重跑 scripts/publish-release.sh，无需重编 Mac / iOS / Android。" >&2
