@@ -632,7 +632,7 @@ public sealed partial class SettingsView
             stdLabel.FontWeight = isStd ? FontWeights.Medium : FontWeights.Normal;
             stdLabel.Foreground = ThemeHelper.Brush(isStd ? p.T2 : p.T3);
             ToolTipService.SetToolTip(trackCanvas, UiTypography.FormatScaleLabel(UiTypography.Stops[selected]));
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetValue(
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(
                 trackCanvas,
                 UiTypography.FormatScaleLabel(UiTypography.Stops[selected]));
         }

@@ -125,12 +125,17 @@ public sealed class ReaderMessage
 
 public sealed class ReaderLink
 {
+    [JsonPropertyName("note")]
+    public ReaderLinkNote? Note { get; set; }
+
     [JsonPropertyName("target")]
     public string? Target { get; set; }
 
     [JsonPropertyName("external")]
     public string? External { get; set; }
 }
+
+public sealed record ReaderLinkNote(string Label, string Before);
 
 public sealed class ReaderPoint
 {

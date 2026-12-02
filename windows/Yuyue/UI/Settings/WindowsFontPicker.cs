@@ -3,7 +3,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Shapes;
+using Line = Microsoft.UI.Xaml.Shapes.Line;
 using Windows.Foundation;
 using Windows.UI;
 using Yuyue.Core;

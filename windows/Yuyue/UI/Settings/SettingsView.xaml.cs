@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media;
 using Windows.System;
 using Yuyue.Core;
 using Yuyue.Design;
+using Yuyue.Reader;
 using Yuyue.Settings;
 using Yuyue.Speech;
 using Yuyue.UI.Controls;
@@ -717,7 +718,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
             nameof(DevicePrefs.UiLanguage) => s switch { "zh-Hans" => "简体中文", "zh-Hant" => "繁體中文", "en" => "English", _ => L10n.T("跟随系统") },
             nameof(DevicePrefs.CloseWindowBehavior) => s switch { "always_tray" => L10n.T("最小化到托盘"), "exit" => L10n.T("直接退出"), _ => L10n.T("听书时到托盘") },
             nameof(DevicePrefs.ReaderSpaceAction) => s == "listen" ? L10n.T("朗读/暂停") : L10n.T("智能空格"),
-            nameof(DevicePrefs.PageTurnAnimation) => L10n.T(Yuyue.Reader.PageTurnStyleHelper.Parse(s).DisplayLabel()),
+            nameof(DevicePrefs.PageTurnAnimation) => L10n.T(PageTurnStyleHelper.Parse(s).DisplayLabel()),
             nameof(DevicePrefs.SyncMethod) => s switch { "webdav" => "WebDAV", "folder" => L10n.T("同步文件夹"), "gdrive" => "Google Drive", _ => L10n.T("关闭") },
             nameof(DevicePrefs.AiDailyLlmTokenCap) => s == "0" ? L10n.T("不限") : s,
             _ => string.IsNullOrWhiteSpace(s) ? L10n.T("空") : (s.Length > 24 ? s[..24] + "…" : s),
