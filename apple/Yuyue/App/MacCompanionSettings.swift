@@ -2295,19 +2295,35 @@ struct CompanionGlobalPromptPanel: View {
                 PanelHint(String(localized: "不设低字数限制，也不会显示在聊天气泡里；修改后会自动避开旧的本地回答缓存。"))
             }
 
-            Button {
-                CompanionPrompts.globalPrompt = trimmed
-                focus.reload()
-                if let finished {
-                    finished()
-                } else {
-                    saveFeedback.trigger()
+            PanelCard {
+                PanelButton(systemImage: "checkmark", tint: YYColor.ok) {
+                    Text(String(localized: "保存全局 Prompt"))
+                        .foregroundStyle(YYColor.ok)
+                    Spacer(minLength: 8)
+                    switch saveFeedback.phase {
+                    case .saving:
+                        ProgressView().controlSize(.mini)
+                    case .saved:
+                        SettingsPill(String(localized: "已保存"), tone: .ok)
+                    case .idle:
+                        if !hasChanges {
+                            Text(String(localized: "已保存"))
+                                .font(.yy(size: PanelScale.k * 11))
+                                .foregroundStyle(YYColor.t3)
+                        }
+                    }
+                } action: {
+                    guard hasChanges else { return }
+                    CompanionPrompts.globalPrompt = trimmed
+                    focus.reload()
+                    if let finished {
+                        finished()
+                    } else {
+                        saveFeedback.trigger()
+                    }
                 }
-            } label: {
-                Text(hasChanges || saveFeedback.phase != .idle ? String(localized: "保存全局 Prompt") : String(localized: "已保存"))
             }
-            .buttonStyle(YYButtonStyle(kind: .main, size: .large, wide: true, savePhase: finished == nil ? saveFeedback.phase : nil))
-            .disabled(!hasChanges)
+            .animation(YYMotion.standard, value: saveFeedback.phase)
             .onChange(of: text) {
                 saveFeedback.reset()
             }
@@ -2509,13 +2525,33 @@ struct CompanionPromptPanel: View {
                 PanelHint(String(localized: "在书伴输入框输入 /\(resolvedCommand) 回车即可触发；填了短名称后，长 Prompt 也不会撑爆对话界面。"))
             }
 
-            Button {
-                save(closeIfDone: true)
-            } label: {
-                Text(isNew ? String(localized: "添加到常用提问") : (hasChanges || saveFeedback.phase != .idle ? String(localized: "保存修改") : String(localized: "已保存")))
+            PanelCard {
+                PanelButton(systemImage: isNew ? "plus" : "checkmark", tint: YYColor.ok) {
+                    Text(isNew ? String(localized: "添加到常用提问") : String(localized: "保存修改"))
+                        .foregroundStyle(YYColor.ok)
+                    Spacer(minLength: 8)
+                    switch saveFeedback.phase {
+                    case .saving:
+                        ProgressView().controlSize(.mini)
+                    case .saved:
+                        SettingsPill(String(localized: "已保存"), tone: .ok)
+                    case .idle:
+                        if trimmedPrompt.isEmpty {
+                            Text(String(localized: "还没填好"))
+                                .font(.yy(size: PanelScale.k * 11))
+                                .foregroundStyle(YYColor.t3)
+                        } else if !isNew, !hasChanges {
+                            Text(String(localized: "已保存"))
+                                .font(.yy(size: PanelScale.k * 11))
+                                .foregroundStyle(YYColor.t3)
+                        }
+                    }
+                } action: {
+                    guard canSave, hasChanges else { return }
+                    save(closeIfDone: true)
+                }
             }
-            .buttonStyle(YYButtonStyle(kind: .main, size: .large, wide: true, savePhase: finished == nil ? saveFeedback.phase : nil))
-            .disabled(!canSave || !hasChanges)
+            .animation(YYMotion.standard, value: saveFeedback.phase)
             .onChange(of: commandText) { saveFeedback.reset() }
             .onChange(of: titleText) { saveFeedback.reset() }
             .onChange(of: promptText) { saveFeedback.reset() }
