@@ -1841,14 +1841,14 @@ public sealed partial class ReaderPaneView
 
         var inputBox = new TextBox
         {
-            Text = _companionDraft,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            Text = YYChrome.NormalizeNewlines(_companionDraft),
             PlaceholderText = _companionMessages.Count == 0
                 ? L10n.T("问这本书，或输入 / …")
                 : L10n.T("继续问，或输入 / …"),
             PlaceholderForeground = ThemeHelper.Brush(p.T3),
             Foreground = ThemeHelper.Brush(p.T1),
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
             MinHeight = 38,
             MaxHeight = 120,
             FontSize = 12.5,
@@ -2121,7 +2121,7 @@ public sealed partial class ReaderPaneView
 
         inputBox.TextChanged += (_, _) =>
         {
-            _companionDraft = inputBox.Text ?? "";
+            _companionDraft = YYChrome.GetNormalizedText(inputBox);
             UpdateSendEnabled();
             string t = _companionDraft.TrimStart();
             if (t.StartsWith('/') || t.StartsWith('／'))
@@ -2139,7 +2139,7 @@ public sealed partial class ReaderPaneView
 
         void Submit()
         {
-            string q = (inputBox.Text ?? "").Trim();
+            string q = YYChrome.GetNormalizedText(inputBox).Trim();
             if (string.IsNullOrEmpty(q)) return;
             if (_companionBusy && !IsImmediateControlSlash(q)) return;
             HideSlashPopup();
@@ -2892,7 +2892,7 @@ public sealed partial class ReaderPaneView
     {
         if (string.IsNullOrWhiteSpace(raw)) return "";
         string noCites = Regex.Replace(raw, @"[ \t\u00A0]*\[\d+\]", "");
-        var lines = noCites.Replace("\r\n", "\n").Split('\n');
+        var lines = noCites.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
         var cleaned = new List<string>(lines.Length);
         foreach (var rawLine in lines)
         {

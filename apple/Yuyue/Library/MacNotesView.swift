@@ -474,10 +474,7 @@ struct MacNotesView: View {
                 .lineSpacing(8)
                 .foregroundStyle(YYColor.t1)
             if let note = mark.note {
-                Text(NoteRichText.attributed(note, size: 13, accent: tint.accent))
-                    .font(YYFontFamily.kaiti.font(size: 13))
-                    .lineSpacing(4)
-                    .foregroundStyle(tint.accent)
+                NoteRichText(text: note, size: 13, color: YYColor.t1.opacity(0.92), accent: tint.accent)
                     .padding(.leading, 10)
                     .overlay(alignment: .leading) { Rectangle().fill(tint.accent).frame(width: 1.5) }
                     .padding(.top, 6)

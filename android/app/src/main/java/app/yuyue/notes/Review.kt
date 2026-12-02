@@ -233,9 +233,12 @@ private fun Card(item: ReviewItem, library: Library, open: (ReviewItem) -> Unit)
         Column(Modifier.weight(1f).padding(top = 6.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(item.mark.text, fontFamily = YY.serif, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, lineHeight = 34.sp, letterSpacing = 0.4.sp, color = YY.c.t1)
             item.mark.note?.let {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.width(1.5.dp).height(20.dp).background(YY.tint.accent))
-                    Text(it, fontSize = 13.sp, lineHeight = 20.sp, color = YY.tint.accent)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min),
+                ) {
+                    Box(Modifier.width(1.5.dp).fillMaxHeight().background(YY.tint.accent))
+                    NoteRichText(text = it, fontSize = 13.5f, color = YY.c.t1.copy(alpha = 0.92f), modifier = Modifier.weight(1f))
                 }
             }
         }

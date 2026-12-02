@@ -945,10 +945,10 @@ public sealed partial class SettingsView
 
         var box = new TextBox
         {
-            Text = CompanionPromptsHelper.GetGlobalPrompt(_library.Prefs),
-            PlaceholderText = L10n.T("例如：直接给结论，不要寒暄客套；分要点阐述；遇到专有名词举生活例子；未提及的内容不要编造。"),
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
+            Text = YYChrome.NormalizeNewlines(CompanionPromptsHelper.GetGlobalPrompt(_library.Prefs)),
+            PlaceholderText = L10n.T("例如：直接给结论，不要寒暄客套；分要点阐述；遇到专有名词举生活例子；未提及的内容不要编造。"),
             MinHeight = 160,
             MaxHeight = 280,
             MaxLength = CompanionPromptsHelper.MaxLength,
@@ -1011,7 +1011,7 @@ public sealed partial class SettingsView
         rightBtns.Children.Add(YYChrome.MakeDialogButton("取消", () => dlgRef?.Hide(), dark, _library.Prefs.Tint, "secondary"));
         rightBtns.Children.Add(YYChrome.MakeDialogButton("保存", () =>
         {
-            CompanionPromptsHelper.SetGlobalPrompt(_library.Prefs, box.Text);
+            CompanionPromptsHelper.SetGlobalPrompt(_library.Prefs, YYChrome.GetNormalizedText(box));
             _library.SavePrefs();
             dlgRef?.Hide();
             ShowSettingsSavedToast("已保存全局 Prompt");
@@ -1049,10 +1049,10 @@ public sealed partial class SettingsView
         };
         var promptBox = new TextBox
         {
-            Text = existing?.Prompt ?? "",
-            PlaceholderText = L10n.T("如：用通俗的话总结这段的核心观点（可粘贴长模板，不限字数）"),
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
+            Text = YYChrome.NormalizeNewlines(existing?.Prompt),
+            PlaceholderText = L10n.T("如：用通俗的话总结这段的核心观点（可粘贴长模板，不限字数）"),
             MinHeight = 120,
             MaxHeight = 240,
             MaxLength = CompanionPromptsHelper.MaxLength,
@@ -1116,7 +1116,7 @@ public sealed partial class SettingsView
         foot.Children.Add(YYChrome.MakeDialogButton("取消", () => dlgRef?.Hide(), dark, _library.Prefs.Tint, "secondary"));
         var saveBtn = YYChrome.MakeDialogButton("保存", () =>
         {
-            string text = (promptBox.Text ?? "").Trim();
+            string text = YYChrome.GetNormalizedText(promptBox).Trim();
             if (string.IsNullOrEmpty(text)) return;
             var item = new CompanionPromptItem
             {

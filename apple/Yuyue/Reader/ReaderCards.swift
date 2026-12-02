@@ -534,9 +534,691 @@ struct MarkStyleRail: View {
     }
 }
 
-/// Renders user or AI-saved Markdown inside reading notes cleanly (bullets, numbered lists,
-/// headings, blockquotes, bold next to CJK punctuation, italic, inline code, strikethrough)
-/// while leaving plain-text thoughts completely untouched.
+/// Full CommonMark + GFM + reading-note Markdown AST parser (headings H1–H6 & Setext, paragraphs with soft breaks,
+/// nested unordered/ordered/task lists, nested blockquotes & callouts, fenced code blocks, GFM pipe tables with
+/// alignment, horizontal rules, footnotes, and recursive CJK-safe inline formatting including bold, italic,
+/// bold-italic, strikethrough, `==highlight==`, inline code, links, autolinks, images, escapes, and lightweight HTML).
+nonisolated enum NoteMarkdown {
+    enum ListKind: Equatable, Sendable {
+        case unordered
+        case ordered
+        case task
+    }
+
+    enum TableAlign: Equatable, Sendable {
+        case left
+        case center
+        case right
+    }
+
+    indirect enum Inline: Equatable, Sendable {
+        case text(String)
+        case strong([Inline])
+        case emphasis([Inline])
+        case strike([Inline])
+        case highlight([Inline])
+        case underline([Inline])
+        case codeSpan(String)
+        case link([Inline], String)
+        case image(String, String)
+        case footnoteRef(String)
+        case superText(String)
+        case subText(String)
+        case softBreak
+    }
+
+    indirect enum Block: Equatable, Sendable {
+        case heading(level: Int, inlines: [Inline])
+        case paragraph([Inline])
+        case listItem(kind: ListKind, indent: Int, marker: String, checked: Bool?, inlines: [Inline])
+        case blockQuote(children: [Block], calloutType: String?, calloutTitle: String?)
+        case codeBlock(language: String?, code: String)
+        case table(alignments: [TableAlign], headers: [[Inline]], rows: [[[Inline]]])
+        case horizontalRule
+        case footnoteDef(label: String, inlines: [Inline])
+    }
+
+    static func normalizeNewlines(_ raw: String) -> String {
+        guard raw.contains("\r") else { return raw }
+        return raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+    }
+
+    static func safeLinkURL(_ raw: String) -> URL? {
+        guard let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" || scheme == "mailto"
+        else { return nil }
+        return url
+    }
+
+    static func parse(_ rawText: String) -> [Block] {
+        let normalized = normalizeNewlines(rawText)
+        guard !normalized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        let lines = normalized.components(separatedBy: "\n")
+        return parseLines(lines, depth: 0)
+    }
+
+    static func parseInlines(_ text: String) -> [Inline] {
+        guard !text.isEmpty else { return [] }
+        var out: [Inline] = []
+        parseInlineCore(Array(text), start: 0, end: text.count, into: &out, depth: 0)
+        return out
+    }
+
+    private static func parseLines(_ lines: [String], depth: Int) -> [Block] {
+        var blocks: [Block] = []
+        var i = 0
+        let end = lines.count
+
+        while i < end {
+            let line = lines[i]
+            if line.trimmingCharacters(in: .whitespaces).isEmpty {
+                i += 1
+                continue
+            }
+
+            // 1. Fenced code block (``` or ~~~)
+            if let fm = line.firstMatch(of: /^[ ]{0,3}(`{3,}|~{3,})[ \t]*([^\s`~]*).*$/) {
+                let fence = String(fm.1)
+                let fenceChar = fence.first!
+                let fenceLen = fence.count
+                let rawLang = String(fm.2).trimmingCharacters(in: .whitespaces)
+                let lang = rawLang.isEmpty ? nil : rawLang
+                var codeLines: [String] = []
+                i += 1
+                while i < end {
+                    let cur = lines[i]
+                    let trimmedEnd = cur.replacingOccurrences(of: #"[ \t]+$"#, with: "", options: .regularExpression)
+                    let trimmedStart = trimmedEnd.drop(while: { $0 == " " })
+                    let leadingSpaces = trimmedEnd.count - trimmedStart.count
+                    if leadingSpaces <= 3, trimmedStart.count >= fenceLen, trimmedStart.allSatisfy({ $0 == fenceChar }) {
+                        i += 1
+                        break
+                    }
+                    codeLines.append(cur)
+                    i += 1
+                }
+                blocks.append(.codeBlock(language: lang, code: codeLines.joined(separator: "\n")))
+                continue
+            }
+
+            // 2. ATX Heading (# ... ######)
+            if let hm = line.firstMatch(of: /^[ ]{0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/) {
+                let level = hm.1.count
+                let content = String(hm.2).trimmingCharacters(in: .whitespaces)
+                if !content.isEmpty {
+                    blocks.append(.heading(level: level, inlines: parseInlines(content)))
+                }
+                i += 1
+                continue
+            }
+
+            // 3. Blockquote (> ...) with nested blocks & optional [!callout]
+            if line.firstMatch(of: /^[ ]{0,3}>[ ]?(.*)$/) != nil {
+                var quoteLines: [String] = []
+                while i < end, let qm = lines[i].firstMatch(of: /^[ ]{0,3}>[ ]?(.*)$/) {
+                    quoteLines.append(String(qm.1))
+                    i += 1
+                }
+                var calloutType: String?
+                var calloutTitle: String?
+                var bodyStart = 0
+                if let first = quoteLines.first?.trimmingCharacters(in: .whitespaces),
+                   let cm = first.firstMatch(of: /^\[!([A-Za-z]+)\][ \t]*(.*)$/) {
+                    calloutType = String(cm.1).uppercased()
+                    let title = String(cm.2).trimmingCharacters(in: .whitespaces)
+                    calloutTitle = title.isEmpty ? nil : title
+                    bodyStart = 1
+                }
+                let innerLines = Array(quoteLines.dropFirst(bodyStart))
+                let innerBlocks: [Block]
+                if depth < 4, !innerLines.isEmpty {
+                    innerBlocks = parseLines(innerLines, depth: depth + 1)
+                } else {
+                    innerBlocks = innerLines
+                        .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                        .map { .paragraph(parseInlines($0)) }
+                }
+                blocks.append(.blockQuote(children: innerBlocks, calloutType: calloutType, calloutTitle: calloutTitle))
+                continue
+            }
+
+            // 4. GFM Pipe Table
+            if i + 1 < end, let aligns = parseTableDelimiter(lines[i + 1]) {
+                let headerCells = splitTableRow(line)
+                if !headerCells.isEmpty && (line.contains("|") || headerCells.count == aligns.count) {
+                    let colCount = max(aligns.count, headerCells.count)
+                    let normAligns = (0 ..< colCount).map { $0 < aligns.count ? aligns[$0] : TableAlign.left }
+                    let headers = (0 ..< colCount).map { parseInlines($0 < headerCells.count ? headerCells[$0] : "") }
+                    var rows: [[[Inline]]] = []
+                    i += 2
+                    while i < end,
+                          !lines[i].trimmingCharacters(in: .whitespaces).isEmpty,
+                          lines[i].contains("|"),
+                          !isBlockOpener(lines[i]) {
+                        let cells = splitTableRow(lines[i])
+                        rows.append((0 ..< colCount).map { parseInlines($0 < cells.count ? cells[$0] : "") })
+                        i += 1
+                    }
+                    blocks.append(.table(alignments: normAligns, headers: headers, rows: rows))
+                    continue
+                }
+            }
+
+            // 5. Horizontal Rule
+            if isHorizontalRule(line) {
+                blocks.append(.horizontalRule)
+                i += 1
+                continue
+            }
+
+            // 6. Footnote definition ([^1]: ...)
+            if let fnm = line.firstMatch(of: /^[ ]{0,3}\[\^([^\]]+)\]:[ \t]*(.*)$/) {
+                let label = String(fnm.1).trimmingCharacters(in: .whitespaces)
+                var bodyLines = [String(fnm.2).trimmingCharacters(in: .whitespaces)]
+                i += 1
+                while i < end,
+                      !lines[i].trimmingCharacters(in: .whitespaces).isEmpty,
+                      (lines[i].hasPrefix("  ") || lines[i].hasPrefix("\t")),
+                      !isBlockOpener(lines[i]) {
+                    bodyLines.append(lines[i].trimmingCharacters(in: .whitespaces))
+                    i += 1
+                }
+                blocks.append(.footnoteDef(label: label, inlines: parseParagraphLines(bodyLines)))
+                continue
+            }
+
+            // 7. Task / Unordered / Ordered List Item
+            if let li = matchListItem(line) {
+                var itemLines = [li.body]
+                i += 1
+                while i < end,
+                      !lines[i].trimmingCharacters(in: .whitespaces).isEmpty,
+                      (lines[i].hasPrefix("  ") || lines[i].hasPrefix("\t")),
+                      !isBlockOpener(lines[i]) {
+                    itemLines.append(lines[i].trimmingCharacters(in: .whitespaces))
+                    i += 1
+                }
+                blocks.append(.listItem(
+                    kind: li.kind,
+                    indent: li.indent,
+                    marker: li.marker,
+                    checked: li.checked,
+                    inlines: parseParagraphLines(itemLines)
+                ))
+                continue
+            }
+
+            // 8. Setext Heading
+            if i + 1 < end, let level = setextLevel(lines[i + 1]) {
+                blocks.append(.heading(level: level, inlines: parseInlines(line.trimmingCharacters(in: .whitespaces))))
+                i += 2
+                continue
+            }
+
+            // 9. Paragraph
+            var paraLines = [line]
+            i += 1
+            while i < end, !lines[i].trimmingCharacters(in: .whitespaces).isEmpty, !isBlockOpener(lines[i]) {
+                if i + 1 < end, (parseTableDelimiter(lines[i + 1]) != nil || setextLevel(lines[i + 1]) != nil) {
+                    break
+                }
+                paraLines.append(lines[i])
+                i += 1
+            }
+            blocks.append(.paragraph(parseParagraphLines(paraLines)))
+        }
+
+        return blocks
+    }
+
+    private static func isHorizontalRule(_ line: String) -> Bool {
+        line.firstMatch(of: /^[ ]{0,3}(?:(\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})$/) != nil
+    }
+
+    private static func setextLevel(_ line: String) -> Int? {
+        if line.firstMatch(of: /^[ ]{0,3}={2,}[ \t]*$/) != nil { return 1 }
+        if line.firstMatch(of: /^[ ]{0,3}-{2,}[ \t]*$/) != nil { return 2 }
+        return nil
+    }
+
+    private static func isBlockOpener(_ line: String) -> Bool {
+        line.firstMatch(of: /^[ ]{0,3}(`{3,}|~{3,})/) != nil
+            || line.firstMatch(of: /^[ ]{0,3}(#{1,6})[ \t]+/) != nil
+            || line.firstMatch(of: /^[ ]{0,3}>/) != nil
+            || isHorizontalRule(line)
+            || line.firstMatch(of: /^[ ]{0,3}\[\^[^\]]+\]:[ \t]*/) != nil
+            || matchListItem(line) != nil
+    }
+
+    private static func computeIndent(_ ws: Substring) -> Int {
+        var cols = 0
+        for c in ws { cols += (c == "\t" ? 2 : 1) }
+        return min(5, max(0, cols / 2))
+    }
+
+    private static func matchListItem(_ line: String) -> (kind: ListKind, indent: Int, marker: String, checked: Bool?, body: String)? {
+        if let m = line.firstMatch(of: /^([ \t]*)[-*+•][ \t]+\[([ xX])\][ \t]+(.*)$/) {
+            let done = m.2 == "x" || m.2 == "X"
+            return (.task, computeIndent(m.1), done ? "☑" : "☐", done, String(m.3))
+        }
+        if let m = line.firstMatch(of: /^([ \t]*)[-*+•][ \t]+(.*)$/) {
+            let indent = computeIndent(m.1)
+            let marker = indent == 0 ? "•" : (indent == 1 ? "◦" : "▪")
+            return (.unordered, indent, marker, nil, String(m.2))
+        }
+        if let m = line.firstMatch(of: /^([ \t]*)(\d+)([.)])[ \t]+(.*)$/) {
+            return (.ordered, computeIndent(m.1), "\(m.2)\(m.3)", nil, String(m.4))
+        }
+        if let m = line.firstMatch(of: /^([ \t]*)(\d+)(、)[ \t]*(.*)$/) {
+            return (.ordered, computeIndent(m.1), "\(m.2)\(m.3)", nil, String(m.4))
+        }
+        return nil
+    }
+
+    private static func parseTableDelimiter(_ line: String) -> [TableAlign]? {
+        guard line.contains("-") else { return nil }
+        let cells = splitTableRow(line)
+        guard !cells.isEmpty else { return nil }
+        if cells.count == 1, !line.contains("|") { return nil }
+        var out: [TableAlign] = []
+        for raw in cells {
+            let c = raw.trimmingCharacters(in: .whitespaces)
+            guard c.firstMatch(of: /^:?-{1,}:?$/) != nil else { return nil }
+            let left = c.hasPrefix(":")
+            let right = c.hasSuffix(":")
+            if left && right { out.append(.center) }
+            else if right { out.append(.right) }
+            else { out.append(.left) }
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    private static func splitTableRow(_ line: String) -> [String] {
+        var s = line.trimmingCharacters(in: .whitespaces)
+        if s.hasPrefix("|") { s.removeFirst() }
+        if s.hasSuffix("|"), !s.hasSuffix(#"\|"#) { s.removeLast() }
+        let chars = Array(s)
+        var cells: [String] = []
+        var cur = ""
+        var i = 0
+        while i < chars.count {
+            if chars[i] == "\\", i + 1 < chars.count, chars[i + 1] == "|" {
+                cur.append("|")
+                i += 2
+                continue
+            }
+            if chars[i] == "|" {
+                cells.append(cur.trimmingCharacters(in: .whitespaces))
+                cur = ""
+                i += 1
+                continue
+            }
+            cur.append(chars[i])
+            i += 1
+        }
+        cells.append(cur.trimmingCharacters(in: .whitespaces))
+        return cells
+    }
+
+    private static func parseParagraphLines(_ lines: [String]) -> [Inline] {
+        var out: [Inline] = []
+        for (idx, rawLine) in lines.enumerated() {
+            if idx > 0 { out.append(.softBreak) }
+            var line = rawLine
+            if line.hasSuffix("  ") {
+                line = String(line.reversed().drop(while: { $0 == " " }).reversed())
+            } else if line.hasSuffix("\\"), idx + 1 < lines.count {
+                line.removeLast()
+            }
+            parseInlineCore(Array(line), start: 0, end: line.count, into: &out, depth: 0)
+        }
+        return out
+    }
+
+    private static func isAsciiWordChar(_ c: Character) -> Bool {
+        guard let v = c.asciiValue else { return false }
+        return (v >= 48 && v <= 57) || (v >= 65 && v <= 90) || (v >= 97 && v <= 122)
+    }
+
+    private static func isEscapable(_ c: Character) -> Bool {
+        #"\\`*_{}[]()#+-.!~=>|<"#.contains(c)
+    }
+
+    private static func findMatchingBackticks(_ chars: [Character], from: Int, end: Int, count: Int) -> Int? {
+        var i = from
+        while i < end {
+            if chars[i] == "`" {
+                var run = 0
+                while i + run < end, chars[i + run] == "`" { run += 1 }
+                if run == count { return i }
+                i += run
+                continue
+            }
+            i += 1
+        }
+        return nil
+    }
+
+    private static func findClosingDelimiter(_ chars: [Character], from: Int, end: Int, delim: [Character], wordBoundary: Bool) -> Int? {
+        guard from < end, !chars[from].isWhitespace else { return nil }
+        let dLen = delim.count
+        var i = from
+        while i <= end - dLen {
+            if chars[i] == "\\", i + 1 < end { i += 2; continue }
+            if chars[i] == "`" {
+                var run = 0
+                while i + run < end, chars[i + run] == "`" { run += 1 }
+                if let close = findMatchingBackticks(chars, from: i + run, end: end, count: run) {
+                    i = close + run
+                } else {
+                    i += run
+                }
+                continue
+            }
+            var matched = true
+            for k in 0 ..< dLen where chars[i + k] != delim[k] {
+                matched = false
+                break
+            }
+            if matched, i > from, !chars[i - 1].isWhitespace {
+                let after = i + dLen
+                if !wordBoundary || after >= end || !isAsciiWordChar(chars[after]) {
+                    return i
+                }
+            }
+            i += 1
+        }
+        return nil
+    }
+
+    private static func findSingleClosingChar(_ chars: [Character], from: Int, end: Int, marker: Character, wordBoundary: Bool) -> Int? {
+        var i = from
+        while i < end {
+            if chars[i] == "\\", i + 1 < end { i += 2; continue }
+            if chars[i] == "`" {
+                var run = 0
+                while i + run < end, chars[i + run] == "`" { run += 1 }
+                if let close = findMatchingBackticks(chars, from: i + run, end: end, count: run) {
+                    i = close + run
+                } else {
+                    i += run
+                }
+                continue
+            }
+            if chars[i] == marker {
+                if i + 1 < end, chars[i + 1] == marker {
+                    i += 2
+                    continue
+                }
+                if i > from, !chars[i - 1].isWhitespace {
+                    let after = i + 1
+                    if !wordBoundary || after >= end || !isAsciiWordChar(chars[after]) {
+                        return i
+                    }
+                }
+            }
+            i += 1
+        }
+        return nil
+    }
+
+    private static func parseLinkOrImage(_ chars: [Character], openBracket: Int, end: Int) -> (labelStart: Int, labelEnd: Int, url: String, after: Int)? {
+        var depth = 0
+        var labelEnd = -1
+        var i = openBracket + 1
+        while i < end {
+            if chars[i] == "\\", i + 1 < end { i += 2; continue }
+            if chars[i] == "[" { depth += 1 }
+            else if chars[i] == "]" {
+                if depth == 0 { labelEnd = i; break }
+                depth -= 1
+            }
+            i += 1
+        }
+        guard labelEnd >= 0, labelEnd + 1 < end, chars[labelEnd + 1] == "(" else { return nil }
+        var parenDepth = 0
+        let uStart = labelEnd + 2
+        var uEnd = -1
+        var j = uStart
+        while j < end {
+            if chars[j] == "\\", j + 1 < end { j += 2; continue }
+            if chars[j] == "(" { parenDepth += 1 }
+            else if chars[j] == ")" {
+                if parenDepth == 0 { uEnd = j; break }
+                parenDepth -= 1
+            }
+            j += 1
+        }
+        guard uEnd > uStart else { return nil }
+        var rawDest = String(chars[uStart ..< uEnd]).trimmingCharacters(in: .whitespaces)
+        if rawDest.hasPrefix("<"), let gt = rawDest.firstIndex(of: ">") {
+            rawDest = String(rawDest[rawDest.index(after: rawDest.startIndex) ..< gt])
+        } else if let sp = rawDest.firstIndex(where: { $0 == " " || $0 == "\t" }) {
+            rawDest = String(rawDest[..<sp])
+        }
+        guard !rawDest.isEmpty else { return nil }
+        return (openBracket + 1, labelEnd, rawDest, uEnd + 1)
+    }
+
+    private static func parseInlineCore(_ chars: [Character], start: Int, end: Int, into out: inout [Inline], depth: Int) {
+        if depth > 8 {
+            if start < end { out.append(.text(String(chars[start ..< end]))) }
+            return
+        }
+        var plain = ""
+        func flushPlain() {
+            if !plain.isEmpty {
+                out.append(.text(plain))
+                plain = ""
+            }
+        }
+        var i = start
+        while i < end {
+            let ch = chars[i]
+
+            // 1. Backslash escape
+            if ch == "\\", i + 1 < end, isEscapable(chars[i + 1]) {
+                plain.append(chars[i + 1])
+                i += 2
+                continue
+            }
+
+            // 2. Code span (`...` or ``...``)
+            if ch == "`" {
+                var run = 0
+                while i + run < end, chars[i + run] == "`" { run += 1 }
+                if let close = findMatchingBackticks(chars, from: i + run, end: end, count: run) {
+                    flushPlain()
+                    var code = String(chars[(i + run) ..< close])
+                    if code.count >= 2, code.first == " ", code.last == " ", !code.allSatisfy({ $0 == " " }) {
+                        code.removeFirst()
+                        code.removeLast()
+                    }
+                    out.append(.codeSpan(code))
+                    i = close + run
+                    continue
+                }
+                plain.append(contentsOf: chars[i ..< (i + run)])
+                i += run
+                continue
+            }
+
+            // 3. Image `![alt](url)`
+            if ch == "!", i + 1 < end, chars[i + 1] == "[",
+               let img = parseLinkOrImage(chars, openBracket: i + 1, end: end) {
+                flushPlain()
+                out.append(.image(String(chars[img.labelStart ..< img.labelEnd]), img.url))
+                i = img.after
+                continue
+            }
+
+            // 4. Footnote ref `[^1]` or Link `[label](url)`
+            if ch == "[" {
+                if i + 1 < end, chars[i + 1] == "^",
+                   let closeBracket = chars[(i + 2) ..< end].firstIndex(of: "]"),
+                   closeBracket > i + 2 {
+                    let fnLabel = String(chars[(i + 2) ..< closeBracket]).trimmingCharacters(in: .whitespaces)
+                    if !fnLabel.isEmpty, !fnLabel.contains(" ") {
+                        flushPlain()
+                        out.append(.footnoteRef(fnLabel))
+                        i = closeBracket + 1
+                        continue
+                    }
+                }
+                if let link = parseLinkOrImage(chars, openBracket: i, end: end) {
+                    flushPlain()
+                    var labelNodes: [Inline] = []
+                    parseInlineCore(chars, start: link.labelStart, end: link.labelEnd, into: &labelNodes, depth: depth + 1)
+                    out.append(.link(labelNodes, link.url))
+                    i = link.after
+                    continue
+                }
+            }
+
+            // 5. Autolink `<https://...>` / lightweight inline HTML
+            if ch == "<", let gt = chars[(i + 1) ..< end].firstIndex(of: ">"), gt > i + 1 {
+                let inside = String(chars[(i + 1) ..< gt])
+                let lower = inside.lowercased()
+                if (lower.hasPrefix("http://") || lower.hasPrefix("https://")), !inside.contains(where: \.isWhitespace) {
+                    flushPlain()
+                    out.append(.link([.text(inside)], inside))
+                    i = gt + 1
+                    continue
+                }
+                if inside.contains("@"), !inside.contains(where: \.isWhitespace), inside.contains(".") {
+                    flushPlain()
+                    out.append(.link([.text(inside)], "mailto:\(inside)"))
+                    i = gt + 1
+                    continue
+                }
+                let tag = lower.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+                if tag == "br" {
+                    flushPlain()
+                    out.append(.softBreak)
+                    i = gt + 1
+                    continue
+                }
+                if ["u", "mark", "sup", "sub", "s", "del", "b", "strong", "i", "em", "code"].contains(tag) {
+                    let tail = String(chars[(gt + 1) ..< end])
+                    let closeTag = "</\(tag)>"
+                    if let closeRange = tail.range(of: closeTag, options: .caseInsensitive) {
+                        let innerLen = tail.distance(from: tail.startIndex, to: closeRange.lowerBound)
+                        let innerStart = gt + 1
+                        let innerEnd = innerStart + innerLen
+                        flushPlain()
+                        if tag == "code" {
+                            out.append(.codeSpan(String(chars[innerStart ..< innerEnd])))
+                        } else if tag == "sup" {
+                            out.append(.superText(String(chars[innerStart ..< innerEnd])))
+                        } else if tag == "sub" {
+                            out.append(.subText(String(chars[innerStart ..< innerEnd])))
+                        } else {
+                            var children: [Inline] = []
+                            parseInlineCore(chars, start: innerStart, end: innerEnd, into: &children, depth: depth + 1)
+                            switch tag {
+                            case "u": out.append(.underline(children))
+                            case "mark": out.append(.highlight(children))
+                            case "s", "del": out.append(.strike(children))
+                            case "b", "strong": out.append(.strong(children))
+                            default: out.append(.emphasis(children))
+                            }
+                        }
+                        i = innerEnd + closeTag.count
+                        continue
+                    }
+                }
+            }
+
+            // 6. Bare URL `https://...`
+            if (ch == "h" || ch == "H"), i + 7 < end {
+                let tail = String(chars[i ..< end])
+                if let m = tail.prefixMatch(of: /https?:\/\/[^\s<>()""'，。；：！？、】）》]+/) {
+                    let url = String(m.0).trimmingCharacters(in: CharacterSet(charactersIn: ".,;!?"))
+                    if url.count >= 10 {
+                        flushPlain()
+                        out.append(.link([.text(url)], url))
+                        i += url.count
+                        continue
+                    }
+                }
+            }
+
+            // 7. Bold + Italic `***...***` or `___...___`
+            if (ch == "*" || ch == "_"), i + 2 < end, chars[i + 1] == ch, chars[i + 2] == ch {
+                let blocked = ch == "_" && i > start && isAsciiWordChar(chars[i - 1])
+                if !blocked, let close = findClosingDelimiter(chars, from: i + 3, end: end, delim: [ch, ch, ch], wordBoundary: ch == "_"), close > i + 3 {
+                    flushPlain()
+                    var inner: [Inline] = []
+                    parseInlineCore(chars, start: i + 3, end: close, into: &inner, depth: depth + 1)
+                    out.append(.strong([.emphasis(inner)]))
+                    i = close + 3
+                    continue
+                }
+            }
+
+            // 8. Bold `**...**` or `__...__`
+            if (ch == "*" || ch == "_"), i + 1 < end, chars[i + 1] == ch {
+                let blocked = ch == "_" && i > start && isAsciiWordChar(chars[i - 1])
+                if !blocked, let close = findClosingDelimiter(chars, from: i + 2, end: end, delim: [ch, ch], wordBoundary: ch == "_"), close > i + 2 {
+                    flushPlain()
+                    var inner: [Inline] = []
+                    parseInlineCore(chars, start: i + 2, end: close, into: &inner, depth: depth + 1)
+                    out.append(.strong(inner))
+                    i = close + 2
+                    continue
+                }
+            }
+
+            // 9. Strikethrough `~~...~~`
+            if ch == "~", i + 1 < end, chars[i + 1] == "~",
+               let close = findClosingDelimiter(chars, from: i + 2, end: end, delim: ["~", "~"], wordBoundary: false), close > i + 2 {
+                flushPlain()
+                var inner: [Inline] = []
+                parseInlineCore(chars, start: i + 2, end: close, into: &inner, depth: depth + 1)
+                out.append(.strike(inner))
+                i = close + 2
+                continue
+            }
+
+            // 10. Highlight `==...==`
+            if ch == "=", i + 1 < end, chars[i + 1] == "=",
+               let close = findClosingDelimiter(chars, from: i + 2, end: end, delim: ["=", "="], wordBoundary: false), close > i + 2 {
+                flushPlain()
+                var inner: [Inline] = []
+                parseInlineCore(chars, start: i + 2, end: close, into: &inner, depth: depth + 1)
+                out.append(.highlight(inner))
+                i = close + 2
+                continue
+            }
+
+            // 11. Italic `*...*` or `_..._`
+            if (ch == "*" || ch == "_"), (i + 1 >= end || chars[i + 1] != ch) {
+                let blocked = ch == "_" && i > start && isAsciiWordChar(chars[i - 1])
+                if !blocked, i + 1 < end, !chars[i + 1].isWhitespace,
+                   let close = findSingleClosingChar(chars, from: i + 1, end: end, marker: ch, wordBoundary: ch == "_"), close > i + 1 {
+                    flushPlain()
+                    var inner: [Inline] = []
+                    parseInlineCore(chars, start: i + 1, end: close, into: &inner, depth: depth + 1)
+                    out.append(.emphasis(inner))
+                    i = close + 1
+                    continue
+                }
+            }
+
+            plain.append(ch)
+            i += 1
+        }
+        flushPlain()
+    }
+}
+
+/// Renders user or AI-saved Markdown inside reading notes cleanly (headings H1–H6, nested unordered/ordered/task
+/// lists, nested blockquotes & callouts, fenced code blocks, GFM tables, horizontal rules, footnotes, bold,
+/// italic, bold+italic, strikethrough, `==highlight==`, inline code, links, and escapes) while leaving plain-text
+/// thoughts completely clean.
 struct NoteRichText: View {
     let text: String
     var size: CGFloat = 12.8
@@ -544,13 +1226,13 @@ struct NoteRichText: View {
     var color: Color = YYColor.t1.opacity(0.92)
     var accent: Color = YYTint.standard.accent
 
-    private enum BlockKind {
-        case spacer
-        case heading(String)
-        case bullet(String)
-        case numbered(String, String)
-        case quote(String)
-        case paragraph(String)
+    private struct InlineStyle {
+        var bold = false
+        var italic = false
+        var strike = false
+        var underline = false
+        var highlight = false
+        var muted = false
     }
 
     var body: some View {
@@ -563,175 +1245,409 @@ struct NoteRichText: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            let parsed = Self.parseBlocks(text)
-            if parsed.hasStructuredBlocks {
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(Array(parsed.blocks.enumerated()), id: \.offset) { idx, block in
-                        switch block {
-                        case .spacer:
-                            Color.clear.frame(height: 2)
-                        case .heading(let title):
-                            Text(Self.inlineAttributed(title, size: size + 0.8, accent: accent))
-                                .font(.yy(size: size + 0.8, weight: .semibold))
-                                .foregroundStyle(YYColor.t1)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.top, idx > 0 ? 3 : 0)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        case .bullet(let content):
-                            HStack(alignment: .top, spacing: 6) {
-                                Text("•")
-                                    .font(.yy(size: size, weight: .bold))
-                                    .foregroundStyle(accent)
-                                    .frame(width: 9, alignment: .center)
-                                Text(Self.inlineAttributed(content, size: size, accent: accent))
-                                    .font(.yy(size: size))
-                                    .foregroundStyle(color)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        case .numbered(let marker, let content):
-                            HStack(alignment: .top, spacing: 5) {
-                                Text(marker)
-                                    .font(.yy(size: max(11, size - 0.4), weight: .semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(accent)
-                                Text(Self.inlineAttributed(content, size: size, accent: accent))
-                                    .font(.yy(size: size))
-                                    .foregroundStyle(color)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        case .quote(let content):
-                            HStack(alignment: .top, spacing: 8) {
-                                Capsule()
-                                    .fill(accent.opacity(0.45))
-                                    .frame(width: 2)
-                                Text(Self.inlineAttributed(content, size: size, accent: accent))
-                                    .font(.yy(size: size))
-                                    .foregroundStyle(YYColor.t2)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .fixedSize(horizontal: false, vertical: true)
-                        case .paragraph(let content):
-                            Text(Self.inlineAttributed(content, size: size, accent: accent))
-                                .font(.yy(size: size))
-                                .foregroundStyle(color)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                }
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                Text(Self.attributed(text, size: size, accent: accent))
+            let blocks = NoteMarkdown.parse(text)
+            if blocks.isEmpty {
+                Text(NoteMarkdown.normalizeNewlines(text))
                     .font(.yy(size: size))
                     .foregroundStyle(color)
                     .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                blocksView(blocks, bodyColor: color)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 
-    private static func parseBlocks(_ raw: String) -> (blocks: [BlockKind], hasStructuredBlocks: Bool) {
-        let normalized = raw
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
-        let lines = normalized.components(separatedBy: "\n")
-        var out: [BlockKind] = []
-        var structured = false
-        for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty {
-                if let last = out.last, case .spacer = last { continue }
-                if !out.isEmpty { out.append(.spacer) }
-                continue
+    private func blocksView(_ blocks: [NoteMarkdown.Block], bodyColor: Color) -> AnyView {
+        AnyView(
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(blocks.enumerated()), id: \.offset) { idx, block in
+                    blockView(block, index: idx, bodyColor: bodyColor)
+                }
             }
-            if trimmed.firstMatch(of: /^([-*_])\1{2,}$/) != nil {
-                structured = true
-                continue
+            .frame(maxWidth: .infinity, alignment: .leading)
+        )
+    }
+
+    @ViewBuilder
+    private func blockView(_ block: NoteMarkdown.Block, index idx: Int, bodyColor: Color) -> some View {
+        switch block {
+        case .heading(let level, let inlines):
+            let hSize: CGFloat = switch level {
+            case 1: size + 3.4
+            case 2: size + 2.0
+            case 3: size + 1.0
+            case 4: size + 0.3
+            default: size
             }
-            if let m = line.firstMatch(of: /^\s{0,3}#{1,6}\s+(.*)$/) {
-                structured = true
-                let title = String(m.1).trimmingCharacters(in: .whitespaces)
-                if !title.isEmpty { out.append(.heading(title)) }
-                continue
+            Text(Self.renderInlines(inlines, size: hSize, accent: accent, base: InlineStyle(bold: true)))
+                .font(.yy(size: hSize, weight: level == 1 ? .bold : .semibold))
+                .foregroundStyle(level >= 5 ? YYColor.t2 : YYColor.t1)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, idx > 0 ? (level <= 2 ? 4 : 2) : 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+        case .paragraph(let inlines):
+            Text(Self.renderInlines(inlines, size: size, accent: accent))
+                .font(.yy(size: size))
+                .foregroundStyle(bodyColor)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+        case .listItem(let kind, let indent, let marker, let checked, let inlines):
+            HStack(alignment: .top, spacing: 6) {
+                switch kind {
+                case .task:
+                    let done = checked == true
+                    Image(systemName: done ? "checkmark.square.fill" : "square")
+                        .font(.system(size: max(11, size - 0.5), weight: .medium))
+                        .foregroundStyle(done ? accent : YYColor.t3)
+                        .padding(.top, 2)
+                    Text(Self.renderInlines(inlines, size: size, accent: accent, base: InlineStyle(strike: done, muted: done)))
+                        .font(.yy(size: size))
+                        .foregroundStyle(done ? YYColor.t3 : bodyColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                case .ordered:
+                    Text(marker)
+                        .font(.yy(size: max(11, size - 0.3), weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(accent)
+                        .frame(minWidth: 16, alignment: .trailing)
+                    Text(Self.renderInlines(inlines, size: size, accent: accent))
+                        .font(.yy(size: size))
+                        .foregroundStyle(bodyColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                case .unordered:
+                    Text(marker)
+                        .font(.yy(size: size, weight: .bold))
+                        .foregroundStyle(indent == 0 ? accent : YYColor.t2)
+                        .frame(width: 11, alignment: .center)
+                    Text(Self.renderInlines(inlines, size: size, accent: accent))
+                        .font(.yy(size: size))
+                        .foregroundStyle(bodyColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
-            if let m = line.firstMatch(of: /^\s*[-*•]\s+(.*)$/) {
-                structured = true
-                out.append(.bullet(String(m.1)))
-                continue
+            .padding(.leading, CGFloat(indent) * 16)
+
+        case .blockQuote(let children, let calloutType, let calloutTitle):
+            if let calloutType {
+                let calloutColor: Color = switch calloutType {
+                case "TIP": YYColor.ok
+                case "WARNING": YYColor.warn
+                case "CAUTION", "DANGER": YYColor.danger
+                default: accent
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(calloutTitle ?? calloutType)
+                        .font(.yy(size: max(11.5, size - 0.6), weight: .semibold))
+                        .foregroundStyle(calloutColor)
+                    if !children.isEmpty {
+                        blocksView(children, bodyColor: YYColor.t2)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(calloutColor.opacity(0.08), in: .rect(cornerRadius: 6))
+                .overlay(alignment: .leading) {
+                    UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 6)
+                        .fill(calloutColor)
+                        .frame(width: 3)
+                }
+            } else {
+                HStack(alignment: .top, spacing: 8) {
+                    Capsule()
+                        .fill(accent.opacity(0.45))
+                        .frame(width: 2.5)
+                        .padding(.vertical, 2)
+                    blocksView(children, bodyColor: YYColor.t2)
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
-            if let m = line.firstMatch(of: /^\s*(\d+[.、])\s+(.*)$/) {
-                structured = true
-                out.append(.numbered(String(m.1), String(m.2)))
-                continue
+
+        case .codeBlock(let language, let code):
+            VStack(alignment: .leading, spacing: 4) {
+                if let language, !language.isEmpty {
+                    Text(language)
+                        .font(.yy(size: 10.5, design: .monospaced))
+                        .foregroundStyle(YYColor.t3)
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(code)
+                        .font(.yy(size: max(11, size - 1.1), design: .monospaced))
+                        .foregroundStyle(YYColor.t1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
-            if let m = line.firstMatch(of: /^\s*>\s?(.*)$/) {
-                structured = true
-                out.append(.quote(String(m.1)))
-                continue
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(YYColor.inset, in: .rect(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(YYColor.line, lineWidth: 0.75))
+
+        case .table(let alignments, let headers, let rows):
+            tableView(alignments: alignments, headers: headers, rows: rows, bodyColor: bodyColor)
+
+        case .horizontalRule:
+            Rectangle()
+                .fill(YYColor.line)
+                .frame(height: 1)
+                .padding(.vertical, 3)
+
+        case .footnoteDef(let label, let inlines):
+            HStack(alignment: .top, spacing: 6) {
+                Text("[\(label)]")
+                    .font(.yy(size: max(10.5, size - 1.5), weight: .semibold))
+                    .foregroundStyle(accent)
+                Text(Self.renderInlines(inlines, size: max(11.5, size - 1), accent: accent))
+                    .font(.yy(size: max(11.5, size - 1)))
+                    .foregroundStyle(YYColor.t2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            out.append(.paragraph(line))
         }
-        while let last = out.last, case .spacer = last { out.removeLast() }
-        return (out, structured)
+    }
+
+    @ViewBuilder
+    private func tableView(
+        alignments: [NoteMarkdown.TableAlign],
+        headers: [[NoteMarkdown.Inline]],
+        rows: [[[NoteMarkdown.Inline]]],
+        bodyColor: Color
+    ) -> some View {
+        let cellSize = max(11.5, size - 0.8)
+        ScrollView(.horizontal, showsIndicators: false) {
+            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+                GridRow {
+                    ForEach(Array(headers.enumerated()), id: \.offset) { col, cell in
+                        let align = col < alignments.count ? alignments[col] : .left
+                        Text(Self.renderInlines(cell, size: cellSize, accent: accent, base: InlineStyle(bold: true)))
+                            .font(.yy(size: cellSize, weight: .semibold))
+                            .foregroundStyle(YYColor.t1)
+                            .multilineTextAlignment(textAlignment(align))
+                            .frame(minWidth: 52, maxWidth: .infinity, alignment: frameAlignment(align))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(YYColor.inset)
+                            .overlay(alignment: .leading) {
+                                if col > 0 { Rectangle().fill(YYColor.line).frame(width: 0.75) }
+                            }
+                    }
+                }
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    GridRow {
+                        ForEach(Array(row.enumerated()), id: \.offset) { col, cell in
+                            let align = col < alignments.count ? alignments[col] : .left
+                            Text(Self.renderInlines(cell, size: cellSize, accent: accent))
+                                .font(.yy(size: cellSize))
+                                .foregroundStyle(bodyColor)
+                                .multilineTextAlignment(textAlignment(align))
+                                .frame(minWidth: 52, maxWidth: .infinity, alignment: frameAlignment(align))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .overlay(alignment: .top) { Rectangle().fill(YYColor.line).frame(height: 0.75) }
+                                .overlay(alignment: .leading) {
+                                    if col > 0 { Rectangle().fill(YYColor.line).frame(width: 0.75) }
+                                }
+                        }
+                    }
+                }
+            }
+            .clipShape(.rect(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(YYColor.line, lineWidth: 0.75))
+        }
+    }
+
+    private func frameAlignment(_ a: NoteMarkdown.TableAlign) -> SwiftUI.Alignment {
+        switch a {
+        case .left: .leading
+        case .center: .center
+        case .right: .trailing
+        }
+    }
+
+    private func textAlignment(_ a: NoteMarkdown.TableAlign) -> TextAlignment {
+        switch a {
+        case .left: .leading
+        case .center: .center
+        case .right: .trailing
+        }
     }
 
     static func inlineAttributed(_ text: String, size: CGFloat, accent: Color) -> AttributedString {
-        renderSegments(BookCompanion.richSegments(from: text), size: size, accent: accent)
+        renderInlines(NoteMarkdown.parseInlines(text), size: size, accent: accent)
     }
 
     static func attributed(_ text: String, size: CGFloat, accent: Color) -> AttributedString {
-        renderSegments(BookCompanion.richSegments(from: text), size: size, accent: accent)
-    }
-
-    private static func renderSegments(_ segments: [BookCompanion.RichSegment], size: CGFloat, accent: Color) -> AttributedString {
+        let blocks = NoteMarkdown.parse(text)
+        guard !blocks.isEmpty else { return AttributedString(NoteMarkdown.normalizeNewlines(text)) }
         var out = AttributedString()
-        for seg in segments {
-            switch seg {
-            case .text(let s):
-                out += AttributedString(s)
-            case .bold(let s):
-                var part = AttributedString(s)
-                part.font = .yy(size: size, weight: .semibold)
-                out += part
-            case .italic(let s):
-                var part = AttributedString(s)
-                part.font = .yy(size: size).italic()
-                out += part
-            case .code(let s):
-                var part = AttributedString(" \(s) ")
-                part.font = .yy(size: max(10.5, size - 1), design: .monospaced)
-                part.backgroundColor = YYColor.inset
-                out += part
-            case .strike(let s):
-                var part = AttributedString(s)
-                part.strikethroughStyle = .single
-                part.foregroundColor = YYColor.t3
-                out += part
-            case .bullet:
-                var dot = AttributedString("•\u{00A0}")
-                dot.font = .yy(size: size, weight: .bold)
-                dot.foregroundColor = accent
-                out += dot
-            case .quoteBar:
+        var needBreak = false
+        func appendBlock(_ block: NoteMarkdown.Block) {
+            if case .horizontalRule = block { return }
+            if needBreak { out += AttributedString("\n") }
+            needBreak = true
+            switch block {
+            case .heading(_, let inlines):
+                out += renderInlines(inlines, size: size + 0.6, accent: accent, base: InlineStyle(bold: true))
+            case .paragraph(let inlines):
+                out += renderInlines(inlines, size: size, accent: accent)
+            case .listItem(let kind, let indent, let marker, let checked, let inlines):
+                let pad = indent > 0 ? String(repeating: "  ", count: indent) : ""
+                var prefix = AttributedString("\(pad)\(marker)\u{00A0}")
+                prefix.font = .yy(size: size, weight: .semibold)
+                prefix.foregroundColor = accent
+                out += prefix
+                let done = kind == .task && checked == true
+                out += renderInlines(inlines, size: size, accent: accent, base: InlineStyle(strike: done, muted: done))
+            case .blockQuote(let children, _, _):
                 var bar = AttributedString("▎\u{00A0}")
                 bar.foregroundColor = YYColor.t3
                 out += bar
-            case .heading(let s):
-                var part = AttributedString(s)
-                part.font = .yy(size: size + 0.6, weight: .semibold)
+                var innerFirst = true
+                for child in children {
+                    if !innerFirst { out += AttributedString("\n") }
+                    innerFirst = false
+                    needBreak = false
+                    appendBlock(child)
+                }
+                needBreak = true
+            case .codeBlock(_, let code):
+                var part = AttributedString(code.replacingOccurrences(of: "\n", with: " "))
+                part.font = .yy(size: max(10.5, size - 1), design: .monospaced)
+                part.backgroundColor = YYColor.inset
                 out += part
-            case .citation(let n):
-                out += AttributedString("[\(n)]")
-            case .newline:
+            case .table(_, let headers, _):
+                for (c, cell) in headers.enumerated() {
+                    if c > 0 { out += AttributedString(" · ") }
+                    out += renderInlines(cell, size: size, accent: accent, base: InlineStyle(bold: true))
+                }
+            case .horizontalRule:
+                break
+            case .footnoteDef(let label, let inlines):
+                var tag = AttributedString("[\(label)] ")
+                tag.font = .yy(size: max(10.5, size - 1), weight: .semibold)
+                tag.foregroundColor = accent
+                out += tag
+                out += renderInlines(inlines, size: size, accent: accent, base: InlineStyle(muted: true))
+            }
+        }
+        for block in blocks { appendBlock(block) }
+        return out
+    }
+
+    private static func renderInlines(_ inlines: [NoteMarkdown.Inline], size: CGFloat, accent: Color, base: InlineStyle = InlineStyle()) -> AttributedString {
+        var out = AttributedString()
+        appendInlines(inlines, style: base, size: size, accent: accent, into: &out)
+        return out
+    }
+
+    private static func appendInlines(_ inlines: [NoteMarkdown.Inline], style: InlineStyle, size: CGFloat, accent: Color, into out: inout AttributedString) {
+        for node in inlines {
+            switch node {
+            case .text(let s):
+                var part = AttributedString(s)
+                if style.bold && style.italic {
+                    part.font = .yy(size: size, weight: .semibold).italic()
+                } else if style.bold {
+                    part.font = .yy(size: size, weight: .semibold)
+                } else if style.italic {
+                    part.font = .yy(size: size).italic()
+                }
+                if style.strike {
+                    part.strikethroughStyle = .single
+                    part.foregroundColor = YYColor.t3
+                } else if style.muted {
+                    part.foregroundColor = YYColor.t3
+                }
+                if style.underline {
+                    part.underlineStyle = .single
+                }
+                if style.highlight {
+                    part.backgroundColor = YYColor.mkY
+                    part.foregroundColor = YYColor.t1
+                }
+                out += part
+
+            case .strong(let children):
+                var next = style; next.bold = true
+                appendInlines(children, style: next, size: size, accent: accent, into: &out)
+
+            case .emphasis(let children):
+                var next = style; next.italic = true
+                appendInlines(children, style: next, size: size, accent: accent, into: &out)
+
+            case .strike(let children):
+                var next = style; next.strike = true
+                appendInlines(children, style: next, size: size, accent: accent, into: &out)
+
+            case .highlight(let children):
+                var next = style; next.highlight = true
+                appendInlines(children, style: next, size: size, accent: accent, into: &out)
+
+            case .underline(let children):
+                var next = style; next.underline = true
+                appendInlines(children, style: next, size: size, accent: accent, into: &out)
+
+            case .codeSpan(let code):
+                var part = AttributedString(" \(code) ")
+                part.font = .yy(size: max(10.5, size - 1), design: .monospaced)
+                part.backgroundColor = YYColor.inset
+                part.foregroundColor = accent
+                if style.strike { part.strikethroughStyle = .single }
+                out += part
+
+            case .link(let label, let rawUrl):
+                var linkStr = AttributedString()
+                var next = style; next.underline = true
+                appendInlines(label, style: next, size: size, accent: accent, into: &linkStr)
+                linkStr.foregroundColor = accent
+                if let url = NoteMarkdown.safeLinkURL(rawUrl) {
+                    linkStr.link = url
+                }
+                out += linkStr
+
+            case .image(let alt, let rawUrl):
+                let label = alt.trimmingCharacters(in: .whitespaces).isEmpty ? "[图片]" : "[图片: \(alt)]"
+                var part = AttributedString(label)
+                part.font = .yy(size: max(11, size - 0.8))
+                if let url = NoteMarkdown.safeLinkURL(rawUrl) {
+                    part.foregroundColor = accent
+                    part.link = url
+                } else {
+                    part.foregroundColor = YYColor.t3
+                }
+                out += part
+
+            case .footnoteRef(let label):
+                var part = AttributedString("[\(label)]")
+                part.font = .yy(size: max(10, size - 2), weight: .semibold)
+                part.foregroundColor = accent
+                out += part
+
+            case .superText(let s):
+                var part = AttributedString(s)
+                part.font = .yy(size: max(9.5, size - 2.5))
+                part.baselineOffset = size * 0.28
+                out += part
+
+            case .subText(let s):
+                var part = AttributedString(s)
+                part.font = .yy(size: max(9.5, size - 2.5))
+                part.baselineOffset = -size * 0.16
+                out += part
+
+            case .softBreak:
                 out += AttributedString("\n")
             }
         }
-        return out
     }
 }
 

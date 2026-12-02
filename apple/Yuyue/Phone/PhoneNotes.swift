@@ -904,9 +904,7 @@ struct NoteRow<Footer: View>: View {
                 .lineSpacing(7)
                 .foregroundStyle(YYColor.t1)
             if let note = mark.note {
-                Text(NoteRichText.attributed(note, size: 15, accent: tint.accent))
-                    .font(.custom("Kaiti SC", size: 15))
-                    .foregroundStyle(tint.accent)
+                NoteRichText(text: note, size: 14.5, color: YYColor.t1.opacity(0.92), accent: tint.accent)
                     .padding(.leading, 11)
                     .overlay(alignment: .leading) { Rectangle().fill(tint.accent).frame(width: 1.5) }
             }

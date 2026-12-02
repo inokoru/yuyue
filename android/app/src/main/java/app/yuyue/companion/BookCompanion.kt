@@ -805,7 +805,7 @@ class BookCompanion(private val model: ReaderModel) {
         }
 
         fun richSegments(rawText: String, streaming: Boolean = false): List<RichSegment> {
-            var text = rawText.replace("\r\n", "\n")
+            var text = rawText.replace("\r\n", "\n").replace("\r", "\n")
             if (streaming) {
                 text = trailingMdTokenRegex.replace(text, "")
             }

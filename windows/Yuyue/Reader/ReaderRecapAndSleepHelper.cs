@@ -823,12 +823,12 @@ public static class ReaderRecapAndSleepHelper
 
         var commentBox = new TextBox
         {
-            PlaceholderText = L10n.T("写一句短评（可以不写）"),
-            Text = book.Comment ?? "",
-            FontFamily = new FontFamily(YYFontFamily.Serif.WindowsFamily()),
-            FontSize = 13.5,
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
+            PlaceholderText = L10n.T("写一句短评（可以不写）"),
+            Text = YYChrome.NormalizeNewlines(book.Comment),
+            FontFamily = new FontFamily(YYFontFamily.Serif.WindowsFamily()),
+            FontSize = 13.5,
             MinHeight = 76,
             CornerRadius = new CornerRadius(12),
         };
@@ -887,7 +887,7 @@ public static class ReaderRecapAndSleepHelper
                 library.SetStatus(book.Id, ReadingStatus.Finished);
                 if (pickedRating is not null)
                     library.Core.SetRating(book.Id, pickedRating);
-                string cmt = commentBox.Text.Trim();
+                string cmt = YYChrome.GetNormalizedText(commentBox).Trim();
                 if (!string.IsNullOrEmpty(cmt))
                     library.Core.SetComment(book.Id, cmt);
                 App.CurrentApp.NotifyShelfRefresh();

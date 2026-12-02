@@ -211,6 +211,19 @@ public static class YYChrome
     }
 
     /// <summary>
+    /// Normalizes CR / CRLF line endings (notably bare <c>\r</c> returned by WinUI 3 multiline <see cref="TextBox"/>)
+    /// into canonical LF (<c>\n</c>) for storage, diffing, export, and Markdown parsing.
+    /// </summary>
+    public static string NormalizeNewlines(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        return text.Contains('\r') ? text.Replace("\r\n", "\n").Replace('\r', '\n') : text;
+    }
+
+    /// <summary>Reads <see cref="TextBox.Text"/> with canonical LF (<c>\n</c>) line endings.</summary>
+    public static string GetNormalizedText(TextBox box) => NormalizeNewlines(box.Text);
+
+    /// <summary>
     /// Strips WinUI 3's inner focus border and opaque focus/hover fill from a <see cref="TextBox"/>
     /// placed inside a custom rounded container <see cref="Border"/>.
     /// </summary>

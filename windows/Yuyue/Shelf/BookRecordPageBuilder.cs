@@ -1266,12 +1266,12 @@ public sealed class BookRecordPageBuilder
 
         var commentBox = new TextBox
         {
-            Text = book.Comment ?? "",
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            Text = YYChrome.NormalizeNewlines(book.Comment),
             PlaceholderText = "写一句（可以不写）",
             FontFamily = serif,
             FontSize = 13.5,
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
             MinHeight = 68,
             CornerRadius = new CornerRadius(10),
             Background = ThemeHelper.Brush(p.Card),
@@ -1281,8 +1281,8 @@ public sealed class BookRecordPageBuilder
         };
         commentBox.LostFocus += (_, _) =>
         {
-            string val = commentBox.Text.Trim();
-            if (val != (book.Comment ?? ""))
+            string val = YYChrome.GetNormalizedText(commentBox).Trim();
+            if (val != YYChrome.NormalizeNewlines(book.Comment))
             {
                 try { _library.Core.SetComment(book.Id, string.IsNullOrEmpty(val) ? null : val); _shelf.RefreshBooks(); } catch { }
             }
@@ -1308,7 +1308,7 @@ public sealed class BookRecordPageBuilder
                     tRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2) });
                     tRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     tRow.Children.Add(new Border { Background = ThemeHelper.Brush(tint.Accent), CornerRadius = new CornerRadius(1) });
-                    var ntb = L10n.Skip(new TextBlock { Text = mk.Note, FontFamily = new FontFamily(YYFontFamily.Kaiti.WindowsFamily()), FontSize = 12.5, Foreground = ThemeHelper.Brush(tint.Accent), TextWrapping = TextWrapping.Wrap });
+                    var ntb = global::Yuyue.Reader.FluentNoteUI.BuildNoteRichView(mk.Note, p, tint, clamped: false, baseFontSize: 12.5);
                     Grid.SetColumn(ntb, 1);
                     tRow.Children.Add(ntb);
                     item.Children.Add(tRow);

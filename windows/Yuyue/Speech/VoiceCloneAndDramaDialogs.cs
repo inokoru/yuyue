@@ -916,16 +916,16 @@ public static class VoiceCloneAndDramaDialogs
                     });
                     impTranscriptBox = new TextBox
                     {
-                        Text = transcriptText,
+                        AcceptsReturn = true,
+                        TextWrapping = TextWrapping.Wrap,
+                        Text = YYChrome.NormalizeNewlines(transcriptText),
                         PlaceholderText = L10n.T("把这段录音对应的原话填准，合成更稳"),
                         FontFamily = serifFont,
                         FontSize = 13.5,
-                        AcceptsReturn = true,
-                        TextWrapping = TextWrapping.Wrap,
                         CornerRadius = new CornerRadius(10),
                         Background = ThemeHelper.Brush(p.Card),
                     };
-                    impTranscriptBox.TextChanged += (_, _) => transcriptText = impTranscriptBox.Text;
+                    impTranscriptBox.TextChanged += (_, _) => transcriptText = YYChrome.GetNormalizedText(impTranscriptBox);
                     outerRoot.Children.Add(impTranscriptBox);
                 }
                 else
@@ -1766,18 +1766,18 @@ public static class VoiceCloneAndDramaDialogs
             {
                 var tBox = new TextBox
                 {
-                    Header = L10n.T("录音里念的字"),
-                    Text = transcript,
-                    FontFamily = serifFont,
-                    FontSize = 13.5,
                     AcceptsReturn = true,
                     TextWrapping = TextWrapping.Wrap,
+                    Header = L10n.T("录音里念的字"),
+                    Text = YYChrome.NormalizeNewlines(transcript),
+                    FontFamily = serifFont,
+                    FontSize = 13.5,
                     CornerRadius = new CornerRadius(10),
                     Background = ThemeHelper.Brush(p.Card),
                 };
                 tBox.TextChanged += (_, _) =>
                 {
-                    transcript = tBox.Text;
+                    transcript = YYChrome.GetNormalizedText(tBox);
                     if (samples24k is { Length: >= 12_000 } && !string.IsNullOrWhiteSpace(transcript))
                     {
                         try { chk = library.Core.CardCheck(samples24k, 24_000, transcript.Trim(), null); } catch { }

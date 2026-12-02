@@ -884,6 +884,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     {
         bool dark = IsEffectiveDark;
         var p = ThemeHelper.Palette(dark);
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
         PdfNotesStack.Children.Clear();
         var marks = _library.GetMarks(_bookId)
             .OrderBy(ResolveMarkPageIndex)
@@ -942,7 +943,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
             s.Children.Add(headerRow);
             s.Children.Add(BookVisuals.BuildHighlightedQuote(mk, p, dark, 12));
             if (!string.IsNullOrWhiteSpace(mk.Note))
-                s.Children.Add(L10n.Skip(new TextBlock { Text = mk.Note, FontSize = 12, Foreground = ThemeHelper.Brush(p.T1), TextWrapping = TextWrapping.Wrap }));
+                s.Children.Add(global::Yuyue.Reader.FluentNoteUI.BuildNoteRichView(mk.Note, p, tc, clamped: false, baseFontSize: 12));
             card.Child = s;
             card.PointerPressed += (_, e) =>
             {
@@ -1064,7 +1065,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         if (_disposed || RootGrid.XamlRoot is not { } xr) return;
         int targetPage = Math.Max(0, _currentPage);
         bool dark = IsEffectiveDark;
-        var noteBox = new TextBox { PlaceholderText = L10n.T("写下本页笔记…"), AcceptsReturn = true, MinHeight = 84 };
+        var noteBox = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, PlaceholderText = L10n.T("写下本页笔记…"), MinHeight = 84 };
         var dlg = new ContentDialog
         {
             XamlRoot = xr,
@@ -1077,7 +1078,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         };
         ThemeHelper.ApplyControlThemeResources(dlg.Resources, dark, _library.Prefs.Tint);
         if (await dlg.ShowSafeAsync(_library.Prefs.Tint) != ContentDialogResult.Primary || _disposed) return;
-        string txt = (noteBox.Text ?? "").Trim();
+        string txt = YYChrome.GetNormalizedText(noteBox).Trim();
         if (string.IsNullOrEmpty(txt)) return;
         uint page = (uint)targetPage;
         _library.AddMark(_bookId, 0, new TextPoint(page, 0), new TextPoint(page, 1), $"第 {page + 1} 页笔记", MarkStyle.Yellow, txt);

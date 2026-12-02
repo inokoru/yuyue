@@ -404,7 +404,7 @@ fun NoteRow(mark: Mark, selected: Boolean?, act: (String) -> Unit, footer: @Comp
                             .then(if (selected == null) Modifier.clickable { act("write") }.padding(vertical = 2.dp) else Modifier),
                     ) {
                         Box(Modifier.width(1.5.dp).fillMaxHeight().background(YY.tint.accent))
-                        Text(it, fontSize = 15.sp, color = YY.tint.accent)
+                        NoteRichText(text = it, fontSize = 14.5f, color = YY.c.t1.copy(alpha = 0.92f), modifier = Modifier.weight(1f))
                     }
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

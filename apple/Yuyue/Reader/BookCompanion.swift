@@ -660,7 +660,9 @@ final class BookCompanion {
     }
 
     nonisolated static func richSegments(from rawText: String, streaming: Bool = false) -> [RichSegment] {
-        var text = rawText.replacingOccurrences(of: "\r\n", with: "\n")
+        var text = rawText
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
         if streaming {
             // Hide an unclosed trailing `**` or `*` / `` ` `` token while streaming so raw markers don't flicker.
             text = text.replacingOccurrences(of: #"(?:\*\*|\*|`|~~)$"#, with: "", options: .regularExpression)

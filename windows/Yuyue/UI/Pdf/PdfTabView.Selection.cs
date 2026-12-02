@@ -720,10 +720,10 @@ public sealed partial class PdfTabView
         bool dark = IsEffectiveDark;
         var noteBox = new TextBox
         {
-            Text = existing?.Note ?? "",
-            PlaceholderText = L10n.T("写下你对这段文字的想法…"),
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
+            Text = YYChrome.NormalizeNewlines(existing?.Note),
+            PlaceholderText = L10n.T("写下你对这段文字的想法…"),
             MinHeight = 90,
         };
         var dlg = new ContentDialog
@@ -748,7 +748,7 @@ public sealed partial class PdfTabView
         ThemeHelper.ApplyControlThemeResources(dlg.Resources, dark, _library.Prefs.Tint);
         if (await dlg.ShowSafeAsync(_library.Prefs.Tint) != ContentDialogResult.Primary || _disposed) return;
 
-        string note = (noteBox.Text ?? "").Trim();
+        string note = YYChrome.GetNormalizedText(noteBox).Trim();
         if (existing is not null)
             _library.SetMarkNote(_bookId, existing.Id, string.IsNullOrEmpty(note) ? null : note);
         else

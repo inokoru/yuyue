@@ -805,12 +805,12 @@ internal static class WindowsFontPicker
             // Editable passage box in the inspected font
             var passageBox = UiTypography.PreserveAll(L10n.Skip(new TextBox
             {
-                Text = specimenText,
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                Text = YYChrome.NormalizeNewlines(specimenText),
                 FontFamily = faceFont,
                 FontSize = 15.5,
                 Foreground = ThemeHelper.Brush(paperInk),
-                AcceptsReturn = true,
-                TextWrapping = TextWrapping.Wrap,
                 Padding = new Thickness(0),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Stretch,
@@ -819,7 +819,7 @@ internal static class WindowsFontPicker
             passageBox.Resources["TextControlForeground"] = ThemeHelper.Brush(paperInk);
             passageBox.Resources["TextControlForegroundPointerOver"] = ThemeHelper.Brush(paperInk);
             passageBox.Resources["TextControlForegroundFocused"] = ThemeHelper.Brush(paperInk);
-            passageBox.TextChanged += (_, _) => specimenText = passageBox.Text ?? "";
+            passageBox.TextChanged += (_, _) => specimenText = YYChrome.GetNormalizedText(passageBox);
             Grid.SetRow(passageBox, 2);
             paperGrid.Children.Add(passageBox);
 

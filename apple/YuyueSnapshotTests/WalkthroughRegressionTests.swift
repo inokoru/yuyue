@@ -327,6 +327,69 @@ struct WalkthroughRegressionTests {
         #expect(qaMixed == "问：这一章讲了什么？\n答：• 核心观点：性格冲突。\n\n问：那弗洛伊德怎么看？")
     }
 
+    @Test func `note markdown parses bare CR and full CommonMark + GFM + highlight syntax`() {
+        let raw =
+            "# 一级标题\r\r" +
+            "## 二级标题\r\r" +
+            "- 无序列表\r" +
+            "  - 缩进两个空格成为下一级\r" +
+            "- 第二项\r\r" +
+            "1. 有序列表\r" +
+            "2. 回车自动续号\r\r" +
+            "**加粗**、*斜体*、***加粗斜体***、~~删除线~~、==高亮=="
+
+        let blocks = NoteMarkdown.parse(raw)
+        #expect(blocks.count == 8)
+        #expect(blocks[0] == .heading(level: 1, inlines: [.text("一级标题")]))
+        #expect(blocks[1] == .heading(level: 2, inlines: [.text("二级标题")]))
+        #expect(blocks[2] == .listItem(kind: .unordered, indent: 0, marker: "•", checked: nil, inlines: [.text("无序列表")]))
+        #expect(blocks[3] == .listItem(kind: .unordered, indent: 1, marker: "◦", checked: nil, inlines: [.text("缩进两个空格成为下一级")]))
+        #expect(blocks[5] == .listItem(kind: .ordered, indent: 0, marker: "1.", checked: nil, inlines: [.text("有序列表")]))
+        #expect(blocks[6] == .listItem(kind: .ordered, indent: 0, marker: "2.", checked: nil, inlines: [.text("回车自动续号")]))
+        if case .paragraph(let inlines) = blocks[7] {
+            #expect(inlines.contains(.strong([.text("加粗")])))
+            #expect(inlines.contains(.emphasis([.text("斜体")])))
+            #expect(inlines.contains(.strong([.emphasis([.text("加粗斜体")])])))
+            #expect(inlines.contains(.strike([.text("删除线")])))
+            #expect(inlines.contains(.highlight([.text("高亮")])))
+        } else {
+            Issue.record("Expected final paragraph block")
+        }
+
+        let gfm = """
+        - [ ] 待办
+          - [x] 完成
+
+        > [!tip] 阅读提示
+        > 嵌套引用
+        > > 第二层
+
+        ```swift
+        let x = "**raw**"
+        ```
+
+        | 人物 | 主张 |
+        | :--- | ---: |
+        | 阿多诺 | **批判** |
+
+        ---
+
+        保留\\*星号\\*，snake_case_name 不变，[链接](https://example.com)[^1]。
+
+        [^1]: 脚注
+        """
+        let gfmBlocks = NoteMarkdown.parse(gfm)
+        #expect(gfmBlocks.contains(where: { if case .listItem(.task, 0, _, false, _) = $0 { return true }; return false }))
+        #expect(gfmBlocks.contains(where: { if case .listItem(.task, 1, _, true, _) = $0 { return true }; return false }))
+        #expect(gfmBlocks.contains(where: { if case .blockQuote(_, "TIP", "阅读提示") = $0 { return true }; return false }))
+        #expect(gfmBlocks.contains(.codeBlock(language: "swift", code: "let x = \"**raw**\"")))
+        #expect(gfmBlocks.contains(where: { if case .table([.left, .right], _, _) = $0 { return true }; return false }))
+        #expect(gfmBlocks.contains(.horizontalRule))
+        #expect(gfmBlocks.contains(where: { if case .footnoteDef("1", _) = $0 { return true }; return false }))
+        #expect(NoteMarkdown.safeLinkURL("https://example.com") != nil)
+        #expect(NoteMarkdown.safeLinkURL("javascript:alert(1)") == nil)
+    }
+
     @Test func `paragraph translation detects classical Chinese vs Japanese vs English and parses numbered batches`() {
         #expect(ParagraphTranslation.target(texts: ["北冥有鱼，其名为鲲。鲲之大，不知其几千里也。"], bookLanguage: "zh", uiChinese: true) == .zhModern)
         #expect(ParagraphTranslation.target(texts: ["国境の長いトンネルを抜けると雪国であった。"], bookLanguage: "ja", uiChinese: true) == .zhHans)

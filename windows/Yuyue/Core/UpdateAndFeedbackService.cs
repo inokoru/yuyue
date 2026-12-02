@@ -1060,13 +1060,13 @@ public sealed class UpdateAndFeedbackService
             _library.SavePrefs();
         }
 
-        string initialBody = AirFeedbackClient.ClipMessage(_library.Prefs.FeedbackDraftText);
+        string initialBody = AirFeedbackClient.ClipMessage(YYChrome.NormalizeNewlines(_library.Prefs.FeedbackDraftText));
         var bodyBox = new TextBox
         {
-            Text = initialBody,
-            PlaceholderText = L10n.T("遇到什么问题、想要什么功能，或哪本书打开不对，都可以直接写"),
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
+            Text = initialBody,
+            PlaceholderText = L10n.T("遇到什么问题、想要什么功能，或哪本书打开不对，都可以直接写"),
             MinHeight = 128,
             MaxHeight = 220,
             BorderThickness = new Thickness(0),
@@ -1288,7 +1288,7 @@ public sealed class UpdateAndFeedbackService
                 bodyBox.Text = clipped;
                 bodyBox.SelectionStart = clipped.Length;
             }
-            _library.Prefs.FeedbackDraftText = bodyBox.Text;
+            _library.Prefs.FeedbackDraftText = YYChrome.GetNormalizedText(bodyBox);
             SyncCounter();
         };
 
@@ -1634,7 +1634,7 @@ public sealed class UpdateAndFeedbackService
                     : null;
 
                 var imageBytes = attachments.Select(a => a.Data).ToList();
-                var sendResult = await AirFeedbackClient.SendAsync(bodyBox.Text, deviceInfo, imageBytes);
+                var sendResult = await AirFeedbackClient.SendAsync(YYChrome.GetNormalizedText(bodyBox), deviceInfo, imageBytes);
 
                 if (sendResult.Success)
                 {

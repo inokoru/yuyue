@@ -24,8 +24,12 @@ namespace Yuyue.Reader;
 /// </summary>
 internal static class FluentNoteUI
 {
-    public static bool IsLongNote(string? note) =>
-        note is not null && (note.Length > 120 || note.Count(c => c == '\n') >= 3);
+    public static bool IsLongNote(string? note)
+    {
+        if (string.IsNullOrEmpty(note)) return false;
+        string norm = YYChrome.NormalizeNewlines(note);
+        return norm.Length > 120 || norm.Count(c => c == '\n') >= 3;
+    }
 
     public static string FormatQuoteAndNote(string quote, string? note, string? bookTitle = null, uint? section = null)
     {
@@ -185,174 +189,770 @@ internal static class FluentNoteUI
         };
     }
 
-    public static FrameworkElement BuildNoteRichView(string rawText, YYPalette p, YYTintColors tc, bool clamped)
+    private readonly record struct InlineStyleState
+    {
+        public bool Bold { get; init; }
+        public bool Italic { get; init; }
+        public bool Strike { get; init; }
+        public bool Underline { get; init; }
+        public bool Highlight { get; init; }
+        public bool Muted { get; init; }
+        public bool InLink { get; init; }
+    }
+
+    public static FrameworkElement BuildNoteRichView(string rawText, YYPalette p, YYTintColors tc, bool clamped, double baseFontSize = 12.8)
     {
         var bodyFg = Color.FromArgb(238, p.T1.R, p.T1.G, p.T1.B);
-        var segments = CompanionClient.ParseRichSegments(rawText, streaming: false);
+        var blocks = NoteMarkdown.Parse(rawText);
+        double baseLineHeight = Math.Round(baseFontSize * 1.6, 1);
 
-        void AppendInline(Paragraph para, CompanionClient.CompanionRichSegment seg)
+        if (blocks.Count == 0)
         {
-            switch (seg.Kind)
+            return L10n.Skip(new TextBlock
             {
-                case CompanionClient.CompanionRichKind.Text:
-                    para.Inlines.Add(new Run { Text = seg.Text });
-                    break;
-                case CompanionClient.CompanionRichKind.Bold:
-                    para.Inlines.Add(new Run { Text = seg.Text, FontWeight = FontWeights.SemiBold });
-                    break;
-                case CompanionClient.CompanionRichKind.Italic:
-                    para.Inlines.Add(new Run { Text = seg.Text, FontStyle = FontStyle.Italic });
-                    break;
-                case CompanionClient.CompanionRichKind.Strike:
-                    para.Inlines.Add(new Run
-                    {
-                        Text = seg.Text,
-                        TextDecorations = TextDecorations.Strikethrough,
-                        Foreground = ThemeHelper.Brush(p.T3),
-                    });
-                    break;
-                case CompanionClient.CompanionRichKind.Code:
-                    para.Inlines.Add(new Run
-                    {
-                        Text = $" {seg.Text} ",
-                        FontFamily = new FontFamily("Cascadia Mono, Consolas"),
-                        FontSize = 11.5,
-                        Foreground = ThemeHelper.Brush(tc.Accent),
-                    });
-                    break;
-                case CompanionClient.CompanionRichKind.Bullet:
-                    para.Inlines.Add(new Run { Text = "•\u00A0", FontWeight = FontWeights.Bold, Foreground = ThemeHelper.Brush(tc.Accent) });
-                    break;
-                case CompanionClient.CompanionRichKind.QuoteBar:
-                    para.Inlines.Add(new Run { Text = "▎\u00A0", Foreground = ThemeHelper.Brush(p.T3) });
-                    break;
-                case CompanionClient.CompanionRichKind.Heading:
-                    para.Inlines.Add(new Run { Text = seg.Text, FontWeight = FontWeights.SemiBold, FontSize = 13.5 });
-                    break;
-                case CompanionClient.CompanionRichKind.Citation:
-                    para.Inlines.Add(new Run { Text = $"[{seg.CitationIndex}]" });
-                    break;
-                case CompanionClient.CompanionRichKind.Newline:
-                    para.Inlines.Add(new LineBreak());
-                    break;
-            }
-        }
-
-        if (clamped || segments.Count == 0)
-        {
-            var rtb = L10n.Skip(new RichTextBlock
-            {
-                FontSize = 12.8,
-                LineHeight = 20.5,
+                Text = YYChrome.NormalizeNewlines(rawText),
+                FontSize = baseFontSize,
+                LineHeight = baseLineHeight,
                 Foreground = ThemeHelper.Brush(bodyFg),
                 TextWrapping = TextWrapping.Wrap,
                 MaxLines = clamped ? 4 : 0,
                 TextTrimming = clamped ? TextTrimming.CharacterEllipsis : TextTrimming.None,
                 IsTextSelectionEnabled = true,
             });
-            var para = new Paragraph();
-            if (segments.Count == 0)
-                para.Inlines.Add(new Run { Text = rawText });
-            else
-                foreach (var seg in segments) AppendInline(para, seg);
-            rtb.Blocks.Add(para);
-            return rtb;
         }
 
-        var lines = new List<List<CompanionClient.CompanionRichSegment>>();
-        var cur = new List<CompanionClient.CompanionRichSegment>();
-        foreach (var seg in segments)
-        {
-            if (seg.Kind == CompanionClient.CompanionRichKind.Newline)
-            {
-                lines.Add(cur);
-                cur = [];
-            }
-            else
-            {
-                cur.Add(seg);
-            }
-        }
-        lines.Add(cur);
+        if (clamped)
+            return BuildClampedRichView(blocks, p, tc, bodyFg, baseFontSize, baseLineHeight);
 
-        RichTextBlock BuildLineRtb(IReadOnlyList<CompanionClient.CompanionRichSegment> inlineSegs, Color fg)
+        return BuildBlocksStack(blocks, p, tc, bodyFg, baseFontSize, baseLineHeight);
+    }
+
+    private static StackPanel BuildBlocksStack(
+        IReadOnlyList<NoteMarkdown.Block> blocks,
+        YYPalette p,
+        YYTintColors tc,
+        Color bodyFg,
+        double baseFontSize,
+        double baseLineHeight)
+    {
+        var container = new StackPanel { Spacing = 6 };
+        L10n.Skip(container);
+
+        for (int bi = 0; bi < blocks.Count; bi++)
         {
-            var rtb = L10n.Skip(new RichTextBlock
+            var block = blocks[bi];
+            switch (block)
             {
-                FontSize = 12.8,
-                LineHeight = 20.5,
-                Foreground = ThemeHelper.Brush(fg),
-                TextWrapping = TextWrapping.Wrap,
-                IsTextSelectionEnabled = true,
-            });
-            var para = new Paragraph();
-            foreach (var seg in inlineSegs) AppendInline(para, seg);
-            rtb.Blocks.Add(para);
-            return rtb;
+                case NoteMarkdown.HeadingBlock heading:
+                {
+                    double hSize = heading.Level switch
+                    {
+                        1 => baseFontSize + 3.4,
+                        2 => baseFontSize + 2.0,
+                        3 => baseFontSize + 1.0,
+                        4 => baseFontSize + 0.3,
+                        _ => baseFontSize,
+                    };
+                    var hFg = heading.Level >= 5 ? p.T2 : p.T1;
+                    var hView = BuildInlineElement(
+                        heading.Inlines,
+                        p,
+                        tc,
+                        hFg,
+                        hSize,
+                        Math.Round(hSize * 1.48, 1),
+                        baseBold: true,
+                        useHeavyBold: heading.Level <= 1);
+                    hView.Margin = new Thickness(0, bi > 0 ? (heading.Level <= 2 ? 4 : 2) : 0, 0, 0);
+                    container.Children.Add(hView);
+                    break;
+                }
+
+                case NoteMarkdown.ParagraphBlock para:
+                    container.Children.Add(BuildInlineElement(para.Inlines, p, tc, bodyFg, baseFontSize, baseLineHeight));
+                    break;
+
+                case NoteMarkdown.ListItemBlock item:
+                {
+                    var row = new Grid
+                    {
+                        ColumnSpacing = 6,
+                        Margin = new Thickness(item.IndentLevel * 16, 0, 0, 0),
+                    };
+                    if (item.Kind == NoteMarkdown.ListKind.Task)
+                    {
+                        bool done = item.Checked == true;
+                        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+                        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        var box = new Border
+                        {
+                            Width = 13,
+                            Height = 13,
+                            CornerRadius = new CornerRadius(3),
+                            Margin = new Thickness(0, 3.5, 0, 0),
+                            VerticalAlignment = VerticalAlignment.Top,
+                            Background = done ? ThemeHelper.Brush(tc.Accent) : new SolidColorBrush(Colors.Transparent),
+                            BorderBrush = ThemeHelper.Brush(done ? tc.Accent : p.T3),
+                            BorderThickness = new Thickness(1.25),
+                            Child = done
+                                ? YYIcons.Make("checkmark", 8.5, ThemeHelper.Brush(Colors.White))
+                                : null,
+                        };
+                        row.Children.Add(box);
+                        var body = BuildInlineElement(
+                            item.Inlines,
+                            p,
+                            tc,
+                            done ? p.T3 : bodyFg,
+                            baseFontSize,
+                            baseLineHeight,
+                            baseStrike: done,
+                            baseMuted: done);
+                        Grid.SetColumn(body, 1);
+                        row.Children.Add(body);
+                    }
+                    else if (item.Kind == NoteMarkdown.ListKind.Ordered)
+                    {
+                        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        row.Children.Add(L10n.Skip(new TextBlock
+                        {
+                            Text = item.Marker,
+                            FontSize = Math.Max(11, baseFontSize - 0.3),
+                            LineHeight = baseLineHeight,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = ThemeHelper.Brush(tc.Accent),
+                            MinWidth = 16,
+                            TextAlignment = TextAlignment.Right,
+                        }));
+                        var body = BuildInlineElement(item.Inlines, p, tc, bodyFg, baseFontSize, baseLineHeight);
+                        Grid.SetColumn(body, 1);
+                        row.Children.Add(body);
+                    }
+                    else
+                    {
+                        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+                        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        row.Children.Add(L10n.Skip(new TextBlock
+                        {
+                            Text = item.Marker,
+                            FontSize = baseFontSize,
+                            LineHeight = baseLineHeight,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = ThemeHelper.Brush(item.IndentLevel == 0 ? tc.Accent : p.T2),
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                        }));
+                        var body = BuildInlineElement(item.Inlines, p, tc, bodyFg, baseFontSize, baseLineHeight);
+                        Grid.SetColumn(body, 1);
+                        row.Children.Add(body);
+                    }
+                    container.Children.Add(row);
+                    break;
+                }
+
+                case NoteMarkdown.BlockQuoteBlock quote:
+                {
+                    if (!string.IsNullOrEmpty(quote.CalloutType))
+                    {
+                        Color accentCol = quote.CalloutType switch
+                        {
+                            "TIP" => p.Ok,
+                            "WARNING" => p.Warn,
+                            "CAUTION" or "DANGER" => p.Danger,
+                            _ => tc.Accent,
+                        };
+                        var calloutStack = new StackPanel { Spacing = 4 };
+                        calloutStack.Children.Add(L10n.Skip(new TextBlock
+                        {
+                            Text = string.IsNullOrWhiteSpace(quote.CalloutTitle) ? quote.CalloutType : quote.CalloutTitle,
+                            FontSize = Math.Max(11.5, baseFontSize - 0.6),
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = ThemeHelper.Brush(accentCol),
+                            TextWrapping = TextWrapping.Wrap,
+                        }));
+                        if (quote.Children.Count > 0)
+                            calloutStack.Children.Add(BuildBlocksStack(quote.Children, p, tc, p.T2, baseFontSize, baseLineHeight));
+                        container.Children.Add(new Border
+                        {
+                            CornerRadius = new CornerRadius(6),
+                            Background = ThemeHelper.Brush(Color.FromArgb(20, accentCol.R, accentCol.G, accentCol.B)),
+                            BorderBrush = ThemeHelper.Brush(Color.FromArgb(72, accentCol.R, accentCol.G, accentCol.B)),
+                            BorderThickness = new Thickness(3, 1, 1, 1),
+                            Padding = new Thickness(10, 7, 10, 7),
+                            Child = calloutStack,
+                        });
+                    }
+                    else
+                    {
+                        var row = new Grid { ColumnSpacing = 9, Margin = new Thickness(0, 1, 0, 1) };
+                        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2.5) });
+                        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        row.Children.Add(new Border
+                        {
+                            Background = ThemeHelper.Brush(tc.Edge),
+                            CornerRadius = new CornerRadius(1.25),
+                            Margin = new Thickness(0, 2, 0, 2),
+                        });
+                        var inner = BuildBlocksStack(quote.Children, p, tc, p.T2, baseFontSize, baseLineHeight);
+                        Grid.SetColumn(inner, 1);
+                        row.Children.Add(inner);
+                        container.Children.Add(row);
+                    }
+                    break;
+                }
+
+                case NoteMarkdown.CodeBlock code:
+                {
+                    var codeStack = new StackPanel { Spacing = 4 };
+                    if (!string.IsNullOrWhiteSpace(code.Language))
+                    {
+                        codeStack.Children.Add(L10n.Skip(new TextBlock
+                        {
+                            Text = code.Language,
+                            FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                            FontSize = 10.5,
+                            Foreground = ThemeHelper.Brush(p.T3),
+                        }));
+                    }
+                    var codeTb = L10n.Skip(new TextBlock
+                    {
+                        Text = code.Code,
+                        FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                        FontSize = Math.Max(11, baseFontSize - 1.1),
+                        LineHeight = Math.Round((baseFontSize - 1.1) * 1.55, 1),
+                        Foreground = ThemeHelper.Brush(p.T1),
+                        TextWrapping = TextWrapping.NoWrap,
+                        IsTextSelectionEnabled = true,
+                    });
+                    codeStack.Children.Add(new ScrollViewer
+                    {
+                        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                        Content = codeTb,
+                    });
+                    container.Children.Add(new Border
+                    {
+                        CornerRadius = new CornerRadius(6),
+                        Background = ThemeHelper.Brush(p.Inset),
+                        BorderBrush = ThemeHelper.Brush(p.Line),
+                        BorderThickness = new Thickness(1),
+                        Padding = new Thickness(10, 7, 10, 8),
+                        Child = codeStack,
+                    });
+                    break;
+                }
+
+                case NoteMarkdown.TableBlock table:
+                    container.Children.Add(BuildTableElement(table, p, tc, bodyFg, baseFontSize, baseLineHeight));
+                    break;
+
+                case NoteMarkdown.HorizontalRuleBlock:
+                    container.Children.Add(new Border
+                    {
+                        Height = 1,
+                        Background = ThemeHelper.Brush(p.Line),
+                        Margin = new Thickness(0, 3, 0, 3),
+                    });
+                    break;
+
+                case NoteMarkdown.FootnoteDefBlock fn:
+                {
+                    var row = new Grid { ColumnSpacing = 6 };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    row.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = $"[{fn.Label}]",
+                        FontSize = Math.Max(10.5, baseFontSize - 1.5),
+                        LineHeight = Math.Round((baseFontSize - 1.0) * 1.55, 1),
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeHelper.Brush(tc.Accent),
+                    }));
+                    var body = BuildInlineElement(fn.Inlines, p, tc, p.T2, Math.Max(11.5, baseFontSize - 1.0), Math.Round((baseFontSize - 1.0) * 1.55, 1));
+                    Grid.SetColumn(body, 1);
+                    row.Children.Add(body);
+                    container.Children.Add(row);
+                    break;
+                }
+            }
         }
 
-        var container = new StackPanel { Spacing = 5 };
-        foreach (var lineSegs in lines)
-        {
-            if (lineSegs.Count == 0)
-            {
-                if (container.Children.Count > 0)
-                    container.Children.Add(new Border { Height = 2 });
-                continue;
-            }
-            if (lineSegs[0].Kind == CompanionClient.CompanionRichKind.Heading)
-            {
-                container.Children.Add(L10n.Skip(new TextBlock
-                {
-                    Text = lineSegs[0].Text,
-                    FontSize = 13.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = ThemeHelper.Brush(p.T1),
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, container.Children.Count > 0 ? 3 : 0, 0, 0),
-                    IsTextSelectionEnabled = true,
-                }));
-                continue;
-            }
-            if (lineSegs[0].Kind == CompanionClient.CompanionRichKind.Bullet)
-            {
-                var row = new Grid { ColumnSpacing = 6 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.Children.Add(new TextBlock
-                {
-                    Text = "•",
-                    FontSize = 12.8,
-                    LineHeight = 20.5,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = ThemeHelper.Brush(tc.Accent),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                });
-                var body = BuildLineRtb(lineSegs.Skip(1).ToList(), bodyFg);
-                Grid.SetColumn(body, 1);
-                row.Children.Add(body);
-                container.Children.Add(row);
-                continue;
-            }
-            if (lineSegs[0].Kind == CompanionClient.CompanionRichKind.QuoteBar)
-            {
-                var row = new Grid { ColumnSpacing = 8 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.Children.Add(new Border
-                {
-                    Background = ThemeHelper.Brush(tc.Edge),
-                    CornerRadius = new CornerRadius(1),
-                });
-                var body = BuildLineRtb(lineSegs.Skip(1).ToList(), p.T2);
-                Grid.SetColumn(body, 1);
-                row.Children.Add(body);
-                container.Children.Add(row);
-                continue;
-            }
-            container.Children.Add(BuildLineRtb(lineSegs, bodyFg));
-        }
         return container;
+    }
+
+    private static FrameworkElement BuildTableElement(
+        NoteMarkdown.TableBlock table,
+        YYPalette p,
+        YYTintColors tc,
+        Color bodyFg,
+        double baseFontSize,
+        double baseLineHeight)
+    {
+        int colCount = table.Alignments.Count;
+        int rowCount = 1 + table.Rows.Count;
+        var grid = new Grid();
+        for (int c = 0; c < colCount; c++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 56 });
+        for (int r = 0; r < rowCount; r++)
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        double cellSize = Math.Max(11.5, baseFontSize - 0.8);
+        double cellLh = Math.Round(cellSize * 1.5, 1);
+
+        void AddCell(int r, int c, IReadOnlyList<NoteMarkdown.Inline> inlines, bool isHeader)
+        {
+            var align = c < table.Alignments.Count ? table.Alignments[c] : NoteMarkdown.TableAlign.Left;
+            var cellContent = BuildInlineElement(
+                inlines,
+                p,
+                tc,
+                isHeader ? p.T1 : bodyFg,
+                cellSize,
+                cellLh,
+                baseBold: isHeader,
+                textAlignment: align switch
+                {
+                    NoteMarkdown.TableAlign.Center => TextAlignment.Center,
+                    NoteMarkdown.TableAlign.Right => TextAlignment.Right,
+                    _ => TextAlignment.Left,
+                });
+            var cellBorder = new Border
+            {
+                Background = isHeader ? ThemeHelper.Brush(p.Inset) : new SolidColorBrush(Colors.Transparent),
+                BorderBrush = ThemeHelper.Brush(p.Line),
+                BorderThickness = new Thickness(c > 0 ? 1 : 0, r > 0 ? 1 : 0, 0, 0),
+                Padding = new Thickness(9, 5, 9, 5),
+                Child = cellContent,
+            };
+            Grid.SetRow(cellBorder, r);
+            Grid.SetColumn(cellBorder, c);
+            grid.Children.Add(cellBorder);
+        }
+
+        for (int c = 0; c < colCount; c++)
+            AddCell(0, c, c < table.Headers.Count ? table.Headers[c] : Array.Empty<NoteMarkdown.Inline>(), isHeader: true);
+
+        for (int r = 0; r < table.Rows.Count; r++)
+        {
+            var rowCells = table.Rows[r];
+            for (int c = 0; c < colCount; c++)
+                AddCell(r + 1, c, c < rowCells.Count ? rowCells[c] : Array.Empty<NoteMarkdown.Inline>(), isHeader: false);
+        }
+
+        return new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(1),
+            Child = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = grid,
+            },
+        };
+    }
+
+    private static bool ContainsBackgroundSpan(IReadOnlyList<NoteMarkdown.Inline> inlines)
+    {
+        foreach (var node in inlines)
+        {
+            switch (node)
+            {
+                case NoteMarkdown.HighlightInline:
+                case NoteMarkdown.CodeSpanInline:
+                    return true;
+                case NoteMarkdown.StrongInline s when ContainsBackgroundSpan(s.Children):
+                case NoteMarkdown.EmphasisInline e when ContainsBackgroundSpan(e.Children):
+                case NoteMarkdown.StrikeInline st when ContainsBackgroundSpan(st.Children):
+                case NoteMarkdown.UnderlineInline u when ContainsBackgroundSpan(u.Children):
+                case NoteMarkdown.LinkInline l when ContainsBackgroundSpan(l.Label):
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool ContainsSoftBreak(IReadOnlyList<NoteMarkdown.Inline> inlines) =>
+        inlines.Any(n => n is NoteMarkdown.SoftBreakInline);
+
+    private static FrameworkElement BuildInlineElement(
+        IReadOnlyList<NoteMarkdown.Inline> inlines,
+        YYPalette p,
+        YYTintColors tc,
+        Color fg,
+        double fontSize,
+        double lineHeight,
+        bool baseBold = false,
+        bool baseStrike = false,
+        bool baseMuted = false,
+        bool useHeavyBold = false,
+        TextAlignment textAlignment = TextAlignment.Left)
+    {
+        // When a multi-line paragraph has `==highlight==` or `` `code` `` background spans, render each
+        // soft-broken line in its own RichTextBlock so TextHighlighter UTF-16 character offsets are exact.
+        if (ContainsSoftBreak(inlines) && ContainsBackgroundSpan(inlines))
+        {
+            var lineStack = new StackPanel { Spacing = 0 };
+            L10n.Skip(lineStack);
+            var cur = new List<NoteMarkdown.Inline>();
+            foreach (var node in inlines)
+            {
+                if (node is NoteMarkdown.SoftBreakInline)
+                {
+                    lineStack.Children.Add(BuildSingleParagraphRtb(cur, p, tc, fg, fontSize, lineHeight, baseBold, baseStrike, baseMuted, useHeavyBold, textAlignment, allowHighlighters: true));
+                    cur = [];
+                }
+                else
+                {
+                    cur.Add(node);
+                }
+            }
+            if (cur.Count > 0)
+                lineStack.Children.Add(BuildSingleParagraphRtb(cur, p, tc, fg, fontSize, lineHeight, baseBold, baseStrike, baseMuted, useHeavyBold, textAlignment, allowHighlighters: true));
+            return lineStack;
+        }
+
+        return BuildSingleParagraphRtb(inlines, p, tc, fg, fontSize, lineHeight, baseBold, baseStrike, baseMuted, useHeavyBold, textAlignment, allowHighlighters: !ContainsSoftBreak(inlines));
+    }
+
+    private static RichTextBlock BuildSingleParagraphRtb(
+        IReadOnlyList<NoteMarkdown.Inline> inlines,
+        YYPalette p,
+        YYTintColors tc,
+        Color fg,
+        double fontSize,
+        double lineHeight,
+        bool baseBold,
+        bool baseStrike,
+        bool baseMuted,
+        bool useHeavyBold,
+        TextAlignment textAlignment,
+        bool allowHighlighters)
+    {
+        var rtb = L10n.Skip(new RichTextBlock
+        {
+            FontSize = fontSize,
+            LineHeight = lineHeight,
+            Foreground = ThemeHelper.Brush(fg),
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = textAlignment,
+            IsTextSelectionEnabled = true,
+        });
+        var para = new Paragraph();
+        var hlRanges = new List<Microsoft.UI.Xaml.Documents.TextRange>();
+        var codeRanges = new List<Microsoft.UI.Xaml.Documents.TextRange>();
+        int charOffset = 0;
+
+        var initialStyle = new InlineStyleState { Bold = baseBold, Strike = baseStrike, Muted = baseMuted };
+        AppendInlinesToCollection(
+            para.Inlines,
+            inlines,
+            initialStyle,
+            p,
+            tc,
+            fg,
+            fontSize,
+            useHeavyBold,
+            allowHighlighters ? hlRanges : null,
+            allowHighlighters ? codeRanges : null,
+            ref charOffset);
+
+        rtb.Blocks.Add(para);
+
+        if (allowHighlighters && hlRanges.Count > 0)
+        {
+            var markHl = new TextHighlighter
+            {
+                Background = ThemeHelper.Brush(p.MkY),
+                Foreground = ThemeHelper.Brush(p.T1),
+            };
+            foreach (var r in hlRanges) markHl.Ranges.Add(r);
+            rtb.TextHighlighters.Add(markHl);
+        }
+
+        if (allowHighlighters && codeRanges.Count > 0)
+        {
+            var codeHl = new TextHighlighter
+            {
+                Background = ThemeHelper.Brush(p.Inset),
+                Foreground = ThemeHelper.Brush(tc.Accent),
+            };
+            foreach (var r in codeRanges) codeHl.Ranges.Add(r);
+            rtb.TextHighlighters.Add(codeHl);
+        }
+
+        return rtb;
+    }
+
+    private static RichTextBlock BuildClampedRichView(
+        IReadOnlyList<NoteMarkdown.Block> blocks,
+        YYPalette p,
+        YYTintColors tc,
+        Color bodyFg,
+        double baseFontSize,
+        double baseLineHeight)
+    {
+        var rtb = L10n.Skip(new RichTextBlock
+        {
+            FontSize = baseFontSize,
+            LineHeight = baseLineHeight,
+            Foreground = ThemeHelper.Brush(bodyFg),
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 4,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true,
+        });
+        var para = new Paragraph();
+        int dummyOffset = 0;
+
+        void AppendBlockClamped(NoteMarkdown.Block block, ref bool needBreak)
+        {
+            if (block is NoteMarkdown.HorizontalRuleBlock) return;
+            if (needBreak) para.Inlines.Add(new LineBreak());
+            needBreak = true;
+
+            switch (block)
+            {
+                case NoteMarkdown.HeadingBlock h:
+                    AppendInlinesToCollection(para.Inlines, h.Inlines, new InlineStyleState { Bold = true }, p, tc, p.T1, baseFontSize + 0.6, false, null, null, ref dummyOffset);
+                    break;
+                case NoteMarkdown.ParagraphBlock pr:
+                    AppendInlinesToCollection(para.Inlines, pr.Inlines, default, p, tc, bodyFg, baseFontSize, false, null, null, ref dummyOffset);
+                    break;
+                case NoteMarkdown.ListItemBlock li:
+                {
+                    string indent = li.IndentLevel > 0 ? new string(' ', li.IndentLevel * 2) : "";
+                    para.Inlines.Add(new Run
+                    {
+                        Text = $"{indent}{li.Marker}\u00A0",
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeHelper.Brush(tc.Accent),
+                    });
+                    bool done = li.Kind == NoteMarkdown.ListKind.Task && li.Checked == true;
+                    AppendInlinesToCollection(para.Inlines, li.Inlines, new InlineStyleState { Strike = done, Muted = done }, p, tc, done ? p.T3 : bodyFg, baseFontSize, false, null, null, ref dummyOffset);
+                    break;
+                }
+                case NoteMarkdown.BlockQuoteBlock q:
+                {
+                    para.Inlines.Add(new Run { Text = "▎\u00A0", Foreground = ThemeHelper.Brush(p.T3) });
+                    bool innerBreak = false;
+                    foreach (var child in q.Children)
+                        AppendBlockClamped(child, ref innerBreak);
+                    break;
+                }
+                case NoteMarkdown.CodeBlock c:
+                    para.Inlines.Add(new Run
+                    {
+                        Text = c.Code.Replace('\n', ' '),
+                        FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                        FontSize = Math.Max(11, baseFontSize - 1.2),
+                        Foreground = ThemeHelper.Brush(tc.Accent),
+                    });
+                    break;
+                case NoteMarkdown.TableBlock t:
+                {
+                    for (int c = 0; c < t.Headers.Count; c++)
+                    {
+                        if (c > 0) para.Inlines.Add(new Run { Text = " · ", Foreground = ThemeHelper.Brush(p.T3) });
+                        AppendInlinesToCollection(para.Inlines, t.Headers[c], new InlineStyleState { Bold = true }, p, tc, p.T1, baseFontSize, false, null, null, ref dummyOffset);
+                    }
+                    break;
+                }
+                case NoteMarkdown.FootnoteDefBlock fn:
+                    para.Inlines.Add(new Run { Text = $"[{fn.Label}] ", FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(tc.Accent) });
+                    AppendInlinesToCollection(para.Inlines, fn.Inlines, new InlineStyleState { Muted = true }, p, tc, p.T2, baseFontSize, false, null, null, ref dummyOffset);
+                    break;
+            }
+        }
+
+        bool needLineBreak = false;
+        foreach (var b in blocks)
+            AppendBlockClamped(b, ref needLineBreak);
+
+        rtb.Blocks.Add(para);
+        return rtb;
+    }
+
+    private static void AppendInlinesToCollection(
+        InlineCollection target,
+        IReadOnlyList<NoteMarkdown.Inline> inlines,
+        InlineStyleState style,
+        YYPalette p,
+        YYTintColors tc,
+        Color baseFg,
+        double fontSize,
+        bool useHeavyBold,
+        List<Microsoft.UI.Xaml.Documents.TextRange>? hlRanges,
+        List<Microsoft.UI.Xaml.Documents.TextRange>? codeRanges,
+        ref int charOffset)
+    {
+        foreach (var node in inlines)
+        {
+            switch (node)
+            {
+                case NoteMarkdown.TextInline t:
+                {
+                    if (string.IsNullOrEmpty(t.Value)) break;
+                    var run = BuildStyledRun(t.Value, style, p, tc, baseFg, useHeavyBold, hasBackgroundHl: hlRanges is not null);
+                    target.Add(run);
+                    if (style.Highlight && hlRanges is not null)
+                        hlRanges.Add(new Microsoft.UI.Xaml.Documents.TextRange { StartIndex = charOffset, Length = t.Value.Length });
+                    charOffset += t.Value.Length;
+                    break;
+                }
+
+                case NoteMarkdown.StrongInline s:
+                    AppendInlinesToCollection(target, s.Children, style with { Bold = true }, p, tc, baseFg, fontSize, useHeavyBold, hlRanges, codeRanges, ref charOffset);
+                    break;
+
+                case NoteMarkdown.EmphasisInline e:
+                    AppendInlinesToCollection(target, e.Children, style with { Italic = true }, p, tc, baseFg, fontSize, useHeavyBold, hlRanges, codeRanges, ref charOffset);
+                    break;
+
+                case NoteMarkdown.StrikeInline st:
+                    AppendInlinesToCollection(target, st.Children, style with { Strike = true }, p, tc, baseFg, fontSize, useHeavyBold, hlRanges, codeRanges, ref charOffset);
+                    break;
+
+                case NoteMarkdown.UnderlineInline u:
+                    AppendInlinesToCollection(target, u.Children, style with { Underline = true }, p, tc, baseFg, fontSize, useHeavyBold, hlRanges, codeRanges, ref charOffset);
+                    break;
+
+                case NoteMarkdown.HighlightInline h:
+                    AppendInlinesToCollection(target, h.Children, style with { Highlight = true }, p, tc, baseFg, fontSize, useHeavyBold, hlRanges, codeRanges, ref charOffset);
+                    break;
+
+                case NoteMarkdown.CodeSpanInline c:
+                {
+                    string codeText = $"\u00A0{c.Code}\u00A0";
+                    var run = new Run
+                    {
+                        Text = codeText,
+                        FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                        FontSize = Math.Max(11, fontSize - 1.2),
+                        Foreground = ThemeHelper.Brush(tc.Accent),
+                    };
+                    if (style.Strike) run.TextDecorations = TextDecorations.Strikethrough;
+                    target.Add(run);
+                    if (codeRanges is not null)
+                        codeRanges.Add(new Microsoft.UI.Xaml.Documents.TextRange { StartIndex = charOffset, Length = codeText.Length });
+                    charOffset += codeText.Length;
+                    break;
+                }
+
+                case NoteMarkdown.LinkInline link:
+                {
+                    if (!style.InLink && NoteMarkdown.IsSafeLinkUri(link.Url, out var safeUri) && safeUri is not null)
+                    {
+                        var hl = new Hyperlink
+                        {
+                            Foreground = ThemeHelper.Brush(tc.Accent),
+                            UnderlineStyle = UnderlineStyle.Single,
+                        };
+                        var uriCap = safeUri;
+                        hl.Click += (_, _) => { try { _ = Launcher.LaunchUriAsync(uriCap); } catch { } };
+                        AppendInlinesToCollection(hl.Inlines, link.Label, style with { Underline = false, InLink = true }, p, tc, tc.Accent, fontSize, useHeavyBold, hlRanges, codeRanges, ref charOffset);
+                        target.Add(hl);
+                    }
+                    else
+                    {
+                        AppendInlinesToCollection(target, link.Label, style with { Underline = true }, p, tc, tc.Accent, fontSize, useHeavyBold, hlRanges, codeRanges, ref charOffset);
+                    }
+                    break;
+                }
+
+                case NoteMarkdown.ImageInline img:
+                {
+                    string label = string.IsNullOrWhiteSpace(img.Alt) ? "[图片]" : $"[图片: {img.Alt}]";
+                    if (!style.InLink && NoteMarkdown.IsSafeLinkUri(img.Url, out var imgUri) && imgUri is not null)
+                    {
+                        var hl = new Hyperlink { Foreground = ThemeHelper.Brush(tc.Accent) };
+                        var uriCap = imgUri;
+                        hl.Click += (_, _) => { try { _ = Launcher.LaunchUriAsync(uriCap); } catch { } };
+                        hl.Inlines.Add(new Run { Text = label, FontSize = Math.Max(11, fontSize - 0.8) });
+                        target.Add(hl);
+                    }
+                    else
+                    {
+                        target.Add(new Run { Text = label, FontSize = Math.Max(11, fontSize - 0.8), Foreground = ThemeHelper.Brush(p.T3) });
+                    }
+                    charOffset += label.Length;
+                    break;
+                }
+
+                case NoteMarkdown.FootnoteRefInline fn:
+                {
+                    string refText = $"[{fn.Label}]";
+                    target.Add(new Run
+                    {
+                        Text = refText,
+                        FontSize = Math.Max(10, fontSize - 2.0),
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeHelper.Brush(tc.Accent),
+                    });
+                    charOffset += refText.Length;
+                    break;
+                }
+
+                case NoteMarkdown.SuperInline sup:
+                {
+                    target.Add(new Run
+                    {
+                        Text = sup.Value,
+                        FontSize = Math.Max(9.5, fontSize - 2.5),
+                    });
+                    charOffset += sup.Value.Length;
+                    break;
+                }
+
+                case NoteMarkdown.SubInline sub:
+                {
+                    target.Add(new Run
+                    {
+                        Text = sub.Value,
+                        FontSize = Math.Max(9.5, fontSize - 2.5),
+                    });
+                    charOffset += sub.Value.Length;
+                    break;
+                }
+
+                case NoteMarkdown.SoftBreakInline:
+                    target.Add(new LineBreak());
+                    charOffset += 1;
+                    break;
+            }
+        }
+    }
+
+    private static Run BuildStyledRun(
+        string text,
+        InlineStyleState style,
+        YYPalette p,
+        YYTintColors tc,
+        Color baseFg,
+        bool useHeavyBold,
+        bool hasBackgroundHl)
+    {
+        var run = new Run { Text = text };
+        if (style.Bold)
+            run.FontWeight = useHeavyBold ? FontWeights.Bold : FontWeights.SemiBold;
+        if (style.Italic)
+            run.FontStyle = FontStyle.Italic;
+
+        var dec = TextDecorations.None;
+        if (style.Strike) dec |= TextDecorations.Strikethrough;
+        if (style.Underline) dec |= TextDecorations.Underline;
+        if (dec != TextDecorations.None)
+            run.TextDecorations = dec;
+
+        if (style.Highlight && !hasBackgroundHl)
+            run.Foreground = ThemeHelper.Brush(p.Warn);
+        else if (style.Strike || style.Muted)
+            run.Foreground = ThemeHelper.Brush(p.T3);
+        else if (baseFg != p.T1)
+            run.Foreground = ThemeHelper.Brush(baseFg);
+
+        return run;
     }
 
     /// <summary>
@@ -552,7 +1152,7 @@ internal static class FluentNoteUI
         var tc = ThemeHelper.TintColors(tint, dark);
         var clearBrush = new SolidColorBrush(Colors.Transparent);
 
-        string origNote = initialNote ?? "";
+        string origNote = YYChrome.NormalizeNewlines(initialNote);
         bool committed = false;
         bool quoteCollapsed = false;
         bool allowDiscard = false;
@@ -560,7 +1160,7 @@ internal static class FluentNoteUI
         ContentDialog dlg = null!;
         TextBox noteBox = null!;
         Border unsavedBar = null!;
-        bool IsDirty() => (noteBox.Text ?? "").Trim() != origNote.Trim();
+        bool IsDirty() => YYChrome.GetNormalizedText(noteBox).Trim() != origNote.Trim();
 
         // 1. Fluent Header Band (50px, 1px bottom hairline)
         var headerBar = new Border
@@ -705,12 +1305,13 @@ internal static class FluentNoteUI
         };
 
         // 3. Writing Area (spacious borderless calm paper writing canvas directly by default)
+        // AcceptsReturn MUST be set before Text; otherwise WinUI 3 truncates everything after the first newline.
         noteBox = new TextBox
         {
-            Text = origNote,
-            PlaceholderText = L10n.T("写下你的想法，支持分段、列表与 Markdown…"),
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
+            Text = origNote,
+            PlaceholderText = L10n.T("写下你的想法，支持分段、列表与 Markdown…"),
             MinHeight = 320,
             MaxHeight = 420,
             FontSize = 15,
@@ -718,6 +1319,42 @@ internal static class FluentNoteUI
         };
         YYChrome.StripTextBoxChrome(noteBox);
         ScrollViewer.SetVerticalScrollBarVisibility(noteBox, ScrollBarVisibility.Auto);
+
+        bool imeComposing = false;
+        noteBox.TextCompositionStarted += (_, _) => imeComposing = true;
+        noteBox.TextCompositionEnded += (_, _) => imeComposing = false;
+        noteBox.PreviewKeyDown += (_, e) =>
+        {
+            if (imeComposing) return;
+            bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
+            bool alt = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(CoreVirtualKeyStates.Down);
+            bool shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+            if (ctrl || alt) return;
+
+            if (e.Key == VirtualKey.Enter && !shift)
+            {
+                string raw = noteBox.Text ?? "";
+                string nl = raw.Contains('\n') && !raw.Contains('\r') ? "\n" : "\r";
+                if (NoteMarkdown.TryHandleEditorEnter(raw, noteBox.SelectionStart, noteBox.SelectionLength, nl) is { } res)
+                {
+                    noteBox.Text = res.Text;
+                    noteBox.SelectionStart = res.SelectionStart;
+                    noteBox.SelectionLength = res.SelectionLength;
+                    e.Handled = true;
+                }
+            }
+            else if (e.Key == VirtualKey.Tab)
+            {
+                string raw = noteBox.Text ?? "";
+                if (NoteMarkdown.TryHandleEditorTab(raw, noteBox.SelectionStart, noteBox.SelectionLength, shift) is { } res)
+                {
+                    noteBox.Text = res.Text;
+                    noteBox.SelectionStart = res.SelectionStart;
+                    noteBox.SelectionLength = res.SelectionLength;
+                    e.Handled = true;
+                }
+            }
+        };
 
         var writingBoxBorder = new Border
         {
@@ -914,7 +1551,7 @@ internal static class FluentNoteUI
         SetCopyNoteVisual(false);
         copyNoteBtn.Click += (_, _) =>
         {
-            var cur = noteBox.Text.Trim();
+            var cur = YYChrome.GetNormalizedText(noteBox).Trim();
             if (cur.Length == 0 || onCopyText is null) return;
             onCopyText(cur, L10n.T($"已复制想法（{cur.Length} 字）"));
             SetCopyNoteVisual(true);
@@ -961,8 +1598,9 @@ internal static class FluentNoteUI
 
         noteBox.TextChanged += (_, _) =>
         {
-            countText.Text = L10n.T($"{noteBox.Text.Length} 字");
-            copyNoteBtn.Visibility = (onCopyText is not null && !string.IsNullOrWhiteSpace(noteBox.Text))
+            string curNorm = YYChrome.GetNormalizedText(noteBox);
+            countText.Text = L10n.T($"{curNorm.Length} 字");
+            copyNoteBtn.Visibility = (onCopyText is not null && !string.IsNullOrWhiteSpace(curNorm))
                 ? Visibility.Visible
                 : Visibility.Collapsed;
             unsavedTag.Visibility = IsDirty() ? Visibility.Visible : Visibility.Collapsed;
@@ -1002,7 +1640,7 @@ internal static class FluentNoteUI
 
         await dlg.ShowSafeAsync(tint);
         if (!committed) return new ThoughtEditorResult(false, null, activeStyle);
-        string trimmed = noteBox.Text.Trim();
+        string trimmed = YYChrome.GetNormalizedText(noteBox).Trim();
         return new ThoughtEditorResult(true, trimmed.Length == 0 ? null : trimmed, activeStyle);
     }
 }

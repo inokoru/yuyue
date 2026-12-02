@@ -674,7 +674,7 @@ public sealed class CompanionClient
         if (string.IsNullOrEmpty(cleaned)) return ("", thinking);
         if (hideNotYet && cleaned.StartsWith("没读到", StringComparison.Ordinal)) return ("", thinking);
 
-        var lines = cleaned.Replace("\r\n", "\n").Split('\n').ToList();
+        var lines = cleaned.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').ToList();
         int followIdx = lines.FindLastIndex(l => l.Contains("接着问", StringComparison.Ordinal));
         if (followIdx >= 0)
             lines.RemoveRange(followIdx, lines.Count - followIdx);
@@ -702,7 +702,7 @@ public sealed class CompanionClient
     public static IReadOnlyList<CompanionRichSegment> ParseRichSegments(string rawText, bool streaming = false)
     {
         if (string.IsNullOrEmpty(rawText)) return [];
-        string text = rawText.Replace("\r\n", "\n");
+        string text = rawText.Replace("\r\n", "\n").Replace('\r', '\n');
         if (streaming)
             text = TrailingMdTokenRx.Replace(text, "");
         text = MultiBlankRx.Replace(text, "\n\n");
@@ -862,7 +862,7 @@ public sealed class CompanionClient
     public static (string AnswerText, IReadOnlyList<string> FollowUps) SplitFollowUpQuestions(string reply)
     {
         string cleaned = StripThinking(reply).Visible;
-        var lines = cleaned.Replace("\r\n", "\n").Split('\n').ToList();
+        var lines = cleaned.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').ToList();
         int idx = lines.FindLastIndex(l => l.Contains("接着问", StringComparison.Ordinal));
         if (idx < 0) return (cleaned.Trim(), Array.Empty<string>());
 

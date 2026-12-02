@@ -153,6 +153,13 @@ fn int(f: &BTreeMap<String, Value>, key: &str) -> i64 {
     f.get(key).and_then(Value::as_i64).unwrap_or(0)
 }
 
+fn normalize_note_newlines(raw: &str) -> String {
+    if !raw.contains('\r') {
+        return raw.to_string();
+    }
+    raw.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 fn mark_from(id: &str, f: &BTreeMap<String, Value>) -> Option<Mark> {
     Some(Mark {
         id: id.to_string(),
@@ -161,14 +168,14 @@ fn mark_from(id: &str, f: &BTreeMap<String, Value>) -> Option<Mark> {
         end: point(f.get("end"))?,
         text: f.get("text").and_then(Value::as_str).unwrap_or_default().to_string(),
         style: MarkStyle::from_name(f.get("style").and_then(Value::as_str).unwrap_or_default()),
-        note: f.get("note").and_then(Value::as_str).map(str::to_string),
+        note: f.get("note").and_then(Value::as_str).map(normalize_note_newlines),
         at: int(f, "at"),
         heard: f.get("heard").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 
 fn clean_note(note: Option<String>) -> Option<String> {
-    note.map(|n| n.trim().to_string()).filter(|n| !n.is_empty())
+    note.map(|n| normalize_note_newlines(&n).trim().to_string()).filter(|n| !n.is_empty())
 }
 
 /// How far a search hit's context reaches on each side, in characters.
@@ -662,6 +669,37 @@ mod tests {
         let days = core.day_times("2026-10-16".into(), "2026-10-31".into()).unwrap();
         assert_eq!(days, [DayTime { day: "2026-10-16".into(), book: b.id.clone(), read_seconds: 30, listen_seconds: 90 }]);
         assert_eq!(core.day_times("2026-10-01".into(), "2026-10-31".into()).unwrap().len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn note_newlines_normalize_cr_and_crlf() {
+        let dir = temp("newlines");
+        let core = YuyueCore::open(dir.clone(), "Win".into(), "windows".into()).unwrap();
+        let b = core.import_book(fixture("beiying.txt")).unwrap();
+        let p = |s, o| TextPoint { sentence: s, offset: o };
+
+        // WinUI 3 multiline TextBox returns bare CR (`\r`), and Windows paste may contain `\r\n`.
+        let m = core
+            .add_mark(
+                b.id.clone(),
+                0,
+                p(1, 0),
+                p(1, 2),
+                "父亲".into(),
+                MarkStyle::Yellow,
+                Some("第一行\r第二行\r\n\r\n第三行".into()),
+            )
+            .unwrap();
+        assert_eq!(m.note.as_deref(), Some("第一行\n第二行\n\n第三行"));
+
+        // Legacy notes already persisted in SQLite with bare `\r` are also healed on read.
+        lock(&core.store)
+            .set(&format!("mark/{}/{}", b.id, m.id), "note", json!("# 标题\r\r- 列表1\r- 列表2"))
+            .unwrap();
+        let loaded = core.marks(b.id.clone()).unwrap();
+        assert_eq!(loaded[0].note.as_deref(), Some("# 标题\n\n- 列表1\n- 列表2"));
+
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

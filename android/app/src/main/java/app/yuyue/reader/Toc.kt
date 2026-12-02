@@ -409,21 +409,21 @@ private fun Marks(model: ReaderModel, edit: (Mark, Boolean) -> Unit, share: (Mar
             ) {
                 Text(m.text, style = YY.font(12.5f, family = YY.serif), color = YY.c.t1)
                 m.note?.takeIf { it.isNotBlank() }?.let { note ->
-                    val longNote = note.length > 120 || note.count { it == '\n' } >= 3
+                    val normalizedNote = app.yuyue.notes.NoteMarkdown.normalizeNewlines(note)
+                    val longNote = normalizedNote.length > 120 || normalizedNote.count { it == '\n' } >= 3
                     val expanded = m.id in expandedIds
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(YY.s(8)),
                         modifier = Modifier.height(IntrinsicSize.Min).clickable { edit(m, false) }.padding(vertical = 2.dp),
                     ) {
                         Box(Modifier.width(1.5.dp).fillMaxHeight().background(YY.tint.accent))
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
                             SelectionContainer {
-                                Text(
-                                    noteRichAnnotated(note),
-                                    style = YY.font(12f),
-                                    color = YY.tint.accent,
-                                    maxLines = if (longNote && !expanded) 4 else Int.MAX_VALUE,
-                                    overflow = TextOverflow.Ellipsis,
+                                app.yuyue.notes.NoteRichText(
+                                    text = normalizedNote,
+                                    fontSize = 12f,
+                                    color = YY.c.t1.copy(alpha = 0.92f),
+                                    clamped = longNote && !expanded,
                                 )
                             }
                             if (longNote) {
@@ -528,27 +528,8 @@ private fun NoteActions(model: ReaderModel, mark: Mark, edit: (Mark, Boolean) ->
 }
 
 @Composable
-private fun noteRichAnnotated(rawText: String): AnnotatedString {
-    val accent = YY.tint.accent
-    val inset = YY.c.inset
-    val t3 = YY.c.t3
-    return buildAnnotatedString {
-        for (segment in app.yuyue.companion.BookCompanion.richSegments(rawText)) {
-            when (segment) {
-                is app.yuyue.companion.BookCompanion.RichSegment.Text -> append(segment.value)
-                is app.yuyue.companion.BookCompanion.RichSegment.Bold -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(segment.value) }
-                is app.yuyue.companion.BookCompanion.RichSegment.Italic -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(segment.value) }
-                is app.yuyue.companion.BookCompanion.RichSegment.Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, background = inset)) { append(" ${segment.value} ") }
-                is app.yuyue.companion.BookCompanion.RichSegment.Strike -> withStyle(SpanStyle(color = t3, textDecoration = TextDecoration.LineThrough)) { append(segment.value) }
-                app.yuyue.companion.BookCompanion.RichSegment.Bullet -> withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = accent)) { append("•\u00A0") }
-                app.yuyue.companion.BookCompanion.RichSegment.QuoteBar -> withStyle(SpanStyle(color = t3)) { append("▎\u00A0") }
-                is app.yuyue.companion.BookCompanion.RichSegment.Heading -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, fontSize = 13.sp)) { append(segment.value) }
-                is app.yuyue.companion.BookCompanion.RichSegment.Citation -> append("[${segment.number}]")
-                app.yuyue.companion.BookCompanion.RichSegment.Newline -> append("\n")
-            }
-        }
-    }
-}
+private fun noteRichAnnotated(rawText: String): AnnotatedString =
+    app.yuyue.notes.noteRichAnnotated(rawText, fontSize = 12f)
 
 private val noteStyles = listOf(
     MarkStyle.YELLOW to "黄色",
