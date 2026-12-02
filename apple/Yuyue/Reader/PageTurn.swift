@@ -132,10 +132,6 @@ enum PageTurnPrefs {
         UserDefaults.standard.string(forKey: soundStyleKey) ?? PageTurnSoundStyle.softPaper.rawValue
     }
 
-    static var soundStyle: PageTurnSoundStyle {
-        PageTurnSoundStyle.of(UserDefaults.standard.string(forKey: soundStyleKey))
-    }
-
     static var soundVolume: Double {
         guard let raw = UserDefaults.standard.object(forKey: soundVolumeKey) as? Double else {
             return defaultVolume
@@ -455,6 +451,7 @@ final class CustomPageTurnSounds {
         )
     }
 
+    #if DEBUG
     /// Re-trims an existing `ProcessedCustomSound` to a user-adjusted `[startFraction, endFraction]`
     /// range inside its context window, applying smooth fades and loudness normalization.
     nonisolated static func renderTrimmed(
@@ -492,6 +489,7 @@ final class CustomPageTurnSounds {
             waveform: base.waveform
         )
     }
+    #endif
 
     nonisolated static func computeWaveform(samples: [Float], barCount: Int) -> [Float] {
         guard !samples.isEmpty, barCount > 0 else { return Array(repeating: 0.1, count: max(0, barCount)) }

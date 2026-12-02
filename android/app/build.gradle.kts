@@ -32,12 +32,6 @@ android {
         if (!splitApks) {
             ndk { abiFilters += (customAbis ?: listOf("arm64-v8a", "armeabi-v7a")) }
         }
-        // 反馈. android/feedback.properties is not committed (ntfy topic).
-        val feedbackFile = rootProject.file("feedback.properties")
-        val feedback = Properties()
-        if (feedbackFile.exists()) feedbackFile.inputStream().use { feedback.load(it) }
-        fun cfg(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-        buildConfigField("String", "FEEDBACK_TOPIC", cfg(feedback.getProperty("topic", "")))
         // 检查更新: the APK from GitHub updates itself; Google Play's (`-Pplay`) leaves it to the store.
         buildConfigField("boolean", "SELF_UPDATE", (!isPlay).toString())
     }
@@ -89,8 +83,11 @@ android {
 
     // The reader bundle (`cd reader && pnpm build`) is served to the WebView as /app/….
     sourceSets["main"].assets.directories.add("../../reader/dist")
-    // Wi‑Fi 传书's page for the computer, shared with Apple.
+    // Wi‑Fi 传书's page for the computer, shared with Apple (provider-icons/*.svg excluded below).
     sourceSets["main"].assets.directories.add("../../shared")
+    androidResources {
+        ignoreAssetsPatterns += "provider-icons"
+    }
     // 点词's dictionary (scripts/ecdict-android.py).
     sourceSets["main"].assets.directories.add("src/main/assets-dict")
 

@@ -41,6 +41,8 @@ jobs:
         run: node reader/scripts/generate-schema.mjs --check
       - name: Midscene 跨端剧本校验（Layer 4）
         run: node e2e/midscene/scripts/validate-flows.mjs
+      - name: 官网脚本单测
+        run: node --test web/test/changelog.test.mjs
 
   core:
     name: 核心测试

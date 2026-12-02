@@ -3,65 +3,15 @@ import SwiftUI
 import AppKit
 #endif
 
-/// What 设置 · 书伴 shows, the same on Mac and iPhone (the provider is
-/// a menu and the model its own row): the service answering, its model with the ones it lists,
-/// and 测试一下.
+/// What 设置 · 书伴 shows, the same on Mac and iPhone: the service answering and those added.
 @MainActor @Observable
 final class CompanionChoice {
     private(set) var current = CompanionConfig.current
     private(set) var added = CompanionProvider.added
-    private(set) var models: [String] = []
-    private(set) var listing = false
-    private(set) var testing = false
-    var result: Result<TimeInterval, Error>?
-
-    /// What the 服务商 menu offers: this device's own where it can answer, then those added.
-    var options: [CompanionProvider] { (Companion.appleAvailability == nil ? [.apple] : []) + added }
 
     func reload() {
         current = CompanionConfig.current
         added = CompanionProvider.added
-        result = nil
-        Task { await list() }
-    }
-
-    func choose(_ p: CompanionProvider) {
-        CompanionConfig.current = CompanionConfig.saved(p)
-        reload()
-    }
-
-    var model: String {
-        get { current.model }
-        set {
-            current.model = newValue.trimmingCharacters(in: .whitespaces)
-            current.save()
-            result = nil
-        }
-    }
-
-    /// The models the service lists; the first is taken when none was chosen yet.
-    func list() async {
-        let config = current
-        guard config.provider.kind != .apple else { models = []; return }
-        let cached = ModelNames.cached(config.provider.id)
-        if !cached.isEmpty { models = cached }
-        guard config.isConnected else { return }
-        listing = true
-        let found = (try? await Companion.models(config)) ?? []
-        guard config.provider == current.provider else { return }
-        if !found.isEmpty { models = found.sorted() }
-        listing = false
-        if current.model.isEmpty, let first = models.first { model = first }
-    }
-
-    func test() {
-        testing = true
-        result = nil
-        let config = current
-        Task {
-            result = await CompanionTest.run(config)
-            testing = false
-        }
     }
 }
 

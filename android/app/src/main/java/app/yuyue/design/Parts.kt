@@ -398,48 +398,6 @@ enum class ButtonSize { Small, Regular, Large }
 
 enum class SavePhase { Idle, Saving, Saved }
 
-@Stable
-class SaveFeedbackState(
-    private val scope: CoroutineScope,
-    private val reduceMotionProvider: () -> Boolean,
-) {
-    var phase by mutableStateOf(SavePhase.Idle)
-        private set
-    private var job: Job? = null
-
-    fun trigger() {
-        job?.cancel()
-        if (reduceMotionProvider()) {
-            phase = SavePhase.Saved
-            job = scope.launch {
-                delay(1400)
-                phase = SavePhase.Idle
-            }
-            return
-        }
-        phase = SavePhase.Saving
-        job = scope.launch {
-            delay(460)
-            phase = SavePhase.Saved
-            delay(1650)
-            phase = SavePhase.Idle
-        }
-    }
-
-    fun reset() {
-        job?.cancel()
-        job = null
-        if (phase != SavePhase.Idle) phase = SavePhase.Idle
-    }
-}
-
-@Composable
-fun rememberSaveFeedback(): SaveFeedbackState {
-    val scope = rememberCoroutineScope()
-    val reduce = YYMotion.isReduceMotion()
-    return remember(scope) { SaveFeedbackState(scope) { reduce } }
-}
-
 private data class PrimaryButtonPalette(
     val fill: Color,
     val hoverFill: Color,

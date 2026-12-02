@@ -335,12 +335,6 @@ impl YuyueCore {
             .ok_or_else(|| CoreError::Invalid { detail: "unreadable reference audio".into() })
     }
 
-    /// Trims head/tail silence (leaving 0.1 s), resamples to `target_rate`, and normalizes speech
-    /// loudness to −20 LUFS.
-    pub fn card_prepare_pcm(&self, samples: Vec<f32>, rate: u32, target_rate: u32) -> Vec<f32> {
-        super::card::prepare_reference_pcm(&samples, rate, target_rate)
-    }
-
     /// Prepares `samples` (trim silence + resample to 24 kHz + −20 LUFS) and writes a 16-bit mono
     /// WAV file to `path`, returning the resulting duration in seconds.
     pub fn card_write_wav(&self, path: String, samples: Vec<f32>, rate: u32) -> Result<f32> {

@@ -133,9 +133,6 @@ jobs:
 
       - name: 打包绿色版 ZIP 与安装包
         shell: pwsh
-        env:
-          YUYUE_FEEDBACK_TOPIC: ${{ secrets.YUYUE_FEEDBACK_TOPIC }}
-          YUYUE_FEEDBACK_PUBLIC_KEY: ${{ secrets.YUYUE_FEEDBACK_PUBLIC_KEY }}
         run: |
           .\windows\package-release.ps1 `
             -Arch ${{ matrix.arch }} `

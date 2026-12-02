@@ -157,8 +157,6 @@ nonisolated enum LiveVoiceModel {
 
 /// 自带声音包（48 张 CC0 声音卡，七档语气）。
 nonisolated enum VoicePack {
-    /// Cards in the pack, every language: what 推荐 promises before it is downloaded.
-    static let totalCards = 48
     static func folder(_ dataDir: URL) -> URL { LiveVoiceModel.packFolder(dataDir) }
     static func installed(_ dataDir: URL) -> Bool { LiveVoiceModel.packInstalled(dataDir) }
 

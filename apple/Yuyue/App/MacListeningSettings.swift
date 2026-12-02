@@ -441,31 +441,6 @@ extension CloudVoice.Provider {
         }
     }
 
-    var shortTag: String {
-        if let _ = companionSharedKey {
-            return String(localized: "可复用书伴 Key")
-        }
-        return switch self {
-        case .edge: String(localized: "免 Key · 微软神经语音")
-        case .free: String(localized: "免 Key · 即点即听")
-        case .volcengine: String(localized: "豆包大模型语音")
-        case .fish: String(localized: "OpenAudio S1")
-        case .xiaomi: String(localized: "限时免费 · 8 音色")
-        case .siliconflow: String(localized: "CosyVoice2 与克隆")
-        case .dashscope: String(localized: "千问3 · 按字低价")
-        case .minimax: String(localized: "高拟真情绪")
-        case .azure: String(localized: "每月 50 万字免费")
-        case .openai: String(localized: "中英双语 10 音色")
-        case .elevenlabs: String(localized: "外文朗读与克隆")
-        case .deepgram: String(localized: "英文极速 · 含体验金")
-        case .voicestudio: String(localized: "本机开源 · 3900")
-        case .voicebox: String(localized: "本机开源 · 17493")
-        case .mlxaudio: String(localized: "Mac 原生 · 8000")
-        case .speaches: String(localized: "Docker · 8000")
-        case .local: String(localized: "OpenAI 兼容接口")
-        }
-    }
-
     var keyStep: (title: String, detail: String, url: URL) {
         switch self {
         case .edge:

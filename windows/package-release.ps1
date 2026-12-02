@@ -17,8 +17,6 @@ param(
     [switch]$SkipCoreBuild,
     [switch]$KeepAllLocales,
     [switch]$BuildInstaller,
-    [string]$FeedbackTopic = "",
-    [string]$FeedbackPublicKey = "",
     [string]$SignThumbprint = ""
 )
 
@@ -64,13 +62,6 @@ function Invoke-OptionalCodeSign([string]$targetFile) {
     if ($LASTEXITCODE -ne 0) { throw "signtool.exe failed on $targetFile" }
 }
 
-if ([string]::IsNullOrWhiteSpace($FeedbackTopic) -and $env:YUYUE_FEEDBACK_TOPIC) {
-    $FeedbackTopic = $env:YUYUE_FEEDBACK_TOPIC
-}
-if ([string]::IsNullOrWhiteSpace($FeedbackPublicKey) -and $env:YUYUE_FEEDBACK_PUBLIC_KEY) {
-    $FeedbackPublicKey = $env:YUYUE_FEEDBACK_PUBLIC_KEY
-}
-
 if (-not $SkipCoreBuild) {
     Write-Host "[1/6] Building Rust core + reader bundle ($Arch Release)..."
     & (Join-Path $WinDir "build-core.ps1") -Arch $Arch -SkipTokens
@@ -105,10 +96,6 @@ $publishArgs = @(
     "-p:FileVersion=$Version.$BuildNumber",
     "-o", $StageDir
 )
-if (-not [string]::IsNullOrWhiteSpace($FeedbackTopic)) {
-    Write-Host "      Injecting build-time feedback relay configuration."
-    $publishArgs += "-p:YuyueFeedbackTopic=$FeedbackTopic"
-}
 
 & dotnet @publishArgs
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }

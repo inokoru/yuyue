@@ -3,12 +3,11 @@
 //! a map. After a pause, playing goes back a little — by sentences and paragraphs when known,
 //! by pauses in the speech otherwise.
 
-use serde::{Deserialize, Serialize};
-
 use super::map::{SyncHit, SyncMap};
 use super::refine::SpeechPause;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, uniffi::Enum)]
+#[cfg(test)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ListenPlace {
     Sentence { section: u32, sentence: u32, through: f32 },
     Seconds { t: f64 },
@@ -49,6 +48,7 @@ pub fn resume_at(t: f64, paused: f64, map: Option<&SyncMap>, pauses: &[SpeechPau
 }
 
 /// Progress as a place: a sentence when the map knows the moment, seconds otherwise.
+#[cfg(test)]
 pub fn place_of(t: f64, map: Option<&SyncMap>) -> ListenPlace {
     match map.map(|m| m.time_to_loc(t)) {
         Some(SyncHit::Sentence { section, sentence, through }) => ListenPlace::Sentence { section, sentence, through },
@@ -58,6 +58,7 @@ pub fn place_of(t: f64, map: Option<&SyncMap>) -> ListenPlace {
 }
 
 /// Seconds of a place, with the map.
+#[cfg(test)]
 pub fn seconds_of(p: &ListenPlace, map: Option<&SyncMap>) -> Option<f64> {
     match p {
         ListenPlace::Seconds { t } => Some(*t),

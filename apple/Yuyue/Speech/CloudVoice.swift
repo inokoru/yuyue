@@ -418,17 +418,21 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             }
         }
 
+        #if DEBUG
         func waiterCount(for key: String) -> Int {
             state.withLock { $0.entries[key]?.waiters.count ?? 0 }
         }
+        #endif
     }
 
     private static let inFlight = InFlightDeduplicator<Speech?>()
     @TaskLocal static var testFetchOverride: (@Sendable (CloudVoice, String, String) async throws -> (Data, String))?
 
+    #if DEBUG
     static func inFlightWaiterCount(voiceID: String, cacheKey: String) -> Int {
         inFlight.waiterCount(for: "\(voiceID)\u{1}\(cacheKey)")
     }
+    #endif
 
     func render(parts: [SpokenPart], language: String, acting: Acting?) async throws -> Speech? {
         let text = parts.map(\.text).joined()

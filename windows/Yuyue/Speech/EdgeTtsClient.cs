@@ -52,13 +52,6 @@ public static class EdgeTtsClient
         return combined;
     }
 
-    public static Task<byte[]> SynthesizeAsync(
-        string text,
-        string voiceId,
-        string language,
-        CancellationToken ct = default) =>
-        SynthesizeMp3Async(text, voiceId, language, ct);
-
     private static async Task<byte[]> SynthesizeChunkWithRetryAsync(
         string text,
         string fullVoice,

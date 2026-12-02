@@ -258,47 +258,11 @@ struct DramaAvatar: View {
 
 // MARK: 认人 at the top of the cast
 
-/// Compact header capsule (`待确认 24 ›`) placed on the right of the cast panel title bar.
-struct DramaUnsurePill: View {
-    let count: Int
-    var tint: YYTint = .standard
-    let action: () -> Void
-    @Environment(\.colorScheme) private var scheme
-
-    private var pillLineColor: Color {
-        scheme == .dark ? Color(yy: YYRGBA(60, 56, 51)) : Color(yy: YYRGBA(221, 217, 209))
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Text("待确认")
-                    .font(YYUI.font(11, .medium))
-                    .foregroundStyle(YYColor.t2)
-                Text("\(count)")
-                    .font(YYUI.font(11, .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(tint.accent)
-                Image(systemName: "chevron.right")
-                    .font(YYUI.font(9, .semibold))
-                    .foregroundStyle(YYColor.t3)
-            }
-            .padding(.horizontal, YYUI.s(9))
-            .frame(height: YYUI.s(24))
-            .background(YYColor.card, in: .capsule)
-            .overlay(Capsule().strokeBorder(pillLineColor, lineWidth: 0.5))
-            .contentShape(.capsule)
-        }
-        .buttonStyle(YYPressStyle(scale: 0.97))
-    }
-}
-
 /// How far the book's lines are known: what the rules found, the model reading it, or done.
 struct DramaStatusBlock: View {
     let core: YuyueCore
     let bookID: String
     let section: UInt32
-    var openUnsure: (() -> Void)? = nil
 
     @State private var lines = 0
     @State private var known = 0

@@ -424,36 +424,6 @@ fun WordCardHost(model: ReaderModel) {
     }
 }
 
-/** 点词: over or under the word, its headword and sound, the short meaning,
- *  the phrase it was met in, then where it is from · 本书出现 N 次, and 加入生词本. */
-@Composable
-fun WordCard(model: ReaderModel, lookup: WordLookup) {
-    val density = LocalDensity.current
-    var cardHeightPx by remember { mutableIntStateOf(0) }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val maxCardHeight = (maxHeight - 68.dp).coerceAtLeast(0.dp)
-        val top = (lookup.rect?.y ?: 200.0).toFloat().dp
-        val bottom = (lookup.rect?.let { it.y + it.height } ?: 220.0).toFloat().dp
-        val measuredDp = if (cardHeightPx > 0) with(density) { cardHeightPx.toDp() } else 210.dp
-        val minY = 56.dp
-        val maxY = (maxHeight - measuredDp - 12.dp).coerceAtLeast(minY)
-        val belowCandidate = bottom + 10.dp
-        val aboveCandidate = top - measuredDp - 10.dp
-        val placeBelow = belowCandidate <= maxY || (aboveCandidate < minY && (maxHeight - bottom) >= (top - minY))
-        val y = (if (placeBelow) belowCandidate else aboveCandidate).coerceIn(minY, maxY)
-        Box(Modifier.align(Alignment.TopCenter).offset(y = y)) {
-            WordCardBody(
-                model,
-                lookup,
-                readerHeight = this@BoxWithConstraints.maxHeight,
-                modifier = Modifier
-                    .heightIn(max = maxCardHeight)
-                    .onSizeChanged { cardHeightPx = it.height },
-            )
-        }
-    }
-}
-
 @Composable
 private fun WordCardBody(model: ReaderModel, lookup: WordLookup, readerHeight: Dp, modifier: Modifier = Modifier) {
     val tint = YY.tint

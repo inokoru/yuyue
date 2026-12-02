@@ -17,7 +17,7 @@ export interface Point {
 }
 
 export type Style = 'yellow' | 'blue' | 'pink' | 'wave' | 'underline' | 'dotted';
-export const STYLES: Style[] = ['yellow', 'blue', 'pink', 'wave', 'underline', 'dotted'];
+const STYLES: Style[] = ['yellow', 'blue', 'pink', 'wave', 'underline', 'dotted'];
 
 export interface MarkSpec {
   id: string;
@@ -148,7 +148,7 @@ const notAfter = (a: Point, b: Point): boolean => !before(b, a);
 const samePoint = (a: Point, b: Point): boolean => a.s === b.s && a.o === b.o;
 
 /** The clean text between two points, skipping ruby readings and note markers. */
-export function textBetween(start: Point, end: Point): string {
+function textBetween(start: Point, end: Point): string {
   if (!before(start, end)) return '';
   if (start.s === end.s) return sentenceText(start.s).slice(start.o, end.o);
   const blockOf = (s: number): Element | null => {

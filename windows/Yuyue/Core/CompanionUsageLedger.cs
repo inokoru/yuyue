@@ -98,16 +98,6 @@ public sealed class CompanionUsageLedger
         _days = Load();
     }
 
-    public static string SourceTitle(UsageSource s) => s switch
-    {
-        UsageSource.Drama => "广播剧认人",
-        UsageSource.Companion => "书伴问答",
-        UsageSource.Polish => "错字整理",
-        UsageSource.Recap => "前情提要",
-        UsageSource.Podcast => "播客",
-        _ => "其他",
-    };
-
     public static string SourceKey(UsageSource s) => s switch
     {
         UsageSource.Drama => "drama",

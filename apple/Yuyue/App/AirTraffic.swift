@@ -363,6 +363,7 @@ enum AirTraffic {
 
     // MARK: - Testing
 
+    #if DEBUG
     static func resetForTest(
         enabled: Bool = true,
         sink: (any AirTrafficSink)? = nil,
@@ -379,6 +380,7 @@ enum AirTraffic {
             self.ready = false
         }
     }
+    #endif
 }
 
 extension View {

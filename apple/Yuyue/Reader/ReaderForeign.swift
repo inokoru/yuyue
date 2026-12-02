@@ -154,11 +154,6 @@ struct SentenceTranslation: Equatable {
 nonisolated enum SystemDictionary {
     private static let cache = Mutex<[String: WordDefinition?]>([:])
 
-    /// Runs `define(_:)` off the main actor so DictionaryServices never stalls UI rendering.
-    @concurrent static func defineAsync(_ word: String) async -> WordDefinition? {
-        define(word)
-    }
-
     /// The first entry the system dictionaries have for `word`, cut down to one line; nil when
     /// none has it (on a Mac, Dictionary › Settings decides which are on, and in what order).
     static func define(_ word: String) -> WordDefinition? {

@@ -134,11 +134,6 @@ final class PodcastHub {
         return deskIssues.first(where: { $0.positionSec > 0 }) ?? deskIssues.first
     }
 
-    var weeklyDigestIssue: PodcastIssue? {
-        let all = deskIssues + archiveIssues
-        return all.first(where: { $0.studioKind == .weeklyDigest })
-    }
-
     /// Deduplicated union of Desk, Newsstand, and Archive issues in priority order.
     var allIssues: [PodcastIssue] {
         var seen = Set<String>()
@@ -1896,30 +1891,12 @@ nonisolated private final class PodcastVoiceCapture: @unchecked Sendable {
 // MARK: Display helpers & StudioKind UI metadata
 
 extension StudioKind {
-    var shortBadge: String {
-        switch self {
-        case .weeklyDigest: "刊"
-        case .bookGuide: "导"
-        case .roundtable: "桌"
-        case .vocabRadio: "词"
-        }
-    }
-
     var title: String {
         switch self {
         case .weeklyDigest: String(localized: "书房周刊")
         case .bookGuide: String(localized: "难书导读")
         case .roundtable: String(localized: "跨书圆桌")
         case .vocabRadio: String(localized: "生词外语")
-        }
-    }
-
-    var longTitle: String {
-        switch self {
-        case .weeklyDigest: String(localized: "本周书房周刊")
-        case .bookGuide: String(localized: "难书与论文导读")
-        case .roundtable: String(localized: "跨书圆桌")
-        case .vocabRadio: String(localized: "生词伴听外语台")
         }
     }
 

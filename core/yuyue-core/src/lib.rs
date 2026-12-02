@@ -18,7 +18,6 @@ pub mod dom;
 pub mod epub;
 pub mod error;
 pub mod export;
-pub mod feedback;
 pub mod fonts;
 pub mod footnote;
 pub mod forced;

@@ -23,12 +23,6 @@ public sealed class ReaderMessage
     [JsonPropertyName("pageCount")]
     public int? PageCount { get; set; }
 
-    [JsonPropertyName("pageWidth")]
-    public double? PageWidth { get; set; }
-
-    [JsonPropertyName("pageHeight")]
-    public double? PageHeight { get; set; }
-
     [JsonPropertyName("sentencePages")]
     public int[]? SentencePages { get; set; }
 
@@ -136,18 +130,6 @@ public sealed class ReaderLink
 
     [JsonPropertyName("external")]
     public string? External { get; set; }
-
-    [JsonPropertyName("note")]
-    public ReaderNoteRef? Note { get; set; }
-}
-
-public sealed class ReaderNoteRef
-{
-    [JsonPropertyName("label")]
-    public string Label { get; set; } = "";
-
-    [JsonPropertyName("before")]
-    public string Before { get; set; } = "";
 }
 
 public sealed class ReaderPoint

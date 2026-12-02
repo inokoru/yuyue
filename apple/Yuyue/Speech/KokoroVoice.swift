@@ -17,7 +17,6 @@ import YuyueCore
 nonisolated enum KokoroModel {
     static let engine = "kokoro-v1_1-1"
     static let folderName = "kokoro-v1_1-1"
-    static let archiveName = "kokoro-v1_1-1.zip"
     static let bundleURL = URL(string: "https://github.com/inokoru/yuyue/releases/download/models-1/kokoro-v1_1-1.zip")!
     static let bundleDigest = "0fb9a0af735001f293549bfcf096c0a2e834472b419ecdbbd1d83531c3b791a3"
     static let bundleBytes: Int64 = 131_005_940
@@ -135,8 +134,6 @@ nonisolated enum KokoroModel {
         guard norm > 1e-6 else { return [] }
         return acc.map { $0 / norm }
     }
-
-    static var totalVoices: Int { fallbackSpeakers.count }
 
     static func allSpeakers() -> [KokoroSpeaker] {
         if let ctx = LiveVoiceModel.context {

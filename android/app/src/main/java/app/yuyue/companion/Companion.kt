@@ -306,7 +306,6 @@ object CompanionUsage {
     private const val K_TIER_ROUTING = "companion.cost.tierRouting"
     private const val K_DAILY_TOKEN_LIMIT = "companion.cost.dailyTokenLimit"
     private const val K_DAILY_TTS_LIMIT = "companion.cost.dailyTtsCharLimit"
-    private const val K_CLOUD_SAVE_NARRATOR = "drama.cost.cloudSaveNarrator"
 
     var tierRoutingEnabled: Boolean
         get() = Prefs.bool(K_TIER_ROUTING, true)
@@ -319,10 +318,6 @@ object CompanionUsage {
     var dailyTtsCharLimit: Int
         get() = Prefs.shared.getInt(K_DAILY_TTS_LIMIT, 0)
         set(v) { Prefs.shared.edit().putInt(K_DAILY_TTS_LIMIT, v.coerceAtLeast(0)).apply() }
-
-    var cloudSaveNarrator: Boolean
-        get() = Prefs.bool(K_CLOUD_SAVE_NARRATOR, true)
-        set(v) = Prefs.set(K_CLOUD_SAVE_NARRATOR, v)
 
     private fun dateKey(cal: java.util.Calendar = java.util.Calendar.getInstance()): String =
         "%04d-%02d-%02d".format(java.util.Locale.ROOT, cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH) + 1, cal.get(java.util.Calendar.DAY_OF_MONTH))

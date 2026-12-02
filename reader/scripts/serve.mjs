@@ -36,7 +36,7 @@ const TYPES = {
 
 const ATTRS = ['paper', 'mode', 'paging', 'justify', 'indent', 'compress', 'motion', 'tint'];
 const VARS = { fs: ['--yy-fs', 'px'], lh: ['--yy-lh', ''], ps: ['--yy-ps', 'em'], margin: ['--yy-margin', 'px'], top: ['--yy-top', 'px'], bottom: ['--yy-bottom', 'px'], cols: ['--yy-cols', ''] };
-const FONTS = { sans: 'var(--yy-sans)', serif: 'var(--yy-serif)', kai: 'var(--yy-kai)', mono: 'var(--yy-mono)' };
+const FONTS = { sans: 'var(--yy-sans)', serif: 'var(--yy-serif)', kai: 'var(--yy-kaiti)', wenkai: 'var(--yy-wenkai)', mono: 'var(--yy-mono)' };
 
 /** Rewrites the <html> start tag the way core assembles a document for the current settings. */
 export function withSettings(html, q) {

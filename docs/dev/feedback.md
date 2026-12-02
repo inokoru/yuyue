@@ -10,8 +10,6 @@ Windows                      ──┘      └─ 仅开发者后台可见，�
 Apple (MetricKit, iOS / macOS) ──▶ AirFeedback 崩溃上报（MetricKit 自动采集 + dSYM 符号化 + App Attest）
 ```
 
-> 仓库中的 `feedback/` 目录（旧版 `ntfy.sh → Cloudflare Worker → GitHub Actions → 公开 Issue` 中转脚本）目前处于**未启用状态**，保留在仓库中仅供将来需要恢复公开中转方案时参考。
-
 ## 各平台实现
 
 | 平台 | 反馈表单与客户端 | 崩溃上报 | 说明 |

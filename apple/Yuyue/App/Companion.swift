@@ -111,8 +111,6 @@ struct CompanionProvider: Hashable, Identifiable {
     /// Its logo in the asset catalogue (`scripts/provider-icons.py`); the user's own have none.
     var logo: String? { isCustom || kind == .apple ? nil : "provider-\(id)" }
 
-    var modelHint: String { defaultModel.isEmpty ? String(localized: "比如 qwen3:8b") : defaultModel }
-
     var urlHint: String {
         if let defaultURL { return defaultURL.absoluteString }
         if id == "magpie" { return String(localized: "比如 http://192.168.1.5:3425/v1") }

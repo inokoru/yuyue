@@ -1187,16 +1187,6 @@ final class ReaderPager: PlatformView {
         slots.forEach(sendLooking)
     }
 
-    /// 有声书: an amber line beside the paragraphs of sentences first…last, for a stretch the
-    /// recording doesn't line up with.
-    private var flag: (section: UInt32, first: Int, last: Int)?
-
-    func setFlag(section: UInt32, first: Int, last: Int) {
-        if let flag, flag == (section, first, last) { return }
-        flag = (section, first, last)
-        slots.forEach(sendFlag)
-    }
-
     /// 有声书: by section, the sentences the recording doesn't read, shown a shade lighter.
     private var unread: [UInt32: [Int]] = [:]
 
@@ -1210,12 +1200,6 @@ final class ReaderPager: PlatformView {
         guard let section = page.section else { return }
         guard let list = unread[section], !list.isEmpty else { return page.call("yy.setUnread(null)") }
         page.call("yy.setUnread(l, t)", ["l": list, "t": String(localized: "录音里没念")])
-    }
-
-    private func sendFlag(to page: SectionPage) {
-        guard page.section != nil else { return }
-        guard let flag, page.section == flag.section else { return page.call("yy.setFlag(null)") }
-        page.call("yy.setFlag(a, b)", ["a": flag.first, "b": flag.last])
     }
 
     /// 译 on or off, and whether to hide original source paragraphs (仅译文).
@@ -1242,17 +1226,12 @@ final class ReaderPager: PlatformView {
         }
     }
 
-    func clearTranslatedCache() {
-        translated.removeAll()
-    }
-
     private func sendForeign(to page: SectionPage) {
         guard page.section != nil else { return }
         page.call("yy.setLookup(on)", ["on": lookup])
         if !vocab.isEmpty { page.call("yy.setVocab(w)", ["w": vocab]) }
         sendGlosses(to: page)
         sendLooking(to: page)
-        sendFlag(to: page)
         sendUnread(to: page)
         if translating, page === current { translate(page) }
     }

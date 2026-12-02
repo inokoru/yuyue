@@ -62,9 +62,6 @@ object AppLanguage {
         }
     }
 
-    /** Whether the system itself speaks Chinese, under any choice of ours. */
-    fun systemChinese(context: Context): Boolean = systemLanguage(context) != EN
-
     /** The language the words are in: what was chosen, or the system's. */
     fun effective(context: Context): String {
         if (Build.VERSION.SDK_INT >= 33) {

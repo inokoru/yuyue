@@ -1899,10 +1899,6 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         }
     }
 
-    fun clearTranslatedCache() {
-        translated.clear()
-    }
-
     private fun translate(page: SectionPage) {
         val section = page.section ?: return
         translated[section]?.let { done ->

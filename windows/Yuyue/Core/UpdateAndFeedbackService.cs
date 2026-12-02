@@ -74,22 +74,16 @@ public sealed class UpdateAndFeedbackService
     public Release[] OfferNotes { get; private set; } = [];
     public event Action? StateChanged;
 
-    public void NotifyStateChanged() => StateChanged?.Invoke();
-
     public static string ResolvePreferredRepoUrl() =>
         Yuyue.Speech.ModelDownload.PrefersChinaMirror()
             ? $"https://cnb.cool/{RepoSlug}"
             : $"https://github.com/{RepoSlug}";
-
-    public string GetPreferredRepoUrl() => ResolvePreferredRepoUrl();
 
     public string GetPreferredReleasesUrl(bool latest = false) =>
         Yuyue.Speech.ModelDownload.PrefersChinaMirror()
             ? $"https://cnb.cool/{RepoSlug}/-/releases"
             : (latest ? $"https://github.com/{RepoSlug}/releases/latest" : $"https://github.com/{RepoSlug}/releases");
 
-    public bool IsOfferSuppressed =>
-        LatestOffer is not null && !HasUnreadBadge;
     public bool HasUnreadBadge =>
         LatestOffer is not null &&
         LatestOffer.Version != _library.Prefs.UpdateSkippedVersion &&
@@ -691,19 +685,6 @@ public sealed class UpdateAndFeedbackService
                 _ = Launcher.LaunchUriAsync(new Uri(url));
             }
         }
-    }
-
-    /// <summary>1-based release ordinal (oldest = 1) for <paramref name="version"/> in a newest-first changelog.</summary>
-    public static int? ResolveEdition(string version, Release[] releases)
-    {
-        if (releases.Length == 0) return null;
-        for (int i = 0; i < releases.Length; i++)
-        {
-            if (releases[i].Version == version) return releases.Length - i;
-        }
-        if (YuyueCoreMethods.CompareVersions(version, releases[0].Version) > 0)
-            return releases.Length + 1;
-        return null;
     }
 
     public async Task ShowChangelogSheetAsync(XamlRoot xamlRoot)

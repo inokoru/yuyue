@@ -8,7 +8,6 @@ struct WordCard: View {
     let model: ReaderModel
     let lookup: WordLookup
     let readerHeight: CGFloat
-    private let tint = YYTint.standard
     /// 完整释义 of an MDict entry, open under the short meaning.
     @AppStorage(ForeignPrefs.definitionTallKey) private var definitionTall = false
 

@@ -113,14 +113,14 @@ pub struct ClipCheck {
 
 /// What this voice usually measures: similarity mean and spread over its clips, and seconds a
 /// character.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, uniffi::Record)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VoiceNorm {
     pub sim_mean: f32,
     pub sim_sd: f32,
     pub sec_per_char: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClipVerdict {
     Keep,
     Again,

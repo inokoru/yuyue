@@ -9,7 +9,6 @@ struct PhoneWordCard: View {
     let lookup: WordLookup
     let readerHeight: CGFloat
     @AppStorage(ForeignPrefs.definitionTallKey) private var definitionTall = false
-    private let tint = YYTint.standard
 
     @State private var dismissY: CGFloat = 0
 

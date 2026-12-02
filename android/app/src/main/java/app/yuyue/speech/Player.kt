@@ -577,13 +577,6 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         restartHere()
     }
 
-    /** 用户确认切换到刚下载完成的离线默认旁白。 */
-    fun acceptReadyOfflineVoice() {
-        val next = readyOfflineVoice ?: return
-        readyOfflineVoice = null
-        choose(next, language)
-    }
-
     /** 用户暂不切换，收起就绪提示并继续使用当前声音。 */
     fun dismissReadyOfflineVoice() {
         readyOfflineVoice = null

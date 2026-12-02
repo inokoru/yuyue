@@ -50,9 +50,6 @@ public static partial class L10n
         return element;
     }
 
-    public static bool IsSkipped(DependencyObject element) =>
-        element.GetValue(XamlProps.SkipProperty) is true;
-
     public static string Tr(string zh, string en) => IsEnglish ? en : IsTraditional ? ToHant(zh) : zh;
 
     /// <summary>

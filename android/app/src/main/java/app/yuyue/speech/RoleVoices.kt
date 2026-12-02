@@ -230,8 +230,6 @@ object ClonedVoices {
 
     fun find(id: String): ClonedVoice? = all().firstOrNull { it.id == id }
 
-    val engineAvailable: Boolean get() = CloudVoice.Provider.ElevenLabs.apiKey != null
-
     fun delete(v: ClonedVoice) = deleteById(v.id)
 
     fun deleteById(id: String) {

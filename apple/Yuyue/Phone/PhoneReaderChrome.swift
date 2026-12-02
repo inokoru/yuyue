@@ -1682,6 +1682,7 @@ struct PhoneMiniListenOrb: View {
     }
 }
 
+#if DEBUG
 /// The chrome over a page of 《故乡》. The sentence is a fixture; the bars are the ones the reader uses.
 /// The WebView that sets the real page is not in this picture.
 struct PhoneReaderChromeFixture: View {
@@ -1722,6 +1723,7 @@ struct PhoneReaderChromeFixture: View {
         }
     }
 }
+#endif
 
 fileprivate func readerIcon(_ name: String) -> some View {
     Image(systemName: name)

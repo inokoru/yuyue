@@ -419,7 +419,6 @@ const api = {
   markRect(id: string): { x: number; y: number; width: number; height: number } | null {
     return marks.markRect(id);
   },
-  // Not part of the contract; handy for the demo, tests and debugging from Web Inspector.
   /** The word at a point, or (given a word) its first appearance on screen, as a click there would report it. */
   wordAt(x: number | string, y?: number): foreign.WordHit | null {
     if (typeof x === 'string') {
@@ -438,6 +437,7 @@ const api = {
     }
     return foreign.wordAt(x, y || 0);
   },
+  // Not part of the contract; handy for the demo, tests and debugging from Web Inspector.
   anchor(): { s: number; offset: number; dy: number | null; page: number } | null {
     const a = anchorNow();
     return a ? { s: a.s, offset: a.offset, dy: a.dy == null ? null : a.dy, page: L.pageOfAnchor(a) } : null;

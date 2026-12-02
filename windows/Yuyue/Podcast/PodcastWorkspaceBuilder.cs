@@ -778,22 +778,6 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         rightHost.Children.Add(addShowBtn);
     }
 
-    private void ToggleDrawer(string tab)
-    {
-        if (_drawerOpen && _drawerTab == tab)
-        {
-            CloseDrawer();
-        }
-        else
-        {
-            StopDrawerAudioPreviews();
-            _drawerTab = tab;
-            _drawerOpen = true;
-            if (tab is "clips" or "later") _hasNewClipDot = false;
-        }
-        _shelf.RefreshCurrentSubPage();
-    }
-
     private void OpenDrawer(string tab, string? focusClipId = null)
     {
         StopDrawerAudioPreviews();

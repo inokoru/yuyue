@@ -132,7 +132,6 @@ fixtures/      测试书籍、跨端共享用例（conformance）与旧版书库
 scripts/       开发、多端一致性审计、快照与打包发布脚本
 docs/          功能对照表（parity.yaml）、截图与开发/测试文档（docs/dev/）
 e2e/ & tests/  基于 Midscene 的跨端主线与 Windows 正式版视觉 E2E 套件
-feedback/      旧版反馈中转脚本（已停用保留，当前反馈方案见 docs/dev/feedback.md）
 web/           静态介绍页、下载页与隐私说明
 ```
 

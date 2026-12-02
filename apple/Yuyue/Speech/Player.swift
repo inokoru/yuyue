@@ -882,13 +882,6 @@ final class Player {
         }
     }
 
-    /// 用户确认切换到刚下载完成的离线默认旁白。
-    func acceptReadyOfflineVoice() {
-        guard let next = readyOfflineVoice else { return }
-        readyOfflineVoice = nil
-        choose(next, for: language)
-    }
-
     /// 用户暂不切换，收起就绪提示并继续使用当前声音。
     func dismissReadyOfflineVoice() {
         readyOfflineVoice = nil

@@ -20,7 +20,7 @@ pub const TAIL: f64 = 0.25;
 pub const SNAP: f64 = 0.15;
 
 /// A window to align: these sentences, this stretch of recording.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AlignWindow {
     pub from: f64,
     pub to: f64,
@@ -29,7 +29,7 @@ pub struct AlignWindow {
 }
 
 /// A pause between speech (from the speech finder), seconds.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, uniffi::Record)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SpeechPause {
     pub t0: f64,
     pub t1: f64,

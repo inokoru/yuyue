@@ -143,7 +143,6 @@ struct SettingsInspector: View {
     @Binding var searchOpen: Bool
     @State private var reader = ReaderSettings.standard
     @AppStorage("settings.inspectorWidth") private var preferredWidth = 304.0
-    private var log: SettingsLog { SettingsLog.shared }
 
     init(page: SettingsPage, library: Library, windowWidth: CGFloat = 1020, searchOpen: Binding<Bool> = .constant(false)) {
         self.page = page

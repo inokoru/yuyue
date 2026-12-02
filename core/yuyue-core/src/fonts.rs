@@ -10,9 +10,7 @@
 
 use std::path::Path;
 
-use crate::document::Font;
-
-/// The look a face belongs to, for 字样册's groups and for the built-in face it falls back to.
+/// The look a face belongs to, for 字样册's groups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum FontKind {
     Song,
@@ -20,17 +18,6 @@ pub enum FontKind {
     Hei,
     Fang,
     Hand,
-}
-
-impl FontKind {
-    /// The built-in face a page uses until (or instead of) this one.
-    pub fn fallback(self) -> Font {
-        match self {
-            FontKind::Song | FontKind::Fang => Font::Serif,
-            FontKind::Kai | FontKind::Hand => Font::Kai,
-            FontKind::Hei => Font::Sans,
-        }
-    }
 }
 
 /// One file of a downloadable face.

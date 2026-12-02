@@ -21,8 +21,6 @@ export interface BubbleLine {
   avatar: string;
   color: string;
   right: boolean;
-  /** A line nobody is sure of: the two people it most likely is, offered on the bubble. */
-  choices?: string[];
 }
 
 let original: string | null = null;
@@ -260,17 +258,13 @@ function rebuild(block: HTMLElement, lines: { l: BubbleLine; i: number }[]): voi
   block.replaceWith(...out);
 }
 
-/** Lays the section out as bubbles for `lines`, or (null) puts it back as it came. Returns
- *  whether anything changed. */
-/** What a click on a bubble means: its avatar (who says it), or one of the names it offers. */
+/** What a click on a bubble means: its avatar or speaker header (who says it). */
 export function bubbleHit(target: Element | null): { line: number; choice: string | null } | null {
   if (!target || !target.closest) return null;
   const q = target.closest('.yy-bq');
   if (!q) return null;
   const line = Number(q.getAttribute('data-yy-line'));
   if (!isFinite(line)) return null;
-  const ch = target.closest('.yy-bq-ch');
-  if (ch) return { line, choice: ch.getAttribute('data-yy-who') || '' };
   if (target.closest('.yy-bq-av') || target.closest('.yy-bq-who')) return { line, choice: null };
   return null;
 }

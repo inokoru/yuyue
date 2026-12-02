@@ -14,7 +14,7 @@ import { translationBlockOf } from './foreign';
 import { fragmentsOf, pageOfRect, state } from './layout';
 import { Highlight as HighlightCtor, lineBoxes, registry, textNodes } from './marks';
 
-export type InkStyle = 'text' | 'fill' | 'sweep' | 'focus' | 'line';
+type InkStyle = 'text' | 'fill' | 'sweep' | 'focus' | 'line';
 
 interface Bar {
   el: HTMLElement;
@@ -74,7 +74,7 @@ function wantsReadText(style: InkStyle): boolean {
   return false;
 }
 
-export function elapsed(): number {
+function elapsed(): number {
   const e = playing ? base + (now() - at) : base;
   return Math.max(0, Math.min(total, e));
 }
@@ -654,11 +654,6 @@ export function setPlaying(p: boolean): void {
   schedule();
   if (words.length) showWord();
   if (wantsReadText(currentStyle)) showReadText();
-}
-
-/** Builds the active highlight again on the sentence's new fragments, after the content was rebuilt (气泡). */
-export function rebuild(): void {
-  if (active != null) build(active, total, elapsed(), playing, lastWords, false, pending);
 }
 
 /** After a relayout or a paper/motion/style change: same sentence and timing, new geometry. */

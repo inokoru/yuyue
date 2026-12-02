@@ -1058,24 +1058,6 @@ struct ChapterBar: View {
     }
 }
 
-/// A thin line, filled as far as the book has got.
-struct RecordProgressLine: View {
-    let value: Double
-    var height: CGFloat = 3
-
-    var body: some View {
-        GeometryReader { g in
-            ZStack(alignment: .leading) {
-                Capsule().fill(YYColor.line)
-                Capsule().fill(YYTint.standard.fill).frame(width: max(height, g.size.width * min(1, value)))
-            }
-        }
-        .frame(height: height)
-        .accessibilityElement()
-        .accessibilityValue("\(Int((value * 100).rounded()))%")
-    }
-}
-
 /// The buttons on 书: the main one the theme's wash with its colour, the other warm white.
 /// Rounded squares, not pills.
 struct RecordButton: ButtonStyle {

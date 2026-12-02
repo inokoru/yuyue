@@ -9,7 +9,7 @@
 import { log } from './bridge';
 import * as continuous from './continuous';
 
-export type Mode = 'paginated' | 'scrolled';
+type Mode = 'paginated' | 'scrolled';
 
 export const state = {
   W: 0,
@@ -77,11 +77,11 @@ function cssPx(name: string, fallback: number): number {
   return isFinite(v) ? v : fallback;
 }
 
-export function margin(): number {
+function margin(): number {
   return cssPx('--yy-margin', 24);
 }
 
-export function topInset(): number {
+function topInset(): number {
   return cssPx('--yy-top', 56);
 }
 
@@ -187,7 +187,7 @@ function visibleRects(el: Element): ClientRect[] {
 }
 
 /** One pass over all sentence fragments' line boxes. */
-export function computeGeometry(): void {
+function computeGeometry(): void {
   const n = state.pageCount;
   const sp: number[] = [];
   const pf: number[] = [];
@@ -300,7 +300,7 @@ export function prevPage(animated: boolean): boolean {
 
 /** Scrolled mode: the strip of the viewport text is read in, between the top and bottom insets
  *  (native floats its bars and controls over the rest). Viewport coordinates. */
-export function band(): { top: number; bottom: number } {
+function band(): { top: number; bottom: number } {
   const H = state.H || window.innerHeight;
   const top = topInset();
   const bottom = H - cssPx('--yy-bottom', 88);

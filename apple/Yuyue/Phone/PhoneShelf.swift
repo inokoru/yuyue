@@ -1317,6 +1317,7 @@ struct PhoneShelfWays: View {
     }
 }
 
+#if DEBUG
 /// One book on the shelf when it has no cover file yet: the plate, the name, the line under it.
 struct PhoneShelfBookCell: View {
     var title: String
@@ -1340,6 +1341,7 @@ struct PhoneShelfBookCell: View {
         }
     }
 }
+#endif
 
 /// What floats up when a book is pressed: the cover a size smaller, the title, and how far —
 /// a thin line and how long is left, not a percentage.

@@ -187,7 +187,6 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     /** 译: 原文 / 译文对照 / 仅译文. */
     var translateMode by mutableStateOf(TranslateMode.OFF)
     var lastActiveTranslateMode = TranslateMode.BILINGUAL
-    val translateShown: Boolean get() = translateMode != TranslateMode.OFF
     var translateFailure: String? = null
     /** 双击一句只翻这一句. */
     var translatingSentence by mutableStateOf<String?>(null)

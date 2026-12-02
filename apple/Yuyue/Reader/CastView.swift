@@ -124,7 +124,7 @@ struct CastSheet: View {
 
     private var list: some View {
         CastListPage {
-            DramaStatusBlock(core: core, bookID: bookID, section: section) { path.append(.unsure) }
+            DramaStatusBlock(core: core, bookID: bookID, section: section)
                 .padding(.top, YYUI.s(12))
             if !suggestions.isEmpty {
                 YYGroup {
@@ -927,7 +927,7 @@ struct CastPanel: View {
                 }
                 ScrollView {
                     VStack(spacing: 10) {
-                        DramaStatusBlock(core: model.core, bookID: model.bookID, section: section) { unsure = true }
+                        DramaStatusBlock(core: model.core, bookID: model.bookID, section: section)
                         if !suggestions.isEmpty {
                             YYGroup {
                                 ForEach(suggestions.prefix(2), id: \.b) { s in

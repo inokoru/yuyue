@@ -8,7 +8,7 @@
 
 import { Highlight, lineBoxes, Point, rangeOf, registry } from './marks';
 
-export interface ColorSpanSpec {
+interface ColorSpanSpec {
   start: Point;
   end: Point;
 }

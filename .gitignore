@@ -28,8 +28,6 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
-android/feedback.properties
-apple/Config/Feedback.local.xcconfig
 __pycache__/
 android/app/src/main/jniLibs/
 android/app/src/main/java/uniffi/
@@ -52,8 +50,6 @@ android/keystore.properties
 /skills-lock.json
 /docs/test/
 /docs/dev/walkthrough-2026-11-22.md
-/feedback/relay/kaneo_import.py
-/feedback/relay/com.yuyue.feedback-kaneo.plist.example
 /scripts/voice-lab/audition.py
 /scripts/align-bench/
 /scripts/actor-server/
@@ -61,7 +57,6 @@ android/keystore.properties
 /scripts/drama-gold/
 
 # Windows
-windows/feedback.props
 windows/Yuyue/bin/
 windows/Yuyue/obj/
 windows/Yuyue.Tests/bin/

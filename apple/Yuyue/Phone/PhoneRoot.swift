@@ -24,7 +24,6 @@ struct PhoneRoot: View {
     @Environment(\.colorScheme) private var scheme
     private var tint: YYTint { YYTint.all.first { $0.id == tintID } ?? .byDefault }
     private var navConfig: BottomNavConfig { BottomNavPrefs.config(tabsRaw: rawTabs, hiddenShelfRaw: rawHiddenShelfSubs) }
-    private var navTabs: [PhoneTab] { navConfig.tabs }
 
     init(library: Library) {
         self.library = library

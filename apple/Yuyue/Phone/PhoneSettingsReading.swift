@@ -321,12 +321,6 @@ struct PhoneAppearance: View {
         }
     }
 
-    /// `.gl`: the small grey name over a group.
-    /// The Mac's small heading over a card.
-    private func groupLabel(_ text: String) -> some View {
-        PhoneSettingsHeading(text).padding(.top, -YYUI.s(10))
-    }
-
     /// A little page in light, dark, or both split down a slant; the chosen one ringed.
     private func modeTile(_ m: AppAppearance) -> some View {
         let on = m == mode

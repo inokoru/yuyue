@@ -83,7 +83,6 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private CancellationTokenSource? _translateCts;
     private CancellationTokenSource? _sentenceTransCts;
     private bool _dictFullExpanded;
-    private bool _dictWebReady;
     private SyncMap? _pairedMap;
     private string? _pairedAudioBookId;
 

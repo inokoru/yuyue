@@ -920,8 +920,6 @@ public sealed class CompanionClient
         catch { }
     }
 
-    private void StoreCachedQa(string bookId, string key, CompanionAnswer ans) => SaveCachedQa(bookId, key, ans);
-
     internal static CompanionAnswer? ParseCachedQaJson(string json, string key)
     {
         if (string.IsNullOrWhiteSpace(json)) return null;
@@ -1098,18 +1096,6 @@ public sealed class CompanionClient
         }
 
         return new CompanionAnswer(text, sources, notYet, next, string.IsNullOrEmpty(label) ? null : label, parsedContext);
-    }
-
-    public async Task<string> AskBookAsync(
-        string bookId,
-        string bookTitle,
-        uint currentSection,
-        string question,
-        string? selectedQuote = null,
-        bool wholeBook = false)
-    {
-        var ans = await AskBookStructuredAsync(bookId, bookTitle, currentSection, int.MaxValue / 2, question, selectedQuote, wholeBook);
-        return ans.Text;
     }
 
     /// <summary>

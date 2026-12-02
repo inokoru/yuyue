@@ -26,16 +26,6 @@ pub enum CardStyle {
 }
 
 impl CardStyle {
-    pub const ALL: [CardStyle; 7] = [
-        CardStyle::Neutral,
-        CardStyle::Joy,
-        CardStyle::Anger,
-        CardStyle::Sad,
-        CardStyle::Tense,
-        CardStyle::Soft,
-        CardStyle::Shout,
-    ];
-
     pub fn as_str(self) -> &'static str {
         match self {
             CardStyle::Neutral => "neutral",

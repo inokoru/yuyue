@@ -8,34 +8,6 @@ import YuyueCore
 /// - Borderless warm-paper primary pills (`tint.soft` fill + `tint.accent` ink, zero harsh outline).
 /// - Refined Songti / Georgia medium-weight editorial typography.
 enum PodcastStyle {
-    /// Paper typographic cover surface (`#EFECE4` in light mode, warm charcoal in dark mode).
-    static func paperCover(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(yy: YYRGBA(44, 42, 39)) : Color(yy: YYRGBA(239, 236, 228))
-    }
-
-    /// Subtle inner cover hairline (`rgba(42,43,46,.10)` in light mode).
-    static func paperCoverBorder(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.08) : Color(yy: YYRGBA(42, 43, 46, 0.10))
-    }
-
-    /// Studio 3-entry character badges (`导`, `桌`, `词`).
-    static func studioBadgeColors(for kind: StudioKind, scheme: ColorScheme) -> (bg: Color, fg: Color) {
-        if scheme == .dark {
-            switch kind {
-            case .bookGuide: return (Color(yy: YYRGBA(45, 74, 110, 0.28)), Color(yy: YYRGBA(150, 190, 232)))
-            case .roundtable: return (Color(yy: YYRGBA(70, 96, 65, 0.28)), Color(yy: YYRGBA(168, 206, 160)))
-            case .vocabRadio: return (Color(yy: YYRGBA(93, 76, 122, 0.28)), Color(yy: YYRGBA(196, 180, 228)))
-            case .weeklyDigest: return (YYTint.standard.soft, YYTint.standard.accent)
-            }
-        }
-        switch kind {
-        case .bookGuide: return (Color(yy: YYRGBA(230, 237, 244)), Color(yy: YYRGBA(45, 74, 110)))
-        case .roundtable: return (Color(yy: YYRGBA(232, 239, 229)), Color(yy: YYRGBA(70, 96, 65)))
-        case .vocabRadio: return (Color(yy: YYRGBA(238, 234, 245)), Color(yy: YYRGBA(93, 76, 122)))
-        case .weeklyDigest: return (YYTint.standard.soft, YYTint.standard.accent)
-        }
-    }
-
     /// Warm inner book-leaf surface inside stationery cards (`#FAF8F3` in light, muted charcoal in dark).
     static func leafSurface(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(yy: YYRGBA(28, 27, 24)) : Color(yy: YYRGBA(250, 248, 243))
