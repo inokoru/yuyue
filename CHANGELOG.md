@@ -7,20 +7,28 @@ Each version has a section, newest first. The app's changelog page and update no
 ## 0.2.0 · 2026-12-02
 
 ### zh
-- 仿真翻页与平板双页阅读：全端（iOS / Android / macOS / Windows）新增物理曲面「仿真翻页」，支持手势拖拽、点击与键盘翻页、双页对开与连续快翻加速；平板与折叠屏新增横屏双页对开阅读（iPadOS / Android）。
-- 逐句朗读、3 倍速与随声高亮：全端新增「逐句朗读」步进模式（读完一句停下，点句或按键切到下一句，macOS 顶部提示条可随时开关），听书与朗读倍速上限提升至 3.0x；新增 6 种随人声推进的朗读高亮样式（文字变色、逐字染色、柔光底色、流光扫读、聚光专注、经典墨线）及自选配色与实时预览；加速 Kokoro 离线推理并修复跳句残留、Android MultiTTS 卡顿与 AudioTrack 死锁。
-- S3 云同步与繁體中文：全端新增兼容 S3（SigV4）协议的对象存储云同步，WebDAV 与 S3 默认同步目录统一改为 `yuyue`；新增全端繁體中文界面与全书库简繁转换。
-- 界面定制、配色规则与排版优化：新增文字配色规则并与替换规则整合为统一规则工作室；全端新增独立「界面字体」、5 档离散字号调节（移动端支持跟随系统）与正文字重调节；改进无缝滚动、封面显示与首行缩进，词典完整释义默认可展开切换并支持高度限制。
-- 划线、笔记与 AI 书伴：阅读页划线新增首尾拖拽手柄精确调范围，并支持编辑与复制书籍笔记；macOS 与 Windows 统一为专注式想法编辑器；AI 书伴新增全局提示词与 Token 用量统计；Windows 持续打磨工作室、笔记、书伴与关于页 Fluent 2 界面，全端关于页新增 GitHub Star 入口。
-- 安装包瘦身与性能提升：Android 改为分架构发布（`arm64-v8a` / `armeabi-v7a` / 通用版），主流机型安装包缩小约 72%，应用内自更新自动匹配本机架构；全端缓存全书词频并异步查词，优化书库、书内搜索、排版批处理与有声书性能。
+- 仿真翻页与双页阅读：全端新增像翻纸书一样的「仿真」翻页效果，支持手指拖着翻、连点快翻；iPad 和 Android 平板、折叠屏横屏时支持双页对开阅读。
+- 朗读更跟手、高亮更好看：新增「逐句朗读」模式，读完一句自动停下，点一句读一句（学外语或精读更方便）；倍速最高可调到 3 倍；新增文字变色、逐字染色、柔光底色、流光扫读、聚光专注、经典墨线 6 种朗读高亮样式，还能自选颜色并实时预览。
+- 离线朗读更稳更快：加快本机离线声音的生成速度，切句时不再把上一句残音读完；修复 Android 上使用系统语音或第三方语音引擎时偶尔卡住没声音的问题。
+- 繁體中文与全书简繁转换：全端界面支持繁體中文，书库里的中文书也能一键在简体和繁体之间切换阅读。
+- 新增 S3 云同步：除了 iCloud、WebDAV 和 Google Drive，现在全端也能用 S3 兼容云存储同步进度、笔记和设置（默认目录统一改为 `yuyue`，避开部分网盘对中文文件夹的兼容问题）。
+- 界面字体、字号、字重与配色规则：全端可以单独设置应用界面字体和 5 档文字大小，正文新增字重调节；新增文字配色规则（比如给特定人名、对话或关键词自动上色），和替换规则合在一起管理；词典完整释义默认展开并可收起。
+- 划线与笔记更好用：划线后可以直接拖动首尾圆点调整选区范围，不用删了重划；书籍笔记支持随时修改和复制；Mac 与 Windows 写想法时改用更安静的专注编辑界面。
+- AI 书伴更顺手：支持写一条全局提示词（固定你的提问偏好），也能在设置里查看用了多少额度。
+- Android 安装包大幅瘦身：按手机芯片分别提供安装包，常见机型下载体积缩小约 70%，应用内更新会自动匹配适合你手机的版本。
+- 更流畅的阅读与查词：优化翻页、书架打开、书内搜索和点词查字的速度，大部头书里点词不再卡顿。
 
 ### en
-- Realistic page curl & dual-page spreads: added physics-based curl page turns across iOS, Android, macOS, and Windows (supporting drag, tap/keyboard turns, two-page spreads, and rapid-flip speedup), plus landscape dual-page spread reading on tablets and foldables (iPadOS / Android).
-- Sentence-by-sentence TTS, 3x speed & voice-tracked highlights: added step-by-sentence read-aloud mode across all platforms (with a toggleable guide ribbon on macOS) and raised listening speed up to 3.0x; added 6 voice-following read-aloud highlight styles (Text Color, Karaoke, Soft Fill, Sweep, Focus, and Classic Line) with custom colors and live preview; sped up Kokoro offline synthesis and fixed skipped-sentence cancellation, Android MultiTTS stalls, and AudioTrack deadlocks.
-- S3 cloud sync & Traditional Chinese: added S3 (SigV4) object-storage sync across all platforms and unified the default WebDAV/S3 sync folder to `yuyue`; added a full Traditional Chinese UI and library-wide Simplified/Traditional book script conversion.
-- Typography, color rules & UI customization: added text color rules unified with Replace Rules Studio, independent UI font selection, 5-stop discrete UI text sizing (with Follow System on mobile), and body font weight; improved seamless scrolling, covers, and paragraph indentation, and enabled an expandable full-definition toggle with height limits.
-- Highlights, notes & Book Companion: added draggable start/end handles on reader highlights plus editing and copying of book notes; unified desktop thought editing on macOS and Windows into a focused layout; added Book Companion global prompts and token usage stats; refined Windows Fluent 2 Studio/Notes/Companion views and added a GitHub Star button to About pages across all platforms.
-- Smaller Android APKs & performance: split Android releases by ABI (`arm64-v8a` / `armeabi-v7a` / universal), shrinking typical downloads by ~72% with ABI-aware in-app updates; cached per-book word counts asynchronously and reduced library, search, layout, and audiobook overhead.
+- Realistic page curl & two-page spreads: added paper-like curl page turns across all platforms (drag to peel, tap rapidly to flip faster), plus landscape two-page spreads on iPad and Android tablets and foldables.
+- Step-by-sentence listening, 3x speed & 6 highlight styles: added a sentence-by-sentence read-aloud mode that pauses after each sentence until you tap the next; raised playback speed up to 3x; added 6 voice-following highlight styles (Text Color, Karaoke, Soft Fill, Sweep, Focus, Classic Line) with custom colors and live preview.
+- Faster, steadier read-aloud: sped up offline voices and cut off skipped sentences immediately instead of letting old audio finish; fixed stalls when using Android system or third-party TTS engines.
+- Traditional Chinese UI & book script conversion: added a full Traditional Chinese interface and one-tap Simplified/Traditional conversion across your Chinese library.
+- S3 cloud sync: added S3-compatible cloud storage sync across all platforms alongside iCloud, WebDAV, and Google Drive, and standardized the default sync folder to `yuyue`.
+- UI font, text size, body weight & color rules: customize the app's interface font and 5 text sizes separately from book typography, adjust body font weight, and color specific names or keywords alongside Replace Rules; dictionary full definitions now expand and collapse cleanly.
+- Easier highlights & notes: drag the start and end handles to adjust any highlight without deleting it, edit and copy saved book notes, and write thoughts in a cleaner focused editor on Mac and Windows.
+- Book Companion upgrades: set a global prompt for your reading style and check usage stats in Settings.
+- Much smaller Android downloads: Android releases now ship per-device builds (~70% smaller for most phones), and in-app updates automatically pick the right one for your device.
+- Smoother reading & faster lookups: sped up word lookups, in-book search, shelf loading, and scrolling across large books.
 
 ## 0.1.10 · 2026-11-29
 
