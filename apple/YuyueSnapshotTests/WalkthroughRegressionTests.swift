@@ -1,3 +1,6 @@
+#if os(macOS)
+import AppKit
+#endif
 import AVFoundation
 import Foundation
 import SwiftUI
@@ -1343,6 +1346,145 @@ struct WalkthroughRegressionTests {
         #expect(ShelfPlace.resolveValid(.audio, foldedPlaces: folded, collectionIDs: ["c1"]) == .audio)
         #expect(ShelfPlace.resolveValid(.collection("c1"), foldedPlaces: folded, collectionIDs: ["c1"]) == .collection("c1"))
         #expect(ShelfPlace.resolveValid(.collection("gone"), foldedPlaces: folded, collectionIDs: ["c1"]) == .books)
+    }
+    #endif
+
+    #if os(macOS)
+    @MainActor @Test func macReadingCardBodyClickOpensBookWhileListenAndMoreStayIndependent() {
+        let book = BookSummary(
+            id: "three-body",
+            title: "《三体》《三体前传：球状闪电》",
+            authors: ["刘慈欣"],
+            language: "zh",
+            format: .epub,
+            coverPath: nil,
+            addedAt: 1,
+            openedAt: 2,
+            finishedAt: nil,
+            progress: 0.01,
+            status: .reading,
+            collections: [],
+            readMinutes: 3720,
+            listenMinutes: 0,
+            available: true,
+            page: 0,
+            record: false,
+            rating: nil,
+            comment: nil,
+            tags: [],
+            startedAt: nil,
+            manual: nil
+        )
+
+        var openedIntents: [Library.OpenIntent?] = []
+        var menuClicks: [CGPoint] = []
+        var rightClicks: [CGPoint] = []
+
+        let cardHeight: CGFloat = 88
+        let cardWidth: CGFloat = 316
+        let windowSize = NSSize(width: 400, height: 200)
+
+        let root = ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ReadingCard(
+                    book: book,
+                    listening: false,
+                    tinted: false,
+                    menuAt: { menuClicks.append($0) },
+                    open: { openedIntents.append($0) }
+                )
+                .frame(width: cardWidth, alignment: .leading)
+                .overlay(RightClickCatcher { rightClicks.append($0) })
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .frame(width: windowSize.width, height: windowSize.height)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: windowSize.width, height: windowSize.height),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.alphaValue = 0
+        let host = NSHostingView(rootView: root)
+        host.frame = NSRect(origin: .zero, size: windowSize)
+        window.contentView = host
+        window.orderFront(nil)
+        window.layoutIfNeeded()
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+
+        func click(cardX: CGFloat, cardYFromTop: CGFloat, right: Bool = false) {
+            let location = NSPoint(x: cardX, y: windowSize.height - cardYFromTop)
+            let downType: NSEvent.EventType = right ? .rightMouseDown : .leftMouseDown
+            let upType: NSEvent.EventType = right ? .rightMouseUp : .leftMouseUp
+            let down = NSEvent.mouseEvent(
+                with: downType,
+                location: location,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 1,
+                clickCount: 1,
+                pressure: 1
+            )!
+            let up = NSEvent.mouseEvent(
+                with: upType,
+                location: location,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime + 0.01,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 2,
+                clickCount: 1,
+                pressure: 0
+            )!
+            NSApp.postEvent(down, atStart: false)
+            NSApp.postEvent(up, atStart: false)
+            while let queued = NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: true) {
+                NSApp.sendEvent(queued)
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+        }
+
+        // Listen button (🎧) opens with .listen intent.
+        click(cardX: cardWidth - 11 - 28 - 2 - 14, cardYFromTop: cardHeight / 2)
+        #expect(openedIntents.count == 1)
+        #expect(openedIntents.last == Optional<Library.OpenIntent>.some(.listen))
+
+        // More button (···) opens the menu without opening the book.
+        click(cardX: cardWidth - 11 - 14, cardYFromTop: cardHeight / 2)
+        #expect(menuClicks.count == 1)
+        #expect(openedIntents.count == 1)
+
+        // Right-click hits RightClickCatcher without opening the book.
+        click(cardX: 140, cardYFromTop: cardHeight / 2, right: true)
+        #expect(rightClicks.count == 1)
+        #expect(openedIntents.count == 1)
+
+        // Cover click opens the book for reading (nil intent).
+        click(cardX: 34, cardYFromTop: cardHeight / 2)
+        #expect(openedIntents.count == 2)
+        #expect(openedIntents.last == Optional<Library.OpenIntent>.none)
+
+        // Title / text area click opens the book.
+        click(cardX: 140, cardYFromTop: 24)
+        #expect(openedIntents.count == 3)
+        #expect(openedIntents.last == Optional<Library.OpenIntent>.none)
+
+        // Near-top padding inside the card still opens the book (not only a narrow center strip).
+        click(cardX: 140, cardYFromTop: 8)
+        #expect(openedIntents.count == 4)
+        #expect(openedIntents.last == Optional<Library.OpenIntent>.none)
+
+        // Near-bottom area (over progress hairline) also opens the book.
+        click(cardX: 140, cardYFromTop: cardHeight - 5)
+        #expect(openedIntents.count == 5)
+        #expect(openedIntents.last == Optional<Library.OpenIntent>.none)
+
+        window.close()
     }
     #endif
 }

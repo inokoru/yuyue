@@ -1043,6 +1043,7 @@ struct MacShelfView: View {
         .overlay {
             if revealed == book.id {
                 RoundedRectangle(cornerRadius: YYRadius.block).strokeBorder(tint.accent, lineWidth: 2.5).padding(-3)
+                    .allowsHitTesting(false)
             }
         }
         .overlay(RightClickCatcher { showMenu(for: book, at: $0) })
@@ -1718,65 +1719,68 @@ struct ReadingCard: View {
         let metaColor: Color = useTint ? .white.opacity(0.68) : YYColor.t3
         let pctColor: Color = useTint ? .white.opacity(0.95) : tint.accent
 
-        return ZStack {
-            // Whole card opens the book directly (no bulky bottom "接着读" bar).
-            Button { open(audio ? .listen : nil) } label: { Color.clear }
-                .buttonStyle(.plain)
-                .accessibilityLabel("《\(book.title)》\(book.author.map { "，\($0)" } ?? "")，\(book.percent)")
-
-            HStack(spacing: 12) {
-                BookCover(book: book)
-                    .frame(width: 46, height: 64)
-                    .shadow(color: useTint ? .black.opacity(0.24) : .clear, radius: 4, y: 2)
-                    .allowsHitTesting(false)
-
-                VStack(alignment: .leading, spacing: 2.5) {
-                    Text(book.title)
-                        .font(.yy(size: 13.5, weight: .semibold))
-                        .foregroundStyle(titleColor)
-                        .lineLimit(1)
-                    if let author = book.author, !author.isEmpty {
-                        Text(author)
-                            .font(.yy(size: 11.5))
-                            .foregroundStyle(authorColor)
-                            .lineLimit(1)
-                    }
-                    macMetaLine(metaColor: metaColor, pctColor: pctColor)
-                        .padding(.top, 1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+        return HStack(spacing: 12) {
+            BookCover(book: book)
+                .frame(width: 46, height: 64)
+                .shadow(color: useTint ? .black.opacity(0.24) : .clear, radius: 4, y: 2)
                 .allowsHitTesting(false)
 
-                HStack(spacing: 2) {
-                    listenButton(useTint: useTint, tintBg: tintColors?.right ?? .clear)
-                    if let menuAt {
-                        moreButton(useTint: useTint, menuAt: menuAt)
-                    }
+            VStack(alignment: .leading, spacing: 2.5) {
+                Text(book.title)
+                    .font(.yy(size: 13.5, weight: .semibold))
+                    .foregroundStyle(titleColor)
+                    .lineLimit(1)
+                if let author = book.author, !author.isEmpty {
+                    Text(author)
+                        .font(.yy(size: 11.5))
+                        .foregroundStyle(authorColor)
+                        .lineLimit(1)
+                }
+                macMetaLine(metaColor: metaColor, pctColor: pctColor)
+                    .padding(.top, 1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .allowsHitTesting(false)
+
+            HStack(spacing: 2) {
+                listenButton(useTint: useTint, tintBg: tintColors?.right ?? .clear)
+                if let menuAt {
+                    moreButton(useTint: useTint, menuAt: menuAt)
                 }
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 11)
-            .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
         }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
         .overlay(alignment: .bottom) {
             progressHairline(useTint: useTint)
                 .padding(.horizontal, 12)
                 .allowsHitTesting(false)
         }
         .background {
-            if let colors = tintColors {
-                RoundedRectangle(cornerRadius: YYRadius.block)
-                    .fill(
-                        LinearGradient(
-                            colors: [colors.left, colors.right],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-            } else {
-                RoundedRectangle(cornerRadius: YYRadius.block)
-                    .fill(YYColor.card)
+            // Whole card opens the book directly (no bulky bottom "接着读" bar);
+            // placed in `.background` so it inherits the card's exact size inside ScrollView
+            // and wraps the opaque fill + contentShape so clicks hit everywhere outside 🎧 / ···.
+            Button { open(audio ? .listen : nil) } label: {
+                Group {
+                    if let colors = tintColors {
+                        RoundedRectangle(cornerRadius: YYRadius.block)
+                            .fill(
+                                LinearGradient(
+                                    colors: [colors.left, colors.right],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                    } else {
+                        RoundedRectangle(cornerRadius: YYRadius.block)
+                            .fill(YYColor.card)
+                    }
+                }
+                .contentShape(.rect(cornerRadius: YYRadius.block))
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("《\(book.title)》\(book.author.map { "，\($0)" } ?? "")，\(book.percent)")
         }
         .clipShape(.rect(cornerRadius: YYRadius.block))
         .overlay {
@@ -1787,6 +1791,7 @@ struct ReadingCard: View {
                         : (scheme == .dark ? Color.white.opacity(0.06) : Color(yy: YYRGBA(42, 43, 46, 0.06))),
                     lineWidth: 0.5
                 )
+                .allowsHitTesting(false)
         }
         .shadow(
             color: cardShadowColor(useTint: useTint),
