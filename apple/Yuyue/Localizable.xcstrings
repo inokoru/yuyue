@@ -80038,6 +80038,38 @@
           }
         }
       }
+    },
+    "仿真" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Curl"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仿真"
+          }
+        }
+      }
+    },
+    "滑动、覆盖、仿真或无动画" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slide, cover, curl, or no animation"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "滑動、覆蓋、仿真或無動畫"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

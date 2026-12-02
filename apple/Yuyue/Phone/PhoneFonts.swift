@@ -155,9 +155,9 @@ struct PhoneFontTiles: View {
     private func fallback(_ id: String) -> String {
         if let fallbackID { return fallbackID }
         switch shelf.kind(id) {
-        case .song, .fang: "serif"
-        case .kai, .hand: "kai"
-        case .hei: "system"
+        case .song, .fang: return "serif"
+        case .kai, .hand: return "kai"
+        case .hei: return "system"
         }
     }
 

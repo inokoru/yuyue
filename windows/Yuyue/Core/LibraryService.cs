@@ -493,9 +493,10 @@ public static class CompanionPromptsHelper
     public static void ResetDefaults(DevicePrefs prefs)
     {
         prefs.CompanionQuickPrompts = null;
-        if ((prefs.CompanionSelectionAction ?? "").StartsWith(SelectionActionPromptPrefix, StringComparison.Ordinal))
+        if (prefs.CompanionSelectionAction is { } selectionAction
+            && selectionAction.StartsWith(SelectionActionPromptPrefix, StringComparison.Ordinal))
         {
-            string pid = prefs.CompanionSelectionAction[SelectionActionPromptPrefix.Length..];
+            string pid = selectionAction[SelectionActionPromptPrefix.Length..];
             if (!CreateDefaults().Any(d => string.Equals(d.Id, pid, StringComparison.Ordinal)))
                 prefs.CompanionSelectionAction = "";
         }
