@@ -737,6 +737,10 @@ struct ListenCard: View {
     var castBook: (core: YuyueCore, bookID: String, section: UInt32)?
     /// The open book, when this card is the reader's (used for the highlight-style subpage).
     private let reader: ReaderModel?
+    /// When `ListenCard` lives inside a macOS `.popover`, callers hoist sheets onto the parent
+    /// window so AppKit doesn't attach them to the popover window.
+    private let openCast: (() -> Void)?
+    private let openVoicePicker: (() -> Void)?
     @State private var castShown = false
     @State private var voicePickerShown = false
     @State private var sleepOpen = false
@@ -746,21 +750,25 @@ struct ListenCard: View {
     @State private var dramaOn = false
     private let tint = YYTint.standard
 
-    init(model: ReaderModel) {
+    init(model: ReaderModel, openCast: (() -> Void)? = nil, openVoicePicker: (() -> Void)? = nil) {
         reader = model
         player = model.player
         _rate = Binding(get: { model.rate }, set: { model.rate = $0 })
         minutesLeft = Self.minutesLeft(model)
         listenOnly = Binding(get: { model.listenOnly }, set: { model.listenOnly = $0 })
         if let section = model.player?.spot?.section ?? model.section { castBook = (model.core, model.bookID, section) }
+        self.openCast = openCast
+        self.openVoicePicker = openVoicePicker
     }
 
-    init(player: Player?, rate: Binding<Float>, minutesLeft: Int, unit: String) {
+    init(player: Player?, rate: Binding<Float>, minutesLeft: Int, unit: String, openVoicePicker: (() -> Void)? = nil) {
         reader = nil
         self.player = player
         _rate = rate
         self.minutesLeft = minutesLeft
         self.unit = unit
+        openCast = nil
+        self.openVoicePicker = openVoicePicker
     }
 
     /// The speed track's marks.
@@ -817,16 +825,22 @@ struct ListenCard: View {
         #else
         .padding(.vertical, 14)
         .frame(width: 460)
+        // Let macOS NSPopover grow past `mainHeight` when a taller subpage (e.g. 朗读高亮) opens.
+        .fixedSize(horizontal: false, vertical: true)
         #endif
         .onDisappear { Voices.stopPreview() }
         .task(id: castShown) { countOwnVoices() }
         .task {
             #if DEBUG
             // `-debugCast 1`: the cast page straight away (with `-debugListen 1`).
-            if UserDefaults.standard.bool(forKey: "debugCast") { try? await Task.sleep(for: .seconds(0.8)); castShown = true }
+            if UserDefaults.standard.bool(forKey: "debugCast") { try? await Task.sleep(for: .seconds(0.8)); presentCast() }
             // `-debugLivePhase …`: the 准备更好的声音 row; `-debugVoicePicker 1`: the 换声音 sheet.
             if let p = UserDefaults.standard.string(forKey: "debugLivePhase") { LiveVoiceDownload.shared.debugShow(p) }
-            if UserDefaults.standard.bool(forKey: "debugVoicePicker") { try? await Task.sleep(for: .seconds(0.8)); voicePickerShown = true }
+            if UserDefaults.standard.bool(forKey: "debugVoicePicker") { try? await Task.sleep(for: .seconds(0.8)); presentVoicePicker() }
+            if UserDefaults.standard.bool(forKey: "debugListenHighlight") {
+                try? await Task.sleep(for: .seconds(0.8))
+                withAnimation(YYMotion.standard) { highlightOpen = true }
+            }
             #endif
         }
         .sheet(isPresented: $castShown) {
@@ -838,28 +852,50 @@ struct ListenCard: View {
         }
         .sheet(isPresented: $voicePickerShown) {
             if let player {
-                let lang = player.language
-                let bookLine = castBook.map { CloneVoiceView.nextBookSentence(core: $0.core, bookID: $0.bookID, section: $0.section, player: player, language: lang) }
-                VoicePickerSheet(
-                    title: String(localized: "声音"),
-                    language: lang,
-                    bookID: castBook?.bookID,
-                    selectedID: player.currentVoice(for: lang)?.id,
-                    sampleText: sample(lang),
-                    previewSentence: bookLine,
-                    sampleSource: castBook == nil ? nil : player.bookTitle,
-                    readyVoiceID: player.readyOfflineVoice?.id,
-                    // 指着试听: the sentence the book stopped on, in the voice pointed at.
-                    onPreview: { v in player.preview(v, text: bookLine.flatMap { $0.isEmpty ? nil : $0 } ?? sample(lang)) },
-                    onSelect: { v in player.choose(v, for: lang) },
-                    onClose: {
-                        voicePickerShown = false
-                        player.dismissReadyOfflineVoice()
-                    }
-                )
-                .presentationBackground(YYColor.bg)
+                Self.voicePickerSheet(player: player, castBook: castBook) {
+                    voicePickerShown = false
+                }
             }
         }
+    }
+
+    private func presentCast() {
+        if let openCast { openCast() } else { castShown = true }
+    }
+
+    private func presentVoicePicker() {
+        if let openVoicePicker { openVoicePicker() } else { voicePickerShown = true }
+    }
+
+    @ViewBuilder
+    static func voicePickerSheet(
+        player: Player,
+        castBook: (core: YuyueCore, bookID: String, section: UInt32)? = nil,
+        onClose: @escaping () -> Void
+    ) -> some View {
+        let lang = player.language
+        let fallback = VoicePickerSheet.sampleText(for: lang)
+        let bookLine = castBook.map {
+            CloneVoiceView.nextBookSentence(core: $0.core, bookID: $0.bookID, section: $0.section, player: player, language: lang)
+        }
+        VoicePickerSheet(
+            title: String(localized: "声音"),
+            language: lang,
+            bookID: castBook?.bookID,
+            selectedID: player.currentVoice(for: lang)?.id,
+            sampleText: fallback,
+            previewSentence: bookLine,
+            sampleSource: castBook == nil ? nil : player.bookTitle,
+            readyVoiceID: player.readyOfflineVoice?.id,
+            // 指着试听: the sentence the book stopped on, in the voice pointed at.
+            onPreview: { v in player.preview(v, text: bookLine.flatMap { $0.isEmpty ? nil : $0 } ?? fallback) },
+            onSelect: { v in player.choose(v, for: lang) },
+            onClose: {
+                onClose()
+                player.dismissReadyOfflineVoice()
+            }
+        )
+        .presentationBackground(YYColor.bg)
     }
 
     private var mainContent: some View {
@@ -952,7 +988,7 @@ struct ListenCard: View {
                 }
                 Tile(icon: "person.2", title: String(localized: "人物声音"),
                      detail: detailText, on: dramaOn || ownVoices > 0) {
-                    castShown = true
+                    presentCast()
                 }
                 .help("开启广播剧、给书里的人物换声音、调快慢高低")
             }
@@ -1089,7 +1125,7 @@ struct ListenCard: View {
                     .fixedSize()
                     .accessibilityLabel(previewLoading ? String(localized: "准备中") : previewPlaying ? String(localized: "停止试听") : String(localized: "试听"))
                 }
-                Button { voicePickerShown = true } label: {
+                Button { presentVoicePicker() } label: {
                     HStack(spacing: 3) {
                         if player.readyOfflineVoice != nil {
                             Circle()

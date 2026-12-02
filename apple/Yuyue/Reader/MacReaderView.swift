@@ -23,6 +23,12 @@ struct MacReaderView: View {
     @AppStorage(MacReaderBrightness.followKey) private var brightnessFollow = true
     @AppStorage(MacReaderBrightness.valueKey) private var readerBrightness = 0.72
     @AppStorage(MacReaderBrightness.eyeCareKey) private var eyeCare = false
+    private enum ListenSheet: String, Identifiable {
+        case voicePicker, cast
+        var id: String { rawValue }
+    }
+
+    @State private var listenSheet: ListenSheet?
     @State private var readyVoicePickerShown = false
     @State private var pickedReadyVoiceID: String?
     @State private var thought: Mark?
@@ -184,6 +190,32 @@ struct MacReaderView: View {
             model.player?.dismissReadyOfflineVoice()
         }) {
             readyVoicePickerSheet
+        }
+        .sheet(item: $listenSheet) { sheet in
+            switch sheet {
+            case .voicePicker:
+                if let player = model.player {
+                    let castBook = (player.spot?.section ?? model.section).map {
+                        (core: model.core, bookID: model.bookID, section: $0)
+                    }
+                    ListenCard.voicePickerSheet(player: player, castBook: castBook) {
+                        listenSheet = nil
+                    }
+                }
+            case .cast:
+                if let section = model.player?.spot?.section ?? model.section {
+                    CastSheet(
+                        core: model.core,
+                        bookID: model.bookID,
+                        section: section,
+                        player: model.player,
+                        language: model.player?.language ?? "zh"
+                    ) {
+                        listenSheet = nil
+                    }
+                    .presentationBackground(YYColor.bg)
+                }
+            }
         }
         .yySystemTranslation(presented: $translating, translator: model.translator)
         .onAppear {
@@ -894,8 +926,18 @@ struct MacReaderView: View {
             .animation(YYMotion.quick, value: hoverListen)
             .help(model.capsuleAlert?.note ?? String(localized: "听书：声音、速度、睡眠定时"))
             .popover(isPresented: $listenShown, arrowEdge: .top) {
-                ListenCard(model: model)
-                    .presentationBackground(YYColor.card)
+                ListenCard(
+                    model: model,
+                    openCast: {
+                        listenShown = false
+                        listenSheet = .cast
+                    },
+                    openVoicePicker: {
+                        listenShown = false
+                        listenSheet = .voicePicker
+                    }
+                )
+                .presentationBackground(YYColor.card)
             }
 
             Button { step(forward: false) } label: {

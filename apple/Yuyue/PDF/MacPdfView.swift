@@ -13,6 +13,7 @@ struct MacPdfView: View {
     @State private var panel: Panel?
     @State private var showShown = false
     @State private var listenShown = false
+    @State private var voicePickerShown = false
     @State private var windowWidth: CGFloat = 1040
     @AppStorage("reader.panelWidth") private var panelWidth = 320.0
     @FocusState private var searchFocused: Bool
@@ -97,6 +98,13 @@ struct MacPdfView: View {
                 model.writing = nil
             }
         }
+        .sheet(isPresented: $voicePickerShown) {
+            if let player = model.player {
+                ListenCard.voicePickerSheet(player: player) {
+                    voicePickerShown = false
+                }
+            }
+        }
         .bookFailure($model.failure, opened: model.opened)
     }
 
@@ -178,8 +186,17 @@ struct MacPdfView: View {
             }
             .help("听：声音、速度、睡眠定时")
             .popover(isPresented: $listenShown, arrowEdge: .top) {
-                ListenCard(player: player, rate: $model.rate, minutesLeft: model.minutesLeftOnPage, unit: String(localized: "页"))
-                    .presentationBackground(YYColor.card)
+                ListenCard(
+                    player: player,
+                    rate: $model.rate,
+                    minutesLeft: model.minutesLeftOnPage,
+                    unit: String(localized: "页"),
+                    openVoicePicker: {
+                        listenShown = false
+                        voicePickerShown = true
+                    }
+                )
+                .presentationBackground(YYColor.card)
             }
             Button { step(forward: false) } label: {
                 Image(systemName: "chevron.left").font(.yy(size: 13, weight: .semibold)).frame(width: 30, height: 36)
