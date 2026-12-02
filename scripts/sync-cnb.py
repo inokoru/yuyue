@@ -276,7 +276,17 @@ def upload_asset(cnb_repo: str, release_id: str, file_path: Path, token: str) ->
 
 def verify_public_urls(cnb_repo: str, tag: str, filenames: list[str], check_latest: bool) -> None:
     print("=== 验证 CNB 公开免登录直链 ===")
-    sample = [n for n in filenames if n.endswith((".dmg", ".apk", ".ipa", "update.json", "appcast.xml"))]
+    sample = [
+        n
+        for n in filenames
+        if n.endswith((".dmg", ".apk", ".ipa", "update.json", "appcast.xml"))
+        or n in {
+            "Yuyue-windows-x64-Setup.exe",
+            "Yuyue-windows-arm64-Setup.exe",
+            "windows-update-x64.json",
+            "windows-update-arm64.json",
+        }
+    ]
     for name in sample:
         url = f"{WEB_BASE}/{cnb_repo}/-/releases/download/{tag}/{name}"
         code = subprocess.run(
@@ -298,6 +308,10 @@ def verify_public_urls(cnb_repo: str, tag: str, filenames: list[str], check_late
                 "Yuyue-mac-arm64.dmg",
                 "Yuyue-mac-x86_64.dmg",
                 "Yuyue-ios-unsigned.ipa",
+                "Yuyue-windows-x64-Setup.exe",
+                "Yuyue-windows-arm64-Setup.exe",
+                "windows-update-x64.json",
+                "windows-update-arm64.json",
             }
         ]
         for name in latest_names:

@@ -1,5 +1,5 @@
-# 打包 Windows 正式版（绿色免安装 ZIP + Inno Setup 安装包 + SHA-256 校验和）。
-# 当前仅开放手动触发（workflow_dispatch），避免在 macOS/iOS/Android 发版时自动附带尚未正式对外开放的 Windows 包。
+# 打包 Windows 正式版（绿色免安装 ZIP + Inno Setup 安装包 + SHA-256 校验和 + windows-update-<arch>.json）。
+# 发版时由 scripts/publish-release.sh 自动触发并与 Mac/iOS/Android 并行构建；也可手动 workflow_dispatch 单独调试。
 name: Windows Release
 
 on:
