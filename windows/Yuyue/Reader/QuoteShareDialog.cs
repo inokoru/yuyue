@@ -62,7 +62,7 @@ public static class QuoteShareDialog
             catch { }
         }
 
-        var previewHost = new Grid { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var previewHost = UiTypography.PreserveAll(new Grid { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         var exportCanvas = new Canvas { Width = 0, Height = 0, Opacity = 0.004, IsHitTestVisible = false };
         Border currentCard = new();
 

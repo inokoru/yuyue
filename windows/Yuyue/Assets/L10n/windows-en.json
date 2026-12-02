@@ -1537,6 +1537,7 @@
   "读英文原版书或英汉双语时自动切换该声音": "Automatically switch to this voice for English or bilingual books",
   "读英文原版书或英汉双语时自动切换该音色": "Automatically switch to this voice for English or bilingual books",
   "调整…": "Customize…",
+  "调整书架、设置、弹窗与控制栏的文字大小（85%–130%）": "Adjust text size for shelf, settings, dialogs, and toolbars (85%–130%)",
   "调整书架、设置、弹窗与控制栏的文字大小（偏小 · 标准 · 偏大 · 大号 · 特大）": "Adjust UI text size across shelf, settings, dialogs, and bars (Small · Default · Medium · Large · Extra Large)",
   "调整书架、设置、弹窗与控制栏的文字大小；书页正文排版在「阅读」中设置": "Adjust text size for shelf, settings, dialogs, and toolbars; book typography lives under Reading",
   "调整书架、设置与控制栏所使用的字体，支持字样册与本机字体": "Customize the font used for shelf, settings, and toolbars, including Font Book and installed PC fonts",
