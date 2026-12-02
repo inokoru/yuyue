@@ -80134,6 +80134,22 @@
           }
         }
       }
+    },
+    "分栏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Columns"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分欄"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

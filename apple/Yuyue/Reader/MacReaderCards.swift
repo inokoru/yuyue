@@ -31,6 +31,13 @@ struct TypesetCard: View {
     static let sizes = 12.0 ... 34.0
     /// 紧 · 适中 · 松; nil is the paper's own.
     private static let spacings: [Double?] = [1.6, nil, 2.2]
+    private static var spacingItems: [(Int, String)] {
+        [
+            (0, String(localized: "紧")),
+            (1, String(localized: "适中")),
+            (2, String(localized: "松")),
+        ]
+    }
     /// 窄 · 适中 · 宽: `bodyWidth` 1.0 = narrow margin (wide text), 0.5 = balanced, 0.0 = wide margin.
     static var marginItems: [(Double, String)] {
         [
@@ -126,57 +133,67 @@ struct TypesetCard: View {
             .padding(.leading, 6).padding(.trailing, 4)
             .frame(height: 34)
             .background(YYColor.inset, in: .rect(cornerRadius: 12))
-            HStack(spacing: 8) {
-                Text("字重").font(.yy(size: 11.5)).foregroundStyle(YYColor.t2)
-                Segments(
-                    items: Self.weightItems,
-                    selection: Binding(
-                        get: { Self.normalizeWeight(model.settings.fontWeight) },
-                        set: { w in model.update { $0.fontWeight = w } }
-                    ),
-                    small: true
-                ) { w, title in
-                    Text(title)
-                        .font(.yy(size: 11, weight: Self.swiftWeight(w)))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                }
-            }
-            // 1 : 1.25.
-            HStack(spacing: 8) {
-                Segments(items: Self.spacings.enumerated().map { ($0.offset, [String(localized: "行距紧"), String(localized: "行距适中"), String(localized: "行距松")][$0.offset]) },
-                         selection: Binding(get: { Self.spacings.firstIndex(of: model.settings.lineHeight) ?? 1 },
-                                            set: { i in model.update { $0.lineHeight = Self.spacings[i] } }), small: true) { i, symbol in
-                    Image(systemName: i == 1 ? "text.justify" : "line.3.horizontal")
-                        .font(.yy(size: 12, weight: .medium))
-                        .scaleEffect(y: i == 0 ? 0.75 : i == 2 ? 1.25 : 1)
-                        .help([String(localized: "行距紧"), String(localized: "行距适中"), String(localized: "行距松")][i])
-                }
-                #if os(macOS)
-                .frame(width: (272 - 8) / 2.25)
-                #endif
-                Segments(items: [(false, String(localized: "单栏")), (true, String(localized: "双栏"))], selection: Binding(get: { twoColumns }, set: {
-                    twoColumns = $0
-                    model.pager.prefersTwoColumns = $0
-                }), small: true) { two, title in
-                    HStack(spacing: 4) {
-                        Image(systemName: two ? "book.pages" : "doc.plaintext")
-                        Text(title).lineLimit(1).minimumScaleFactor(0.5)
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
+                GridRow {
+                    Text("字重").font(.yy(size: 11.5)).foregroundStyle(YYColor.t2)
+                    Segments(
+                        items: Self.weightItems,
+                        selection: Binding(
+                            get: { Self.normalizeWeight(model.settings.fontWeight) },
+                            set: { w in model.update { $0.fontWeight = w } }
+                        ),
+                        small: true
+                    ) { w, title in
+                        Text(title)
+                            .font(.yy(size: 11, weight: Self.swiftWeight(w)))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                     }
                 }
-                .disabled(model.settings.mode == .scrolled)
-            }
-            HStack(spacing: 8) {
-                Text("边距").font(.yy(size: 11.5)).foregroundStyle(YYColor.t2)
-                Segments(
-                    items: Self.marginItems,
-                    selection: Binding(
-                        get: { Self.normalizeBodyWidth(model.settings.bodyWidth) },
-                        set: { w in model.update { $0.bodyWidth = w } }
-                    ),
-                    small: true
-                ) { _, title in
-                    Text(title).lineLimit(1)
+                GridRow {
+                    Text("行距").font(.yy(size: 11.5)).foregroundStyle(YYColor.t2)
+                    Segments(
+                        items: Self.spacingItems,
+                        selection: Binding(
+                            get: { Self.spacings.firstIndex(of: model.settings.lineHeight) ?? 1 },
+                            set: { i in model.update { $0.lineHeight = Self.spacings[i] } }
+                        ),
+                        small: true
+                    ) { _, title in
+                        Text(title).lineLimit(1)
+                    }
+                }
+                GridRow {
+                    Text("边距").font(.yy(size: 11.5)).foregroundStyle(YYColor.t2)
+                    Segments(
+                        items: Self.marginItems,
+                        selection: Binding(
+                            get: { Self.normalizeBodyWidth(model.settings.bodyWidth) },
+                            set: { w in model.update { $0.bodyWidth = w } }
+                        ),
+                        small: true
+                    ) { _, title in
+                        Text(title).lineLimit(1)
+                    }
+                }
+                if showsColumnToggle {
+                    GridRow {
+                        Text("分栏").font(.yy(size: 11.5)).foregroundStyle(YYColor.t2)
+                        Segments(
+                            items: [(false, String(localized: "单栏")), (true, String(localized: "双栏"))],
+                            selection: Binding(get: { twoColumns }, set: {
+                                twoColumns = $0
+                                model.pager.prefersTwoColumns = $0
+                            }),
+                            small: true
+                        ) { two, title in
+                            HStack(spacing: 4) {
+                                Image(systemName: two ? "book.pages" : "doc.plaintext")
+                                Text(title).lineLimit(1).minimumScaleFactor(0.7)
+                            }
+                        }
+                        .disabled(model.settings.mode == .scrolled)
+                    }
                 }
             }
             VStack(spacing: 0) {
@@ -201,6 +218,16 @@ struct TypesetCard: View {
             }
             .padding(.horizontal, -2)
         }
+    }
+
+    private var showsColumnToggle: Bool {
+        guard model.detail?.summary.format != .podcast else { return false }
+        #if os(macOS)
+        return true
+        #else
+        return (UIDevice.current.userInterfaceIdiom == .pad || model.pager.spread)
+            && model.settings.mode == .paginated
+        #endif
     }
 
     private var moreSettings: some View {

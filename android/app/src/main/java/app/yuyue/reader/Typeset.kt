@@ -176,7 +176,7 @@ private fun Main(model: ReaderModel, openMore: () -> Unit, openFonts: () -> Unit
         YYSegments(
             spacings.mapIndexed { i, _ -> i to listOf(t("紧"), t("适中"), t("松"))[i] },
             spacings.indexOf(s.lineHeight).takeIf { it >= 0 } ?: 1, { i -> model.update { it.copy(lineHeight = spacings[i]) } },
-            small = true, modifier = Modifier.width(196.dp),
+            small = true, modifier = Modifier.width(220.dp),
         )
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -185,7 +185,7 @@ private fun Main(model: ReaderModel, openMore: () -> Unit, openFonts: () -> Unit
             bodyWidthOptions(),
             normalizeBodyWidth(s.bodyWidth),
             { w -> model.update { it.copy(bodyWidth = w) } },
-            small = true, modifier = Modifier.width(196.dp),
+            small = true, modifier = Modifier.width(220.dp),
         )
     }
     if (model.canUseTwoColumns && s.mode == LayoutMode.PAGINATED && !model.isPodcast) {
@@ -200,7 +200,7 @@ private fun Main(model: ReaderModel, openMore: () -> Unit, openFonts: () -> Unit
                     model.pager.prefersTwoColumns = it
                 },
                 small = true,
-                modifier = Modifier.width(196.dp),
+                modifier = Modifier.width(220.dp),
             )
         }
     }
