@@ -1805,13 +1805,14 @@ public sealed partial class ReaderPaneView
 
     private async Task InitializeDictEntryWebViewAsync()
     {
-        var env = await ReaderWebViewHost.GetSharedEnvironmentAsync(_library.DataDir);
-        await DictEntryWebView.EnsureCoreWebView2Async(env);
-        var web = DictEntryWebView.CoreWebView2;
-        web.Settings.IsScriptEnabled = false;
-        web.Settings.AreDefaultContextMenusEnabled = false;
-        web.Settings.IsStatusBarEnabled = false;
-        web.Settings.IsWebMessageEnabled = false;
+        var web = await ReaderWebViewHost.EnsureInitializedCoreWebView2Async(DictEntryWebView, _library.DataDir);
+        if (web.Settings is { } settings)
+        {
+            settings.IsScriptEnabled = false;
+            settings.AreDefaultContextMenusEnabled = false;
+            settings.IsStatusBarEnabled = false;
+            settings.IsWebMessageEnabled = false;
+        }
         web.NewWindowRequested += (_, ev) => ev.Handled = true;
         web.NavigationStarting += (_, ev) => _dictEntryNavigationId = ev.NavigationId;
         web.NavigationCompleted += async (_, ev) =>

@@ -52,6 +52,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private bool _autoListenOnReady;
     private bool _isFullScreen;
     private bool _disposed;
+    private bool _initStarted;
+    private bool _initializing;
 
     // Docked pane state
     private bool _leftPaneOpen;
@@ -249,11 +251,20 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         ApplyDockedPanesLayout();
         UpdateHeaderAndStatus();
 
-        _ = InitializeReaderAsync(initialAskQuestion);
+        // Defer WebView2 creation until the control is in the live visual tree so XamlRoot
+        // and the real window HWND exist (avoids premature dummy-HWND initialization).
+        Loaded += (_, _) =>
+        {
+            if (_disposed || _initStarted) return;
+            _initStarted = true;
+            _ = InitializeReaderAsync(initialAskQuestion);
+        };
     }
 
     private async Task InitializeReaderAsync(string? initialAskQuestion)
     {
+        if (_disposed || _initializing || _pager.IsInitialized) return;
+        _initializing = true;
         try
         {
             await _pager.InitializeAsync();
@@ -268,7 +279,48 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         }
         catch (Exception ex)
         {
-            ShowReaderAlert($"阅读引擎初始化失败：{ex.Message}");
+            if (_disposed) return;
+            App.AppendCrashLog(
+                _library.DataDir,
+                "READER_INIT",
+                $"book={_bookId} section={_currentSection} udf={ReaderWebViewHost.ActiveSharedUserDataDir ?? "(none)"}",
+                ex);
+
+            if (ex is WebView2InitException { IsMissingRuntime: true })
+            {
+                ShowReaderAlert(
+                    ex.Message,
+                    L10n.Tr("下载安装", "Install"),
+                    () =>
+                    {
+                        try
+                        {
+                            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ReaderWebViewHost.WebView2DownloadUrl)
+                            {
+                                UseShellExecute = true,
+                            });
+                        }
+                        catch { }
+                    },
+                    seconds: 30);
+            }
+            else
+            {
+                ShowReaderAlert(
+                    L10n.Tr($"阅读引擎初始化失败：{ex.Message}", $"Reader engine failed to initialize: {ex.Message}"),
+                    L10n.Tr("重试", "Retry"),
+                    () =>
+                    {
+                        if (_disposed || _initializing || _pager.IsInitialized) return;
+                        ReaderWebViewHost.InvalidateSharedEnvironment();
+                        _ = InitializeReaderAsync(initialAskQuestion);
+                    },
+                    seconds: 20);
+            }
+        }
+        finally
+        {
+            _initializing = false;
         }
     }
 

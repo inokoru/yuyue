@@ -278,7 +278,9 @@ public partial class App : Application
 
         try { Microsoft.Windows.AppLifecycle.AppInstance.GetCurrent().Activated += OnInstanceActivated; } catch { }
 
-        ReaderWebViewHost.PrewarmAsync(Library.DataDir);
+        uiQueue.TryEnqueue(
+            Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+            () => ReaderWebViewHost.PrewarmAsync(Library.DataDir));
         Library.Ecdict.PrewarmAsync();
         Speech.AudioPlayer.PrewarmVoicesAsync();
 

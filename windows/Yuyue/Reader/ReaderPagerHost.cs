@@ -107,9 +107,19 @@ public sealed class ReaderPagerHost : IDisposable
         var host = new ReaderWebViewHost(wv, _library, _geometryProvider);
         var slot = new Slot { View = wv, Host = host };
         host.MessageReceived += msg => OnSlotMessage(slot, msg);
-        await host.InitializeAsync();
+        try
+        {
+            await host.InitializeAsync();
+        }
+        catch
+        {
+            _container.Children.Remove(wv);
+            try { host.Dispose(); } catch { }
+            throw;
+        }
         if (_disposed)
         {
+            _container.Children.Remove(wv);
             host.Dispose();
             throw new ObjectDisposedException(nameof(ReaderPagerHost));
         }

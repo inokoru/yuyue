@@ -1,14 +1,33 @@
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
+using Windows.Foundation;
 using Windows.Storage.Streams;
 using Yuyue.Core;
 
 namespace Yuyue.Reader;
+
+public sealed class WebView2InitException : InvalidOperationException
+{
+    public bool IsMissingRuntime { get; }
+    public string? RuntimeVersion { get; }
+
+    public WebView2InitException(
+        string message,
+        bool isMissingRuntime = false,
+        string? runtimeVersion = null,
+        Exception? innerException = null)
+        : base(message, innerException)
+    {
+        IsMissingRuntime = isMissingRuntime;
+        RuntimeVersion = runtimeVersion;
+    }
+}
 
 /// <summary>
 /// Hosts the shared TypeScript reader bundle inside WinUI 3's <see cref="WebView2"/>.
@@ -25,7 +44,18 @@ public sealed class ReaderWebViewHost : IDisposable
 
     private static readonly object EnvLock = new();
     private static Task<CoreWebView2Environment>? _sharedEnvTask;
-    private static string? _sharedEnvDataDir;
+    private static string? _sharedEnvBaseDataDir;
+    private static string? _sharedEnvUserDataDir;
+
+    internal static string? ActiveSharedUserDataDir
+    {
+        get { lock (EnvLock) return _sharedEnvUserDataDir; }
+    }
+
+    internal static bool HasCachedSharedEnvironment
+    {
+        get { lock (EnvLock) return _sharedEnvTask is not null; }
+    }
 
     public static bool IsWebView2RuntimeAvailable(out string? version)
     {
@@ -42,32 +72,310 @@ public sealed class ReaderWebViewHost : IDisposable
         }
     }
 
+    private static bool IsReusableEnvTask(Task<CoreWebView2Environment>? task, string? cachedBaseDir, string dataDir)
+    {
+        if (task is null) return false;
+        if (!string.Equals(cachedBaseDir, dataDir, StringComparison.OrdinalIgnoreCase)) return false;
+        if (task.IsFaulted || task.IsCanceled) return false;
+        if (task.IsCompletedSuccessfully && task.Result is null) return false;
+        return true;
+    }
+
+    private static Task<CoreWebView2Environment> CreateEnvironmentCoreAsync(string userDataDir)
+    {
+        Directory.CreateDirectory(userDataDir);
+        var options = new CoreWebView2EnvironmentOptions();
+        return CoreWebView2Environment.CreateWithOptionsAsync("", userDataDir, options).AsTask();
+    }
+
     public static Task<CoreWebView2Environment> GetSharedEnvironmentAsync(string dataDir)
     {
-        string userDataDir = Path.Combine(dataDir, "webview2");
+        if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
+            throw new InvalidOperationException("CoreWebView2Environment must be created on the UI (STA) thread.");
+
         lock (EnvLock)
         {
-            if (_sharedEnvTask is not null &&
-                string.Equals(_sharedEnvDataDir, userDataDir, StringComparison.OrdinalIgnoreCase) &&
-                !_sharedEnvTask.IsFaulted &&
-                !_sharedEnvTask.IsCanceled)
-            {
-                return _sharedEnvTask;
-            }
-            Directory.CreateDirectory(userDataDir);
-            _sharedEnvDataDir = userDataDir;
-            _sharedEnvTask = CoreWebView2Environment.CreateWithOptionsAsync(null, userDataDir, null).AsTask();
-            return _sharedEnvTask;
+            if (IsReusableEnvTask(_sharedEnvTask, _sharedEnvBaseDataDir, dataDir))
+                return _sharedEnvTask!;
+
+            string userDataDir = Path.Combine(dataDir, "webview2");
+            var task = CreateEnvironmentCoreAsync(userDataDir);
+            _sharedEnvBaseDataDir = dataDir;
+            _sharedEnvUserDataDir = userDataDir;
+            _sharedEnvTask = task;
+            return task;
+        }
+    }
+
+    public static void InvalidateSharedEnvironment(Task<CoreWebView2Environment>? onlyIfMatches = null)
+    {
+        lock (EnvLock)
+        {
+            if (onlyIfMatches is not null && !ReferenceEquals(_sharedEnvTask, onlyIfMatches))
+                return;
+            _sharedEnvTask = null;
+            _sharedEnvBaseDataDir = null;
+            _sharedEnvUserDataDir = null;
+        }
+    }
+
+    private static void CacheWorkingEnvironment(string baseDataDir, string userDataDir, Task<CoreWebView2Environment> envTask)
+    {
+        lock (EnvLock)
+        {
+            _sharedEnvBaseDataDir = baseDataDir;
+            _sharedEnvUserDataDir = userDataDir;
+            _sharedEnvTask = envTask;
         }
     }
 
     public static void PrewarmAsync(string dataDir)
     {
-        _ = Task.Run(async () =>
+        // CoreWebView2Environment is UI/STA-thread affine. CreateWithOptionsAsync already launches
+        // the browser out-of-proc asynchronously, so invoking it on an MTA threadpool thread via
+        // Task.Run poisoned the shared environment and caused EnsureCoreWebView2Async on the UI
+        // thread to fail silently with CoreWebView2 == null.
+        if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
+            return;
+        if (!IsWebView2RuntimeAvailable(out _))
+            return;
+        _ = PrewarmOnStaAsync(dataDir);
+    }
+
+    private static async Task PrewarmOnStaAsync(string dataDir)
+    {
+        try { await GetSharedEnvironmentAsync(dataDir); }
+        catch { }
+    }
+
+    internal static bool IsAsciiPath(string path)
+    {
+        foreach (char ch in path)
         {
-            try { await GetSharedEnvironmentAsync(dataDir); }
-            catch { }
-        });
+            if (ch > 0x7F) return false;
+        }
+        return true;
+    }
+
+    internal static IReadOnlyList<string> BuildFallbackUserDataDirs(
+        string dataDir,
+        string? commonAppData = null,
+        string? tempDir = null,
+        int? processId = null)
+    {
+        string primary = Path.Combine(dataDir, "webview2");
+        var results = new List<string>(2);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { primary };
+
+        if (!IsAsciiPath(primary))
+        {
+            string common = commonAppData ?? Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            if (!string.IsNullOrWhiteSpace(common) && IsAsciiPath(common))
+            {
+                byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(dataDir.ToLowerInvariant()));
+                string tag = Convert.ToHexString(hash)[..10].ToLowerInvariant();
+                string asciiFallback = Path.Combine(common, "Yuyue", $"wv2-{tag}");
+                if (seen.Add(asciiFallback))
+                    results.Add(asciiFallback);
+            }
+        }
+
+        string tmp = tempDir ?? Path.GetTempPath();
+        if (!string.IsNullOrWhiteSpace(tmp))
+        {
+            int pid = processId ?? Environment.ProcessId;
+            string tempFallback = Path.Combine(tmp, $"Yuyue-wv2-{pid}");
+            if (seen.Add(tempFallback))
+                results.Add(tempFallback);
+        }
+
+        return results;
+    }
+
+    internal static bool IsMissingRuntimeException(Exception? ex)
+    {
+        for (var cur = ex; cur is not null; cur = cur.InnerException)
+        {
+            if (cur is FileNotFoundException) return true;
+            if (cur.HResult is unchecked((int)0x80070002) or unchecked((int)0x80040154)) return true;
+        }
+        return false;
+    }
+
+    internal static string FormatInitFailureDetail(Exception? ex, string? runtimeVersion)
+    {
+        if (ex is null)
+        {
+            return string.IsNullOrWhiteSpace(runtimeVersion)
+                ? "CoreWebView2 未完成初始化"
+                : $"CoreWebView2 未完成初始化 (WebView2 {runtimeVersion})";
+        }
+        string hr = $"0x{ex.HResult:X8}";
+        string msg = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message.Trim();
+        return msg.Contains(hr, StringComparison.OrdinalIgnoreCase)
+            ? msg
+            : $"{msg} ({hr})";
+    }
+
+    private static async Task<(CoreWebView2? Core, Exception? InitEx)> TryEnsureCoreWebView2Async(
+        WebView2 webView,
+        CoreWebView2Environment? env)
+    {
+        Exception? captured = null;
+        TypedEventHandler<WebView2, CoreWebView2InitializedEventArgs> onInit = (_, args) =>
+        {
+            if (args.Exception is not null)
+                captured = args.Exception;
+        };
+
+        webView.CoreWebView2Initialized += onInit;
+        try
+        {
+            if (env is not null)
+                await webView.EnsureCoreWebView2Async(env);
+            else
+                await webView.EnsureCoreWebView2Async();
+        }
+        catch (Exception ex)
+        {
+            captured ??= ex;
+        }
+        finally
+        {
+            webView.CoreWebView2Initialized -= onInit;
+        }
+
+        return (webView.CoreWebView2, captured);
+    }
+
+    /// <summary>
+    /// Initializes <paramref name="webView"/> on the UI (STA) thread and guarantees a non-null
+    /// <see cref="CoreWebView2"/>. WinUI 3's <c>WebView2.EnsureCoreWebView2Async</c> catches
+    /// <c>winrt::hresult_error</c> internally, fires <c>CoreWebView2Initialized</c> with
+    /// <c>args.Exception</c>, and returns normally with <c>CoreWebView2 == null</c>; this helper
+    /// captures that real failure, recovers across stale/locked/non-ASCII user-data folders, and
+    /// surfaces an actionable <see cref="WebView2InitException"/> instead of a NullReferenceException.
+    /// </summary>
+    public static async Task<CoreWebView2> EnsureInitializedCoreWebView2Async(WebView2 webView, string dataDir)
+    {
+        if (webView.CoreWebView2 is { } existing)
+            return existing;
+
+        if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
+            throw new InvalidOperationException("WebView2 must be initialized on the UI (STA) thread.");
+
+        if (!IsWebView2RuntimeAvailable(out string? runtimeVersion))
+        {
+            throw new WebView2InitException(
+                L10n.Tr("未检测到 Microsoft Edge WebView2 运行时，安装后即可显示正文",
+                        "Microsoft Edge WebView2 Runtime is missing. Install it to display book text."),
+                isMissingRuntime: true);
+        }
+
+        Exception? lastEx = null;
+        Task<CoreWebView2Environment>? attemptedTask = null;
+        bool reusedExistingTask;
+        lock (EnvLock)
+        {
+            reusedExistingTask = IsReusableEnvTask(_sharedEnvTask, _sharedEnvBaseDataDir, dataDir);
+        }
+
+        // Attempt 1: Shared STA environment
+        try
+        {
+            attemptedTask = GetSharedEnvironmentAsync(dataDir);
+            var env = await attemptedTask;
+            if (env is not null)
+            {
+                var (core, initEx) = await TryEnsureCoreWebView2Async(webView, env);
+                if (core is not null) return core;
+                lastEx = initEx;
+            }
+        }
+        catch (Exception ex)
+        {
+            lastEx = ex;
+        }
+
+        InvalidateSharedEnvironment(attemptedTask);
+
+        // Attempt 1b: If Attempt 1 reused a cached environment (e.g. browser process exited), retry once fresh
+        if (reusedExistingTask)
+        {
+            try
+            {
+                attemptedTask = GetSharedEnvironmentAsync(dataDir);
+                var freshEnv = await attemptedTask;
+                if (freshEnv is not null)
+                {
+                    var (core, initEx) = await TryEnsureCoreWebView2Async(webView, freshEnv);
+                    if (core is not null) return core;
+                    lastEx = initEx ?? lastEx;
+                }
+            }
+            catch (Exception ex)
+            {
+                lastEx = ex;
+            }
+            InvalidateSharedEnvironment(attemptedTask);
+        }
+
+        // Attempt 2: Fallback writable user data folders (locked, corrupted, or non-ASCII paths)
+        foreach (string fallbackDir in BuildFallbackUserDataDirs(dataDir))
+        {
+            try
+            {
+                Directory.CreateDirectory(fallbackDir);
+            }
+            catch
+            {
+                continue;
+            }
+
+            try
+            {
+                var fbTask = CreateEnvironmentCoreAsync(fallbackDir);
+                var fbEnv = await fbTask;
+                if (fbEnv is not null)
+                {
+                    var (core, initEx) = await TryEnsureCoreWebView2Async(webView, fbEnv);
+                    if (core is not null)
+                    {
+                        CacheWorkingEnvironment(dataDir, fallbackDir, fbTask);
+                        return core;
+                    }
+                    lastEx = initEx ?? lastEx;
+                }
+            }
+            catch (Exception ex)
+            {
+                lastEx = ex;
+            }
+        }
+
+        // Attempt 3 (last resort): WinUI 3 default environment. Must run last because WebView2.cpp
+        // leaves m_creationInProgressAsync set if CreateDefaultCoreEnvironment() fails.
+        {
+            var (core, initEx) = await TryEnsureCoreWebView2Async(webView, null);
+            if (core is not null) return core;
+            lastEx = initEx ?? lastEx;
+        }
+
+        if (IsMissingRuntimeException(lastEx) || !IsWebView2RuntimeAvailable(out runtimeVersion))
+        {
+            throw new WebView2InitException(
+                L10n.Tr("未检测到可用的 Microsoft Edge WebView2 运行时，安装或修复后即可显示正文",
+                        "Microsoft Edge WebView2 Runtime is unavailable. Install or repair it to display book text."),
+                isMissingRuntime: true,
+                runtimeVersion: runtimeVersion,
+                innerException: lastEx);
+        }
+
+        throw new WebView2InitException(
+            FormatInitFailureDetail(lastEx, runtimeVersion),
+            isMissingRuntime: false,
+            runtimeVersion: runtimeVersion,
+            innerException: lastEx);
     }
 
     private readonly WebView2 _webView;
@@ -129,20 +437,20 @@ public sealed class ReaderWebViewHost : IDisposable
     {
         if (_initialized) return;
 
-        var env = await GetSharedEnvironmentAsync(_library.DataDir);
-        await _webView.EnsureCoreWebView2Async(env);
-
-        var core = _webView.CoreWebView2;
-        core.Settings.AreDefaultContextMenusEnabled = false;
-        core.Settings.AreBrowserAcceleratorKeysEnabled = false;
-        core.Settings.IsStatusBarEnabled = false;
-        core.Settings.IsZoomControlEnabled = false;
-        core.Settings.IsBuiltInErrorPageEnabled = false;
+        var core = await EnsureInitializedCoreWebView2Async(_webView, _library.DataDir);
+        if (core.Settings is { } settings)
+        {
+            settings.AreDefaultContextMenusEnabled = false;
+            settings.AreBrowserAcceleratorKeysEnabled = false;
+            settings.IsStatusBarEnabled = false;
+            settings.IsZoomControlEnabled = false;
+            settings.IsBuiltInErrorPageEnabled = false;
 #if DEBUG
-        core.Settings.AreDevToolsEnabled = true;
+            settings.AreDevToolsEnabled = true;
 #else
-        core.Settings.AreDevToolsEnabled = false;
+            settings.AreDevToolsEnabled = false;
 #endif
+        }
 
         // Intercept every source kind (document, script, stylesheet, iframe, …). The
         // Document-only filter still left subresource requests to do a host lookup first.
@@ -216,7 +524,7 @@ public sealed class ReaderWebViewHost : IDisposable
 
     public void LoadSection(string bookId, uint section)
     {
-        if (!_initialized) return;
+        if (!_initialized || _webView.CoreWebView2 is null) return;
         _generation++;
         CompleteAllPaintWaiters();
         ResetNavTrace();
@@ -226,7 +534,7 @@ public sealed class ReaderWebViewHost : IDisposable
 
     public void ClearBlank()
     {
-        if (!_initialized) return;
+        if (!_initialized || _webView.CoreWebView2 is null) return;
         _generation++;
         CompleteAllPaintWaiters();
         _webView.CoreWebView2.Navigate("about:blank");

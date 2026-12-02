@@ -1,7 +1,9 @@
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using Xunit;
 using Yuyue.Core;
+using Yuyue.Reader;
 using Yuyue.Speech;
 
 namespace Yuyue.Tests;
@@ -170,5 +172,59 @@ public sealed class ReleaseReadinessTests : IDisposable
         var (shelf, kept) = lib.GetShelfAndKeptBooks();
         Assert.DoesNotContain(shelf, b => b.Id == paper.Id);
         Assert.Contains(kept, b => b.Id == paper.Id);
+    }
+
+    [Fact]
+    public void ReaderWebViewHost_RejectsMtaPrewarmAndBuildsSafeFallbacks()
+    {
+        ReaderWebViewHost.InvalidateSharedEnvironment();
+        Exception? mtaGetEx = null;
+        var mtaThread = new Thread(() =>
+        {
+            ReaderWebViewHost.PrewarmAsync(_tempDir);
+            try
+            {
+                _ = ReaderWebViewHost.GetSharedEnvironmentAsync(_tempDir);
+            }
+            catch (Exception ex)
+            {
+                mtaGetEx = ex;
+            }
+        });
+        mtaThread.SetApartmentState(ApartmentState.MTA);
+        mtaThread.Start();
+        mtaThread.Join();
+
+        Assert.False(ReaderWebViewHost.HasCachedSharedEnvironment);
+        Assert.IsType<InvalidOperationException>(mtaGetEx);
+
+        var cjkFallbacks = ReaderWebViewHost.BuildFallbackUserDataDirs(
+            @"C:\Users\张三\AppData\Local\Yuyue",
+            commonAppData: @"C:\ProgramData",
+            tempDir: @"C:\Users\张三\AppData\Local\Temp",
+            processId: 4242);
+        Assert.Equal(2, cjkFallbacks.Count);
+        Assert.StartsWith(@"C:\ProgramData\Yuyue\wv2-", cjkFallbacks[0]);
+        Assert.True(ReaderWebViewHost.IsAsciiPath(cjkFallbacks[0]));
+        Assert.EndsWith("Yuyue-wv2-4242", cjkFallbacks[1]);
+
+        var asciiFallbacks = ReaderWebViewHost.BuildFallbackUserDataDirs(
+            @"C:\Users\alice\AppData\Local\Yuyue",
+            commonAppData: @"C:\ProgramData",
+            tempDir: @"C:\Users\alice\AppData\Local\Temp",
+            processId: 4242);
+        Assert.Single(asciiFallbacks);
+        Assert.EndsWith("Yuyue-wv2-4242", asciiFallbacks[0]);
+
+        Assert.True(ReaderWebViewHost.IsMissingRuntimeException(new FileNotFoundException("missing")));
+        Assert.True(ReaderWebViewHost.IsMissingRuntimeException(
+            new InvalidOperationException("wrapped", new COMException("Class not registered", unchecked((int)0x80040154)))));
+        Assert.False(ReaderWebViewHost.IsMissingRuntimeException(new UnauthorizedAccessException("denied")));
+
+        string formatted = ReaderWebViewHost.FormatInitFailureDetail(
+            new COMException("Access is denied.", unchecked((int)0x80070005)),
+            "131.0.2903.51");
+        Assert.Equal("Access is denied. (0x80070005)", formatted);
+        Assert.Contains("131.0.2903.51", ReaderWebViewHost.FormatInitFailureDetail(null, "131.0.2903.51"));
     }
 }
