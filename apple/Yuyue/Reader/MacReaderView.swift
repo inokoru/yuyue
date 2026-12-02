@@ -55,12 +55,17 @@ struct MacReaderView: View {
     private var tint: YYTint { YYTint.all.first { $0.id == tintID } ?? .byDefault }
     @AppStorage(LiquidGlass.key) private var liquidChosen = false
     @AppStorage("listen.stepGuideSeen") private var stepGuideSeen = false
+    @State private var stepGuideOpen = false
+    @State private var hoverStepGuideBtn = false
     /// 墨水屏 has no glass.
     private var liquid: Bool { liquidChosen && LiquidGlass.supported && !paper.isEink }
 
     private var paper: YYPaper { model.paperTokens }
+    private var showsStepGuideButton: Bool {
+        model.stepMode && model.player != nil && !model.listenOnly && !barAway
+    }
     private var showsStepGuide: Bool {
-        model.stepMode && model.player != nil && !stepGuideSeen && !model.listenOnly && !barAway
+        showsStepGuideButton && !listenShown && stepGuideOpen
     }
 
     var body: some View {
@@ -420,14 +425,18 @@ struct MacReaderView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if showsStepGuide {
-                    MacStepGuideRibbon(paper: paper, tint: tint) { stepGuideSeen = true }
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    MacStepGuideRibbon(paper: paper, tint: tint) {
+                        stepGuideSeen = true
+                        stepGuideOpen = false
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 bottomCapsuleRow
             }
             .padding(.bottom, 18)
             .animation(YYMotion.layout, value: barAway)
             .animation(YYMotion.standard, value: showsStepGuide)
+            .animation(YYMotion.standard, value: showsStepGuideButton)
             .animation(YYMotion.standard, value: model.player?.readyOfflineVoice?.id)
             .animation(YYMotion.standard, value: model.toast?.id)
             .animation(YYMotion.standard, value: model.elsewhere == nil)
@@ -435,6 +444,16 @@ struct MacReaderView: View {
             .animation(YYMotion.standard, value: model.openNote)
             .animation(YYMotion.standard, value: model.sleepReturn)
             .animation(YYMotion.standard, value: model.txtDoubt)
+        }
+        .onChange(of: showsStepGuideButton && !listenShown, initial: true) { _, canShow in
+            if canShow {
+                if !stepGuideSeen {
+                    stepGuideSeen = true
+                    stepGuideOpen = true
+                }
+            } else if stepGuideOpen {
+                stepGuideOpen = false
+            }
         }
         .overlay(alignment: .top) {
             if model.textVersion, !model.chapterOnlyHere {
@@ -741,6 +760,10 @@ struct MacReaderView: View {
                 if !barAway {
                     capsule.transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                if showsStepGuideButton {
+                    stepGuideToggleOrb
+                        .transition(.scale(scale: 0.90).combined(with: .opacity))
+                }
                 if let ready {
                     ReadyOfflineVoiceOrb(
                         voiceID: ready.id,
@@ -756,6 +779,41 @@ struct MacReaderView: View {
                 }
             }
         }
+    }
+
+    private var stepGuideToggleOrb: some View {
+        let accent = paper.isEink ? paper.ink : tint.accent
+        let active = showsStepGuide
+        let innerFill: Color = if active {
+            paper.isEink ? paper.ink.opacity(0.12) : tint.accentSoft
+        } else if hoverStepGuideBtn {
+            paper.ink.opacity(paper.isDark ? 0.12 : 0.07)
+        } else {
+            .clear
+        }
+        return Button {
+            stepGuideSeen = true
+            if listenShown { listenShown = false }
+            withAnimation(YYMotion.standard) {
+                stepGuideOpen.toggle()
+            }
+        } label: {
+            Image(systemName: "questionmark")
+                .font(.yy(size: 13, weight: .semibold))
+                .foregroundStyle(active ? accent : (hoverStepGuideBtn ? paper.ink : paper.ink2))
+                .frame(width: 30, height: 30)
+                .background(innerFill, in: .circle)
+                .frame(width: 38, height: 38)
+                .contentShape(.circle)
+        }
+        .buttonStyle(YYPressStyle(scale: 0.94))
+        .onHover { hoverStepGuideBtn = $0 }
+        .animation(YYMotion.quick, value: hoverStepGuideBtn)
+        .animation(YYMotion.quick, value: active)
+        .clipShape(Circle())
+        .modifier(StepOrbGlass(paper: paper, active: active, accent: accent))
+        .help(String(localized: "逐句朗读"))
+        .accessibilityLabel(Text("逐句朗读"))
     }
 
     @ViewBuilder private var readyVoicePickerSheet: some View {
@@ -2757,24 +2815,8 @@ private struct MacStepGuideRibbon: View {
                 Text("· 每句读完自动停下")
                     .font(.yy(size: 12))
                     .foregroundStyle(paper.ink2)
-
-                Spacer(minLength: 16)
-
-                Button(action: dismiss) {
-                    Image(systemName: "xmark")
-                        .font(.yy(size: 9, weight: .bold))
-                        .foregroundStyle(hoverClose ? paper.ink : paper.ink2)
-                        .frame(width: 22, height: 22)
-                        .background(
-                            paper.ink.opacity(hoverClose ? (paper.isDark ? 0.16 : 0.11) : (paper.isDark ? 0.10 : 0.06)),
-                            in: .circle
-                        )
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .onHover { hoverClose = $0 }
-                .accessibilityLabel(Text("关闭提示"))
             }
+            .padding(.trailing, 32)
 
             HStack(spacing: 12) {
                 keyPair(["↑", "↓"], label: String(localized: "上下句"))
@@ -2792,10 +2834,29 @@ private struct MacStepGuideRibbon: View {
                     .lineLimit(1)
             }
         }
+        .fixedSize()
         .padding(.leading, 16)
-        .padding(.trailing, 14)
+        .padding(.trailing, 16)
         .padding(.top, 11)
         .padding(.bottom, 12)
+        .overlay(alignment: .topTrailing) {
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.yy(size: 9, weight: .bold))
+                    .foregroundStyle(hoverClose ? paper.ink : paper.ink2)
+                    .frame(width: 22, height: 22)
+                    .background(
+                        paper.ink.opacity(hoverClose ? (paper.isDark ? 0.16 : 0.11) : (paper.isDark ? 0.10 : 0.06)),
+                        in: .circle
+                    )
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .onHover { hoverClose = $0 }
+            .accessibilityLabel(Text("关闭提示"))
+            .padding(.top, 10)
+            .padding(.trailing, 12)
+        }
         .clipShape(shape)
         .modifier(RibbonGlass(shape: shape, paper: paper))
     }
@@ -2812,7 +2873,7 @@ private struct MacStepGuideRibbon: View {
                         .background(
                             paper.isEink
                                 ? paper.bg
-                                : (paper.isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.78)),
+                                : (paper.isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.84)),
                             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                         )
                         .overlay {
@@ -2830,7 +2891,10 @@ private struct MacStepGuideRibbon: View {
             Text(label)
                 .font(.yy(size: 11.5))
                 .foregroundStyle(paper.ink2)
+                .lineLimit(1)
+                .fixedSize()
         }
+        .fixedSize()
     }
 
     private struct RibbonGlass: ViewModifier {
@@ -2844,9 +2908,28 @@ private struct MacStepGuideRibbon: View {
                     .overlay(shape.strokeBorder(paper.ink, lineWidth: 1))
             } else {
                 content
-                    .yyGlass(shape, fill: paper.glass, shadow: paper.isDark ? 0.42 : 0.09, liquid: true)
+                    .background(paper.bg.opacity(paper.isDark ? 0.58 : 0.66), in: shape)
+                    .yyGlass(shape, fill: paper.glass, shadow: paper.isDark ? 0.42 : 0.11, liquid: true)
                     .overlay(shape.strokeBorder(paper.line, lineWidth: 0.5))
             }
+        }
+    }
+}
+
+private struct StepOrbGlass: ViewModifier {
+    let paper: YYPaper
+    let active: Bool
+    let accent: Color
+
+    func body(content: Content) -> some View {
+        if paper.isEink {
+            content
+                .background(paper.bg, in: Circle())
+                .overlay(Circle().strokeBorder(paper.ink, lineWidth: 1))
+        } else {
+            content
+                .yyGlass(Circle(), fill: paper.glass, shadow: paper.isDark ? 0.42 : 0.09, liquid: true)
+                .overlay(Circle().strokeBorder(active ? accent.opacity(0.35) : paper.line, lineWidth: 0.5))
         }
     }
 }

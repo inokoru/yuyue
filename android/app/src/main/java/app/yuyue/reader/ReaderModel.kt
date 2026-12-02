@@ -1445,12 +1445,6 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
     }
 
-    /** 循环到这: from the sentence being read to this one, over and over. */
-    fun loopTo(section: Int, sentence: Int) {
-        player?.loopTo(section, sentence)
-        dismissCards()
-    }
-
     /** 对准 shows: the recording is being heard now. */
     val canPin: Boolean get() = player?.recordingNow() != null && library.recordings.audioFor(bookID) != null
 

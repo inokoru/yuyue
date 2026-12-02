@@ -222,7 +222,7 @@ final class ReaderModel {
     var recap: Recap?
     /// 正文模式: the quote last right-clicked, for the menu's 谁说的.
     @ObservationIgnored var contextLine: (section: UInt32, line: BubbleLine, at: CGPoint)?
-    /// The sentence last right-clicked, for the menu's 循环到这里.
+    /// The sentence last right-clicked, for the menu's 从这句读.
     @ObservationIgnored var contextSentence: (section: UInt32, sentence: Int)?
     /// Bumped when the recording's guide (`RecordingGuide`) is loaded again.
     var guideVersion = 0
@@ -753,12 +753,6 @@ final class ReaderModel {
             }
             syncBottomClearance()
         }
-    }
-
-    /// 从正在念的这句循环到这里.
-    func loop(to section: UInt32, _ sentence: Int) {
-        player?.loopTo(section: section, sentence: sentence)
-        dismissCards()
     }
 
     /// Pauses; or reads on from what's on screen. Paused on a sentence that is still on the

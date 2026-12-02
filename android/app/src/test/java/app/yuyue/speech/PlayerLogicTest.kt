@@ -30,62 +30,36 @@ class PlayerLogicTest {
     }
 
     @Test
-    fun sleepTakesPriorityOverSingleSentenceLoop() {
+    fun sleepTakesPriorityOverAdvance() {
         val done = Player.Spot(section = 1, sentence = 4)
         val next = Player.Spot(section = 1, sentence = 5)
 
         assertEquals(
-            Player.PlayedAction.SleepAt(done),
-            Player.nextActionAfterPlayed(done, next, Player.Sleep.Sentence, loop = true, loopRange = null, nowMs = 1_000L),
+            Player.PlayedAction.SleepAt(next),
+            Player.nextActionAfterPlayed(done, next, Player.Sleep.Sentence, nowMs = 1_000L),
         )
         assertEquals(
-            Player.PlayedAction.SleepAt(done),
-            Player.nextActionAfterPlayed(done, next, Player.Sleep.Until(at = 1_000L, minutes = 15), loop = true, loopRange = null, nowMs = 1_000L),
-        )
-        assertEquals(
-            Player.PlayedAction.LoopTo(done),
-            Player.nextActionAfterPlayed(done, next, Player.Sleep.Until(at = 5_000L, minutes = 15), loop = true, loopRange = null, nowMs = 1_000L),
-        )
-    }
-
-    @Test
-    fun sleepTakesPriorityOverRangeLoop() {
-        val range = Triple(0, 2, 5)
-        val endOfRange = Player.Spot(section = 0, sentence = 5)
-        val afterRange = Player.Spot(section = 0, sentence = 6)
-        val midRange = Player.Spot(section = 0, sentence = 3)
-        val midNext = Player.Spot(section = 0, sentence = 4)
-
-        assertEquals(
-            Player.PlayedAction.SleepAt(Player.Spot(0, 2)),
-            Player.nextActionAfterPlayed(endOfRange, afterRange, Player.Sleep.Until(at = 1_000L, minutes = 15), loop = true, loopRange = range, nowMs = 1_500L),
-        )
-        assertEquals(
-            Player.PlayedAction.SleepAt(midNext),
-            Player.nextActionAfterPlayed(midRange, midNext, Player.Sleep.Until(at = 1_000L, minutes = 15), loop = true, loopRange = range, nowMs = 1_500L),
-        )
-        assertEquals(
-            Player.PlayedAction.LoopTo(Player.Spot(0, 2)),
-            Player.nextActionAfterPlayed(endOfRange, afterRange, Player.Sleep.Off, loop = true, loopRange = range, nowMs = 1_500L),
+            Player.PlayedAction.SleepAt(next),
+            Player.nextActionAfterPlayed(done, next, Player.Sleep.Until(at = 1_000L, minutes = 15), nowMs = 1_000L),
         )
         assertEquals(
             Player.PlayedAction.Advance,
-            Player.nextActionAfterPlayed(midRange, midNext, Player.Sleep.Off, loop = true, loopRange = range, nowMs = 1_500L),
+            Player.nextActionAfterPlayed(done, next, Player.Sleep.Until(at = 5_000L, minutes = 15), nowMs = 1_000L),
         )
     }
 
     @Test
-    fun sleepChapterStopsAtChapterEndWithOrWithoutLoop() {
+    fun sleepChapterStopsAtChapterEnd() {
         val lastInChapter = Player.Spot(section = 0, sentence = 9)
         val firstInNext = Player.Spot(section = 1, sentence = 0)
 
         assertEquals(
-            Player.PlayedAction.SleepAt(lastInChapter),
-            Player.nextActionAfterPlayed(lastInChapter, firstInNext, Player.Sleep.Chapter, loop = true, loopRange = null, nowMs = 0L),
+            Player.PlayedAction.SleepAt(firstInNext),
+            Player.nextActionAfterPlayed(lastInChapter, firstInNext, Player.Sleep.Chapter, nowMs = 0L),
         )
         assertEquals(
-            Player.PlayedAction.SleepAt(firstInNext),
-            Player.nextActionAfterPlayed(lastInChapter, firstInNext, Player.Sleep.Chapter, loop = false, loopRange = null, nowMs = 0L),
+            Player.PlayedAction.SleepAt(lastInChapter),
+            Player.nextActionAfterPlayed(lastInChapter, next = null, Player.Sleep.Chapter, nowMs = 0L),
         )
     }
 
@@ -96,15 +70,15 @@ class PlayerLogicTest {
 
         assertEquals(
             Player.PlayedAction.PauseAtDone(done),
-            Player.nextActionAfterPlayed(done, next, Player.Sleep.Off, loop = false, loopRange = null, nowMs = 1_000L, stepMode = true),
+            Player.nextActionAfterPlayed(done, next, Player.Sleep.Off, nowMs = 1_000L, stepMode = true),
         )
         assertEquals(
             Player.PlayedAction.SleepAt(done),
-            Player.nextActionAfterPlayed(done, next, Player.Sleep.Until(at = 1_000L, minutes = 15), loop = false, loopRange = null, nowMs = 1_000L, stepMode = true),
+            Player.nextActionAfterPlayed(done, next, Player.Sleep.Until(at = 1_000L, minutes = 15), nowMs = 1_000L, stepMode = true),
         )
         assertEquals(
             Player.PlayedAction.PauseAtDone(done),
-            Player.nextActionAfterPlayed(done, next, Player.Sleep.Until(at = 5_000L, minutes = 15), loop = false, loopRange = null, nowMs = 1_000L, stepMode = true),
+            Player.nextActionAfterPlayed(done, next, Player.Sleep.Until(at = 5_000L, minutes = 15), nowMs = 1_000L, stepMode = true),
         )
     }
 

@@ -89,7 +89,6 @@ struct ReaderCommands: Commands {
                 ForEach(SleepChoice.allCases) { Text($0.title).tag($0) }
             }
             Toggle("逐句模式", isOn: Binding(get: { player.stepMode }, set: { player.stepMode = $0 }))
-            Toggle("单句循环", isOn: Binding(get: { player.loop }, set: { player.loop = $0 }))
         }
         if let model {
             Toggle("只听，隐藏原文", isOn: Binding(get: { model.listenOnly }, set: { model.listenOnly = $0 }))

@@ -425,7 +425,7 @@ features:
           - windows:Yuyue.Tests/ConformanceTests.cs::ConformanceTests
 
   - id: listening.sleep_timer
-    title: 睡眠定时（本句/本章/定时）优先于单句与区间循环
+    title: 睡眠定时（本句/本章/定时）优先于续播与逐句停下
     owner_layer: native
     testing_ref: 二.2
     platforms:
@@ -440,7 +440,7 @@ features:
       android:
         status: done
         tests:
-          - android:app/src/test/java/app/yuyue/speech/PlayerLogicTest.kt::sleepTakesPriorityOverSingleSentenceLoop
+          - android:app/src/test/java/app/yuyue/speech/PlayerLogicTest.kt::sleepTakesPriorityOverAdvance
       windows:
         status: done
         tests:

@@ -2457,21 +2457,6 @@ public sealed partial class ReaderPaneView
             if (targetSentence is int ts && ts >= 0)
             {
                 AddItem("从这句读", () => StartListenFromSentence(ts));
-                if (_audio.IsPlaying && _audio.CurrentSentence >= 0 && ts > _audio.CurrentSentence)
-                {
-                    int a = _audio.CurrentSentence;
-                    AddItem("从正在念的这句循环到这里", () =>
-                    {
-                        _audio.SetLoopRange(a, ts);
-                        if (_library.Prefs.StepBySentence)
-                        {
-                            _library.Prefs.StepBySentence = false;
-                            _library.SavePrefs();
-                        }
-                        UpdateTtsBarVisuals();
-                        ShowReaderAlert($"已开启 A–B 循环（第 {a + 1}–{ts + 1} 句）", "取消循环", () => { _audio.ClearLoopRange(); ShowReaderAlert("已取消区间循环"); }, seconds: 6);
-                    });
-                }
                 if (_bubblesOn || _dramaModeOn)
                     AddItem("谁说的…", () => ShowBubbleSpeakerFlyout(ts, targetOffset ?? 0, null, pos));
                 menu.Items.Add(new MenuFlyoutSeparator());
