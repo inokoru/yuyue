@@ -689,6 +689,9 @@ private fun ModeTile(m: String, on: Boolean) {
 @Composable
 private fun About(push: (MePage) -> Unit) {
     YYPage {
+        val open = androidx.compose.ui.platform.LocalUriHandler.current
+        val starGold = if (YY.dark) Color(0xFFF0B43C) else Color(0xFFE5A020)
+        val starBorder = if (YY.dark) Color(0x24FFFFFF) else Color(0xFFD4D0C8)
         Column(Modifier.fillMaxWidth().padding(top = YY.s(24)), horizontalAlignment = Alignment.CenterHorizontally) {
             // 阅 on paper, the blue rule under it.
             Box(
@@ -700,9 +703,24 @@ private fun About(push: (MePage) -> Unit) {
             }
             Text(t("语阅"), style = YY.font(17f, FontWeight.Bold), color = YY.c.t1, modifier = Modifier.padding(top = YY.s(10)))
             Text(t("版本 %@", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"), style = YY.font(10f, tnum = true), color = YY.c.t3)
-            Text(t("免费，书库与笔记留在本地，没有账号与广告。"), style = YY.font(12.5f, FontWeight.SemiBold), color = YY.c.t1, modifier = Modifier.padding(top = YY.s(22), bottom = YY.s(26)))
+            Text(t("免费，书库与笔记留在本地，没有账号与广告。"), style = YY.font(12.5f, FontWeight.SemiBold), color = YY.c.t1, modifier = Modifier.padding(top = YY.s(22), bottom = YY.s(14)))
+            Row(
+                modifier = Modifier
+                    .padding(bottom = YY.s(24))
+                    .shadow(if (YY.dark) 0.dp else 3.dp, CircleShape, ambientColor = Color(0x14191612), spotColor = Color(0x14191612))
+                    .clip(CircleShape)
+                    .background(YY.c.card, CircleShape)
+                    .border(0.5.dp, starBorder, CircleShape)
+                    .clickable { open.openUri("https://github.com/inokoru/yuyue") }
+                    .padding(horizontal = YY.s(14), vertical = YY.s(7)),
+                horizontalArrangement = Arrangement.spacedBy(YY.s(6)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.starFill, contentDescription = null, tint = starGold, modifier = Modifier.size(YY.s(13)))
+                Text(t("给语阅点个 Star"), style = YY.font(12f, FontWeight.Medium), color = YY.c.t1)
+                Icon(Icons.external, contentDescription = null, tint = YY.c.t3, modifier = Modifier.size(YY.s(11.5f)))
+            }
         }
-        val open = androidx.compose.ui.platform.LocalUriHandler.current
         YYGroup {
             if (app.yuyue.update.Updates.enabled) row {
                 val update = app.yuyue.update.Updates

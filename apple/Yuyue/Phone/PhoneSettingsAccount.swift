@@ -794,6 +794,17 @@ struct PhoneStorage: View {
 /// 关于: free, local library and notes, opt-out anonymous analytics; licences, privacy, and links.
 struct PhoneAbout: View {
     @AppStorage(AirTraffic.prefKey) private var analyticsEnabled = true
+    @Environment(\.colorScheme) private var scheme
+
+    private var starColor: Color {
+        scheme == .dark
+            ? Color(red: 0.94, green: 0.71, blue: 0.24)
+            : Color(red: 0.90, green: 0.63, blue: 0.13)
+    }
+
+    private var starBorderColor: Color {
+        scheme == .dark ? Color.white.opacity(0.14) : Color(yy: YYRGBA(212, 208, 200))
+    }
 
     private var version: String {
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
@@ -821,7 +832,27 @@ struct PhoneAbout: View {
                 Text("版本 \(version)").font(YYUI.font(10).monospacedDigit()).foregroundStyle(YYColor.t3).padding(.top, 2)
                 Text("免费，书库与笔记留在本地，没有账号与广告。")
                     .font(YYUI.font(12.5, .semibold)).foregroundStyle(YYColor.t1)
-                    .padding(.top, YYUI.s(22)).padding(.bottom, YYUI.s(26))
+                    .padding(.top, YYUI.s(22)).padding(.bottom, YYUI.s(14))
+                Link(destination: URL(string: "https://github.com/inokoru/yuyue")!) {
+                    HStack(spacing: YYUI.s(6)) {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: YYUI.s(12), weight: .medium))
+                            .foregroundStyle(starColor)
+                        Text("给语阅点个 Star")
+                            .font(YYUI.font(12, .medium))
+                            .foregroundStyle(YYColor.t1)
+                        Image(systemName: "arrow.up.right.square")
+                            .font(.system(size: YYUI.s(11.5), weight: .regular))
+                            .foregroundStyle(YYColor.t3)
+                    }
+                    .padding(.horizontal, YYUI.s(14))
+                    .frame(height: YYUI.s(32))
+                    .background(YYColor.card, in: Capsule())
+                    .overlay(Capsule().strokeBorder(starBorderColor, lineWidth: 0.5))
+                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.34 : 0.06), radius: YYUI.s(6), y: YYUI.s(2))
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, YYUI.s(24))
             }
             .frame(maxWidth: .infinity)
             .padding(.top, YYUI.s(24))

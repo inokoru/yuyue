@@ -2386,6 +2386,46 @@ public sealed partial class SettingsView
             Foreground = ThemeHelper.Brush(p.T2),
             TextWrapping = TextWrapping.Wrap,
         });
+
+        // Native Windows 11 Fluent 2 Star action button (6px radius, crisp elevation stroke, gold star + external link)
+        var starGold = dark
+            ? Windows.UI.Color.FromArgb(255, 240, 180, 60)
+            : Windows.UI.Color.FromArgb(255, 229, 160, 32);
+        var starContent = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 7,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        starContent.Children.Add(YYIcons.Make("star", 13.5, ThemeHelper.Brush(starGold), filled: true));
+        starContent.Children.Add(new TextBlock
+        {
+            Text = L10n.T("给语阅点个 Star"),
+            FontSize = 12.5,
+            FontWeight = FontWeights.Medium,
+            Foreground = ThemeHelper.Brush(p.T1),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        starContent.Children.Add(YYIcons.Make("arrow-up-right", 11.5, ThemeHelper.Brush(p.T3)));
+        var starBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Content = starContent,
+            Padding = new Thickness(12, 0, 11, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(0, 16, 0, 0),
+            Background = ThemeHelper.Brush(dark
+                ? Windows.UI.Color.FromArgb(255, 38, 39, 42)
+                : Colors.White),
+            BorderBrush = ThemeHelper.Brush(dark
+                ? Windows.UI.Color.FromArgb(42, 255, 255, 255)
+                : Windows.UI.Color.FromArgb(255, 212, 208, 200)),
+        };
+        starBtn.Click += (_, _) =>
+        {
+            try { Process.Start(new ProcessStartInfo("https://github.com/inokoru/yuyue") { UseShellExecute = true }); } catch { }
+        };
+        leftTop.Children.Add(starBtn);
         leftGrid.Children.Add(leftTop);
 
         // Graphite PencilSignature + by nowtin · GPL-3.0 (not drawn on open; writes out when clicked, matching macOS/iOS/Android)

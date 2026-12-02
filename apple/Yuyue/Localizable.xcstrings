@@ -60993,6 +60993,22 @@
         }
       }
     },
+    "给语阅点个 Star" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Star Yuyue on GitHub"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "給語閱點個 Star"
+          }
+        }
+      }
+    },
     "给这一集起个名字" : {
       "localizations" : {
         "en" : {

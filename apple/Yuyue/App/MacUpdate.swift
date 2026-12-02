@@ -235,6 +235,11 @@ struct MacUpdateSettings: View {
                 .foregroundStyle(YYColor.t2)
                 .fixedSize(horizontal: false, vertical: true)
 
+            AboutStarButton {
+                NSWorkspace.shared.open(Self.source)
+            }
+            .padding(.top, 18)
+
             Spacer(minLength: 20)
 
             PencilSignature(size: 58, run: signRun)
@@ -763,6 +768,49 @@ private struct AboutPillButton: View {
                 .frame(height: small ? 25 : 28)
         }
         .buttonStyle(YYPillChrome(role: primary ? .primary : .secondary))
+    }
+}
+
+private struct AboutStarButton: View {
+    let action: () -> Void
+    @State private var hover = false
+    @Environment(\.colorScheme) private var scheme
+
+    private var starColor: Color {
+        scheme == .dark
+            ? Color(red: 0.94, green: 0.71, blue: 0.24)
+            : Color(red: 0.90, green: 0.63, blue: 0.13)
+    }
+
+    private var borderColor: Color {
+        if hover { return YYColor.t1.opacity(scheme == .dark ? 0.55 : 0.7) }
+        return scheme == .dark ? Color.white.opacity(0.14) : Color(yy: YYRGBA(212, 208, 200))
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(starColor)
+                Text("给语阅点个 Star")
+                    .font(.yy(size: 12.5, weight: .medium))
+                    .foregroundStyle(YYColor.t1)
+                    .lineLimit(1)
+                Image(systemName: "arrow.up.right.square")
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(hover ? YYColor.t1 : YYColor.t3)
+            }
+            .padding(.horizontal, 13)
+            .frame(height: 30)
+            .background(YYColor.card, in: Capsule())
+            .overlay(Capsule().strokeBorder(borderColor, lineWidth: 0.5))
+            .shadow(color: Color.black.opacity(scheme == .dark ? 0.36 : 0.06), radius: hover ? 8 : 5, y: 2)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .animation(YYMotion.quick, value: hover)
     }
 }
 
