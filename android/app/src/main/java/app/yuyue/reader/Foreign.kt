@@ -7,12 +7,8 @@ import android.content.Intent
 import android.content.pm.ResolveInfo
 import android.speech.tts.TextToSpeech
 import android.view.MotionEvent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,11 +40,12 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
@@ -376,59 +372,183 @@ object WordVoice {
     }
 }
 
-/** Host that animates [WordCard] entrance and exit from the tapped word's direction. */
+/** Pure layout math for [WordCardHost] and [DictEntryWeb] height conversion. */
+internal object WordCardLayout {
+    data class Placement(
+        val x: Int,
+        val y: Int,
+        val placeBelow: Boolean,
+        val originX: Float,
+        val originY: Float,
+    )
+
+    /**
+     * Converts Android WebView's CSS-pixel [contentHeightCss] into view pixels using floor so
+     * fractional display densities (e.g. 2.625, 2.75, 2.8125, 3.0625) cannot inflate past the
+     * integer CSS height boundary.
+     */
+    fun contentHeightPx(contentHeightCss: Int, scale: Float): Int {
+        if (contentHeightCss <= 0 || !scale.isFinite() || scale <= 0f) return 0
+        return kotlin.math.floor(contentHeightCss * scale.toDouble()).toInt().coerceAtLeast(1)
+    }
+
+    fun place(
+        containerWidthPx: Int,
+        containerHeightPx: Int,
+        cardWidthPx: Int,
+        cardHeightPx: Int,
+        horizontalInsetPx: Float,
+        wordTopPx: Float,
+        wordBottomPx: Float,
+        wordMidXPx: Float?,
+        minYPx: Float,
+        bottomMarginPx: Float,
+        gapPx: Float,
+    ): Placement {
+        val maxY = (containerHeightPx - cardHeightPx - bottomMarginPx).coerceAtLeast(minYPx)
+        val belowCandidate = wordBottomPx + gapPx
+        val aboveCandidate = wordTopPx - cardHeightPx - gapPx
+        val placeBelow = belowCandidate <= maxY ||
+            (aboveCandidate < minYPx && (containerHeightPx - wordBottomPx) >= (wordTopPx - minYPx))
+        val y = (if (placeBelow) belowCandidate else aboveCandidate).coerceIn(minYPx, maxY)
+        val x = ((containerWidthPx - cardWidthPx) / 2f).coerceAtLeast(0f)
+        val visualWidth = (cardWidthPx - horizontalInsetPx * 2f).coerceAtLeast(1f)
+        val visualLeft = x + horizontalInsetPx
+        val originX = if (wordMidXPx != null && visualWidth > 1f) {
+            ((wordMidXPx - visualLeft) / visualWidth).coerceIn(0.15f, 0.85f)
+        } else {
+            0.5f
+        }
+        return Placement(
+            x = kotlin.math.round(x).toInt(),
+            y = kotlin.math.round(y).toInt(),
+            placeBelow = placeBelow,
+            originX = originX,
+            originY = if (placeBelow) 0f else 1f,
+        )
+    }
+}
+
+/** Host that animates [WordCardBody] entrance and exit from the tapped word's direction. */
 @Composable
 fun WordCardHost(model: ReaderModel) {
     val active = model.lookup
-    var last by remember { mutableStateOf<WordLookup?>(null) }
-    if (active != null) last = active
-    val lookup = active ?: last ?: return
+    var shown by remember { mutableStateOf<WordLookup?>(null) }
+    val progress = remember { Animatable(0f) }
+    var animatedId by remember { mutableStateOf<UUID?>(null) }
+    if (active != null) shown = active
+    val lookup = active ?: shown ?: return
+
+    val expectsFullOnOpen = remember(lookup.id) {
+        lookup.html != null && Prefs.bool(ForeignPrefs.EXPAND_DEFINITION, true)
+    }
+    var full by remember(lookup.id) { mutableStateOf(expectsFullOnOpen) }
+    var measuredId by remember { mutableStateOf<UUID?>(null) }
+    var timedOutId by remember { mutableStateOf<UUID?>(null) }
+    val waitingForWeb = active != null && expectsFullOnOpen && full &&
+        measuredId != lookup.id && timedOutId != lookup.id
+
+    LaunchedEffect(lookup.id, waitingForWeb) {
+        if (waitingForWeb) {
+            kotlinx.coroutines.delay(200)
+            timedOutId = lookup.id
+        }
+    }
+
+    val targetVisible = active != null && !waitingForWeb
     val reduce = YYMotion.isReduceMotion()
+    LaunchedEffect(active != null, targetVisible, lookup.id) {
+        if (targetVisible) {
+            if (animatedId != lookup.id) {
+                progress.snapTo(0f)
+                animatedId = lookup.id
+            }
+            if (progress.value < 1f) {
+                progress.animateTo(1f, YYMotion.quick())
+            }
+        } else if (active == null) {
+            if (progress.value > 0f) {
+                progress.animateTo(0f, YYMotion.exit())
+            }
+            if (model.lookup == null) {
+                shown = null
+                animatedId = null
+            }
+        } else {
+            progress.snapTo(0f)
+        }
+    }
+
     val density = LocalDensity.current
-    var cardHeightPx by remember { mutableIntStateOf(0) }
-    var cardWidthPx by remember { mutableIntStateOf(0) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val top = (lookup.rect?.y ?: 200.0).toFloat().dp
-        val bottom = (lookup.rect?.let { it.y + it.height } ?: 220.0).toFloat().dp
-        val measuredDp = if (cardHeightPx > 0) with(density) { cardHeightPx.toDp() } else 210.dp
-        val minY = 56.dp
-        val maxY = (maxHeight - measuredDp - 12.dp).coerceAtLeast(minY)
-        val belowCandidate = bottom + 10.dp
-        val aboveCandidate = top - measuredDp - 10.dp
-        val placeBelow = belowCandidate <= maxY || (aboveCandidate < minY && (maxHeight - bottom) >= (top - minY))
-        val y = (if (placeBelow) belowCandidate else aboveCandidate).coerceIn(minY, maxY)
-        val wordMidX = lookup.rect?.let { (it.x + it.width / 2.0).toFloat().dp }
-        val cardW = if (cardWidthPx > 0) with(density) { cardWidthPx.toDp() } else minOf(maxWidth - 32.dp, 340.dp)
-        val cardLeft = (maxWidth - cardW) / 2f
-        val originX = if (wordMidX != null && cardW > 1.dp) ((wordMidX - cardLeft) / cardW).coerceIn(0.15f, 0.85f) else 0.5f
         val maxCardHeight = (maxHeight - 68.dp).coerceAtLeast(0.dp)
-        val origin = TransformOrigin(originX, if (placeBelow) 0f else 1f)
-        AnimatedVisibility(
-            visible = active != null,
-            modifier = Modifier.align(Alignment.TopCenter).offset(y = y),
-            enter = if (reduce) fadeIn(YYMotion.quick()) else fadeIn(YYMotion.quick()) + scaleIn(YYMotion.quick(), initialScale = 0.92f, transformOrigin = origin),
-            exit = if (reduce) fadeOut(YYMotion.exit()) else fadeOut(YYMotion.exit()) + scaleOut(YYMotion.exit(), targetScale = 0.92f, transformOrigin = origin),
-        ) {
-            WordCardBody(
-                model,
-                lookup,
-                readerHeight = maxHeight,
-                modifier = Modifier
-                    .heightIn(max = maxCardHeight)
-                    .onSizeChanged {
-                        cardHeightPx = it.height
-                        cardWidthPx = it.width
-                    },
+        val wordTopPx = with(density) { (lookup.rect?.y ?: 200.0).toFloat().dp.toPx() }
+        val wordBottomPx = with(density) { (lookup.rect?.let { it.y + it.height } ?: 220.0).toFloat().dp.toPx() }
+        val wordMidXPx = lookup.rect?.let { with(density) { (it.x + it.width / 2.0).toFloat().dp.toPx() } }
+        val minYPx = with(density) { 56.dp.toPx() }
+        val bottomMarginPx = with(density) { 12.dp.toPx() }
+        val gapPx = with(density) { 10.dp.toPx() }
+        val horizontalInsetPx = with(density) { 16.dp.toPx() }
+        val webFallbackHeight = if (timedOutId == lookup.id) 96.dp else 24.dp
+
+        Layout(
+            content = {
+                WordCardBody(
+                    model = model,
+                    lookup = lookup,
+                    readerHeight = maxHeight,
+                    full = full,
+                    onToggleFull = { full = !full },
+                    webFallbackHeight = webFallbackHeight,
+                    onWebMeasured = { measuredId = lookup.id },
+                    modifier = Modifier.heightIn(max = maxCardHeight),
+                )
+            },
+            modifier = Modifier.fillMaxSize(),
+        ) { measurables, constraints ->
+            val placeable = measurables.first().measure(constraints.copy(minWidth = 0, minHeight = 0))
+            val p = WordCardLayout.place(
+                containerWidthPx = constraints.maxWidth,
+                containerHeightPx = constraints.maxHeight,
+                cardWidthPx = placeable.width,
+                cardHeightPx = placeable.height,
+                horizontalInsetPx = horizontalInsetPx,
+                wordTopPx = wordTopPx,
+                wordBottomPx = wordBottomPx,
+                wordMidXPx = wordMidXPx,
+                minYPx = minYPx,
+                bottomMarginPx = bottomMarginPx,
+                gapPx = gapPx,
             )
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                placeable.placeWithLayer(p.x, p.y) {
+                    val t = progress.value
+                    // Keep a sub-LSB non-zero alpha while probing initial WebView height so
+                    // Android's view/HWUI pipeline commits the frame for postVisualStateCallback.
+                    alpha = if (waitingForWeb) 0.001f else t
+                    val s = if (reduce || waitingForWeb) 1f else 0.92f + 0.08f * t
+                    scaleX = s
+                    scaleY = s
+                    transformOrigin = TransformOrigin(p.originX, p.originY)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun WordCardBody(model: ReaderModel, lookup: WordLookup, readerHeight: Dp, modifier: Modifier = Modifier) {
+private fun WordCardBody(
+    model: ReaderModel,
+    lookup: WordLookup,
+    readerHeight: Dp,
+    full: Boolean,
+    onToggleFull: () -> Unit,
+    webFallbackHeight: Dp,
+    onWebMeasured: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val tint = YY.tint
     val shape = RoundedCornerShape(14.dp)
-    var full by remember(lookup.id) { mutableStateOf(lookup.html != null && Prefs.bool(ForeignPrefs.EXPAND_DEFINITION, true)) }
     var tall by remember { mutableStateOf(Prefs.bool(ForeignPrefs.DEFINITION_TALL, false)) }
     val definitionHeight = ForeignPrefs.definitionHeight(readerHeight, tall)
     Column(
@@ -491,7 +611,13 @@ private fun WordCardBody(model: ReaderModel, lookup: WordLookup, readerHeight: D
         val html = lookup.html
         if (full && html != null) {
             key(lookup.id) {
-                DictEntryWeb(html, definitionHeight, Modifier.weight(1f, fill = false).padding(top = 8.dp).fillMaxWidth())
+                DictEntryWeb(
+                    html = html,
+                    maxHeight = definitionHeight,
+                    fallbackHeight = webFallbackHeight,
+                    onMeasured = onWebMeasured,
+                    modifier = Modifier.weight(1f, fill = false).padding(top = 8.dp).fillMaxWidth(),
+                )
             }
             phrase(lookup)?.let { Text(it, fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontSize = 11.5.sp, color = YY.c.t1, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
         } else {
@@ -510,7 +636,7 @@ private fun WordCardBody(model: ReaderModel, lookup: WordLookup, readerHeight: D
             )
             if (lookup.html != null) {
                 Box(
-                    Modifier.heightIn(min = 32.dp).background(YY.c.inset, CircleShape).clip(CircleShape).clickable { full = !full }.padding(horizontal = 12.dp, vertical = 5.dp),
+                    Modifier.heightIn(min = 32.dp).background(YY.c.inset, CircleShape).clip(CircleShape).clickable(onClick = onToggleFull).padding(horizontal = 12.dp, vertical = 5.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(if (full) t("收起释义") else t("完整释义"), fontSize = 11.5.sp, color = YY.c.t1, maxLines = 1)
@@ -718,55 +844,165 @@ fun ReaderModel.setUpForeign() {
 
 /** 完整释义: an MDict entry as the dictionary wrote it (HTML), scripts off, links inert. */
 @Composable
-private fun DictEntryWeb(html: String, maxHeight: Dp, modifier: Modifier = Modifier) {
+private fun DictEntryWeb(
+    html: String,
+    maxHeight: Dp,
+    fallbackHeight: Dp,
+    onMeasured: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val density = LocalDensity.current
     var contentHeightPx by remember(html) { mutableIntStateOf(0) }
+    val latestOnMeasured by rememberUpdatedState(onMeasured)
     val dark = YY.c.t1.luminance() > 0.5f
     val page = """<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><meta name="viewport" content="width=device-width, initial-scale=1">
         <style>body{margin:0;padding:2px 2px 12px;font:14px/1.6 sans-serif;color:${if (dark) "#E8E6E1" else "#2A2B2E"};background:transparent;overflow-wrap:anywhere}
         img{max-width:100%;height:auto}a{color:${if (dark) "#8FB0E0" else "#2B4C7E"};pointer-events:none;text-decoration:none}</style></head><body>$html<style>html,body{height:auto!important;max-height:none!important;min-height:0!important;overflow:visible!important;position:static!important}body *{max-height:none!important;overflow:visible!important;-webkit-overflow-scrolling:auto!important}</style></body></html>"""
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { c ->
-            object : android.webkit.WebView(c) {
-                private var measuredHeight = 0
-
-                @Suppress("DEPRECATION") // contentHeight is in CSS pixels; scale converts it to view pixels.
-                override fun onDraw(canvas: android.graphics.Canvas) {
-                    super.onDraw(canvas)
-                    val pixels = kotlin.math.ceil(contentHeight * scale).toInt()
-                    if (pixels > 0 && pixels != measuredHeight) {
-                        measuredHeight = pixels
-                        post { contentHeightPx = measuredHeight }
-                    }
-                }
-            }.apply {
-                settings.javaScriptEnabled = false
-                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                isVerticalScrollBarEnabled = true
-                isNestedScrollingEnabled = true
-                overScrollMode = android.view.View.OVER_SCROLL_IF_CONTENT_SCROLLS
-                setOnTouchListener { v, event ->
-                    when (event.actionMasked) {
-                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                            v.parent?.requestDisallowInterceptTouchEvent(false)
-                    }
-                    false
-                }
-                tag = page
-                loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
-            }
+            DictEntryWebView(
+                context = c,
+                onMeasured = { pixels ->
+                    contentHeightPx = pixels
+                    latestOnMeasured()
+                },
+                onWidthChanged = { contentHeightPx = 0 },
+            ).apply { loadPage(page) }
         },
         update = { web ->
-            if (web.tag != page) {
-                web.tag = page
-                web.loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
+            if (web.loadedPage != page) {
+                contentHeightPx = 0
+                web.loadPage(page)
             }
         },
         onRelease = { it.destroy() },
-        modifier = modifier.height(minOf(maxHeight, if (contentHeightPx > 0) with(density) { contentHeightPx.toDp() } else 96.dp)),
+        modifier = modifier.height(
+            minOf(
+                maxHeight,
+                if (contentHeightPx > 0) with(density) { contentHeightPx.toDp() } else fallbackHeight,
+            ),
+        ),
     )
+}
+
+/**
+ * WebView for MDict HTML entries that measures content height once per (page, width) after the
+ * page commits its visual frame. Measuring once per width avoids the Android WebView
+ * `onDraw` + `ceil(contentHeight * scale)` positive-feedback loop that gradually stretches the
+ * card on fractional display densities.
+ */
+private class DictEntryWebView(
+    context: Context,
+    private val onMeasured: (Int) -> Unit,
+    private val onWidthChanged: () -> Unit,
+) : android.webkit.WebView(context) {
+    var loadedPage: String? = null
+        private set
+    private var pageFinished = false
+    private var visualReady = false
+    private var measuredWidth = 0
+    private var visualToken = 0L
+    private var destroyed = false
+
+    init {
+        settings.javaScriptEnabled = false
+        settings.setSupportZoom(false)
+        settings.builtInZoomControls = false
+        settings.displayZoomControls = false
+        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        isVerticalScrollBarEnabled = true
+        isNestedScrollingEnabled = true
+        overScrollMode = android.view.View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        webViewClient = object : android.webkit.WebViewClient() {
+            override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                if (destroyed) return
+                pageFinished = true
+                scheduleMeasure()
+            }
+        }
+        setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            false
+        }
+    }
+
+    fun loadPage(page: String) {
+        if (destroyed || loadedPage == page) return
+        loadedPage = page
+        pageFinished = false
+        visualReady = false
+        measuredWidth = 0
+        visualToken++
+        loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (destroyed || w <= 0) return
+        if (oldw > 0 && w != oldw) {
+            measuredWidth = 0
+            visualReady = false
+            visualToken++
+            post {
+                if (!destroyed) {
+                    onWidthChanged()
+                    post {
+                        if (!destroyed && pageFinished && width > 0 && width != measuredWidth) {
+                            scheduleMeasure()
+                        }
+                    }
+                }
+            }
+        } else if (pageFinished && w != measuredWidth) {
+            scheduleMeasure()
+        }
+    }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        if (!destroyed && visualReady && width > 0 && width != measuredWidth) {
+            tryCommitMeasurement(async = true)
+        }
+    }
+
+    override fun destroy() {
+        destroyed = true
+        visualToken++
+        super.destroy()
+    }
+
+    private fun scheduleMeasure() {
+        if (destroyed || !pageFinished || width <= 0 || width == measuredWidth) return
+        val token = ++visualToken
+        postVisualStateCallback(
+            token,
+            object : VisualStateCallback() {
+                override fun onComplete(requestId: Long) {
+                    if (destroyed || requestId != visualToken || width <= 0 || width == measuredWidth) return
+                    visualReady = true
+                    tryCommitMeasurement(async = false)
+                }
+            },
+        )
+    }
+
+    @Suppress("DEPRECATION") // contentHeight is in CSS pixels; scale converts it to view pixels.
+    private fun tryCommitMeasurement(async: Boolean) {
+        val effectiveScale = scale.takeIf { it.isFinite() && it > 0f } ?: resources.displayMetrics.density
+        val pixels = WordCardLayout.contentHeightPx(contentHeight, effectiveScale)
+        if (pixels <= 0) return
+        measuredWidth = width
+        if (async) {
+            post { if (!destroyed) onMeasured(pixels) }
+        } else {
+            onMeasured(pixels)
+        }
+    }
 }
 
 private data class WordMatch(

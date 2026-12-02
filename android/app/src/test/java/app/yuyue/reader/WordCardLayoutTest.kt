@@ -1,0 +1,129 @@
+package app.yuyue.reader
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.ceil
+
+class WordCardLayoutTest {
+
+    @Test
+    fun contentHeightPxNeverExceedsCssPixelBoundaryAcrossFractionalDensities() {
+        val densities = floatArrayOf(
+            1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.25f, 2.5f, 2.55f,
+            2.625f, 2.7f, 2.75f, 2.8125f, 3.0f, 3.0625f, 3.25f, 3.5f, 4.0f,
+        )
+        for (scale in densities) {
+            for (cssHeight in listOf(24, 96, 187, 211, 240, 319, 420, 640)) {
+                val px = WordCardLayout.contentHeightPx(cssHeight, scale)
+                assertTrue("Expected positive pixels for css=$cssHeight scale=$scale", px > 0)
+                // Floor must never round above the exact CSS-to-pixel product, avoiding
+                // the ceil(ceil(H / scale) * scale) growth cascade on fractional densities.
+                assertTrue(
+                    "px=$px exceeded css=$cssHeight * scale=$scale",
+                    px <= cssHeight * scale.toDouble() + 1e-6,
+                )
+                assertTrue(
+                    "ceil(px / scale) exceeded cssHeight for css=$cssHeight scale=$scale",
+                    ceil(px / scale.toDouble()).toInt() <= cssHeight,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun contentHeightPxRejectsNonPositiveAndNonFiniteInputs() {
+        assertEquals(0, WordCardLayout.contentHeightPx(0, 2.75f))
+        assertEquals(0, WordCardLayout.contentHeightPx(-10, 2.75f))
+        assertEquals(0, WordCardLayout.contentHeightPx(200, 0f))
+        assertEquals(0, WordCardLayout.contentHeightPx(200, -2f))
+        assertEquals(0, WordCardLayout.contentHeightPx(200, Float.NaN))
+        assertEquals(0, WordCardLayout.contentHeightPx(200, Float.POSITIVE_INFINITY))
+    }
+
+    @Test
+    fun placePutsCardBelowWordWhenSpaceBelowSuffices() {
+        val p = WordCardLayout.place(
+            containerWidthPx = 1080,
+            containerHeightPx = 2400,
+            cardWidthPx = 960,
+            cardHeightPx = 900,
+            horizontalInsetPx = 44f,
+            wordTopPx = 400f,
+            wordBottomPx = 460f,
+            wordMidXPx = 540f,
+            minYPx = 154f,
+            bottomMarginPx = 33f,
+            gapPx = 28f,
+        )
+        assertTrue(p.placeBelow)
+        assertEquals(60, p.x)
+        assertEquals(488, p.y)
+        assertEquals(0f, p.originY, 1e-5f)
+        assertEquals(0.5f, p.originX, 1e-3f)
+    }
+
+    @Test
+    fun placePutsExpandedCardAboveWordWhenBelowOverflows() {
+        val p = WordCardLayout.place(
+            containerWidthPx = 1080,
+            containerHeightPx = 2400,
+            cardWidthPx = 960,
+            cardHeightPx = 1150,
+            horizontalInsetPx = 44f,
+            wordTopPx = 1400f,
+            wordBottomPx = 1460f,
+            wordMidXPx = 200f,
+            minYPx = 154f,
+            bottomMarginPx = 33f,
+            gapPx = 28f,
+        )
+        assertFalse(p.placeBelow)
+        assertEquals(1400 - 1150 - 28, p.y)
+        assertEquals(1f, p.originY, 1e-5f)
+        assertTrue(p.originX in 0.15f..0.85f)
+    }
+
+    @Test
+    fun placeClampsTallCardToMinYWhenAboveHasMoreRoom() {
+        val p = WordCardLayout.place(
+            containerWidthPx = 1080,
+            containerHeightPx = 2400,
+            cardWidthPx = 960,
+            cardHeightPx = 1400,
+            horizontalInsetPx = 44f,
+            wordTopPx = 1400f,
+            wordBottomPx = 1460f,
+            wordMidXPx = null,
+            minYPx = 154f,
+            bottomMarginPx = 33f,
+            gapPx = 28f,
+        )
+        assertFalse(p.placeBelow)
+        assertEquals(154, p.y)
+        assertEquals(0.5f, p.originX, 1e-5f)
+        assertEquals(1f, p.originY, 1e-5f)
+    }
+
+    @Test
+    fun placeClampsTallCardToMaxYWhenBelowHasMoreRoom() {
+        val p = WordCardLayout.place(
+            containerWidthPx = 1080,
+            containerHeightPx = 2400,
+            cardWidthPx = 960,
+            cardHeightPx = 1600,
+            horizontalInsetPx = 44f,
+            wordTopPx = 800f,
+            wordBottomPx = 860f,
+            wordMidXPx = 1050f,
+            minYPx = 154f,
+            bottomMarginPx = 33f,
+            gapPx = 28f,
+        )
+        assertTrue(p.placeBelow)
+        assertEquals(2400 - 1600 - 33, p.y)
+        assertEquals(0.85f, p.originX, 1e-5f)
+        assertEquals(0f, p.originY, 1e-5f)
+    }
+}
