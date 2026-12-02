@@ -233,7 +233,7 @@ public sealed class RemoteLibraryService
                     string ext = Path.GetExtension(rawName).TrimStart('.').ToLowerInvariant();
                     if (!FormatPriority.Contains(ext)) continue;
                     long? len = long.TryParse(r.Descendants(dav + "getcontentlength").FirstOrDefault()?.Value, out var l) ? l : null;
-                    string sizeNote = len is > 0 ? $"{len.Value / 1024.0 / 1024.0:0.1} MB" : "";
+                    string sizeNote = len is > 0 ? $"{len.Value / 1024.0 / 1024.0:0.0} MB" : "";
                     files.Add(new RemoteEntryItem(
                         Path.GetFileNameWithoutExtension(rawName),
                         string.IsNullOrEmpty(sizeNote) ? ext.ToUpperInvariant() : $"{ext.ToUpperInvariant()} · {sizeNote}",

@@ -625,7 +625,7 @@ public static class VoiceCloneAndDramaDialogs
             {
                 var okBadge = new TextBlock
                 {
-                    Text = $"✓ {L10n.T("录音合格")} · {passChk.Seconds:0.1} {L10n.T("秒")}",
+                    Text = $"✓ {L10n.T("录音合格")} · {passChk.Seconds:0.0} {L10n.T("秒")}",
                     FontSize = 11,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = ThemeHelper.Brush(tint.Accent),
@@ -1268,10 +1268,10 @@ public static class VoiceCloneAndDramaDialogs
             switch (fault)
             {
                 case CardFault.TooShort:
-                    lines.Add($"只录了 {check.Seconds:0.1} 秒 · 念完上面那句话（6–15 秒）会更稳");
+                    lines.Add($"只录了 {check.Seconds:0.0} 秒 · 念完上面那句话（6–15 秒）会更稳");
                     break;
                 case CardFault.TooLong:
-                    lines.Add($"录了 {check.Seconds:0.1} 秒 · 15 秒以内就够");
+                    lines.Add($"录了 {check.Seconds:0.0} 秒 · 15 秒以内就够");
                     break;
                 case CardFault.TooQuiet:
                     lines.Add($"说话音量 {(int)Math.Round(check.SpeechDb)} dBFS · 离麦克风近一点再念");
@@ -1280,7 +1280,7 @@ public static class VoiceCloneAndDramaDialogs
                     lines.Add($"说话音量 {(int)Math.Round(check.SpeechDb)} dBFS · 稍微拿远一点");
                     break;
                 case CardFault.Clipped:
-                    lines.Add($"有 {check.ClippedRatio * 100:0.1}% 的采样削波 · 稍微拿远一点");
+                    lines.Add($"有 {check.ClippedRatio * 100:0.0}% 的采样削波 · 稍微拿远一点");
                     break;
                 case CardFault.Noisy:
                     lines.Add($"信噪比 {(int)Math.Round(check.SnrDb)} dB（需 ≥ 20 dB）");
@@ -1386,7 +1386,7 @@ public static class VoiceCloneAndDramaDialogs
                 meta.Children.Add(new TextBlock { Text = L10n.T(lbl), FontSize = 12.5, FontWeight = FontWeights.Medium, Foreground = ThemeHelper.Brush(p.T1) });
                 meta.Children.Add(new TextBlock
                 {
-                    Text = existing is not null ? $"✓ {existing.Seconds:0.1}s" : L10n.T("未录"),
+                    Text = existing is not null ? $"✓ {existing.Seconds:0.0}s" : L10n.T("未录"),
                     FontSize = 11,
                     Foreground = ThemeHelper.Brush(existing is not null ? tint.Accent : p.T3),
                     VerticalAlignment = VerticalAlignment.Center,
@@ -1917,7 +1917,7 @@ public static class VoiceCloneAndDramaDialogs
                     Child = new TextBlock
                     {
                         Text = chk.Ok
-                            ? $"✓ {L10n.T("情绪样本合格")}（{chk.Seconds:0.1}s · {chk.SnrDb:0} dB）"
+                            ? $"✓ {L10n.T("情绪样本合格")}（{chk.Seconds:0.0}s · {chk.SnrDb:0} dB）"
                             : "✕ " + (chk.Messages.FirstOrDefault() ?? string.Join("；", FormatFaultLines(chk))),
                         FontSize = 11.5,
                         Foreground = ThemeHelper.Brush(chk.Ok ? p.Ok : p.Danger),
@@ -3405,7 +3405,7 @@ public static class VoiceCloneAndDramaDialogs
             // 3. Debounced Rate & Pitch card
             var slidersCard = new StackPanel { Spacing = 10 };
             var rateHeaderRow = new Grid();
-            var rateValLabel = new TextBlock { Text = $"{L10n.T("快慢")} {curRate:0.1}×", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) };
+            var rateValLabel = new TextBlock { Text = $"{L10n.T("快慢")} {curRate:0.0}×", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) };
             rateHeaderRow.Children.Add(rateValLabel);
             rateHeaderRow.Children.Add(new TextBlock { Text = L10n.T("在全书速度上再快或慢一点"), FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom });
             slidersCard.Children.Add(rateHeaderRow);
@@ -3416,7 +3416,7 @@ public static class VoiceCloneAndDramaDialogs
                 double next = Math.Round(e.NewValue, 2);
                 if (Math.Abs(next - curRate) < 0.005) return;
                 curRate = next;
-                rateValLabel.Text = $"{L10n.T("快慢")} {curRate:0.1}×";
+                rateValLabel.Text = $"{L10n.T("快慢")} {curRate:0.0}×";
                 dirtySliders = true;
                 saveDebounce.Stop();
                 saveDebounce.Start();

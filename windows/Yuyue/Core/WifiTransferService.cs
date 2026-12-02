@@ -224,7 +224,7 @@ public sealed class WifiTransferService : IDisposable
                         entry.LastLoggedBytes = entry.Received;
                         int pct = (int)Math.Clamp(entry.Received * 100 / entry.Size, 0, 99);
                         double mbps = bytesPerSec / (1024.0 * 1024.0);
-                        LogEvent?.Invoke($"接收中：{entry.Name} · {pct}% · {mbps:0.1} MB/s · 约剩 {etaSec} 秒");
+                        LogEvent?.Invoke($"接收中：{entry.Name} · {pct}% · {mbps:0.0} MB/s · 约剩 {etaSec} 秒");
                     }
 
                     string? importError = null;

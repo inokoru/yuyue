@@ -476,7 +476,7 @@ public static class CustomPaperDialog
                     PaperTexture.Linen => L10n.T("亚麻"),
                     _ => L10n.T("无纹理"),
                 };
-                previewSub.Text = $"{colors.Bg.ToUpperInvariant()} · {texLabel} · {L10n.T("对比度")} {colors.Contrast:0.1}:1";
+                previewSub.Text = $"{colors.Bg.ToUpperInvariant()} · {texLabel} · {L10n.T("对比度")} {colors.Contrast:0.0}:1";
             }
 
             swatchGrid.Children.Clear();

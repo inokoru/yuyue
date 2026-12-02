@@ -47,7 +47,7 @@ public static class SnapshotAndConflictDialogs
         ContentDialog? dlg = null;
 
         var madeTime = DateTimeOffset.FromUnixTimeMilliseconds(info.MadeAt).LocalDateTime;
-        string sizeStr = info.Bytes >= 1024 * 1024 ? $"{info.Bytes / 1048576.0:0.1} MB" : $"{Math.Max(1, info.Bytes / 1024.0):0} KB";
+        string sizeStr = info.Bytes >= 1024 * 1024 ? $"{info.Bytes / 1048576.0:0.0} MB" : $"{Math.Max(1, info.Bytes / 1024.0):0} KB";
 
         // File summary card with shippingbox/cube tile + item count tags (1:1 SnapshotSheets.swift)
         var fileHead = new Grid { ColumnSpacing = 10 };

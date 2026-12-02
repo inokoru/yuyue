@@ -619,11 +619,11 @@ public sealed class UpdateAndFeedbackService
                             double pct = reachedFinal ? 100.0 : Math.Clamp(got * 100.0 / total.Value, 0, 100);
                             progressBar.IsIndeterminate = false;
                             progressBar.Value = pct;
-                            statusText.Text = L10n.T($"正在下载 v{info.Version} · {got / 1048576.0:0.1} / {total.Value / 1048576.0:0.1} MB ({pct:0}%)");
+                            statusText.Text = L10n.T($"正在下载 v{info.Version} · {got / 1048576.0:0.0} / {total.Value / 1048576.0:0.0} MB ({pct:0}%)");
                         }
                         else
                         {
-                            statusText.Text = L10n.T($"正在下载 v{info.Version} · {got / 1048576.0:0.1} MB");
+                            statusText.Text = L10n.T($"正在下载 v{info.Version} · {got / 1048576.0:0.0} MB");
                         }
                     }
                 }

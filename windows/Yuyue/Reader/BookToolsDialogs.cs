@@ -1130,7 +1130,7 @@ public static class BookToolsDialogs
 
         static string FormatBytesShort(ulong b)
         {
-            if (b >= 1024 * 1024) return $"{b / (1024.0 * 1024.0):0.1} MB";
+            if (b >= 1024 * 1024) return $"{b / (1024.0 * 1024.0):0.0} MB";
             if (b >= 1024) return $"{b / 1024.0:0} KB";
             return $"{b} B";
         }
