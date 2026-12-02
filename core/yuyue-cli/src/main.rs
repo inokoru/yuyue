@@ -874,6 +874,7 @@ fn s3_tool_stdin() -> Result<(), String> {
             region: c.get("region").and_then(|x| x.as_str()).unwrap_or("").into(),
             prefix: c.get("prefix").and_then(|x| x.as_str()).unwrap_or("").into(),
             addressing: addr,
+            user_agent: c.get("user_agent").and_then(|x| x.as_str()).unwrap_or("").into(),
         }
     };
     let req_json = |r: yuyue_core::S3SignedRequest| -> serde_json::Value {

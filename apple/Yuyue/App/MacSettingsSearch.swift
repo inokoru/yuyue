@@ -756,7 +756,7 @@ enum SettingsSearchIndex {
                 title: String(localized: "S3 对象存储同步"),
                 detail: String(localized: "Cloudflare R2、MinIO、阿里云 OSS、腾讯云 COS、AWS S3 等"),
                 section: String(localized: "同步方式"),
-                keywords: ["s3", "r2", "cloudflare", "minio", "oss", "cos", "b2", "aws", "sigv4", "bucket", "对象存储", "存储桶", "同步"],
+                keywords: ["s3", "r2", "cloudflare", "minio", "oss", "cos", "b2", "aws", "sigv4", "bucket", "user-agent", "ua", "s3drive", "对象存储", "存储桶", "同步"],
                 isPopular: false
             ),
             SettingsSearchItem(

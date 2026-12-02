@@ -206,6 +206,7 @@ enum S3Check {
         let peek = TrustPeek()
         var probe = URLRequest(url: probeURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         probe.httpMethod = "HEAD"
+        probe.setValue(resolved.userAgent, forHTTPHeaderField: "User-Agent")
         let t0 = clock.now
         do {
             _ = try await URLSession.shared.data(for: probe, delegate: peek)
@@ -285,7 +286,9 @@ enum S3Check {
             default:
                 (status == 403 || status == 401 ? String(localized: "凭证或权限不对") : String(localized: "服务器回了 \(status)"), .init(
                     headline: String(localized: "请核对密钥、存储桶名与接入点。"),
-                    before: String(localized: "确认服务商支持 AWS Signature V4，并且存储桶与接入点所在地域一致。")))
+                    before: status == 401
+                        ? String(localized: "确认服务商支持 AWS Signature V4，且存储桶与接入点所在地域一致；若服务端校验客户端标识，请在下方填写 User-Agent 后重试。")
+                        : String(localized: "确认服务商支持 AWS Signature V4，并且存储桶与接入点所在地域一致。")))
             }
             return stop(at: 2, title, note, code: true, fix)
         } catch {

@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -38,11 +39,13 @@ public sealed class SyncAndPodcastTests
             "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
             "",
             "语阅",
-            S3Addressing.Auto);
+            S3Addressing.Auto,
+            "");
         var resolved = YuyueCoreMethods.S3ResolveEndpoint(r2);
         Assert.Equal("auto", resolved.Region);
         Assert.False(resolved.VirtualHosted);
         Assert.Equal("语阅", resolved.Prefix);
+        Assert.Equal("Yuyue/1.0", resolved.UserAgent);
 
         var listReq = YuyueCoreMethods.S3SignList(r2, null, 100u, 1_700_000_000L);
         Assert.Equal("GET", listReq.Method);
@@ -52,6 +55,24 @@ public sealed class SyncAndPodcastTests
         Assert.True(httpReq.Headers.Contains("Authorization"));
         Assert.True(httpReq.Headers.Contains("x-amz-date"));
         Assert.True(httpReq.Headers.Contains("x-amz-content-sha256"));
+        Assert.Equal("Yuyue/1.0", httpReq.Headers.GetValues("User-Agent").Single());
+
+        var customUa = new S3Config(
+            "https://acct.r2.cloudflarestorage.com/",
+            "yuyue-books",
+            "AKIAIOSFODNN7EXAMPLE",
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "",
+            "语阅",
+            S3Addressing.Auto,
+            "  S3Drive/1.0  ");
+        Assert.Equal("S3Drive/1.0", YuyueCoreMethods.S3ResolveEndpoint(customUa).UserAgent);
+        var customListReq = YuyueCoreMethods.S3SignList(customUa, null, 100u, 1_700_000_000L);
+        using var customHttpReq = SyncService.S3SyncFolder.BuildRequest(customListReq);
+        Assert.Equal("S3Drive/1.0", customHttpReq.Headers.GetValues("User-Agent").Single());
+        Assert.Equal(
+            httpReq.Headers.GetValues("Authorization").Single(),
+            customHttpReq.Headers.GetValues("Authorization").Single());
 
         string xml = """
             <?xml version="1.0" encoding="UTF-8"?>
@@ -79,6 +100,7 @@ public sealed class SyncAndPodcastTests
         var defaultPrefs = new DevicePrefs();
         Assert.Equal("yuyue", defaultPrefs.WebDavFolder);
         Assert.Equal("yuyue", defaultPrefs.S3Prefix);
+        Assert.Equal("", defaultPrefs.S3UserAgent);
     }
 
     [Fact]

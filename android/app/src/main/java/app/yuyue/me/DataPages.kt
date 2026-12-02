@@ -311,6 +311,7 @@ private fun S3Sheet(sync: Sync, dismiss: () -> Unit) {
     var prefix by remember { mutableStateOf(a?.prefix ?: "yuyue") }
     var region by remember { mutableStateOf(a?.region ?: "") }
     var addressing by remember { mutableStateOf(a?.addressing ?: S3Addressing.AUTO) }
+    var userAgent by remember { mutableStateOf(a?.userAgent ?: "") }
     var checking by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -344,6 +345,7 @@ private fun S3Sheet(sync: Sync, dismiss: () -> Unit) {
                         )
                     })
                 }
+                row { YYField("User-Agent", 72f) { Field(userAgent, t("留空使用默认（如 S3Drive/1.0）")) { userAgent = it } } }
             }
             YYNote(problem ?: t("密钥加密保存在这台设备上。支持 Cloudflare R2、MinIO、阿里云 OSS、腾讯云 COS、AWS S3 等 V4 签名服务。"), if (problem != null) YY.c.danger else YY.c.t3)
             Spacer(Modifier.height(18.dp))
@@ -362,6 +364,7 @@ private fun S3Sheet(sync: Sync, dismiss: () -> Unit) {
                                     region = region.trim(),
                                     prefix = prefix.trim('/', ' '),
                                     addressing = addressing,
+                                    userAgent = userAgent.trim(),
                                 ),
                             )
                         }

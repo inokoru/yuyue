@@ -165,6 +165,7 @@ public sealed class DevicePrefs
     public string S3Region { get; set; } = "";
     public string S3Prefix { get; set; } = "yuyue";
     public string S3Addressing { get; set; } = "auto"; // auto | path | virtual
+    public string S3UserAgent { get; set; } = "";
     public string SyncLocalFolder { get; set; } = "";
     public string GoogleClientId { get; set; } = "";
     public string GoogleEmail { get; set; } = "";

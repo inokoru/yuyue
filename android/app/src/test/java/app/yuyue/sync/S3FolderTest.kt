@@ -20,6 +20,7 @@ class S3FolderTest {
         val auth: String?,
         val amzDate: String?,
         val contentSha: String?,
+        val userAgent: String?,
         val body: ByteArray,
     )
 
@@ -38,6 +39,7 @@ class S3FolderTest {
                 auth = exchange.requestHeaders.getFirst("Authorization"),
                 amzDate = exchange.requestHeaders.getFirst("x-amz-date"),
                 contentSha = exchange.requestHeaders.getFirst("x-amz-content-sha256"),
+                userAgent = exchange.requestHeaders.getFirst("User-Agent"),
                 body = body,
             )
             requests.add(cap)
@@ -111,7 +113,48 @@ class S3FolderTest {
             assertEquals(2, requests.size)
             assertTrue(requests.all { it.auth?.startsWith("AWS4-HMAC-SHA256 Credential=AKIA_TEST/") == true })
             assertTrue(requests.all { !it.amzDate.isNullOrEmpty() && !it.contentSha.isNullOrEmpty() })
+            assertTrue(requests.all { it.userAgent == "Yuyue/1.0" })
             assertEquals("/my-bucket", requests[0].rawPath)
+        }
+    }
+
+    @Test
+    fun customUserAgentOverridesOkHttpDefaultAndPassesStrictGateway() {
+        val emptyList = """<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>""".toByteArray()
+        withServer({ req ->
+            if (req.userAgent != "S3Drive/1.0") {
+                Triple(401, "application/xml", "<Error><Code>Unauthorized</Code><Message>Bad UA</Message></Error>".toByteArray())
+            } else {
+                Triple(200, "application/xml", emptyList)
+            }
+        }) { endpoint, requests ->
+            val defaultFolder = S3Folder(
+                Sync.S3Account(
+                    endpoint = endpoint,
+                    bucket = "books",
+                    accessKeyId = "AKIA_TEST",
+                    secretAccessKey = "SECRET_TEST",
+                ),
+            )
+            try {
+                defaultFolder.prepare()
+                fail("expected 401 when gateway requires custom User-Agent")
+            } catch (e: Sync.S3Error) {
+                assertEquals(401, e.status)
+            }
+
+            val customFolder = S3Folder(
+                Sync.S3Account(
+                    endpoint = endpoint,
+                    bucket = "books",
+                    accessKeyId = "AKIA_TEST",
+                    secretAccessKey = "SECRET_TEST",
+                    userAgent = "S3Drive/1.0",
+                ),
+            )
+            customFolder.prepare()
+            assertEquals("Yuyue/1.0", requests[0].userAgent)
+            assertEquals("S3Drive/1.0", requests[1].userAgent)
         }
     }
 

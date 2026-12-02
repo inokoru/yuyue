@@ -16,6 +16,9 @@ use crate::error::{CoreError, Result};
 pub const EMPTY_PAYLOAD_SHA256: &str =
     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
+/// Default `User-Agent` header sent with S3 requests when the user leaves it blank.
+pub const DEFAULT_S3_USER_AGENT: &str = "Yuyue/1.0";
+
 /// How the bucket name is placed in the S3 request URL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum S3Addressing {
@@ -45,6 +48,8 @@ pub struct S3Config {
     pub prefix: String,
     /// Bucket addressing style (`Auto`, `Path`, or `VirtualHosted`).
     pub addressing: S3Addressing,
+    /// Optional custom `User-Agent` header (e.g. `S3Drive/1.0`); empty uses the default.
+    pub user_agent: String,
 }
 
 /// A single HTTP header produced by SigV4 signing.
@@ -93,6 +98,7 @@ pub struct S3ResolvedEndpoint {
     pub region: String,
     pub prefix: String,
     pub virtual_hosted: bool,
+    pub user_agent: String,
 }
 
 #[derive(Debug, Clone)]
@@ -105,6 +111,7 @@ struct ParsedEndpoint {
     region: String,
     prefix: Vec<String>,
     virtual_hosted: bool,
+    user_agent: String,
 }
 
 impl ParsedEndpoint {
@@ -174,6 +181,7 @@ pub fn s3_resolve_endpoint(config: S3Config) -> Result<S3ResolvedEndpoint> {
         region: parsed.region.clone(),
         prefix: parsed.clean_prefix(),
         virtual_hosted: parsed.virtual_hosted,
+        user_agent: parsed.user_agent,
     })
 }
 
@@ -434,6 +442,19 @@ fn normalize_prefix_segments(prefix: &str) -> Vec<String> {
         .collect()
 }
 
+fn normalize_user_agent(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(DEFAULT_S3_USER_AGENT.to_string());
+    }
+    if trimmed.len() > 256 || !trimmed.bytes().all(|b| (0x20..=0x7E).contains(&b)) {
+        return Err(CoreError::Invalid {
+            detail: "S3 User-Agent must be printable ASCII (max 256 chars)".to_string(),
+        });
+    }
+    Ok(trimmed.to_string())
+}
+
 fn parse_endpoint(config: &S3Config) -> Result<ParsedEndpoint> {
     let raw_endpoint = config.endpoint.trim();
     let (scheme, rest) = if let Some(r) = strip_prefix_ascii_ci(raw_endpoint, "https://") {
@@ -540,6 +561,7 @@ fn parse_endpoint(config: &S3Config) -> Result<ParsedEndpoint> {
     };
 
     let prefix = normalize_prefix_segments(&config.prefix);
+    let user_agent = normalize_user_agent(&config.user_agent)?;
 
     Ok(ParsedEndpoint {
         scheme,
@@ -550,6 +572,7 @@ fn parse_endpoint(config: &S3Config) -> Result<ParsedEndpoint> {
         region,
         prefix,
         virtual_hosted,
+        user_agent,
     })
 }
 
@@ -809,6 +832,10 @@ fn sign_request(
                 name: "Authorization".to_string(),
                 value: authorization,
             },
+            S3Header {
+                name: "User-Agent".to_string(),
+                value: parsed.user_agent.clone(),
+            },
         ],
     })
 }
@@ -939,6 +966,7 @@ mod tests {
             region: String::new(),
             prefix: "语阅".to_string(),
             addressing: S3Addressing::Auto,
+            user_agent: String::new(),
         }
     }
 
@@ -999,6 +1027,7 @@ mod tests {
             region: "us-east-1".into(),
             prefix: String::new(),
             addressing: S3Addressing::VirtualHosted,
+            user_agent: String::new(),
         };
         let parsed = parse_endpoint(&cfg).unwrap();
         let ex3 = sign_request(
@@ -1062,6 +1091,69 @@ mod tests {
 
         cfg.secret_access_key.clear();
         assert!(s3_sign_list(cfg, None, None, 1).is_err());
+    }
+
+    #[test]
+    fn applies_default_and_custom_user_agent_without_altering_sigv4() {
+        let base = sample_config("https://abc123.r2.cloudflarestorage.com", "yuyue-sync");
+        let resolved_default = s3_resolve_endpoint(base.clone()).unwrap();
+        assert_eq!(resolved_default.user_agent, DEFAULT_S3_USER_AGENT);
+
+        let list_default = s3_sign_list(base.clone(), None, Some(10), 1_700_000_000).unwrap();
+        let ua_default = list_default
+            .headers
+            .iter()
+            .find(|h| h.name == "User-Agent")
+            .unwrap()
+            .value
+            .as_str();
+        assert_eq!(ua_default, DEFAULT_S3_USER_AGENT);
+
+        let mut custom = base.clone();
+        custom.user_agent = "  S3Drive/1.0  ".into();
+        let resolved_custom = s3_resolve_endpoint(custom.clone()).unwrap();
+        assert_eq!(resolved_custom.user_agent, "S3Drive/1.0");
+
+        let list_custom = s3_sign_list(custom.clone(), None, Some(10), 1_700_000_000).unwrap();
+        let ua_custom = list_custom
+            .headers
+            .iter()
+            .find(|h| h.name == "User-Agent")
+            .unwrap()
+            .value
+            .as_str();
+        assert_eq!(ua_custom, "S3Drive/1.0");
+
+        // User-Agent is intentionally unsigned so SigV4 Authorization stays identical.
+        let auth_default = list_default
+            .headers
+            .iter()
+            .find(|h| h.name == "Authorization")
+            .unwrap()
+            .value
+            .as_str();
+        let auth_custom = list_custom
+            .headers
+            .iter()
+            .find(|h| h.name == "Authorization")
+            .unwrap()
+            .value
+            .as_str();
+        assert_eq!(auth_default, auth_custom);
+
+        let obj_custom = s3_sign_object(custom.clone(), "GET".into(), "a.json".into(), String::new(), 1_700_000_000).unwrap();
+        assert_eq!(
+            obj_custom.headers.iter().find(|h| h.name == "User-Agent").unwrap().value,
+            "S3Drive/1.0"
+        );
+
+        // Reject CR/LF, non-ASCII, and overly long values.
+        for bad in ["S3Drive/1.0\r\nX-Evil: 1", "语阅/1.0", &"a".repeat(257)] {
+            let mut bad_cfg = base.clone();
+            bad_cfg.user_agent = bad.into();
+            assert!(s3_resolve_endpoint(bad_cfg.clone()).is_err());
+            assert!(s3_sign_list(bad_cfg, None, None, 1_700_000_000).is_err());
+        }
     }
 
     #[test]

@@ -300,6 +300,8 @@ final class Sync {
         /// Prefix inside the bucket where devices meet.
         var prefix = "yuyue"
         var addressing: S3Addressing = .auto
+        /// Optional custom `User-Agent` header (e.g. `S3Drive/1.0`); empty uses default.
+        var userAgent = ""
 
         var coreConfig: S3Config {
             S3Config(
@@ -309,7 +311,8 @@ final class Sync {
                 secretAccessKey: secretAccessKey,
                 region: region,
                 prefix: prefix,
-                addressing: addressing
+                addressing: addressing,
+                userAgent: userAgent
             )
         }
     }
@@ -326,7 +329,8 @@ final class Sync {
             secretAccessKey: Keychain.read(Keys.s3SecretAccessKey) ?? "",
             region: d.string(forKey: Keys.s3Region) ?? "",
             prefix: d.string(forKey: Keys.s3Prefix) ?? "yuyue",
-            addressing: Self.s3Addressing(from: d.string(forKey: Keys.s3Addressing))
+            addressing: Self.s3Addressing(from: d.string(forKey: Keys.s3Addressing)),
+            userAgent: d.string(forKey: Keys.s3UserAgent) ?? ""
         )
     }
 
@@ -346,7 +350,8 @@ final class Sync {
             secretAccessKey: account.secretAccessKey.trimmingCharacters(in: .whitespacesAndNewlines),
             region: account.region.trimmingCharacters(in: .whitespacesAndNewlines),
             prefix: resolved?.prefix ?? account.prefix.trimmingCharacters(in: CharacterSet(charactersIn: "/ \t\n\r")),
-            addressing: account.addressing
+            addressing: account.addressing,
+            userAgent: account.userAgent.trimmingCharacters(in: .whitespacesAndNewlines)
         )
         let previous = s3
         let targetChanged = method != .s3
@@ -364,6 +369,7 @@ final class Sync {
         d.set(normalized.region, forKey: Keys.s3Region)
         d.set(normalized.prefix, forKey: Keys.s3Prefix)
         d.set(Self.s3AddressingKey(normalized.addressing), forKey: Keys.s3Addressing)
+        d.set(normalized.userAgent, forKey: Keys.s3UserAgent)
         Keychain.write(Keys.s3SecretAccessKey, normalized.secretAccessKey)
         if targetChanged {
             running?.cancel()
@@ -475,6 +481,7 @@ final class Sync {
         static let s3Region = "sync.s3.region"
         static let s3Prefix = "sync.s3.prefix"
         static let s3Addressing = "sync.s3.addressing"
+        static let s3UserAgent = "sync.s3.userAgent"
         static let folder = "sync.folder"
         static let googleEmail = "sync.google.email"
         static let leftOut = "sync.leftOut"

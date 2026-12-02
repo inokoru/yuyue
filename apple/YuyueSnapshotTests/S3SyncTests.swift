@@ -64,6 +64,14 @@ struct S3SyncTests {
         #expect(req.value(forHTTPHeaderField: "Authorization")?.hasPrefix("AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/") == true)
         #expect(req.value(forHTTPHeaderField: "x-amz-date") != nil)
         #expect(req.value(forHTTPHeaderField: "x-amz-content-sha256") != nil)
+        #expect(req.value(forHTTPHeaderField: "User-Agent") == "Yuyue/1.0")
+
+        var customAccount = account
+        customAccount.userAgent = "S3Drive/1.0"
+        let customSigned = try s3SignList(config: customAccount.coreConfig, continuationToken: nil, maxKeys: 100, timestampUnixSecs: 1_700_000_000)
+        let customReq = try S3Folder(customAccount).makeRequest(customSigned, timeout: 20)
+        #expect(customReq.value(forHTTPHeaderField: "User-Agent") == "S3Drive/1.0")
+        #expect(customReq.value(forHTTPHeaderField: "Authorization") == req.value(forHTTPHeaderField: "Authorization"))
 
         let xml = """
         <?xml version="1.0" encoding="UTF-8"?>

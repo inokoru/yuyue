@@ -10,8 +10,10 @@
  * Scenarios verified:
  *  1. s3.sigv4_auth_and_pagination  — Rejects invalid secret with 403 SignatureDoesNotMatch;
  *                                     lists UTF-8 prefix (`语阅/`) across paginated continuation tokens
- *  2. s3.bidirectional_sync         — Device A imports book & progress -> S3 -> Device B pulls & imports
- *  3. s3.idempotent_reconvergence   — Disjoint edits on two devices converge cleanly and repeat sync is idempotent
+ *  2. s3.custom_user_agent          — Rejects default UA with 401 when gateway enforces a UA whitelist,
+ *                                     and succeeds with custom User-Agent (e.g. `S3Drive/1.0`)
+ *  3. s3.bidirectional_sync         — Device A imports book & progress -> S3 -> Device B pulls & imports
+ *  4. s3.idempotent_reconvergence   — Disjoint edits on two devices converge cleanly and repeat sync is idempotent
  *
  * Usage:
  *   node scripts/sync-s3-e2e.mjs
@@ -148,6 +150,8 @@ function verifySigV4(req, bodyBuf, expectedAk, expectedSk) {
 function startS3Server(expectedBucket, expectedAk, expectedSk) {
   /** @type {Map<string, { data: Buffer, etag: string, lastModified: string }>} */
   const store = new Map();
+  /** @type {string | null} */
+  let requiredUserAgent = null;
 
   const sendXmlError = (res, status, code, message) => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?><Error><Code>${xmlEscape(code)}</Code><Message>${xmlEscape(message)}</Message></Error>`;
@@ -160,6 +164,9 @@ function startS3Server(expectedBucket, expectedAk, expectedSk) {
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
       const body = Buffer.concat(chunks);
+      if (requiredUserAgent && req.headers['user-agent'] !== requiredUserAgent) {
+        return sendXmlError(res, 401, 'Unauthorized', `Unexpected User-Agent: ${req.headers['user-agent'] || ''}`);
+      }
       const auth = verifySigV4(req, body, expectedAk, expectedSk);
       if (!auth.ok) {
         return sendXmlError(res, 403, auth.code, auth.message);
@@ -256,6 +263,9 @@ function startS3Server(expectedBucket, expectedAk, expectedSk) {
       resolve({
         endpoint: `http://127.0.0.1:${addr.port}`,
         store,
+        setRequiredUserAgent: (ua) => {
+          requiredUserAgent = ua;
+        },
         close: () => new Promise((r) => server.close(() => r())),
       });
     });
@@ -436,7 +446,26 @@ async function main() {
     }
     console.log('✓ s3.sigv4_auth_and_pagination');
 
-    // 2. s3.bidirectional_sync
+    // 2. s3.custom_user_agent
+    s3.setRequiredUserAgent('S3Drive/1.0');
+    const defaultUaReq = s3Tool(bin, { op: 'sign_list', config, max_keys: 1 });
+    assert.equal(defaultUaReq.headers['User-Agent'], 'Yuyue/1.0');
+    const rejectedUaRes = await sendSigned(defaultUaReq);
+    assert.equal(rejectedUaRes.status, 401, 'Gateway requiring S3Drive/1.0 must reject default User-Agent with 401');
+
+    const customUaCfg = { ...config, user_agent: 'S3Drive/1.0' };
+    const customUaReq = s3Tool(bin, { op: 'sign_list', config: customUaCfg, max_keys: 1 });
+    assert.equal(customUaReq.headers['User-Agent'], 'S3Drive/1.0');
+    const acceptedUaRes = await sendSigned(customUaReq);
+    assert.equal(acceptedUaRes.status, 200, 'Custom User-Agent must pass strict gateway whitelist');
+    await s3PutBytes(bin, customUaCfg, 'ua-probe.txt', 'ok');
+    assert.equal((await s3GetBytes(bin, customUaCfg, 'ua-probe.txt')).toString('utf8'), 'ok');
+    const delUaProbe = s3Tool(bin, { op: 'sign_object', config: customUaCfg, method: 'DELETE', name: 'ua-probe.txt', payload_sha256_hex: '' });
+    assert.equal((await sendSigned(delUaProbe)).status, 204);
+    s3.setRequiredUserAgent(null);
+    console.log('✓ s3.custom_user_agent');
+
+    // 3. s3.bidirectional_sync
     cli(bin, ['--device', 'MacBook', '--platform', 'macos', 'import', libA, FIXTURE_EPUB]);
     const listA = cli(bin, ['list', libA]);
     const bookId = /^([0-9a-f]{16,})\s+/m.exec(listA)?.[1];

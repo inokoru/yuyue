@@ -70,6 +70,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         val region: String = "",
         val prefix: String = "yuyue",
         val addressing: S3Addressing = S3Addressing.AUTO,
+        val userAgent: String = "",
     ) {
         val coreConfig: S3Config
             get() = S3Config(
@@ -80,6 +81,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
                 region = region,
                 prefix = prefix,
                 addressing = addressing,
+                userAgent = userAgent,
             )
     }
 
@@ -152,6 +154,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
                 region = Prefs.string(S3_REGION),
                 prefix = Prefs.string(S3_PREFIX, "yuyue"),
                 addressing = s3AddressingFromKey(Prefs.string(S3_ADDRESSING, "auto")),
+                userAgent = Prefs.string(S3_USER_AGENT),
             )
         }
 
@@ -208,6 +211,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             secretAccessKey = account.secretAccessKey.trim(),
             region = account.region.trim(),
             prefix = resolved.prefix,
+            userAgent = account.userAgent.trim(),
         )
         S3Folder(normalized).verifyReadWrite()
         val previous = s3
@@ -224,6 +228,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         Prefs.set(S3_REGION, normalized.region)
         Prefs.set(S3_PREFIX, normalized.prefix)
         Prefs.set(S3_ADDRESSING, s3AddressingKey(normalized.addressing))
+        Prefs.set(S3_USER_AGENT, normalized.userAgent)
         Keys.write(S3_SECRET_ACCESS_KEY, normalized.secretAccessKey)
         if (targetChanged) {
             running?.cancel()
@@ -531,6 +536,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         private const val S3_REGION = "sync.s3.region"
         private const val S3_PREFIX = "sync.s3.prefix"
         private const val S3_ADDRESSING = "sync.s3.addressing"
+        private const val S3_USER_AGENT = "sync.s3.userAgent"
         private const val FILES = "sync.files"
         private const val LEFT_OUT = "sync.leftOut"
         private const val LEFT_OUT_DONE = "sync.leftOut.done"
@@ -557,7 +563,11 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
                 "AccessDenied" -> t("没有这个存储桶的访问权限")
                 "RequestTimeTooSkewed" -> t("设备时间偏差过大，请校准系统时间")
                 "PermanentRedirect", "AuthorizationHeaderMalformed" -> t("区域或寻址方式不匹配")
-                else -> if (e.status == 401 || e.status == 403) t("AccessKey 或权限不对") else t("服务器回了 %lld", e.status)
+                else -> when (e.status) {
+                    401 -> t("AccessKey 或权限不对（若服务端校验客户端标识，请填写 User-Agent）")
+                    403 -> t("AccessKey 或权限不对")
+                    else -> t("服务器回了 %lld", e.status)
+                }
             }
             e is Status && (e.code == 401 || e.code == 403) -> t("账号或密码不对")
             e is Status && e.code == 404 -> t("服务器上没有这个地址")

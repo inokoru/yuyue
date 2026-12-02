@@ -984,6 +984,7 @@ private struct S3Inspector: View {
     @State private var prefix = "yuyue"
     @State private var region = ""
     @State private var addressing: S3Addressing = .auto
+    @State private var userAgent = ""
     @State private var check: WebDAVCheck?
     @State private var checking = false
     @State private var checkTask: Task<Void, Never>?
@@ -1000,7 +1001,8 @@ private struct S3Inspector: View {
             secretAccessKey: secretAccessKey.trimmingCharacters(in: .whitespacesAndNewlines),
             region: region.trimmingCharacters(in: .whitespacesAndNewlines),
             prefix: prefix.trimmingCharacters(in: CharacterSet(charactersIn: "/ \t\n\r")),
-            addressing: addressing
+            addressing: addressing,
+            userAgent: userAgent.trimmingCharacters(in: .whitespacesAndNewlines)
         )
         guard !draft.accessKeyID.isEmpty, !draft.secretAccessKey.isEmpty,
               (try? s3ResolveEndpoint(config: draft.coreConfig)) != nil else { return nil }
@@ -1018,6 +1020,7 @@ private struct S3Inspector: View {
             && saved.region == draft.region
             && (savedResolved?.prefix ?? saved.prefix) == (draftResolved?.prefix ?? draft.prefix)
             && saved.addressing == draft.addressing
+            && saved.userAgent == draft.userAgent
     }
 
     private var endpointAtFault: Bool {
@@ -1075,6 +1078,7 @@ private struct S3Inspector: View {
                     .pickerStyle(.menu)
                     .controlSize(.small)
                 }
+                PanelField(label: "User-Agent", text: $userAgent, prompt: String(localized: "留空使用默认（如 S3Drive/1.0）"), mono: true, bad: authAtFault, submit: run)
             }
 
             let canRun = account != nil && !checking
@@ -1153,9 +1157,10 @@ private struct S3Inspector: View {
                 region = saved.region
                 prefix = saved.prefix
                 addressing = saved.addressing
+                userAgent = saved.userAgent
             }
         }
-        .onChange(of: [endpoint, bucket, accessKeyID, secretAccessKey, region, prefix, Sync.s3AddressingKey(addressing)]) {
+        .onChange(of: [endpoint, bucket, accessKeyID, secretAccessKey, region, prefix, Sync.s3AddressingKey(addressing), userAgent]) {
             if !checking, check?.passed == true {
                 withAnimation(YYMotion.exit) { check = nil }
             }

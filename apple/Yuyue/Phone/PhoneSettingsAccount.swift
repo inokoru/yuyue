@@ -403,6 +403,7 @@ private struct PhoneS3: View {
     @State private var prefix = "yuyue"
     @State private var region = ""
     @State private var addressing: S3Addressing = .auto
+    @State private var userAgent = ""
     @State private var showSecret = false
     @State private var check: WebDAVCheck?
     @State private var checking = false
@@ -415,7 +416,8 @@ private struct PhoneS3: View {
             secretAccessKey: secretAccessKey.trimmingCharacters(in: .whitespacesAndNewlines),
             region: region.trimmingCharacters(in: .whitespacesAndNewlines),
             prefix: prefix.trimmingCharacters(in: CharacterSet(charactersIn: "/ \t\n\r")),
-            addressing: addressing
+            addressing: addressing,
+            userAgent: userAgent.trimmingCharacters(in: .whitespacesAndNewlines)
         )
         guard !draft.accessKeyID.isEmpty, !draft.secretAccessKey.isEmpty,
               (try? s3ResolveEndpoint(config: draft.coreConfig)) != nil else { return nil }
@@ -484,6 +486,11 @@ private struct PhoneS3: View {
                         selection: $addressing
                     )
                 }
+                YYField(label: "User-Agent", labelWidth: 56) {
+                    TextField("", text: $userAgent, prompt: Text("留空使用默认（如 S3Drive/1.0）"))
+                        .font(YYUI.font(11, design: .monospaced))
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
             }
             .foregroundStyle(YYColor.t1)
             .padding(.top, YYUI.s(10))
@@ -515,10 +522,11 @@ private struct PhoneS3: View {
                 prefix = a.prefix
                 region = a.region
                 addressing = a.addressing
+                userAgent = a.userAgent
                 if checkNow, check == nil { run() }
             }
         }
-        .onChange(of: [endpoint, bucket, accessKeyID, secretAccessKey, prefix, region, Sync.s3AddressingKey(addressing)]) {
+        .onChange(of: [endpoint, bucket, accessKeyID, secretAccessKey, prefix, region, Sync.s3AddressingKey(addressing), userAgent]) {
             if !checking, check?.passed == true { check = nil }
         }
     }

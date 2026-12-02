@@ -729,7 +729,7 @@ features:
           - midscene:06-sync-and-snapshot.yaml
 
   - id: sync.s3
-    title: S3 对象存储同步（AWS Signature V4，支持 R2 / MinIO / OSS / COS / AWS S3）
+    title: S3 对象存储同步（AWS Signature V4，支持 R2 / MinIO / OSS / COS / AWS S3 与自定义 User-Agent）
     owner_layer: core+native
     testing_ref: 五.1-5
     platforms:
@@ -737,26 +737,33 @@ features:
         status: done
         tests:
           - rust:yuyue-core/src/s3.rs::sigv4_matches_aws_official_s3_vectors
+          - rust:yuyue-core/src/s3.rs::applies_default_and_custom_user_agent_without_altering_sigv4
           - apple:YuyueSnapshotTests/S3SyncTests.swift::S3SyncTests
           - sync-e2e:s3.bidirectional_sync
+          - sync-e2e:s3.custom_user_agent
       ios:
         status: done
         tests:
           - rust:yuyue-core/src/s3.rs::sigv4_matches_aws_official_s3_vectors
+          - rust:yuyue-core/src/s3.rs::applies_default_and_custom_user_agent_without_altering_sigv4
           - apple:YuyueSnapshotTests/S3SyncTests.swift::S3SyncTests
           - sync-e2e:s3.sigv4_auth_and_pagination
+          - sync-e2e:s3.custom_user_agent
       android:
         status: done
         tests:
           - rust:yuyue-core/src/s3.rs::sigv4_matches_aws_official_s3_vectors
           - android:app/src/test/java/app/yuyue/sync/S3FolderTest.kt::listPaginatesAndSignsWithSigV4
+          - android:app/src/test/java/app/yuyue/sync/S3FolderTest.kt::customUserAgentOverridesOkHttpDefaultAndPassesStrictGateway
           - sync-e2e:s3.bidirectional_sync
+          - sync-e2e:s3.custom_user_agent
       windows:
         status: done
         tests:
           - rust:yuyue-core/src/s3.rs::sigv4_matches_aws_official_s3_vectors
           - windows:Yuyue.Tests/SyncAndPodcastTests.cs::S3CoreSigningAndParsing_HandlesProvidersAndPagination
           - sync-e2e:s3.idempotent_reconvergence
+          - sync-e2e:s3.custom_user_agent
 
   - id: sync.icloud
     title: iCloud Drive 同步

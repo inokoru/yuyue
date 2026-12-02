@@ -62,7 +62,7 @@ public static class SettingsSearchIndex
         new("companion", "书伴", "省费与用量", "轻量任务自动走快速模型并统计 30 天用量", "tier budget token usage 路由 用量 限额 省费"),
 
         // 同步
-        new("sync", "同步", "WebDAV / S3 / 本地目录 / Google Drive 同步", "坚果云等 WebDAV、Cloudflare R2 / MinIO / OSS 等 S3 对象存储同步配置", "sync webdav s3 r2 minio oss cos aws jianguoyun onedrive gdrive 同步 坚果云 对象存储 存储桶 网盘"),
+        new("sync", "同步", "WebDAV / S3 / 本地目录 / Google Drive 同步", "坚果云等 WebDAV、Cloudflare R2 / MinIO / OSS 等 S3 对象存储同步配置", "sync webdav s3 r2 minio oss cos aws user-agent ua s3drive jianguoyun onedrive gdrive 同步 坚果云 对象存储 存储桶 网盘"),
         new("sync", "同步", "同步内容与冲突处理", "选择同步进度和书签、笔记和生词、设置和替换规则或书文件", "conflict selective 冲突 进度 笔记同步"),
 
         // 笔记导出

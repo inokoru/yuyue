@@ -1696,6 +1696,16 @@ public sealed partial class SettingsView
             };
             PageBodyStack.Children.Add(new FluentSettingsCard("寻址风格", "阿里云 OSS / 腾讯云 COS 用虚拟主机；R2 / MinIO 用路径风格", "sliders", addrCombo, dark: dark));
 
+            var s3UserAgent = new TextBox
+            {
+                Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+                Width = 260,
+                Text = _library.Prefs.S3UserAgent,
+                PlaceholderText = L10n.T("留空使用默认（如 S3Drive/1.0）"),
+            };
+            s3UserAgent.TextChanged += (_, _) => { _library.Prefs.S3UserAgent = (s3UserAgent.Text ?? "").Trim(); _library.SavePrefs(); };
+            PageBodyStack.Children.Add(new FluentSettingsCard("User-Agent", "留空使用默认标识；若服务端校验客户端标识（如 S3Drive/1.0）可在此填写", "sliders", s3UserAgent, dark: dark));
+
             var checkS3Btn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("检查连接") };
             checkS3Btn.Click += async (_, _) =>
             {

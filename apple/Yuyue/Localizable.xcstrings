@@ -80070,6 +80070,38 @@
           }
         }
       }
+    },
+    "留空使用默认（如 S3Drive/1.0）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leave blank for default (e.g. S3Drive/1.0)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留空使用預設（如 S3Drive/1.0）"
+          }
+        }
+      }
+    },
+    "确认服务商支持 AWS Signature V4，且存储桶与接入点所在地域一致；若服务端校验客户端标识，请在下方填写 User-Agent 后重试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Make sure the provider supports AWS Signature V4 and the bucket matches the endpoint region. If the server checks the client User-Agent, fill it in below and try again."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認服務商支持 AWS Signature V4，且存儲桶與接入點所在地域一致；若服務端校驗客戶端標識，請在下方填寫 User-Agent 後重試。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

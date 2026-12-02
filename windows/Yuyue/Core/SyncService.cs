@@ -142,7 +142,8 @@ public sealed class SyncService
         (_library.Secrets.Get(S3SecretKey) ?? "").Trim(),
         (_library.Prefs.S3Region ?? "").Trim(),
         string.IsNullOrWhiteSpace(_library.Prefs.S3Prefix) ? "" : _library.Prefs.S3Prefix.Trim().Trim('/'),
-        ParseS3Addressing(_library.Prefs.S3Addressing));
+        ParseS3Addressing(_library.Prefs.S3Addressing),
+        (_library.Prefs.S3UserAgent ?? "").Trim());
 
     internal static S3Addressing ParseS3Addressing(string? raw) => (raw ?? "").Trim().ToLowerInvariant() switch
     {
@@ -158,11 +159,13 @@ public sealed class SyncService
         "AccessDenied" => "没有这个存储桶的访问权限，请检查密钥策略。",
         "RequestTimeTooSkewed" => "设备时间与服务器偏差过大，请校准系统时间后再试。",
         "PermanentRedirect" or "AuthorizationHeaderMalformed" => "区域或寻址方式不匹配，请检查区域与寻址风格设置。",
-        _ => status is 401 or 403
-            ? $"AccessKey 或权限不对（{status}）。"
-            : string.IsNullOrWhiteSpace(message)
-                ? $"S3 服务器返回错误（{status}）。"
-                : $"S3 服务器返回错误（{status}：{code ?? message}）。",
+        _ => status == 401
+            ? "AccessKey 或权限不对（401）；若服务端校验客户端标识，请填写 User-Agent。"
+            : status == 403
+                ? $"AccessKey 或权限不对（{status}）。"
+                : string.IsNullOrWhiteSpace(message)
+                    ? $"S3 服务器返回错误（{status}）。"
+                    : $"S3 服务器返回错误（{status}：{code ?? message}）。",
     };
 
     /// <summary>

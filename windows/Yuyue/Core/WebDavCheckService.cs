@@ -382,7 +382,6 @@ public static class WebDavCheckService
                 },
             };
             using var client = new HttpClient(handler) { Timeout = System.TimeSpan.FromSeconds(20) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("Yuyue/0.1");
 
             // Step 1 & 2: HEAD reachability + TLS certificate
             steps[0] = new("能连上接入点", WebDavStepState.Running, "正在连接…");
@@ -392,6 +391,7 @@ public static class WebDavCheckService
             try
             {
                 using var headReq = new HttpRequestMessage(HttpMethod.Head, probeUri);
+                headReq.Headers.TryAddWithoutValidation("User-Agent", resolved.UserAgent);
                 using var headResp = await client.SendAsync(headReq, ct);
                 steps[0] = new("能连上接入点", WebDavStepState.Ok, $"{Math.Max(1, stepSw.ElapsedMilliseconds)} ms");
                 Emit();

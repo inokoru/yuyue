@@ -74,6 +74,7 @@
   "API Key 仅在本机加密保存，不同步、不上传；调用费用由服务商直接结算。播客文稿生成同样使用此处所选模型。": "API keys stay encrypted on this device—never synced or uploaded. Usage is billed directly by the provider. Podcast script generation uses this model as well.",
   "API Key 仅在本机加密保存，调用费用由服务商直接结算。": "API keys stay encrypted on this device; usage is billed directly by the provider.",
   "API 链接": "API link",
+  "AccessKey 或权限不对（若服务端校验客户端标识，请填写 User-Agent）": "Invalid AccessKey or permissions (if the server checks User-Agent, fill it in)",
   "GitHub 在这边有时打不开，或下到一半停住。语阅不内置镜像。": "GitHub sometimes won't open here, or stops halfway through a download. Yuyue has no built-in mirror.",
   "Google 账号没连上（%@）": "Couldn't connect the Google account (%@)",
   "Google 账号要重新登录": "Sign in to your Google account again",
