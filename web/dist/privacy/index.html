@@ -2,9 +2,9 @@
 <html
   lang="zh-CN"
   data-lang="zh"
-  data-title-zh="语阅隐私说明 · Yuyue Privacy Policy"
+  data-title-zh="语阅隐私说明 · Yuyue Privacy Policy" data-title-zh-hant="語閱隱私權說明 · Yuyue Privacy Policy"
   data-title-en="Yuyue Privacy Policy · 语阅隐私说明"
-  data-desc-zh="语阅没有账号、广告或跨应用追踪，书和笔记只留在你自己的设备上；匿名功能形态统计可随时关闭，应用内反馈仅发给开发者、不公开且不收邮箱。"
+  data-desc-zh="语阅没有账号、广告或跨应用追踪，书和笔记只留在你自己的设备上；匿名功能形态统计可随时关闭，应用内反馈仅发给开发者、不公开且不收邮箱。" data-desc-zh-hant="語閱沒有帳號、廣告或跨應用追蹤，書和筆記只留在你自己的裝置上；匿名功能形態統計可隨時關閉，應用內回饋僅發給開發者、不公開且不收電子郵件。"
   data-desc-en="Yuyue (语阅) has no accounts, no ads, and no cross-app tracking. Your books and notes stay on your own device; optional anonymous usage-shape analytics can be turned off anytime."
 >
 <head>
@@ -22,36 +22,55 @@
     (function () {
       var d = document.documentElement;
       try {
-        var q = new URLSearchParams(location.search).get('lang');
-        var saved = localStorage.getItem('yuyue-lang');
-        var sys = ((navigator.languages && navigator.languages[0]) || navigator.language || '').toLowerCase();
-        var lang = (q === 'zh' || q === 'en') ? q : (saved === 'zh' || saved === 'en') ? saved : (sys.indexOf('zh') === 0 ? 'zh' : 'en');
+        var norm = function (v) {
+          if (!v) return null;
+          var s = String(v).toLowerCase();
+          if (s === 'en' || s.indexOf('en-') === 0) return 'en';
+          if (s === 'zh-hant' || s === 'zh-tw' || s === 'zh-hk' || s === 'zh-mo' || s === 'hant' || s === 'tw' || s === 'hk' || (s.indexOf('zh') === 0 && (s.indexOf('hant') >= 0 || s.indexOf('-tw') >= 0 || s.indexOf('-hk') >= 0 || s.indexOf('-mo') >= 0))) return 'zh-Hant';
+          if (s === 'zh' || s.indexOf('zh') === 0) return 'zh';
+          return null;
+        };
+        var q = norm(new URLSearchParams(location.search).get('lang'));
+        var saved = norm(localStorage.getItem('yuyue-lang'));
+        var list = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language || ''];
+        var sys = null;
+        for (var i = 0; i < list.length && !sys; i++) sys = norm(list[i]);
+        var lang = q || saved || sys || 'en';
         d.dataset.lang = lang;
-        d.lang = lang === 'en' ? 'en' : 'zh-CN';
+        d.lang = lang === 'en' ? 'en' : (lang === 'zh-Hant' ? 'zh-Hant' : 'zh-CN');
         var theme = localStorage.getItem('yuyue-theme');
         if (theme === 'light' || theme === 'dark') d.dataset.theme = theme;
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/styles.css?v=20261125c">
+  <link rel="stylesheet" href="/styles.css?v=20261202e">
 </head>
 <body>
-  <a class="skip-link" href="#main"><span class="i18n-zh">跳到正文</span><span class="i18n-en">Skip to content</span></a>
+  <div class="reading-progress" aria-hidden="true"><div class="reading-progress-fill" id="reading-progress-fill"></div></div>
+  <a class="skip-link" href="#main"><span class="i18n-zh">跳到正文</span><span class="i18n-zh-hant">跳到正文</span><span class="i18n-en">Skip to content</span></a>
 
-  <nav class="float-nav" aria-hidden="true" data-aria-zh="快速导航" data-aria-en="Quick navigation">
-    <a href="/" style="text-decoration:none" data-aria-zh="返回首页" data-aria-en="Home"><span class="mark mark-sm" aria-hidden="true">阅</span></a>
+  <nav class="float-nav" aria-hidden="true" data-aria-zh="快速导航" data-aria-zh-hant="快速導覽" data-aria-en="Quick navigation">
+    <a href="/" style="text-decoration:none" data-aria-zh="返回首页" data-aria-zh-hant="返回首頁" data-aria-en="Home"><span class="mark mark-sm" aria-hidden="true">阅</span></a>
     <div class="float-links">
-      <a href="/"><span class="i18n-zh">首页</span><span class="i18n-en">Home</span></a>
-      <a href="/download/"><span class="i18n-zh">下载</span><span class="i18n-en">Download</span></a>
-      <a href="/changelog/"><span class="i18n-zh">更新</span><span class="i18n-en">Updates</span></a>
-      <a href="/support/"><span class="i18n-zh">帮助</span><span class="i18n-en">Support</span></a>
+      <a href="/"><span class="i18n-zh">首页</span><span class="i18n-zh-hant">首頁</span><span class="i18n-en">Home</span></a>
+      <a href="/demo/"><span class="i18n-zh">试读</span><span class="i18n-zh-hant">試讀</span><span class="i18n-en">Try</span></a>
+      <a href="/download/"><span class="i18n-zh">下载</span><span class="i18n-zh-hant">下載</span><span class="i18n-en">Download</span></a>
+      <a href="/changelog/"><span class="i18n-zh">更新</span><span class="i18n-zh-hant">更新</span><span class="i18n-en">Updates</span></a>
+      <a href="/support/"><span class="i18n-zh">帮助</span><span class="i18n-zh-hant">幫助</span><span class="i18n-en">Support</span></a>
     </div>
     <span class="float-sep" aria-hidden="true"></span>
-    <button type="button" class="lang-toggle" data-toggle-lang data-aria-zh="切换为英文" data-aria-en="Switch to Chinese">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
-      <span class="i18n-zh">EN</span><span class="i18n-en">中文</span>
-    </button>
-    <button type="button" class="theme-btn" data-toggle-theme data-aria-zh="切换深浅色" data-aria-en="Toggle appearance">
+    <a class="nav-star" href="https://github.com/inokoru/yuyue" target="_blank" rel="noopener" data-aria-zh="前往 GitHub 给语阅点个 Star" data-aria-zh-hant="前往 GitHub 給語閱點個 Star" data-aria-en="Star Yuyue on GitHub">
+      <svg class="nav-star-icon" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+      <span class="nav-star-full"><span class="i18n-zh">给语阅点个 Star</span><span class="i18n-zh-hant">給語閱點個 Star</span><span class="i18n-en">Star on GitHub</span></span>
+      <span class="nav-star-short">Star</span>
+      <svg class="nav-star-ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+    </a>
+    <div class="lang-seg" role="group" data-aria-zh="选择语言" data-aria-zh-hant="選擇語言" data-aria-en="Choose language">
+        <button type="button" data-set-lang="zh" aria-pressed="true" aria-label="简体中文">简</button>
+        <button type="button" data-set-lang="zh-Hant" aria-pressed="false" aria-label="繁體中文">繁</button>
+        <button type="button" data-set-lang="en" aria-pressed="false" aria-label="English">EN</button>
+      </div>
+    <button type="button" class="theme-btn" data-toggle-theme data-aria-zh="切换深浅色" data-aria-zh-hant="切換深淺色" data-aria-en="Toggle appearance">
       <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
       <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
     </button>
@@ -60,65 +79,102 @@
   <div class="mobile-drawer" id="mobile-drawer" aria-hidden="true">
     <div class="mobile-sheet">
       <div class="mobile-sheet-head">
-        <span style="display:inline-flex;align-items:center;gap:10px;font-weight:700"><span class="mark mark-sm" aria-hidden="true">阅</span><span class="i18n-zh">语阅 Yuyue</span><span class="i18n-en">Yuyue 语阅</span></span>
+        <span style="display:inline-flex;align-items:center;gap:10px;font-weight:700"><span class="mark mark-sm" aria-hidden="true">阅</span><span class="i18n-zh">语阅 Yuyue</span><span class="i18n-zh-hant">語閱 Yuyue</span><span class="i18n-en">Yuyue 语阅</span></span>
         <button type="button" data-menu-close style="font-size:20px;color:var(--t2);padding:2px 6px">×</button>
       </div>
       <nav class="mobile-nav-list">
-        <a href="/"><span class="i18n-zh">首页</span><span class="i18n-en">Home</span></a>
-        <a href="/download/"><span class="i18n-zh">免费下载</span><span class="i18n-en">Download</span></a>
-        <a href="/changelog/"><span class="i18n-zh">更新记录</span><span class="i18n-en">Updates</span></a>
-        <a href="/support/"><span class="i18n-zh">使用帮助</span><span class="i18n-en">Support</span></a>
-        <a href="/privacy/"><span class="i18n-zh">隐私承诺</span><span class="i18n-en">Privacy</span></a>
+        <a href="/"><span class="i18n-zh">首页</span><span class="i18n-zh-hant">首頁</span><span class="i18n-en">Home</span></a>
+        <a href="/demo/"><span class="i18n-zh">在线试读</span><span class="i18n-zh-hant">線上試讀</span><span class="i18n-en">Live Demo</span></a>
+        <a href="/download/"><span class="i18n-zh">免费下载</span><span class="i18n-zh-hant">免費下載</span><span class="i18n-en">Download</span></a>
+        <a href="/changelog/"><span class="i18n-zh">更新记录</span><span class="i18n-zh-hant">更新記錄</span><span class="i18n-en">Updates</span></a>
+        <a href="/support/"><span class="i18n-zh">使用帮助</span><span class="i18n-zh-hant">使用幫助</span><span class="i18n-en">Support</span></a>
+        <a href="/privacy/"><span class="i18n-zh">隐私承诺</span><span class="i18n-zh-hant">隱私承諾</span><span class="i18n-en">Privacy</span></a>
+        <a href="https://github.com/inokoru/yuyue" target="_blank" rel="noopener"><span style="display:inline-flex;align-items:center;gap:8px"><svg width="16" height="16" viewBox="0 0 24 24" fill="#E5A020" stroke="#E5A020" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg><span class="i18n-zh">给语阅点个 Star</span><span class="i18n-zh-hant">給語閱點個 Star</span><span class="i18n-en">Star Yuyue on GitHub</span></span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color:var(--t3)" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></a>
       </nav>
     </div>
   </div>
 
-  <header class="col top-strip">
-    <a class="mark-link" href="/" data-aria-zh="语阅首页" data-aria-en="Yuyue Home">
+  <header class="spread top-strip">
+    <a class="mark-link mark-brand" href="/" data-aria-zh="语阅首页" data-aria-zh-hant="語閱首頁" data-aria-en="Yuyue Home">
       <div class="mark" aria-hidden="true">阅</div>
+      <span class="mark-wordmark">
+        <span class="mark-wordmark-zh"><span class="i18n-zh">语阅</span><span class="i18n-zh-hant">語閱</span><span class="i18n-en">Yuyue</span></span>
+        <span class="mark-wordmark-sub"><span class="i18n-zh">Yuyue · 离线读听</span><span class="i18n-zh-hant">Yuyue · 離線讀聽</span><span class="i18n-en">Quiet Reader</span></span>
+      </span>
     </a>
     <div class="top-right">
       <nav class="top-nav">
-        <a href="/download/"><span class="i18n-zh">下载</span><span class="i18n-en">Download</span></a>
-        <a href="/changelog/"><span class="i18n-zh">更新</span><span class="i18n-en">Updates</span></a>
-        <a href="/support/"><span class="i18n-zh">帮助</span><span class="i18n-en">Support</span></a>
-        <a href="/privacy/" aria-current="page"><span class="i18n-zh">隐私</span><span class="i18n-en">Privacy</span></a>
+        <a href="/demo/"><span class="i18n-zh">试读</span><span class="i18n-zh-hant">試讀</span><span class="i18n-en">Try</span></a>
+        <a href="/download/"><span class="i18n-zh">下载</span><span class="i18n-zh-hant">下載</span><span class="i18n-en">Download</span></a>
+        <a href="/changelog/"><span class="i18n-zh">更新</span><span class="i18n-zh-hant">更新</span><span class="i18n-en">Updates</span></a>
+        <a href="/support/"><span class="i18n-zh">帮助</span><span class="i18n-zh-hant">幫助</span><span class="i18n-en">Support</span></a>
+        <a href="/privacy/" aria-current="page"><span class="i18n-zh">隐私</span><span class="i18n-zh-hant">隱私</span><span class="i18n-en">Privacy</span></a>
       </nav>
-      <button type="button" class="lang-toggle" data-toggle-lang data-aria-zh="切换为英文" data-aria-en="Switch to Chinese">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
-        <span class="i18n-zh">EN</span><span class="i18n-en">中文</span>
-      </button>
-      <button type="button" class="theme-btn" data-toggle-theme data-aria-zh="切换深浅色" data-aria-en="Toggle appearance">
+      <a class="nav-star" href="https://github.com/inokoru/yuyue" target="_blank" rel="noopener" data-aria-zh="前往 GitHub 给语阅点个 Star" data-aria-zh-hant="前往 GitHub 給語閱點個 Star" data-aria-en="Star Yuyue on GitHub">
+        <svg class="nav-star-icon" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        <span class="nav-star-full"><span class="i18n-zh">给语阅点个 Star</span><span class="i18n-zh-hant">給語閱點個 Star</span><span class="i18n-en">Star on GitHub</span></span>
+        <span class="nav-star-short">Star</span>
+        <svg class="nav-star-ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+      </a>
+      <div class="lang-seg" role="group" data-aria-zh="选择语言" data-aria-zh-hant="選擇語言" data-aria-en="Choose language">
+        <button type="button" data-set-lang="zh" aria-pressed="true" aria-label="简体中文">简</button>
+        <button type="button" data-set-lang="zh-Hant" aria-pressed="false" aria-label="繁體中文">繁</button>
+        <button type="button" data-set-lang="en" aria-pressed="false" aria-label="English">EN</button>
+      </div>
+      <button type="button" class="theme-btn" data-toggle-theme data-aria-zh="切换深浅色" data-aria-zh-hant="切換深淺色" data-aria-en="Toggle appearance">
         <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
       </button>
-      <button type="button" class="menu-btn" data-menu-toggle aria-expanded="false" aria-controls="mobile-drawer" data-aria-zh="打开导航菜单" data-aria-en="Open menu">
+      <button type="button" class="menu-btn" data-menu-toggle aria-expanded="false" aria-controls="mobile-drawer" data-aria-zh="打开导航菜单" data-aria-zh-hant="開啟導覽選單" data-aria-en="Open menu">
         <svg class="icon-menu" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><line x1="4" y1="8" x2="20" y2="8"/><line x1="4" y1="16" x2="20" y2="16"/></svg>
         <svg class="icon-close" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
       </button>
     </div>
   </header>
 
-  <main id="main" class="col">
-    <div class="doc-head">
-      <h1><span class="i18n-zh">语阅隐私说明</span><span class="i18n-en">Yuyue Privacy Policy</span></h1>
-      <p class="doc-date">
-        <span class="i18n-zh">生效日期：2026 年 11 月 27 日</span>
-        <span class="i18n-en">Effective: November 27, 2026</span>
-      </p>
-    </div>
+  <main id="main" class="spread">
+    <div class="doc-spread">
+      <aside class="doc-aside">
+        <div class="doc-head">
+          <h1><span class="i18n-zh">语阅隐私说明</span><span class="i18n-zh-hant">語閱隱私權說明</span><span class="i18n-en">Yuyue Privacy Policy</span></h1>
+          <p class="doc-date">
+            <span class="i18n-zh">生效日期：2026 年 11 月 27 日</span><span class="i18n-zh-hant">生效日期：2026 年 11 月 27 日</span>
+            <span class="i18n-en">Effective: November 27, 2026</span>
+          </p>
+        </div>
 
-    <div class="i18n-zh" lang="zh-CN">
-      <nav class="doc-jump" aria-label="章节跳转">
-        <a href="#zh-short">一句话</a>
-        <a href="#zh-where">数据存在哪</a>
-        <a href="#zh-online">什么时候联网</a>
-        <a href="#zh-keys">Key 和密码</a>
-        <a href="#zh-ondevice">在设备上完成的</a>
-        <a href="#zh-delete">保存和删除</a>
-        <a href="#zh-contact">联系</a>
-      </nav>
-      <section class="doc">
+        <nav class="doc-jump i18n-zh" aria-label="章节跳转">
+          <a href="#zh-short">一句话</a>
+          <a href="#zh-where">数据存在哪</a>
+          <a href="#zh-online">什么时候联网</a>
+          <a href="#zh-keys">Key 和密码</a>
+          <a href="#zh-ondevice">在设备上完成的</a>
+          <a href="#zh-delete">保存和删除</a>
+          <a href="#zh-contact">联系</a>
+        </nav>
+        <nav class="doc-jump i18n-zh-hant" aria-label="章節跳轉">
+          <a href="#zh-hant-short">一句話</a>
+          <a href="#zh-hant-where">資料存在哪</a>
+          <a href="#zh-hant-online">什麼時候連網</a>
+          <a href="#zh-hant-keys">Key 和密碼</a>
+          <a href="#zh-hant-ondevice">在裝置上完成的</a>
+          <a href="#zh-hant-delete">儲存與刪除</a>
+          <a href="#zh-hant-contact">聯絡</a>
+        </nav>
+        <nav class="doc-jump i18n-en" aria-label="Jump to section">
+          <a href="#en-short">In short</a>
+          <a href="#en-where">Where data lives</a>
+          <a href="#en-online">Network access</a>
+          <a href="#en-keys">Keys &amp; passwords</a>
+          <a href="#en-ondevice">On-device</a>
+          <a href="#en-delete">Deleting data</a>
+          <a href="#en-contact">Contact</a>
+        </nav>
+      </aside>
+
+      <div class="doc-main">
+        <div class="i18n-zh" lang="zh-CN">
+          <section class="doc">
         <h2 id="zh-short">一句话</h2>
         <p>语阅是一款免费的本地读书与听书软件，没有注册登录、广告或跨应用追踪，也不向任何内容服务器上传你的书库。为了解功能使用情况，应用默认开启仅记录功能使用形态的匿名统计（不关联个人身份，绝不收集书名、笔记、划线或搜索词），可随时在「关于」页一键关闭。</p>
 
@@ -162,17 +218,53 @@
         <p>有问题请写信：<a href="mailto:yuyue.app@icloud.com">yuyue.app@icloud.com</a></p>
       </section>
     </div>
+    <div class="i18n-zh-hant" lang="zh-Hant">
+      <section class="doc">
+        <h2 id="zh-hant-short">一句話</h2>
+        <p>語閱是一款免費的本機讀書與聽書軟體，沒有註冊登入、廣告或跨應用追蹤，也不向任何內容伺服器上傳你的書庫。為了解功能使用情況，應用預設開啟僅記錄功能使用形態的匿名統計（不關聯個人身份，絕不收集書名、筆記、劃線或搜尋詞），可隨時在「關於」頁一鍵關閉。</p>
+
+        <h2 id="zh-hant-where">資料存在哪</h2>
+        <p>書、進度、劃線、想法、生詞、播客和設定都存在你自己的裝置上。開啟同步時，它們只在你的裝置和你自己選的雲端硬碟（iCloud 雲碟或 WebDAV，Google Drive 即將支援）之間傳，開發者收不到，也看不到。</p>
+
+        <h2 id="zh-hant-online">什麼時候連網</h2>
+        <p>只在你自己設定或主動觸發下面這些的時候：</p>
+        <ul>
+          <li><b>同步</b>：連你選的雲端硬碟。</li>
+          <li><b>遠端書庫與播客訂閱</b>：直接連你加入的 OPDS / WebDAV 書庫，或拉取你訂閱的播客 RSS 與單集音訊。</li>
+          <li><b>書伴與書房電台</b>：填了自己的雲端 Key 時，你的提問、相關摘錄與原文片段直接發給你選的服務商；沒填雲端 Key 時使用裝置端側模型或你自己的本機 / 區域網路模型。</li>
+          <li><b>線上與雲端聲音</b>：使用內建免費線上聲音時，目前要讀的句子會直接發給對應線上語音服務（無需 Key）；自行設定雲端聲音（OpenAI、微軟 Azure、ElevenLabs、火山引擎、阿里雲百鍊、硅基流動、MiniMax、Fish Audio、Deepgram、小米 MiMo 等）並填了 Key 時，要讀的句子直接發給你選的服務商。讀過的聲音存在你的裝置上。</li>
+          <li><b>複製聲音</b>：本機聲音複製全程在裝置上完成、不上傳錄音；僅在你主動接上自己的 ElevenLabs 帳號複製時，那段錄音才會傳到你自己的帳號。</li>
+          <li><b>筆記匯出</b>：填了 Notion、flomo 或新枝的權杖或連結時，你發出去的劃線直接發給那個服務。</li>
+          <li><b>按需模型、聲音包與字型</b>：用到有聲書對齊、本機離線語音或下載字型時，會從 GitHub Releases、魔搭（ModelScope）或 Hugging Face 下載對齊模型、離線語音模型、內建聲音包和開源字型（字型預覽樣字按需從 Google Fonts 載入）；執行全在你的裝置上完成，原文與錄音不出本機。</li>
+          <li><b>應用內回饋</b>（僅在你主動提交時）：透過 AirFeedback 單一通道直發給開發者，正文、可選的去 EXIF 截圖與可選的基礎裝置/版本資訊<b>僅開發者可見、不會公開</b>，也不收集電子郵件或聯絡方式。Apple 端同時支援基於系統 MetricKit 的當機診斷上報以協助定位閃退。</li>
+          <li><b>匿名使用統計</b>（可在「關於」頁隨時關閉）：僅記錄功能使用形態（如頁面與功能開關的列舉值），不建立個人檔案、不關聯身份，絕不收集書名、作者、檔名、筆記、劃線、搜尋詞或網址。</li>
+          <li><b>檢查更新</b>（直接下載安裝的版本，預設開，可在設定裡關掉）：定期從中國大陸鏡像或 GitHub Releases 獲取更新元資料（Mac、Windows、Android 均支援），不攜帶任何關於你和書庫的資訊。應用程式商店版本不自查，由商店更新。</li>
+        </ul>
+
+        <h2 id="zh-hant-third">第三方</h2>
+        <p>語閱不包含任何廣告或跨應用追蹤程式碼。除上述可隨時關閉的匿名功能形態統計與你主動提交的私密回饋外，其餘所有網路請求都從你的裝置直接發給你自己選定的服務商，適用它們自己的隱私條款。</p>
+
+        <h2 id="zh-hant-keys">Key 和密碼</h2>
+        <p>你填的 Key、權杖和密碼只存在裝置上，不同步、不上傳。iPhone 和 iPad 存在系統鑰匙圈裡，Android 存在由系統金鑰庫加密的儲存空間裡，Windows 使用 DPAPI（目前使用者範圍）加密儲存在本機，Mac 存在 App 沙盒資料夾裡的本機權限檔案中，只有目前系統帳號可讀。</p>
+
+        <h2 id="zh-hant-ondevice">在裝置上完成的</h2>
+        <p>有聲書對齊、播客本機轉寫與語音插話提問時的語音轉文字，以及翻譯、本機和系統聲音朗讀、查詞，都在你的裝置上完成。</p>
+
+        <h2 id="zh-hant-delete">儲存與刪除</h2>
+        <p>開發者手裡沒有你的任何資料，所以不需要向我們申請刪除。在 App 裡刪掉書或筆記，就從裝置上刪掉了；刪掉 App，它在這台裝置上存的東西會全部刪除；你自己雲端硬碟裡的同步檔案會一直留著，直到你自己刪。</p>
+
+        <h2 id="zh-hant-mind">改主意</h2>
+        <p>在設定裡關掉同步、移除遠端書庫或播客訂閱，或刪掉 Key、權杖，語閱就立刻不再連那個服務。</p>
+
+        <h2 id="zh-hant-children">兒童</h2>
+        <p>語閱不收集任何人的個人身份資訊或閱讀內容，包括兒童。</p>
+
+        <h2 id="zh-hant-contact">聯絡</h2>
+        <p>有問題請寫信：<a href="mailto:yuyue.app@icloud.com">yuyue.app@icloud.com</a></p>
+      </section>
+    </div>
 
     <div class="i18n-en" lang="en">
-      <nav class="doc-jump" aria-label="Jump to section">
-        <a href="#en-short">In short</a>
-        <a href="#en-where">Where data lives</a>
-        <a href="#en-online">Network access</a>
-        <a href="#en-keys">Keys &amp; passwords</a>
-        <a href="#en-ondevice">On-device</a>
-        <a href="#en-delete">Deleting data</a>
-        <a href="#en-contact">Contact</a>
-      </nav>
       <section class="doc">
         <h2 id="en-short">In short</h2>
         <p>Yuyue (语阅) is a free local reading and listening app with no accounts, no ads, no cross-app tracking, and no content servers of its own. To understand how features are used, the app includes optional anonymous usage-shape analytics (never linked to identity; never collecting book titles, notes, highlights, or search queries), which you can turn off anytime in About.</p>
@@ -217,21 +309,24 @@
         <p>Questions: <a href="mailto:yuyue.app@icloud.com">yuyue.app@icloud.com</a></p>
       </section>
     </div>
+      </div>
+    </div>
   </main>
 
   <footer class="site-footer">
-    <div class="col">
+    <div class="spread">
       <div class="footer-meta" style="margin-top:0;padding-top:0;border-top:none">
-        <span>© 2026 <span class="i18n-zh">语阅 Yuyue</span><span class="i18n-en">Yuyue 语阅</span> · GPL-3.0</span>
+        <span>© 2026 <span class="i18n-zh">语阅 Yuyue</span><span class="i18n-zh-hant">語閱 Yuyue</span><span class="i18n-en">Yuyue 语阅</span> · GPL-3.0</span>
         <span style="display:flex;gap:16px">
-          <a href="/"><span class="i18n-zh">首页</span><span class="i18n-en">Home</span></a>
-          <a href="/download/"><span class="i18n-zh">下载</span><span class="i18n-en">Download</span></a>
-          <a href="/support/"><span class="i18n-zh">帮助</span><span class="i18n-en">Support</span></a>
+          <a href="/"><span class="i18n-zh">首页</span><span class="i18n-zh-hant">首頁</span><span class="i18n-en">Home</span></a>
+          <a href="/demo/"><span class="i18n-zh">试读</span><span class="i18n-zh-hant">試讀</span><span class="i18n-en">Try</span></a>
+        <a href="/download/"><span class="i18n-zh">下载</span><span class="i18n-zh-hant">下載</span><span class="i18n-en">Download</span></a>
+          <a href="/support/"><span class="i18n-zh">帮助</span><span class="i18n-zh-hant">幫助</span><span class="i18n-en">Support</span></a>
         </span>
       </div>
     </div>
   </footer>
 
-  <script src="/site.js?v=20261129b" defer></script>
+  <script src="/site.js?v=20261202c" defer></script>
 </body>
 </html>

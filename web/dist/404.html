@@ -2,7 +2,7 @@
 <html
   lang="zh-CN"
   data-lang="zh"
-  data-title-zh="找不到这一页 · 语阅 Yuyue"
+  data-title-zh="找不到这一页 · 语阅 Yuyue" data-title-zh-hant="找不到這一頁 · 語閱 Yuyue"
   data-title-en="Page not found · Yuyue 语阅"
 >
 <head>
@@ -17,43 +17,61 @@
     (function () {
       var d = document.documentElement;
       try {
-        var saved = localStorage.getItem('yuyue-lang');
-        var sys = ((navigator.languages && navigator.languages[0]) || navigator.language || '').toLowerCase();
-        var lang = (saved === 'zh' || saved === 'en') ? saved : (sys.indexOf('zh') === 0 ? 'zh' : 'en');
+        var norm = function (v) {
+          if (!v) return null;
+          var s = String(v).toLowerCase();
+          if (s === 'en' || s.indexOf('en-') === 0) return 'en';
+          if (s === 'zh-hant' || s === 'zh-tw' || s === 'zh-hk' || s === 'zh-mo' || s === 'hant' || s === 'tw' || s === 'hk' || (s.indexOf('zh') === 0 && (s.indexOf('hant') >= 0 || s.indexOf('-tw') >= 0 || s.indexOf('-hk') >= 0 || s.indexOf('-mo') >= 0))) return 'zh-Hant';
+          if (s === 'zh' || s.indexOf('zh') === 0) return 'zh';
+          return null;
+        };
+        var q = norm(new URLSearchParams(location.search).get('lang'));
+        var saved = norm(localStorage.getItem('yuyue-lang'));
+        var list = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language || ''];
+        var sys = null;
+        for (var i = 0; i < list.length && !sys; i++) sys = norm(list[i]);
+        var lang = q || saved || sys || 'en';
         d.dataset.lang = lang;
-        d.lang = lang === 'en' ? 'en' : 'zh-CN';
+        d.lang = lang === 'en' ? 'en' : (lang === 'zh-Hant' ? 'zh-Hant' : 'zh-CN');
         var theme = localStorage.getItem('yuyue-theme');
         if (theme === 'light' || theme === 'dark') d.dataset.theme = theme;
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/styles.css?v=20261125c">
+  <link rel="stylesheet" href="/styles.css?v=20261202c">
 </head>
 <body>
-  <header class="col top-strip">
-    <a class="mark-link" href="/"><div class="mark" aria-hidden="true">阅</div></a>
-    <button type="button" class="lang-toggle" data-toggle-lang data-aria-zh="切换为英文" data-aria-en="Switch to Chinese">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
-      <span class="i18n-zh">EN</span><span class="i18n-en">中文</span>
-    </button>
+  <header class="spread top-strip">
+    <a class="mark-link mark-brand" href="/" data-aria-zh="语阅首页" data-aria-zh-hant="語閱首頁" data-aria-en="Yuyue Home">
+      <div class="mark" aria-hidden="true">阅</div>
+      <span class="mark-wordmark">
+        <span class="mark-wordmark-zh"><span class="i18n-zh">语阅</span><span class="i18n-zh-hant">語閱</span><span class="i18n-en">Yuyue</span></span>
+        <span class="mark-wordmark-sub"><span class="i18n-zh">Yuyue · 离线读听</span><span class="i18n-zh-hant">Yuyue · 離線讀聽</span><span class="i18n-en">Quiet Reader</span></span>
+      </span>
+    </a>
+    <div class="lang-seg" role="group" data-aria-zh="选择语言" data-aria-zh-hant="選擇語言" data-aria-en="Choose language">
+        <button type="button" data-set-lang="zh" aria-pressed="true" aria-label="简体中文">简</button>
+        <button type="button" data-set-lang="zh-Hant" aria-pressed="false" aria-label="繁體中文">繁</button>
+        <button type="button" data-set-lang="en" aria-pressed="false" aria-label="English">EN</button>
+      </div>
   </header>
 
-  <main class="col" style="padding: 48px 20px 96px">
+  <main class="spread" style="padding-top: 64px; padding-bottom: 96px">
     <h1 style="margin:0 0 12px;font-size:clamp(2rem,6vw,3rem);font-weight:750;letter-spacing:-0.03em">
-      <span class="i18n-zh">这一页不在书里。</span>
+      <span class="i18n-zh">这一页不在书里。</span><span class="i18n-zh-hant">這一頁不在書裡。</span>
       <span class="i18n-en">This page isn’t in the book.</span>
     </h1>
     <p class="sub">
-      <span class="i18n-zh">你打开的链接可能已移动或拼写有误（404）。</span>
+      <span class="i18n-zh">你打开的链接可能已移动或拼写有误（404）。</span><span class="i18n-zh-hant">你開啟的連結可能已移動或拼寫有誤（404）。</span>
       <span class="i18n-en">The link you followed may be broken or moved (404).</span>
     </p>
     <div style="display:flex;flex-wrap:wrap;gap:10px">
-      <a class="btn btn-primary" href="/"><span class="i18n-zh">返回首页</span><span class="i18n-en">Back to Home</span></a>
-      <a class="btn btn-ghost" href="/download/"><span class="i18n-zh">下载</span><span class="i18n-en">Download</span></a>
-      <a class="btn btn-ghost" href="/support/"><span class="i18n-zh">帮助</span><span class="i18n-en">Support</span></a>
+      <a class="btn btn-primary" href="/"><span class="i18n-zh">返回首页</span><span class="i18n-zh-hant">返回首頁</span><span class="i18n-en">Back to Home</span></a>
+      <a class="btn btn-ghost" href="/download/"><span class="i18n-zh">下载</span><span class="i18n-zh-hant">下載</span><span class="i18n-en">Download</span></a>
+      <a class="btn btn-ghost" href="/support/"><span class="i18n-zh">帮助</span><span class="i18n-zh-hant">幫助</span><span class="i18n-en">Support</span></a>
     </div>
   </main>
 
-  <script src="/site.js?v=20261129b" defer></script>
+  <script src="/site.js?v=20261202c" defer></script>
 </body>
 </html>

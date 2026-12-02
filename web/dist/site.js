@@ -6,40 +6,70 @@
   const canHoverFine = () => window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
   /* ------------------------------------------------------------------------
-     1. Language System (中文 / EN)
+     1. Language System (简体中文 / 繁體中文 / EN)
      ------------------------------------------------------------------------ */
   const langButtons = Array.from(document.querySelectorAll('[data-set-lang]'));
 
+  function normalizeLang(value) {
+    if (!value) return null;
+    const s = String(value).toLowerCase();
+    if (s === 'en' || s.startsWith('en-')) return 'en';
+    if (
+      s === 'zh-hant' || s === 'zh-tw' || s === 'zh-hk' || s === 'zh-mo' ||
+      s === 'hant' || s === 'tw' || s === 'hk' ||
+      (s.startsWith('zh') && (s.includes('hant') || s.includes('-tw') || s.includes('-hk') || s.includes('-mo')))
+    ) {
+      return 'zh-Hant';
+    }
+    if (s === 'zh' || s.startsWith('zh')) return 'zh';
+    return null;
+  }
+
   function getLang() {
-    return root.dataset.lang === 'en' ? 'en' : 'zh';
+    return normalizeLang(root.dataset.lang) || 'zh';
+  }
+
+  function pick(map, lang = getLang()) {
+    if (!map) return '';
+    if (map[lang] != null) return map[lang];
+    if (lang === 'zh-Hant' && map.zh != null) return map.zh;
+    return map.en != null ? map.en : (map.zh || '');
+  }
+
+  function attrForLang(el, prefix, lang) {
+    if (lang === 'en') return el.getAttribute(`${prefix}-en`) || el.getAttribute(`${prefix}-zh`);
+    if (lang === 'zh-Hant') return el.getAttribute(`${prefix}-zh-hant`) || el.getAttribute(`${prefix}-zh`);
+    return el.getAttribute(`${prefix}-zh`);
   }
 
   function syncLocalizedMeta(lang) {
-    const title = root.getAttribute(lang === 'en' ? 'data-title-en' : 'data-title-zh');
-    const desc = root.getAttribute(lang === 'en' ? 'data-desc-en' : 'data-desc-zh');
+    const title = attrForLang(root, 'data-title', lang);
+    const desc = attrForLang(root, 'data-desc', lang);
     if (title) document.title = title;
     const metaDesc = document.querySelector('meta[name="description"]');
     if (metaDesc && desc) metaDesc.setAttribute('content', desc);
 
-    document.querySelectorAll('[data-aria-zh][data-aria-en]').forEach((el) => {
-      el.setAttribute('aria-label', el.getAttribute(lang === 'en' ? 'data-aria-en' : 'data-aria-zh'));
+    document.querySelectorAll('[data-aria-zh]').forEach((el) => {
+      const val = attrForLang(el, 'data-aria', lang);
+      if (val) el.setAttribute('aria-label', val);
     });
-    document.querySelectorAll('[data-title-tip-zh][data-title-tip-en]').forEach((el) => {
-      el.setAttribute('title', el.getAttribute(lang === 'en' ? 'data-title-tip-en' : 'data-title-tip-zh'));
+    document.querySelectorAll('[data-title-tip-zh]').forEach((el) => {
+      const val = attrForLang(el, 'data-title-tip', lang);
+      if (val) el.setAttribute('title', val);
     });
 
     langButtons.forEach((btn) => {
-      btn.setAttribute('aria-pressed', String(btn.dataset.setLang === lang));
+      btn.setAttribute('aria-pressed', String(normalizeLang(btn.dataset.setLang) === lang));
     });
   }
 
   function setLang(lang, { userInitiated = false } = {}) {
-    const next = lang === 'en' ? 'en' : 'zh';
+    const next = normalizeLang(lang) || 'zh';
     const prev = getLang();
 
     const apply = () => {
       root.dataset.lang = next;
-      root.lang = next === 'en' ? 'en' : 'zh-CN';
+      root.lang = next === 'en' ? 'en' : (next === 'zh-Hant' ? 'zh-Hant' : 'zh-CN');
       syncLocalizedMeta(next);
       try { localStorage.setItem('yuyue-lang', next); } catch (_) {}
       try {
@@ -70,7 +100,11 @@
     btn.addEventListener('click', () => setLang(btn.dataset.setLang, { userInitiated: true }));
   });
   document.querySelectorAll('[data-toggle-lang]').forEach((btn) => {
-    btn.addEventListener('click', () => setLang(getLang() === 'en' ? 'zh' : 'en', { userInitiated: true }));
+    btn.addEventListener('click', () => {
+      const cur = getLang();
+      const next = cur === 'zh' ? 'zh-Hant' : (cur === 'zh-Hant' ? 'en' : 'zh');
+      setLang(next, { userInitiated: true });
+    });
   });
   syncLocalizedMeta(getLang());
 
@@ -111,17 +145,65 @@
   syncThemeMeta();
 
   /* ------------------------------------------------------------------------
-     3. Floating Scroll Pill & Mobile Sheet Navigation
+     3. Floating Scroll Pill, Reading Progress Hairline, Chapter Rail & Mobile Sheet
      ------------------------------------------------------------------------ */
   const floatNav = document.querySelector('.float-nav');
-  if (floatNav) {
-    const onScroll = () => {
-      const show = window.scrollY > 220;
+  const progressFill = document.getElementById('reading-progress-fill');
+  const chapterRail = document.getElementById('chapter-rail');
+  const railLinks = chapterRail ? Array.from(chapterRail.querySelectorAll('a[data-rail-target]')) : [];
+  const railTargets = railLinks
+    .map((a) => ({ link: a, id: a.dataset.railTarget, el: document.getElementById(a.dataset.railTarget) }))
+    .filter((item) => item.el);
+
+  let scrollTicking = false;
+  function updateScrollChrome() {
+    scrollTicking = false;
+    const y = window.scrollY || window.pageYOffset || 0;
+
+    if (floatNav) {
+      const show = y > 220;
       floatNav.classList.toggle('is-visible', show);
       floatNav.setAttribute('aria-hidden', String(!show));
-    };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    onScroll();
+    }
+
+    if (progressFill) {
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      const pct = Math.max(0, Math.min(1, y / maxScroll));
+      progressFill.style.transform = `scaleX(${pct.toFixed(4)})`;
+    }
+
+    if (railTargets.length) {
+      const anchorLine = y + window.innerHeight * 0.34;
+      let activeId = railTargets[0].id;
+      if (y > 160) {
+        for (let i = 0; i < railTargets.length; i++) {
+          const rect = railTargets[i].el.getBoundingClientRect();
+          const top = rect.top + y;
+          if (top <= anchorLine) activeId = railTargets[i].id;
+        }
+        if (y + window.innerHeight >= document.documentElement.scrollHeight - 40) {
+          activeId = railTargets[railTargets.length - 1].id;
+        }
+      }
+      railTargets.forEach((item) => {
+        const isCurrent = item.id === activeId;
+        item.link.classList.toggle('is-active', isCurrent);
+        if (isCurrent) item.link.setAttribute('aria-current', 'location');
+        else item.link.removeAttribute('aria-current');
+      });
+    }
+  }
+
+  function scheduleScrollChrome() {
+    if (scrollTicking) return;
+    scrollTicking = true;
+    requestAnimationFrame(updateScrollChrome);
+  }
+
+  if (floatNav || progressFill || railTargets.length) {
+    window.addEventListener('scroll', scheduleScrollChrome, { passive: true });
+    window.addEventListener('resize', scheduleScrollChrome, { passive: true });
+    updateScrollChrome();
   }
 
   const menuBtns = Array.from(document.querySelectorAll('[data-menu-toggle]'));
@@ -147,19 +229,26 @@
   }
 
   /* ------------------------------------------------------------------------
-     4. INTERACTION #1 — The Living Book Page + Breathing Acoustic Ink-Wave
+     4. INTERACTION #1 — Real Embedded Yuyue WebView Reader (Hero)
      ------------------------------------------------------------------------ */
   const pageEl = document.getElementById('live-reader');
-  if (pageEl) {
+  const heroFrame = document.getElementById('hero-reader-frame');
+  const heroWrap = document.getElementById('hero-reader-wrap');
+
+  if (pageEl && heroFrame && heroWrap) {
     const proseArea = pageEl.querySelector('.page-prose-area');
     const bookTabs = Array.from(pageEl.querySelectorAll('[data-book-tab]'));
-    const bookPanes = Array.from(pageEl.querySelectorAll('[data-book]'));
+    const bubbleBtn = pageEl.querySelector('[data-toggle-bubbles]');
     const glossBtn = pageEl.querySelector('[data-toggle-gloss]');
+    const transBtn = pageEl.querySelector('[data-toggle-trans]');
     const voiceBtn = pageEl.querySelector('[data-toggle-voice]');
     const typesetBtn = pageEl.querySelector('[data-toggle-typeset]');
     const typesetDrawer = pageEl.querySelector('#typeset-drawer');
+    const fullDemoLink = pageEl.querySelector('[data-open-full-demo]');
     const paperTiles = Array.from(pageEl.querySelectorAll('[data-set-paper]'));
     const fontPills = Array.from(pageEl.querySelectorAll('[data-set-font]'));
+    const modePills = Array.from(pageEl.querySelectorAll('[data-set-mode]'));
+    const compressBtn = pageEl.querySelector('[data-toggle-compress]');
     const sizeSlider = pageEl.querySelector('[data-font-size]');
     const sizeLabel = pageEl.querySelector('[data-font-size-val]');
     const vocabBadge = pageEl.querySelector('[data-vocab-count]');
@@ -171,10 +260,15 @@
     const barFill = pageEl.querySelector('[data-page-fill]');
     const btnPrev = pageEl.querySelector('[data-cap-prev]');
     const btnNext = pageEl.querySelector('[data-cap-next]');
+    const edgePrev = pageEl.querySelector('[data-edge-prev]');
+    const edgeNext = pageEl.querySelector('[data-edge-next]');
     const btnPlay = pageEl.querySelector('[data-cap-play]');
     const playLabel = btnPlay ? btnPlay.querySelector('[data-play-label]') : null;
 
     const selBar = pageEl.querySelector('#sel-bar');
+    const delMarkBtn = selBar ? selBar.querySelector('[data-del-mark]') : null;
+    const addNoteBtn = selBar ? selBar.querySelector('[data-add-note]') : null;
+    const selDots = selBar ? Array.from(selBar.querySelectorAll('[data-hl]')) : [];
     const thoughtsSlot = pageEl.querySelector('#live-thoughts');
 
     const dictPopover = pageEl.querySelector('#dict-popover');
@@ -184,44 +278,40 @@
     const dictSaveBtn = pageEl.querySelector('[data-dict-save]');
     const dictCloseBtn = pageEl.querySelector('[data-dict-close]');
 
-    const DICT = {
-      Concord: {
-        ipa: '/ˈkɒŋ.kɔːrd/',
-        zh: '康科德（马萨诸塞州小镇，梭罗隐居瓦尔登湖所在地）；本义为“和谐、一致”。',
-        en: 'Town in Massachusetts near Walden Pond; also means agreement or quiet harmony.'
-      },
-      deliberately: {
-        ipa: '/dɪˈlɪb.ər.ət.li/',
-        zh: 'adv. 审慎地、从容不迫地；清醒自觉地。',
-        en: 'adv. Consciously, intentionally, and unhurriedly.'
-      },
-      marrow: {
-        ipa: '/ˈmær.əʊ/',
-        zh: 'n. 骨髓；（引申）最核心的精髓与真味。',
-        en: 'n. The essential, innermost, or vital part of something.'
-      },
-      sturdily: {
-        ipa: '/ˈstɜː.dɪ.li/',
-        zh: 'adv. 笃实地、坚定朴素地。',
-        en: 'adv. Firmly, resolutely, and without pretension.'
-      },
-      rout: {
-        ipa: '/raʊt/',
-        zh: 'n. 彻底击溃（put to rout：彻底驱散、摒弃）。',
-        en: 'n. A decisive defeat ("put to rout" — drive away completely).'
-      }
+    const BUBBLE_PALETTE = ['#3E6FA8', '#B5523E', '#A87A1F', '#3E8F62', '#7A5AA6', '#A4506F', '#5E7F86'];
+
+    const readerState = {
+      book: getLang() === 'en' ? 'en' : 'zh',
+      paper: isDarkActive() ? 'kaminight' : 'plain',
+      font: 'serif',
+      fontSize: 18,
+      mode: 'paginated',
+      compress: true,
+      bubbles: true,
+      glosses: true,
+      translations: false,
+      voice: false,
+      playing: false,
+      activeSentence: null,
+      scrollProgress: 0,
     };
 
-    const savedWords = new Set();
-    let activeBook = getLang() === 'en' ? 'en' : 'zh';
-    let activeIndex = 1;
-    let isPlaying = false;
-    let voiceEnabled = false;
+    let geom = null;
+    let catalog = null;
+    const hlmBubbleCache = {};
     let playTimer = null;
+    let pendingSelection = null;
+    let editingMarkId = null;
     let selectedDictKey = null;
-    let savedRange = null;
+    let markSeq = 1;
+    const savedWords = new Set();
+    const marksByBook = { zh: [], hlm: [], en: [] };
 
-    /* Acoustic Ink-Wave SVG animation (zero CPU when calm/paused) */
+    const yy = () => (heroFrame.contentWindow && heroFrame.contentWindow.yy) || null;
+    const hasSpeech = typeof window.speechSynthesis !== 'undefined';
+    if (!hasSpeech && voiceBtn) voiceBtn.hidden = true;
+
+    /* Acoustic Ink-Wave SVG animation */
     let waveRaf = null;
     let waveAmp = 0;
     let wavePhase = 0;
@@ -244,11 +334,11 @@
 
     function stepWave() {
       if (!inkWavePath) return;
-      const target = isPlaying && !reducedMotion() ? 5.2 : 0;
+      const target = readerState.playing && !reducedMotion() ? 5.2 : 0;
       waveAmp += (target - waveAmp) * 0.14;
       wavePhase += 0.16;
       inkWavePath.setAttribute('d', buildWavePath(waveAmp, wavePhase));
-      if (isPlaying || waveAmp > 0.08) {
+      if (readerState.playing || waveAmp > 0.08) {
         waveRaf = requestAnimationFrame(stepWave);
       } else {
         waveRaf = null;
@@ -264,148 +354,217 @@
       if (!waveRaf) waveRaf = requestAnimationFrame(stepWave);
     }
 
-    const hasSpeech = typeof window.speechSynthesis !== 'undefined';
-    if (!hasSpeech && voiceBtn) voiceBtn.hidden = true;
-
-    function getActivePane() {
-      return bookPanes.find((p) => p.dataset.book === activeBook) || bookPanes[0];
+    async function loadCatalog() {
+      if (catalog) return catalog;
+      try {
+        const res = await fetch('/reader/books/catalog.json');
+        if (res.ok) catalog = await res.json();
+      } catch (_) {}
+      return catalog;
     }
-    function getSentences() {
-      const pane = getActivePane();
-      return pane ? Array.from(pane.querySelectorAll('.sent')) : [];
+
+    async function loadHlmBubbles(variant) {
+      const key = variant === 'zh-Hant' ? 'zh-Hant' : 'zh';
+      if (hlmBubbleCache[key]) return hlmBubbleCache[key];
+      const url = key === 'zh-Hant' ? '/reader/books/hlm-bubbles-hant.json' : '/reader/books/hlm-bubbles.json';
+      try {
+        const res = await fetch(url);
+        if (res.ok) {
+          const raw = await res.json();
+          hlmBubbleCache[key] = raw.map((l) => {
+            const who = l.who;
+            const k = who ? Array.from(who).reduce((a, c) => a + c.codePointAt(0), 0) % BUBBLE_PALETTE.length : 0;
+            return {
+              ...l,
+              avatar: who ? Array.from(who).slice(-1)[0] : '?',
+              color: BUBBLE_PALETTE[k],
+              right: who === '士隐' || who === '士隱' || who === '僧人',
+            };
+          });
+        }
+      } catch (_) {}
+      return hlmBubbleCache[key] || null;
+    }
+
+    function bookUrlFor(key) {
+      if (key === 'hlm') return getLang() === 'zh-Hant' ? '/reader/books/hlm-hant.html' : '/reader/books/hlm.html';
+      if (key === 'en') return '/reader/books/walden.html';
+      return getLang() === 'zh-Hant' ? '/reader/books/beiying-hant.html' : '/reader/books/beiying.html';
+    }
+
+    function bookMetaLabel(key) {
+      const lang = getLang();
+      if (key === 'hlm') return pick({ zh: '红楼梦 · 第一回', 'zh-Hant': '紅樓夢 · 第一回', en: 'Dream of the Red Chamber' }, lang);
+      if (key === 'en') return 'Walden · Chapter II';
+      return pick({ zh: '背影 · 朱自清', 'zh-Hant': '背影 · 朱自清', en: 'Back View · Zhu Ziqing' }, lang);
+    }
+
+    function updateFullDemoLink() {
+      if (!fullDemoLink) return;
+      const p = new URLSearchParams();
+      const isHant = getLang() === 'zh-Hant';
+      const demoBook = readerState.book === 'zh'
+        ? (isHant ? 'beiying-hant' : 'beiying')
+        : (readerState.book === 'hlm' ? (isHant ? 'hlm-hant' : 'hlm') : 'walden');
+      p.set('book', demoBook);
+      p.set('paper', readerState.paper);
+      p.set('font', readerState.font);
+      p.set('fs', String(readerState.fontSize));
+      p.set('mode', readerState.mode);
+      if (readerState.book === 'hlm' && readerState.bubbles) p.set('bubbles', '1');
+      fullDemoLink.setAttribute('href', `/demo/?${p.toString()}`);
+    }
+
+    function syncCompressLabel() {
+      if (!compressBtn) return;
+      const on = readerState.compress;
+      compressBtn.setAttribute('aria-pressed', String(on));
+      const zh = compressBtn.querySelector('.i18n-zh');
+      const zhHant = compressBtn.querySelector('.i18n-zh-hant');
+      const en = compressBtn.querySelector('.i18n-en');
+      if (zh) zh.textContent = on ? '标点挤压 · 开' : '标点挤压 · 关';
+      if (zhHant) zhHant.textContent = on ? '標點擠壓 · 開' : '標點擠壓 · 關';
+      if (en) en.textContent = on ? 'Compress · On' : 'Compress · Off';
+    }
+
+    function updateBar() {
+      const lang = getLang();
+      const r = yy();
+      if (barMeta) barMeta.textContent = bookMetaLabel(readerState.book);
+      if (barCount) {
+        if (!geom || !r) {
+          barCount.textContent = '–';
+        } else if (readerState.mode === 'scrolled') {
+          barCount.textContent = `${Math.round(readerState.scrollProgress * 100)}%`;
+        } else {
+          const cur = r.currentPage() + 1;
+          const total = Math.max(1, geom.pageCount);
+          barCount.textContent = pick({
+            zh: `第 ${cur} / ${total} 页`,
+            'zh-Hant': `第 ${cur} / ${total} 頁`,
+            en: `${cur} / ${total}`,
+          }, lang);
+        }
+      }
+      if (barFill) {
+        let ratio = 0.12;
+        if (geom && r) {
+          ratio = readerState.mode === 'scrolled'
+            ? Math.max(0.06, readerState.scrollProgress)
+            : Math.max(0.08, (r.currentPage() + 1) / Math.max(1, geom.pageCount));
+        }
+        barFill.style.transform = `scaleX(${Math.min(1, ratio)})`;
+      }
+      if (playLabel && btnPlay) {
+        playLabel.textContent = readerState.playing
+          ? pick({ zh: '暂停', 'zh-Hant': '暫停', en: 'Pause' }, lang)
+          : pick({ zh: '朗读', 'zh-Hant': '朗讀', en: 'Listen' }, lang);
+        btnPlay.setAttribute('aria-pressed', String(readerState.playing));
+      }
+      const isPaged = readerState.mode === 'paginated';
+      heroWrap.classList.toggle('is-paginated', isPaged);
+      if (geom && r && isPaged) {
+        const cur = r.currentPage();
+        const total = Math.max(1, geom.pageCount);
+        if (edgePrev) edgePrev.disabled = cur <= 0;
+        if (edgeNext) edgeNext.disabled = cur >= total - 1;
+      } else {
+        if (edgePrev) edgePrev.disabled = true;
+        if (edgeNext) edgeNext.disabled = true;
+      }
+      updateFullDemoLink();
+    }
+
+    function sentenceTextInFrame(s) {
+      const doc = heroFrame.contentDocument;
+      if (!doc) return '';
+      let out = '';
+      doc.querySelectorAll(`.s[data-s="${s}"]`).forEach((el) => {
+        const clone = el.cloneNode(true);
+        clone.querySelectorAll('rt, rp, .yy-noteref').forEach((n) => n.remove());
+        out += clone.textContent || '';
+      });
+      return out.replace(/\s+/g, ' ').trim();
+    }
+
+    function durationOfSentence(s) {
+      const text = sentenceTextInFrame(s);
+      if (!text) return 2200;
+      const isEn = readerState.book === 'en';
+      return Math.max(2000, Math.min(9000, text.length * (isEn ? 58 : 135)));
     }
 
     function cancelSpeech() {
       if (hasSpeech) { try { window.speechSynthesis.cancel(); } catch (_) {} }
     }
 
-    function speakSentence(el, onEnd) {
-      if (!hasSpeech || !voiceEnabled || !el) return false;
-      cancelSpeech();
-      const clone = el.cloneNode(true);
-      clone.querySelectorAll('rt').forEach((r) => r.remove());
-      const text = (clone.textContent || '').trim();
+    function speakSentence(s, onEnd) {
+      if (!hasSpeech || !readerState.voice) return false;
+      const text = sentenceTextInFrame(s);
       if (!text) return false;
+      cancelSpeech();
       const utt = new SpeechSynthesisUtterance(text);
-      utt.lang = activeBook === 'zh' ? 'zh-CN' : 'en-US';
-      utt.rate = activeBook === 'zh' ? 1.0 : 0.96;
-      utt.onend = () => { if (isPlaying && onEnd) onEnd(); };
-      utt.onerror = () => { if (isPlaying && onEnd) onEnd(); };
+      utt.lang = readerState.book === 'en' ? 'en-US' : (getLang() === 'zh-Hant' ? 'zh-TW' : 'zh-CN');
+      utt.rate = readerState.book === 'en' ? 0.96 : 1.0;
+      utt.onend = () => { if (readerState.playing && onEnd) onEnd(); };
+      utt.onerror = () => { if (readerState.playing && onEnd) onEnd(); };
       try { window.speechSynthesis.speak(utt); return true; } catch (_) { return false; }
     }
 
-    function setPaper(paper, manual = false) {
-      if (manual) userPickedPaper = true;
-      pageEl.dataset.paper = paper;
-      paperTiles.forEach((tile) => tile.setAttribute('aria-pressed', String(tile.dataset.setPaper === paper)));
+    function firstVisibleSentence() {
+      const r = yy();
+      if (!r || !geom) return 1;
+      if (readerState.mode === 'scrolled') {
+        const cur = r.currentSentence();
+        return cur != null ? cur : 1;
+      }
+      const p = r.currentPage();
+      for (let i = p; i < geom.pageCount; i++) {
+        if (geom.pageFirstSentence[i] >= 0) return geom.pageFirstSentence[i];
+      }
+      return 1;
     }
 
-    setPaper(isDarkActive() ? 'kaminight' : 'plain', false);
-    window.addEventListener('yuyue:themechange', (e) => {
-      if (!userPickedPaper) setPaper(e.detail.theme === 'dark' ? 'kaminight' : 'plain', false);
-    });
-    paperTiles.forEach((tile) => tile.addEventListener('click', () => setPaper(tile.dataset.setPaper, true)));
-
-    fontPills.forEach((pill) => {
-      pill.addEventListener('click', () => {
-        pageEl.dataset.font = pill.dataset.setFont;
-        fontPills.forEach((p) => p.setAttribute('aria-pressed', String(p === pill)));
-      });
-    });
-
-    if (sizeSlider) {
-      sizeSlider.addEventListener('input', () => {
-        pageEl.style.setProperty('--p-size', `${sizeSlider.value}px`);
-        if (sizeLabel) sizeLabel.textContent = `${sizeSlider.value}`;
-      });
-    }
-
-    if (typesetBtn && typesetDrawer) {
-      typesetBtn.addEventListener('click', () => {
-        const open = !typesetDrawer.classList.contains('is-open');
-        typesetDrawer.classList.toggle('is-open', open);
-        typesetBtn.setAttribute('aria-pressed', String(open));
-      });
-    }
-
-    function updateBar() {
-      const sents = getSentences();
-      const total = sents.length || 1;
-      const num = activeIndex + 1;
-      const uiLang = getLang();
-
-      if (barMeta) {
-        barMeta.textContent = activeBook === 'zh'
-          ? (uiLang === 'zh' ? '悉达多 · 第一部' : 'Siddhartha · Part I')
-          : 'Walden · Chapter II';
-      }
-      if (barCount) {
-        barCount.textContent = uiLang === 'zh' ? `第 ${num} / ${total} 句` : `Sentence ${num} / ${total}`;
-      }
-      if (barFill) {
-        barFill.style.transform = `scaleX(${Math.max(0.08, num / total)})`;
-      }
-      if (playLabel && btnPlay) {
-        playLabel.textContent = isPlaying
-          ? (uiLang === 'zh' ? '暂停' : 'Pause')
-          : (uiLang === 'zh' ? '朗读' : 'Listen');
-        btnPlay.setAttribute('aria-pressed', String(isPlaying));
-      }
-    }
-
-    function activateSentence(idx, { animateSweep = true, speak = false } = {}) {
-      const sents = getSentences();
-      if (!sents.length) return;
-      activeIndex = ((idx % sents.length) + sents.length) % sents.length;
-      sents.forEach((s) => {
-        s.classList.remove('is-active', 'is-active-instant');
-        s.removeAttribute('aria-current');
-      });
-      const target = sents[activeIndex];
-      target.setAttribute('aria-current', 'true');
-      if (animateSweep && !reducedMotion()) {
-        void target.offsetWidth;
-        target.classList.add('is-active');
-      } else {
-        target.classList.add('is-active-instant');
-      }
-      updateBar();
-      if (speak && voiceEnabled) {
-        speakSentence(target, () => {
-          if (isPlaying) activateSentence(activeIndex + 1, { animateSweep: true, speak: true });
-        });
-      }
-    }
-
-    function stopPlayback() {
-      isPlaying = false;
-      if (playTimer) { window.clearInterval(playTimer); playTimer = null; }
+    function stopPlayback({ clearInk = false } = {}) {
+      readerState.playing = false;
+      if (playTimer) { window.clearTimeout(playTimer); playTimer = null; }
       cancelSpeech();
+      const r = yy();
+      if (r) {
+        if (clearInk) {
+          r.setActive(null);
+          readerState.activeSentence = null;
+        } else {
+          r.setPlaying(false);
+        }
+      }
       updateBar();
       nudgeWave();
     }
 
-    function startPlayback() {
-      stopPlayback();
-      isPlaying = true;
+    function playFrom(s) {
+      const r = yy();
+      if (!r || !geom) return;
+      if (playTimer) { window.clearTimeout(playTimer); playTimer = null; }
+      const total = geom.sentencePages.length;
+      if (!total) return;
+      const target = s >= total ? 0 : s;
+      const dur = durationOfSentence(target);
+      readerState.playing = true;
+      readerState.activeSentence = target;
+      r.setActive(target, { durationMs: dur, elapsedMs: 0, playing: true });
+      updateBar();
       nudgeWave();
-      if (voiceEnabled && hasSpeech) {
-        activateSentence(activeIndex, { animateSweep: true, speak: true });
+      if (readerState.voice && hasSpeech) {
+        const spoke = speakSentence(target, () => {
+          if (readerState.playing) playFrom(target + 1);
+        });
+        if (!spoke) {
+          playTimer = window.setTimeout(() => playFrom(target + 1), dur);
+        }
       } else {
-        activateSentence(activeIndex, { animateSweep: true, speak: false });
-        playTimer = window.setInterval(() => {
-          activateSentence(activeIndex + 1, { animateSweep: true, speak: false });
-        }, 3400);
+        playTimer = window.setTimeout(() => playFrom(target + 1), dur);
       }
-    }
-
-    if (voiceBtn) {
-      voiceBtn.addEventListener('click', () => {
-        voiceEnabled = !voiceEnabled;
-        voiceBtn.setAttribute('aria-pressed', String(voiceEnabled));
-        if (voiceEnabled) startPlayback();
-        else { cancelSpeech(); if (isPlaying) startPlayback(); }
-      });
     }
 
     function closeDict() {
@@ -413,7 +572,8 @@
       dictPopover.classList.remove('is-open');
       dictPopover.setAttribute('aria-hidden', 'true');
       selectedDictKey = null;
-      pageEl.querySelectorAll('.word-gloss.is-selected').forEach((w) => w.classList.remove('is-selected'));
+      const r = yy();
+      if (r) r.setLooking(null, null);
     }
 
     function updateVocabCounter(animate = false) {
@@ -426,41 +586,59 @@
         vocabBadge.classList.add('pop');
         window.setTimeout(() => vocabBadge.classList.remove('pop'), 240);
       }
+      const r = yy();
+      if (r && readerState.book === 'en') {
+        r.setVocab(savedWords.size ? Array.from(savedWords) : null);
+      }
     }
 
     function updateDictSaveBtn() {
       if (!dictSaveBtn || !selectedDictKey) return;
       const saved = savedWords.has(selectedDictKey);
-      const uiLang = getLang();
+      const lang = getLang();
       dictSaveBtn.classList.toggle('is-saved', saved);
       dictSaveBtn.textContent = saved
-        ? (uiLang === 'zh' ? '✓ 已记入生词本' : '✓ Saved')
-        : (uiLang === 'zh' ? '+ 加入生词本' : '+ Save word');
+        ? pick({ zh: '✓ 已记入生词本', 'zh-Hant': '✓ 已記入生詞本', en: '✓ Saved' }, lang)
+        : pick({ zh: '+ 加入生词本', 'zh-Hant': '+ 加入生詞本', en: '+ Save word' }, lang);
     }
 
-    function openDict(wordEl) {
-      if (!dictPopover || !proseArea) return;
-      const key = wordEl.dataset.word;
-      const entry = DICT[key];
-      if (!entry) return;
+    async function openDictForWord(hit) {
+      if (!dictPopover || !proseArea || !hit) return;
       closeDict();
       hideSelBar();
-      selectedDictKey = key;
-      wordEl.classList.add('is-selected');
-      const uiLang = getLang();
-      dictWord.textContent = key;
-      dictIpa.textContent = entry.ipa;
-      dictDef.textContent = uiLang === 'zh' ? entry.zh : entry.en;
+      const cat = await loadCatalog();
+      const raw = hit.text.trim();
+      const key = raw.toLowerCase();
+      const entry = (cat && cat.dict && cat.dict[key]) || null;
+      const lang = getLang();
+      selectedDictKey = entry ? entry.word.toLowerCase() : key;
+      const r = yy();
+      if (r) r.setLooking(hit.start, hit.end);
+
+      dictWord.textContent = entry ? entry.word : raw;
+      dictIpa.textContent = entry ? entry.ipa : '';
+      dictDef.textContent = entry
+        ? pick(entry, lang)
+        : pick({
+          zh: '离线示例词表仅收录部分精选词；在语阅 App 中可导入完整 ECDICT 或任意 .mdx 词典，点词即查。',
+          'zh-Hant': '離線範例詞表僅收錄部分精選詞；在語閱 App 中可匯入完整 ECDICT 或任意 .mdx 詞典，點詞即查。',
+          en: 'Sample glossary covers key words; in the Yuyue app you can import full offline dictionaries (.mdx / ECDICT).',
+        }, lang);
       updateDictSaveBtn();
 
-      const areaRect = proseArea.getBoundingClientRect();
-      const wordRect = wordEl.getBoundingClientRect();
-      const popWidth = Math.min(296, areaRect.width - 28);
-      let left = wordRect.left - areaRect.left + wordRect.width / 2 - popWidth / 2;
-      left = Math.max(14, Math.min(left, areaRect.width - popWidth - 14));
-      const top = wordRect.bottom - areaRect.top + 8;
-
+      const areaW = proseArea.clientWidth;
+      const popWidth = Math.min(296, areaW - 28);
+      let left = hit.rect.x + hit.rect.width / 2 - popWidth / 2;
+      left = Math.max(14, Math.min(left, areaW - popWidth - 14));
       dictPopover.style.left = `${Math.round(left)}px`;
+      dictPopover.style.top = '0px';
+      const popH = dictPopover.offsetHeight || 136;
+      const wrapH = heroWrap.clientHeight;
+      const belowTop = hit.rect.y + hit.rect.height + 10;
+      const placeAbove = belowTop + popH > wrapH - 8 && hit.rect.y - popH - 10 >= 8;
+      const top = placeAbove ? (hit.rect.y - popH - 10) : Math.min(belowTop, Math.max(8, wrapH - popH - 8));
+
+      dictPopover.classList.toggle('is-above', placeAbove);
       dictPopover.style.top = `${Math.round(top)}px`;
       dictPopover.setAttribute('aria-hidden', 'false');
       dictPopover.classList.add('is-open');
@@ -470,164 +648,420 @@
       if (!selBar) return;
       selBar.classList.remove('is-open');
       selBar.setAttribute('aria-hidden', 'true');
-      savedRange = null;
+      pendingSelection = null;
+      editingMarkId = null;
     }
 
-    function checkSelection() {
-      if (!selBar || !proseArea) return;
-      const sel = window.getSelection();
-      if (!sel || sel.isCollapsed || sel.rangeCount === 0) { hideSelBar(); return; }
-      const text = sel.toString().trim();
-      if (text.length < 2) { hideSelBar(); return; }
-      const range = sel.getRangeAt(0);
-      if (!proseArea.contains(range.commonAncestorContainer)) { hideSelBar(); return; }
-      if (range.commonAncestorContainer.nodeType === 1 &&
-          (range.commonAncestorContainer.closest('#dict-popover') || range.commonAncestorContainer.closest('#live-thoughts'))) {
-        hideSelBar();
-        return;
-      }
+    function showSelBarAt(rect, { editing = false } = {}) {
+      if (!selBar || !proseArea || !rect) return;
+      selDots.forEach((d) => { d.hidden = editing; });
+      if (addNoteBtn) addNoteBtn.hidden = editing;
+      if (delMarkBtn) delMarkBtn.hidden = !editing;
 
-      savedRange = range.cloneRange();
-      const rect = range.getBoundingClientRect();
-      const areaRect = proseArea.getBoundingClientRect();
-      let left = rect.left - areaRect.left + rect.width / 2;
-      left = Math.max(88, Math.min(left, areaRect.width - 88));
-      const top = Math.max(6, rect.top - areaRect.top - 42);
-
+      const areaW = proseArea.clientWidth;
+      let left = rect.x + rect.width / 2;
+      left = Math.max(96, Math.min(left, areaW - 96));
+      let top = rect.y - 44;
+      if (top < 8) top = rect.y + rect.height + 10;
       selBar.style.left = `${Math.round(left)}px`;
       selBar.style.top = `${Math.round(top)}px`;
       selBar.setAttribute('aria-hidden', 'false');
       selBar.classList.add('is-open');
     }
 
-    if (proseArea && selBar) {
-      proseArea.addEventListener('mouseup', () => window.setTimeout(checkSelection, 10));
-      proseArea.addEventListener('touchend', () => window.setTimeout(checkSelection, 60));
+    function syncMarksToReader() {
+      const r = yy();
+      if (!r) return;
+      const list = marksByBook[readerState.book] || [];
+      r.setMarks(list.length ? list.map(({ id, start, end, style, note }) => ({ id, start, end, style, note: Boolean(note) })) : null);
+    }
+
+    function openThoughtComposer(mark, quoteText) {
+      if (!thoughtsSlot) return;
+      thoughtsSlot.querySelectorAll('.thought-composer').forEach((el) => el.remove());
+      const lang = getLang();
+      const quote = (quoteText || '').trim().slice(0, 48);
+      const composer = document.createElement('form');
+      composer.className = 'thought-composer';
+      composer.innerHTML =
+        `<div class="thought-composer-quote">“${quote}${quote.length >= 48 ? '…' : ''}”</div>` +
+        `<div class="thought-composer-row">` +
+        `<input type="text" placeholder="${pick({ zh: '写下此刻的想法…', 'zh-Hant': '寫下此刻的想法…', en: 'Write a quick thought…' }, lang)}" autocomplete="off">` +
+        `<button type="submit" class="bar-btn bar-btn-play">${pick({ zh: '记下', 'zh-Hant': '記下', en: 'Save' }, lang)}</button>` +
+        `<button type="button" class="bar-btn" data-cancel-thought>${pick({ zh: '取消', 'zh-Hant': '取消', en: 'Cancel' }, lang)}</button>` +
+        `</div>`;
+      const input = composer.querySelector('input');
+      composer.querySelector('[data-cancel-thought]').addEventListener('click', () => composer.remove());
+      composer.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const val = input.value.trim() || pick({ zh: '读到这里很有感触。', 'zh-Hant': '讀到這裡很有感觸。', en: 'Worth revisiting later.' }, lang);
+        const card = document.createElement('div');
+        card.className = 'live-thought is-clickable';
+        card.dataset.markId = mark.id;
+        card.addEventListener('click', () => {
+          const r = yy();
+          if (!r) return;
+          r.scrollToSentence(mark.start.s, true);
+          r.setActiveMark(mark.id, true);
+        });
+        const body = document.createElement('div');
+        const title = document.createElement('b');
+        title.textContent = pick({ zh: '想法 · 本页摘录', 'zh-Hant': '想法 · 本頁摘錄', en: 'Thought · Page note' }, lang);
+        const qEl = document.createElement('span');
+        qEl.className = 'thought-quote';
+        qEl.textContent = `“${quote}${quote.length >= 48 ? '…' : ''}”`;
+        const textEl = document.createElement('span');
+        textEl.textContent = val;
+        body.append(title, qEl, textEl);
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.setAttribute('aria-label', pick({ zh: '删除想法', 'zh-Hant': '刪除想法', en: 'Remove note' }, lang));
+        del.textContent = '×';
+        del.addEventListener('click', (ev) => { ev.stopPropagation(); card.remove(); });
+        card.append(body, del);
+        composer.replaceWith(card);
+      });
+      thoughtsSlot.prepend(composer);
+      input.focus();
+    }
+
+    if (selBar) {
       selBar.addEventListener('mousedown', (e) => e.preventDefault());
       selBar.addEventListener('click', (e) => {
-        const dot = e.target.closest('[data-hl]');
-        const noteBtn = e.target.closest('[data-add-note]');
-        if (!savedRange) return;
-
-        if (dot) {
-          const kind = dot.dataset.hl;
-          const span = document.createElement('span');
-          span.className = kind === 'y' ? 'user-hl-y' : kind === 'w' ? 'user-hl-w' : 'user-hl-b';
-          try {
-            span.appendChild(savedRange.extractContents());
-            savedRange.insertNode(span);
-          } catch (_) {}
-          window.getSelection().removeAllRanges();
+        const r = yy();
+        const del = e.target.closest('[data-del-mark]');
+        if (del && editingMarkId) {
+          marksByBook[readerState.book] = (marksByBook[readerState.book] || []).filter((m) => m.id !== editingMarkId);
+          if (thoughtsSlot) {
+            thoughtsSlot.querySelectorAll(`[data-mark-id="${editingMarkId}"]`).forEach((el) => el.remove());
+          }
+          syncMarksToReader();
           hideSelBar();
           return;
         }
-
-        if (noteBtn && thoughtsSlot) {
-          const quote = savedRange.toString().trim().slice(0, 46);
-          try {
-            const hlSpan = document.createElement('span');
-            hlSpan.className = 'user-hl-y';
-            hlSpan.appendChild(savedRange.extractContents());
-            savedRange.insertNode(hlSpan);
-          } catch (_) {}
-          window.getSelection().removeAllRanges();
+        if (!pendingSelection) return;
+        const dot = e.target.closest('[data-hl]');
+        const noteBtn = e.target.closest('[data-add-note]');
+        if (dot) {
+          const id = `m${markSeq++}`;
+          const mark = { id, start: pendingSelection.start, end: pendingSelection.end, style: dot.dataset.hl, note: false };
+          (marksByBook[readerState.book] || (marksByBook[readerState.book] = [])).push(mark);
+          if (r) r.clearSelection();
+          syncMarksToReader();
           hideSelBar();
-
-          thoughtsSlot.querySelectorAll('.thought-composer').forEach((el) => el.remove());
-          const uiLang = getLang();
-          const composer = document.createElement('form');
-          composer.className = 'thought-composer';
-          composer.innerHTML =
-            `<div class="thought-composer-quote">“${quote}${quote.length >= 46 ? '…' : ''}”</div>` +
-            `<div class="thought-composer-row">` +
-            `<input type="text" placeholder="${uiLang === 'zh' ? '写下此刻的想法…' : 'Write a quick thought…'}" autocomplete="off">` +
-            `<button type="submit" class="bar-btn bar-btn-play">${uiLang === 'zh' ? '记下' : 'Save'}</button>` +
-            `<button type="button" class="bar-btn" data-cancel-thought>${uiLang === 'zh' ? '取消' : 'Cancel'}</button>` +
-            `</div>`;
-          const input = composer.querySelector('input');
-          composer.querySelector('[data-cancel-thought]').addEventListener('click', () => composer.remove());
-          composer.addEventListener('submit', (ev) => {
-            ev.preventDefault();
-            const val = input.value.trim() || (uiLang === 'zh' ? '读到这里很有感触。' : 'Worth revisiting later.');
-            const card = document.createElement('div');
-            card.className = 'live-thought';
-            const body = document.createElement('div');
-            const title = document.createElement('b');
-            title.textContent = uiLang === 'zh' ? '想法 · 本页摘录' : 'Thought · Page note';
-            const qEl = document.createElement('span');
-            qEl.className = 'thought-quote';
-            qEl.textContent = `“${quote}${quote.length >= 46 ? '…' : ''}”`;
-            const textEl = document.createElement('span');
-            textEl.textContent = val;
-            body.append(title, qEl, textEl);
-            const del = document.createElement('button');
-            del.type = 'button';
-            del.setAttribute('aria-label', uiLang === 'zh' ? '删除想法' : 'Remove note');
-            del.textContent = '×';
-            del.addEventListener('click', () => card.remove());
-            card.append(body, del);
-            composer.replaceWith(card);
-          });
-          thoughtsSlot.prepend(composer);
-          input.focus();
+          return;
+        }
+        if (noteBtn) {
+          const id = `m${markSeq++}`;
+          const quote = pendingSelection.text;
+          const mark = { id, start: pendingSelection.start, end: pendingSelection.end, style: 'yellow', note: true };
+          (marksByBook[readerState.book] || (marksByBook[readerState.book] = [])).push(mark);
+          if (r) r.clearSelection();
+          syncMarksToReader();
+          hideSelBar();
+          openThoughtComposer(mark, quote);
         }
       });
     }
 
-    function switchBook(book, { keepIndex = false } = {}) {
-      activeBook = book === 'en' ? 'en' : 'zh';
-      closeDict();
-      hideSelBar();
-      bookTabs.forEach((tab) => tab.setAttribute('aria-selected', String(tab.dataset.bookTab === activeBook)));
-      bookPanes.forEach((pane) => { pane.hidden = pane.dataset.book !== activeBook; });
-      if (glossBtn) glossBtn.hidden = activeBook !== 'en';
-      activateSentence(keepIndex ? activeIndex : 1, { animateSweep: false });
+    async function applyBookExtras({ scrollToBubbles = false } = {}) {
+      const r = yy();
+      if (!r) return;
+      const lang = getLang();
+      r.setUi(lang);
+
+      if (readerState.book === 'en') {
+        r.setLookup(true, true);
+        const cat = await loadCatalog();
+        const glossKey = lang === 'zh-Hant' ? 'zh-Hant' : 'zh';
+        if (readerState.glosses && cat && cat.glosses && cat.glosses.walden) {
+          r.setGlosses(cat.glosses.walden[glossKey]);
+        } else {
+          r.setGlosses(null);
+        }
+        if (readerState.translations && cat && cat.translations && cat.translations.walden) {
+          r.setTranslations(cat.translations.walden[glossKey], false);
+        } else {
+          r.setTranslations(null, false);
+        }
+        r.setVocab(savedWords.size ? Array.from(savedWords) : null);
+      } else {
+        r.setLookup(false, false);
+        r.setGlosses(null);
+        r.setTranslations(null, false);
+      }
+
+      if (readerState.book === 'hlm') {
+        if (readerState.bubbles) {
+          const lines = await loadHlmBubbles(lang === 'zh-Hant' ? 'zh-Hant' : 'zh');
+          if (lines) {
+            r.setBubbles(lines);
+            if (scrollToBubbles) r.scrollToSentence(4, false);
+          }
+        } else {
+          r.setBubbles(null);
+        }
+      }
+      syncMarksToReader();
     }
 
-    bookTabs.forEach((tab) => tab.addEventListener('click', () => { stopPlayback(); switchBook(tab.dataset.bookTab); }));
+    function applyReaderSettings() {
+      const r = yy();
+      if (!r) return;
+      const narrow = window.innerWidth <= 560;
+      r.applySettings({
+        paper: readerState.paper,
+        font: readerState.font,
+        fontSize: readerState.fontSize,
+        mode: readerState.mode,
+        paging: 'snap',
+        compress: readerState.compress,
+        cols: 1,
+        top: 16,
+        bottom: 20,
+        margin: narrow ? 18 : 28,
+        motion: reducedMotion() ? 'reduced' : 'full',
+      });
+      updateBar();
+    }
+
+    function setPaper(paper, manual = false) {
+      if (manual) userPickedPaper = true;
+      readerState.paper = paper;
+      pageEl.dataset.paper = paper;
+      paperTiles.forEach((tile) => tile.setAttribute('aria-pressed', String(tile.dataset.setPaper === paper)));
+      applyReaderSettings();
+    }
+
+    function switchBook(bookKey) {
+      stopPlayback({ clearInk: true });
+      closeDict();
+      hideSelBar();
+      readerState.book = bookKey;
+      geom = null;
+      readerState.scrollProgress = 0;
+
+      bookTabs.forEach((tab) => tab.setAttribute('aria-selected', String(tab.dataset.bookTab === bookKey)));
+      if (bubbleBtn) {
+        bubbleBtn.hidden = bookKey !== 'hlm';
+        bubbleBtn.setAttribute('aria-pressed', String(readerState.bubbles));
+      }
+      if (glossBtn) {
+        glossBtn.hidden = bookKey !== 'en';
+        glossBtn.setAttribute('aria-pressed', String(readerState.glosses));
+      }
+      if (transBtn) {
+        transBtn.hidden = bookKey !== 'en';
+        transBtn.setAttribute('aria-pressed', String(readerState.translations));
+      }
+
+      heroWrap.classList.remove('is-ready');
+      heroFrame.classList.remove('is-ready');
+      heroFrame.src = bookUrlFor(bookKey);
+      updateBar();
+    }
+
+    window.addEventListener('message', (e) => {
+      if (e.source !== heroFrame.contentWindow || !e.data || !e.data.yy) return;
+      const m = e.data.yy;
+      const r = yy();
+      if (!r) return;
+
+      switch (m.type) {
+        case 'ready':
+          geom = m;
+          applyReaderSettings();
+          applyBookExtras({ scrollToBubbles: false }).then(() => {
+            // Show Yuyue's signature calm ink follow line immediately on load
+            const initialSent = readerState.book === 'hlm' && readerState.bubbles ? 4 : 1;
+            if (geom && geom.sentencePages && initialSent < geom.sentencePages.length) {
+              readerState.activeSentence = initialSent;
+              r.setActive(initialSent, { durationMs: 2400, elapsedMs: 2400, playing: false });
+            }
+            heroWrap.classList.add('is-ready');
+            heroFrame.classList.add('is-ready');
+            updateBar();
+          });
+          break;
+        case 'layout':
+          geom = m;
+          updateBar();
+          break;
+        case 'page':
+          closeDict();
+          hideSelBar();
+          updateBar();
+          break;
+        case 'scroll':
+          readerState.scrollProgress = m.progress || 0;
+          updateBar();
+          break;
+        case 'activePage':
+          if (readerState.playing) {
+            if (readerState.mode === 'paginated' && m.page !== r.currentPage()) {
+              r.scrollToPage(m.page, true);
+            } else if (readerState.mode === 'scrolled') {
+              r.scrollToSentence(m.sentence, true);
+            }
+          }
+          break;
+        case 'selection':
+          closeDict();
+          if (m.text && m.start && m.end && m.rect) {
+            pendingSelection = m;
+            editingMarkId = null;
+            showSelBarAt(m.rect, { editing: false });
+          } else if (!editingMarkId) {
+            hideSelBar();
+          }
+          break;
+        case 'markDrag':
+          if (m.dragging) hideSelBar();
+          break;
+        case 'markRange': {
+          const list = marksByBook[readerState.book] || [];
+          const found = list.find((item) => item.id === m.id);
+          if (found) {
+            found.start = m.start;
+            found.end = m.end;
+            syncMarksToReader();
+          }
+          break;
+        }
+        case 'doubleTap':
+          if (readerState.book === 'en') {
+            readerState.translations = !readerState.translations;
+            if (transBtn) transBtn.setAttribute('aria-pressed', String(readerState.translations));
+            applyBookExtras();
+          }
+          break;
+        case 'tap':
+          if (m.word && readerState.book === 'en') {
+            openDictForWord(m.word);
+            return;
+          }
+          closeDict();
+          if (m.mark) {
+            editingMarkId = m.mark;
+            pendingSelection = null;
+            const rect = r.markRect(m.mark);
+            if (rect) showSelBarAt(rect, { editing: true });
+            return;
+          }
+          hideSelBar();
+          if (readerState.mode === 'paginated') {
+            if (m.x < m.width * 0.24) { r.prevPage(true); updateBar(); return; }
+            if (m.x > m.width * 0.76) { r.nextPage(true); updateBar(); return; }
+          }
+          if (m.sentence != null) {
+            if (readerState.playing || readerState.voice) {
+              playFrom(m.sentence);
+            } else {
+              readerState.activeSentence = m.sentence;
+              r.setActive(m.sentence, { durationMs: 2600, elapsedMs: 0, playing: false });
+              updateBar();
+            }
+          }
+          break;
+      }
+    });
+
+    /* Controls binding */
+    bookTabs.forEach((tab) => {
+      tab.addEventListener('click', () => switchBook(tab.dataset.bookTab));
+    });
+
+    if (bubbleBtn) {
+      bubbleBtn.addEventListener('click', () => {
+        readerState.bubbles = !readerState.bubbles;
+        bubbleBtn.setAttribute('aria-pressed', String(readerState.bubbles));
+        applyBookExtras({ scrollToBubbles: readerState.bubbles });
+        updateFullDemoLink();
+      });
+    }
 
     if (glossBtn) {
       glossBtn.addEventListener('click', () => {
-        const next = glossBtn.getAttribute('aria-pressed') !== 'true';
-        glossBtn.setAttribute('aria-pressed', String(next));
-        pageEl.classList.toggle('glosses-off', !next);
+        readerState.glosses = !readerState.glosses;
+        glossBtn.setAttribute('aria-pressed', String(readerState.glosses));
+        applyBookExtras();
       });
     }
 
-    pageEl.addEventListener('click', (e) => {
-      const sel = window.getSelection();
-      if (sel && !sel.isCollapsed && sel.toString().trim().length >= 2) return;
-      const wordEl = e.target.closest('.word-gloss');
-      if (wordEl) {
-        e.stopPropagation();
-        if (selectedDictKey === wordEl.dataset.word) closeDict();
-        else openDict(wordEl);
-        return;
-      }
-      const sentEl = e.target.closest('.sent');
-      if (sentEl) {
-        closeDict();
-        hideSelBar();
-        const sents = getSentences();
-        const idx = sents.indexOf(sentEl);
-        if (idx !== -1) {
-          if (isPlaying) { activeIndex = idx; startPlayback(); }
-          else activateSentence(idx, { animateSweep: true, speak: voiceEnabled });
+    if (transBtn) {
+      transBtn.addEventListener('click', () => {
+        readerState.translations = !readerState.translations;
+        transBtn.setAttribute('aria-pressed', String(readerState.translations));
+        applyBookExtras();
+      });
+    }
+
+    if (voiceBtn) {
+      voiceBtn.addEventListener('click', () => {
+        readerState.voice = !readerState.voice;
+        voiceBtn.setAttribute('aria-pressed', String(readerState.voice));
+        if (readerState.voice) {
+          const startAt = readerState.activeSentence != null ? readerState.activeSentence : firstVisibleSentence();
+          playFrom(startAt);
+        } else {
+          cancelSpeech();
+          if (readerState.playing) playFrom(readerState.activeSentence != null ? readerState.activeSentence : firstVisibleSentence());
         }
-        return;
-      }
-      if (dictPopover && dictPopover.classList.contains('is-open') && !e.target.closest('#dict-popover')) closeDict();
+      });
+    }
+
+    if (typesetBtn && typesetDrawer) {
+      typesetBtn.addEventListener('click', () => {
+        const open = !typesetDrawer.classList.contains('is-open');
+        typesetDrawer.classList.toggle('is-open', open);
+        typesetBtn.setAttribute('aria-pressed', String(open));
+      });
+    }
+
+    paperTiles.forEach((tile) => tile.addEventListener('click', () => setPaper(tile.dataset.setPaper, true)));
+
+    fontPills.forEach((pill) => {
+      pill.addEventListener('click', () => {
+        readerState.font = pill.dataset.setFont;
+        pageEl.dataset.font = readerState.font;
+        fontPills.forEach((p) => p.setAttribute('aria-pressed', String(p === pill)));
+        applyReaderSettings();
+      });
     });
 
-    pageEl.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' && e.key !== ' ') return;
-      const wordEl = e.target.closest('.word-gloss');
-      if (wordEl) {
-        e.preventDefault();
-        if (selectedDictKey === wordEl.dataset.word) closeDict();
-        else openDict(wordEl);
-      }
+    modePills.forEach((pill) => {
+      pill.addEventListener('click', () => {
+        readerState.mode = pill.dataset.setMode;
+        modePills.forEach((p) => p.setAttribute('aria-pressed', String(p === pill)));
+        applyReaderSettings();
+      });
     });
+
+    if (compressBtn) {
+      compressBtn.addEventListener('click', () => {
+        readerState.compress = !readerState.compress;
+        syncCompressLabel();
+        applyReaderSettings();
+      });
+      syncCompressLabel();
+    }
+
+    if (sizeSlider) {
+      const syncHeroSlider = () => {
+        const min = parseFloat(sizeSlider.min || '15');
+        const max = parseFloat(sizeSlider.max || '24');
+        const val = parseFloat(sizeSlider.value || '18');
+        const pct = max > min ? ((val - min) / (max - min)) * 100 : 50;
+        sizeSlider.style.setProperty('--pct', `${Math.max(0, Math.min(100, pct)).toFixed(2)}%`);
+      };
+      sizeSlider.addEventListener('input', () => {
+        readerState.fontSize = parseInt(sizeSlider.value, 10) || 18;
+        if (sizeLabel) sizeLabel.textContent = String(readerState.fontSize);
+        syncHeroSlider();
+        applyReaderSettings();
+      });
+      syncHeroSlider();
+    }
 
     if (dictSaveBtn) {
       dictSaveBtn.addEventListener('click', () => {
@@ -640,29 +1074,57 @@
       });
     }
     if (dictCloseBtn) dictCloseBtn.addEventListener('click', closeDict);
-    if (btnPlay) btnPlay.addEventListener('click', () => { if (isPlaying) stopPlayback(); else startPlayback(); });
-    if (btnPrev) btnPrev.addEventListener('click', () => {
-      if (isPlaying) { activeIndex -= 1; startPlayback(); }
-      else activateSentence(activeIndex - 1, { animateSweep: true, speak: voiceEnabled });
-    });
-    if (btnNext) btnNext.addEventListener('click', () => {
-      if (isPlaying) { activeIndex += 1; startPlayback(); }
-      else activateSentence(activeIndex + 1, { animateSweep: true, speak: voiceEnabled });
-    });
 
-    document.addEventListener('visibilitychange', () => { if (document.hidden && isPlaying) stopPlayback(); });
+    if (btnPlay) {
+      btnPlay.addEventListener('click', () => {
+        if (readerState.playing) {
+          stopPlayback();
+        } else {
+          const startAt = readerState.activeSentence != null ? readerState.activeSentence : firstVisibleSentence();
+          playFrom(startAt);
+        }
+      });
+    }
+    const goPrev = () => {
+      const r = yy();
+      if (!r) return;
+      r.prevPage(true);
+      updateBar();
+    };
+    const goNext = () => {
+      const r = yy();
+      if (!r) return;
+      r.nextPage(true);
+      updateBar();
+    };
+    if (btnPrev) btnPrev.addEventListener('click', goPrev);
+    if (btnNext) btnNext.addEventListener('click', goNext);
+    if (edgePrev) edgePrev.addEventListener('click', goPrev);
+    if (edgeNext) edgeNext.addEventListener('click', goNext);
+
+    document.addEventListener('visibilitychange', () => { if (document.hidden && readerState.playing) stopPlayback(); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeDict(); hideSelBar(); } });
     document.addEventListener('mousedown', (e) => {
       if (selBar && !selBar.contains(e.target) && proseArea && !proseArea.contains(e.target)) hideSelBar();
+      if (dictPopover && dictPopover.classList.contains('is-open') && !dictPopover.contains(e.target)) closeDict();
     });
 
-    window.addEventListener('yuyue:langchange', (e) => {
-      stopPlayback();
-      switchBook(e.detail.lang === 'en' ? 'en' : 'zh', { keepIndex: true });
-      updateBar();
+    window.addEventListener('yuyue:themechange', (e) => {
+      if (!userPickedPaper) setPaper(e.detail.theme === 'dark' ? 'kaminight' : 'plain', false);
     });
 
-    switchBook(activeBook);
+    window.addEventListener('yuyue:langchange', () => {
+      if (readerState.book === 'zh' || readerState.book === 'hlm') {
+        switchBook(readerState.book);
+      } else {
+        applyBookExtras();
+        updateBar();
+        if (selectedDictKey) updateDictSaveBtn();
+      }
+    });
+
+    setPaper(isDarkActive() ? 'kaminight' : 'plain', false);
+    switchBook(readerState.book);
   }
 
   /* ------------------------------------------------------------------------
@@ -678,14 +1140,14 @@
     const nightBtns = Array.from(document.querySelectorAll('[data-curtain-night]'));
 
     const DAY_LABELS = {
-      kami: { zh: '纸本 · 温暖纸书', en: 'Paper · Warm Print' },
-      plain: { zh: '素白 · 清爽明净', en: 'Plain · Crisp White' },
-      sage: { zh: '芦苇 · 柔和护眼', en: 'Reed · Soft Sage' },
-      eink: { zh: '铅纸 · 颗粒铅印', en: 'Lead · Matte Grain' }
+      kami: { zh: '纸本 · 温暖纸书', 'zh-Hant': '紙本 · 溫暖紙書', en: 'Paper · Warm Print' },
+      plain: { zh: '素白 · 清爽明净', 'zh-Hant': '素白 · 清爽明淨', en: 'Plain · Crisp White' },
+      sage: { zh: '芦苇 · 柔和护眼', 'zh-Hant': '蘆葦 · 柔和護眼', en: 'Reed · Soft Sage' },
+      eink: { zh: '铅纸 · 颗粒铅印', 'zh-Hant': '鉛紙 · 顆粒鉛印', en: 'Lead · Matte Grain' }
     };
     const NIGHT_LABELS = {
-      kaminight: { zh: '纸本·夜 · 深夜暖黑', en: 'Night Paper · Warm Dark' },
-      dark: { zh: '暗黑 · 纯净深灰', en: 'Dark · Pure Charcoal' }
+      kaminight: { zh: '纸本·夜 · 深夜暖黑', 'zh-Hant': '紙本·夜 · 深夜暖黑', en: 'Night Paper · Warm Dark' },
+      dark: { zh: '暗黑 · 纯净深灰', 'zh-Hant': '暗黑 · 純淨深灰', en: 'Dark · Pure Charcoal' }
     };
 
     let ratio = 0.54;
@@ -698,8 +1160,8 @@
       const lang = getLang();
       const dKey = dayLayer.dataset.dayPaper || 'kami';
       const nKey = nightLayer.dataset.nightPaper || 'kaminight';
-      curtain.querySelectorAll('[data-day-label]').forEach((el) => { el.textContent = (DAY_LABELS[dKey] || DAY_LABELS.kami)[lang]; });
-      curtain.querySelectorAll('[data-night-label]').forEach((el) => { el.textContent = (NIGHT_LABELS[nKey] || NIGHT_LABELS.kaminight)[lang]; });
+      curtain.querySelectorAll('[data-day-label]').forEach((el) => { el.textContent = pick(DAY_LABELS[dKey] || DAY_LABELS.kami, lang); });
+      curtain.querySelectorAll('[data-night-label]').forEach((el) => { el.textContent = pick(NIGHT_LABELS[nKey] || NIGHT_LABELS.kaminight, lang); });
     }
 
     function paintSplit(r) {
@@ -782,6 +1244,9 @@
 
     window.addEventListener('yuyue:langchange', syncCurtainLabels);
     window.addEventListener('resize', () => paintSplit(ratio), { passive: true });
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => paintSplit(ratio)).observe(curtain);
+    }
     syncCurtainLabels();
     requestAnimationFrame(() => paintSplit(ratio));
   }
@@ -807,8 +1272,8 @@
     tabs.forEach((tab, i) => {
       tab.addEventListener('click', () => selectExport(tab.dataset.exportTab));
       tab.addEventListener('keydown', (e) => {
-        if (e.key === 'ArrowRight') { e.preventDefault(); selectExport(tabs[(i + 1) % tabs.length].dataset.exportTab, { focus: true }); }
-        else if (e.key === 'ArrowLeft') { e.preventDefault(); selectExport(tabs[(i - 1 + tabs.length) % tabs.length].dataset.exportTab, { focus: true }); }
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); selectExport(tabs[(i + 1) % tabs.length].dataset.exportTab, { focus: true }); }
+        else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); selectExport(tabs[(i - 1 + tabs.length) % tabs.length].dataset.exportTab, { focus: true }); }
       });
     });
 
@@ -879,6 +1344,11 @@
           cite: '第 2 句', citeLine: '2',
           suffix: '——这也让他成了后面最容易倾听他人秘密的旁观者。'
         },
+        'zh-Hant': {
+          prefix: '從開篇這兩句話就能看出，敘述者尼克習慣克制、少下武斷評判。他牢記父親的提醒——不要拿自己擁有的條件去苛責別人',
+          cite: '第 2 句', citeLine: '2',
+          suffix: '——這也讓他成了後面最容易傾聽他人秘密的旁觀者。'
+        },
         en: {
           prefix: 'Right from the opening lines, Nick presents himself as restrained and slow to judge. Remembering his father’s warning not to measure others by his own advantages',
           cite: 'Line 2', citeLine: '2',
@@ -891,6 +1361,11 @@
           cite: '第 1 句', citeLine: '1',
           suffix: '，又暗暗埋下阶层差异与「优越条件」的伏笔，引导你带着克制的眼光走进后面的故事。'
         },
+        'zh-Hant': {
+          prefix: '作者用回憶父訓的方式輕輕定下整本書的語調：既帶著年輕時的謙遜自省',
+          cite: '第 1 句', citeLine: '1',
+          suffix: '，又暗暗埋下階層差異與「優越條件」的伏筆，引導你帶著克制的眼光走進後面的故事。'
+        },
         en: {
           prefix: 'Opening with a father’s quiet counsel sets the book’s tone immediately—combining reflective humility',
           cite: 'Line 1', citeLine: '1',
@@ -902,6 +1377,11 @@
           prefix: '这部分还在你当前的阅读进度之后。',
           cite: null,
           suffix: '「书伴」默认只读取你已经翻过的章节和划线，不会提前剧透盖茨比的结局。等你读到后半程，再来一起聊吧。'
+        },
+        'zh-Hant': {
+          prefix: '這部分還在你目前的閱讀進度之後。',
+          cite: null,
+          suffix: '「書伴」預設只讀取你已經翻過的章節和劃線，不會提前劇透蓋茨比的結局。等你讀到後半程，再來一起聊吧。'
         },
         en: {
           prefix: 'That happens beyond your current bookmark.',
@@ -923,7 +1403,7 @@
       clearHighlights();
       promptBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.compQ === key)));
       const lang = getLang();
-      const data = ANSWERS[key][lang];
+      const data = pick(ANSWERS[key], lang);
 
       const buildFinalHTML = () => data.cite
         ? `${data.prefix} <button type="button" class="cite-pill" data-jump-line="${data.citeLine}">${data.cite}</button>${data.suffix}`
@@ -949,7 +1429,7 @@
       let i = 0;
       replyEl.textContent = '';
       activeStreamTimer = window.setInterval(() => {
-        i += lang === 'zh' ? 2 : 4;
+        i += lang === 'en' ? 4 : 2;
         if (i >= plain.length) {
           window.clearInterval(activeStreamTimer);
           activeStreamTimer = null;
@@ -1029,14 +1509,14 @@
       userPickedMirror = true;
       applyMirror(savedMirror, { instant: true });
     } else {
-      applyMirror(getLang() === 'en' ? 'github' : 'cn', { instant: true });
+      applyMirror(getLang() === 'zh' ? 'cn' : 'github', { instant: true });
     }
 
     mirrorBtns.forEach((btn) => {
       btn.addEventListener('click', () => applyMirror(btn.dataset.setMirror, { persist: true }));
     });
     window.addEventListener('yuyue:langchange', (e) => {
-      if (!userPickedMirror) applyMirror(e.detail.lang === 'en' ? 'github' : 'cn', { instant: true });
+      if (!userPickedMirror) applyMirror(e.detail.lang === 'zh' ? 'cn' : 'github', { instant: true });
       else requestAnimationFrame(() => syncMirrorThumb({ instant: true }));
     });
     window.addEventListener('resize', () => syncMirrorThumb({ instant: true }), { passive: true });
@@ -1053,12 +1533,15 @@
         await navigator.clipboard.writeText(pre.textContent.trim());
         btn.classList.add('is-copied');
         const zh = btn.querySelector('.i18n-zh');
+        const zhHant = btn.querySelector('.i18n-zh-hant');
         const en = btn.querySelector('.i18n-en');
         if (zh) zh.textContent = '已复制';
+        if (zhHant) zhHant.textContent = '已複製';
         if (en) en.textContent = 'Copied';
         window.setTimeout(() => {
           btn.classList.remove('is-copied');
           if (zh) zh.textContent = '复制';
+          if (zhHant) zhHant.textContent = '複製';
           if (en) en.textContent = 'Copy';
         }, 1600);
       } catch (_) {}
@@ -1109,7 +1592,7 @@
 
   function formatChangelogCatLabel(platforms) {
     if (CHANGELOG_PLATFORMS.every((p) => platforms.includes(p))) {
-      return '<span class="i18n-zh">全平台</span><span class="i18n-en">All</span>';
+      return '<span class="i18n-zh">全平台</span><span class="i18n-zh-hant">全平台</span><span class="i18n-en">All</span>';
     }
     if (platforms.length === 2 && platforms.includes('ios') && platforms.includes('android')) {
       return 'iOS / Android';
@@ -1125,34 +1608,37 @@
     source.split('\n').forEach((line) => {
       const heading = line.match(/^##\s+(\S+)\s+·\s+(\d{4}-\d{2}-\d{2})\s*$/);
       if (heading) {
-        current = { version: heading[1], date: heading[2], zh: [], en: [] };
+        current = { version: heading[1], date: heading[2], zh: [], zhHant: [], en: [] };
         releases.push(current);
         lang = null;
         return;
       }
       if (!current) return;
-      const section = line.match(/^###\s+(zh|en)\s*$/i);
+      const section = line.match(/^###\s+(zh-hant|zh|en)\s*$/i);
       if (section) {
-        lang = section[1].toLowerCase();
+        const tag = section[1].toLowerCase();
+        lang = tag === 'zh-hant' ? 'zhHant' : tag;
         return;
       }
       const bullet = line.match(/^- (.+)$/);
-      if (bullet && (lang === 'zh' || lang === 'en')) {
+      if (bullet && (lang === 'zh' || lang === 'zhHant' || lang === 'en')) {
         current[lang].push(bullet[1].trim());
       }
     });
-    return releases.filter((rel) => rel.version && rel.date && (rel.zh.length || rel.en.length));
+    return releases.filter((rel) => rel.version && rel.date && (rel.zh.length || rel.zhHant.length || rel.en.length));
   }
 
-  function renderChangelogItem(zh, en) {
-    const platforms = inferChangelogPlatforms(zh, en);
+  function renderChangelogItem(zh, zhHant, en) {
+    const platforms = inferChangelogPlatforms(zh, zhHant, en);
     const cat = platforms.join(' ');
     const label = formatChangelogCatLabel(platforms);
+    const hantText = zhHant || zh || '';
     return [
       `        <li class="change-item" data-cat="${cat}">`,
       `          <span class="change-cat">${label}</span>`,
       '          <div class="change-text">',
       `            <span class="i18n-zh">${emphasizeChangelogTitle(zh || '')}</span>`,
+      `            <span class="i18n-zh-hant">${emphasizeChangelogTitle(hantText)}</span>`,
       `            <span class="i18n-en">${emphasizeChangelogTitle(en || '')}</span>`,
       '          </div>',
       '        </li>',
@@ -1161,13 +1647,14 @@
 
   function renderChangelogReleases(releases) {
     return releases.map((rel, index) => {
-      const count = Math.max(rel.zh.length, rel.en.length);
+      const zhHantList = rel.zhHant || [];
+      const count = Math.max(rel.zh.length, zhHantList.length, rel.en.length);
       const items = [];
       for (let i = 0; i < count; i += 1) {
-        items.push(renderChangelogItem(rel.zh[i] || '', rel.en[i] || ''));
+        items.push(renderChangelogItem(rel.zh[i] || '', zhHantList[i] || '', rel.en[i] || ''));
       }
       const latest = index === 0
-        ? '\n          <span class="release-latest"><span class="i18n-zh">最新</span><span class="i18n-en">Latest</span></span>'
+        ? '\n          <span class="release-latest"><span class="i18n-zh">最新</span><span class="i18n-zh-hant">最新</span><span class="i18n-en">Latest</span></span>'
         : '';
       return [
         '    <section class="doc" data-release style="padding-bottom:24px">',
@@ -1206,9 +1693,9 @@
 
   function changelogStatusCopy(kind) {
     if (kind === 'loading') {
-      return '<span class="i18n-zh">正在加载更新记录…</span><span class="i18n-en">Loading updates…</span>';
+      return '<span class="i18n-zh">正在加载更新记录…</span><span class="i18n-zh-hant">正在載入更新記錄…</span><span class="i18n-en">Loading updates…</span>';
     }
-    return '<span class="i18n-zh">暂时无法加载更新记录，请稍后再试。</span><span class="i18n-en">Updates couldn’t be loaded right now. Please try again later.</span>';
+    return '<span class="i18n-zh">暂时无法加载更新记录，请稍后再试。</span><span class="i18n-zh-hant">暫時無法載入更新記錄，請稍後再試。</span><span class="i18n-en">Updates couldn’t be loaded right now. Please try again later.</span>';
   }
 
   function showChangelogStatus(kind) {

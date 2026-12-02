@@ -1,0 +1,93 @@
+[
+  {
+    "first": 4,
+    "last": 4,
+    "start": 8,
+    "end": 20,
+    "who": "道人"
+  },
+  {
+    "first": 5,
+    "last": 6,
+    "start": 6,
+    "end": 23,
+    "who": "僧人"
+  },
+  {
+    "first": 7,
+    "last": 7,
+    "start": 5,
+    "end": 33,
+    "who": "道人"
+  },
+  {
+    "first": 8,
+    "last": 10,
+    "start": 6,
+    "end": 63,
+    "who": "僧人"
+  },
+  {
+    "first": 11,
+    "last": 11,
+    "start": 34,
+    "end": 40,
+    "who": "士隐"
+  },
+  {
+    "first": 12,
+    "last": 13,
+    "start": 17,
+    "end": 46,
+    "who": "士隐"
+  },
+  {
+    "first": 14,
+    "last": 14,
+    "start": 6,
+    "end": 34,
+    "who": "二仙"
+  },
+  {
+    "first": 15,
+    "last": 15,
+    "start": 15,
+    "end": 41,
+    "who": "士隐"
+  },
+  {
+    "first": 16,
+    "last": 16,
+    "start": 5,
+    "end": 17,
+    "who": "僧人"
+  },
+  {
+    "first": 23,
+    "last": 23,
+    "start": 9,
+    "end": 55,
+    "who": "士隐"
+  },
+  {
+    "first": 24,
+    "last": 24,
+    "start": 10,
+    "end": 65,
+    "who": "雨村"
+  },
+  {
+    "first": 25,
+    "last": 27,
+    "start": 11,
+    "end": 22,
+    "who": "士隐"
+  },
+  {
+    "first": 28,
+    "last": 28,
+    "start": 17,
+    "end": 38,
+    "who": "雨村"
+  }
+]

@@ -1,0 +1,399 @@
+<!doctype html>
+<html
+  lang="zh-CN"
+  data-lang="zh"
+  data-title-zh="在线试读 · 语阅 Yuyue 真实阅读引擎"
+  data-title-zh-hant="線上試讀 · 語閱 Yuyue 真實閱讀引擎"
+  data-title-en="Live Reader Demo · Yuyue 语阅"
+  data-desc-zh="在浏览器中直接体验语阅同款 WebView 阅读引擎：分页与滚动、六种纸张、气泡对话、外文点词查词、划线笔记与听书跟读。"
+  data-desc-zh-hant="在瀏覽器中直接體驗語閱同款 WebView 閱讀引擎：分頁與捲動、六種紙張、氣泡對話、外文點詞查詞、劃線筆記與聽書跟讀。"
+  data-desc-en="Try Yuyue’s real WebView reading engine directly in your browser: pagination, scrolled mode, six papers, dialogue bubbles, word lookup, highlights, and read-aloud."
+>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F8F5F0">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1A1613">
+  <meta name="color-scheme" content="light dark">
+  <title>在线试读 · 语阅 Yuyue</title>
+  <meta name="description" content="在浏览器中直接体验语阅同款 WebView 阅读引擎。">
+  <link rel="manifest" href="/site.webmanifest">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23FBFAF7'/%3E%3Ctext x='32' y='42' font-size='32' text-anchor='middle' font-family='serif' font-weight='700' fill='%231C1D20'%3E%E9%98%85%3C/text%3E%3Crect x='20' y='50' width='24' height='2.5' rx='1.2' fill='%232B4C7E'/%3E%3C/svg%3E">
+  <link rel="apple-touch-icon" href="/images/icon-256.png">
+  <script>
+    (function () {
+      var d = document.documentElement;
+      try {
+        var norm = function (v) {
+          if (!v) return null;
+          var s = String(v).toLowerCase();
+          if (s === 'en' || s.indexOf('en-') === 0) return 'en';
+          if (s === 'zh-hant' || s === 'zh-tw' || s === 'zh-hk' || s === 'zh-mo' || s === 'hant' || s === 'tw' || s === 'hk' || (s.indexOf('zh') === 0 && (s.indexOf('hant') >= 0 || s.indexOf('-tw') >= 0 || s.indexOf('-hk') >= 0 || s.indexOf('-mo') >= 0))) return 'zh-Hant';
+          if (s === 'zh' || s.indexOf('zh') === 0) return 'zh';
+          return null;
+        };
+        var q = norm(new URLSearchParams(location.search).get('lang'));
+        var saved = norm(localStorage.getItem('yuyue-lang'));
+        var list = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language || ''];
+        var sys = null;
+        for (var i = 0; i < list.length && !sys; i++) sys = norm(list[i]);
+        var lang = q || saved || sys || 'en';
+        d.dataset.lang = lang;
+        d.lang = lang === 'en' ? 'en' : (lang === 'zh-Hant' ? 'zh-Hant' : 'zh-CN');
+        var theme = localStorage.getItem('yuyue-theme');
+        if (theme === 'light' || theme === 'dark') d.dataset.theme = theme;
+      } catch (_) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/styles.css?v=20261202d">
+  <link rel="stylesheet" href="/demo/demo.css?v=20261202d">
+</head>
+<body class="demo-body">
+  <header class="demo-topbar">
+    <div class="demo-top-left">
+      <button type="button" class="demo-icon-btn" id="demo-panel-toggle" aria-expanded="true"
+        data-aria-zh="显示或隐藏侧边控制栏" data-aria-zh-hant="顯示或隱藏側邊控制列" data-aria-en="Toggle inspector sidebar">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/>
+          <line x1="7.5" y1="3.5" x2="7.5" y2="16.5"/>
+        </svg>
+      </button>
+      <a class="demo-home-link" href="/" data-aria-zh="返回语阅首页" data-aria-zh-hant="返回語閱首頁" data-aria-en="Back to Yuyue Home">
+        <span class="mark mark-sm" aria-hidden="true">阅</span>
+        <span class="demo-brand">
+          <span class="i18n-zh">在线试读</span><span class="i18n-zh-hant">線上試讀</span><span class="i18n-en">Live Reader</span>
+        </span>
+      </a>
+      <span class="demo-top-sep" aria-hidden="true"></span>
+      <div class="demo-book-select-wrap">
+        <select id="demo-book" class="demo-select" data-aria-zh="选择试读书籍" data-aria-zh-hant="選擇試讀書籍" data-aria-en="Choose sample book">
+          <option value="beiying"></option>
+          <option value="beiying-hant"></option>
+          <option value="hlm"></option>
+          <option value="hlm-hant"></option>
+          <option value="walden"></option>
+          <option value="gatsby"></option>
+        </select>
+        <svg class="demo-select-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+      </div>
+    </div>
+
+    <div class="demo-top-center">
+      <div class="demo-seg" data-demo-key="preset" role="group" data-aria-zh="设备画幅" data-aria-zh-hant="裝置畫幅" data-aria-en="Device viewport">
+        <button type="button" data-v="auto" aria-pressed="true"><span class="i18n-zh">自适应</span><span class="i18n-zh-hant">自適應</span><span class="i18n-en">Fit</span></button>
+        <button type="button" data-v="iphone" aria-pressed="false">iPhone</button>
+        <button type="button" data-v="ipad" aria-pressed="false">iPad</button>
+        <button type="button" data-v="mac" aria-pressed="false">Mac</button>
+      </div>
+    </div>
+
+    <div class="demo-top-right">
+      <div class="lang-seg" role="group" data-aria-zh="选择语言" data-aria-zh-hant="選擇語言" data-aria-en="Choose language">
+        <button type="button" data-set-lang="zh" aria-pressed="true" aria-label="简体中文">简</button>
+        <button type="button" data-set-lang="zh-Hant" aria-pressed="false" aria-label="繁體中文">繁</button>
+        <button type="button" data-set-lang="en" aria-pressed="false" aria-label="English">EN</button>
+      </div>
+      <button type="button" class="theme-btn" data-toggle-theme data-aria-zh="切换深浅色" data-aria-zh-hant="切換深淺色" data-aria-en="Toggle appearance">
+        <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </button>
+      <a class="btn btn-primary btn-sm demo-dl-btn" href="/download/">
+        <span class="i18n-zh">下载 App</span><span class="i18n-zh-hant">下載 App</span><span class="i18n-en">Download</span>
+      </a>
+    </div>
+  </header>
+
+  <div class="demo-shell" id="demo-shell">
+    <div class="demo-scrim" id="demo-scrim" aria-hidden="true"></div>
+
+    <aside class="demo-panel" id="demo-panel" data-aria-zh="阅读控制" data-aria-zh-hant="閱讀控制" data-aria-en="Reader controls">
+      <div class="demo-panel-tabs" role="tablist">
+        <button type="button" class="demo-panel-tab" role="tab" data-panel-tab="style" aria-selected="true">
+          <span class="i18n-zh">排版与纸张</span><span class="i18n-zh-hant">排版與紙張</span><span class="i18n-en">Appearance</span>
+        </button>
+        <button type="button" class="demo-panel-tab" role="tab" data-panel-tab="tools" aria-selected="false">
+          <span class="i18n-zh">笔记与书库</span><span class="i18n-zh-hant">筆記與書庫</span><span class="i18n-en">Notes &amp; Books</span>
+          <span class="demo-tab-badge" id="demo-notes-badge" hidden>0</span>
+        </button>
+      </div>
+
+      <!-- TAB 1: Appearance & Typography -->
+      <div class="demo-panel-pane" data-panel-pane="style">
+        <div class="demo-panel-section">
+          <div class="demo-label"><span class="i18n-zh">纸张</span><span class="i18n-zh-hant">紙張</span><span class="i18n-en">Paper</span></div>
+          <div class="demo-papers" data-demo-key="paper" role="group">
+            <button type="button" class="demo-paper-btn" data-v="plain" aria-pressed="true"><span class="demo-swatch" style="background:#FFFFFF;color:#2A2B2E">文</span><span><span class="i18n-zh">素白</span><span class="i18n-zh-hant">素白</span><span class="i18n-en">Plain</span></span></button>
+            <button type="button" class="demo-paper-btn" data-v="kami" aria-pressed="false"><span class="demo-swatch" style="background:#F5F4ED;color:#26251F">文</span><span><span class="i18n-zh">纸本</span><span class="i18n-zh-hant">紙本</span><span class="i18n-en">Paper</span></span></button>
+            <button type="button" class="demo-paper-btn" data-v="sage" aria-pressed="false"><span class="demo-swatch" style="background:#E6E7DC;color:#2A2C24">文</span><span><span class="i18n-zh">芦苇</span><span class="i18n-zh-hant">蘆葦</span><span class="i18n-en">Reed</span></span></button>
+            <button type="button" class="demo-paper-btn" data-v="eink" aria-pressed="false"><span class="demo-swatch" style="background:#E9E8E3;color:#141414">文</span><span><span class="i18n-zh">铅纸</span><span class="i18n-zh-hant">鉛紙</span><span class="i18n-en">Lead</span></span></button>
+            <button type="button" class="demo-paper-btn" data-v="kaminight" aria-pressed="false"><span class="demo-swatch" style="background:#1B1A17;color:#E3DED0">文</span><span><span class="i18n-zh">纸本·夜</span><span class="i18n-zh-hant">紙本·夜</span><span class="i18n-en">Night</span></span></button>
+            <button type="button" class="demo-paper-btn" data-v="dark" aria-pressed="false"><span class="demo-swatch" style="background:#121314;color:#D6D6D8">文</span><span><span class="i18n-zh">暗黑</span><span class="i18n-zh-hant">暗黑</span><span class="i18n-en">Dark</span></span></button>
+          </div>
+        </div>
+
+        <div class="demo-panel-section">
+          <div class="demo-label"><span class="i18n-zh">字体与间距</span><span class="i18n-zh-hant">字型與間距</span><span class="i18n-en">Typography</span></div>
+          <div class="demo-seg" data-demo-key="font">
+            <button type="button" data-v="" aria-pressed="false"><span class="i18n-zh">默认</span><span class="i18n-zh-hant">預設</span><span class="i18n-en">Auto</span></button>
+            <button type="button" data-v="serif" aria-pressed="true"><span class="i18n-zh">宋体</span><span class="i18n-zh-hant">宋體</span><span class="i18n-en">Serif</span></button>
+            <button type="button" data-v="kai" aria-pressed="false"><span class="i18n-zh">楷体</span><span class="i18n-zh-hant">楷體</span><span class="i18n-en">Kai</span></button>
+            <button type="button" data-v="sans" aria-pressed="false"><span class="i18n-zh">黑体</span><span class="i18n-zh-hant">黑體</span><span class="i18n-en">Sans</span></button>
+          </div>
+
+          <div class="demo-slider-group">
+            <div class="demo-slider-head">
+              <label for="demo-fs"><span class="i18n-zh">字号</span><span class="i18n-zh-hant">字號</span><span class="i18n-en">Font Size</span></label>
+              <output id="demo-fs-out" for="demo-fs">18px</output>
+            </div>
+            <div class="demo-slider-row">
+              <button type="button" class="demo-step-btn" data-step-target="demo-fs" data-step-delta="-1" data-aria-zh="减小字号" data-aria-zh-hant="縮小字號" data-aria-en="Decrease font size">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><line x1="3.5" y1="8" x2="12.5" y2="8"/></svg>
+              </button>
+              <input type="range" id="demo-fs" class="yy-slider" min="14" max="28" step="1" value="18">
+              <button type="button" class="demo-step-btn" data-step-target="demo-fs" data-step-delta="1" data-aria-zh="增大字号" data-aria-zh-hant="放大字號" data-aria-en="Increase font size">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><line x1="8" y1="3.5" x2="8" y2="12.5"/><line x1="3.5" y1="8" x2="12.5" y2="8"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="demo-slider-group">
+            <div class="demo-slider-head">
+              <label for="demo-lh"><span class="i18n-zh">行距</span><span class="i18n-zh-hant">行距</span><span class="i18n-en">Line Spacing</span></label>
+              <output id="demo-lh-out" for="demo-lh">1.85</output>
+            </div>
+            <div class="demo-slider-row">
+              <button type="button" class="demo-step-btn" data-step-target="demo-lh" data-step-delta="-0.05" data-aria-zh="减小行距" data-aria-zh-hant="縮小行距" data-aria-en="Tighter line spacing">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><line x1="3.5" y1="8" x2="12.5" y2="8"/></svg>
+              </button>
+              <input type="range" id="demo-lh" class="yy-slider" min="1.45" max="2.2" step="0.05" value="1.85">
+              <button type="button" class="demo-step-btn" data-step-target="demo-lh" data-step-delta="0.05" data-aria-zh="增大行距" data-aria-zh-hant="放大行距" data-aria-en="Wider line spacing">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><line x1="8" y1="3.5" x2="8" y2="12.5"/><line x1="3.5" y1="8" x2="12.5" y2="8"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="demo-panel-section">
+          <div class="demo-label"><span class="i18n-zh">版式</span><span class="i18n-zh-hant">版式</span><span class="i18n-en">Layout</span></div>
+          <div class="demo-row-2">
+            <div class="demo-seg" data-demo-key="mode">
+              <button type="button" data-v="paginated" aria-pressed="true"><span class="i18n-zh">分页</span><span class="i18n-zh-hant">分頁</span><span class="i18n-en">Page</span></button>
+              <button type="button" data-v="scrolled" aria-pressed="false"><span class="i18n-zh">滚动</span><span class="i18n-zh-hant">捲動</span><span class="i18n-en">Scroll</span></button>
+            </div>
+            <div class="demo-seg" data-demo-key="cols">
+              <button type="button" data-v="1" aria-pressed="true"><span class="i18n-zh">单栏</span><span class="i18n-zh-hant">單欄</span><span class="i18n-en">1 Col</span></button>
+              <button type="button" data-v="2" aria-pressed="false"><span class="i18n-zh">双栏</span><span class="i18n-zh-hant">雙欄</span><span class="i18n-en">2 Col</span></button>
+            </div>
+          </div>
+          <div class="demo-sublabel"><span class="i18n-zh">跟读高亮</span><span class="i18n-zh-hant">跟讀高亮</span><span class="i18n-en">Read-along ink</span></div>
+          <div class="demo-seg" data-demo-key="inkStyle">
+            <button type="button" data-v="line" aria-pressed="true"><span class="i18n-zh">墨线</span><span class="i18n-zh-hant">墨線</span><span class="i18n-en">Line</span></button>
+            <button type="button" data-v="fill" aria-pressed="false"><span class="i18n-zh">底色</span><span class="i18n-zh-hant">底色</span><span class="i18n-en">Fill</span></button>
+            <button type="button" data-v="sweep" aria-pressed="false"><span class="i18n-zh">扫过</span><span class="i18n-zh-hant">掃過</span><span class="i18n-en">Sweep</span></button>
+            <button type="button" data-v="focus" aria-pressed="false"><span class="i18n-zh">聚焦</span><span class="i18n-zh-hant">聚焦</span><span class="i18n-en">Focus</span></button>
+          </div>
+          <label class="demo-switch-row">
+            <span><span class="i18n-zh">中文标点挤压</span><span class="i18n-zh-hant">中文標點擠壓</span><span class="i18n-en">CJK punctuation compression</span></span>
+            <input type="checkbox" id="demo-compress" class="demo-switch" checked>
+          </label>
+        </div>
+
+        <div class="demo-panel-section" id="demo-book-features">
+          <div class="demo-label"><span class="i18n-zh">阅读辅助</span><span class="i18n-zh-hant">閱讀輔助</span><span class="i18n-en">Reading Aids</span></div>
+          <div class="demo-feature-chips">
+            <button type="button" class="demo-chip" id="demo-bubbles-btn" aria-pressed="false" hidden>
+              <span class="i18n-zh">气泡对话模式</span><span class="i18n-zh-hant">氣泡對話模式</span><span class="i18n-en">Dialogue Bubbles</span>
+            </button>
+            <button type="button" class="demo-chip" id="demo-gloss-btn" aria-pressed="true" hidden>
+              <span class="i18n-zh">行间简注</span><span class="i18n-zh-hant">行間簡注</span><span class="i18n-en">Interlinear Glosses</span>
+            </button>
+            <button type="button" class="demo-chip" id="demo-trans-btn" aria-pressed="false" hidden>
+              <span class="i18n-zh">段落译文</span><span class="i18n-zh-hant">段落譯文</span><span class="i18n-en">Paragraph Translations</span>
+            </button>
+          </div>
+          <div class="demo-search-row">
+            <svg class="demo-search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.5"/>
+              <line x1="10.4" y1="10.4" x2="13.8" y2="13.8"/>
+            </svg>
+            <input type="search" id="demo-search" class="demo-input" enterkeyhint="search"
+              data-aria-zh="在当前章节中搜索" data-aria-zh-hant="在目前章節中搜尋" data-aria-en="Search in current chapter"
+              placeholder="搜索本章正文…">
+            <span class="demo-hit-badge" id="demo-hit-count" hidden>0</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: Notes, Vocab & Local Books -->
+      <div class="demo-panel-pane" data-panel-pane="tools" hidden>
+        <div class="demo-panel-section">
+          <div class="demo-label">
+            <span><span class="i18n-zh">读你自己的文本（纯本地）</span><span class="i18n-zh-hant">讀你自己的文本（純本機）</span><span class="i18n-en">Your Own Text (Local Only)</span></span>
+          </div>
+          <div class="demo-custom-actions">
+            <label class="demo-chip demo-file-btn">
+              <input type="file" id="demo-file-input" accept=".txt,.md,text/plain" hidden>
+              <span class="i18n-zh">打开 .txt 文件</span><span class="i18n-zh-hant">開啟 .txt 檔案</span><span class="i18n-en">Open .txt</span>
+            </label>
+            <button type="button" class="demo-chip" id="demo-paste-btn">
+              <span class="i18n-zh">粘贴文字试读</span><span class="i18n-zh-hant">貼上文字試讀</span><span class="i18n-en">Paste text</span>
+            </button>
+          </div>
+          <p class="demo-empty-hint">
+            <span class="i18n-zh">也可以直接把 .txt 文件拖到右侧书页上。</span>
+            <span class="i18n-zh-hant">也可以直接把 .txt 檔案拖到右側書頁上。</span>
+            <span class="i18n-en">Or drag &amp; drop any .txt file onto the page.</span>
+          </p>
+        </div>
+
+        <div class="demo-panel-section">
+          <div class="demo-label"><span class="i18n-zh">生词本</span><span class="i18n-zh-hant">生詞本</span><span class="i18n-en">Saved Words</span></div>
+          <div id="demo-vocab-list" class="demo-vocab-list"></div>
+        </div>
+
+        <div class="demo-panel-section" id="demo-notes-section">
+          <div class="demo-label">
+            <span><span class="i18n-zh">本次划线与想法</span><span class="i18n-zh-hant">本次劃線與想法</span><span class="i18n-en">Highlights &amp; Notes</span></span>
+          </div>
+          <div id="demo-marks-list" class="demo-marks-list"></div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="demo-stage-col" id="main">
+      <div class="demo-stage" id="demo-stage">
+        <button type="button" class="demo-stage-arrow is-prev" id="demo-edge-prev"
+          data-aria-zh="上一页" data-aria-zh-hant="上一頁" data-aria-en="Previous page">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg>
+        </button>
+
+        <div class="demo-fit" id="demo-fit">
+          <div class="demo-device" id="demo-device" data-preset="auto">
+            <div class="demo-mac-bar" aria-hidden="true">
+              <span class="demo-mac-dots"><i class="is-close"></i><i class="is-min"></i><i class="is-zoom"></i></span>
+              <span class="demo-mac-title" id="demo-mac-title">Yuyue</span>
+            </div>
+            <div class="demo-island" aria-hidden="true"></div>
+            <iframe id="demo-frame" title="Yuyue WebView Reader"></iframe>
+          </div>
+
+          <!-- Floating Selection Highlighter Bar -->
+          <div class="sel-bar" id="demo-sel-bar" aria-hidden="true" role="toolbar" data-aria-zh="划线工具栏" data-aria-zh-hant="劃線工具列" data-aria-en="Highlight toolbar">
+            <button type="button" class="sel-dot" data-hl="yellow" data-aria-zh="黄色荧光划线" data-aria-zh-hant="黃色螢光劃線" data-aria-en="Yellow highlight"></button>
+            <button type="button" class="sel-dot" data-hl="pink" data-aria-zh="粉色高亮" data-aria-zh-hant="粉色高亮" data-aria-en="Pink highlight"></button>
+            <button type="button" class="sel-dot" data-hl="wave" data-aria-zh="红色波浪线" data-aria-zh-hant="紅色波浪線" data-aria-en="Red wavy underline"></button>
+            <button type="button" class="sel-dot" data-hl="blue" data-aria-zh="蓝色高亮" data-aria-zh-hant="藍色高亮" data-aria-en="Blue highlight"></button>
+            <button type="button" class="sel-note-btn" data-add-note>
+              <span class="i18n-zh">写想法</span><span class="i18n-zh-hant">寫想法</span><span class="i18n-en">Note</span>
+            </button>
+            <button type="button" class="sel-del-btn" data-del-mark hidden>
+              <span class="i18n-zh">删除</span><span class="i18n-zh-hant">刪除</span><span class="i18n-en">Remove</span>
+            </button>
+          </div>
+
+          <!-- Inline Floating Note Composer Popover (Replaces window.prompt!) -->
+          <form class="demo-note-popover" id="demo-note-popover" aria-hidden="true">
+            <div class="demo-note-quote" id="demo-note-quote"></div>
+            <textarea id="demo-note-input" class="demo-textarea" rows="3" enterkeyhint="done"></textarea>
+            <div class="demo-note-actions">
+              <button type="button" class="bar-btn" id="demo-note-cancel"><span class="i18n-zh">取消</span><span class="i18n-zh-hant">取消</span><span class="i18n-en">Cancel</span></button>
+              <button type="submit" class="bar-btn bar-btn-play"><span class="i18n-zh">记下想法</span><span class="i18n-zh-hant">記下想法</span><span class="i18n-en">Save Note</span></button>
+            </div>
+          </form>
+
+          <!-- Floating Dictionary Popover -->
+          <div class="dict-popover" id="demo-dict-popover" role="dialog" aria-hidden="true" aria-label="Word definition">
+            <div class="dict-head">
+              <span class="dict-word" data-dict-word></span>
+              <span class="dict-ipa" data-dict-ipa></span>
+            </div>
+            <p class="dict-def" data-dict-def></p>
+            <div class="dict-foot">
+              <button type="button" class="dict-save-btn" data-dict-save></button>
+              <button type="button" class="dict-close-btn" data-dict-close>
+                <span class="i18n-zh">关闭</span><span class="i18n-zh-hant">關閉</span><span class="i18n-en">Close</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <button type="button" class="demo-stage-arrow is-next" id="demo-edge-next"
+          data-aria-zh="下一页" data-aria-zh-hant="下一頁" data-aria-en="Next page">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
+        </button>
+      </div>
+
+      <div class="demo-transport-wrap">
+        <div class="demo-transport">
+          <button type="button" class="bar-btn is-icon-only" id="demo-prev" data-aria-zh="上一页" data-aria-zh-hant="上一頁" data-aria-en="Previous page">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg>
+          </button>
+          <span class="demo-pageinfo" id="demo-pageinfo">–</span>
+          <button type="button" class="bar-btn is-icon-only" id="demo-next" data-aria-zh="下一页" data-aria-zh-hant="下一頁" data-aria-en="Next page">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
+          </button>
+          <span class="demo-vsep" aria-hidden="true"></span>
+          <button type="button" class="bar-btn bar-btn-play" id="demo-play" aria-pressed="false">
+            <svg class="icon-play" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M3.5 2.4a.6.6 0 0 1 .9-.52l7.2 4.1a.6.6 0 0 1 0 1.04l-7.2 4.1a.6.6 0 0 1-.9-.52V2.4Z"/></svg>
+            <svg class="icon-pause" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true" hidden><rect x="3" y="2.3" width="2.6" height="9.4" rx="1"/><rect x="8.4" y="2.3" width="2.6" height="9.4" rx="1"/></svg>
+            <span id="demo-play-label">朗读</span>
+          </button>
+          <button type="button" class="bar-btn demo-speed-btn" id="demo-speed"
+            data-aria-zh="切换朗读倍速" data-aria-zh-hant="切換朗讀倍速" data-aria-en="Cycle playback speed">1×</button>
+          <button type="button" class="bar-btn" id="demo-voice" aria-pressed="false"
+            data-title-tip-zh="开启浏览器语音朗读" data-title-tip-zh-hant="開啟瀏覽器語音朗讀" data-title-tip-en="Enable browser speech">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.5 6.3v3.4h2.6l3.4 2.8V3.5L5.1 6.3H2.5Z"/>
+              <path d="M11 5.6a3.4 3.4 0 0 1 0 4.8"/>
+              <path d="M13 3.8a6 6 0 0 1 0 8.4"/>
+            </svg>
+            <span class="i18n-zh">有声</span><span class="i18n-zh-hant">有聲</span><span class="i18n-en">Voice</span>
+          </button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Drag & Drop .txt Overlay -->
+  <div class="demo-drop-overlay" id="demo-drop-overlay" aria-hidden="true">
+    <div class="demo-drop-card">
+      <div class="mark mark-sm" aria-hidden="true">阅</div>
+      <strong>
+        <span class="i18n-zh">松手即可在本地打开试读</span>
+        <span class="i18n-zh-hant">放開即可在本機開啟試讀</span>
+        <span class="i18n-en">Drop your .txt file to read locally</span>
+      </strong>
+      <span>
+        <span class="i18n-zh">仅在浏览器内分句排版，不会上传到任何服务器</span>
+        <span class="i18n-zh-hant">僅在瀏覽器內分句排版，不會上傳到任何伺服器</span>
+        <span class="i18n-en">Parsed locally in your browser — never uploaded</span>
+      </span>
+    </div>
+  </div>
+
+  <!-- Paste custom text modal -->
+  <div class="demo-modal" id="demo-paste-modal" aria-hidden="true">
+    <div class="demo-modal-card" role="dialog" aria-modal="true">
+      <h3>
+        <span class="i18n-zh">粘贴文本，在语阅引擎里直接读</span>
+        <span class="i18n-zh-hant">貼上文本，在語閱引擎裡直接讀</span>
+        <span class="i18n-en">Paste any text to read in Yuyue’s engine</span>
+      </h3>
+      <p class="demo-modal-sub">
+        <span class="i18n-zh">全部在你的浏览器本地分句排版，不会上传到任何服务器。</span>
+        <span class="i18n-zh-hant">全部在你的瀏覽器本機分句排版，不會上傳到任何伺服器。</span>
+        <span class="i18n-en">Parsed and rendered 100% locally in your browser—nothing is uploaded.</span>
+      </p>
+      <input type="text" id="demo-custom-title" class="demo-input" placeholder="标题（可选）">
+      <textarea id="demo-custom-body" class="demo-textarea" rows="7" placeholder="粘贴一段中文或英文正文…"></textarea>
+      <div class="demo-modal-actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="demo-paste-cancel"><span class="i18n-zh">取消</span><span class="i18n-zh-hant">取消</span><span class="i18n-en">Cancel</span></button>
+        <button type="button" class="btn btn-primary btn-sm" id="demo-paste-ok"><span class="i18n-zh">开始试读</span><span class="i18n-zh-hant">開始試讀</span><span class="i18n-en">Open in Reader</span></button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/site.js?v=20261202d" defer></script>
+  <script src="/demo/demo.js?v=20261202d" defer></script>
+</body>
+</html>

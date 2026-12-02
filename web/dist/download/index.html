@@ -2,9 +2,9 @@
 <html
   lang="zh-CN"
   data-lang="zh"
-  data-title-zh="免费下载语阅 · Download Yuyue"
+  data-title-zh="免费下载语阅 · Download Yuyue" data-title-zh-hant="免費下載語閱 · Download Yuyue"
   data-title-en="Download Yuyue · 免费下载语阅"
-  data-desc-zh="免费下载语阅：Mac、Windows、Android、iPhone 与 iPad 详细安装步骤。"
+  data-desc-zh="免费下载语阅：Mac、Windows、Android、iPhone 与 iPad 详细安装步骤。" data-desc-zh-hant="免費下載語閱：Mac、Windows、Android、iPhone 與 iPad 詳細安裝步驟。"
   data-desc-en="Download Yuyue free for Mac, Windows, Android, iPhone, and iPad."
 >
 <head>
@@ -22,95 +22,120 @@
     (function () {
       var d = document.documentElement;
       try {
-        var q = new URLSearchParams(location.search).get('lang');
-        var saved = localStorage.getItem('yuyue-lang');
-        var sys = ((navigator.languages && navigator.languages[0]) || navigator.language || '').toLowerCase();
-        var lang = (q === 'zh' || q === 'en') ? q : (saved === 'zh' || saved === 'en') ? saved : (sys.indexOf('zh') === 0 ? 'zh' : 'en');
+        var norm = function (v) {
+          if (!v) return null;
+          var s = String(v).toLowerCase();
+          if (s === 'en' || s.indexOf('en-') === 0) return 'en';
+          if (s === 'zh-hant' || s === 'zh-tw' || s === 'zh-hk' || s === 'zh-mo' || s === 'hant' || s === 'tw' || s === 'hk' || (s.indexOf('zh') === 0 && (s.indexOf('hant') >= 0 || s.indexOf('-tw') >= 0 || s.indexOf('-hk') >= 0 || s.indexOf('-mo') >= 0))) return 'zh-Hant';
+          if (s === 'zh' || s.indexOf('zh') === 0) return 'zh';
+          return null;
+        };
+        var q = norm(new URLSearchParams(location.search).get('lang'));
+        var saved = norm(localStorage.getItem('yuyue-lang'));
+        var list = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language || ''];
+        var sys = null;
+        for (var i = 0; i < list.length && !sys; i++) sys = norm(list[i]);
+        var lang = q || saved || sys || 'en';
         d.dataset.lang = lang;
-        d.lang = lang === 'en' ? 'en' : 'zh-CN';
+        d.lang = lang === 'en' ? 'en' : (lang === 'zh-Hant' ? 'zh-Hant' : 'zh-CN');
         var theme = localStorage.getItem('yuyue-theme');
         if (theme === 'light' || theme === 'dark') d.dataset.theme = theme;
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/styles.css?v=20261125c">
+  <link rel="stylesheet" href="/styles.css?v=20261202e">
 </head>
 <body>
-  <a class="skip-link" href="#main"><span class="i18n-zh">跳到正文</span><span class="i18n-en">Skip to content</span></a>
+  <div class="reading-progress" aria-hidden="true"><div class="reading-progress-fill" id="reading-progress-fill"></div></div>
+  <a class="skip-link" href="#main"><span class="i18n-zh">跳到正文</span><span class="i18n-zh-hant">跳到正文</span><span class="i18n-en">Skip to content</span></a>
 
   <div class="mobile-drawer" id="mobile-drawer" aria-hidden="true">
     <div class="mobile-sheet">
       <div class="mobile-sheet-head">
-        <span style="display:inline-flex;align-items:center;gap:10px;font-weight:700"><span class="mark mark-sm" aria-hidden="true">阅</span><span class="i18n-zh">语阅 Yuyue</span><span class="i18n-en">Yuyue 语阅</span></span>
+        <span style="display:inline-flex;align-items:center;gap:10px;font-weight:700"><span class="mark mark-sm" aria-hidden="true">阅</span><span class="i18n-zh">语阅 Yuyue</span><span class="i18n-zh-hant">語閱 Yuyue</span><span class="i18n-en">Yuyue 语阅</span></span>
         <button type="button" data-menu-close style="font-size:20px;color:var(--t2);padding:2px 6px">×</button>
       </div>
       <nav class="mobile-nav-list">
-        <a href="/"><span class="i18n-zh">首页</span><span class="i18n-en">Home</span></a>
-        <a href="/download/"><span class="i18n-zh">免费下载</span><span class="i18n-en">Download</span></a>
-        <a href="/changelog/"><span class="i18n-zh">更新记录</span><span class="i18n-en">Updates</span></a>
-        <a href="/support/"><span class="i18n-zh">使用帮助</span><span class="i18n-en">Support</span></a>
-        <a href="/privacy/"><span class="i18n-zh">隐私承诺</span><span class="i18n-en">Privacy</span></a>
+        <a href="/"><span class="i18n-zh">首页</span><span class="i18n-zh-hant">首頁</span><span class="i18n-en">Home</span></a>
+        <a href="/demo/"><span class="i18n-zh">在线试读</span><span class="i18n-zh-hant">線上試讀</span><span class="i18n-en">Live Demo</span></a>
+        <a href="/download/"><span class="i18n-zh">免费下载</span><span class="i18n-zh-hant">免費下載</span><span class="i18n-en">Download</span></a>
+        <a href="/changelog/"><span class="i18n-zh">更新记录</span><span class="i18n-zh-hant">更新記錄</span><span class="i18n-en">Updates</span></a>
+        <a href="/support/"><span class="i18n-zh">使用帮助</span><span class="i18n-zh-hant">使用幫助</span><span class="i18n-en">Support</span></a>
+        <a href="/privacy/"><span class="i18n-zh">隐私承诺</span><span class="i18n-zh-hant">隱私承諾</span><span class="i18n-en">Privacy</span></a>
+        <a href="https://github.com/inokoru/yuyue" target="_blank" rel="noopener"><span style="display:inline-flex;align-items:center;gap:8px"><svg width="16" height="16" viewBox="0 0 24 24" fill="#E5A020" stroke="#E5A020" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg><span class="i18n-zh">给语阅点个 Star</span><span class="i18n-zh-hant">給語閱點個 Star</span><span class="i18n-en">Star Yuyue on GitHub</span></span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color:var(--t3)" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></a>
       </nav>
     </div>
   </div>
 
-  <header class="col top-strip">
-    <a class="mark-link" href="/" data-aria-zh="语阅首页" data-aria-en="Yuyue Home">
+  <header class="spread top-strip">
+    <a class="mark-link mark-brand" href="/" data-aria-zh="语阅首页" data-aria-zh-hant="語閱首頁" data-aria-en="Yuyue Home">
       <div class="mark" aria-hidden="true">阅</div>
+      <span class="mark-wordmark">
+        <span class="mark-wordmark-zh"><span class="i18n-zh">语阅</span><span class="i18n-zh-hant">語閱</span><span class="i18n-en">Yuyue</span></span>
+        <span class="mark-wordmark-sub"><span class="i18n-zh">Yuyue · 离线读听</span><span class="i18n-zh-hant">Yuyue · 離線讀聽</span><span class="i18n-en">Quiet Reader</span></span>
+      </span>
     </a>
     <div class="top-right">
       <nav class="top-nav">
-        <a href="/download/" aria-current="page"><span class="i18n-zh">下载</span><span class="i18n-en">Download</span></a>
-        <a href="/changelog/"><span class="i18n-zh">更新</span><span class="i18n-en">Updates</span></a>
-        <a href="/support/"><span class="i18n-zh">帮助</span><span class="i18n-en">Support</span></a>
-        <a href="/privacy/"><span class="i18n-zh">隐私</span><span class="i18n-en">Privacy</span></a>
+        <a href="/demo/"><span class="i18n-zh">试读</span><span class="i18n-zh-hant">試讀</span><span class="i18n-en">Try</span></a>
+        <a href="/download/" aria-current="page"><span class="i18n-zh">下载</span><span class="i18n-zh-hant">下載</span><span class="i18n-en">Download</span></a>
+        <a href="/changelog/"><span class="i18n-zh">更新</span><span class="i18n-zh-hant">更新</span><span class="i18n-en">Updates</span></a>
+        <a href="/support/"><span class="i18n-zh">帮助</span><span class="i18n-zh-hant">幫助</span><span class="i18n-en">Support</span></a>
+        <a href="/privacy/"><span class="i18n-zh">隐私</span><span class="i18n-zh-hant">隱私</span><span class="i18n-en">Privacy</span></a>
       </nav>
-      <button type="button" class="lang-toggle" data-toggle-lang data-aria-zh="切换为英文" data-aria-en="Switch to Chinese">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
-        <span class="i18n-zh">EN</span><span class="i18n-en">中文</span>
-      </button>
-      <button type="button" class="theme-btn" data-toggle-theme data-aria-zh="切换深浅色" data-aria-en="Toggle appearance">
+      <a class="nav-star" href="https://github.com/inokoru/yuyue" target="_blank" rel="noopener" data-aria-zh="前往 GitHub 给语阅点个 Star" data-aria-zh-hant="前往 GitHub 給語閱點個 Star" data-aria-en="Star Yuyue on GitHub">
+        <svg class="nav-star-icon" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        <span class="nav-star-full"><span class="i18n-zh">给语阅点个 Star</span><span class="i18n-zh-hant">給語閱點個 Star</span><span class="i18n-en">Star on GitHub</span></span>
+        <span class="nav-star-short">Star</span>
+        <svg class="nav-star-ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+      </a>
+      <div class="lang-seg" role="group" data-aria-zh="选择语言" data-aria-zh-hant="選擇語言" data-aria-en="Choose language">
+        <button type="button" data-set-lang="zh" aria-pressed="true" aria-label="简体中文">简</button>
+        <button type="button" data-set-lang="zh-Hant" aria-pressed="false" aria-label="繁體中文">繁</button>
+        <button type="button" data-set-lang="en" aria-pressed="false" aria-label="English">EN</button>
+      </div>
+      <button type="button" class="theme-btn" data-toggle-theme data-aria-zh="切换深浅色" data-aria-zh-hant="切換深淺色" data-aria-en="Toggle appearance">
         <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
       </button>
-      <button type="button" class="menu-btn" data-menu-toggle aria-expanded="false" aria-controls="mobile-drawer" data-aria-zh="打开菜单" data-aria-en="Open menu">
+      <button type="button" class="menu-btn" data-menu-toggle aria-expanded="false" aria-controls="mobile-drawer" data-aria-zh="打开菜单" data-aria-zh-hant="開啟選單" data-aria-en="Open menu">
         <svg class="icon-menu" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><line x1="4" y1="8" x2="20" y2="8"/><line x1="4" y1="16" x2="20" y2="16"/></svg>
         <svg class="icon-close" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
       </button>
     </div>
   </header>
 
-  <main id="main" class="col">
+  <main id="main" class="spread">
     <div class="doc-head">
-      <h1><span class="i18n-zh">免费下载语阅</span><span class="i18n-en">Download Yuyue</span></h1>
+      <h1><span class="i18n-zh">免费下载语阅</span><span class="i18n-zh-hant">免費下載語閱</span><span class="i18n-en">Download Yuyue</span></h1>
       <p class="doc-lead">
-        <span class="i18n-zh">免费使用，没有广告，无需注册。点下方对应平台即可直接下载最新版安装包，Mac、Windows 与 Android 几步就能装好。</span>
+        <span class="i18n-zh">免费使用，没有广告，无需注册。点下方对应平台即可直接下载最新版安装包，Mac、Windows 与 Android 几步就能装好。</span><span class="i18n-zh-hant">免費使用、無廣告，也無需註冊。點下方對應平台即可直接下載最新版安裝檔，Mac、Windows 與 Android 幾步就能裝好。</span>
         <span class="i18n-en">Free, ad-free, and no sign-in needed. Pick your platform below to download the latest installer directly—Mac, Windows, and Android take just a moment.</span>
       </p>
       <div style="margin-top:18px;display:flex;flex-wrap:wrap;gap:10px">
         <a class="btn btn-ghost" href="/changelog/">
-          <span class="i18n-zh">看看更新了什么</span><span class="i18n-en">What’s New</span>
+          <span class="i18n-zh">看看更新了什么</span><span class="i18n-zh-hant">看看更新了什麼</span><span class="i18n-en">What’s New</span>
         </a>
         <a class="btn btn-ghost" href="https://github.com/inokoru/yuyue/releases" target="_blank" rel="noopener">
-          <span class="i18n-zh">全部历史版本</span><span class="i18n-en">All Releases</span>
+          <span class="i18n-zh">全部历史版本</span><span class="i18n-zh-hant">全部歷史版本</span><span class="i18n-en">All Releases</span>
         </a>
       </div>
     </div>
 
     <div class="dl-toolbar">
       <div class="dl-release-pill">
-        <span><span class="i18n-zh">当前最新</span><span class="i18n-en">Latest</span></span>
+        <span><span class="i18n-zh">当前最新</span><span class="i18n-zh-hant">目前最新</span><span class="i18n-en">Latest</span></span>
         <span class="dl-release-ver"></span>
         <span class="dl-release-dot" aria-hidden="true" hidden>·</span>
         <span class="dl-release-date"></span>
       </div>
       <div class="dl-mirror">
-        <span><span class="i18n-zh">下载线路</span><span class="i18n-en">Mirror</span></span>
-        <div class="dl-mirror-seg" role="group" data-aria-zh="选择下载线路" data-aria-en="Choose download mirror">
+        <span><span class="i18n-zh">下载线路</span><span class="i18n-zh-hant">下載線路</span><span class="i18n-en">Mirror</span></span>
+        <div class="dl-mirror-seg" role="group" data-aria-zh="选择下载线路" data-aria-zh-hant="選擇下載線路" data-aria-en="Choose download mirror">
           <span class="dl-mirror-thumb" aria-hidden="true"></span>
           <button type="button" class="dl-mirror-btn" data-set-mirror="cn" aria-pressed="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-            <span class="i18n-zh">国内直链</span><span class="i18n-en">China Direct</span>
+            <span class="i18n-zh">国内直链</span><span class="i18n-zh-hant">中國大陸直連</span><span class="i18n-en">China Direct</span>
           </button>
           <button type="button" class="dl-mirror-btn" data-set-mirror="github" aria-pressed="false">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.35 1.12 2.92.85.09-.66.35-1.12.63-1.37-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.72 0 0 .84-.28 2.75 1.05A9.36 9.36 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.46.1 2.72.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.8-4.57 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/></svg>
@@ -120,23 +145,23 @@
       </div>
     </div>
 
-    <div class="platform-grid">
+    <div class="platform-grid is-quad">
       <article class="platform-card" data-platform="mac">
         <div class="platform-head">
           <h3>Mac</h3>
           <div style="display:flex;gap:6px;align-items:center">
-            <span class="platform-detected"><span class="i18n-zh">当前设备</span><span class="i18n-en">This device</span></span>
-            <span class="platform-tag"><span class="i18n-zh">推荐</span><span class="i18n-en">Ready</span></span>
+            <span class="platform-detected"><span class="i18n-zh">当前设备</span><span class="i18n-zh-hant">目前裝置</span><span class="i18n-en">This device</span></span>
+            <span class="platform-tag"><span class="i18n-zh">推荐</span><span class="i18n-zh-hant">推薦</span><span class="i18n-en">Ready</span></span>
           </div>
         </div>
-        <div class="platform-req"><span class="i18n-zh">Apple 芯片 / Intel · macOS 14 及以上</span><span class="i18n-en">Apple Silicon / Intel · macOS 14+</span></div>
-        <p><span class="i18n-zh">下载 <code>.dmg</code> 拖进应用程序即可，应用内自动提醒更新。</span><span class="i18n-en">Download the <code>.dmg</code> and drag into Applications; updates notify inside the app.</span></p>
+        <div class="platform-req"><span class="i18n-zh">Apple 芯片 / Intel · macOS 14 及以上</span><span class="i18n-zh-hant">Apple 晶片 / Intel · macOS 14 及以上</span><span class="i18n-en">Apple Silicon / Intel · macOS 14+</span></div>
+        <p><span class="i18n-zh">下载 <code>.dmg</code> 拖进应用程序即可，应用内自动提醒更新。</span><span class="i18n-zh-hant">下載 <code>.dmg</code> 拖入應用程式即可，應用內自動提醒更新。</span><span class="i18n-en">Download the <code>.dmg</code> and drag into Applications; updates notify inside the app.</span></p>
         <div class="dl-card-actions">
           <a class="btn btn-primary btn-sm" href="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-mac-arm64.dmg" data-dl-cn="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-mac-arm64.dmg" data-dl-gh="https://github.com/inokoru/yuyue/releases/latest/download/Yuyue-mac-arm64.dmg">
-            <span class="i18n-zh">Apple 芯片 (.dmg)</span><span class="i18n-en">Apple Silicon (.dmg)</span>
+            <span class="i18n-zh">Apple 芯片 (.dmg)</span><span class="i18n-zh-hant">Apple 晶片 (.dmg)</span><span class="i18n-en">Apple Silicon (.dmg)</span>
           </a>
           <a class="btn btn-ghost btn-sm" href="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-mac-x86_64.dmg" data-dl-cn="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-mac-x86_64.dmg" data-dl-gh="https://github.com/inokoru/yuyue/releases/latest/download/Yuyue-mac-x86_64.dmg">
-            <span class="i18n-zh">Intel 芯片 (.dmg)</span><span class="i18n-en">Intel (.dmg)</span>
+            <span class="i18n-zh">Intel 芯片 (.dmg)</span><span class="i18n-zh-hant">Intel 晶片 (.dmg)</span><span class="i18n-en">Intel (.dmg)</span>
           </a>
         </div>
       </article>
@@ -145,18 +170,18 @@
         <div class="platform-head">
           <h3>Android</h3>
           <div style="display:flex;gap:6px;align-items:center">
-            <span class="platform-detected"><span class="i18n-zh">当前设备</span><span class="i18n-en">This device</span></span>
-            <span class="platform-tag"><span class="i18n-zh">推荐</span><span class="i18n-en">Ready</span></span>
+            <span class="platform-detected"><span class="i18n-zh">当前设备</span><span class="i18n-zh-hant">目前裝置</span><span class="i18n-en">This device</span></span>
+            <span class="platform-tag"><span class="i18n-zh">推荐</span><span class="i18n-zh-hant">推薦</span><span class="i18n-en">Ready</span></span>
           </div>
         </div>
-        <div class="platform-req"><span class="i18n-zh">arm64-v8a / 通用 · Android 8.0 及以上</span><span class="i18n-en">arm64-v8a / Universal · Android 8.0+</span></div>
-        <p><span class="i18n-zh">直接安装 <code>.apk</code>，绝大多数设备选 arm64-v8a 即可；后续新版会在应用内按设备架构自动更新。</span><span class="i18n-en">Install the <code>.apk</code> directly (arm64-v8a fits almost all devices); future in-app updates match your ABI automatically.</span></p>
+        <div class="platform-req"><span class="i18n-zh">arm64-v8a / 通用 · Android 8.0 及以上</span><span class="i18n-zh-hant">arm64-v8a / 通用 · Android 8.0 及以上</span><span class="i18n-en">arm64-v8a / Universal · Android 8.0+</span></div>
+        <p><span class="i18n-zh">直接安装 <code>.apk</code>，绝大多数设备选 arm64-v8a 即可；后续新版会在应用内按设备架构自动更新。</span><span class="i18n-zh-hant">直接安裝 <code>.apk</code>，絕大多數裝置選 arm64-v8a 即可；後續新版會在應用內按裝置架構自動更新。</span><span class="i18n-en">Install the <code>.apk</code> directly (arm64-v8a fits almost all devices); future in-app updates match your ABI automatically.</span></p>
         <div class="dl-card-actions">
           <a class="btn btn-primary btn-sm" href="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-android-arm64-v8a.apk" data-dl-cn="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-android-arm64-v8a.apk" data-dl-gh="https://github.com/inokoru/yuyue/releases/latest/download/Yuyue-android-arm64-v8a.apk">
-            <span class="i18n-zh">arm64-v8a (.apk)</span><span class="i18n-en">arm64-v8a (.apk)</span>
+            <span class="i18n-zh">arm64-v8a (.apk)</span><span class="i18n-zh-hant">arm64-v8a (.apk)</span><span class="i18n-en">arm64-v8a (.apk)</span>
           </a>
           <a class="btn btn-ghost btn-sm" href="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-android.apk" data-dl-cn="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-android.apk" data-dl-gh="https://github.com/inokoru/yuyue/releases/latest/download/Yuyue-android.apk">
-            <span class="i18n-zh">通用版 (.apk)</span><span class="i18n-en">Universal (.apk)</span>
+            <span class="i18n-zh">通用版 (.apk)</span><span class="i18n-zh-hant">通用版 (.apk)</span><span class="i18n-en">Universal (.apk)</span>
           </a>
         </div>
       </article>
@@ -165,15 +190,15 @@
         <div class="platform-head">
           <h3>iPhone &amp; iPad</h3>
           <div style="display:flex;gap:6px;align-items:center">
-            <span class="platform-detected"><span class="i18n-zh">当前设备</span><span class="i18n-en">This device</span></span>
-            <span class="platform-tag"><span class="i18n-zh">需自签安装</span><span class="i18n-en">Sideload</span></span>
+            <span class="platform-detected"><span class="i18n-zh">当前设备</span><span class="i18n-zh-hant">目前裝置</span><span class="i18n-en">This device</span></span>
+            <span class="platform-tag"><span class="i18n-zh">需自签安装</span><span class="i18n-zh-hant">需自簽安裝</span><span class="i18n-en">Sideload</span></span>
           </div>
         </div>
-        <div class="platform-req"><span class="i18n-zh">iOS / iPadOS 17 及以上</span><span class="i18n-en">iOS / iPadOS 17+</span></div>
-        <p><span class="i18n-zh">提供未签名 <code>.ipa</code>，配合电脑自签安装，步骤见下方。</span><span class="i18n-en">Unsigned <code>.ipa</code> for computer sideloading—see steps below.</span></p>
+        <div class="platform-req"><span class="i18n-zh">iOS / iPadOS 17 及以上</span><span class="i18n-zh-hant">iOS / iPadOS 17 及以上</span><span class="i18n-en">iOS / iPadOS 17+</span></div>
+        <p><span class="i18n-zh">提供未签名 <code>.ipa</code>，配合电脑自签安装，步骤见下方。</span><span class="i18n-zh-hant">提供未簽名 <code>.ipa</code>，配合電腦自簽安裝，步驟見下方。</span><span class="i18n-en">Unsigned <code>.ipa</code> for computer sideloading—see steps below.</span></p>
         <div class="dl-card-actions">
           <a class="btn btn-ghost btn-sm" href="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-ios-unsigned.ipa" data-dl-cn="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-ios-unsigned.ipa" data-dl-gh="https://github.com/inokoru/yuyue/releases/latest/download/Yuyue-ios-unsigned.ipa">
-            <span class="i18n-zh">下载未签名 (.ipa)</span><span class="i18n-en">Unsigned (.ipa)</span>
+            <span class="i18n-zh">下载未签名 (.ipa)</span><span class="i18n-zh-hant">下載未簽名 (.ipa)</span><span class="i18n-en">Unsigned (.ipa)</span>
           </a>
         </div>
       </article>
@@ -182,93 +207,139 @@
         <div class="platform-head">
           <h3>Windows</h3>
           <div style="display:flex;gap:6px;align-items:center">
-            <span class="platform-detected"><span class="i18n-zh">当前设备</span><span class="i18n-en">This device</span></span>
-            <span class="platform-tag"><span class="i18n-zh">推荐</span><span class="i18n-en">Ready</span></span>
+            <span class="platform-detected"><span class="i18n-zh">当前设备</span><span class="i18n-zh-hant">目前裝置</span><span class="i18n-en">This device</span></span>
+            <span class="platform-tag"><span class="i18n-zh">推荐</span><span class="i18n-zh-hant">推薦</span><span class="i18n-en">Ready</span></span>
           </div>
         </div>
-        <div class="platform-req"><span class="i18n-zh">x64 / ARM64 · Windows 10 1809 及以上 / Windows 11</span><span class="i18n-en">x64 / ARM64 · Windows 10 1809+ / Windows 11</span></div>
-        <p><span class="i18n-zh">直接运行 <code>.exe</code> 安装包，支持文件关联与应用内提醒更新；Releases 页另提供绿色免安装版。</span><span class="i18n-en">Run the <code>.exe</code> installer directly with file associations and in-app updates; portable ZIP builds are also on Releases.</span></p>
+        <div class="platform-req"><span class="i18n-zh">x64 / ARM64 · Windows 10 1809 及以上 / Windows 11</span><span class="i18n-zh-hant">x64 / ARM64 · Windows 10 1809 及以上 / Windows 11</span><span class="i18n-en">x64 / ARM64 · Windows 10 1809+ / Windows 11</span></div>
+        <p><span class="i18n-zh">直接运行 <code>.exe</code> 安装包，支持文件关联与应用内提醒更新；Releases 页另提供绿色免安装版。</span><span class="i18n-zh-hant">直接執行 <code>.exe</code> 安裝檔，支援檔案關聯與應用內提醒更新；Releases 頁另提供免安裝可攜版。</span><span class="i18n-en">Run the <code>.exe</code> installer directly with file associations and in-app updates; portable ZIP builds are also on Releases.</span></p>
         <div class="dl-card-actions">
           <a class="btn btn-primary btn-sm" href="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-windows-x64-Setup.exe" data-dl-cn="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-windows-x64-Setup.exe" data-dl-gh="https://github.com/inokoru/yuyue/releases/latest/download/Yuyue-windows-x64-Setup.exe">
-            <span class="i18n-zh">安装包 x64 (.exe)</span><span class="i18n-en">Installer x64 (.exe)</span>
+            <span class="i18n-zh">安装包 x64 (.exe)</span><span class="i18n-zh-hant">安裝檔 x64 (.exe)</span><span class="i18n-en">Installer x64 (.exe)</span>
           </a>
           <a class="btn btn-ghost btn-sm" href="https://cnb.cool/inokoru/yuyue/-/releases" data-dl-cn="https://cnb.cool/inokoru/yuyue/-/releases" data-dl-gh="https://github.com/inokoru/yuyue/releases" target="_blank" rel="noopener">
-            <span class="i18n-zh">绿色版 / ARM64</span><span class="i18n-en">Portable / ARM64</span>
+            <span class="i18n-zh">绿色版 / ARM64</span><span class="i18n-zh-hant">免安裝版 / ARM64</span><span class="i18n-en">Portable / ARM64</span>
           </a>
         </div>
       </article>
     </div>
 
-    <section class="doc" style="margin-top:22px">
-      <h2 id="mac"><span class="i18n-zh">Mac（Apple 芯片 / Intel · macOS 14 及以上）</span><span class="i18n-en">Mac (Apple Silicon / Intel · macOS 14+)</span></h2>
-      <div class="i18n-zh">
-        <p><strong>目前最省心的版本</strong>，装好后软件内会自动提醒更新。</p>
-        <ol>
-          <li>在上方选择对应芯片的 <code>.dmg</code> 安装包（M 系列选 Apple 芯片版，老款选 Intel 版），打开后把「语阅」拖进「应用程序」。</li>
-          <li>因为语阅是个人免费开源软件、暂未购买苹果商业签名，第一次双击打开时系统会提醒无法验证开发者。请打开「系统设置 → 隐私与安全性」，拉到下面点一次「仍要打开」即可，以后就不再提示。</li>
-        </ol>
-      </div>
-      <div class="i18n-en">
-        <p><strong>Easiest way to try Yuyue today</strong>, with built-in update notices.</p>
-        <ol>
-          <li>Download the <code>.dmg</code> installer for your Mac above and drag Yuyue into Applications.</li>
-          <li>Because Yuyue is an independent free app without a paid Apple developer certificate yet, macOS warns on the very first launch. Open System Settings → Privacy &amp; Security and click Open Anyway once.</li>
-        </ol>
-      </div>
+    <div class="doc-spread" style="margin-top:36px;padding-top:34px;border-top:0.5px solid var(--line)">
+      <aside class="doc-aside">
+        <div class="chapter-folio"><span><span class="i18n-zh">安装说明</span><span class="i18n-zh-hant">安裝說明</span><span class="i18n-en">GUIDE</span></span></div>
+        <h2 style="font-size:22px;margin:0 0 10px;font-weight:720;letter-spacing:-0.02em">
+          <span class="i18n-zh">分平台安装步骤</span><span class="i18n-zh-hant">分平台安裝步驟</span><span class="i18n-en">Platform instructions</span>
+        </h2>
+        <nav class="doc-jump" data-aria-zh="跳转至平台说明" data-aria-zh-hant="跳轉至平台說明" data-aria-en="Jump to platform">
+          <a href="#mac">Mac · macOS 14+</a>
+          <a href="#android">Android · 8.0+</a>
+          <a href="#ios">iPhone &amp; iPad · 17+</a>
+          <a href="#windows">Windows · 10 / 11</a>
+        </nav>
+      </aside>
 
-      <h2 id="android"><span class="i18n-zh">Android（Android 8.0 及以上）</span><span class="i18n-en">Android (Android 8.0+)</span></h2>
-      <p class="i18n-zh"><strong>同样非常顺手</strong>。绝大多数现代手机与平板直接下载体积更小的 <code>arm64-v8a</code> 安装包即可；老款 32 位设备或部分墨水屏可选「通用版」（或在 Releases 附件中下载 <code>armeabi-v7a</code> 单架构包）。在系统提示时允许来自浏览器或文件管理器的安装，后续新版会在应用内按本机架构自动提醒更新。</p>
-      <p class="i18n-en"><strong>Quick to install</strong>. Pick the smaller <code>arm64-v8a</code> APK on almost all modern phones and tablets, or the Universal APK (or <code>armeabi-v7a</code> from Releases) on older 32-bit devices. Allow installation when prompted, and future in-app updates will automatically fetch the right ABI.</p>
+      <div class="doc-main">
+        <section class="doc" style="margin-top:0">
+          <h2 id="mac" style="margin-top:0"><span class="i18n-zh">Mac（Apple 芯片 / Intel · macOS 14 及以上）</span><span class="i18n-zh-hant">Mac（Apple 晶片 / Intel · macOS 14 及以上）</span><span class="i18n-en">Mac (Apple Silicon / Intel · macOS 14+)</span></h2>
+          <div class="i18n-zh">
+            <p><strong>目前最省心的版本</strong>，装好后软件内会自动提醒更新。</p>
+            <ol>
+              <li>在上方选择对应芯片的 <code>.dmg</code> 安装包（M 系列选 Apple 芯片版，老款选 Intel 版），打开后把「语阅」拖进「应用程序」。</li>
+              <li>因为语阅是个人免费开源软件、暂未购买苹果商业签名，第一次双击打开时系统会提醒无法验证开发者。请打开「系统设置 → 隐私与安全性」，拉到下面点一次「仍要打开」即可，以后就不再提示。</li>
+            </ol>
+          </div>
+          <div class="i18n-zh-hant">
+            <p><strong>目前最省心的版本</strong>，裝好後軟體內會自動提醒更新。</p>
+            <ol>
+              <li>在上方選擇對應晶片的 <code>.dmg</code> 安裝檔（M 系列選 Apple 晶片版，舊款選 Intel 版），開啟後把「語閱」拖入「應用程式」。</li>
+              <li>因為語閱是個人免費開源軟體、暫未購買蘋果商業簽名，第一次連按兩下開啟時系統會提醒無法驗證開發者。請開啟「系統設定 → 隱私與安全性」，拉到下面點一次「強制打開」即可，以後就不再提示。</li>
+            </ol>
+          </div>
+          <div class="i18n-en">
+            <p><strong>Easiest way to try Yuyue today</strong>, with built-in update notices.</p>
+            <ol>
+              <li>Download the <code>.dmg</code> installer for your Mac above and drag Yuyue into Applications.</li>
+              <li>Because Yuyue is an independent free app without a paid Apple developer certificate yet, macOS warns on the very first launch. Open System Settings → Privacy &amp; Security and click Open Anyway once.</li>
+            </ol>
+          </div>
 
-      <h2 id="ios"><span class="i18n-zh">iPhone &amp; iPad（iOS / iPadOS 17 及以上）</span><span class="i18n-en">iPhone &amp; iPad (iOS / iPadOS 17+)</span></h2>
-      <div class="i18n-zh">
-        <p>语阅暂未上架 App Store，目前提供未签名 <code>.ipa</code> 安装包（<a href="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-ios-unsigned.ipa" data-dl-cn="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-ios-unsigned.ipa" data-dl-gh="https://github.com/inokoru/yuyue/releases/latest/download/Yuyue-ios-unsigned.ipa">直链下载 .ipa</a>），适合熟悉侧载的朋友配合电脑使用 <a href="https://github.com/claration/Impactor" target="_blank" rel="noopener">Impactor</a> 用自己的 Apple ID 签名安装：</p>
-        <ul>
-          <li>免费 Apple ID 签名的应用每 <b>7 天</b>需要重新续签一次；</li>
-          <li>需在手机设置里开启开发者模式，并连接电脑操作；</li>
-          <li>建议搭配备用 Apple ID 使用。等正式上架商店的准备工作完成后，就可以一键安装。</li>
-        </ul>
-      </div>
-      <div class="i18n-en">
-        <p>Yuyue is not on the App Store yet. If you’re comfortable with sideloading, you can install the unsigned <code>.ipa</code> with your own Apple ID using <a href="https://github.com/claration/Impactor" target="_blank" rel="noopener">Impactor</a>:</p>
-        <ul>
-          <li>Free Apple ID signatures expire every <b>7 days</b> and require re-signing;</li>
-          <li>Requires Developer Mode and a computer; using a secondary Apple ID is recommended.</li>
-        </ul>
-      </div>
+          <h2 id="android"><span class="i18n-zh">Android（Android 8.0 及以上）</span><span class="i18n-zh-hant">Android（Android 8.0 及以上）</span><span class="i18n-en">Android (Android 8.0+)</span></h2>
+          <p class="i18n-zh"><strong>同样非常顺手</strong>。绝大多数现代手机与平板直接下载体积更小的 <code>arm64-v8a</code> 安装包即可；老款 32 位设备或部分墨水屏可选「通用版」（或在 Releases 附件中下载 <code>armeabi-v7a</code> 单架构包）。在系统提示时允许来自浏览器或文件管理器的安装，后续新版会在应用内按本机架构自动提醒更新。</p><p class="i18n-zh-hant"><strong>同樣非常順手</strong>。絕大多數現代手機與平板直接下載體積更小的 <code>arm64-v8a</code> 安裝檔即可；老款 32 位裝置或部分墨水螢幕可選「通用版」（或在 Releases 附件中下載 <code>armeabi-v7a</code> 單架構包）。在系統提示時允許來自瀏覽器或檔案管理員的安裝，後續新版會在應用內按本機架構自動提醒更新。</p>
+          <p class="i18n-en"><strong>Quick to install</strong>. Pick the smaller <code>arm64-v8a</code> APK on almost all modern phones and tablets, or the Universal APK (or <code>armeabi-v7a</code> from Releases) on older 32-bit devices. Allow installation when prompted, and future in-app updates will automatically fetch the right ABI.</p>
 
-      <h2 id="windows"><span class="i18n-zh">Windows（x64 / ARM64 · Windows 10 1809 及以上 / Windows 11）</span><span class="i18n-en">Windows (x64 / ARM64 · Windows 10 1809+ / Windows 11)</span></h2>
-      <div class="i18n-zh">
-        <p><strong>开箱即用</strong>，完整支持书架、排版、自定义翻页音效、离线/在线语音、播客、有声书与跨端同步。</p>
-        <ol>
-          <li>点击上方下载 x64 <code>.exe</code> 安装包并双击运行（默认按当前用户安装，可选关联 <code>.epub</code> / <code>.mobi</code> / <code>.azw3</code> / <code>.pdf</code> / <code>.m4b</code>）；如需绿色免安装 <code>.zip</code> 或 ARM64 版本，请在 Releases 页面对应版本的附件列表中获取。</li>
-          <li>因暂未购买商业代码签名证书，首次运行若遇 Windows Defender SmartScreen 提示，点「更多信息 → 仍要运行」即可；装好后软件内会直接提醒更新并支持校验下载。</li>
-        </ol>
-        <p>Linux 桌面版将在后续版本跟进，规划见 <a href="/roadmap/">未来计划</a>。</p>
-      </div>
-      <div class="i18n-en">
-        <p><strong>Ready to use</strong>, bringing library, typography, custom page-turn sounds, offline &amp; online voices, podcasts, audiobooks, and cross-device sync.</p>
-        <ol>
-          <li>Download and run the x64 <code>.exe</code> installer above (installs per-user with optional file associations); portable <code>.zip</code> and ARM64 packages are also available on the Releases page.</li>
-          <li>Because Yuyue is not signed with a paid code-signing certificate yet, if Windows Defender SmartScreen appears on first launch, click More info → Run anyway. Future updates notify inside the app with SHA-256 verification.</li>
-        </ol>
-        <p>Linux desktop support is planned next—follow along on our <a href="/roadmap/">Roadmap</a>.</p>
-      </div>
-    </section>
+          <h2 id="ios"><span class="i18n-zh">iPhone &amp; iPad（iOS / iPadOS 17 及以上）</span><span class="i18n-zh-hant">iPhone &amp; iPad（iOS / iPadOS 17 及以上）</span><span class="i18n-en">iPhone &amp; iPad (iOS / iPadOS 17+)</span></h2>
+          <div class="i18n-zh">
+            <p>语阅暂未上架 App Store，目前提供未签名 <code>.ipa</code> 安装包（<a href="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-ios-unsigned.ipa" data-dl-cn="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-ios-unsigned.ipa" data-dl-gh="https://github.com/inokoru/yuyue/releases/latest/download/Yuyue-ios-unsigned.ipa">直链下载 .ipa</a>），适合熟悉侧载的朋友配合电脑使用 <a href="https://github.com/claration/Impactor" target="_blank" rel="noopener">Impactor</a> 用自己的 Apple ID 签名安装：</p>
+            <ul>
+              <li>免费 Apple ID 签名的应用每 <b>7 天</b>需要重新续签一次；</li>
+              <li>需在手机设置里开启开发者模式，并连接电脑操作；</li>
+              <li>建议搭配备用 Apple ID 使用。等正式上架商店的准备工作完成后，就可以一键安装。</li>
+            </ul>
+          </div>
+          <div class="i18n-zh-hant">
+            <p>語閱暫未上架 App Store，目前提供未簽名 <code>.ipa</code> 安裝檔（<a href="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-ios-unsigned.ipa" data-dl-cn="https://cnb.cool/inokoru/yuyue/-/releases/latest/download/Yuyue-ios-unsigned.ipa" data-dl-gh="https://github.com/inokoru/yuyue/releases/latest/download/Yuyue-ios-unsigned.ipa">直連下載 .ipa</a>），適合熟悉側載的朋友配合電腦使用 <a href="https://github.com/claration/Impactor" target="_blank" rel="noopener">Impactor</a> 用自己的 Apple ID 簽名安裝：</p>
+            <ul>
+              <li>免費 Apple ID 簽名的應用每 <b>7 天</b>需要重新續簽一次；</li>
+              <li>需在手機設定裡開啟開發者模式，並連接電腦操作；</li>
+              <li>建議搭配備用 Apple ID 使用。等正式上架商店的準備工作完成後，就可以一鍵安裝。</li>
+            </ul>
+          </div>
+          <div class="i18n-en">
+            <p>Yuyue is not on the App Store yet. If you’re comfortable with sideloading, you can install the unsigned <code>.ipa</code> with your own Apple ID using <a href="https://github.com/claration/Impactor" target="_blank" rel="noopener">Impactor</a>:</p>
+            <ul>
+              <li>Free Apple ID signatures expire every <b>7 days</b> and require re-signing;</li>
+              <li>Requires Developer Mode and a computer; using a secondary Apple ID is recommended.</li>
+            </ul>
+          </div>
 
-    <!-- Tucked cleanly away for developers so normal readers stay focused -->
-    <div class="faq-list" style="margin-top:24px">
-      <details class="faq-item">
-        <summary>
-          <span><span class="i18n-zh">给开发者：从源码自行构建</span><span class="i18n-en">For developers: Build from source</span></span>
-          <span class="faq-plus" aria-hidden="true">+</span>
-        </summary>
-        <div class="faq-body">
-          <p class="i18n-zh">需要 Rust、Node、pnpm；Apple 端另需 Xcode 与 XcodeGen，Android 端另需 Android SDK 与 NDK，Windows 端另需 .NET 8 SDK 与 Windows App SDK。</p>
-          <p class="i18n-en">Requires Rust, Node, and pnpm; Apple builds require Xcode &amp; XcodeGen; Android requires Android SDK &amp; NDK; Windows requires .NET 8 SDK &amp; Windows App SDK.</p>
-          <div class="code-box">
-            <button type="button" class="copy-btn" data-copy><span class="i18n-zh">复制</span><span class="i18n-en">Copy</span></button>
+          <h2 id="windows"><span class="i18n-zh">Windows（x64 / ARM64 · Windows 10 1809 及以上 / Windows 11）</span><span class="i18n-zh-hant">Windows（x64 / ARM64 · Windows 10 1809 及以上 / Windows 11）</span><span class="i18n-en">Windows (x64 / ARM64 · Windows 10 1809+ / Windows 11)</span></h2>
+          <div class="i18n-zh">
+            <p><strong>开箱即用</strong>，完整支持书架、排版、自定义翻页音效、离线/在线语音、播客、有声书与跨端同步。</p>
+            <ol>
+              <li>点击上方下载 x64 <code>.exe</code> 安装包并双击运行（默认按当前用户安装，可选关联 <code>.epub</code> / <code>.mobi</code> / <code>.azw3</code> / <code>.pdf</code> / <code>.m4b</code>）；如需绿色免安装 <code>.zip</code> 或 ARM64 版本，请在 Releases 页面对应版本的附件列表中获取。</li>
+              <li>因暂未购买商业代码签名证书，首次运行若遇 Windows Defender SmartScreen 提示，点「更多信息 → 仍要运行」即可；装好后软件内会直接提醒更新并支持校验下载。</li>
+            </ol>
+            <p>Linux 桌面版将在后续版本跟进，规划见 <a href="/roadmap/">未来计划</a>。</p>
+          </div>
+          <div class="i18n-zh-hant">
+            <p><strong>開箱即用</strong>，完整支援書架、排版、自訂翻頁音效、離線/線上語音、播客、有聲書與跨端同步。</p>
+            <ol>
+              <li>點擊上方下載 x64 <code>.exe</code> 安裝檔並連按兩下執行（預設按目前使用者安裝，可選關聯 <code>.epub</code> / <code>.mobi</code> / <code>.azw3</code> / <code>.pdf</code> / <code>.m4b</code>）；如需免安裝可攜 <code>.zip</code> 或 ARM64 版本，請在 Releases 頁面對應版本的附件列表中獲取。</li>
+              <li>因暫未購買商業程式碼簽章證書，首次執行若遇 Windows Defender SmartScreen 提示，點「更多資訊 → 仍要執行」即可；裝好後軟體內會直接提醒更新並支援驗證下載。</li>
+            </ol>
+            <p>Linux 桌面版將在後續版本跟進，規劃見 <a href="/roadmap/">未來計畫</a>。</p>
+          </div>
+          <div class="i18n-en">
+            <p><strong>Ready to use</strong>, bringing library, typography, custom page-turn sounds, offline &amp; online voices, podcasts, audiobooks, and cross-device sync.</p>
+            <ol>
+              <li>Download and run the x64 <code>.exe</code> installer above (installs per-user with optional file associations); portable <code>.zip</code> and ARM64 packages are also available on the Releases page.</li>
+              <li>Because Yuyue is not signed with a paid code-signing certificate yet, if Windows Defender SmartScreen appears on first launch, click More info → Run anyway. Future updates notify inside the app with SHA-256 verification.</li>
+            </ol>
+            <p>Linux desktop support is planned next—follow along on our <a href="/roadmap/">Roadmap</a>.</p>
+          </div>
+        </section>
+
+        <!-- Tucked cleanly away for developers so normal readers stay focused -->
+        <div class="faq-list" style="margin-top:24px">
+          <details class="faq-item">
+            <summary>
+              <span><span class="i18n-zh">给开发者：从源码自行构建</span><span class="i18n-zh-hant">給開發者：從原始碼自行建置</span><span class="i18n-en">For developers: Build from source</span></span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </summary>
+            <div class="faq-body">
+              <p class="i18n-zh">需要 Rust、Node、pnpm；Apple 端另需 Xcode 与 XcodeGen，Android 端另需 Android SDK 与 NDK，Windows 端另需 .NET 8 SDK 与 Windows App SDK。</p><p class="i18n-zh-hant">需要 Rust、Node、pnpm；Apple 端另需 Xcode 與 XcodeGen，Android 端另需 Android SDK 與 NDK，Windows 端另需 .NET 8 SDK 與 Windows App SDK。</p>
+              <p class="i18n-en">Requires Rust, Node, and pnpm; Apple builds require Xcode &amp; XcodeGen; Android requires Android SDK &amp; NDK; Windows requires .NET 8 SDK &amp; Windows App SDK.</p>
+              <div class="code-box">
+                <button type="button" class="copy-btn" data-copy><span class="i18n-zh">复制</span><span class="i18n-zh-hant">複製</span><span class="i18n-en">Copy</span></button>
 <pre class="i18n-zh">git clone https://cnb.cool/inokoru/yuyue.git
+cd yuyue
+(cd reader &amp;&amp; pnpm install &amp;&amp; pnpm build)
+apple/build-core.sh &amp;&amp; (cd apple &amp;&amp; xcodegen)
+android/build-core.sh &amp;&amp; (cd android &amp;&amp; ./gradlew assembleDebug)
+# Windows PowerShell:
+pwsh windows/build-core.ps1 -Debug
+dotnet build windows/Yuyue/Yuyue.csproj -p:Platform=x64</pre>
+<pre class="i18n-zh-hant">git clone https://github.com/inokoru/yuyue.git
 cd yuyue
 (cd reader &amp;&amp; pnpm install &amp;&amp; pnpm build)
 apple/build-core.sh &amp;&amp; (cd apple &amp;&amp; xcodegen)
@@ -284,25 +355,27 @@ android/build-core.sh &amp;&amp; (cd android &amp;&amp; ./gradlew assembleDebug)
 # Windows PowerShell:
 pwsh windows/build-core.ps1 -Debug
 dotnet build windows/Yuyue/Yuyue.csproj -p:Platform=x64</pre>
-          </div>
+              </div>
+            </div>
+          </details>
         </div>
-      </details>
+      </div>
     </div>
   </main>
 
   <footer class="site-footer">
-    <div class="col">
+    <div class="spread">
       <div class="footer-meta" style="margin-top:0;padding-top:0;border-top:none">
-        <span>© 2026 <span class="i18n-zh">语阅 Yuyue</span><span class="i18n-en">Yuyue 语阅</span></span>
+        <span>© 2026 <span class="i18n-zh">语阅 Yuyue</span><span class="i18n-zh-hant">語閱 Yuyue</span><span class="i18n-en">Yuyue 语阅</span></span>
         <span style="display:flex;gap:16px">
-          <a href="/"><span class="i18n-zh">首页</span><span class="i18n-en">Home</span></a>
-          <a href="/support/"><span class="i18n-zh">帮助</span><span class="i18n-en">Support</span></a>
-          <a href="/privacy/"><span class="i18n-zh">隐私</span><span class="i18n-en">Privacy</span></a>
+          <a href="/"><span class="i18n-zh">首页</span><span class="i18n-zh-hant">首頁</span><span class="i18n-en">Home</span></a>
+          <a href="/support/"><span class="i18n-zh">帮助</span><span class="i18n-zh-hant">幫助</span><span class="i18n-en">Support</span></a>
+          <a href="/privacy/"><span class="i18n-zh">隐私</span><span class="i18n-zh-hant">隱私</span><span class="i18n-en">Privacy</span></a>
         </span>
       </div>
     </div>
   </footer>
 
-  <script src="/site.js?v=20261129b" defer></script>
+  <script src="/site.js?v=20261202c" defer></script>
 </body>
 </html>

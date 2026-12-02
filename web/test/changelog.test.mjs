@@ -501,7 +501,7 @@ test('successful fetch replaces the shell with rendered releases and updates the
   assert.equal(ok, true);
 
   const versions = document.querySelectorAll('section[data-release] .release-ver').map((el) => el.textContent.replace(/\s+/g, ''));
-  assert.deepEqual(versions, ['0.1.9最新Latest', '0.1.8']);
+  assert.deepEqual(versions, ['0.1.9最新最新Latest', '0.1.8']);
   assert.equal(document.querySelector('.release-latest'), document.querySelector('section[data-release] .release-latest'));
   assert.equal(document.querySelectorAll('section[data-release]').length, 2);
   assert.equal(document.querySelector('[data-changelog-status]'), null);
@@ -591,4 +591,29 @@ test('does not request CNB from the browser changelog loader', async () => {
   for (const url of api.CHANGELOG_SOURCES) {
     assert.doesNotMatch(url, /cnb\.cool/i);
   }
+});
+
+test('supports optional zh-Hant changelog sections and falls back to zh when absent', () => {
+  const md = `## 0.2.0 · 2026-12-02
+
+### zh
+- 简体条目。
+
+### zh-Hant
+- 繁體條目。
+
+### en
+- English item.
+`;
+  const document = createDocument('<div></div>');
+  const { api } = loadChangelogApi(document, failingFetch());
+  const releases = api.parseOfficialChangelog(md);
+  assert.equal(releases.length, 1);
+  assert.deepEqual(releases[0].zhHant, ['繁體條目。']);
+  const html = api.renderChangelogReleases(releases);
+  assert.match(html, /class="i18n-zh-hant">繁體條目。/);
+
+  const fallback = api.parseOfficialChangelog(SAMPLE_MARKDOWN);
+  const fallbackHtml = api.renderChangelogReleases(fallback);
+  assert.match(fallbackHtml, /class="i18n-zh-hant"><strong>词典导入<\/strong>/);
 });
