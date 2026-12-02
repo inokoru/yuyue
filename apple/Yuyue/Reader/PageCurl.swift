@@ -65,16 +65,30 @@ nonisolated struct PageCurlState: Equatable, Sendable {
     let frontEdgeShadowWidth: CGFloat
     /// Rigid reflection across the fold axis `(e, h)` mapping corner `f -> a` (determinant `-1`).
     let reflection: CGAffineTransform
+    /// True when curling a two-page book spread around the center spine `x = width / 2`.
+    let twoPage: Bool
+    /// Transform mapping the back-page image onto the curled underside (`reflection` for single page,
+    /// orientation-preserving `reflection ∘ M_spine` with `det = +1` for two-page spreads).
+    let backTransform: CGAffineTransform
+    /// Opacity multiplier `[0, 1]` for cylindrical lighting on the curled underside (`1` single-page,
+    /// bell-attenuated to `0` at endpoints in two-page spread so settling onto the left page is seamless).
+    let backLightingOpacity: CGFloat
 }
 
 nonisolated enum PageCurlMath {
     /// Horizontal travel `u = W - ax` at which `foldX = W - 0.625 * u` reaches `0` (exact 1:1 with `1.6 * delta`).
     static let fullTravelFactor: CGFloat = 1.6
+    /// Horizontal travel for two-page spread where right corner `(W, H)` lands on left edge `(0, H)`.
+    static let spreadTravelFactor: CGFloat = 1.0
     /// Fold-ridge multiplier matching the quadratic Bezier peak `d.x = W - 0.625 * u` as `v -> 0+`.
     static let foldRidgeFactor: CGFloat = 0.625
     /// Below this vertical lift (in pt), switch seamlessly to the analytical vertical-cylinder limit
     /// so `h.y`/`j.y` stay bounded and floating-point precision remains exact.
     static let horizontalThreshold: CGFloat = 6.0
+
+    static func travelFactor(twoPage: Bool) -> CGFloat {
+        twoPage ? spreadTravelFactor : fullTravelFactor
+    }
 
     /// Chooses the curl corner from the gesture's vertical start fraction (`startY / height`).
     static func corner(forStartY startY: CGFloat, height: CGFloat) -> PageCurlCorner {
@@ -87,9 +101,16 @@ nonisolated enum PageCurlMath {
 
     /// Graceful natural corner-curl trajectory for tap / keyboard page turns (`progress` in `0...1`).
     /// Starts flat at `(W, H)`, lifts the lower-right corner in a smooth arc, then straightens cleanly
-    /// past the left spine with zero jump at completion.
-    static func tapTouchPoint(progress: CGFloat, width: CGFloat, height: CGFloat) -> CGPoint {
+    /// past the spine with zero jump at completion.
+    static func tapTouchPoint(progress: CGFloat, width: CGFloat, height: CGFloat, twoPage: Bool = false) -> CGPoint {
         let p = min(1, max(0, progress))
+        if twoPage {
+            let u = width * spreadTravelFactor * p
+            let ax = width - u
+            let maxLift = min(height * 0.20, (width * 0.5) * 0.36)
+            let v = sin(p * .pi) * maxLift
+            return CGPoint(x: ax, y: height - v)
+        }
         let u = width * fullTravelFactor * p
         let ax = width - u
         let liftPhase = min(1, p / 0.78)
@@ -99,11 +120,6 @@ nonisolated enum PageCurlMath {
     }
 
     /// Converts an active finger drag into `(touchX, touchY)` in top-left page coordinates.
-    ///
-    /// - Forward drag (`forward == true`): finger moves right-to-left (`delta = startX - currentX >= 0`).
-    ///   At `delta = 0`, `ax = W` (flat); at `delta = W`, `ax = -0.6W` (fully turned, fold ridge tracks 1:1).
-    /// - Backward drag (`forward == false`): finger moves left-to-right (`delta = currentX - startX >= 0`),
-    ///   uncurling the previous page from the left spine (`delta = 0 -> ax = -0.6W`, `delta = W -> ax = W`).
     static func dragTouchPoint(
         startX: CGFloat,
         currentX: CGFloat,
@@ -111,19 +127,19 @@ nonisolated enum PageCurlMath {
         width: CGFloat,
         height: CGFloat,
         forward: Bool,
-        corner: PageCurlCorner
+        corner: PageCurlCorner,
+        twoPage: Bool = false
     ) -> CGPoint {
         guard width > 0, height > 0 else { return CGPoint(x: width, y: height) }
         let rawDelta = forward ? (startX - currentX) : (currentX - startX)
         let progress = min(1, max(0, rawDelta / width))
         let curlFraction = forward ? progress : (1 - progress)
-        let ax = width - width * fullTravelFactor * curlFraction
+        let ax = width - width * travelFactor(twoPage: twoPage) * curlFraction
         let ay: CGFloat
         switch corner {
         case .horizontal:
             ay = height
         case .bottomRight:
-            // Keep finger vertically natural while tapering smoothly near `0` and `1`.
             ay = min(height, max(height * 0.12, currentY))
         case .topRight:
             ay = max(0, min(height * 0.88, currentY))
@@ -137,24 +153,27 @@ nonisolated enum PageCurlMath {
         height: CGFloat,
         touchX: CGFloat,
         touchY: CGFloat,
-        corner: PageCurlCorner
+        corner: PageCurlCorner,
+        twoPage: Bool = false
     ) -> PageCurlState {
         guard width > 1, height > 1 else {
-            return emptyState(width: max(0, width), height: max(0, height), corner: corner, complete: false)
+            return emptyState(width: max(0, width), height: max(0, height), corner: corner, complete: false, twoPage: twoPage)
         }
 
-        let u = min(width * fullTravelFactor, max(0, width - touchX))
-        let progress = min(1, max(0, u / (width * fullTravelFactor)))
+        let spineX: CGFloat = twoPage ? width * 0.5 : 0
+        let maxU = width * travelFactor(twoPage: twoPage)
+        let u = min(maxU, max(0, width - touchX))
+        let progress = min(1, max(0, u / maxU))
 
         if u <= 0.5 {
-            return emptyState(width: width, height: height, corner: corner, complete: false)
+            return emptyState(width: width, height: height, corner: corner, complete: false, twoPage: twoPage)
         }
-        if u >= width * fullTravelFactor - 0.5 {
-            return emptyState(width: width, height: height, corner: corner, complete: true)
+        if u >= maxU - 0.5 {
+            return emptyState(width: width, height: height, corner: corner, complete: true, twoPage: twoPage)
         }
 
         if corner == .horizontal {
-            return solveHorizontal(width: width, height: height, u: u, progress: progress, corner: corner)
+            return solveHorizontal(width: width, height: height, u: u, progress: progress, corner: corner, twoPage: twoPage)
         }
 
         // Mirror `topRight` vertically into `bottomRight` space, solve once, and mirror back.
@@ -162,32 +181,50 @@ nonisolated enum PageCurlMath {
         let localY = flipY ? (height - touchY) : touchY
         let rawV = min(height * 0.90, max(0, height - localY))
 
-        // Spine-bound circle constraint: keeps bottom Bezier base `c.x >= 0` while `u < 4/3 * W`,
-        // and smoothly straightens `v -> 0` as the sheet turns past the spine (`u -> 4/3 * W`).
-        let spineLimit = (4.0 / 3.0) * width
+        // Spine-bound circle constraint:
+        // - Single page: keeps `c.x >= 0` while `u < 4/3 * W`.
+        // - Two-page spread: radius-`S` semicircle around center spine `(S, H)` (`u^2 + v^2 <= W * u`),
+        //   keeping the turning leaf bound to the center spine (`e.x >= S`).
+        let spineLimit: CGFloat = twoPage ? width : (4.0 / 3.0) * width
         let maxV: CGFloat = u < spineLimit ? sqrt(max(0, u * (spineLimit - u))) * 0.96 : 0
         let v = min(rawV, maxV)
 
-        if v < horizontalThreshold {
-            return solveHorizontal(width: width, height: height, u: u, progress: progress, corner: corner)
+        // Only switch to the vertical-cylinder limit when the curl is virtually horizontal
+        // so tap turns never snap between a full-height vertical strip and a corner curl at endpoints.
+        if v < 0.5 || (u > 40 && v / u < 0.0025) {
+            return solveHorizontal(width: width, height: height, u: u, progress: progress, corner: corner, twoPage: twoPage)
         }
 
         let f = CGPoint(x: width, y: height)
         let a = CGPoint(x: width - u, y: height - v)
         let g = CGPoint(x: (a.x + f.x) * 0.5, y: (a.y + f.y) * 0.5)
 
-        let dxFG = max(0.5, f.x - g.x)
-        let dyFG = max(0.5, f.y - g.y)
-        let e = CGPoint(x: g.x - (dyFG * dyFG) / dxFG, y: f.y)
+        let dxFG = max(0.25, f.x - g.x)
+        let dyFG = max(0.25, f.y - g.y)
+        let rawEX = g.x - (dyFG * dyFG) / dxFG
+        let e = CGPoint(x: twoPage ? max(spineX, rawEX) : rawEX, y: f.y)
         let h = CGPoint(x: f.x, y: g.y - (dxFG * dxFG) / dyFG)
-        let c = CGPoint(x: e.x - (f.x - e.x) * 0.5, y: f.y)
-        let j = CGPoint(x: f.x, y: h.y - (f.y - h.y) * 0.5)
 
-        let b = intersect(a, e, c, j) ?? CGPoint(x: (a.x + e.x) * 0.5, y: (a.y + e.y) * 0.5)
-        let k = intersect(a, h, c, j) ?? CGPoint(x: (a.x + h.x) * 0.5, y: (a.y + h.y) * 0.5)
+        let edgeSpan = max(0.5, f.x - e.x)
+        let lambda: CGFloat = twoPage ? min(0.5, max(0, e.x - spineX) / edgeSpan) : 0.5
+        let c = CGPoint(x: e.x - edgeSpan * lambda, y: f.y)
+        let j = CGPoint(x: f.x, y: h.y - (f.y - h.y) * lambda)
 
-        let d = CGPoint(x: (c.x + 2 * e.x + b.x) * 0.25, y: (c.y + 2 * e.y + b.y) * 0.25)
-        let i = CGPoint(x: (j.x + 2 * h.x + k.x) * 0.25, y: (j.y + 2 * h.y + k.y) * 0.25)
+        let b: CGPoint
+        let k: CGPoint
+        let d: CGPoint
+        let i: CGPoint
+        if lambda <= 0.002 {
+            b = e
+            k = h
+            d = e
+            i = h
+        } else {
+            b = intersect(a, e, c, j) ?? CGPoint(x: (a.x + e.x) * 0.5, y: (a.y + e.y) * 0.5)
+            k = intersect(a, h, c, j) ?? CGPoint(x: (a.x + h.x) * 0.5, y: (a.y + h.y) * 0.5)
+            d = CGPoint(x: (c.x + 2 * e.x + b.x) * 0.25, y: (c.y + 2 * e.y + b.y) * 0.25)
+            i = CGPoint(x: (j.x + 2 * h.x + k.x) * 0.25, y: (j.y + 2 * h.y + k.y) * 0.25)
+        }
 
         let mapPt: (CGPoint) -> CGPoint = { pt in
             flipY ? CGPoint(x: pt.x, y: height - pt.y) : pt
@@ -203,12 +240,18 @@ nonisolated enum PageCurlMath {
         let normal = CGVector(dx: nx, dy: ny)
 
         let reflection = makeReflection(through: mg, normal: normal)
+        let backTransform = twoPage ? composeWithSpineMirror(reflection, width: width) : reflection
         let ridgeAnchor = projectCenterOntoLine(point: md, normal: normal, width: width, height: height)
         let flapDepth = max(4, (md.x - ma.x) * nx + (md.y - ma.y) * ny)
 
         let bell = sin(progress * .pi)
-        let castShadowWidth = min(56, max(14, flapDepth * 0.42)) * (0.45 + 0.55 * bell)
-        let frontEdgeShadowWidth = min(18, max(6, flapDepth * 0.16)) * (0.4 + 0.6 * bell)
+        let castShadowWidth: CGFloat = twoPage
+            ? min(48, max(10, flapDepth * 0.42)) * bell
+            : min(56, max(14, flapDepth * 0.42)) * (0.45 + 0.55 * bell)
+        let frontEdgeShadowWidth: CGFloat = twoPage
+            ? min(16, max(5, flapDepth * 0.16)) * bell
+            : min(18, max(6, flapDepth * 0.16)) * (0.4 + 0.6 * bell)
+        let backLightingOpacity: CGFloat = twoPage ? min(1, bell * 1.45) : 1
 
         return PageCurlState(
             width: width,
@@ -226,7 +269,10 @@ nonisolated enum PageCurlMath {
             flapDepth: flapDepth,
             castShadowWidth: castShadowWidth,
             frontEdgeShadowWidth: frontEdgeShadowWidth,
-            reflection: reflection
+            reflection: reflection,
+            twoPage: twoPage,
+            backTransform: backTransform,
+            backLightingOpacity: backLightingOpacity
         )
     }
 
@@ -235,17 +281,31 @@ nonisolated enum PageCurlMath {
         height: CGFloat,
         u: CGFloat,
         progress: CGFloat,
-        corner: PageCurlCorner
+        corner: PageCurlCorner,
+        twoPage: Bool
     ) -> PageCurlState {
-        let foldX = max(0, min(width, width - foldRidgeFactor * u))
-        let backLeftX = width - u
         let axisX = width - 0.5 * u
+        let backLeftX = width - u
+        let foldX: CGFloat
+        if twoPage {
+            let spineX = width * 0.5
+            let deltaC = min(0.25 * u, max(0, axisX - spineX))
+            foldX = max(spineX, min(width, axisX - 0.5 * deltaC))
+        } else {
+            foldX = max(0, min(width, width - foldRidgeFactor * u))
+        }
         let normal = CGVector(dx: 1, dy: 0)
         let reflection = makeReflection(through: CGPoint(x: axisX, y: height * 0.5), normal: normal)
+        let backTransform = twoPage ? composeWithSpineMirror(reflection, width: width) : reflection
         let flapDepth = max(4, foldX - backLeftX)
         let bell = sin(progress * .pi)
-        let castShadowWidth = min(52, max(14, flapDepth * 0.42)) * (0.45 + 0.55 * bell)
-        let frontEdgeShadowWidth = min(16, max(6, flapDepth * 0.16)) * (0.4 + 0.6 * bell)
+        let castShadowWidth: CGFloat = twoPage
+            ? min(46, max(10, flapDepth * 0.42)) * bell
+            : min(52, max(14, flapDepth * 0.42)) * (0.45 + 0.55 * bell)
+        let frontEdgeShadowWidth: CGFloat = twoPage
+            ? min(15, max(5, flapDepth * 0.16)) * bell
+            : min(16, max(6, flapDepth * 0.16)) * (0.4 + 0.6 * bell)
+        let backLightingOpacity: CGFloat = twoPage ? min(1, bell * 1.45) : 1
         let anchor = CGPoint(x: foldX, y: height * 0.5)
         let zero = CGPoint.zero
 
@@ -273,7 +333,10 @@ nonisolated enum PageCurlMath {
             flapDepth: flapDepth,
             castShadowWidth: castShadowWidth,
             frontEdgeShadowWidth: frontEdgeShadowWidth,
-            reflection: reflection
+            reflection: reflection,
+            twoPage: twoPage,
+            backTransform: backTransform,
+            backLightingOpacity: backLightingOpacity
         )
     }
 
@@ -281,9 +344,11 @@ nonisolated enum PageCurlMath {
         width: CGFloat,
         height: CGFloat,
         corner: PageCurlCorner,
-        complete: Bool
+        complete: Bool,
+        twoPage: Bool
     ) -> PageCurlState {
-        let edgeX: CGFloat = complete ? 0 : width
+        let edgeX: CGFloat = complete ? (twoPage ? width * 0.5 : 0) : width
+        let backLeft: CGFloat = complete ? 0 : width
         let z = CGPoint.zero
         return PageCurlState(
             width: width,
@@ -293,18 +358,34 @@ nonisolated enum PageCurlMath {
             isComplete: complete,
             isHorizontal: true,
             progress: complete ? 1 : 0,
-            a: CGPoint(x: edgeX, y: height),
+            a: CGPoint(x: backLeft, y: height),
             b: z, c: z, d: CGPoint(x: edgeX, y: height), e: z,
             f: CGPoint(x: width, y: height),
             g: z, h: z, i: CGPoint(x: edgeX, y: 0), j: z, k: z,
             foldX: edgeX,
-            backLeftX: edgeX,
+            backLeftX: backLeft,
             normal: CGVector(dx: 1, dy: 0),
             ridgeAnchor: CGPoint(x: edgeX, y: height * 0.5),
             flapDepth: 0,
             castShadowWidth: 0,
             frontEdgeShadowWidth: 0,
-            reflection: .identity
+            reflection: .identity,
+            twoPage: twoPage,
+            backTransform: .identity,
+            backLightingOpacity: 0
+        )
+    }
+
+    /// Composes reflection `r` with horizontal mirror across center spine `x = width / 2`,
+    /// yielding an orientation-preserving rigid transform (`det = +1`) for the spread's back page.
+    static func composeWithSpineMirror(_ r: CGAffineTransform, width: CGFloat) -> CGAffineTransform {
+        CGAffineTransform(
+            a: -r.a,
+            b: -r.b,
+            c: r.c,
+            d: r.d,
+            tx: r.a * width + r.tx,
+            ty: r.b * width + r.ty
         )
     }
 
@@ -421,6 +502,7 @@ final class PageCurlView: PlatformView {
 
     private var currentIsDark = false
     private var lastPaperKey: UInt64 = 0
+    private var hasSpreadBackImage = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -502,10 +584,18 @@ final class PageCurlView: PlatformView {
         isHidden = true
     }
 
-    /// Configures the curling page image, optional underneath image, and active paper color.
-    func configure(curlImage: CGImage?, underImage: CGImage?, paperBackground: PlatformColor) {
+    /// Configures the curling page image, optional underneath image, optional spread back image, and active paper color.
+    func configure(
+        curlImage: CGImage?,
+        underImage: CGImage?,
+        paperBackground: PlatformColor,
+        backImage: CGImage? = nil,
+        twoPage: Bool = false
+    ) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+
+        applyPaperPalette(paperBackground)
 
         let scale = displayScale
         frontImageLayer.contentsScale = scale
@@ -513,7 +603,14 @@ final class PageCurlView: PlatformView {
         underImageLayer.contentsScale = scale
 
         frontImageLayer.contents = curlImage
-        backContentLayer.contents = curlImage
+        hasSpreadBackImage = twoPage && backImage != nil
+        if hasSpreadBackImage {
+            backContentLayer.contents = backImage
+            backContentLayer.opacity = 1.0
+        } else {
+            backContentLayer.contents = curlImage
+            backContentLayer.opacity = currentIsDark ? 0.16 : 0.20
+        }
 
         if let underImage {
             underImageLayer.contents = underImage
@@ -523,17 +620,28 @@ final class PageCurlView: PlatformView {
             underImageLayer.isHidden = true
         }
 
-        applyPaperPalette(paperBackground)
         syncSublayerFrames(to: bounds)
         CATransaction.commit()
     }
 
-    /// Updates only the curling page's image (used when an async backward snapshot arrives mid-drag).
+    /// Updates only the curling page's front image (used when an async backward snapshot arrives mid-drag).
     func updateCurlImage(_ image: CGImage) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         frontImageLayer.contents = image
+        if !hasSpreadBackImage {
+            backContentLayer.contents = image
+        }
+        CATransaction.commit()
+    }
+
+    /// Updates the two-page spread's reverse-side image (`B_L`) when an async forward snapshot arrives mid-drag.
+    func updateBackImage(_ image: CGImage) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        hasSpreadBackImage = true
         backContentLayer.contents = image
+        backContentLayer.opacity = 1.0
         CATransaction.commit()
     }
 
@@ -601,11 +709,13 @@ final class PageCurlView: PlatformView {
             }
             frontEdgeShadow2.isHidden = true
         } else {
+            let center = CGPoint(x: state.width * 0.5, y: state.height * 0.5)
             positionEdgeShadow(
                 frontEdgeShadow1,
                 from: state.a,
                 to: state.b,
                 awayFrom: state.f,
+                viewportCenter: center,
                 width: state.frontEdgeShadowWidth,
                 span: span
             )
@@ -614,17 +724,20 @@ final class PageCurlView: PlatformView {
                 from: state.a,
                 to: state.k,
                 awayFrom: state.f,
+                viewportCenter: center,
                 width: state.frontEdgeShadowWidth,
                 span: span
             )
         }
 
-        // 4. Curled-back underside: opaque paper base + reflected page content + cylindrical lighting.
+        // 4. Curled-back underside: opaque paper base + next left page (spread) or reflected bleed-through + cylindrical lighting.
         backContainerLayer.isHidden = false
         backMask.path = pathBack
-        backContentLayer.transform = CATransform3DMakeAffineTransform(state.reflection)
+        let backXform = (state.twoPage && hasSpreadBackImage) ? state.backTransform : state.reflection
+        backContentLayer.transform = CATransform3DMakeAffineTransform(backXform)
 
         let backAngle = atan2(-state.normal.dy, -state.normal.dx)
+        backLightingLayer.opacity = Float(state.backLightingOpacity)
         backLightingLayer.transform = CATransform3DIdentity
         backLightingLayer.bounds = CGRect(x: 0, y: 0, width: max(4, state.flapDepth), height: span)
         backLightingLayer.position = state.ridgeAnchor
@@ -637,8 +750,10 @@ final class PageCurlView: PlatformView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         isHidden = true
+        hasSpreadBackImage = false
         frontImageLayer.contents = nil
         backContentLayer.contents = nil
+        backLightingLayer.opacity = 1
         underImageLayer.contents = nil
         underImageLayer.isHidden = true
         CATransaction.commit()
@@ -649,6 +764,7 @@ final class PageCurlView: PlatformView {
         from p0: CGPoint,
         to p1: CGPoint,
         awayFrom corner: CGPoint,
+        viewportCenter: CGPoint,
         width shadowWidth: CGFloat,
         span: CGFloat
     ) {
@@ -666,11 +782,25 @@ final class PageCurlView: PlatformView {
             nx = -nx
             ny = -ny
         }
-        let mid = CGPoint(x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5)
+        // Clamp the shadow strip onto the visible portion of `[p0, p1]` around viewport center so
+        // steep edges (where `k.y` shoots far offscreen) never lose their drop shadow or overhang past `p0`.
+        let ux = dx / len
+        let uy = dy / len
+        let proj = (viewportCenter.x - p0.x) * ux + (viewportCenter.y - p0.y) * uy
+        let halfSpan = span * 0.5
+        let tStart = max(0, proj - halfSpan)
+        let tEnd = min(len, proj + halfSpan)
+        let segLen = tEnd - tStart
+        guard segLen > 1 else {
+            shadow.isHidden = true
+            return
+        }
+        let tMid = (tStart + tEnd) * 0.5
+        let mid = CGPoint(x: p0.x + ux * tMid, y: p0.y + uy * tMid)
         let angle = atan2(ny, nx)
         shadow.isHidden = false
         shadow.transform = CATransform3DIdentity
-        shadow.bounds = CGRect(x: 0, y: 0, width: shadowWidth, height: min(span, len + 24))
+        shadow.bounds = CGRect(x: 0, y: 0, width: shadowWidth, height: segLen)
         shadow.position = mid
         shadow.transform = CATransform3DMakeRotation(angle, 0, 0, 1)
     }

@@ -1179,6 +1179,29 @@ struct WalkthroughRegressionTests {
         #expect(PageCurlMath.solve(width: w, height: h, touchX: tapStart.x, touchY: tapStart.y, corner: .bottomRight).isFlat)
         #expect(!PageCurlMath.solve(width: w, height: h, touchX: tapMid.x, touchY: tapMid.y, corner: .bottomRight).isHorizontal)
         #expect(PageCurlMath.solve(width: w, height: h, touchX: tapEnd.x, touchY: tapEnd.y, corner: .bottomRight).isComplete)
+
+        // Two-page book spread turns only the right leaf around center spine `W / 2` with unmirrored back page (det == +1).
+        let sw: CGFloat = 1200
+        let sh: CGFloat = 800
+        let spineX = sw * 0.5
+        let spreadEnd = PageCurlMath.tapTouchPoint(progress: 1, width: sw, height: sh, twoPage: true)
+        let spreadDone = PageCurlMath.solve(width: sw, height: sh, touchX: spreadEnd.x, touchY: spreadEnd.y, corner: .bottomRight, twoPage: true)
+        #expect(spreadDone.isComplete)
+        #expect(abs(spreadDone.foldX - spineX) < 0.01)
+        #expect(abs(spreadDone.backLeftX) < 0.01)
+
+        for p: CGFloat in [0.08, 0.25, 0.50, 0.72, 0.90, 0.98] {
+            let pt = PageCurlMath.tapTouchPoint(progress: p, width: sw, height: sh, twoPage: true)
+            let st = PageCurlMath.solve(width: sw, height: sh, touchX: pt.x, touchY: pt.y, corner: .bottomRight, twoPage: true)
+            #expect(st.twoPage)
+            #expect(st.foldX >= spineX - 0.01)
+            #expect(st.e.x >= spineX - 0.01)
+            if !st.isHorizontal { #expect(st.c.x >= spineX - 0.01) }
+            let bDet = st.backTransform.a * st.backTransform.d - st.backTransform.b * st.backTransform.c
+            #expect(abs(bDet - 1) < 1e-4)
+            let mappedCorner = CGPoint(x: 0, y: sh).applying(st.backTransform)
+            #expect(hypot(mappedCorner.x - st.a.x, mappedCorner.y - st.a.y) < 0.05)
+        }
     }
 
     @MainActor @Test func `shelf filter round-trips storage key and falls back when collection is missing`() {

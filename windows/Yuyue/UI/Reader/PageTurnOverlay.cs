@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
@@ -102,35 +103,55 @@ public sealed class PageTurnOverlay : Grid, IDisposable
     // Realistic page-curl layers (rendered in Z-order: underShadow -> front -> edgeShadows -> back).
     private readonly Canvas _curlHost = new()
     {
-        HorizontalAlignment = HorizontalAlignment.Stretch,
-        VerticalAlignment = VerticalAlignment.Stretch,
+        HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Top,
+        UseLayoutRounding = false,
         Visibility = Visibility.Collapsed,
     };
-    private readonly XamlPath _underShadowPath = new() { Stretch = Stretch.None };
-    private readonly XamlPath _frontPath = new() { Stretch = Stretch.None };
-    private readonly XamlPath _frontEdgeShadow1 = new() { Stretch = Stretch.None };
-    private readonly XamlPath _frontEdgeShadow2 = new() { Stretch = Stretch.None };
-    private readonly XamlPath _backBasePath = new() { Stretch = Stretch.None };
-    private readonly XamlPath _backContentPath = new() { Stretch = Stretch.None };
-    private readonly XamlPath _backLightingPath = new() { Stretch = Stretch.None };
+    private readonly XamlPath _underShadowPath = new() { Stretch = Stretch.None, UseLayoutRounding = false };
+    private readonly XamlPath _frontPath = new() { Stretch = Stretch.None, UseLayoutRounding = false };
+    private readonly XamlPath _frontEdgeShadow1 = new() { Stretch = Stretch.None, UseLayoutRounding = false };
+    private readonly XamlPath _frontEdgeShadow2 = new() { Stretch = Stretch.None, UseLayoutRounding = false };
+    private readonly XamlPath _backBasePath = new() { Stretch = Stretch.None, UseLayoutRounding = false };
+    private readonly XamlPath _backContentPath = new() { Stretch = Stretch.None, UseLayoutRounding = false };
+    private readonly XamlPath _backLightingPath = new() { Stretch = Stretch.None, UseLayoutRounding = false };
 
     private readonly ImageBrush _frontBrush = new() { Stretch = Stretch.Fill };
     private readonly ImageBrush _backContentBrush = new() { Stretch = Stretch.Fill };
     private readonly MatrixTransform _backContentTransform = new();
     private readonly SolidColorBrush _backBaseBrush = new();
     private readonly SolidColorBrush _backRimBrush = new();
+    private readonly LinearGradientBrush _underShadowBrush = new() { MappingMode = BrushMappingMode.Absolute };
+    private readonly LinearGradientBrush _frontEdgeBrush1 = new() { MappingMode = BrushMappingMode.Absolute };
+    private readonly LinearGradientBrush _frontEdgeBrush2 = new() { MappingMode = BrushMappingMode.Absolute };
+    private readonly LinearGradientBrush _backLightingBrush = new() { MappingMode = BrushMappingMode.Absolute };
 
     private ActiveKind _activeKind = ActiveKind.None;
     private bool _forward = true;
+    private bool _twoPage;
+    private bool _hasBackImage;
     private double _durationSec = 0.36;
+    private double _startProgress;
+    private double _currentProgress;
+    private bool _accelerated;
+    private BitmapImage? _destinationImage;
+    private TaskCompletionSource<bool>? _playTcs;
     private double _width;
     private double _height;
     private bool _isDarkPaper;
+    private bool? _gradientPaletteDark;
     private Stopwatch? _clock;
     private bool _renderingHooked;
     private bool _disposed;
 
     public bool IsAnimating => _activeKind is ActiveKind.Cover or ActiveKind.Curl;
+
+    /// <summary>
+    /// Optional callback queried when an animation reaches 100%: when true and a destination snapshot
+    /// is available, the overlay stays seamlessly frozen on the destination page in DWM so the next
+    /// queued rapid page-turn starts with zero re-commit latency and zero flat gap.
+    /// </summary>
+    public Func<bool>? ShouldHoldDestinationOnComplete { get; set; }
 
     public PageTurnOverlay()
     {
@@ -146,12 +167,16 @@ public sealed class PageTurnOverlay : Grid, IDisposable
             Color.FromArgb(20, 0, 0, 0),
             Color.FromArgb(0, 0, 0, 0));
 
+        _underShadowPath.Fill = _underShadowBrush;
         _frontPath.Fill = _frontBrush;
+        _frontEdgeShadow1.Fill = _frontEdgeBrush1;
+        _frontEdgeShadow2.Fill = _frontEdgeBrush2;
         _backBasePath.Fill = _backBaseBrush;
+        _backBasePath.Stroke = _backRimBrush;
+        _backBasePath.StrokeThickness = 0.75;
         _backContentBrush.Transform = _backContentTransform;
         _backContentPath.Fill = _backContentBrush;
-        _backLightingPath.Stroke = _backRimBrush;
-        _backLightingPath.StrokeThickness = 0.75;
+        _backLightingPath.Fill = _backLightingBrush;
 
         _curlHost.Children.Add(_underShadowPath);
         _curlHost.Children.Add(_frontPath);
@@ -197,10 +222,12 @@ public sealed class PageTurnOverlay : Grid, IDisposable
     }
 
     /// <summary>
-    /// Freezes the viewport with <paramref name="underImage"/> so the WebView2 underneath can jump
-    /// backward without any visual flash before the backward Cover/Curl animation begins.
+    /// Freezes the viewport with <paramref name="underImage"/> so the WebView2 underneath can turn
+    /// without any visual flash before the Cover/Curl animation begins. When <paramref name="prepareCurl"/>
+    /// is true (forward Curl), pre-mounts <c>_frontPath</c> with <paramref name="underImage"/> so swapping
+    /// <c>_underImage</c> to the destination page in <see cref="PlayCurl"/> happens invisibly behind it.
     /// </summary>
-    public void Freeze(BitmapImage underImage, double width, double height)
+    public void Freeze(BitmapImage underImage, double width, double height, bool prepareCurl = false)
     {
         if (_disposed || width <= 1 || height <= 1) return;
         UnhookRendering();
@@ -208,12 +235,97 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         _height = height;
         UpdateClip(width, height);
         _activeKind = ActiveKind.Frozen;
-        _underImage.Source = underImage;
+        if (!ReferenceEquals(_underImage.Source, underImage))
+            _underImage.Source = underImage;
         _underImage.Visibility = Visibility.Visible;
         _coverImage.Visibility = Visibility.Collapsed;
         _coverShadow.Visibility = Visibility.Collapsed;
-        _curlHost.Visibility = Visibility.Collapsed;
+        if (prepareCurl)
+        {
+            if (!ReferenceEquals(_frontBrush.ImageSource, underImage))
+                _frontBrush.ImageSource = underImage;
+            _underShadowPath.Visibility = Visibility.Collapsed;
+            _frontEdgeShadow1.Visibility = Visibility.Collapsed;
+            _frontEdgeShadow2.Visibility = Visibility.Collapsed;
+            _backBasePath.Visibility = Visibility.Collapsed;
+            _backContentPath.Visibility = Visibility.Collapsed;
+            _backLightingPath.Visibility = Visibility.Collapsed;
+            _frontPath.Data = BuildRectGeometry(width, height);
+            _frontPath.Visibility = Visibility.Visible;
+            _curlHost.Width = width;
+            _curlHost.Height = height;
+            _curlHost.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _curlHost.Visibility = Visibility.Collapsed;
+        }
         Visibility = Visibility.Visible;
+    }
+
+    /// <summary>
+    /// Freezes the viewport with <paramref name="underImage"/> and waits until XAML + DirectComposition
+    /// have actually committed and presented the opaque overlay to DWM. Without this barrier, calling
+    /// <c>WebView2</c> scroll immediately lets Chromium's independent composition visual present the
+    /// destination page 1-2 frames before XAML's freeze layer appears on screen.
+    /// </summary>
+    public async Task FreezeAndWaitAsync(
+        BitmapImage underImage,
+        double width,
+        double height,
+        bool prepareCurl = false)
+    {
+        bool alreadyPresentingSamePage =
+            Visibility == Visibility.Visible
+            && _underImage.Visibility == Visibility.Visible
+            && ReferenceEquals(_underImage.Source, underImage)
+            && (!prepareCurl || (_curlHost.Visibility == Visibility.Visible
+                && _frontPath.Visibility == Visibility.Visible
+                && ReferenceEquals(_frontBrush.ImageSource, underImage)));
+
+        Freeze(underImage, width, height, prepareCurl);
+        if (_disposed || Visibility != Visibility.Visible || alreadyPresentingSamePage) return;
+        try
+        {
+            UpdateLayout();
+            // Two Rendering ticks guarantee at least one complete post-Rendering XAML layout/raster/DComp
+            // flush has occurred; RequestCommitAsync then waits for DWM to process that batch.
+            await WaitRenderingTicksAsync(2);
+            if (_disposed || _activeKind != ActiveKind.Frozen) return;
+            var visual = ElementCompositionPreview.GetElementVisual(this);
+            await visual.Compositor.RequestCommitAsync().AsTask();
+        }
+        catch { }
+    }
+
+    private static Task WaitRenderingTicksAsync(int ticks)
+    {
+        int remaining = Math.Max(1, ticks);
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<object>? handler = null;
+        handler = (_, _) =>
+        {
+            if (--remaining <= 0)
+            {
+                CompositionTarget.Rendering -= handler;
+                tcs.TrySetResult(true);
+            }
+        };
+        CompositionTarget.Rendering += handler;
+        return Task.WhenAny(tcs.Task, Task.Delay(80));
+    }
+
+    public Task<bool> PlayCoverAsync(
+        bool forward,
+        BitmapImage movingImage,
+        BitmapImage? underImage,
+        double width,
+        double height,
+        double? durationOverrideSec = null,
+        double initialProgress = 0.0)
+    {
+        PlayCover(forward, movingImage, underImage, width, height, durationOverrideSec, initialProgress);
+        return _playTcs?.Task ?? Task.FromResult(false);
     }
 
     public void PlayCover(
@@ -221,7 +333,9 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         BitmapImage movingImage,
         BitmapImage? underImage,
         double width,
-        double height)
+        double height,
+        double? durationOverrideSec = null,
+        double initialProgress = 0.0)
     {
         if (_disposed || width <= 1 || height <= 1)
         {
@@ -229,12 +343,17 @@ public sealed class PageTurnOverlay : Grid, IDisposable
             return;
         }
         UnhookRendering();
+        CompletePlayTcs(completed: false);
         _width = width;
         _height = height;
         UpdateClip(width, height);
         _activeKind = ActiveKind.Cover;
         _forward = forward;
-        _durationSec = 0.25;
+        _durationSec = durationOverrideSec ?? 0.25;
+        _startProgress = Math.Clamp(initialProgress, 0.0, 0.85);
+        _currentProgress = _startProgress;
+        _accelerated = false;
+        _destinationImage = forward ? underImage : movingImage;
 
         _curlHost.Visibility = Visibility.Collapsed;
         if (underImage is not null)
@@ -253,9 +372,26 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         _coverShadow.Visibility = Visibility.Visible;
         Visibility = Visibility.Visible;
 
-        RenderCover(0.0);
+        RenderCover(_startProgress);
+        _playTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _clock = Stopwatch.StartNew();
         HookRendering();
+    }
+
+    public Task<bool> PlayCurlAsync(
+        bool forward,
+        BitmapImage curlImage,
+        BitmapImage? underImage,
+        Color paperBackground,
+        double width,
+        double height,
+        bool twoPage = false,
+        BitmapImage? backImage = null,
+        double? durationOverrideSec = null,
+        double initialProgress = 0.0)
+    {
+        PlayCurl(forward, curlImage, underImage, paperBackground, width, height, twoPage, backImage, durationOverrideSec, initialProgress);
+        return _playTcs?.Task ?? Task.FromResult(false);
     }
 
     public void PlayCurl(
@@ -264,7 +400,11 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         BitmapImage? underImage,
         Color paperBackground,
         double width,
-        double height)
+        double height,
+        bool twoPage = false,
+        BitmapImage? backImage = null,
+        double? durationOverrideSec = null,
+        double initialProgress = 0.0)
     {
         if (_disposed || width <= 1 || height <= 1)
         {
@@ -272,6 +412,7 @@ public sealed class PageTurnOverlay : Grid, IDisposable
             return;
         }
         UnhookRendering();
+        CompletePlayTcs(completed: false);
         _width = width;
         _height = height;
         UpdateClip(width, height);
@@ -279,7 +420,13 @@ public sealed class PageTurnOverlay : Grid, IDisposable
 
         _activeKind = ActiveKind.Curl;
         _forward = forward;
-        _durationSec = 0.36;
+        _twoPage = twoPage;
+        _hasBackImage = twoPage && backImage is not null;
+        _durationSec = durationOverrideSec ?? (twoPage ? 0.38 : 0.36);
+        _startProgress = Math.Clamp(initialProgress, 0.0, 0.85);
+        _currentProgress = _startProgress;
+        _accelerated = false;
+        _destinationImage = forward ? (backImage ?? underImage) : curlImage;
 
         _coverImage.Source = null;
         _coverImage.Visibility = Visibility.Collapsed;
@@ -287,7 +434,8 @@ public sealed class PageTurnOverlay : Grid, IDisposable
 
         if (underImage is not null)
         {
-            _underImage.Source = underImage;
+            if (!ReferenceEquals(_underImage.Source, underImage))
+                _underImage.Source = underImage;
             _underImage.Visibility = Visibility.Visible;
         }
         else
@@ -296,16 +444,43 @@ public sealed class PageTurnOverlay : Grid, IDisposable
             _underImage.Visibility = Visibility.Collapsed;
         }
 
-        _frontBrush.ImageSource = curlImage;
-        _backContentBrush.ImageSource = curlImage;
+        if (!ReferenceEquals(_frontBrush.ImageSource, curlImage))
+            _frontBrush.ImageSource = curlImage;
+        if (_hasBackImage)
+        {
+            if (!ReferenceEquals(_backContentBrush.ImageSource, backImage))
+                _backContentBrush.ImageSource = backImage;
+            _backContentBrush.Opacity = 1.0;
+        }
+        else
+        {
+            if (!ReferenceEquals(_backContentBrush.ImageSource, curlImage))
+                _backContentBrush.ImageSource = curlImage;
+            _backContentBrush.Opacity = _isDarkPaper ? 0.16 : 0.20;
+        }
         _curlHost.Width = width;
         _curlHost.Height = height;
         _curlHost.Visibility = Visibility.Visible;
         Visibility = Visibility.Visible;
 
-        RenderCurl(forward ? 0.0 : 1.0);
+        RenderCurl(forward ? _startProgress : (1.0 - _startProgress));
+        _playTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _clock = Stopwatch.StartNew();
         HookRendering();
+    }
+
+    /// <summary>
+    /// Smoothly accelerates an in-flight Cover/Curl animation from its exact current progress
+    /// so rapid consecutive page turns whip cleanly across the spine ("哗—哗—哗") instead of
+    /// cutting flat mid-curl.
+    /// </summary>
+    public void AccelerateToFinish(double maxRemainingSec = 0.085)
+    {
+        if (!IsAnimating || _clock is null || _currentProgress >= 0.98) return;
+        _startProgress = _currentProgress;
+        _durationSec = Math.Max(0.048, maxRemainingSec * (1.0 - _currentProgress));
+        _accelerated = true;
+        _clock.Restart();
     }
 
     public void Cancel()
@@ -313,6 +488,13 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         UnhookRendering();
         _clock = null;
         _activeKind = ActiveKind.None;
+        _twoPage = false;
+        _hasBackImage = false;
+        _startProgress = 0.0;
+        _currentProgress = 0.0;
+        _accelerated = false;
+        _destinationImage = null;
+        _backLightingPath.Opacity = 1.0;
         Visibility = Visibility.Collapsed;
         _underImage.Source = null;
         _underImage.Visibility = Visibility.Collapsed;
@@ -329,6 +511,14 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         _backBasePath.Data = null;
         _backContentPath.Data = null;
         _backLightingPath.Data = null;
+        CompletePlayTcs(completed: false);
+    }
+
+    private void CompletePlayTcs(bool completed)
+    {
+        var tcs = _playTcs;
+        _playTcs = null;
+        tcs?.TrySetResult(completed);
     }
 
     public void Dispose()
@@ -364,18 +554,41 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         double rawT = Math.Clamp(_clock.Elapsed.TotalSeconds / Math.Max(0.01, _durationSec), 0.0, 1.0);
         if (_activeKind == ActiveKind.Cover)
         {
-            double eased = 1.0 - Math.Pow(1.0 - rawT, 2.5);
-            RenderCover(eased);
+            double exp = _accelerated ? 1.55 : 2.5;
+            double eased = 1.0 - Math.Pow(1.0 - rawT, exp);
+            double p = _startProgress + (1.0 - _startProgress) * eased;
+            _currentProgress = p;
+            RenderCover(p);
         }
         else if (_activeKind == ActiveKind.Curl)
         {
-            double eased = 1.0 - Math.Pow(1.0 - rawT, 2.3);
-            double curlFraction = _forward ? eased : (1.0 - eased);
+            double exp = _accelerated ? 1.6 : 2.3;
+            double eased = 1.0 - Math.Pow(1.0 - rawT, exp);
+            double p = _startProgress + (1.0 - _startProgress) * eased;
+            _currentProgress = p;
+            double curlFraction = _forward ? p : (1.0 - p);
             RenderCurl(curlFraction);
         }
 
         if (rawT >= 1.0)
-            Cancel();
+        {
+            bool holdDest = ShouldHoldDestinationOnComplete?.Invoke() == true && _destinationImage is not null;
+            if (holdDest)
+            {
+                var dest = _destinationImage!;
+                bool prepCurl = _activeKind == ActiveKind.Curl && _forward;
+                _destinationImage = null;
+                Freeze(dest, _width, _height, prepareCurl: prepCurl);
+                CompletePlayTcs(completed: true);
+            }
+            else
+            {
+                var tcs = _playTcs;
+                _playTcs = null;
+                Cancel();
+                tcs?.TrySetResult(true);
+            }
+        }
     }
 
     private void RenderCover(double progress)
@@ -390,8 +603,8 @@ public sealed class PageTurnOverlay : Grid, IDisposable
 
     private void RenderCurl(double curlFraction)
     {
-        var pt = PageCurlMath.TapTouchPoint(curlFraction, _width, _height);
-        var state = PageCurlMath.Solve(_width, _height, pt.X, pt.Y, PageCurlCorner.BottomRight);
+        var pt = PageCurlMath.TapTouchPoint(curlFraction, _width, _height, _twoPage);
+        var state = PageCurlMath.Solve(_width, _height, pt.X, pt.Y, PageCurlCorner.BottomRight, _twoPage);
 
         if (state.IsFlat)
         {
@@ -432,16 +645,15 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         }
 
         // 1. Cast shadow on revealed destination page (clipped to `polyA`, occluded underneath opaque `polyBack`).
+        // Viewport-anchored PathGeometry locks WinUI 3 brush origin to exact Canvas `(0, 0)` on every frame.
         if (state.CastShadowWidth > 0.5)
         {
             _underShadowPath.Visibility = Visibility.Visible;
-            _underShadowPath.Data = BuildPolygonGeometry(polyA);
-            _underShadowPath.Fill = MakeAbsoluteGradient(
-                new Point(state.RidgeAnchor.X, state.RidgeAnchor.Y),
-                new Point(
-                    state.RidgeAnchor.X + state.NormalX * state.CastShadowWidth,
-                    state.RidgeAnchor.Y + state.NormalY * state.CastShadowWidth),
-                _isDarkPaper ? CastStopsDark : CastStopsLight);
+            _underShadowPath.Data = BuildViewportAnchoredPolygonGeometry(polyA, _width, _height);
+            _underShadowBrush.StartPoint = new Point(state.RidgeAnchor.X, state.RidgeAnchor.Y);
+            _underShadowBrush.EndPoint = new Point(
+                state.RidgeAnchor.X + state.NormalX * state.CastShadowWidth,
+                state.RidgeAnchor.Y + state.NormalY * state.CastShadowWidth);
         }
         else
         {
@@ -464,11 +676,9 @@ public sealed class PageTurnOverlay : Grid, IDisposable
                     new(left, 0), new(state.BackLeftX, 0), new(state.BackLeftX, _height), new(left, _height),
                 };
                 _frontEdgeShadow1.Visibility = Visibility.Visible;
-                _frontEdgeShadow1.Data = BuildPolygonGeometry(strip);
-                _frontEdgeShadow1.Fill = MakeAbsoluteGradient(
-                    new Point(state.BackLeftX, 0),
-                    new Point(state.BackLeftX - state.FrontEdgeShadowWidth, 0),
-                    EdgeShadowStops());
+                _frontEdgeShadow1.Data = BuildViewportAnchoredPolygonGeometry(strip, _width, _height);
+                _frontEdgeBrush1.StartPoint = new Point(state.BackLeftX, 0);
+                _frontEdgeBrush1.EndPoint = new Point(state.BackLeftX - state.FrontEdgeShadowWidth, 0);
             }
             else
             {
@@ -478,8 +688,8 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         }
         else if (state.FrontEdgeShadowWidth > 0.5)
         {
-            UpdateEdgeShadowPath(_frontEdgeShadow1, state.A, state.B, state.F, state.FrontEdgeShadowWidth);
-            UpdateEdgeShadowPath(_frontEdgeShadow2, state.A, state.K, state.F, state.FrontEdgeShadowWidth);
+            UpdateEdgeShadowPath(_frontEdgeShadow1, _frontEdgeBrush1, state.A, state.B, state.F, state.FrontEdgeShadowWidth);
+            UpdateEdgeShadowPath(_frontEdgeShadow2, _frontEdgeBrush2, state.A, state.K, state.F, state.FrontEdgeShadowWidth);
         }
         else
         {
@@ -487,33 +697,27 @@ public sealed class PageTurnOverlay : Grid, IDisposable
             _frontEdgeShadow2.Visibility = Visibility.Collapsed;
         }
 
-        // 4. Curled-back underside (`polyBack`): opaque paper base + mirrored ink bleed-through + cylindrical sheen.
+        // 4. Curled-back underside (`polyBack`): opaque paper base + next left page (spread) or mirrored bleed-through + cylindrical sheen.
         if (polyBack.Count >= 3)
         {
             _backBasePath.Visibility = Visibility.Visible;
             _backBasePath.Data = BuildPolygonGeometry(polyBack);
 
-            var backMatrix = PageCurlMath.ComputeBackBrushMatrix(state, polyBack);
-            if (backMatrix is { } m)
-            {
-                _backContentPath.Visibility = Visibility.Visible;
-                _backContentPath.Data = BuildPolygonGeometry(polyBack);
-                _backContentTransform.Matrix = new Matrix(m.M11, m.M12, m.M21, m.M22, m.OffsetX, m.OffsetY);
-            }
-            else
-            {
-                _backContentPath.Visibility = Visibility.Collapsed;
-            }
+            // Viewport-anchored geometry guarantees exact [0, W] x [0, H] brush bounds so `_backContentTransform`
+            // is a pure rigid isometry (`sx = 1, sy = 1`), completely eliminating `W / bw` sub-pixel text jitter.
+            var r = (_twoPage && _hasBackImage) ? state.EffectiveBackTransform : state.Reflection;
+            _backContentPath.Visibility = Visibility.Visible;
+            _backContentPath.Data = BuildViewportAnchoredPolygonGeometry(polyBack, _width, _height);
+            _backContentTransform.Matrix = new Matrix(r.A, r.B, r.C, r.D, r.Tx, r.Ty);
 
             double depth = Math.Max(4.0, state.FlapDepth);
-            _backLightingPath.Visibility = Visibility.Visible;
-            _backLightingPath.Data = BuildPolygonGeometry(polyBack);
-            _backLightingPath.Fill = MakeAbsoluteGradient(
-                new Point(state.RidgeAnchor.X, state.RidgeAnchor.Y),
-                new Point(
-                    state.RidgeAnchor.X - state.NormalX * depth,
-                    state.RidgeAnchor.Y - state.NormalY * depth),
-                _isDarkPaper ? LightingStopsDark : LightingStopsLight);
+            _backLightingPath.Visibility = state.BackLightingOpacity > 0.01 ? Visibility.Visible : Visibility.Collapsed;
+            _backLightingPath.Opacity = state.BackLightingOpacity;
+            _backLightingPath.Data = BuildViewportAnchoredPolygonGeometry(polyBack, _width, _height);
+            _backLightingBrush.StartPoint = new Point(state.RidgeAnchor.X, state.RidgeAnchor.Y);
+            _backLightingBrush.EndPoint = new Point(
+                state.RidgeAnchor.X - state.NormalX * depth,
+                state.RidgeAnchor.Y - state.NormalY * depth);
         }
         else
         {
@@ -523,7 +727,13 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         }
     }
 
-    private void UpdateEdgeShadowPath(XamlPath target, CurlPt p0, CurlPt p1, CurlPt corner, double shadowWidth)
+    private void UpdateEdgeShadowPath(
+        XamlPath target,
+        LinearGradientBrush brush,
+        CurlPt p0,
+        CurlPt p1,
+        CurlPt corner,
+        double shadowWidth)
     {
         double dx = p1.X - p0.X;
         double dy = p1.Y - p0.Y;
@@ -542,14 +752,11 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         }
         double ux = dx / len;
         double uy = dy / len;
-        const double pad = 10.0;
-        var s0 = new CurlPt(p0.X - ux * pad, p0.Y - uy * pad);
-        var s1 = new CurlPt(p1.X + ux * pad, p1.Y + uy * pad);
         double ox = nx * shadowWidth;
         double oy = ny * shadowWidth;
 
         var quad = PageCurlMath.ClipPolygonToViewport(
-            new CurlPt[] { s0, s1, new(s1.X + ox, s1.Y + oy), new(s0.X + ox, s0.Y + oy) },
+            new CurlPt[] { p0, p1, new(p1.X + ox, p1.Y + oy), new(p0.X + ox, p0.Y + oy) },
             _width,
             _height);
         if (quad.Count < 3)
@@ -558,17 +765,17 @@ public sealed class PageTurnOverlay : Grid, IDisposable
             return;
         }
 
-        double midX = (p0.X + p1.X) * 0.5;
-        double midY = (p0.Y + p1.Y) * 0.5;
-        target.Visibility = Visibility.Visible;
-        target.Data = BuildPolygonGeometry(quad);
-        target.Fill = MakeAbsoluteGradient(
-            new Point(midX, midY),
-            new Point(midX + ox, midY + oy),
-            EdgeShadowStops());
-    }
+        // Project viewport center onto edge `p0 -> p1` so the gradient anchor stays in-viewport even when `p1` is far offscreen.
+        double proj = ((_width * 0.5 - p0.X) * ux) + ((_height * 0.5 - p0.Y) * uy);
+        proj = Math.Clamp(proj, 0.0, len);
+        double anchorX = p0.X + ux * proj;
+        double anchorY = p0.Y + uy * proj;
 
-    private (Color Color, double Offset)[] EdgeShadowStops() => _isDarkPaper ? EdgeStopsDark : EdgeStopsLight;
+        target.Visibility = Visibility.Visible;
+        target.Data = BuildViewportAnchoredPolygonGeometry(quad, _width, _height);
+        brush.StartPoint = new Point(anchorX, anchorY);
+        brush.EndPoint = new Point(anchorX + ox, anchorY + oy);
+    }
 
     private void ApplyPaperPalette(Color bg)
     {
@@ -594,6 +801,16 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         _backBaseBrush.Color = Color.FromArgb(255, backR, backG, backB);
         _backRimBrush.Color = _isDarkPaper ? Color.FromArgb(36, 255, 255, 255) : Color.FromArgb(28, 0, 0, 0);
         _backContentBrush.Opacity = _isDarkPaper ? 0.16 : 0.20;
+
+        if (_gradientPaletteDark != _isDarkPaper)
+        {
+            _gradientPaletteDark = _isDarkPaper;
+            SetGradientStops(_underShadowBrush, _isDarkPaper ? CastStopsDark : CastStopsLight);
+            var edgeStops = _isDarkPaper ? EdgeStopsDark : EdgeStopsLight;
+            SetGradientStops(_frontEdgeBrush1, edgeStops);
+            SetGradientStops(_frontEdgeBrush2, edgeStops);
+            SetGradientStops(_backLightingBrush, _isDarkPaper ? LightingStopsDark : LightingStopsLight);
+        }
     }
 
     private void UpdateClip(double width, double height)
@@ -613,6 +830,32 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         var geo = new PathGeometry();
         geo.Figures.Add(MakePolygonFigure(poly));
         return geo;
+    }
+
+    /// <summary>
+    /// Builds a <see cref="PathGeometry"/> containing <paramref name="poly"/> plus two zero-area
+    /// closed corner anchors at <c>(0, 0)</c> and <c>(width, height)</c>. In WinUI 3 this pins the
+    /// <c>Path</c>'s brush coordinate bounds to exact <c>[0, width] x [0, height]</c> across every frame
+    /// without rendering any corner pixels (must only be used on unstroked filled paths).
+    /// </summary>
+    private static PathGeometry BuildViewportAnchoredPolygonGeometry(
+        IReadOnlyList<CurlPt> poly,
+        double width,
+        double height)
+    {
+        var geo = new PathGeometry();
+        geo.Figures.Add(MakePolygonFigure(poly));
+        geo.Figures.Add(MakeZeroAreaAnchorFigure(0.0, 0.0));
+        geo.Figures.Add(MakeZeroAreaAnchorFigure(width, height));
+        return geo;
+    }
+
+    private static PathFigure MakeZeroAreaAnchorFigure(double x, double y)
+    {
+        var pt = new Point(x, y);
+        var fig = new PathFigure { StartPoint = pt, IsClosed = true, IsFilled = true };
+        fig.Segments.Add(new LineSegment { Point = pt });
+        return fig;
     }
 
     private static PathGeometry BuildFrontCutGeometry(double width, double height, IReadOnlyList<CurlPt> hole)
@@ -638,20 +881,13 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         return fig;
     }
 
-    private static LinearGradientBrush MakeAbsoluteGradient(
-        Point start,
-        Point end,
+    private static void SetGradientStops(
+        LinearGradientBrush brush,
         IReadOnlyList<(Color Color, double Offset)> stops)
     {
-        var brush = new LinearGradientBrush
-        {
-            MappingMode = BrushMappingMode.Absolute,
-            StartPoint = start,
-            EndPoint = end,
-        };
+        brush.GradientStops.Clear();
         for (int i = 0; i < stops.Count; i++)
             brush.GradientStops.Add(new GradientStop { Color = stops[i].Color, Offset = stops[i].Offset });
-        return brush;
     }
 
     private static LinearGradientBrush MakeHorizontalShadowBrush(Color c0, Color c1, Color c2)

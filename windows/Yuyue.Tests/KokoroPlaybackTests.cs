@@ -36,7 +36,7 @@ public sealed class KokoroPlaybackTests(ITestOutputHelper output)
             Assert.NotNull(await Speak("warmup", "早上好。"));
             var timer = Stopwatch.StartNew();
             Assert.NotNull(await Speak("baseline", longSentence));
-            TimeSpan fullRun = timer.Elapsed;
+            System.TimeSpan fullRun = timer.Elapsed;
             using var skip = new CancellationTokenSource();
             var oldSentence = Speak("skipped", longSentence, skip.Token);
             await Task.Delay(50);
@@ -44,7 +44,7 @@ public sealed class KokoroPlaybackTests(ITestOutputHelper output)
             timer.Restart();
             skip.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => oldSentence);
-            TimeSpan drain = timer.Elapsed;
+            System.TimeSpan drain = timer.Elapsed;
             output.WriteLine($"Full sentence {fullRun.TotalMilliseconds:F0} ms, cancellation {drain.TotalMilliseconds:F0} ms");
             Assert.True(drain < fullRun * 0.8, $"Canceled sentence held the engine for {drain} (full run {fullRun}).");
             Assert.False(Directory.Exists(Path.Combine(root.FullName, "skipped", "cache")));

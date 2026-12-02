@@ -361,7 +361,7 @@ public sealed class ReaderPagerHost : IDisposable
                 if (slot.Section != sec || slot.LoadReadyTcs != tcs || ReferenceEquals(slot, _current)) return;
                 await slot.Host.ClearTransientOverlaysAsync();
                 // Let reader.js flush any relayout() queued by settings/bubbles/glosses/translations
-                await slot.Host.CallAsync("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(0))))");
+                await slot.Host.WaitForPaintAsync(frames: 2);
             }
             catch { }
 

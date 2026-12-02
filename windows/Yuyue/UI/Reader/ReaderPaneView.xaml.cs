@@ -95,6 +95,11 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private Action? _alertAction;
     private readonly PageTurnOverlay _pageTurnOverlay = new();
     private long _pageTurnToken;
+    private long _overlayTurnLoopOwnerToken;
+    private bool _overlayTurnLoopActive;
+    private bool _overlayTurnForward = true;
+    private int _queuedOverlaySteps;
+    private long _lastOverlayTurnEndTick;
 
     // Active paper chrome broadcast to MainWindow
     public PaperChromeTheme? CurrentPaperChrome { get; private set; }
@@ -204,6 +209,11 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         _pager.DecorateSectionBeforeReadyAsync = DecorateSectionHostAsync;
         int webSlotIndex = BookStage.Children.IndexOf(WebViewSlotHost);
         BookStage.Children.Insert(webSlotIndex >= 0 ? webSlotIndex + 1 : 1, _pageTurnOverlay);
+        _pageTurnOverlay.ShouldHoldDestinationOnComplete = () =>
+            _overlayTurnLoopActive
+            && _overlayTurnLoopOwnerToken == _pageTurnToken
+            && _queuedOverlaySteps != 0
+            && (_queuedOverlaySteps > 0) == _overlayTurnForward;
 
         // Splitter wiring
         LeftSplitter.DragDelta += dx =>
@@ -461,7 +471,6 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         LabelTopCast.Foreground = (_rightPaneOpen && _rightPaneTab == "cast") ? accent : fg2;
 
         LeftPaneCloseBtn.Content = YYIcons.Make("xmark", 11.5, fg2);
-        RightPaneCloseBtn.Content = YYIcons.Make("xmark", 11.5, fg2);
         DeleteMarkBtn.Content = YYIcons.Make("trash", 13, ThemeHelper.Brush(ThemeHelper.Palette(pDark).Danger));
         WordSpeakBtn.Content = YYIcons.Make("speaker", 13, fg2);
         ListenOnlyIcon.Content = YYIcons.Make("headphones", 34, accent);
@@ -1844,12 +1853,6 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             _rightPaneTab = tab;
             _rightPaneOpen = true;
         }
-        ApplyDockedPanesLayout();
-    }
-
-    private void CloseRightPane_Click(object sender, RoutedEventArgs e)
-    {
-        _rightPaneOpen = false;
         ApplyDockedPanesLayout();
     }
 

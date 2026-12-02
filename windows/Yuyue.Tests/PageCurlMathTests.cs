@@ -99,14 +99,104 @@ public sealed class PageCurlMathTests
 
                 var mat = PageCurlMath.ComputeBackBrushMatrix(state, polyBack);
                 Assert.NotNull(mat);
-                // Bottom-right corner of the polygon's bbox corresponds to UV (1, 1) -> original corner F=(W, H),
-                // which must map directly to lifted tip A=(ax, ay).
+                // In WinUI 3, ImageBrush(Stretch.Fill) stretches [0, W] x [0, H] to brush-local [0, bw] x [0, bh]
+                // anchored at (minX, minY), so source corner F=(W, H) sits at brush-local (bw, bh) and maps to
+                // canvas (minX + mapped.X, minY + mapped.Y) == lifted tip A=(ax, ay).
+                double minX = polyBack.Min(pt => pt.X);
                 double maxX = polyBack.Max(pt => pt.X);
+                double minY = polyBack.Min(pt => pt.Y);
                 double maxY = polyBack.Max(pt => pt.Y);
-                var mappedCorner = mat!.Value.Apply(new CurlPt(maxX, maxY));
-                Assert.Equal(state.A.X, mappedCorner.X, precision: 2);
-                Assert.Equal(state.A.Y, mappedCorner.Y, precision: 2);
+                var mappedLocal = mat!.Value.Apply(new CurlPt(maxX - minX, maxY - minY));
+                Assert.Equal(state.A.X, minX + mappedLocal.X, precision: 2);
+                Assert.Equal(state.A.Y, minY + mappedLocal.Y, precision: 2);
             }
         }
+    }
+
+    [Fact]
+    public void TwoPageSpread_TurnsRightLeafAroundCenterSpineWithUnmirroredBackPage()
+    {
+        const double w = 1200.0;
+        const double h = 800.0;
+        const double spineX = w * 0.5;
+
+        var startPt = PageCurlMath.TapTouchPoint(0.0, w, h, twoPage: true);
+        var flat = PageCurlMath.Solve(w, h, startPt.X, startPt.Y, PageCurlCorner.BottomRight, twoPage: true);
+        Assert.True(flat.IsFlat);
+        Assert.True(flat.TwoPage);
+
+        var endPt = PageCurlMath.TapTouchPoint(1.0, w, h, twoPage: true);
+        var complete = PageCurlMath.Solve(w, h, endPt.X, endPt.Y, PageCurlCorner.BottomRight, twoPage: true);
+        Assert.True(complete.IsComplete);
+        Assert.Equal(spineX, complete.FoldX, precision: 3);
+        Assert.Equal(0.0, complete.BackLeftX, precision: 3);
+
+        // Opening and near-closing tap frames stay smoothly diagonal (never snapping into a full-height vertical strip).
+        var openingPt = PageCurlMath.TapTouchPoint(0.01, w, h, twoPage: true);
+        var opening = PageCurlMath.Solve(w, h, openingPt.X, openingPt.Y, PageCurlCorner.BottomRight, twoPage: true);
+        Assert.False(opening.IsFlat);
+        Assert.False(opening.IsHorizontal);
+
+        foreach (double p in new[] { 0.08, 0.25, 0.50, 0.72, 0.90, 0.98 })
+        {
+            var pt = PageCurlMath.TapTouchPoint(p, w, h, twoPage: true);
+            var state = PageCurlMath.Solve(w, h, pt.X, pt.Y, PageCurlCorner.BottomRight, twoPage: true);
+            Assert.False(state.IsFlat);
+            Assert.False(state.IsComplete);
+            Assert.True(state.TwoPage);
+
+            // Fold ridge and crease base never cross left of the center book spine.
+            Assert.True(state.FoldX >= spineX - 0.01, $"FoldX={state.FoldX} crossed spine {spineX} at p={p}");
+            Assert.True(state.E.X >= spineX - 0.01, $"E.X={state.E.X} crossed spine {spineX} at p={p}");
+            if (!state.IsHorizontal)
+                Assert.True(state.C.X >= spineX - 0.01, $"C.X={state.C.X} crossed spine {spineX} at p={p}");
+
+            // Back transform is orientation-preserving (det = +1) and pins next spread's left outer corner (0, H) to tip A.
+            var bt = state.EffectiveBackTransform;
+            Assert.Equal(1.0, bt.Determinant, precision: 4);
+            var mappedBottomLeft = bt.Apply(new CurlPt(0.0, h));
+            Assert.Equal(state.A.X, mappedBottomLeft.X, precision: 2);
+            Assert.Equal(state.A.Y, mappedBottomLeft.Y, precision: 2);
+
+            // Clipped polygons stay within viewport and WinUI brush-local matrix maps UV (0, 1) -> tip A and spine -> bt(spine).
+            var (polyA, polyBack) = PageCurlMath.BuildClippedPolygons(state);
+            Assert.True(polyA.Count >= 3);
+            Assert.All(polyA, v =>
+            {
+                Assert.InRange(v.X, -1e-6, w + 1e-6);
+                Assert.InRange(v.Y, -1e-6, h + 1e-6);
+            });
+            if (polyBack.Count >= 3)
+            {
+                var mat = PageCurlMath.ComputeBackBrushMatrix(state, polyBack, useBackTransform: true);
+                Assert.NotNull(mat);
+                double minX = polyBack.Min(v => v.X);
+                double maxX = polyBack.Max(v => v.X);
+                double minY = polyBack.Min(v => v.Y);
+                double maxY = polyBack.Max(v => v.Y);
+                double bw = maxX - minX;
+                double bh = maxY - minY;
+                var mappedTipLocal = mat!.Value.Apply(new CurlPt(0.0, bh));
+                Assert.Equal(state.A.X, minX + mappedTipLocal.X, precision: 2);
+                Assert.Equal(state.A.Y, minY + mappedTipLocal.Y, precision: 2);
+
+                var expectedSpine = bt.Apply(new CurlPt(spineX, h));
+                var mappedSpineLocal = mat.Value.Apply(new CurlPt(bw * 0.5, bh));
+                Assert.Equal(expectedSpine.X, minX + mappedSpineLocal.X, precision: 2);
+                Assert.Equal(expectedSpine.Y, minY + mappedSpineLocal.Y, precision: 2);
+            }
+        }
+
+        // Near completion (p -> 1), back page settles to exact identity on left half [0, spineX] and shadows fade out.
+        var nearlyDone = PageCurlMath.Solve(w, h, 1.0, h, PageCurlCorner.Horizontal, twoPage: true);
+        Assert.Equal(spineX, nearlyDone.FoldX, precision: 0);
+        Assert.True(nearlyDone.CastShadowWidth < 1.0);
+        Assert.True(nearlyDone.BackLightingOpacity < 0.05);
+        var settledTopLeft = nearlyDone.EffectiveBackTransform.Apply(new CurlPt(0, 0));
+        var settledSpineBottom = nearlyDone.EffectiveBackTransform.Apply(new CurlPt(spineX, h));
+        Assert.InRange(settledTopLeft.X, -1.5, 1.5);
+        Assert.InRange(settledTopLeft.Y, -0.1, 0.1);
+        Assert.InRange(settledSpineBottom.X, spineX - 1.5, spineX + 1.5);
+        Assert.InRange(settledSpineBottom.Y, h - 0.1, h + 0.1);
     }
 }

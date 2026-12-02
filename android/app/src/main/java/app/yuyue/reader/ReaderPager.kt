@@ -203,13 +203,17 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     // Realistic page-curl overlay (recycled bitmaps + single-slot backward cache).
     private data class CurlCacheKey(val section: Int, val page: Int, val width: Int, val height: Int, val version: Int)
     private var curlBitmap: android.graphics.Bitmap? = null
+    private var lastTapCurlMs = 0L
+    private var rapidTapCurlStreak = 0
     private var curlUnderBitmap: android.graphics.Bitmap? = null
+    private var curlBackBitmap: android.graphics.Bitmap? = null
     private var curlCacheBitmap: android.graphics.Bitmap? = null
     private var curlCacheKey: CurlCacheKey? = null
     private var curlCacheVersion = 0
     private var curlActive = false
     private var curlForward = true
     private var curlIsTap = false
+    private var curlTwoPage = false
     private var curlCorner = PageCurlCorner.BOTTOM_RIGHT
     private var curlFromPos = 0f
     private var curlTargetPos = 0f
@@ -992,6 +996,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
 
         val w = width.toFloat()
         val h = height.toFloat()
+        val twoPage = (appliedGeometry?.columns?.toInt() ?: 1) >= 2
 
         if (forward) {
             val bmp = obtainReusableBitmap(curlBitmap) ?: return false
@@ -1004,11 +1009,14 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 s.webView.translationY = 0f
             }
             val destView: View
+            val destScrollX: Int
             if (target < n) {
-                cur.webView.scrollTo((target * pageWidthPx(cur)).roundToInt(), 0)
+                destScrollX = (target * pageWidthPx(cur)).roundToInt()
+                cur.webView.scrollTo(destScrollX, 0)
                 destView = cur.webView
             } else {
                 val nx = nextSlot ?: return false
+                destScrollX = 0
                 nx.webView.scrollTo(0, 0)
                 destView = nx.webView
             }
@@ -1017,15 +1025,34 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             bringChildToFront(curlView)
             bringChildToFront(pullCue)
 
+            val backBmp: android.graphics.Bitmap? = if (twoPage) {
+                val b = obtainReusableBitmap(curlBackBitmap)
+                if (b != null && captureWebViewPage(destView, destScrollX, destView.scrollY, b)) {
+                    curlBackBitmap = b
+                    b
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+
             curlActive = true
             curlForward = true
             curlIsTap = isTap
+            curlTwoPage = twoPage
             curlCorner = corner
             curlFromPos = cur.page.toFloat()
             curlTargetPos = target.toFloat()
             curlProgress = 0f
             curlTouchPoint = CurlPt(w, if (corner == PageCurlCorner.TOP_RIGHT) 0f else h)
-            curlView.configure(curlBitmap = bmp, underBitmap = null, paperBackground = background)
+            curlView.configure(
+                curlBitmap = bmp,
+                underBitmap = null,
+                paperBackground = background,
+                backBitmap = backBmp,
+                twoPage = twoPage,
+            )
             renderCurl(curlTouchPoint)
             return true
         } else {
@@ -1075,12 +1102,19 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             curlActive = true
             curlForward = false
             curlIsTap = isTap
+            curlTwoPage = twoPage
             curlCorner = corner
             curlFromPos = cur.page.toFloat()
             curlTargetPos = target.toFloat()
             curlProgress = 0f
-            curlTouchPoint = CurlPt(w - w * PageCurlMath.FULL_TRAVEL_FACTOR, if (corner == PageCurlCorner.TOP_RIGHT) 0f else h)
-            curlView.configure(curlBitmap = frontBmp, underBitmap = underBmp, paperBackground = background)
+            curlTouchPoint = CurlPt(w - w * PageCurlMath.travelFactor(twoPage), if (corner == PageCurlCorner.TOP_RIGHT) 0f else h)
+            curlView.configure(
+                curlBitmap = frontBmp,
+                underBitmap = underBmp,
+                paperBackground = background,
+                backBitmap = if (twoPage) underBmp else null,
+                twoPage = twoPage,
+            )
             renderCurl(curlTouchPoint)
             return true
         }
@@ -1093,6 +1127,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             touchX = touch.x,
             touchY = touch.y,
             corner = curlCorner,
+            twoPage = curlTwoPage,
         )
         curlView.render(state)
     }
@@ -1100,6 +1135,14 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     private fun settleCurl(commit: Boolean, initialVelocity: Float) {
         cancelAnimator()
         val target = if (commit) 1f else 0f
+        if (curlIsTap && commit) {
+            val nowMs = android.os.SystemClock.uptimeMillis()
+            rapidTapCurlStreak = if (nowMs - lastTapCurlMs < 450L) minOf(4, rapidTapCurlStreak + 1) else 0
+            lastTapCurlMs = nowMs
+            if (rapidTapCurlStreak > 0 && curlProgress < 0.05f) {
+                curlProgress = 0.05f
+            }
+        }
         val startProgress = curlProgress
         val remaining = abs(target - startProgress)
         if (instantTurn || remaining < 0.002f) {
@@ -1108,8 +1151,14 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         }
         val towardVel = if (target > startProgress) initialVelocity else -initialVelocity
         val speedBoost = (towardVel * 0.22f).coerceIn(0f, 2.2f)
-        val baseSec = if (curlIsTap) 0.36f else 0.32f
-        val durationSec = (remaining * baseSec / (1f + speedBoost)).coerceIn(0.14f, 0.38f)
+        val tapBaseSec = when {
+            rapidTapCurlStreak >= 2 -> 0.16f
+            rapidTapCurlStreak == 1 -> 0.21f
+            curlTwoPage -> 0.38f
+            else -> 0.36f
+        }
+        val baseSec = if (curlIsTap) tapBaseSec else 0.32f
+        val durationSec = (remaining * baseSec / (1f + speedBoost)).coerceIn(0.13f, 0.38f)
         val startY = curlTouchPoint.y
         val restY = if (curlCorner == PageCurlCorner.TOP_RIGHT) 0f else height.toFloat()
         val dist = target - startProgress
@@ -1133,9 +1182,9 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 curlProgress = (startProgress + dist * eased).coerceIn(0f, 1f)
                 val curlFraction = if (curlForward) curlProgress else (1f - curlProgress)
                 val pt = if (curlIsTap) {
-                    PageCurlMath.tapTouchPoint(curlFraction, width.toFloat(), height.toFloat())
+                    PageCurlMath.tapTouchPoint(curlFraction, width.toFloat(), height.toFloat(), twoPage = curlTwoPage)
                 } else {
-                    val ax = width.toFloat() - width.toFloat() * PageCurlMath.FULL_TRAVEL_FACTOR * curlFraction
+                    val ax = width.toFloat() - width.toFloat() * PageCurlMath.travelFactor(curlTwoPage) * curlFraction
                     val ay = if (curlCorner == PageCurlCorner.HORIZONTAL) height.toFloat() else (startY + (restY - startY) * eased)
                     CurlPt(ax, ay)
                 }
@@ -1309,6 +1358,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                                 height = height.toFloat(),
                                 forward = curlForward,
                                 corner = curlCorner,
+                                twoPage = curlTwoPage,
                             )
                             curlTouchPoint = pt
                             renderCurl(pt)
@@ -2052,6 +2102,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         curlBitmap = null
         curlUnderBitmap?.recycle()
         curlUnderBitmap = null
+        curlBackBitmap?.recycle()
+        curlBackBitmap = null
         curlCacheBitmap?.recycle()
         curlCacheBitmap = null
         curlCacheKey = null

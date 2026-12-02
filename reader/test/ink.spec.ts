@@ -374,3 +374,58 @@ test('ink line rests fully drawn on sentence N when paused at sentence end, then
   expect(next.oldHasClass).toBe(false);
   expect(next.newHasClass).toBe(true);
 });
+
+test('pending highlight follows each active inkStyle instead of flashing a gray fill box', async ({ page }) => {
+  await open(page, 'beiying/s/0.html');
+
+  const checkPending = async (inkStyle: string | null) =>
+    page.evaluate((style) => {
+      (window as any).yy.applySettings({ inkStyle: style, inkColors: null });
+      (window as any).yy.setActive(1, { durationMs: 0, elapsedMs: 0, playing: false });
+      const el = document.querySelector('.s[data-s="1"]') as HTMLElement;
+      const other = document.querySelector('.s[data-s="2"]') as HTMLElement;
+      const cs = getComputedStyle(el);
+      const otherCs = getComputedStyle(other);
+      return {
+        pending: el.classList.contains('yy-ink-pending'),
+        bg: cs.backgroundColor,
+        bgImg: cs.backgroundImage,
+        bgSize: cs.backgroundSize,
+        color: cs.color,
+        otherColor: otherCs.color,
+        opacity: parseFloat(cs.opacity),
+        otherOpacity: parseFloat(otherCs.opacity),
+      };
+    }, inkStyle);
+
+  // line: transparent background (no gray box), faint underline track across full sentence width.
+  const line = await checkPending('line');
+  expect(line.pending).toBe(true);
+  expect(line.bg).toBe('rgba(0, 0, 0, 0)');
+  expect(line.bgImg).toContain('linear-gradient');
+  expect(line.bgSize).toMatch(/^100%\s+/);
+
+  // text: transparent background, subtle color tint shifted toward --yy-read-fg.
+  const text = await checkPending(null);
+  expect(text.pending).toBe(true);
+  expect(text.bg).toBe('rgba(0, 0, 0, 0)');
+  expect(text.color).not.toBe(text.otherColor);
+
+  // fill & sweep: soft translucent background in the highlight palette (not transparent).
+  const fill = await checkPending('fill');
+  expect(fill.pending).toBe(true);
+  expect(fill.bg).not.toBe('rgba(0, 0, 0, 0)');
+
+  const sweep = await checkPending('sweep');
+  expect(sweep.pending).toBe(true);
+  expect(sweep.bg).not.toBe('rgba(0, 0, 0, 0)');
+
+  // focus: transparent background, active sentence bright while surrounding sentences dim (after 180ms opacity transition).
+  const focus = await checkPending('focus');
+  expect(focus.pending).toBe(true);
+  expect(focus.bg).toBe('rgba(0, 0, 0, 0)');
+  expect(focus.opacity).toBeCloseTo(1, 2);
+  await page.waitForTimeout(240);
+  const focusOtherOpacity = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.s[data-s="2"]') as HTMLElement).opacity));
+  expect(focusOtherOpacity).toBeLessThan(0.5);
+});

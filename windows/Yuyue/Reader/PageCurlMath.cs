@@ -117,22 +117,35 @@ public sealed record PageCurlState(
     double FlapDepth,
     double CastShadowWidth,
     double FrontEdgeShadowWidth,
-    CurlTransform Reflection);
+    CurlTransform Reflection,
+    bool TwoPage = false,
+    CurlTransform? BackTransform = null,
+    double BackLightingOpacity = 1.0)
+{
+    public CurlTransform EffectiveBackTransform => BackTransform ?? Reflection;
+}
 
 /// <summary>
 /// Pure C# Bezier/cylindrical page-curl solver and viewport polygon clipper, mirrored from
 /// Apple (`PageCurl.swift`) and Android (`PageCurlMath.kt`). Zero WinUI dependencies for xUnit tests.
+/// Supports both single-page (`twoPage = false`, spine at `x = 0`) and two-page book spread
+/// (`twoPage = true`, center spine at `x = W / 2` turning only the right leaf onto the left page).
 /// </summary>
 public static class PageCurlMath
 {
     /// <summary>Horizontal travel <c>u = W - ax</c> at which <c>foldX = W - 0.625 * u</c> reaches <c>0</c>.</summary>
     public const double FullTravelFactor = 1.6;
 
+    /// <summary>Horizontal travel for two-page spread where right corner <c>(W, H)</c> lands on left edge <c>(0, H)</c>.</summary>
+    public const double SpreadTravelFactor = 1.0;
+
     /// <summary>Fold-ridge multiplier matching Bezier peak <c>d.x = W - 0.625 * u</c> as <c>v -&gt; 0+</c>.</summary>
     public const double FoldRidgeFactor = 0.625;
 
     /// <summary>Below this vertical lift, switch seamlessly to the analytical vertical-cylinder limit.</summary>
     public const double HorizontalThreshold = 6.0;
+
+    public static double TravelFactor(bool twoPage) => twoPage ? SpreadTravelFactor : FullTravelFactor;
 
     public static PageCurlCorner CornerForStartY(double startY, double height)
     {
@@ -144,9 +157,18 @@ public static class PageCurlMath
     }
 
     /// <summary>Graceful natural corner-curl sweep for click / keyboard turns (<paramref name="progress"/> in <c>0..1</c>).</summary>
-    public static CurlPt TapTouchPoint(double progress, double width, double height)
+    public static CurlPt TapTouchPoint(double progress, double width, double height, bool twoPage = false)
     {
         double p = Math.Clamp(progress, 0.0, 1.0);
+        if (twoPage)
+        {
+            double uSpread = width * SpreadTravelFactor * p;
+            double axSpread = width - uSpread;
+            double maxLiftSpread = Math.Min(height * 0.20, (width * 0.5) * 0.36);
+            double vSpread = Math.Sin(p * Math.PI) * maxLiftSpread;
+            return new CurlPt(axSpread, height - vSpread);
+        }
+
         double u = width * FullTravelFactor * p;
         double ax = width - u;
         double liftPhase = Math.Min(1.0, p / 0.78);
@@ -160,49 +182,73 @@ public static class PageCurlMath
         double height,
         double touchX,
         double touchY,
-        PageCurlCorner corner)
+        PageCurlCorner corner,
+        bool twoPage = false)
     {
         if (width <= 1.0 || height <= 1.0)
-            return EmptyState(Math.Max(0, width), Math.Max(0, height), corner, complete: false);
+            return EmptyState(Math.Max(0, width), Math.Max(0, height), corner, complete: false, twoPage);
 
-        double maxU = width * FullTravelFactor;
+        double spineX = twoPage ? width * 0.5 : 0.0;
+        double maxU = width * TravelFactor(twoPage);
         double u = Math.Clamp(width - touchX, 0.0, maxU);
         double progress = Math.Clamp(u / maxU, 0.0, 1.0);
 
-        if (u <= 0.5) return EmptyState(width, height, corner, complete: false);
-        if (u >= maxU - 0.5) return EmptyState(width, height, corner, complete: true);
+        if (u <= 0.5) return EmptyState(width, height, corner, complete: false, twoPage);
+        if (u >= maxU - 0.5) return EmptyState(width, height, corner, complete: true, twoPage);
 
         if (corner == PageCurlCorner.Horizontal)
-            return SolveHorizontal(width, height, u, progress, corner);
+            return SolveHorizontal(width, height, u, progress, corner, twoPage);
 
         bool flipY = corner == PageCurlCorner.TopRight;
         double localY = flipY ? (height - touchY) : touchY;
         double rawV = Math.Clamp(height - localY, 0.0, height * 0.90);
 
-        // Spine-bound circle constraint: keeps `c.x >= 0` while `u < 4/3 * W` and straightens cleanly.
-        double spineLimit = (4.0 / 3.0) * width;
+        // Spine-bound circle constraint:
+        // - Single page (`spine = 0`): keeps `c.x >= 0` while `u < 4/3 * W`.
+        // - Two-page spread (`spine = W / 2`): exact radius-`S` semicircle around `(S, H)` (`u^2 + v^2 <= W * u`),
+        //   guaranteeing `e.x >= S` and keeping the turning right leaf attached to the center book spine.
+        double spineLimit = twoPage ? width : (4.0 / 3.0) * width;
         double maxV = u < spineLimit ? Math.Sqrt(Math.Max(0.0, u * (spineLimit - u))) * 0.96 : 0.0;
         double v = Math.Min(rawV, maxV);
 
-        if (v < HorizontalThreshold)
-            return SolveHorizontal(width, height, u, progress, corner);
+        // Only switch to the vertical-cylinder limit when the drag is virtually horizontal
+        // (`v < 0.5` or slope `v / u < 0.0025` once `u > 40`). An absolute pixel threshold
+        // snaps tap turns between a full-height vertical strip and a tiny corner curl at the endpoints.
+        if (v < 0.5 || (u > 40.0 && v / u < 0.0025))
+            return SolveHorizontal(width, height, u, progress, corner, twoPage);
 
         var f = new CurlPt(width, height);
         var a = new CurlPt(width - u, height - v);
         var g = new CurlPt((a.X + f.X) * 0.5, (a.Y + f.Y) * 0.5);
 
-        double dxFG = Math.Max(0.5, f.X - g.X);
-        double dyFG = Math.Max(0.5, f.Y - g.Y);
-        var e = new CurlPt(g.X - (dyFG * dyFG) / dxFG, f.Y);
+        double dxFG = Math.Max(0.25, f.X - g.X);
+        double dyFG = Math.Max(0.25, f.Y - g.Y);
+        double ex = g.X - (dyFG * dyFG) / dxFG;
+        if (twoPage) ex = Math.Max(spineX, ex);
+        var e = new CurlPt(ex, f.Y);
         var h = new CurlPt(f.X, g.Y - (dxFG * dxFG) / dyFG);
-        var c = new CurlPt(e.X - (f.X - e.X) * 0.5, f.Y);
-        var j = new CurlPt(f.X, h.Y - (f.Y - h.Y) * 0.5);
 
-        var b = Intersect(a, e, c, j) ?? new CurlPt((a.X + e.X) * 0.5, (a.Y + e.Y) * 0.5);
-        var k = Intersect(a, h, c, j) ?? new CurlPt((a.X + h.X) * 0.5, (a.Y + h.Y) * 0.5);
+        // Keep `c-j` strictly parallel to `e-h` while tightening curve bulge smoothly to 0 at the center spine.
+        double edgeSpan = Math.Max(0.5, f.X - e.X);
+        double lambda = twoPage ? Math.Min(0.5, Math.Max(0.0, e.X - spineX) / edgeSpan) : 0.5;
+        var c = new CurlPt(e.X - edgeSpan * lambda, f.Y);
+        var j = new CurlPt(f.X, h.Y - (f.Y - h.Y) * lambda);
 
-        var d = new CurlPt((c.X + 2.0 * e.X + b.X) * 0.25, (c.Y + 2.0 * e.Y + b.Y) * 0.25);
-        var i = new CurlPt((j.X + 2.0 * h.X + k.X) * 0.25, (j.Y + 2.0 * h.Y + k.Y) * 0.25);
+        CurlPt b, k, d, i;
+        if (lambda <= 0.002)
+        {
+            b = e;
+            k = h;
+            d = e;
+            i = h;
+        }
+        else
+        {
+            b = Intersect(a, e, c, j) ?? new CurlPt((a.X + e.X) * 0.5, (a.Y + e.Y) * 0.5);
+            k = Intersect(a, h, c, j) ?? new CurlPt((a.X + h.X) * 0.5, (a.Y + h.Y) * 0.5);
+            d = new CurlPt((c.X + 2.0 * e.X + b.X) * 0.25, (c.Y + 2.0 * e.Y + b.Y) * 0.25);
+            i = new CurlPt((j.X + 2.0 * h.X + k.X) * 0.25, (j.Y + 2.0 * h.Y + k.Y) * 0.25);
+        }
 
         CurlPt MapPt(CurlPt pt) => flipY ? new CurlPt(pt.X, height - pt.Y) : pt;
 
@@ -215,12 +261,18 @@ public static class PageCurlMath
         double ny = distFA > 0.001 ? (mf.Y - ma.Y) / distFA : 0.0;
 
         var reflection = MakeReflection(mg, nx, ny);
+        var backTransform = twoPage ? ComposeWithSpineMirror(reflection, width) : reflection;
         var ridgeAnchor = ProjectCenterOntoLine(md, nx, ny, width, height);
         double flapDepth = Math.Max(4.0, (md.X - ma.X) * nx + (md.Y - ma.Y) * ny);
 
         double bell = Math.Sin(progress * Math.PI);
-        double castShadowWidth = Math.Clamp(flapDepth * 0.42, 14.0, 56.0) * (0.45 + 0.55 * bell);
-        double frontEdgeShadowWidth = Math.Clamp(flapDepth * 0.16, 6.0, 18.0) * (0.40 + 0.60 * bell);
+        double castShadowWidth = twoPage
+            ? Math.Clamp(flapDepth * 0.42, 10.0, 48.0) * bell
+            : Math.Clamp(flapDepth * 0.42, 14.0, 56.0) * (0.45 + 0.55 * bell);
+        double frontEdgeShadowWidth = twoPage
+            ? Math.Clamp(flapDepth * 0.16, 5.0, 16.0) * bell
+            : Math.Clamp(flapDepth * 0.16, 6.0, 18.0) * (0.40 + 0.60 * bell);
+        double backLightingOpacity = twoPage ? Math.Min(1.0, bell * 1.45) : 1.0;
 
         return new PageCurlState(
             Width: width,
@@ -239,7 +291,10 @@ public static class PageCurlMath
             FlapDepth: flapDepth,
             CastShadowWidth: castShadowWidth,
             FrontEdgeShadowWidth: frontEdgeShadowWidth,
-            Reflection: reflection);
+            Reflection: reflection,
+            TwoPage: twoPage,
+            BackTransform: backTransform,
+            BackLightingOpacity: backLightingOpacity);
     }
 
     private static PageCurlState SolveHorizontal(
@@ -247,16 +302,33 @@ public static class PageCurlMath
         double height,
         double u,
         double progress,
-        PageCurlCorner corner)
+        PageCurlCorner corner,
+        bool twoPage)
     {
-        double foldX = Math.Clamp(width - FoldRidgeFactor * u, 0.0, width);
-        double backLeftX = width - u;
         double axisX = width - 0.5 * u;
+        double backLeftX = width - u;
+        double foldX;
+        if (twoPage)
+        {
+            double spineX = width * 0.5;
+            double deltaC = Math.Min(0.25 * u, Math.Max(0.0, axisX - spineX));
+            foldX = Math.Clamp(axisX - 0.5 * deltaC, spineX, width);
+        }
+        else
+        {
+            foldX = Math.Clamp(width - FoldRidgeFactor * u, 0.0, width);
+        }
         var reflection = MakeReflection(new CurlPt(axisX, height * 0.5), 1.0, 0.0);
+        var backTransform = twoPage ? ComposeWithSpineMirror(reflection, width) : reflection;
         double flapDepth = Math.Max(4.0, foldX - backLeftX);
         double bell = Math.Sin(progress * Math.PI);
-        double castShadowWidth = Math.Clamp(flapDepth * 0.42, 14.0, 52.0) * (0.45 + 0.55 * bell);
-        double frontEdgeShadowWidth = Math.Clamp(flapDepth * 0.16, 6.0, 16.0) * (0.40 + 0.60 * bell);
+        double castShadowWidth = twoPage
+            ? Math.Clamp(flapDepth * 0.42, 10.0, 46.0) * bell
+            : Math.Clamp(flapDepth * 0.42, 14.0, 52.0) * (0.45 + 0.55 * bell);
+        double frontEdgeShadowWidth = twoPage
+            ? Math.Clamp(flapDepth * 0.16, 5.0, 15.0) * bell
+            : Math.Clamp(flapDepth * 0.16, 6.0, 16.0) * (0.40 + 0.60 * bell);
+        double backLightingOpacity = twoPage ? Math.Min(1.0, bell * 1.45) : 1.0;
         var z = new CurlPt(0, 0);
 
         return new PageCurlState(
@@ -284,12 +356,16 @@ public static class PageCurlMath
             FlapDepth: flapDepth,
             CastShadowWidth: castShadowWidth,
             FrontEdgeShadowWidth: frontEdgeShadowWidth,
-            Reflection: reflection);
+            Reflection: reflection,
+            TwoPage: twoPage,
+            BackTransform: backTransform,
+            BackLightingOpacity: backLightingOpacity);
     }
 
-    private static PageCurlState EmptyState(double width, double height, PageCurlCorner corner, bool complete)
+    private static PageCurlState EmptyState(double width, double height, PageCurlCorner corner, bool complete, bool twoPage)
     {
-        double edgeX = complete ? 0.0 : width;
+        double edgeX = complete ? (twoPage ? width * 0.5 : 0.0) : width;
+        double backLeft = complete ? 0.0 : width;
         var z = new CurlPt(0, 0);
         return new PageCurlState(
             Width: width,
@@ -299,20 +375,37 @@ public static class PageCurlMath
             IsComplete: complete,
             IsHorizontal: true,
             Progress: complete ? 1.0 : 0.0,
-            A: new CurlPt(edgeX, height),
+            A: new CurlPt(backLeft, height),
             B: z, C: z, D: new CurlPt(edgeX, height), E: z,
             F: new CurlPt(width, height),
             G: z, H: z, I: new CurlPt(edgeX, 0), J: z, K: z,
             FoldX: edgeX,
-            BackLeftX: edgeX,
+            BackLeftX: backLeft,
             NormalX: 1.0,
             NormalY: 0.0,
             RidgeAnchor: new CurlPt(edgeX, height * 0.5),
             FlapDepth: 0.0,
             CastShadowWidth: 0.0,
             FrontEdgeShadowWidth: 0.0,
-            Reflection: CurlTransform.Identity);
+            Reflection: CurlTransform.Identity,
+            TwoPage: twoPage,
+            BackTransform: CurlTransform.Identity,
+            BackLightingOpacity: 0.0);
     }
+
+    /// <summary>
+    /// Composes page-fold reflection <paramref name="reflection"/> with horizontal mirror across the center
+    /// book spine <c>x = width / 2</c> (<c>(x, y) -&gt; (width - x, y)</c>), producing a rigid orientation-preserving
+    /// transform (<c>det = +1</c>) that maps the next spread's left page <c>[0, W/2]</c> right-side-up onto the
+    /// curled-back leaf underside and converges to identity at <c>progress = 1</c>.
+    /// </summary>
+    public static CurlTransform ComposeWithSpineMirror(CurlTransform reflection, double width) => new(
+        A: -reflection.A,
+        B: -reflection.B,
+        C: reflection.C,
+        D: reflection.D,
+        Tx: reflection.A * width + reflection.Tx,
+        Ty: reflection.B * width + reflection.Ty);
 
     public static CurlTransform MakeReflection(CurlPt point, double nx, double ny)
     {
@@ -462,11 +555,18 @@ public static class PageCurlMath
     }
 
     /// <summary>
-    /// Computes the exact WinUI 3 <c>ImageBrush.Transform</c> matrix <c>R ∘ S⁻¹</c> that cancels
-    /// <c>Stretch.Fill</c> onto <paramref name="backPolygon"/>'s bounding box and applies the rigid
-    /// page-fold reflection <c>R</c>.
+    /// Computes the exact WinUI 3 <c>ImageBrush.Transform</c> matrix for a <c>Path</c> whose geometry
+    /// bounding box is <c>[minX, maxX] x [minY, maxY]</c>.
+    ///
+    /// In WinUI 3 XAML, <c>ImageBrush(Stretch.Fill)</c> maps source pixels <c>[0, W] x [0, H]</c>
+    /// into the Path's brush-local box <c>[0, bw] x [0, bh]</c> (rendered at Canvas offset
+    /// <c>+(minX, minY)</c>), and <c>ImageBrush.Transform</c> operates in that same brush-local space:
+    /// <c>q_local = T(S_local⁻¹(q_s)) - (minX, minY)</c>.
     /// </summary>
-    public static BrushMatrix2D? ComputeBackBrushMatrix(PageCurlState state, IReadOnlyList<CurlPt> backPolygon)
+    public static BrushMatrix2D? ComputeBackBrushMatrix(
+        PageCurlState state,
+        IReadOnlyList<CurlPt> backPolygon,
+        bool useBackTransform = true)
     {
         if (backPolygon.Count < 3 || state.Width <= 1 || state.Height <= 1) return null;
         double minX = double.PositiveInfinity, maxX = double.NegativeInfinity;
@@ -485,16 +585,14 @@ public static class PageCurlMath
 
         double sx = state.Width / bw;
         double sy = state.Height / bh;
-        double tx0 = -minX * sx;
-        double ty0 = -minY * sy;
 
-        var r = state.Reflection;
+        var r = (state.TwoPage && useBackTransform) ? state.EffectiveBackTransform : state.Reflection;
         return new BrushMatrix2D(
             M11: r.A * sx,
             M12: r.B * sx,
             M21: r.C * sy,
             M22: r.D * sy,
-            OffsetX: r.A * tx0 + r.C * ty0 + r.Tx,
-            OffsetY: r.B * tx0 + r.D * ty0 + r.Ty);
+            OffsetX: r.Tx - minX,
+            OffsetY: r.Ty - minY);
     }
 }

@@ -77,6 +77,8 @@ public sealed class ReaderWebViewHost : IDisposable
 
     private bool _initialized;
     private long _generation;
+    private readonly Dictionary<long, TaskCompletionSource<bool>> _paintWaiters = new();
+    private long _paintWaitSeq;
 
     public WebView2 WebView => _webView;
     public bool IsInitialized => _initialized;
@@ -216,6 +218,7 @@ public sealed class ReaderWebViewHost : IDisposable
     {
         if (!_initialized) return;
         _generation++;
+        CompleteAllPaintWaiters();
         ResetNavTrace();
         TraceNav($"navigate book/{bookId}/s/{section}");
         _webView.CoreWebView2.Navigate($"{Origin}/book/{bookId}/s/{section}.html?g={_generation}");
@@ -225,6 +228,7 @@ public sealed class ReaderWebViewHost : IDisposable
     {
         if (!_initialized) return;
         _generation++;
+        CompleteAllPaintWaiters();
         _webView.CoreWebView2.Navigate("about:blank");
     }
 
@@ -232,6 +236,49 @@ public sealed class ReaderWebViewHost : IDisposable
     {
         if (!_initialized || _webView.CoreWebView2 is null) return Task.FromResult("null");
         return _webView.CoreWebView2.ExecuteScriptAsync(script).AsTask();
+    }
+
+    /// <summary>
+    /// Waits for <paramref name="frames"/> real Chromium <c>requestAnimationFrame</c> ticks via
+    /// <c>postMessage</c> so layout/scroll updates are committed to the compositor before capturing
+    /// a preview bitmap. (<c>CoreWebView2.ExecuteScriptAsync</c> does NOT await JS Promises.)
+    /// </summary>
+    public async Task WaitForPaintAsync(int frames = 2, int timeoutMs = 150)
+    {
+        if (!_initialized || _webView.CoreWebView2 is null) return;
+        long id = Interlocked.Increment(ref _paintWaitSeq);
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_paintWaiters) _paintWaiters[id] = tcs;
+        try
+        {
+            int n = Math.Clamp(frames, 1, 4);
+            string script =
+                $"(() => {{ let n = {n}; const step = () => {{ if (--n <= 0) window.chrome?.webview?.postMessage({{ type: '__yy_paint', id: {id} }}); else requestAnimationFrame(step); }}; requestAnimationFrame(step); }})();";
+            await _webView.CoreWebView2.ExecuteScriptAsync(script).AsTask();
+            await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs));
+        }
+        catch { }
+        finally
+        {
+            lock (_paintWaiters) _paintWaiters.Remove(id);
+        }
+    }
+
+    private void CompleteAllPaintWaiters()
+    {
+        List<TaskCompletionSource<bool>>? pending = null;
+        lock (_paintWaiters)
+        {
+            if (_paintWaiters.Count > 0)
+            {
+                pending = new List<TaskCompletionSource<bool>>(_paintWaiters.Values);
+                _paintWaiters.Clear();
+            }
+        }
+        if (pending is not null)
+        {
+            foreach (var tcs in pending) tcs.TrySetResult(false);
+        }
     }
 
     public Task ApplySettingsAsync(object settingsPayload)
@@ -747,6 +794,22 @@ public sealed class ReaderWebViewHost : IDisposable
                 return;
         }
 
+        if (args.WebMessageAsJson is string rawJson && rawJson.Contains("\"__yy_paint\"", StringComparison.Ordinal))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(rawJson);
+                if (doc.RootElement.TryGetProperty("id", out var idProp) && idProp.TryGetInt64(out long paintId))
+                {
+                    TaskCompletionSource<bool>? waiter;
+                    lock (_paintWaiters) _paintWaiters.Remove(paintId, out waiter);
+                    waiter?.TrySetResult(true);
+                    return;
+                }
+            }
+            catch { }
+        }
+
         var msg = ReaderMessage.Parse(args.WebMessageAsJson);
         if (msg is null) return;
         if (msg.Type == "log")
@@ -777,6 +840,7 @@ public sealed class ReaderWebViewHost : IDisposable
             catch { }
         }
         _initialized = false;
+        CompleteAllPaintWaiters();
         try { _webView.Close(); } catch { }
     }
 }

@@ -89,4 +89,40 @@ class PageCurlMathTest {
         assertFalse(PageCurlMath.solve(w, h, tapMid.x, tapMid.y, PageCurlCorner.BOTTOM_RIGHT).isHorizontal)
         assertTrue(PageCurlMath.solve(w, h, tapEnd.x, tapEnd.y, PageCurlCorner.BOTTOM_RIGHT).isComplete)
     }
+
+    @Test
+    fun twoPageSpreadTurnsRightLeafAroundCenterSpineWithUnmirroredBackPage() {
+        val w = 1200f
+        val h = 800f
+        val spineX = w * 0.5f
+
+        val startPt = PageCurlMath.tapTouchPoint(0f, w, h, twoPage = true)
+        assertTrue(PageCurlMath.solve(w, h, startPt.x, startPt.y, PageCurlCorner.BOTTOM_RIGHT, twoPage = true).isFlat)
+
+        val endPt = PageCurlMath.tapTouchPoint(1f, w, h, twoPage = true)
+        val complete = PageCurlMath.solve(w, h, endPt.x, endPt.y, PageCurlCorner.BOTTOM_RIGHT, twoPage = true)
+        assertTrue(complete.isComplete)
+        assertEquals(spineX, complete.foldX, 1e-2f)
+        assertEquals(0f, complete.backLeftX, 1e-2f)
+
+        for (p in floatArrayOf(0.08f, 0.25f, 0.50f, 0.72f, 0.90f, 0.98f)) {
+            val pt = PageCurlMath.tapTouchPoint(p, w, h, twoPage = true)
+            val state = PageCurlMath.solve(w, h, pt.x, pt.y, PageCurlCorner.BOTTOM_RIGHT, twoPage = true)
+            assertTrue(state.twoPage)
+            assertTrue("Fold ridge must stay right of center spine", state.foldX >= spineX - 0.01f)
+            assertTrue("Crease E must stay right of center spine", state.e.x >= spineX - 0.01f)
+            if (!state.isHorizontal) {
+                assertTrue("Bezier base C must stay right of center spine", state.c.x >= spineX - 0.01f)
+            }
+            assertEquals(1f, state.backTransform.determinant, 1e-3f)
+            val mappedTip = state.backTransform.apply(CurlPt(0f, h))
+            assertTrue(hypot(mappedTip.x - state.a.x, mappedTip.y - state.a.y) < 0.05f)
+        }
+
+        val nearlyDone = PageCurlMath.solve(w, h, 1f, h, PageCurlCorner.HORIZONTAL, twoPage = true)
+        assertTrue(nearlyDone.castShadowWidth < 1f)
+        assertTrue(nearlyDone.backLightingOpacity < 0.05f)
+        val settled = nearlyDone.backTransform.apply(CurlPt(0f, 0f))
+        assertTrue(abs(settled.x) < 1.5f && abs(settled.y) < 0.1f)
+    }
 }

@@ -24,6 +24,8 @@ import kotlin.math.roundToInt
 class PageCurlView(context: Context) : View(context) {
     private var curlBitmap: Bitmap? = null
     private var underBitmap: Bitmap? = null
+    private var backBitmap: Bitmap? = null
+    private var hasSpreadBackBitmap: Boolean = false
     private var state: PageCurlState? = null
     private var paperBackground: Int = Color.WHITE
     private var isDarkPaper: Boolean = false
@@ -59,10 +61,19 @@ class PageCurlView(context: Context) : View(context) {
         isFocusable = false
     }
 
-    fun configure(curlBitmap: Bitmap?, underBitmap: Bitmap?, paperBackground: Int) {
+    fun configure(
+        curlBitmap: Bitmap?,
+        underBitmap: Bitmap?,
+        paperBackground: Int,
+        backBitmap: Bitmap? = null,
+        twoPage: Boolean = false,
+    ) {
         this.curlBitmap = curlBitmap
         this.underBitmap = underBitmap
+        this.backBitmap = backBitmap
+        this.hasSpreadBackBitmap = twoPage && backBitmap != null && !backBitmap.isRecycled
         applyPaperPalette(paperBackground)
+        backContentPaint.alpha = if (hasSpreadBackBitmap) 255 else (if (isDarkPaper) 41 else 51)
         visibility = VISIBLE
     }
 
@@ -75,6 +86,8 @@ class PageCurlView(context: Context) : View(context) {
         state = null
         curlBitmap = null
         underBitmap = null
+        backBitmap = null
+        hasSpreadBackBitmap = false
         visibility = GONE
     }
 
@@ -186,26 +199,36 @@ class PageCurlView(context: Context) : View(context) {
         }
         canvas.restore()
 
-        // 3. Curled-back underside (`pathBack`): opaque paper base + mirrored ink bleed-through + cylindrical lighting.
+        // 3. Curled-back underside (`pathBack`): opaque paper base + next left page (spread) or mirrored bleed-through + cylindrical lighting.
         if (!pathBack.isEmpty) {
             canvas.save()
             canvas.clipPath(pathBack)
             canvas.drawRect(0f, 0f, w, h, backBasePaint)
-            if (cur != null) {
+            val spreadBack = if (s.twoPage && hasSpreadBackBitmap) backBitmap?.takeIf { !it.isRecycled } else null
+            if (spreadBack != null) {
+                backContentPaint.alpha = 255
+                s.backTransform.toMatrixValues(matrixValues)
+                reflectionMatrix.setValues(matrixValues)
+                canvas.drawBitmap(spreadBack, reflectionMatrix, backContentPaint)
+            } else if (cur != null) {
+                backContentPaint.alpha = if (isDarkPaper) 41 else 51
                 s.reflection.toMatrixValues(matrixValues)
                 reflectionMatrix.setValues(matrixValues)
                 canvas.drawBitmap(cur, reflectionMatrix, backContentPaint)
             }
-            val depth = max(4f, s.flapDepth)
-            val rx = s.ridgeAnchor.x
-            val ry = s.ridgeAnchor.y
-            backLightingPaint.shader = LinearGradient(
-                rx, ry,
-                rx - s.normalX * depth,
-                ry - s.normalY * depth,
-                lightingColors, lightingStops, Shader.TileMode.CLAMP,
-            )
-            canvas.drawRect(0f, 0f, w, h, backLightingPaint)
+            if (s.backLightingOpacity > 0.01f) {
+                val depth = max(4f, s.flapDepth)
+                val rx = s.ridgeAnchor.x
+                val ry = s.ridgeAnchor.y
+                backLightingPaint.alpha = (s.backLightingOpacity.coerceIn(0f, 1f) * 255f).roundToInt()
+                backLightingPaint.shader = LinearGradient(
+                    rx, ry,
+                    rx - s.normalX * depth,
+                    ry - s.normalY * depth,
+                    lightingColors, lightingStops, Shader.TileMode.CLAMP,
+                )
+                canvas.drawRect(0f, 0f, w, h, backLightingPaint)
+            }
             canvas.restore()
         }
     }
@@ -262,11 +285,15 @@ class PageCurlView(context: Context) : View(context) {
         }
         val ux = dx / len
         val uy = dy / len
-        val pad = 12f
-        val s0x = p0.x - ux * pad
-        val s0y = p0.y - uy * pad
-        val s1x = p1.x + ux * pad
-        val s1y = p1.y + uy * pad
+        val halfSpan = hypot(width.toFloat(), height.toFloat()) * 1.1f
+        val proj = (width * 0.5f - p0.x) * ux + (height * 0.5f - p0.y) * uy
+        val tStart = maxOf(0f, proj - halfSpan)
+        val tEnd = minOf(len, proj + halfSpan)
+        if (tEnd - tStart <= 1f) return
+        val s0x = p0.x + ux * tStart
+        val s0y = p0.y + uy * tStart
+        val s1x = p0.x + ux * tEnd
+        val s1y = p0.y + uy * tEnd
         val ox = nx * shadowWidth
         val oy = ny * shadowWidth
 
@@ -277,8 +304,8 @@ class PageCurlView(context: Context) : View(context) {
         edgeStripPath.lineTo(s0x + ox, s0y + oy)
         edgeStripPath.close()
 
-        val midX = (p0.x + p1.x) * 0.5f
-        val midY = (p0.y + p1.y) * 0.5f
+        val midX = (s0x + s1x) * 0.5f
+        val midY = (s0y + s1y) * 0.5f
         frontEdgeShadowPaint.shader = LinearGradient(
             midX, midY,
             midX + ox, midY + oy,

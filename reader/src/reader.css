@@ -539,9 +539,40 @@ yy-ink.yy-ink-lite > i {
   background-color: color-mix(in srgb, var(--yy-ink-fg) 30%, transparent);
 }
 ::highlight(yy-word) { text-decoration: underline 2px var(--yy-ink-fg); text-underline-offset: 4px; }
-#yy-content .s.yy-ink.yy-ink-pending,
-#yy-content yy-tr.yy-tr-ink.yy-ink-pending {
-  background-color: color-mix(in srgb, var(--yy-ink-fg) 13%, transparent);
+
+/* 待播/合成中轻态预备轨 (yy-ink-pending): strictly match the active highlight style so switching
+   sentences in step mode never flashes an unrelated gray fill box. */
+html[data-yy-ink-style="line"] #yy-content .s.yy-ink.yy-ink-pending,
+html[data-yy-ink-style="line"] #yy-content yy-tr.yy-tr-ink.yy-ink-pending {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--yy-ink-fg) 28%, transparent),
+    color-mix(in srgb, var(--yy-ink-fg) 28%, transparent)
+  );
+  background-repeat: no-repeat;
+  background-position: 0 100%;
+  background-size: 100% var(--yy-ink-w);
+}
+html:not([data-yy-ink-style]) #yy-content .s.yy-ink.yy-ink-pending,
+html:not([data-yy-ink-style])[data-yy-paper="dark"] #yy-content .s.yy-ink.yy-ink-pending,
+html:not([data-yy-ink-style])[data-yy-paper="kaminight"] #yy-content .s.yy-ink.yy-ink-pending,
+html:not([data-yy-ink-style]) #yy-content .s.yy-ink.yy-ink-pending *,
+html:not([data-yy-ink-style]) #yy-content yy-tr.yy-tr-ink.yy-ink-pending,
+html[data-yy-ink-style="text"] #yy-content .s.yy-ink.yy-ink-pending,
+html[data-yy-ink-style="text"][data-yy-paper="dark"] #yy-content .s.yy-ink.yy-ink-pending,
+html[data-yy-ink-style="text"][data-yy-paper="kaminight"] #yy-content .s.yy-ink.yy-ink-pending,
+html[data-yy-ink-style="text"] #yy-content .s.yy-ink.yy-ink-pending *,
+html[data-yy-ink-style="text"] #yy-content yy-tr.yy-tr-ink.yy-ink-pending {
+  color: color-mix(in srgb, var(--yy-read-fg) 44%, var(--yy-p-ink)) !important;
+}
+html[data-yy-ink-style="fill"] #yy-content .s.yy-ink.yy-ink-pending,
+html[data-yy-ink-style="fill"][data-yy-paper="dark"] #yy-content .s.yy-ink.yy-ink-pending,
+html[data-yy-ink-style="fill"][data-yy-paper="kaminight"] #yy-content .s.yy-ink.yy-ink-pending,
+html[data-yy-ink-style="fill"] #yy-content yy-tr.yy-tr-ink.yy-ink-pending,
+html[data-yy-ink-style="sweep"] #yy-content .s.yy-ink.yy-ink-pending,
+html[data-yy-ink-style="sweep"][data-yy-paper="dark"] #yy-content .s.yy-ink.yy-ink-pending,
+html[data-yy-ink-style="sweep"][data-yy-paper="kaminight"] #yy-content .s.yy-ink.yy-ink-pending,
+html[data-yy-ink-style="sweep"] #yy-content yy-tr.yy-tr-ink.yy-ink-pending {
+  background-color: color-mix(in srgb, var(--yy-read-bg) 42%, transparent) !important;
   border-radius: 3px;
 }
 

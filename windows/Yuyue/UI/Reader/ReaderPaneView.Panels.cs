@@ -654,23 +654,6 @@ public sealed partial class ReaderPaneView
     private void RenderRightPane()
     {
         bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
-        var p = ThemeHelper.Palette(dark);
-        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
-
-        RightPaneTabsBar.Children.Clear();
-        var rightSeg = YYChrome.MakeSegmentedBar(
-            [("notes", "笔记"), ("companion", "书伴"), ("cast", "人物")],
-            _rightPaneTab,
-            cap =>
-            {
-                _rightPaneTab = cap;
-                RenderRightPane();
-                ApplyPaperAndChrome();
-            },
-            dark,
-            fontSize: 11.5,
-            height: 28);
-        RightPaneTabsBar.Children.Add(rightSeg);
 
         RightPaneBody.Children.Clear();
         switch (_rightPaneTab)
@@ -698,7 +681,7 @@ public sealed partial class ReaderPaneView
     {
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
-        var stack = new StackPanel { Spacing = 10, Padding = new Thickness(12, 8, 12, 18) };
+        var stack = new StackPanel { Spacing = 10, Padding = new Thickness(12, 10, 12, 18) };
         var marks = _library.GetMarks(_bookId).OrderBy(m => m.Section).ThenBy(m => m.Start.Sentence).ToList();
 
         if (marks.Count == 0)
@@ -986,7 +969,7 @@ public sealed partial class ReaderPaneView
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         // Top scope bar: picking header OR Fluent 2 segmented scope bar (仅限已读 | 全书范围) + native "…" menu
-        var scopeBar = new Grid { Padding = new Thickness(12, 2, 12, 8), ColumnSpacing = 6 };
+        var scopeBar = new Grid { Padding = new Thickness(12, 10, 12, 8), ColumnSpacing = 6 };
         scopeBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         scopeBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -3083,7 +3066,7 @@ public sealed partial class ReaderPaneView
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
 
-        var stack = new StackPanel { Spacing = 10, Padding = new Thickness(12, 6, 12, 22) };
+        var stack = new StackPanel { Spacing = 10, Padding = new Thickness(12, 10, 12, 22) };
         int gen = ++_castRenderGen;
         uint targetSection = _currentSection;
         string bookLang = string.IsNullOrWhiteSpace(_detail.Summary.Language) ? "zh" : _detail.Summary.Language;

@@ -545,30 +545,7 @@
                 Grid.Column="4"
                 Visibility="Collapsed"
                 BorderThickness="1,0,0,0">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-
-                <Grid Grid.Row="0" Padding="10,8,8,8" ColumnSpacing="4">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel x:Name="RightPaneTabsBar" Grid.Column="0" Orientation="Horizontal" Spacing="3" />
-                    <Button
-                        x:Name="RightPaneCloseBtn"
-                        Grid.Column="1"
-                        Style="{StaticResource YYToolbarIconButtonStyle}"
-                        Width="26"
-                        Height="26"
-                        MinWidth="26"
-                        MinHeight="26"
-                        Padding="0"
-                        Click="CloseRightPane_Click" />
-                </Grid>
-
-                <Grid x:Name="RightPaneBody" Grid.Row="1" />
+                <Grid x:Name="RightPaneBody" />
             </Grid>
         </Grid>
 
