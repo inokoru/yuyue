@@ -373,6 +373,7 @@ private struct ReaderContent: View {
                 if let lookup = model.lookup {
                     GeometryReader { geometry in
                         PhoneWordCard(model: model, lookup: lookup, readerHeight: geometry.size.height)
+                            .task(id: lookup.id) { await model.loadWordCount(for: lookup) }
                             .padding(.horizontal, 12)
                             .padding(.bottom, 12)
                             .frame(maxHeight: .infinity, alignment: .bottom)

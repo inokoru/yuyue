@@ -348,8 +348,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             _ = LoadSpokenSentencesAsync(_currentSection, _sectionNavigation, syncAudio: true);
         }
         if (!string.IsNullOrEmpty(_inBookSearchQuery))
-            RunInBookSearch(_inBookSearchQuery);
-        else if (_leftPaneOpen)
+            _ = RunInBookSearchAsync(_inBookSearchQuery);
+        if (_leftPaneOpen && (_leftPaneTab != "search" || string.IsNullOrEmpty(_inBookSearchQuery)))
             RenderLeftPane();
         UpdateHeaderAndStatus();
     }
@@ -744,9 +744,9 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     public void HighlightSearch(string query)
     {
-        _pendingSearchHighlight = query;
+        _inBookSearchQuery = query.Trim();
         OpenLeftPane("search");
-        RunInBookSearch(query);
+        _ = RunInBookSearchAsync(query);
     }
 
     private void ToggleLeftPaneTab(string tab)

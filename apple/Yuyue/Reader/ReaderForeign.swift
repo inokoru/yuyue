@@ -735,7 +735,6 @@ extension ReaderModel {
         #endif
         let words = (try? core.words()) ?? []
         l.kept = words.contains { $0.word.lowercased() == l.headword.lowercased() && !$0.known }
-        l.count = (try? core.bookWordCount(book: bookID, word: l.headword)).map(Int.init)
         fullDefinitionShown = l.html != nil && ForeignPrefs.expandsDefinition
         lookup = l
         pager.setLooking(section: section, start: word.start, end: word.end)
@@ -747,6 +746,17 @@ extension ReaderModel {
                 if lookup?.word == word.text, lookup?.section == section { lookup?.gloss = gloss }
             }
         }
+    }
+
+    func loadWordCount(for card: WordLookup) async {
+        let count = await Self.wordCount(core, book: bookID, word: card.headword)
+        guard !Task.isCancelled, lookup?.id == card.id else { return }
+        lookup?.count = count
+    }
+
+    @concurrent nonisolated private static func wordCount(_ core: YuyueCore, book: String, word: String) async -> Int? {
+        guard !Task.isCancelled else { return nil }
+        return (try? core.bookWordCount(book: book, word: word)).map(Int.init)
     }
 
     func closeLookup() {

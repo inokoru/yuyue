@@ -1629,16 +1629,6 @@ public sealed partial class ReaderPaneView
         WordMeaningText.MaxLines = 5;
         WordMeaningText.Text = _activeWordLookup?.Summary ?? L10n.T("本地词典未收录该词，可划选后点击「翻译」或「问书伴」。");
         string sourceText = _activeWordLookup?.Source ?? "";
-        try
-        {
-            uint bookCount = _library.GetBookWordCount(_bookId, headword);
-            if (bookCount > 0)
-            {
-                string countNote = L10n.T($"本书出现 {bookCount} 次");
-                sourceText = string.IsNullOrEmpty(sourceText) ? countNote : $"{sourceText} · {countNote}";
-            }
-        }
-        catch { }
         WordSourceText.Text = sourceText;
 
         bool hasRichHtml = !string.IsNullOrWhiteSpace(_activeWordLookup?.Html);
@@ -1653,11 +1643,22 @@ public sealed partial class ReaderPaneView
 
         PositionOverlayCard(WordCard, w.Rect, 356, 165);
         WordCard.Visibility = Visibility.Visible;
+        _ = UpdateWordCountAsync(w, headword, sourceText);
         _ = SetFullDictEntryAsync(hasRichHtml && _library.Prefs.ForeignExpandDefinition);
         _ = _pager.Current.SetLookingAsync(w.Start, w.End);
 
         if (_library.Prefs.ForeignSpeakOnLookup && !string.IsNullOrWhiteSpace(headword))
             _ = SpeakForeignWordSafeAsync(headword);
+    }
+
+    private async Task UpdateWordCountAsync(ReaderWord word, string headword, string source)
+    {
+        uint count;
+        try { count = await Task.Run(() => _library.GetBookWordCount(_bookId, headword)); }
+        catch { return; }
+        if (count == 0 || _disposed || _activeWordMsg != word || WordCard.Visibility != Visibility.Visible) return;
+        string note = L10n.T($"本书出现 {count} 次");
+        WordSourceText.Text = string.IsNullOrEmpty(source) ? note : $"{source} · {note}";
     }
 
     private async void ToggleFullDictEntry_Click(object sender, RoutedEventArgs e) =>

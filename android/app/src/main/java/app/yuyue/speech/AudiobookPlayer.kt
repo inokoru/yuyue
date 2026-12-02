@@ -216,7 +216,7 @@ class AudiobookPlayer(private val context: Context, private val library: Library
         override fun run() {
             if (closed) return
             onTick()
-            main.postDelayed(this, 150)
+            if (isPlaying && !closed) main.postDelayed(this, 150)
         }
     }
 
@@ -266,8 +266,11 @@ class AudiobookPlayer(private val context: Context, private val library: Library
             if (p != null) time = seconds(p.position)
             // 进度冲突: another device listened on later, half a minute or more from here.
             if (mine != null && latest != null && !latest.thisDevice && latest.at > mine.at && kotlin.math.abs(seconds(latest.position) - time) >= 30) elsewhere = latest
+            val metadata = bookMetadata()
             exo.setMediaItems(r.files.mapIndexed { i, f ->
-                MediaItem.Builder().setUri(android.net.Uri.fromFile(File(f.path))).setMediaId("$bookID/$i").setMediaMetadata(meta(i)).build()
+                val chapterTitle = title(chapter(starts.getOrElse(i) { 0.0 }))
+                val track = metadata.setTitle(t("%@ · %@", summary.title, chapterTitle)).build()
+                MediaItem.Builder().setUri(android.net.Uri.fromFile(File(f.path))).setMediaId("$bookID/$i").setMediaMetadata(track).build()
             })
             exo.playbackParameters = PlaybackParameters(rate, 1f)
             exo.addListener(listener)
@@ -939,16 +942,13 @@ class AudiobookPlayer(private val context: Context, private val library: Library
 
     // MARK: The notification
 
-    /** Each file as the notification shows it: the book, the chapter it starts, the cover. */
-    private fun meta(file: Int): MediaMetadata {
-        val start = starts.getOrNull(file) ?: 0.0
+    /** Album fields shared by every track. Load the cover once when building the queue. */
+    private fun bookMetadata(): MediaMetadata.Builder {
         return MediaMetadata.Builder()
-            .setTitle(t("%@ · %@", summary.title, title(chapter(start))))
             .setArtist(summary.authors.firstOrNull())
             .setAlbumTitle(summary.title)
             .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER)
             .apply { summary.coverPath?.let { runCatching { File(it).readBytes() }.getOrNull() }?.let { setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) } }
-            .build()
     }
 
     fun startService() {

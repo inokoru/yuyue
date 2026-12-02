@@ -1075,6 +1075,7 @@ struct MacReaderView: View {
         } else if let lookup = model.lookup {
             GeometryReader { g in
                 WordCard(model: model, lookup: lookup, readerHeight: g.size.height - cardInsets.top - cardInsets.bottom)
+                    .task(id: lookup.id) { await model.loadWordCount(for: lookup) }
                     .fixedSize()
                     .modifier(Beneath(rect: lookup.rect, in: g.size, insets: cardInsets))
             }

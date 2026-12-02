@@ -6,10 +6,13 @@
 //! where it was first kept. 掌握了 (`known`) keeps the entry but stops marking it in books.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
 use crate::api::{YuyueCore, lock, now_ms};
+use crate::book::Manifest;
 use crate::error::{CoreError, Result};
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -36,6 +39,18 @@ pub struct WordCount {
     pub word: String,
     pub books: u32,
     pub times: u32,
+}
+
+/// Only the most recently looked-up book is indexed. A reimport or TXT rebuild replaces its manifest.
+pub(crate) struct BookWordIndex {
+    manifest: Arc<Manifest>,
+    frequencies: HashMap<String, u32>,
+}
+
+impl BookWordIndex {
+    fn count(&self, word: &str) -> u32 {
+        forms(word).iter().filter_map(|form| self.frequencies.get(form)).sum()
+    }
 }
 
 #[uniffi::export]
@@ -115,6 +130,9 @@ impl YuyueCore {
     /// How often each of `words` turns up across the books on this device, counting the
     /// usual inflections ("fortunes", "fixed").
     pub fn word_counts(&self, words: Vec<String>) -> Result<Vec<WordCount>> {
+        if words.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut form_of: HashMap<String, usize> = HashMap::new();
         for (i, w) in words.iter().enumerate() {
             for f in forms(&w.to_lowercase()) {
@@ -126,7 +144,14 @@ impl YuyueCore {
             if !book.available {
                 continue;
             }
-            let here = self.count_in(&book.id, &form_of, words.len())?;
+            let dir = self.book_dir(&book.id)?;
+            let manifest = self.manifest(&book.id)?;
+            let mut here = vec![0u32; words.len()];
+            visit_words(&dir, &manifest, |word| {
+                if let Some(&i) = form_of.get(&word) {
+                    here[i] += 1;
+                }
+            });
             for (i, n) in here.into_iter().enumerate() {
                 if n > 0 {
                     counts[i].0 += 1;
@@ -139,31 +164,50 @@ impl YuyueCore {
 
     /// How often `word` turns up in one book: 本书出现 12 次.
     pub fn book_word_count(&self, book: String, word: String) -> Result<u32> {
-        let form_of: HashMap<String, usize> = forms(&word.to_lowercase()).into_iter().map(|f| (f, 0)).collect();
-        Ok(self.count_in(&book, &form_of, 1)?[0])
+        let manifest = self.manifest(&book)?;
+        let mut cached = lock(&self.word_index);
+        if let Some(index) = cached.as_ref()
+            && Arc::ptr_eq(&manifest, &index.manifest)
+        {
+            return Ok(index.count(&word));
+        }
+        let dir = self.book_dir(&book)?;
+        let mut frequencies = HashMap::new();
+        let complete = visit_words(&dir, &manifest, |word| *frequencies.entry(word).or_default() += 1);
+        let index = BookWordIndex { manifest, frequencies };
+        let count = index.count(&word);
+        if complete {
+            *cached = Some(index);
+        }
+        Ok(count)
     }
 }
 
 impl YuyueCore {
-    fn count_in(&self, book: &str, form_of: &HashMap<String, usize>, n: usize) -> Result<Vec<u32>> {
-        let dir = self.book_dir(book)?;
-        let detail = self.book(book.to_string())?;
-        let mut out = vec![0u32; n];
-        for (i, section) in detail.sections.iter().enumerate() {
-            if section.sentences == 0 {
-                continue;
-            }
-            let Ok(sentences) = crate::book::sentences(&dir, i as u32) else { continue };
-            for text in &sentences {
-                for w in latin_words(text) {
-                    if let Some(&k) = form_of.get(&w) {
-                        out[k] += 1;
-                    }
-                }
-            }
+    pub(crate) fn invalidate_word_index(&self, book: &str) {
+        let mut cached = lock(&self.word_index);
+        if cached.as_ref().is_some_and(|index| index.manifest.id == book) {
+            *cached = None;
         }
-        Ok(out)
     }
+}
+
+/// Keep counts from readable chapters, but retry an incomplete book on the next lookup.
+fn visit_words(dir: &Path, manifest: &Manifest, mut visit: impl FnMut(String)) -> bool {
+    let mut complete = true;
+    for (i, section) in manifest.sections.iter().enumerate() {
+        if section.sentences == 0 {
+            continue;
+        }
+        let Ok(sentences) = crate::book::sentences(dir, i as u32) else {
+            complete = false;
+            continue;
+        };
+        for text in sentences {
+            latin_words(&text).into_iter().for_each(&mut visit);
+        }
+    }
+    complete
 }
 
 fn key_of(word: &str) -> Result<String> {
@@ -276,7 +320,7 @@ mod tests {
 
         let counts = core.word_counts(vec!["fortune".into(), "zzzz".into()]).unwrap();
         assert_eq!(counts[0].books, 1);
-        assert!(counts[0].times >= core.book_word_count(b.id.clone(), "fortune".into()).unwrap());
+        assert_eq!(counts[0].times, core.book_word_count(b.id.clone(), "FORTUNE".into()).unwrap());
         assert!(counts[0].times > 5);
         assert_eq!((counts[1].books, counts[1].times), (0, 0));
 
@@ -285,6 +329,33 @@ mod tests {
         core.restore_word("fortune".into()).unwrap();
         assert_eq!(core.words().unwrap().len(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn lookups_retry_missing_chapters_and_follow_text_edits() {
+        let dir = std::env::temp_dir().join(format!("yuyue-word-index-{}", getrandom::u64().unwrap()));
+        let core = YuyueCore::open(dir.to_string_lossy().into_owned(), "Mac".into(), "macos".into()).unwrap();
+        let file = dir.join("story.txt");
+        std::fs::write(&file, "A short story\n\nShe was twenty one when she arrived.").unwrap();
+        let id = core.import_book(file.to_string_lossy().into_owned()).unwrap().id;
+        let hit = core.search_book(id.clone(), "twenty one".into()).unwrap().remove(0);
+        let chapter = core.book_dir(&id).unwrap().join(format!("s/{}.json", hit.section));
+        let missing = chapter.with_extension("missing");
+        let count = |word: &str| core.book_word_count(id.clone(), word.into()).unwrap();
+        std::fs::rename(&chapter, &missing).unwrap();
+        assert_eq!(count("twenty"), 0);
+        std::fs::rename(&missing, &chapter).unwrap();
+        assert_eq!(count("twenty"), 1);
+
+        let ask = format!("polish:{}:{}:{}", hit.section, hit.sentence, hit.sentence);
+        let answer = json!({"fixes": [{"section": hit.section, "sentence": hit.sentence, "from": "twenty one", "to": "twenty-one"}]});
+        assert_eq!(core.audiobook_polish_apply(id.clone(), ask, answer.to_string()).unwrap(), 1);
+        assert_eq!(count("twenty-one"), 1);
+        assert_eq!(count("twenty"), 0);
+        core.set_txt_choice(id.clone(), crate::txtlayout::TxtChoice { encoding: Some("UTF-8".into()), rule: None }).unwrap();
+        assert_eq!(count("twenty-one"), 0);
+        assert_eq!(count("twenty"), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

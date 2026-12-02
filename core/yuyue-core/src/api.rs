@@ -277,6 +277,7 @@ pub struct YuyueCore {
     pub(crate) books_dir: PathBuf,
     pub(crate) store: Mutex<Store>,
     pub(crate) manifests: Mutex<HashMap<String, Arc<Manifest>>>,
+    pub(crate) word_index: Mutex<Option<crate::words::BookWordIndex>>,
     /// Each book's 剧本 cast, read once from the whole book.
     pub(crate) casts: Mutex<HashMap<String, Arc<crate::script::Cast>>>,
     /// 广播剧: each book's rules work, this device's abilities, the tasks out.
@@ -315,7 +316,10 @@ impl YuyueCore {
         if !changed.is_empty() {
             store.set_fields(&entity, &changed)?;
         }
-        Ok(Arc::new(YuyueCore { books_dir, store: Mutex::new(store), manifests: Mutex::new(HashMap::new()), casts: Mutex::new(HashMap::new()), drama: Default::default(), audiobook: Default::default() }))
+        Ok(Arc::new(YuyueCore {
+            books_dir, store: Mutex::new(store), manifests: Default::default(), word_index: Default::default(),
+            casts: Default::default(), drama: Default::default(), audiobook: Default::default(),
+        }))
     }
 
     pub fn device_id(&self) -> String {

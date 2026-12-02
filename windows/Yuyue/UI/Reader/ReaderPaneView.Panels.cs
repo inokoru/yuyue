@@ -25,9 +25,13 @@ public sealed partial class ReaderPaneView
     private string _tocFilterQuery = "";
     private StackPanel? _tocListStack;
     private string _inBookSearchQuery = "";
+    private int _searchGeneration;
+    private bool _searching;
     private IReadOnlyList<SearchHit> _searchHits = [];
     private int _activeSearchHitIdx = -1;
     private TextBox? _leftSearchBox;
+    private Border? _searchResultsHost;
+    private Action<int>? _selectSearchHit;
 
     private sealed class CompanionAnchor
     {
@@ -152,6 +156,9 @@ public sealed partial class ReaderPaneView
         LeftPaneTabsBar.Children.Add(leftSeg);
 
         LeftPaneBody.Children.Clear();
+        _leftSearchBox = null;
+        _searchResultsHost = null;
+        _selectSearchHit = null;
         switch (_leftPaneTab)
         {
             case "bookmarks":
@@ -491,28 +498,42 @@ public sealed partial class ReaderPaneView
 
     private Grid BuildSearchPane(bool dark)
     {
-        var p = ThemeHelper.Palette(dark);
-        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
-
         var g = new Grid();
-        g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        var box = YYChrome.MakeSearchBox("搜索本书全文，Enter 查找…", _inBookSearchQuery, height: 30, fontSize: 12, onCleared: () => RunInBookSearch(""));
+        var box = YYChrome.MakeSearchBox("搜索本书全文，Enter 查找…", _inBookSearchQuery, height: 30, fontSize: 12, onCleared: () => _ = RunInBookSearchAsync(""));
         box.Margin = new Thickness(10, 0, 10, 6);
         box.Padding = new Thickness(9, 0, 4, 0);
-        box.KeyDown += (_, e) =>
+        box.KeyDown += async (_, e) =>
         {
             if (e.Key == VirtualKey.Enter)
             {
-                RunInBookSearch(box.Text ?? "");
                 e.Handled = true;
+                await RunInBookSearchAsync(box.Text ?? "");
             }
         };
         _leftSearchBox = box;
         Grid.SetRow(box, 0);
         g.Children.Add(box);
+
+        _searchResultsHost = new Border { Child = BuildSearchResults(dark) };
+        Grid.SetRow(_searchResultsHost, 1);
+        g.Children.Add(_searchResultsHost);
+        return g;
+    }
+
+    private UIElement BuildSearchResults(bool dark)
+    {
+        _selectSearchHit = null;
+        if (_searching)
+            return new ProgressRing { IsActive = true, Width = 20, Height = 20, VerticalAlignment = VerticalAlignment.Top };
+
+        var p = ThemeHelper.Palette(dark);
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        var g = new Grid();
+        g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         // Prev / Next F3 bar
         var navBar = new Grid { Padding = new Thickness(10, 0, 10, 6), ColumnSpacing = 8 };
@@ -521,7 +542,7 @@ public sealed partial class ReaderPaneView
         var navText = new TextBlock
         {
             Text = _searchHits.Count > 0
-                ? L10n.T($"{Math.Max(1, _activeSearchHitIdx + 1)} / {_searchHits.Count} 处匹配")
+                ? L10n.T($"{_activeSearchHitIdx + 1} / {_searchHits.Count} 处匹配")
                 : (string.IsNullOrWhiteSpace(_inBookSearchQuery) ? L10n.T("支持 F3 / Shift+F3 切换") : L10n.T("未找到匹配项")),
             FontSize = 11,
             Foreground = ThemeHelper.Brush(p.T3),
@@ -540,10 +561,13 @@ public sealed partial class ReaderPaneView
         stepBtns.Children.Add(prevBtn);
         stepBtns.Children.Add(nextBtn);
         navBar.Children.Add(stepBtns);
-        Grid.SetRow(navBar, 1);
         g.Children.Add(navBar);
 
         var stack = new StackPanel { Spacing = 6, Padding = new Thickness(10, 0, 10, 16) };
+        var cardFill = ThemeHelper.Brush(p.Card);
+        var cardLine = ThemeHelper.Brush(p.Line);
+        var activeFill = ThemeHelper.Brush(tc.Soft);
+        var activeLine = ThemeHelper.Brush(tc.Accent);
         for (int i = 0; i < Math.Min(_searchHits.Count, 120); i++)
         {
             var hit = _searchHits[i];
@@ -552,8 +576,8 @@ public sealed partial class ReaderPaneView
             var card = new Border
             {
                 CornerRadius = new CornerRadius(6),
-                Background = ThemeHelper.Brush(isActive ? tc.Soft : p.Card),
-                BorderBrush = ThemeHelper.Brush(isActive ? tc.Accent : p.Line),
+                Background = isActive ? activeFill : cardFill,
+                BorderBrush = isActive ? activeLine : cardLine,
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(10, 7, 10, 7),
                 Child = L10n.Skip(new TextBlock
@@ -574,8 +598,26 @@ public sealed partial class ReaderPaneView
             stack.Children.Add(card);
         }
 
+        int selected = _activeSearchHitIdx;
+        _selectSearchHit = index =>
+        {
+            if (selected >= 0 && selected < stack.Children.Count && stack.Children[selected] is Border previous)
+            {
+                previous.Background = cardFill;
+                previous.BorderBrush = cardLine;
+            }
+            if (index < stack.Children.Count && stack.Children[index] is Border current)
+            {
+                current.Background = activeFill;
+                current.BorderBrush = activeLine;
+                current.StartBringIntoView();
+            }
+            selected = index;
+            navText.Text = L10n.T($"{index + 1} / {_searchHits.Count} 处匹配");
+        };
+
         var scroller = new ScrollViewer { Content = stack };
-        Grid.SetRow(scroller, 2);
+        Grid.SetRow(scroller, 1);
         g.Children.Add(scroller);
         return g;
     }
@@ -590,25 +632,44 @@ public sealed partial class ReaderPaneView
         });
     }
 
-    private void RunInBookSearch(string query)
+    private void RefreshSearchResults()
     {
-        _inBookSearchQuery = query.Trim();
-        if (string.IsNullOrEmpty(_inBookSearchQuery))
+        if (_leftPaneOpen && _leftPaneTab == "search" && _searchResultsHost is not null)
         {
-            _searchHits = [];
-            _activeSearchHitIdx = -1;
-            if (_pager.IsInitialized) _ = _pager.Current.SetHitsAsync(null);
-            RenderLeftPane();
-            return;
+            bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+            _searchResultsHost.Child = BuildSearchResults(dark);
         }
-        try
+    }
+
+    private async Task RunInBookSearchAsync(string query)
+    {
+        query = query.Trim();
+        int generation = ++_searchGeneration;
+        long navigation = _sectionNavigation;
+        _inBookSearchQuery = query;
+        _searchHits = [];
+        _activeSearchHitIdx = -1;
+        _pendingSearchHighlight = null;
+        _searching = query.Length > 0;
+        if (_searching)
         {
-            _searchHits = _library.SearchBook(_bookId, _inBookSearchQuery);
-            _activeSearchHitIdx = _searchHits.Count > 0 ? 0 : -1;
-            RenderLeftPane();
-            if (_searchHits.Count > 0) JumpToSearchHit(0);
+            RefreshSearchResults();
+            IReadOnlyList<SearchHit> hits;
+            try { hits = await Task.Run(() => _library.SearchBook(_bookId, query)); }
+            catch { hits = []; }
+            if (_disposed || generation != _searchGeneration) return;
+            _searching = false;
+            _searchHits = hits;
+            if (hits.Count > 0 && navigation == _sectionNavigation && _leftPaneOpen
+                && _leftPaneTab == "search" && _leftSearchBox?.Text.Trim() == query)
+            {
+                JumpToSearchHit(0);
+                RefreshSearchResults();
+                return;
+            }
         }
-        catch { }
+        if (_pager.IsInitialized) _ = _pager.Current.SetHitsAsync(null);
+        RefreshSearchResults();
     }
 
     private void StepSearchHit(bool forward)
@@ -616,7 +677,7 @@ public sealed partial class ReaderPaneView
         if (_searchHits.Count == 0) return;
         int next = forward
             ? (_activeSearchHitIdx + 1) % _searchHits.Count
-            : (_activeSearchHitIdx - 1 + _searchHits.Count) % _searchHits.Count;
+            : (_activeSearchHitIdx <= 0 ? _searchHits.Count - 1 : _activeSearchHitIdx - 1);
         JumpToSearchHit(next);
     }
 
@@ -647,7 +708,7 @@ public sealed partial class ReaderPaneView
             }
             catch { }
         }
-        if (_leftPaneOpen && _leftPaneTab == "search") RenderLeftPane();
+        if (_leftPaneOpen && _leftPaneTab == "search") _selectSearchHit?.Invoke(index);
     }
 
     // ---------- 右侧停靠栏：本书笔记 / AI 书伴 / 演播 ----------

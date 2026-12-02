@@ -1047,7 +1047,10 @@ impl YuyueCore {
             made += 1;
         }
         if made > 0 {
-            std::fs::write(dir.join("s").join(format!("{section}.json")), serde_json::to_string(&sentences).map_err(|e| CoreError::Invalid { detail: e.to_string() })?)?;
+            let json = serde_json::to_string(&sentences).map_err(|e| CoreError::Invalid { detail: e.to_string() })?;
+            let written = std::fs::write(dir.join("s").join(format!("{section}.json")), json);
+            self.invalidate_word_index(&book);
+            written?;
             std::fs::write(dir.join("s").join(format!("{section}.html")), html)?;
         }
         Ok(made)
