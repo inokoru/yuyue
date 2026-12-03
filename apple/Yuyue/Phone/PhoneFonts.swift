@@ -19,6 +19,9 @@ struct PhoneFontTiles: View {
     var fallbackID: String? = nil
     /// When true, uses `UIFontRow` (`系统` + `资源圆体` + user-added UI fonts) instead of Reading's `FontRow`.
     var isUIFont = false
+    /// Single-row horizontal strip with `更多` pinned on the right (matching `TypesetCard`'s paper strip),
+    /// used in compact reader sheets so extra fonts never push controls below the fold.
+    var strip = false
     let choose: (String) -> Void
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var more = false
@@ -49,9 +52,45 @@ struct PhoneFontTiles: View {
                     }
                 }
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: YYUI.s(6)), count: sizeClass == .compact ? 4 : 5), spacing: YYUI.s(6)) {
-                ForEach(ids, id: \.self) { tile($0) }
-                moreTile
+            if strip {
+                HStack(alignment: .center, spacing: 0) {
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal) {
+                            HStack(spacing: YYUI.s(5)) {
+                                ForEach(ids, id: \.self) { id in
+                                    tile(id, compact: true)
+                                        .id(id)
+                                }
+                            }
+                            .padding(.leading, 16)
+                            .padding(.trailing, 14)
+                            .padding(.vertical, 1)
+                        }
+                        .scrollIndicators(.never)
+                        .onAppear { proxy.scrollTo(selected, anchor: .center) }
+                        .onChange(of: selected) { _, id in
+                            withAnimation(YYMotion.standard) { proxy.scrollTo(id, anchor: .center) }
+                        }
+                    }
+                    .mask {
+                        HStack(spacing: 0) {
+                            Rectangle()
+                            LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: 16)
+                        }
+                    }
+                    moreTile(compact: true)
+                        .padding(.leading, 6)
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(YYColor.line).frame(width: 0.5).padding(.vertical, 4)
+                        }
+                }
+                .padding(.leading, -16)
+            } else {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: YYUI.s(6)), count: sizeClass == .compact ? 4 : 5), spacing: YYUI.s(6)) {
+                    ForEach(ids, id: \.self) { tile($0) }
+                    moreTile()
+                }
             }
         }
         .padding(.vertical, titled ? YYUI.s(12) : 0)
@@ -72,22 +111,24 @@ struct PhoneFontTiles: View {
         .onReceive(NotificationCenter.default.publisher(for: UIFontRow.changed)) { _ in if isUIFont { row = loadRow() } }
     }
 
-    private func tile(_ id: String) -> some View {
+    private func tile(_ id: String, compact: Bool = false) -> some View {
         let on = selected == id
         let p = shelf.progress[id]
         let failed = p == nil && shelf.failure[id] != nil
         return Button {
             if p != nil { shelf.cancel(id) } else { choose(id) }
         } label: {
-            VStack(spacing: YYUI.s(4)) {
-                InkGlyph(id: id, size: YYUI.s(20)).frame(height: YYUI.s(24))
+            VStack(spacing: compact ? YYUI.s(3) : YYUI.s(4)) {
+                InkGlyph(id: id, size: compact ? YYUI.s(18) : YYUI.s(20))
+                    .frame(height: compact ? YYUI.s(22) : YYUI.s(24))
                 Text(p.map { "\(Int($0 * 100))%" } ?? (failed ? String(localized: "重试") : shelf.name(id)))
                     .font(YYUI.font(9, on ? .semibold : .regular).monospacedDigit())
                     .foregroundStyle(failed ? YYColor.danger : on ? YYColor.t1 : YYColor.t2)
-                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .lineLimit(1).minimumScaleFactor(compact ? 0.75 : 0.8)
             }
             .padding(.horizontal, YYUI.s(3))
-            .frame(maxWidth: .infinity, minHeight: YYUI.s(58))
+            .frame(width: compact ? YYUI.s(56) : nil)
+            .frame(maxWidth: compact ? nil : .infinity, minHeight: compact ? YYUI.s(48) : YYUI.s(58))
             .background(YYColor.card, in: .rect(cornerRadius: YYUI.s(10)))
             .overlay(alignment: .topTrailing) {
                 if p == nil, !failed, shelf.size(id) != nil {
@@ -122,18 +163,19 @@ struct PhoneFontTiles: View {
     }
 
     /// The last tile: three 永 cards fanned, as on the Mac.
-    private var moreTile: some View {
+    private func moreTile(compact: Bool = false) -> some View {
         Button { more = true } label: {
-            VStack(spacing: YYUI.s(4)) {
+            VStack(spacing: compact ? YYUI.s(3) : YYUI.s(4)) {
                 ZStack {
                     moreCard("Kaiti SC").rotationEffect(.degrees(-10)).offset(x: -YYUI.s(4.5))
                     moreCard(nil).rotationEffect(.degrees(8)).offset(x: YYUI.s(4.5))
                     moreCard("Songti SC")
                 }
-                .frame(height: YYUI.s(24))
+                .frame(height: compact ? YYUI.s(22) : YYUI.s(24))
                 Text("更多").font(YYUI.font(9)).foregroundStyle(YYColor.t2).lineLimit(1)
             }
-            .frame(maxWidth: .infinity, minHeight: YYUI.s(58))
+            .frame(width: compact ? 50 : nil)
+            .frame(maxWidth: compact ? nil : .infinity, minHeight: compact ? YYUI.s(48) : YYUI.s(58))
             .background(YYColor.card, in: .rect(cornerRadius: YYUI.s(10)))
             .overlay(RoundedRectangle(cornerRadius: YYUI.s(10)).strokeBorder(YYColor.line, lineWidth: 0.8))
             .contentShape(.rect(cornerRadius: YYUI.s(10)))

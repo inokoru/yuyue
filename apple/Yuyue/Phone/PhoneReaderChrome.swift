@@ -285,11 +285,7 @@ struct PhoneReaderChrome: View {
         .sheet(isPresented: $model.settingsShown, onDismiss: {
             if model.rulesFromSettings { model.rulesShown = true }
         }) {
-            ScrollView { TypesetCard(model: model) }
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-                .presentationBackground(YYColor.card)
+            PhoneTypesetSheet(model: model)
         }
         .sheet(isPresented: $hitsShown) { hitList }
         .onReceive(NotificationCenter.default.publisher(for: Audiobooks.timingsChanged)) { _ in model.timingsChanged() }
@@ -1989,6 +1985,49 @@ private extension View {
                 .overlay(shape.strokeBorder(paper.line, lineWidth: 0.5))
                 .shadow(color: .black.opacity(paper.isDark ? 0.42 : 0.10), radius: 16, y: 6)
         }
+    }
+}
+
+/// Self-sizing wrapper around `TypesetCard` on iOS so `只用于这本书` and `更多` are always visible
+/// immediately on open without dragging the sheet up, while smoothly resizing for `更多` and `调纸`
+/// and still scrolling when the viewport is compact or text scale is large.
+private struct PhoneTypesetSheet: View {
+    let model: ReaderModel
+    @AppStorage(EInk.key) private var einkOn = false
+    @State private var measuredHeight: CGFloat = 0
+
+    private var estimatedHeight: CGFloat {
+        var h: CGFloat = 460
+        if (UIDevice.current.userInterfaceIdiom == .pad || model.pager.spread)
+            && model.settings.mode == .paginated
+            && model.detail?.summary.format != .podcast {
+            h += 40
+        }
+        if einkOn { h += 24 }
+        return h
+    }
+
+    private var sheetHeight: CGFloat {
+        measuredHeight > 0 ? measuredHeight : estimatedHeight
+    }
+
+    var body: some View {
+        ScrollView(.vertical) {
+            TypesetCard(model: model)
+                .frame(maxWidth: .infinity)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { h in
+                    let rounded = ceil(h)
+                    if rounded > 0, abs(rounded - measuredHeight) > 0.5 {
+                        measuredHeight = rounded
+                    }
+                }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(YYColor.card.ignoresSafeArea())
+        .presentationDetents([.height(sheetHeight)])
+        .presentationDragIndicator(.visible)
+        .presentationBackgroundInteraction(.enabled)
+        .presentationBackground(YYColor.card)
     }
 }
 #endif

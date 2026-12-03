@@ -34,6 +34,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -72,6 +74,7 @@ internal fun FontTiles(
     detail: String? = null,
     fallbackId: String? = null,
     isUiFont: Boolean = false,
+    strip: Boolean = false,
     onMore: (() -> Unit)? = null,
     choose: (String) -> Unit,
 ) {
@@ -96,32 +99,70 @@ internal fun FontTiles(
                 detail?.let { Text(it, style = YY.font(10f), color = YY.c.t2) }
             }
         }
-        val cells: List<String?> = ids + listOf(null)
-        Column(verticalArrangement = Arrangement.spacedBy(YY.s(6))) {
-            for (line in cells.chunked(4)) Row(horizontalArrangement = Arrangement.spacedBy(YY.s(6))) {
-                for (id in line) {
-                    if (id == null) MoreTile(Modifier.weight(1f)) { if (onMore != null) onMore() else more = true }
-                    else FontTile(
-                        id = id,
-                        on = id == selected,
-                        removable = id !in activeBuiltIn,
-                        modifier = Modifier.weight(1f),
-                        choose = choose,
-                        remove = {
-                            if (isUiFont) FontShelf.removeFromUiRow(id) else FontShelf.removeFromRow(id)
-                            if (id == selected) choose(fallbackId ?: fallback(id))
-                        },
-                        delete = {
-                            asking = Confirm(t("删除%@？", FontShelf.name(id)),
-                                FontShelf.size(id)?.let { t("这台手机上的 %@ 字体文件会删掉；以后要用再下载。", it) } ?: t("拷进语阅的字体文件会删掉。"), t("删除")) {
-                                val was = id == selected
-                                FontShelf.delete(id)
-                                if (was) choose(fallbackId ?: fallback(id))
-                            }
-                        },
-                    )
+        if (strip) {
+            val scroll = rememberScrollState()
+            val at = ids.indexOf(selected)
+            val step = with(LocalDensity.current) { (YY.s(64) + YY.s(5)).roundToPx() }
+            LaunchedEffect(selected) { if (at > 2) scroll.animateScrollTo((at - 2) * step) }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f).horizontalScroll(scroll),
+                    horizontalArrangement = Arrangement.spacedBy(YY.s(5)),
+                ) {
+                    for (id in ids) {
+                        FontTile(
+                            id = id,
+                            on = id == selected,
+                            removable = id !in activeBuiltIn,
+                            modifier = Modifier.width(YY.s(64)),
+                            compact = true,
+                            choose = choose,
+                            remove = {
+                                if (isUiFont) FontShelf.removeFromUiRow(id) else FontShelf.removeFromRow(id)
+                                if (id == selected) choose(fallbackId ?: fallback(id))
+                            },
+                            delete = {
+                                asking = Confirm(t("删除%@？", FontShelf.name(id)),
+                                    FontShelf.size(id)?.let { t("这台手机上的 %@ 字体文件会删掉；以后要用再下载。", it) } ?: t("拷进语阅的字体文件会删掉。"), t("删除")) {
+                                    val was = id == selected
+                                    FontShelf.delete(id)
+                                    if (was) choose(fallbackId ?: fallback(id))
+                                }
+                            },
+                        )
+                    }
                 }
-                repeat(4 - line.size) { Spacer(Modifier.weight(1f)) }
+                Box(Modifier.padding(start = 6.dp).width(0.5.dp).height(44.dp).background(YY.c.line))
+                MoreTile(Modifier.padding(start = 6.dp).width(52.dp), compact = true) { if (onMore != null) onMore() else more = true }
+            }
+        } else {
+            val cells: List<String?> = ids + listOf(null)
+            Column(verticalArrangement = Arrangement.spacedBy(YY.s(6))) {
+                for (line in cells.chunked(4)) Row(horizontalArrangement = Arrangement.spacedBy(YY.s(6))) {
+                    for (id in line) {
+                        if (id == null) MoreTile(Modifier.weight(1f)) { if (onMore != null) onMore() else more = true }
+                        else FontTile(
+                            id = id,
+                            on = id == selected,
+                            removable = id !in activeBuiltIn,
+                            modifier = Modifier.weight(1f),
+                            choose = choose,
+                            remove = {
+                                if (isUiFont) FontShelf.removeFromUiRow(id) else FontShelf.removeFromRow(id)
+                                if (id == selected) choose(fallbackId ?: fallback(id))
+                            },
+                            delete = {
+                                asking = Confirm(t("删除%@？", FontShelf.name(id)),
+                                    FontShelf.size(id)?.let { t("这台手机上的 %@ 字体文件会删掉；以后要用再下载。", it) } ?: t("拷进语阅的字体文件会删掉。"), t("删除")) {
+                                    val was = id == selected
+                                    FontShelf.delete(id)
+                                    if (was) choose(fallbackId ?: fallback(id))
+                                }
+                            },
+                        )
+                    }
+                    repeat(4 - line.size) { Spacer(Modifier.weight(1f)) }
+                }
             }
         }
     }
@@ -157,24 +198,25 @@ internal fun InkGlyph(id: String, size: Float, text: String = "永") {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FontTile(id: String, on: Boolean, removable: Boolean, modifier: Modifier, choose: (String) -> Unit, remove: () -> Unit, delete: () -> Unit) {
+private fun FontTile(id: String, on: Boolean, removable: Boolean, modifier: Modifier, compact: Boolean = false, choose: (String) -> Unit, remove: () -> Unit, delete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val p = FontShelf.progress[id]
     val failed = p == null && FontShelf.failure[id] != null
     val needsDownload = p == null && !failed && !FontShelf.isReady(id) && FontShelf.size(id) != null
+    val tileMinHeight = if (compact) YY.s(50) else YY.s(58)
     Box(modifier) {
         Box(
-            Modifier.fillMaxWidth().heightIn(min = YY.s(58)).clip(RoundedCornerShape(YY.s(10))).background(YY.c.card)
+            Modifier.fillMaxWidth().heightIn(min = tileMinHeight).clip(RoundedCornerShape(YY.s(10))).background(YY.c.card)
                 .border(if (on) 1.5.dp else 0.5.dp, if (on) YY.tint.accent else YY.c.line, RoundedCornerShape(YY.s(10)))
                 .combinedClickable(onLongClick = { if (removable) menu = true }) {
                     if (p != null) FontShelf.cancel(id) else choose(id)
                 },
         ) {
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = YY.s(4), vertical = YY.s(8)),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(YY.s(4)),
+                Modifier.fillMaxWidth().padding(horizontal = YY.s(4), vertical = if (compact) YY.s(6) else YY.s(8)),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(if (compact) YY.s(3) else YY.s(4)),
             ) {
-                InkGlyph(id, 20f)
+                InkGlyph(id, if (compact) 18f else 20f)
                 Text(
                     p?.let { "${(it * 100).toInt()}%" } ?: if (failed) t("重试") else FontShelf.name(id),
                     style = YY.font(9f, if (on) FontWeight.SemiBold else FontWeight.Normal, tnum = true),
@@ -201,14 +243,14 @@ private fun FontTile(id: String, on: Boolean, removable: Boolean, modifier: Modi
 
 /** The last tile: three 永 cards fanned, as on the Mac. */
 @Composable
-private fun MoreTile(modifier: Modifier, open: () -> Unit) {
+private fun MoreTile(modifier: Modifier, compact: Boolean = false, open: () -> Unit) {
     Column(
-        modifier.heightIn(min = YY.s(58)).clip(RoundedCornerShape(YY.s(10))).background(YY.c.card)
+        modifier.heightIn(min = if (compact) YY.s(50) else YY.s(58)).clip(RoundedCornerShape(YY.s(10))).background(YY.c.card)
             .border(0.8.dp, YY.c.line, RoundedCornerShape(YY.s(10)))
-            .clickable(onClick = open).padding(horizontal = YY.s(4), vertical = YY.s(8)),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(YY.s(4)),
+            .clickable(onClick = open).padding(horizontal = YY.s(4), vertical = if (compact) YY.s(6) else YY.s(8)),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(if (compact) YY.s(3) else YY.s(4)),
     ) {
-        Box(Modifier.height(YY.s(24)), contentAlignment = Alignment.Center) {
+        Box(Modifier.height(if (compact) YY.s(22) else YY.s(24)), contentAlignment = Alignment.Center) {
             MoreCard(FontShelf.family("wenkai"), Modifier.offset(x = (-4.5).dp).rotate(-10f))
             MoreCard(FontFamily.SansSerif, Modifier.offset(x = 4.5.dp).rotate(8f))
             MoreCard(FontFamily.Serif)

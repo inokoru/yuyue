@@ -97,7 +97,11 @@ struct TypesetCard: View {
         #endif
         .padding(.horizontal, 16)
         .padding(.top, YYUI.sheetCardTop)
+        #if os(iOS)
+        .padding(.bottom, 14)
+        #else
         .padding(.bottom, more || all || editing != nil ? 16 : 6)
+        #endif
         .animation(YYMotion.layout, value: more)
         .animation(YYMotion.layout, value: all)
         .animation(YYMotion.layout, value: editing == nil)
@@ -111,7 +115,12 @@ struct TypesetCard: View {
     }
 
     private var main: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        #if os(iOS)
+        let stackSpacing: CGFloat = 10
+        #else
+        let stackSpacing: CGFloat = 12
+        #endif
+        return VStack(alignment: .leading, spacing: stackSpacing) {
             papers
             fonts
             HStack(spacing: 12) {
@@ -202,7 +211,7 @@ struct TypesetCard: View {
                     .overlay(alignment: .top) { Rectangle().fill(YYColor.line).frame(height: 0.5) }
                 Button { more = true } label: {
                     HStack(spacing: 8) {
-                        Text("更多").font(.yy(size: 12)).foregroundStyle(YYColor.t1)
+                        Text("更多").font(.yy(size: 12.5)).foregroundStyle(YYColor.t1)
                         Spacer()
                         HStack(spacing: 3) {
                             Text("段距、对齐、简繁与规则")
@@ -366,7 +375,7 @@ struct TypesetCard: View {
     /// 字体: the same 永 tiles and download feel as 设置 › 阅读, with 更多字体 at the end.
     @ViewBuilder private var fonts: some View {
         #if os(iOS)
-        PhoneFontTiles(selected: FontShelf.id(of: model.settings), titled: false) { id in
+        PhoneFontTiles(selected: FontShelf.id(of: model.settings), titled: false, strip: true) { id in
             useFace(id)
         }
         #else

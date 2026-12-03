@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -67,7 +69,7 @@ fun TypesetSheet(model: ReaderModel, dismiss: () -> Unit) {
     var moreFonts by remember { mutableStateOf(false) }
     /** 调纸 open on this paper (a new one has no id yet). */
     var editing by remember { mutableStateOf<uniffi.yuyue_core.CustomPaper?>(null) }
-    ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(), containerColor = YY.c.card, scrimColor = androidx.compose.ui.graphics.Color.Transparent, dragHandle = { YYSheetDragHandle() }) {
+    ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = YY.c.card, scrimColor = androidx.compose.ui.graphics.Color.Transparent, dragHandle = { YYSheetDragHandle() }) {
         SyncDialogSystemBars()
         // 更多, 调纸 and 更多字体 come in from the right and go back to it; the sheet grows or shrinks to them.
         var lastEditing by remember { mutableStateOf(editing) }
@@ -82,7 +84,12 @@ fun TypesetSheet(model: ReaderModel, dismiss: () -> Unit) {
             },
             label = "typeset",
         ) { shown ->
-            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val columnModifier = if (shown == 3) {
+                Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp)
+            } else {
+                Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)
+            }
+            Column(columnModifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (shown) {
                     2 -> lastEditing?.let { open -> PaperEditor(model, open) { saved -> editing = null; saved?.let { model.choose(it) } } }
                     3 -> app.yuyue.me.MoreFontsContent(FontShelf.id(model.settings), back = { moreFonts = false }) { id ->
@@ -144,7 +151,7 @@ internal fun composeFontWeight(raw: UShort?): FontWeight = when (normalizeFontWe
 private fun Main(model: ReaderModel, openMore: () -> Unit, openFonts: () -> Unit, edit: (uniffi.yuyue_core.CustomPaper) -> Unit) {
     val s = model.settings
     PaperRow(model, edit)
-    app.yuyue.me.FontTiles(FontShelf.id(s), titled = false, onMore = openFonts) { id ->
+    app.yuyue.me.FontTiles(FontShelf.id(s), titled = false, strip = true, onMore = openFonts) { id ->
         model.update { FontShelf.apply(id, it) }
         FontShelf.ensure(id)
     }
