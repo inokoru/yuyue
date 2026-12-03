@@ -1,5 +1,86 @@
 // Active-mark drag handles and range expansion (contract §8).
-import { test, expect, open, clearMessages, messages } from './util';
+import { test, expect, open, clearMessages, messages, waitMessages } from './util';
+
+for (const direction of [1, -1] as const) {
+  test(`mobile touch selection extends to the ${direction > 0 ? 'next' : 'previous'} page`, async ({ page }) => {
+    await open(page, 'beiying/s/0.html', { paging: 'native' });
+    const originalPage = direction > 0 ? 0 : 1;
+    const targetPage = originalPage + direction;
+    const original = await page.evaluate((p) => {
+      window.yy.scrollToPage(p);
+      const sentence = [...document.querySelectorAll<HTMLElement>('.s[data-s]')].find((el) => {
+        const rects = [...el.getClientRects()];
+        return (el.textContent?.length || 0) > 10 && rects.length > 0 && rects.every((r) => r.left >= 0 && r.right <= innerWidth);
+      })!;
+      sentence.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true, isPrimary: true }));
+      const start = { s: Number(sentence.dataset.s), o: 1 };
+      const end = { s: start.s, o: 6 };
+      window.yy.select(start, end);
+      return { start, end };
+    }, originalPage);
+    const edge = direction > 0 ? 'end' : 'start';
+    const handle = page.locator(`yy-handle[data-edge="${edge}"]`);
+    await expect(handle).toBeVisible();
+    await waitMessages(page, 'selection');
+    await clearMessages(page);
+    await handle.dispatchEvent('pointerdown', { pointerType: 'touch', pointerId: 12, isPrimary: true });
+    await page.evaluate((dir) => {
+      window.dispatchEvent(new PointerEvent('pointermove', {
+        pointerType: 'touch', pointerId: 12, clientX: dir > 0 ? innerWidth - 2 : 2, clientY: 180,
+      }));
+    }, direction);
+    expect((await waitMessages(page, 'page')).map((m) => m.page)).toEqual([targetPage]);
+    expect(await page.evaluate(() => window.yy.currentPage())).toBe(targetPage);
+    const continuedSentence = await page.evaluate((dir) => {
+      if (dir < 0) return null;
+      const first = window.yy.geometry().pageFirstSentence[window.yy.currentPage()];
+      for (const el of document.querySelectorAll<HTMLElement>('.s[data-s]')) {
+        const s = Number(el.dataset.s);
+        if (s <= first) continue;
+        for (const r of el.getClientRects()) {
+          if (r.width < 16 || r.left < 20 || r.right > innerWidth - 20) continue;
+          window.dispatchEvent(new PointerEvent('pointermove', {
+            pointerType: 'touch', pointerId: 12, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+          }));
+          return s;
+        }
+      }
+      throw new Error('The next page has no text to extend the selection into');
+    }, direction);
+    await page.evaluate(() => {
+      window.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', pointerId: 12 }));
+    });
+
+    const [selected] = await waitMessages(page, 'selection');
+    if (direction > 0) {
+      expect(selected.start).toEqual(original.start);
+      expect(selected.end.s).toBe(continuedSentence);
+    } else {
+      expect(selected.end).toEqual(original.end);
+      expect(selected.start.s).toBeLessThan(original.start.s);
+    }
+    expect(selected.text.length).toBeGreaterThan(5);
+    expect(selected.rect.x).toBeGreaterThanOrEqual(0);
+    await expect(page.locator('yy-selection > i').first()).toBeAttached();
+    expect(await messages(page, 'tap')).toEqual([]);
+  });
+}
+
+test('releasing a mobile highlight handle before the edge hold does not turn the page', async ({ page }) => {
+  await open(page, 'beiying/s/0.html', { paging: 'native' });
+  await page.evaluate(() => {
+    window.yy.setMarks([{ id: 'm1', start: { s: 2, o: 2 }, end: { s: 2, o: 6 }, style: 'yellow' }]);
+    window.yy.setActiveMark('m1');
+    document.querySelector('yy-handle[data-edge="end"]')!.dispatchEvent(new PointerEvent('pointerdown', {
+      pointerType: 'touch', pointerId: 12, isPrimary: true,
+    }));
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'touch', pointerId: 12, clientX: innerWidth - 2, clientY: 180 }));
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', pointerId: 12 }));
+  });
+  await page.waitForTimeout(450);
+  expect(await messages(page, 'page')).toEqual([]);
+  expect((await messages(page, 'markDrag')).map((m) => m.dragging)).toEqual([true, false]);
+});
 
 test('setActiveMark shows handles, dragging end extends range and posts markRange without taps', async ({ page }) => {
   await open(page, 'beiying/s/0.html', { mode: 'scrolled' });

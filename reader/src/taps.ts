@@ -6,7 +6,7 @@
 import { bubbleHit } from './bubbles';
 import { post, Link } from './bridge';
 import { sentenceOf } from './layout';
-import { markAt, pointOf, isHandleEvent } from './marks';
+import { markAt, pointOf, isHandleEvent, hasTouchSelection } from './marks';
 import { translatesOnDoubleTap, wordAt } from './foreign';
 
 interface Down {
@@ -33,6 +33,7 @@ let isScrollAnimating: () => boolean = () => false;
 const now = (): number => (window.performance && performance.now ? performance.now() : Date.now());
 
 function hasSelection(): boolean {
+  if (hasTouchSelection()) return true;
   const s = window.getSelection ? window.getSelection() : null;
   return !!s && !s.isCollapsed && s.toString().length > 0;
 }

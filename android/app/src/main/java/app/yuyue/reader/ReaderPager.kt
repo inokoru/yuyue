@@ -1721,6 +1721,18 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             "markRange" -> if (page === current) {
                 listener?.markRange(m)
             }
+            "page" -> if (page === current && mode == LayoutMode.PAGINATED) {
+                // A selection handle can turn a page without handing the touch back to the pager.
+                val target = m.page ?: return
+                val count = page.layout?.pageCount ?: return
+                if (target in 0 until count && target != page.page) {
+                    // The WebView already scrolled itself. Calling render() here could apply
+                    // another scroll before Chromium delivers the new offset to the View.
+                    page.page = target
+                    position = target.toFloat()
+                    listener?.moved(this)
+                }
+            }
             "activePage" -> if (page === current) m.page?.let { listener?.inkReached(it) }
             "scroll" -> {
                 // Kept for a neighbour too: it may be moved to its end before it comes in.

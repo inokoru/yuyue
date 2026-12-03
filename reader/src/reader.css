@@ -823,7 +823,7 @@ html[data-yy-eink="1"] yy-cr-fills > i {
 
 /* ---------- highlights and search hits (marks.ts, contract §8) ---------- */
 /* The colours: boxes behind the text, as tall as the letters (marks.ts placeFills). */
-yy-fills {
+yy-fills, yy-selection {
   position: absolute !important;
   left: 0;
   top: 0;
@@ -834,7 +834,7 @@ yy-fills {
   -webkit-user-select: none;
   user-select: none;
 }
-yy-fills > i {
+yy-fills > i, yy-selection > i {
   position: absolute !important;
   display: block !important;
   border-radius: 2px;
@@ -842,6 +842,7 @@ yy-fills > i {
 yy-fills > .yy-yellow { background-color: var(--yy-mk-y); }
 yy-fills > .yy-blue { background-color: var(--yy-mk-b); }
 yy-fills > .yy-pink { background-color: var(--yy-mk-p); }
+yy-selection > i { background-color: var(--yy-accent-soft); }
 /* Vector line marks (marks.ts placeFills): editorial double-rule underline, crisp circular
    pearl dots, and silky sine wave positioned beneath each line box with breathing room. */
 yy-lines {
@@ -896,7 +897,7 @@ yy-lines > .yy-note-pip {
   -webkit-mask-image: none;
   mask-image: none;
 }
-/* Draggable start/end boundary handles for the active highlight (marks.ts placeHandles). */
+/* Draggable start/end handles for the active highlight or mobile selection. */
 yy-handles {
   position: absolute !important;
   left: 0;
@@ -919,6 +920,18 @@ yy-handle {
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
+}
+yy-handles[data-dragging] yy-handle { pointer-events: none; }
+@media (pointer: coarse) {
+  yy-handle::before {
+    content: "";
+    position: absolute;
+    left: -8px;
+    width: 44px;
+    height: 44px;
+  }
+  yy-handle[data-edge="start"]::before { top: -26px; }
+  yy-handle[data-edge="end"]::before { bottom: -26px; }
 }
 yy-handle > i {
   display: block;

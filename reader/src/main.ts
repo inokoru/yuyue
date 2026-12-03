@@ -505,7 +505,11 @@ function boot(): void {
   }
   L.initLayout(content);
   initTaps(content, L.animating);
-  marks.initSelection();
+  marks.initSelection((p) => {
+    api.scrollToPage(p, false);
+    // Mobile hosts usually own page turns. Keep their current page in sync with this drag.
+    post({ type: 'page', page: p });
+  });
   // Lay out once now: it starts the web-font loads and lets early API calls work.
   measure();
   lastGeometry = JSON.stringify(geometry());

@@ -160,7 +160,7 @@ payload fixtures in `fixtures/conformance/reader-messages.json`.
 | `markRange` | `id`, `start`, `end` (`{s, o}`), `text`, `rect` | highlight boundary drag finishes or `expandMarkToSentence` expands the range |
 | `activePage` | `sentence`, `page` | the ink line starts, or enters a new page partway through a long sentence; native turns the page if it is following playback |
 | `bubble` | `line`, `choice` (string or null), `x`, `y` | bubble avatar/name clicked in 气泡模式 |
-| `page` | `page` | snap paging: the visible page changed |
+| `page` | `page` | the visible page changed in snap paging or a touch selection handle turned the page in native paging |
 | `scroll` | `sentence`, `progress` (0–1 within the section) | scrolled mode: first visible sentence changed (throttled) |
 | `log` | `level`, `message` | debugging; native forwards to its log |
 

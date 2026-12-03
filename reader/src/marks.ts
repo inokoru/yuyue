@@ -9,7 +9,7 @@
 // renders identical crisp vector geometry.
 
 import { post } from './bridge';
-import { fragmentsOf, sentenceOf, state } from './layout';
+import { currentPage, fragmentsOf, mode, pageEntry, paging, sentenceOf, state } from './layout';
 
 export interface Point {
   s: number;
@@ -310,16 +310,22 @@ export function setMarks(list: MarkSpec[] | null): void {
   draw();
 }
 
-// ---------- draggable highlight boundary handles ----------
+// ---------- draggable selection and highlight handles ----------
+
+type TextRange = Pick<MarkSpec, 'start' | 'end'>;
+const PAGE_EDGE_WIDTH = 20;
+const PAGE_EDGE_HOLD_MS = 400;
 
 interface HandleDrag {
-  id: string;
+  id: string | null;
   fixed: Point;
   origStart: Point;
   origEnd: Point;
   pointerId: number;
   el: HTMLElement;
-  moved: boolean;
+  edge: 1 | -1 | 0;
+  edgeTimer: number;
+  turnedAtEdge: boolean;
 }
 
 let activeMarkId: string | null = null;
@@ -328,6 +334,8 @@ let startHandleEl: HTMLElement | null = null;
 let endHandleEl: HTMLElement | null = null;
 let activeDrag: HandleDrag | null = null;
 let lastDragEndAt = 0;
+let turnForHandle: (page: number) => void;
+let touchSelection: TextRange | null = null;
 
 /** True while a boundary handle is being dragged, just finished dragging, or the event target is a handle. */
 export function isHandleEvent(target: EventTarget | null): boolean {
@@ -415,14 +423,15 @@ function ensureHandles(): void {
 
 function onHandleDown(e: PointerEvent, edge: 'start' | 'end'): void {
   const id = activeMarkId;
-  const m = id ? marks.find((x) => x.id === id) : null;
-  if (!m || !e.isPrimary) return;
+  const range = touchSelection || marks.find((m) => m.id === id);
+  if (!range || activeDrag || !e.isPrimary || e.button !== 0) return;
   e.preventDefault();
   e.stopPropagation();
-  clearSelection();
+  if (!touchSelection) clearSelection();
 
   const el = e.currentTarget as HTMLElement;
   el.setAttribute('data-grabbed', '1');
+  handlesEl?.setAttribute('data-dragging', '1');
   try {
     el.setPointerCapture(e.pointerId);
   } catch {
@@ -430,29 +439,58 @@ function onHandleDown(e: PointerEvent, edge: 'start' | 'end'): void {
   }
 
   activeDrag = {
-    id: m.id,
-    fixed: edge === 'start' ? { ...m.end } : { ...m.start },
-    origStart: { ...m.start },
-    origEnd: { ...m.end },
+    id: touchSelection ? null : id,
+    fixed: edge === 'start' ? { ...range.end } : { ...range.start },
+    origStart: { ...range.start },
+    origEnd: { ...range.end },
     pointerId: e.pointerId,
     el,
-    moved: false,
+    edge: 0,
+    edgeTimer: 0,
+    turnedAtEdge: false,
   };
-  post({ type: 'markDrag', id: m.id, dragging: true });
+  if (activeDrag.id !== null) post({ type: 'markDrag', id: activeDrag.id, dragging: true });
   window.addEventListener('pointermove', onHandleMove, true);
   window.addEventListener('pointerup', onHandleUp, true);
   window.addEventListener('pointercancel', onHandleUp, true);
+  el.addEventListener('lostpointercapture', onHandleUp);
 }
 
 function onHandleMove(e: PointerEvent): void {
   const d = activeDrag;
   if (!d || e.pointerId !== d.pointerId) return;
-  const m = marks.find((x) => x.id === d.id);
-  if (!m) return;
   e.preventDefault();
+  if (e.pointerType === 'touch' && mode() === 'paginated' && paging() === 'native' && trackPageEdge(d, e.clientX)) return;
 
   const pt = pointAtViewport(e.clientX, e.clientY);
-  if (!pt) return;
+  if (pt) moveHandle(d, pt);
+}
+
+/** Holds at the page entry until the finger moves back into the newly visible text. */
+function trackPageEdge(d: HandleDrag, x: number): boolean {
+  const edge = x <= PAGE_EDGE_WIDTH ? -1 : x >= window.innerWidth - PAGE_EDGE_WIDTH ? 1 : 0;
+  if (edge === d.edge) return d.turnedAtEdge;
+  clearTimeout(d.edgeTimer);
+  d.edge = edge;
+  d.turnedAtEdge = false;
+  const from = currentPage();
+  const target = from + edge;
+  if (!edge || target < 0 || target >= state.pageCount) return false;
+
+  d.edgeTimer = window.setTimeout(() => {
+    if (activeDrag !== d || mode() !== 'paginated' || paging() !== 'native' || currentPage() !== from) return;
+    d.turnedAtEdge = true;
+    const entry = pageEntry(target, edge);
+    turnForHandle(target);
+    const pt = entry && pointOf(entry.node, entry.offset, edge > 0);
+    if (pt) moveHandle(d, pt);
+  }, PAGE_EDGE_HOLD_MS);
+  return false;
+}
+
+function moveHandle(d: HandleDrag, pt: Point): void {
+  const range = d.id === null ? touchSelection : marks.find((m) => m.id === d.id);
+  if (!range) return;
 
   let candidate = pt;
   if (samePoint(candidate, d.fixed)) {
@@ -464,34 +502,44 @@ function onHandleMove(e: PointerEvent): void {
 
   const nextStart = before(candidate, d.fixed) ? candidate : d.fixed;
   const nextEnd = before(candidate, d.fixed) ? d.fixed : candidate;
-  if (!samePoint(nextStart, m.start) || !samePoint(nextEnd, m.end)) {
-    m.start = nextStart;
-    m.end = nextEnd;
-    d.moved = true;
-    draw();
-  }
+  if (samePoint(nextStart, range.start) && samePoint(nextEnd, range.end)) return;
+  range.start = nextStart;
+  range.end = nextEnd;
+  if (d.id === null) placeHandles();
+  else draw();
 }
 
 function onHandleUp(e: PointerEvent): void {
+  if (activeDrag?.pointerId === e.pointerId) finishHandleDrag();
+}
+
+function finishHandleDrag(): void {
   const d = activeDrag;
-  if (!d || e.pointerId !== d.pointerId) return;
+  if (!d) return;
+  activeDrag = null;
+  clearTimeout(d.edgeTimer);
   window.removeEventListener('pointermove', onHandleMove, true);
   window.removeEventListener('pointerup', onHandleUp, true);
   window.removeEventListener('pointercancel', onHandleUp, true);
+  d.el.removeEventListener('lostpointercapture', onHandleUp);
   d.el.removeAttribute('data-grabbed');
+  handlesEl?.removeAttribute('data-dragging');
   try {
     d.el.releasePointerCapture(d.pointerId);
   } catch {
     // Ignore when already released.
   }
 
-  activeDrag = null;
   lastDragEndAt = Date.now();
+  if (d.id === null) {
+    if (touchSelection) postSelection();
+    return;
+  }
   post({ type: 'markDrag', id: d.id, dragging: false });
 
   const m = marks.find((x) => x.id === d.id);
   if (!m) return;
-  const changed = d.moved && (!samePoint(m.start, d.origStart) || !samePoint(m.end, d.origEnd));
+  const changed = !samePoint(m.start, d.origStart) || !samePoint(m.end, d.origEnd);
   if (!changed) return;
 
   const text = textBetween(m.start, m.end).trim();
@@ -511,12 +559,13 @@ function onHandleUp(e: PointerEvent): void {
   });
 }
 
-/** Positions the start/end handles on the active mark without touching book DOM. */
+/** Positions the start/end handles without touching book DOM. */
 export function placeHandles(pulse = false): void {
-  const m = activeMarkId ? marks.find((x) => x.id === activeMarkId) : null;
-  const r = m ? rangeOf(m.start, m.end) : null;
+  const range = touchSelection || marks.find((m) => m.id === activeMarkId);
+  const r = range ? rangeOf(range.start, range.end) : null;
   const boxes = r ? lineBoxes(r) : [];
-  if (!m || !boxes.length) {
+  placeTouchSelection(touchSelection ? boxes : []);
+  if (!boxes.length) {
     if (handlesEl) handlesEl.style.display = 'none';
     return;
   }
@@ -719,19 +768,48 @@ function firstBox(s: number): DOMRect | null {
 
 let posted = false;
 let timer = 0;
+let lastPointerType = '';
+let selectionEl: HTMLElement | null = null;
+
+export function hasTouchSelection(): boolean {
+  return touchSelection !== null;
+}
+
+function placeTouchSelection(boxes: Box[]): void {
+  if (!selectionEl && boxes.length) {
+    selectionEl = document.createElement('yy-selection');
+    selectionEl.setAttribute('aria-hidden', 'true');
+    document.documentElement.appendChild(selectionEl);
+  }
+  if (!selectionEl) return;
+  const fills = document.createDocumentFragment();
+  const dx = window.pageXOffset;
+  const dy = window.pageYOffset;
+  for (const b of boxes) {
+    const fill = document.createElement('i');
+    fill.style.cssText = `left:${b.left + dx}px;top:${b.top + dy}px;width:${b.right - b.left}px;height:${b.bottom - b.top}px`;
+    fills.appendChild(fill);
+  }
+  selectionEl.textContent = '';
+  selectionEl.appendChild(fills);
+}
 
 function postSelection(): void {
+  clearTimeout(timer);
   timer = 0;
+  if (activeDrag) return;
   const sel = window.getSelection ? window.getSelection() : null;
-  const text = sel ? sel.toString() : '';
-  if (!sel || sel.isCollapsed || !sel.rangeCount || !text.trim()) {
+  const r = touchSelection
+    ? rangeOf(touchSelection.start, touchSelection.end)
+    : sel && sel.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : null;
+  const text = touchSelection ? textBetween(touchSelection.start, touchSelection.end) : sel?.toString() || '';
+  if (!r || !text.trim()) {
     if (posted) post({ type: 'selection', start: null, end: null, text: null, rect: null });
     posted = false;
     return;
   }
-  const r = sel.getRangeAt(0);
-  const start = pointOf(r.startContainer, r.startOffset, true);
-  const end = pointOf(r.endContainer, r.endOffset, false);
+  const start = touchSelection?.start || pointOf(r.startContainer, r.startOffset, true);
+  const end = touchSelection?.end || pointOf(r.endContainer, r.endOffset, false);
   if (!start || !end || !before(start, end)) return;
   // The selection's lines on this page; the card goes above the first of them.
   const boxes = Array.prototype.filter.call(
@@ -748,6 +826,13 @@ function postSelection(): void {
     right = Math.max(right, b.right);
     top = Math.min(top, b.top);
     bottom = Math.max(bottom, b.bottom);
+  }
+  // The system creates the initial selection, but its handles live outside the DOM. Use the
+  // reader's handles in mobile pagination so a single drag can survive a page turn.
+  if (!touchSelection && lastPointerType === 'touch' && mode() === 'paginated' && paging() === 'native') {
+    touchSelection = { start, end };
+    sel?.removeAllRanges();
+    placeHandles();
   }
   posted = true;
   post({
@@ -766,15 +851,22 @@ function schedule(delay: number): void {
 
 let pressing = false;
 
-export function initSelection(): void {
+export function initSelection(turn: (page: number) => void): void {
+  turnForHandle = turn;
   // While the mouse is down the selection is still being dragged out: report it once released.
   // Touch long-press selection is managed natively and may not deliver pointerup/pointercancel
   // to the DOM on WebKit, so do not block selectionchange for touch pointers.
   document.addEventListener(
     'pointerdown',
     (e: PointerEvent) => {
-      if (isHandleEvent(e.target)) return;
+      if (!e.isPrimary || isHandleEvent(e.target)) return;
+      lastPointerType = e.pointerType;
       if (e.pointerType === 'mouse') pressing = true;
+      if (touchSelection) {
+        touchSelection = null;
+        placeHandles();
+        schedule(0);
+      }
     },
     true,
   );
@@ -789,13 +881,21 @@ export function initSelection(): void {
   document.addEventListener('pointerup', released, true);
   // Android ends a long press that starts a selection with pointercancel, not pointerup.
   document.addEventListener('pointercancel', released, true);
-  window.addEventListener('blur', () => (pressing = false));
+  window.addEventListener('blur', () => {
+    pressing = false;
+    finishHandleDrag();
+  });
   document.addEventListener('selectionchange', () => {
-    if (!pressing) schedule(250);
+    if (!pressing && !touchSelection) schedule(250);
   });
 }
 
 export function clearSelection(): void {
+  if (touchSelection) {
+    touchSelection = null;
+    finishHandleDrag();
+    placeHandles();
+  }
   const sel = window.getSelection ? window.getSelection() : null;
   if (sel) sel.removeAllRanges();
   posted = false;
@@ -806,6 +906,7 @@ export function select(start: Point, end: Point): void {
   const r = rangeOf(start, end);
   const sel = window.getSelection ? window.getSelection() : null;
   if (!r || !sel) return;
+  if (touchSelection) clearSelection();
   sel.removeAllRanges();
   sel.addRange(r);
 }

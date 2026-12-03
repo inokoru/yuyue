@@ -633,6 +633,19 @@ function firstIndexWhere(q: Chars, pred: (r: ClientRect) => boolean): number {
   return lo;
 }
 
+/** Selects through the first character on the next page or the last one on the previous page. */
+export function pageEntry(p: number, direction: 1 | -1): { node: Text; offset: number } | null {
+  const q = docChars();
+  const pageFor = pageMapper();
+  const boundary = firstIndexWhere(q, (r) => pageFor(r) >= (direction > 0 ? p : p + 1));
+  const c = boxAt(q, direction > 0 ? boundary : boundary - 1, direction);
+  if (!c || pageFor(c.r) !== p) return null;
+  const unit = c.node.data.charCodeAt(c.offset);
+  if (direction < 0) return { node: c.node, offset: unit >= 0xdc00 && unit <= 0xdfff ? Math.max(0, c.offset - 1) : c.offset };
+  const length = (c.node.data.codePointAt(c.offset) || 0) > 0xffff ? 2 : 1;
+  return { node: c.node, offset: c.offset + length };
+}
+
 /** Scrolled mode: the first character whose box is at least half below the top of the band (text
  *  above it is under native's bars); the last character when all text is above (a section that
  *  ends in a picture). */
