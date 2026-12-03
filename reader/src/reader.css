@@ -19,7 +19,7 @@ html {
   --yy-lh-eff: var(--yy-lh, var(--yy-p-lh));
   --yy-ps-eff: var(--yy-ps, var(--yy-p-ps));
   --yy-font-eff: var(--yy-font, var(--yy-p-font));
-  --yy-ind: var(--yy-p-indent);
+  --yy-ind: var(--yy-indent-override, var(--yy-p-indent));
   --yy-al: var(--yy-p-align);
   --yy-al-en: var(--yy-lt-align);
   --yy-p-title-font-en: var(--yy-sans);
@@ -32,8 +32,8 @@ html[data-yy-paper="kami"], html[data-yy-paper="kaminight"], html[data-yy-paper=
 html[data-yy-texture="grain"] { --yy-p-texture:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
 html[data-yy-texture="xuan"] { --yy-p-texture:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.012 .35' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .44 0 0 0 0 .32 0 0 0 .09 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
 html[data-yy-texture="linen"] { --yy-p-texture:repeating-linear-gradient(0deg, rgba(128,128,128,.07) 0 1px, transparent 1px 3px), repeating-linear-gradient(90deg, rgba(128,128,128,.07) 0 1px, transparent 1px 3px); }
-html[data-yy-indent="1"] { --yy-ind: 2em; }
-html[data-yy-indent="0"] { --yy-ind: 0em; }
+html[data-yy-indent="1"] { --yy-indent-override: 2em; }
+html[data-yy-indent="0"] { --yy-indent-override: 0em; }
 html[data-yy-justify="1"] { --yy-al: justify; --yy-al-en: justify; }
 html[data-yy-justify="0"] { --yy-al: start; --yy-al-en: start; }
 /* 墨水屏模式 (device display mode): pure white & black, no paper grain, overriding presets and 我的纸. */
@@ -319,6 +319,8 @@ html:not([data-yy-raw]) #yy-content .pz-l { font-family: inherit !important; }
 #yy-content .yy-hm { margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; }
 #yy-content .yy-wrap { margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; width: auto !important; }
 #yy-content .yy-i { text-indent: var(--yy-ind) !important; }
+/* Replace source spaces with a two-em indent even on papers that default to flush paragraphs. */
+#yy-content .yy-i-literal { text-indent: var(--yy-indent-override, 2em) !important; }
 #yy-content .yy-i .yy-li,
 #yy-content .yy-li-dup,
 html[data-yy-bubbles] #yy-content .yy-li { display: none !important; }

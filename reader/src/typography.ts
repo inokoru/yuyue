@@ -402,7 +402,10 @@ export function classify(content: HTMLElement): void {
         || (b.indent === 0 && mIndent === 0 && b.literalIndent >= 1.5 && b.literalIndent <= 2.5 && b.len >= 20);
       if (sameIndent) {
         c.add('yy-i');
-        if (b.leadSlices.length) wrapLeadingIndent(b.leadSlices, false);
+        if (b.leadSlices.length) {
+          c.add('yy-i-literal');
+          wrapLeadingIndent(b.leadSlices, false);
+        }
       } else if (b.indent >= 1 && b.literalIndent >= 1 && b.leadSlices.length) {
         wrapLeadingIndent(b.leadSlices, true);
       }

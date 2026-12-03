@@ -336,9 +336,9 @@ test('EPUB publisher CSS on spans, wildcards, and secondary classes honors reade
   expect(reset.quote).toContain('PublisherQuote');
 });
 
-test('literal leading spaces (full-width / nbsp) do not stack with CSS text-indent', async ({ page }) => {
+test('literal leading spaces keep one indent across paper, font and indent settings', async ({ page }) => {
   const customHtml = `<!DOCTYPE html>
-<html lang="zh-CN" data-yy-paper="kami" data-yy-mode="scrolled" data-yy-paging="snap"
+<html lang="zh-CN" data-yy-paper="plain" data-yy-mode="scrolled" data-yy-paging="snap"
       data-yy-justify="auto" data-yy-indent="auto" data-yy-compress="1" data-yy-motion="full"
       style="--yy-fs:18px;--yy-margin:24px;--yy-top:56px;--yy-bottom:88px;--yy-cols:1">
 <head>
@@ -357,6 +357,7 @@ test('literal leading spaces (full-width / nbsp) do not stack with CSS text-inde
   <p id="p-double" class="double">　　<span class="s" data-s="3">这是出版社同时写了样式缩进和全角空格的第三段正文。</span></p>
   <p id="p-span"><span class="w">　　</span><span class="s" data-s="4">这是包在行内标签里的全角空格缩进的第四段正文。</span></p>
   <p id="p-center" class="center">　　<span class="s" data-s="5">居中题记</span></p>
+  <p id="p-flush"><span class="s" data-s="6">这行原本贴左。</span></p>
 </main>
 <script src="/app/reader.js"></script>
 </body>
@@ -384,26 +385,29 @@ test('literal leading spaces (full-width / nbsp) do not stack with CSS text-inde
         nbsp: offsetOf('p-nbsp'),
         dbl: offsetOf('p-double'),
         span: offsetOf('p-span'),
+        flush: offsetOf('p-flush'),
         centerHasLi: !!document.querySelector('#p-center .yy-li'),
       };
     });
 
-  // Paper kami (auto => 2em indent): every body paragraph indents ~2em, never ~4em.
-  const on = await measureIndents();
-  const twoEm = Math.round(on.fs * 2);
-  expect(Math.abs(on.ideograph - twoEm)).toBeLessThanOrEqual(4);
-  expect(Math.abs(on.nbsp - twoEm)).toBeLessThanOrEqual(4);
-  expect(Math.abs(on.dbl - twoEm)).toBeLessThanOrEqual(4);
-  expect(Math.abs(on.span - twoEm)).toBeLessThanOrEqual(4);
-  expect(on.centerHasLi).toBe(false);
-
-  // Turning indent off removes both CSS indent and literal leading spaces cleanly.
-  await apply(page, { indent: 0 });
-  const off = await measureIndents();
-  expect(off.ideograph).toBeLessThanOrEqual(2);
-  expect(off.nbsp).toBeLessThanOrEqual(2);
-  expect(off.dbl).toBeLessThanOrEqual(2);
-  expect(off.span).toBeLessThanOrEqual(2);
+  for (const settings of [
+    { paper: 'plain', font: null, indent: null },
+    { paper: 'plain', font: 'sans', indent: null },
+    { paper: 'plain', font: 'serif', indent: null },
+    { paper: 'kami', font: 'sans', indent: null },
+    { paper: 'plain', font: 'sans', indent: true },
+    { paper: 'plain', font: 'sans', indent: false },
+    { paper: 'plain', font: 'sans', indent: null },
+  ]) {
+    await apply(page, settings);
+    const measured = await measureIndents();
+    const expected = settings.indent === false ? 0 : Math.round(measured.fs * 2);
+    for (const offset of [measured.ideograph, measured.nbsp, measured.dbl, measured.span]) {
+      expect(Math.abs(offset - expected), JSON.stringify(settings)).toBeLessThanOrEqual(2);
+    }
+    expect(measured.flush).toBeLessThanOrEqual(2);
+    expect(measured.centerHasLi).toBe(false);
+  }
 });
 
 test('fontWeight overrides normal publisher body weight while preserving bold emphasis and resetting cleanly', async ({ page }) => {
