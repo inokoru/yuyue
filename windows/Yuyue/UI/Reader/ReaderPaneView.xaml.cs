@@ -108,6 +108,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     public string BookId => _bookId;
     public string BookTitle => _detail?.Summary.Title ?? "";
     public bool IsAudioPlaying => _audio?.IsPlaying == true;
+    public bool IsLeftPaneOpen => _leftPaneOpen;
 
     public event Action? ChromeOrMetaChanged;
     public event Action? PaneActivated;
@@ -182,9 +183,13 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         {
             SplitViewBtn.Visibility = Visibility.Collapsed;
             CloseSplitPaneBtn.Visibility = Visibility.Visible;
+            LeftPaneBtn.Visibility = Visibility.Visible;
+            LeftPaneCloseBtn.Visibility = Visibility.Visible;
         }
         else
         {
+            LeftPaneBtn.Visibility = Visibility.Collapsed;
+            LeftPaneCloseBtn.Visibility = Visibility.Collapsed;
             _leftPaneOpen = _library.Prefs.ReaderLeftPaneOpen;
             _leftPaneTab = string.IsNullOrWhiteSpace(_library.Prefs.ReaderLeftPaneTab) ? "toc" : _library.Prefs.ReaderLeftPaneTab;
         }
@@ -423,9 +428,30 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     public void SetFullScreenChrome(bool isFullScreen)
     {
         _isFullScreen = isFullScreen;
-        TopBarRow.Height = isFullScreen ? new GridLength(0) : new GridLength(40);
+        TopBarRow.Height = isFullScreen ? new GridLength(0) : new GridLength(44);
         TopBar.Visibility = isFullScreen ? Visibility.Collapsed : Visibility.Visible;
+        UpdateWorkspaceFrame();
         PushGeometryToReader();
+    }
+
+    private void UpdateWorkspaceFrame()
+    {
+        bool framedLeft = _leftPaneOpen && !_isSecondarySplitPane && !_isFullScreen;
+        if (framedLeft)
+        {
+            MainWorkspaceBorder.CornerRadius = new CornerRadius(10, 0, 0, 0);
+            MainWorkspaceBorder.BorderThickness = new Thickness(1, 1, 0, 0);
+        }
+        else if (_leftPaneOpen)
+        {
+            MainWorkspaceBorder.CornerRadius = new CornerRadius(0);
+            MainWorkspaceBorder.BorderThickness = new Thickness(1, _isFullScreen ? 0 : 1, 0, 0);
+        }
+        else
+        {
+            MainWorkspaceBorder.CornerRadius = new CornerRadius(0);
+            MainWorkspaceBorder.BorderThickness = new Thickness(0, _isFullScreen ? 0 : 1, 0, 0);
+        }
     }
 
     /// <summary>
@@ -465,18 +491,20 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
         RootGrid.RequestedTheme = pDark ? ElementTheme.Dark : ElementTheme.Light;
         ThemeHelper.ApplyControlThemeResources(RootGrid.Resources, pDark, _library.Prefs.Tint);
-        RootGrid.Background = ThemeHelper.Brush(bg);
-        TopBar.Background = ThemeHelper.Brush(bg);
+        RootGrid.Background = ThemeHelper.Brush(tabStripBg);
+        MainWorkspaceBorder.Background = ThemeHelper.Brush(bg);
+        MainWorkspaceBorder.BorderBrush = ThemeHelper.Brush(line);
+        TopBar.Background = new SolidColorBrush(Colors.Transparent);
         TopBar.BorderBrush = ThemeHelper.Brush(line);
         StatusBarHost.Background = ThemeHelper.Brush(bg);
         StatusBarHost.BorderBrush = ThemeHelper.Brush(line);
         TtsBarHost.Background = ThemeHelper.Brush(sidePaneBg);
         TtsBarHost.BorderBrush = ThemeHelper.Brush(line);
-        LeftPaneHost.Background = ThemeHelper.Brush(sidePaneBg);
-        LeftPaneHost.BorderBrush = ThemeHelper.Brush(line);
+        LeftPaneHost.Background = new SolidColorBrush(Colors.Transparent);
         RightPaneHost.Background = ThemeHelper.Brush(sidePaneBg);
         RightPaneHost.BorderBrush = ThemeHelper.Brush(line);
         ListenOnlyCover.Background = ThemeHelper.Brush(bg);
+        UpdateWorkspaceFrame();
 
         var fg1 = ThemeHelper.Brush(ink1);
         var fg2 = ThemeHelper.Brush(ink2);
@@ -575,17 +603,28 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         LeftPaneHost.Visibility = _leftPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         LeftSplitter.Visibility = _leftPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         LeftPaneCol.Width = _leftPaneOpen ? new GridLength(_leftPaneWidth) : new GridLength(0);
-        LeftSplitterCol.Width = _leftPaneOpen ? new GridLength(6) : new GridLength(0);
 
         RightPaneHost.Visibility = _rightPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         RightSplitter.Visibility = _rightPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         RightPaneCol.Width = _rightPaneOpen ? new GridLength(_rightPaneWidth) : new GridLength(0);
         RightSplitterCol.Width = _rightPaneOpen ? new GridLength(6) : new GridLength(0);
 
+        UpdateWorkspaceFrame();
         if (_leftPaneOpen) RenderLeftPane();
         if (_rightPaneOpen) RenderRightPane();
         ApplyPaperAndChrome();
         PushGeometryToReader();
+    }
+
+    public void ToggleLeftPane()
+    {
+        _leftPaneOpen = !_leftPaneOpen;
+        if (!_isSecondarySplitPane)
+        {
+            _library.Prefs.ReaderLeftPaneOpen = _leftPaneOpen;
+            _library.SavePrefs();
+        }
+        ApplyDockedPanesLayout();
     }
 
     public void OpenLeftPane(string tab)
@@ -683,7 +722,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                 Child = content,
             };
             Grid.SetRowSpan(previewShell, 4);
-            RootGrid.Children.Add(previewShell);
+            MainWorkspaceGrid.Children.Add(previewShell);
         }
 #endif
     }
@@ -1882,16 +1921,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     }
 
     // Event handlers
-    private void LeftPaneBtn_Click(object sender, RoutedEventArgs e)
-    {
-        _leftPaneOpen = !_leftPaneOpen;
-        if (!_isSecondarySplitPane)
-        {
-            _library.Prefs.ReaderLeftPaneOpen = _leftPaneOpen;
-            _library.SavePrefs();
-        }
-        ApplyDockedPanesLayout();
-    }
+    private void LeftPaneBtn_Click(object sender, RoutedEventArgs e) => ToggleLeftPane();
 
     private void CloseLeftPane_Click(object sender, RoutedEventArgs e)
     {

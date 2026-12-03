@@ -31,6 +31,10 @@ public interface ITabContent : IDisposable
     bool IsAudioPlaying { get; }
     PaperChromeTheme? ActivePaperChrome { get; }
     UIElement ViewElement { get; }
+    bool SupportsLeftSidebar => false;
+    bool IsLeftSidebarOpen => false;
+    string LeftSidebarToolTip => "显示或隐藏侧栏 (Ctrl+B)";
+    void ToggleLeftSidebar() { }
 
     event Action? TabMetaChanged;
 

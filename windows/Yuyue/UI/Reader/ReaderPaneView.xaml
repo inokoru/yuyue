@@ -5,230 +5,240 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:Yuyue.UI.Controls">
 
-    <!-- Windows 11 原生阅读工作区：与当前纸色一体的 40px 极轻顶栏 + 三栏可停靠工作区 + 原位听书条 + 28px 水印底栏 -->
+    <!-- Windows 11 原生阅读工作区：与书架统一的外层两栏骨架（左目录/书签/搜索贯通到底 + 右单角 10px 纸面画布：40px 极轻顶栏 + 书页 + 原位听书条 + 28px 底栏） -->
     <Grid x:Name="RootGrid" Background="{ThemeResource YYBgBrush}" SizeChanged="RootGrid_SizeChanged">
-        <Grid.RowDefinitions>
-            <RowDefinition x:Name="TopBarRow" Height="40" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition x:Name="StatusBarRow" Height="28" />
-        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="LeftPaneCol" Width="0" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
 
-        <!-- Row 0: 纸色联动 40px 极轻常驻顶栏（F11 全屏时平滑隐藏） -->
+        <!-- 左侧统一停靠栏（与书架侧栏同起点 y=40 贯通到底部）：目录 / 书签 / 书内搜索 -->
         <Grid
-            x:Name="TopBar"
-            Grid.Row="0"
-            Padding="10,0,10,0"
-            BorderThickness="0,0,0,1"
-            ColumnSpacing="6">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
+            x:Name="LeftPaneHost"
+            Grid.Column="0"
+            Visibility="Collapsed"
+            Background="Transparent">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="44" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-            <!-- 左：左侧栏切换 + 历史前进后退 -->
-            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                <Button
-                    x:Name="LeftPaneBtn"
-                    Style="{StaticResource YYToolbarIconButtonStyle}"
-                    ToolTipService.ToolTip="目录、书签"
-                    Click="LeftPaneBtn_Click" />
-                <Button
-                    x:Name="HistBackBtn"
-                    Style="{StaticResource YYToolbarIconButtonStyle}"
-                    IsEnabled="False"
-                    ToolTipService.ToolTip="返回跳转前位置 (Alt+← 或鼠标后退键)"
-                    Click="HistBackBtn_Click" />
-                <Button
-                    x:Name="HistFwdBtn"
-                    Style="{StaticResource YYToolbarIconButtonStyle}"
-                    IsEnabled="False"
-                    ToolTipService.ToolTip="前进 (Alt+→ 或鼠标前进键)"
-                    Click="HistFwdBtn_Click" />
-                <Border x:Name="TopLeftSep" Width="1" Height="14" Margin="4,0,2,0" Opacity="0.22" />
-            </StackPanel>
-
-            <!-- 中：书名 · 当前章节面包屑（Grid 精准截断省略号，永不硬切） -->
-            <Grid Grid.Column="1" VerticalAlignment="Center" Margin="6,0,8,0" ColumnSpacing="6">
+            <Grid Grid.Row="0" Padding="10,0,8,0" ColumnSpacing="4" VerticalAlignment="Stretch">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock
-                    x:Name="TopBookTitleText"
-                    Grid.Column="0"
-                    FontSize="12.5"
-                    FontWeight="SemiBold"
-                    MaxLines="1"
-                    MaxWidth="180"
-                    TextTrimming="CharacterEllipsis"
-                    VerticalAlignment="Center" />
-                <TextBlock
-                    x:Name="TopChapterSep"
+                <StackPanel x:Name="LeftPaneTabsBar" Grid.Column="0" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center" />
+                <Button
+                    x:Name="LeftPaneCloseBtn"
                     Grid.Column="1"
-                    Text="·"
-                    FontSize="12"
-                    Opacity="0.45"
-                    VerticalAlignment="Center" />
-                <TextBlock
-                    x:Name="TopChapterText"
-                    Grid.Column="2"
-                    FontSize="12"
-                    Opacity="0.72"
-                    MaxLines="1"
-                    TextTrimming="CharacterEllipsis"
-                    VerticalAlignment="Center" />
+                    Visibility="Collapsed"
+                    Style="{StaticResource YYToolbarIconButtonStyle}"
+                    Width="26"
+                    Height="26"
+                    MinWidth="26"
+                    MinHeight="26"
+                    Padding="0"
+                    VerticalAlignment="Center"
+                    Click="CloseLeftPane_Click" />
             </Grid>
 
-            <!-- 右：高频操控区（前情 / 全文翻译 / 搜索 / 排版 / 听书 / 分屏 / 笔记·书伴·演播 / 更多） -->
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-                <Button
-                    x:Name="RecapTopPillBtn"
-                    Visibility="Collapsed"
-                    Style="{StaticResource YYToolbarIconButtonStyle}"
-                    Padding="8,0"
-                    ToolTipService.ToolTip="前情提要"
-                    Click="RecapTopPill_Click">
-                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                        <ContentPresenter x:Name="IconRecapPill" VerticalAlignment="Center" />
-                        <TextBlock x:Name="RecapTopPillLabel" Text="前情提要" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
-                <Button
-                    x:Name="TranslateBtn"
-                    Visibility="Collapsed"
-                    Style="{StaticResource YYToolbarIconButtonStyle}"
-                    Padding="8,0"
-                    ToolTipService.ToolTip="原文 / 双语对照 / 仅译文（外文译中、文言译白话）"
-                    Click="ToggleTranslate_Click">
-                    <TextBlock x:Name="TranslateBtnLabel" Text="译" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-                </Button>
-                <Button
-                    x:Name="SearchBtn"
-                    Style="{StaticResource YYToolbarIconButtonStyle}"
-                    ToolTipService.ToolTip="书内搜索 (Ctrl+F)"
-                    Click="SearchBtn_Click" />
-                <Button
-                    x:Name="TypographyBtn"
-                    Style="{StaticResource YYToolbarIconButtonStyle}"
-                    Padding="8,0"
-                    ToolTipService.ToolTip="排版"
-                    Click="TypographyBtn_Click">
-                    <TextBlock Text="Aa" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-                </Button>
-                <Button
-                    x:Name="ListenBtn"
-                    Style="{StaticResource YYToolbarIconButtonStyle}"
-                    ToolTipService.ToolTip="朗读 (空格)"
-                    Click="ListenBtn_Click" />
-                <Button
-                    x:Name="SplitViewBtn"
-                    Style="{StaticResource YYToolbarIconButtonStyle}"
-                    ToolTipService.ToolTip="左右分屏对照另一本书"
-                    Click="SplitViewBtn_Click" />
-
-                <Border x:Name="TopBarDivider" Width="1" Height="16" Margin="4,0" Opacity="0.22" />
-
-                <Button
-                    x:Name="NotesPaneBtn"
-                    Style="{StaticResource YYToolbarIconButtonStyle}"
-                    Padding="8,0"
-                    ToolTipService.ToolTip="笔记"
-                    Click="RightPaneTab_Click"
-                    Tag="notes">
-                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                        <ContentPresenter x:Name="IconTopNotes" VerticalAlignment="Center" />
-                        <TextBlock x:Name="LabelTopNotes" Text="笔记" FontSize="12" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
-                <Button
-                    x:Name="CompanionPaneBtn"
-                    Style="{StaticResource YYToolbarIconButtonStyle}"
-                    Padding="8,0"
-                    ToolTipService.ToolTip="书伴"
-                    Click="RightPaneTab_Click"
-                    Tag="companion">
-                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                        <ContentPresenter x:Name="IconTopCompanion" VerticalAlignment="Center" />
-                        <TextBlock x:Name="LabelTopCompanion" Text="书伴" FontSize="12" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
-                <Button
-                    x:Name="CastPaneBtn"
-                    Style="{StaticResource YYToolbarIconButtonStyle}"
-                    Padding="8,0"
-                    ToolTipService.ToolTip="人物：谁说了话，各用什么声音"
-                    Click="RightPaneTab_Click"
-                    Tag="cast">
-                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                        <ContentPresenter x:Name="IconTopCast" VerticalAlignment="Center" />
-                        <TextBlock x:Name="LabelTopCast" Text="人物" FontSize="12" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
-
-                <Button
-                    x:Name="MoreBtn"
-                    Style="{StaticResource YYToolbarIconButtonStyle}"
-                    ToolTipService.ToolTip="更多：亮度、护眼、日夜与书的工具"
-                    Click="MoreBtn_Click" />
-                <Button
-                    x:Name="CloseSplitPaneBtn"
-                    Visibility="Collapsed"
-                    Style="{StaticResource YYToolbarIconButtonStyle}"
-                    ToolTipService.ToolTip="关闭分屏副书"
-                    Click="CloseSplitPane_Click" />
-            </StackPanel>
+            <Grid x:Name="LeftPaneBody" Grid.Row="1" />
         </Grid>
 
-        <!-- Row 1: 三栏可停靠阅读舞台（左目录/书签/搜索 | 中书页 WebView2 | 右笔记/书伴/演播） -->
-        <Grid x:Name="WorkspaceGrid" Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="LeftPaneCol" Width="0" />
-                <ColumnDefinition x:Name="LeftSplitterCol" Width="0" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition x:Name="RightSplitterCol" Width="0" />
-                <ColumnDefinition x:Name="RightPaneCol" Width="0" />
-            </Grid.ColumnDefinitions>
-
-            <!-- 左侧停靠栏：目录（含搜索框）/ 书签 / 书内搜索 -->
-            <Grid
-                x:Name="LeftPaneHost"
-                Grid.Column="0"
-                Visibility="Collapsed"
-                BorderThickness="0,0,1,0">
+        <!-- 右侧主工作区画布（侧栏展开时呈左上 10px 单角卡片，与书架画布严格统一；收起或全屏时恢复全宽纸面） -->
+        <Border
+            x:Name="MainWorkspaceBorder"
+            Grid.Column="1"
+            BorderThickness="0,1,0,0"
+            CornerRadius="0">
+            <Grid x:Name="MainWorkspaceGrid">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
+                    <RowDefinition x:Name="TopBarRow" Height="44" />
                     <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition x:Name="StatusBarRow" Height="28" />
                 </Grid.RowDefinitions>
 
-                <Grid Grid.Row="0" Padding="10,8,8,8" ColumnSpacing="4">
+                <!-- Row 0: 纸色联动 44px 极轻常驻顶栏（与书架/PDF/有声书统一高度；F11 全屏时平滑隐藏） -->
+                <Grid
+                    x:Name="TopBar"
+                    Grid.Row="0"
+                    Padding="10,0,10,0"
+                    BorderThickness="0,0,0,1"
+                    ColumnSpacing="6">
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <StackPanel x:Name="LeftPaneTabsBar" Grid.Column="0" Orientation="Horizontal" Spacing="3" />
-                    <Button
-                        x:Name="LeftPaneCloseBtn"
-                        Grid.Column="1"
-                        Style="{StaticResource YYToolbarIconButtonStyle}"
-                        Width="26"
-                        Height="26"
-                        MinWidth="26"
-                        MinHeight="26"
-                        Padding="0"
-                        Click="CloseLeftPane_Click" />
+
+                    <!-- 左：分屏副面板专用侧栏切换（主面板由顶栏全局侧栏按钮接管） + 历史前进后退 -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <Button
+                            x:Name="LeftPaneBtn"
+                            Visibility="Collapsed"
+                            Style="{StaticResource YYToolbarIconButtonStyle}"
+                            ToolTipService.ToolTip="目录、书签"
+                            Click="LeftPaneBtn_Click" />
+                        <Button
+                            x:Name="HistBackBtn"
+                            Style="{StaticResource YYToolbarIconButtonStyle}"
+                            IsEnabled="False"
+                            ToolTipService.ToolTip="返回跳转前位置 (Alt+← 或鼠标后退键)"
+                            Click="HistBackBtn_Click" />
+                        <Button
+                            x:Name="HistFwdBtn"
+                            Style="{StaticResource YYToolbarIconButtonStyle}"
+                            IsEnabled="False"
+                            ToolTipService.ToolTip="前进 (Alt+→ 或鼠标前进键)"
+                            Click="HistFwdBtn_Click" />
+                        <Border x:Name="TopLeftSep" Width="1" Height="14" Margin="4,0,2,0" Opacity="0.22" />
+                    </StackPanel>
+
+                    <!-- 中：书名 · 当前章节面包屑（Grid 精准截断省略号，永不硬切） -->
+                    <Grid Grid.Column="1" VerticalAlignment="Center" Margin="6,0,8,0" ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            x:Name="TopBookTitleText"
+                            Grid.Column="0"
+                            FontSize="12.5"
+                            FontWeight="SemiBold"
+                            MaxLines="1"
+                            MaxWidth="180"
+                            TextTrimming="CharacterEllipsis"
+                            VerticalAlignment="Center" />
+                        <TextBlock
+                            x:Name="TopChapterSep"
+                            Grid.Column="1"
+                            Text="·"
+                            FontSize="12"
+                            Opacity="0.45"
+                            VerticalAlignment="Center" />
+                        <TextBlock
+                            x:Name="TopChapterText"
+                            Grid.Column="2"
+                            FontSize="12"
+                            Opacity="0.72"
+                            MaxLines="1"
+                            TextTrimming="CharacterEllipsis"
+                            VerticalAlignment="Center" />
+                    </Grid>
+
+                    <!-- 右：高频操控区（前情 / 全文翻译 / 搜索 / 排版 / 听书 / 分屏 / 笔记·书伴·演播 / 更多） -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                        <Button
+                            x:Name="RecapTopPillBtn"
+                            Visibility="Collapsed"
+                            Style="{StaticResource YYToolbarIconButtonStyle}"
+                            Padding="8,0"
+                            ToolTipService.ToolTip="前情提要"
+                            Click="RecapTopPill_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <ContentPresenter x:Name="IconRecapPill" VerticalAlignment="Center" />
+                                <TextBlock x:Name="RecapTopPillLabel" Text="前情提要" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button
+                            x:Name="TranslateBtn"
+                            Visibility="Collapsed"
+                            Style="{StaticResource YYToolbarIconButtonStyle}"
+                            Padding="8,0"
+                            ToolTipService.ToolTip="原文 / 双语对照 / 仅译文（外文译中、文言译白话）"
+                            Click="ToggleTranslate_Click">
+                            <TextBlock x:Name="TranslateBtnLabel" Text="译" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </Button>
+                        <Button
+                            x:Name="SearchBtn"
+                            Style="{StaticResource YYToolbarIconButtonStyle}"
+                            ToolTipService.ToolTip="书内搜索 (Ctrl+F)"
+                            Click="SearchBtn_Click" />
+                        <Button
+                            x:Name="TypographyBtn"
+                            Style="{StaticResource YYToolbarIconButtonStyle}"
+                            Padding="8,0"
+                            ToolTipService.ToolTip="排版"
+                            Click="TypographyBtn_Click">
+                            <TextBlock Text="Aa" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </Button>
+                        <Button
+                            x:Name="ListenBtn"
+                            Style="{StaticResource YYToolbarIconButtonStyle}"
+                            ToolTipService.ToolTip="朗读 (空格)"
+                            Click="ListenBtn_Click" />
+                        <Button
+                            x:Name="SplitViewBtn"
+                            Style="{StaticResource YYToolbarIconButtonStyle}"
+                            ToolTipService.ToolTip="左右分屏对照另一本书"
+                            Click="SplitViewBtn_Click" />
+
+                        <Border x:Name="TopBarDivider" Width="1" Height="16" Margin="4,0" Opacity="0.22" />
+
+                        <Button
+                            x:Name="NotesPaneBtn"
+                            Style="{StaticResource YYToolbarIconButtonStyle}"
+                            Padding="8,0"
+                            ToolTipService.ToolTip="笔记"
+                            Click="RightPaneTab_Click"
+                            Tag="notes">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <ContentPresenter x:Name="IconTopNotes" VerticalAlignment="Center" />
+                                <TextBlock x:Name="LabelTopNotes" Text="笔记" FontSize="12" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button
+                            x:Name="CompanionPaneBtn"
+                            Style="{StaticResource YYToolbarIconButtonStyle}"
+                            Padding="8,0"
+                            ToolTipService.ToolTip="书伴"
+                            Click="RightPaneTab_Click"
+                            Tag="companion">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <ContentPresenter x:Name="IconTopCompanion" VerticalAlignment="Center" />
+                                <TextBlock x:Name="LabelTopCompanion" Text="书伴" FontSize="12" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button
+                            x:Name="CastPaneBtn"
+                            Style="{StaticResource YYToolbarIconButtonStyle}"
+                            Padding="8,0"
+                            ToolTipService.ToolTip="人物：谁说了话，各用什么声音"
+                            Click="RightPaneTab_Click"
+                            Tag="cast">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <ContentPresenter x:Name="IconTopCast" VerticalAlignment="Center" />
+                                <TextBlock x:Name="LabelTopCast" Text="人物" FontSize="12" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button
+                            x:Name="MoreBtn"
+                            Style="{StaticResource YYToolbarIconButtonStyle}"
+                            ToolTipService.ToolTip="更多：亮度、护眼、日夜与书的工具"
+                            Click="MoreBtn_Click" />
+                        <Button
+                            x:Name="CloseSplitPaneBtn"
+                            Visibility="Collapsed"
+                            Style="{StaticResource YYToolbarIconButtonStyle}"
+                            ToolTipService.ToolTip="关闭分屏副书"
+                            Click="CloseSplitPane_Click" />
+                    </StackPanel>
                 </Grid>
 
-                <Grid x:Name="LeftPaneBody" Grid.Row="1" />
-            </Grid>
+                <!-- Row 1: 书页 WebView2 + 右侧笔记/书伴/演播停靠栏 -->
+                <Grid x:Name="WorkspaceGrid" Grid.Row="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition x:Name="RightSplitterCol" Width="0" />
+                        <ColumnDefinition x:Name="RightPaneCol" Width="0" />
+                    </Grid.ColumnDefinitions>
 
-            <!-- 左侧栏拖拽分割线 -->
-            <controls:PaneSplitter x:Name="LeftSplitter" Grid.Column="1" Visibility="Collapsed" />
-
-            <!-- 中央书页舞台 -->
-            <Grid x:Name="BookStage" Grid.Column="2" SizeChanged="BookStage_SizeChanged">
+                    <!-- 中央书页舞台 -->
+                    <Grid x:Name="BookStage" Grid.Column="0" SizeChanged="BookStage_SizeChanged">
                 <!-- 3 槽预加载 WebView2 宿主 -->
                 <Grid x:Name="WebViewSlotHost" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
 
@@ -537,12 +547,12 @@
             </Grid>
 
             <!-- 右侧栏拖拽分割线 -->
-            <controls:PaneSplitter x:Name="RightSplitter" Grid.Column="3" Visibility="Collapsed" />
+            <controls:PaneSplitter x:Name="RightSplitter" Grid.Column="1" Visibility="Collapsed" />
 
             <!-- 右侧停靠栏：本书笔记 / AI 书伴 / 演播与广播剧 -->
             <Grid
                 x:Name="RightPaneHost"
-                Grid.Column="4"
+                Grid.Column="2"
                 Visibility="Collapsed"
                 BorderThickness="1,0,0,0">
                 <Grid x:Name="RightPaneBody" />
@@ -682,19 +692,30 @@
                 </StackPanel>
             </Grid>
         </Border>
+            </Grid>
+        </Border>
 
-        <!-- 阅读窗口护眼柔光与亮度遮罩（对齐 macOS MacReaderView overlay，不拦截鼠标） -->
+        <!-- 左侧栏拖拽分割线（叠放在画布圆角接缝上，平时隐藏自带线避免双线，悬停/拖动高亮） -->
+        <controls:PaneSplitter
+            x:Name="LeftSplitter"
+            Grid.Column="1"
+            HorizontalAlignment="Left"
+            Margin="-3,10,0,0"
+            HideIdleHairline="True"
+            Visibility="Collapsed" />
+
+        <!-- 阅读窗口护眼柔光与亮度遮罩（覆盖整页含左侧栏，不拦截鼠标） -->
         <Border
             x:Name="EyeCareOverlay"
-            Grid.Row="0"
-            Grid.RowSpan="4"
+            Grid.Column="0"
+            Grid.ColumnSpan="2"
             Background="#F5A63B"
             Opacity="0"
             IsHitTestVisible="False" />
         <Border
             x:Name="DimOverlay"
-            Grid.Row="0"
-            Grid.RowSpan="4"
+            Grid.Column="0"
+            Grid.ColumnSpan="2"
             Background="Black"
             Opacity="0"
             IsHitTestVisible="False" />

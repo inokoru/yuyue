@@ -32,6 +32,18 @@ public sealed partial class SettingsView : UserControl, ITabContent
     public bool IsAudioPlaying => false;
     public PaperChromeTheme? ActivePaperChrome => null;
     public UIElement ViewElement => this;
+    public bool SupportsLeftSidebar => true;
+    public bool IsLeftSidebarOpen => _navOpen;
+    public string LeftSidebarToolTip => _navOpen ? "收起设置导航 (Ctrl+B)" : "展开设置导航 (Ctrl+B)";
+    public void ToggleLeftSidebar()
+    {
+        _navOpen = !_navOpen;
+        NavColumn.Width = _navOpen ? new GridLength(214) : new GridLength(0);
+        NavPane.Visibility = _navOpen ? Visibility.Visible : Visibility.Collapsed;
+        CanvasShell.CornerRadius = _navOpen ? new CornerRadius(10, 0, 0, 0) : new CornerRadius(0);
+        CanvasShell.BorderThickness = _navOpen ? new Thickness(1, 1, 0, 0) : new Thickness(0, 1, 0, 0);
+        _ownerWindow?.SyncTitleBarLeftSlot();
+    }
     public event Action? TabMetaChanged;
 
     public void OnTabActivated()
@@ -110,6 +122,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
 
     private string _activePage = "general";
     private string _searchQuery = "";
+    private bool _navOpen = true;
     private bool _suppressSelfRefresh;
     private bool _suppressSelfAppearanceRebuild;
     private bool _suppressHistoryCapture;

@@ -90,9 +90,6 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         Library = library;
         IsPrimaryShell = isPrimaryShell;
         InitializeComponent();
-        string logoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "TitlebarLogo.png");
-        if (File.Exists(logoPath))
-            TitlebarLogo.Source = new BitmapImage(new Uri(logoPath));
 
         Title = L10n.T("语阅");
         // IMPORTANT: Use ONLY Window.ExtendsContentIntoTitleBar + Window.SetTitleBar(TabDragRegion).
@@ -404,35 +401,25 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
             var tab = _tabs[i];
             bool active = ReferenceEquals(tab, _activeTab);
             bool nextActive = i + 1 < _tabs.Count && ReferenceEquals(_tabs[i + 1], _activeTab);
+            bool showTrailingSep = i + 1 < _tabs.Count && !active && !nextActive;
 
-            var pill = BuildTabPill(tab, active, isDark, activeBg, activeBorder, hoverBg, textPrimary, textMuted, tc.Accent);
-            TabStripPanel.Children.Add(pill);
-
-            // Subtle vertical divider between adjacent inactive tabs (Windows 11 Fluent TabStrip rhythm)
-            if (i + 1 < _tabs.Count && !active && !nextActive)
-            {
-                TabStripPanel.Children.Add(new Border
-                {
-                    Width = 1,
-                    Height = 14,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Background = ThemeHelper.Brush(sepColor),
-                    IsHitTestVisible = false,
-                });
-            }
+            var tabItem = BuildTabPill(tab, active, showTrailingSep, isDark, activeBg, activeBorder, hoverBg, textPrimary, textMuted, sepColor, tc.Accent);
+            TabStripPanel.Children.Add(tabItem);
         }
         UiTypography.ApplyTree(TabStripPanel);
     }
 
-    private Border BuildTabPill(
+    private Grid BuildTabPill(
         ITabContent tab,
         bool active,
+        bool showTrailingSep,
         bool dark,
         Color activeBg,
         Color activeBorder,
         Color hoverBg,
         Color textPrimary,
         Color textMuted,
+        Color sepColor,
         Color accentColor)
     {
         Color iconFg = tab.IsAudioPlaying
@@ -490,35 +477,59 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
             contentGrid.Children.Add(closeBtn);
         }
 
+        // Visual tab pill keeps the exact original 28px Fluent 2 look; outer hitHost stretches full 40px (y=0..40) for Fitts's Law top-edge clickability.
         var pill = new Border
         {
             Height = 28,
             MinWidth = tab.IsPinned ? 84 : 112,
             MaxWidth = tab.IsPinned ? 128 : 228,
             Padding = tab.IsPinned ? new Thickness(11, 0, 11, 0) : new Thickness(10, 0, 5, 0),
+            Margin = new Thickness(1.5, 0, 1.5, 0),
             CornerRadius = new CornerRadius(6),
             Background = active ? ThemeHelper.Brush(activeBg) : new SolidColorBrush(Colors.Transparent),
             BorderBrush = active ? ThemeHelper.Brush(activeBorder) : new SolidColorBrush(Colors.Transparent),
             BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
             Child = contentGrid,
+        };
+
+        var hitHost = new Grid
+        {
+            Height = 40,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Background = new SolidColorBrush(Colors.Transparent),
             CanDrag = !tab.IsPinned,
             AllowDrop = true,
         };
+        hitHost.Children.Add(pill);
 
-        pill.PointerEntered += (_, _) =>
+        if (showTrailingSep)
+        {
+            hitHost.Children.Add(new Border
+            {
+                Width = 1,
+                Height = 14,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = ThemeHelper.Brush(sepColor),
+                IsHitTestVisible = false,
+            });
+        }
+
+        hitHost.PointerEntered += (_, _) =>
         {
             if (!active) pill.Background = ThemeHelper.Brush(hoverBg);
             if (closeBtn is not null) closeBtn.Opacity = 0.9;
         };
-        pill.PointerExited += (_, _) =>
+        hitHost.PointerExited += (_, _) =>
         {
             if (!active) pill.Background = new SolidColorBrush(Colors.Transparent);
             if (closeBtn is not null) closeBtn.Opacity = active ? 0.72 : 0.0;
         };
-        pill.PointerPressed += (_, e) =>
+        hitHost.PointerPressed += (_, e) =>
         {
-            var props = e.GetCurrentPoint(pill).Properties;
+            if (e.Handled) return;
+            var props = e.GetCurrentPoint(hitHost).Properties;
             if (!tab.IsPinned && props.IsMiddleButtonPressed)
             {
                 e.Handled = true;
@@ -532,13 +543,13 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         };
 
         // Drag-to-reorder tabs
-        pill.DragStarting += (_, args) =>
+        hitHost.DragStarting += (_, args) =>
         {
             _draggingTab = tab;
             args.Data.RequestedOperation = DataPackageOperation.Move;
         };
-        pill.DropCompleted += (_, _) => _draggingTab = null;
-        pill.DragOver += (_, args) =>
+        hitHost.DropCompleted += (_, _) => _draggingTab = null;
+        hitHost.DragOver += (_, args) =>
         {
             if (_draggingTab is not null && !ReferenceEquals(_draggingTab, tab))
             {
@@ -546,7 +557,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
                 args.Handled = true;
             }
         };
-        pill.Drop += (_, args) =>
+        hitHost.Drop += (_, args) =>
         {
             if (_draggingTab is null || ReferenceEquals(_draggingTab, tab) || _draggingTab.IsPinned) return;
             int fromIdx = _tabs.IndexOf(_draggingTab);
@@ -563,7 +574,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         };
 
         // Native Windows 11 tab context menu
-        pill.RightTapped += (_, e) =>
+        hitHost.RightTapped += (_, e) =>
         {
             var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
             if (!tab.IsPinned && _tabs.Count > 1)
@@ -600,7 +611,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
                 menu.ShowAt(pill, e.GetPosition(pill));
         };
 
-        return pill;
+        return hitHost;
     }
 
     private void UpdateWindowTitle()
@@ -651,12 +662,14 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
 
         if (paper is not null)
         {
+            TitleBarChrome.RequestedTheme = paper.IsDark ? ElementTheme.Dark : ElementTheme.Light;
             TitleBarChrome.Background = ThemeHelper.Brush(paper.TabStripBg);
             RootGrid.Background = ThemeHelper.Brush(paper.PaperBg);
             ThemeHelper.ConfigureTitleBarForPaper(this, paper.Ink1, paper.Ink2, paper.IsDark);
         }
         else
         {
+            TitleBarChrome.RequestedTheme = Library.Prefs.ToElementTheme();
             TitleBarChrome.Background = new SolidColorBrush(Colors.Transparent);
             Color micaFallback = Library.Prefs.UseWarmMica
                 ? (appDark ? Color.FromArgb(220, 22, 21, 20) : Color.FromArgb(216, 242, 239, 234))
@@ -672,56 +685,35 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
     public void SyncTitleBarLeftSlot()
     {
         bool appDark = ThemeHelper.IsDark(Library.Prefs.ToElementTheme());
-        var p = ThemeHelper.Palette(appDark);
-        SidebarToggleBtn.Content = YYIcons.Make("nav-toggle", 14, ThemeHelper.Brush(p.T2));
-        TitleBarBackIcon.Content = YYIcons.Make("arrow-left", 13.5, ThemeHelper.Brush(p.T1));
+        var paper = _activeTab?.ActivePaperChrome;
+        bool isDark = paper?.IsDark ?? appDark;
+        var p = ThemeHelper.Palette(isDark);
+        var tc = ThemeHelper.TintColors(Library.Prefs.Tint, isDark);
 
-        if (_activeTab is Yuyue.UI.Library.LibraryView lv)
-        {
-            bool compact = lv.IsNavCompact;
-            TitleBarLeftSlotCol.Width = new GridLength(compact ? 54 : 214);
-            TitleBarLeftSlot.Visibility = Visibility.Visible;
-            LibraryHeaderHost.Visibility = Visibility.Visible;
-            SettingsHeaderHost.Visibility = Visibility.Collapsed;
-            BrandMarkPanel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-            SidebarToggleBtn.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Right;
-            SidebarToggleBtn.Margin = compact ? new Thickness(0) : new Thickness(0, 0, 8, 0);
-            TabStripScroller.Margin = new Thickness(0);
-        }
-        else if (_activeTab?.TabKind == "settings")
-        {
-            TitleBarLeftSlotCol.Width = new GridLength(214);
-            TitleBarLeftSlot.Visibility = Visibility.Visible;
-            LibraryHeaderHost.Visibility = Visibility.Collapsed;
-            SettingsHeaderHost.Visibility = Visibility.Visible;
-            TabStripScroller.Margin = new Thickness(0);
-        }
-        else
-        {
-            TitleBarLeftSlotCol.Width = new GridLength(0);
-            TitleBarLeftSlot.Visibility = Visibility.Collapsed;
-            TabStripScroller.Margin = new Thickness(8, 0, 0, 0);
-        }
-    }
+        Color mutedFg = paper is not null ? paper.Ink2 : p.T2;
+        bool supportsSidebar = _activeTab?.SupportsLeftSidebar == true;
+        bool sidebarOpen = supportsSidebar && _activeTab!.IsLeftSidebarOpen;
 
-    private void BrandMark_Click(object sender, RoutedEventArgs e)
-    {
-        if (_activeTab is Yuyue.UI.Library.LibraryView lv)
-            lv.SwitchTab("all");
+        // Keep fixed 54px left slot coaxial with the 54px compact icon rail across every tab & sidebar state.
+        TitleBarLeftSlotCol.Width = new GridLength(54);
+        TitleBarLeftSlot.Visibility = Visibility.Visible;
+        TabStripScroller.Margin = new Thickness(0);
+
+        SidebarToggleBtn.IsEnabled = supportsSidebar;
+        SidebarToggleBtn.Content = YYIcons.Make("panel-left", 15, ThemeHelper.Brush(sidebarOpen ? tc.Accent : mutedFg));
+        SidebarToggleBtn.Background = new SolidColorBrush(Colors.Transparent);
+        ToolTipService.SetToolTip(
+            SidebarToggleBtn,
+            L10n.T(_activeTab?.LeftSidebarToolTip ?? "显示或隐藏侧栏 (Ctrl+B)"));
     }
 
     private void SidebarToggleBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_activeTab is Yuyue.UI.Library.LibraryView lv)
-            lv.ToggleNavCompactFromShell();
-    }
-
-    private void TitleBarBackBtn_Click(object sender, RoutedEventArgs e)
-    {
-        if (_activeTab is Yuyue.UI.Settings.SettingsView sv)
-            _ = CloseTabAsync(sv, recordHistory: false);
-        else
-            App.CurrentApp.ShowShelf();
+        if (_activeTab is { SupportsLeftSidebar: true })
+        {
+            _activeTab.ToggleLeftSidebar();
+            SyncTitleBarLeftSlot();
+        }
     }
 
     public void ShowSettings(string page = "general")
@@ -871,6 +863,17 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
 
         if (ctrl && !alt)
         {
+            if (e.Key == VirtualKey.B && !shift)
+            {
+                if (_activeTab is { SupportsLeftSidebar: true })
+                {
+                    _activeTab.ToggleLeftSidebar();
+                    SyncTitleBarLeftSlot();
+                    e.Handled = true;
+                    return;
+                }
+            }
+
             if (e.Key == (VirtualKey)188) // Ctrl+,
             {
                 if (IsSettingsOpen) CloseSettings();
