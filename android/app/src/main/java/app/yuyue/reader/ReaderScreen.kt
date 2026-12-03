@@ -225,7 +225,10 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
             VolumeKeys.handler = null
             StepKeys.handler = null
             // Pages closed while the voice reads on: it goes on, with the 播放条 over the tabs.
-            if (model.isPlaying) library.nowPlaying = model else model.close()
+            if (model.isPlaying) {
+                model.flush(refreshShelf = true)
+                library.nowPlaying = model
+            } else model.close()
         }
     }
     // A downloaded or added font arrived: the open sections load again, now with its @font-face.

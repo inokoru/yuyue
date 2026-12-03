@@ -1,7 +1,7 @@
 // 语阅 reader: runs inside the section document (contract §2), exposes window.yy (§4) and posts
 // messages to native (§5).
 
-import { post, log, Geometry } from './bridge';
+import { post, log, Geometry, VisibleSpan } from './bridge';
 import * as L from './layout';
 import { classify } from './typography';
 import * as ink from './ink';
@@ -13,6 +13,7 @@ import * as colors from './colors';
 import * as foreign from './foreign';
 import * as bubbles from './bubbles';
 import * as continuous from './continuous';
+import { computeVisibleSpans } from './visible';
 
 const VERSION = '0.1.0';
 
@@ -22,6 +23,7 @@ const section = parseInt(content.getAttribute('data-section') || '0', 10) || 0;
 
 let ready = false;
 let lastGeometry = '';
+let layoutGeneration = 0;
 
 // Reading position kept across relayouts. For programmatic page turns, keep the destination
 // offset and resolve its text anchor only when needed. Reuse the resolved anchor across
@@ -85,6 +87,7 @@ function relayout(anchor: L.Anchor | null, always: boolean, keepAtStart = false)
   // A re-layout moves the text under the finger, so the position a scrolled section reports has
   // changed even without a scroll event (postScroll drops it when the value is the same).
   if (ready && L.mode() === 'scrolled') postScroll(true);
+  layoutGeneration += 1;
   const g = geometry();
   const key = JSON.stringify(g);
   const changed = key !== lastGeometry;
@@ -110,6 +113,7 @@ function cancelPending(): void {
 
 function requestRelayout(delay: number, keepAtStart = false): void {
   if (!ready) return;
+  L.invalidateViewportSentences();
   if (keepAtStart && pinnedToStart && isAtStart()) pendingKeepStart = true;
   // Decide the anchor now: in scrolled mode a resize has already reflowed the text.
   if (pendingAnchor === undefined) pendingAnchor = anchorNow();
@@ -341,6 +345,9 @@ const api = {
   setSource(s: number | null): void {
     marks.setSource(s);
   },
+  visibleTextRanges(): { section: number; layoutGeneration: number; spans: VisibleSpan[] } {
+    return { section, layoutGeneration, spans: computeVisibleSpans(content) };
+  },
   setUi(ui: string | null): void {
     const tag = ui === 'en' ? 'en' : ui === 'zh-Hant' ? 'zh-Hant' : 'zh';
     document.documentElement.setAttribute('data-yy-ui', tag);
@@ -538,6 +545,7 @@ function boot(): void {
     settled = { x: window.pageXOffset, y: window.pageYOffset };
     postedPage = L.currentPage();
     ink.refresh();
+    layoutGeneration += 1;
     const g = geometry();
     lastGeometry = JSON.stringify(g);
     ready = true;

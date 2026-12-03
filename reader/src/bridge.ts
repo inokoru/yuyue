@@ -6,6 +6,11 @@
 
 import type { WordHit } from './foreign';
 
+export interface VisibleSpan {
+  start: { s: number; o: number };
+  end: { s: number; o: number };
+}
+
 export interface Geometry {
   section: number;
   pageCount: number;

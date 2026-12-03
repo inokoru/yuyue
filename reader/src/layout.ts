@@ -26,6 +26,8 @@ let pagesEl: HTMLElement;
 let frags: HTMLElement[] = [];
 let fragS: number[] = [];
 let bySentence: HTMLElement[][] = [];
+// Inclusive sentence bounds for each viewport-sized strip, including lines that cross its edge.
+let stripSentences: { first: number; last: number }[] = [];
 
 export function initLayout(c: HTMLElement): void {
   root = document.documentElement;
@@ -38,6 +40,7 @@ export function initLayout(c: HTMLElement): void {
 
 /** Finds the sentences' fragments again, after the content was rebuilt (气泡). */
 export function reindex(): void {
+  invalidateViewportSentences();
   const c = content;
   frags = Array.prototype.slice.call(c.querySelectorAll('.s'));
   fragS = frags.map((f) => parseInt(f.getAttribute('data-s') || '', 10));
@@ -240,6 +243,10 @@ function computeGeometry(): void {
   const sp: number[] = [];
   const pf: number[] = [];
   const pageFor = pageMapper();
+  const horizontal = mode() === 'paginated';
+  const offset = horizontal ? window.pageXOffset : window.pageYOffset - continuous.start();
+  const pitch = horizontal ? state.W : state.H;
+  stripSentences = Array.from({ length: n }, () => ({ first: state.sentenceCount, last: -1 }));
   for (let s = 0; s < state.sentenceCount; s++) sp.push(-1);
   for (let p = 0; p < n; p++) pf.push(-1);
   for (let i = 0; i < frags.length; i++) {
@@ -252,6 +259,13 @@ function computeGeometry(): void {
       const p = pageFor(r);
       if (sp[s] < 0) sp[s] = p;
       if (pf[p] < 0 || s < pf[p]) pf[p] = s;
+      const start = clampPage(Math.floor(((horizontal ? r.left : r.top) + offset) / pitch));
+      const end = clampPage(Math.floor(((horizontal ? r.right : r.bottom) + offset) / pitch));
+      for (let strip = start; strip <= end; strip++) {
+        const bounds = stripSentences[strip];
+        bounds.first = Math.min(bounds.first, s);
+        bounds.last = Math.max(bounds.last, s);
+      }
     }
   }
   // Sentences without boxes (display:none, empty) take the page of the sentence before them.
@@ -262,6 +276,31 @@ function computeGeometry(): void {
   }
   state.sentencePages = sp;
   state.pageFirstSentence = pf;
+}
+
+/** Late-loading images and fonts can move text before their deferred measure. */
+export function invalidateViewportSentences(): void {
+  stripSentences = [];
+}
+
+/** Use the actual scroll offset, including a viewport straddling two pages during a gesture. */
+export function viewportSentences(): { first: number; last: number } {
+  if (!stripSentences.length || state.W !== Math.floor(innerWidth) || state.H !== Math.floor(innerHeight)) {
+    return { first: 0, last: state.sentenceCount - 1 };
+  }
+  const horizontal = mode() === 'paginated';
+  const offset = horizontal ? window.pageXOffset : window.pageYOffset - continuous.start();
+  const pitch = horizontal ? state.W : state.H;
+  const extent = horizontal ? innerWidth : innerHeight;
+  const start = clampPage(Math.floor(offset / pitch));
+  const end = clampPage(Math.ceil((offset + extent) / pitch) - 1);
+  let first = state.sentenceCount;
+  let last = -1;
+  for (let strip = start; strip <= end; strip++) {
+    first = Math.min(first, stripSentences[strip].first);
+    last = Math.max(last, stripSentences[strip].last);
+  }
+  return { first, last };
 }
 
 // ---------- current page and navigation ----------
@@ -348,7 +387,7 @@ export function prevPage(animated: boolean): boolean {
 
 /** Scrolled mode: the strip of the viewport text is read in, between the top and bottom insets
  *  (native floats its bars and controls over the rest). Viewport coordinates. */
-function band(): { top: number; bottom: number } {
+export function band(): { top: number; bottom: number } {
   const H = state.H || window.innerHeight;
   const top = topInset();
   const bottom = H - cssPx('--yy-bottom', 88);

@@ -842,6 +842,7 @@ fun ReaderMoreSheet(
                     modifier = Modifier.weight(1f),
                 ) {
                     dismiss()
+                    model.flush(refreshShelf = true)
                     model.infoShown = true
                 }
 

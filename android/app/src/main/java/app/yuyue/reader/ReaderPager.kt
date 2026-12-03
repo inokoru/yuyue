@@ -135,6 +135,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     private val useCurl: Boolean get() = !calm && mode == LayoutMode.PAGINATED && pageTurn == PageTurn.CURL
     var background: Int = 0
         set(v) {
+            if (field == v) return
             field = v
             setBackgroundColor(v)
             (slots + spare).forEach { it.setBackground(v) }
@@ -527,18 +528,25 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         if (paged) cur.webView.scrollTo((inside * pageWidthPx(cur)).roundToInt(), 0)
         cur.webView.translationX = (inside - position) * w
         if (!pulling && !verticalTransitioning) cur.webView.translationY = 0f
-        previousSlot?.let { prev ->
+        // Park neighbours just outside the viewport. Their transforms only change during a
+        // chapter crossing, even when the current WebView scrolls on every animation frame.
+        val previous = previousSlot
+        val next = nextSlot
+        previous?.let { prev ->
             val last = (prev.layout?.pageCount ?: 1) - 1
-            if (paged) prev.webView.scrollTo((last * pageWidthPx(prev)).roundToInt(), 0)
-            prev.webView.translationX = (-1 - position) * w
+            if (paged) {
+                val x = (last * pageWidthPx(prev)).roundToInt()
+                if (prev.webView.scrollX != x || prev.webView.scrollY != 0) prev.webView.scrollTo(x, 0)
+            }
+            prev.webView.translationX = (-1 - position).coerceAtLeast(-1f) * w
             if (!verticalTransitioning) prev.webView.translationY = 0f
         }
-        nextSlot?.let { nx ->
-            if (paged) nx.webView.scrollTo(0, 0)
-            nx.webView.translationX = (n - position) * w
+        next?.let { nx ->
+            if (paged && (nx.webView.scrollX != 0 || nx.webView.scrollY != 0)) nx.webView.scrollTo(0, 0)
+            nx.webView.translationX = (n - position).coerceAtMost(1f) * w
             if (!verticalTransitioning) nx.webView.translationY = 0f
         }
-        for (s in slots) if (s !== cur && s !== previousSlot && s !== nextSlot) {
+        for (s in slots) if (s !== cur && s !== previous && s !== next) {
             s.webView.translationX = 10f * w
             s.webView.translationY = 0f
         }
@@ -975,16 +983,6 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         }.getOrDefault(false)
     }
 
-    private fun storeCurlCache(source: android.graphics.Bitmap, section: Int, page: Int) {
-        val dst = obtainReusableBitmap(curlCacheBitmap) ?: return
-        curlCacheBitmap = dst
-        runCatching {
-            val c = android.graphics.Canvas(dst)
-            c.drawBitmap(source, 0f, 0f, null)
-            curlCacheKey = CurlCacheKey(section, page, width, height, curlCacheVersion)
-        }
-    }
-
     private fun beginCurl(forward: Boolean, corner: PageCurlCorner, isTap: Boolean): Boolean {
         if (curlActive) cancelCurl()
         val cur = current ?: return false
@@ -1003,7 +1001,11 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             val bmp = obtainReusableBitmap(curlBitmap) ?: return false
             curlBitmap = bmp
             if (!captureWebViewPage(cur.webView, cur.webView.scrollX, cur.webView.scrollY, bmp)) return false
-            storeCurlCache(bmp, fromSection, cur.page)
+            // Keep the outgoing capture for a backward turn. Reuse the previous cache buffer
+            // for the next capture instead of copying a full screen at gesture start.
+            curlBitmap = curlCacheBitmap
+            curlCacheBitmap = bmp
+            curlCacheKey = CurlCacheKey(fromSection, cur.page, width, height, curlCacheVersion)
 
             for (s in slots) {
                 s.webView.translationX = 10f * w

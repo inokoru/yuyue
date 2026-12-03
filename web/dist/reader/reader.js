@@ -247,6 +247,7 @@
   var frags = [];
   var fragS = [];
   var bySentence = [];
+  var stripSentences = [];
   function initLayout(c) {
     root = document.documentElement;
     content = c;
@@ -256,6 +257,7 @@
     root.appendChild(pagesEl);
   }
   function reindex() {
+    invalidateViewportSentences();
     const c = content;
     frags = Array.prototype.slice.call(c.querySelectorAll(".s"));
     fragS = frags.map((f) => parseInt(f.getAttribute("data-s") || "", 10));
@@ -379,6 +381,10 @@
     const sp = [];
     const pf = [];
     const pageFor = pageMapper();
+    const horizontal = mode() === "paginated";
+    const offset = horizontal ? window.pageXOffset : window.pageYOffset - start();
+    const pitch = horizontal ? state.W : state.H;
+    stripSentences = Array.from({ length: n }, () => ({ first: state.sentenceCount, last: -1 }));
     for (let s = 0; s < state.sentenceCount; s++) sp.push(-1);
     for (let p = 0; p < n; p++) pf.push(-1);
     for (let i = 0; i < frags.length; i++) {
@@ -391,6 +397,13 @@
         const p = pageFor(r);
         if (sp[s] < 0) sp[s] = p;
         if (pf[p] < 0 || s < pf[p]) pf[p] = s;
+        const start2 = clampPage(Math.floor(((horizontal ? r.left : r.top) + offset) / pitch));
+        const end2 = clampPage(Math.floor(((horizontal ? r.right : r.bottom) + offset) / pitch));
+        for (let strip = start2; strip <= end2; strip++) {
+          const bounds = stripSentences[strip];
+          bounds.first = Math.min(bounds.first, s);
+          bounds.last = Math.max(bounds.last, s);
+        }
       }
     }
     let last = 0;
@@ -400,6 +413,27 @@
     }
     state.sentencePages = sp;
     state.pageFirstSentence = pf;
+  }
+  function invalidateViewportSentences() {
+    stripSentences = [];
+  }
+  function viewportSentences() {
+    if (!stripSentences.length || state.W !== Math.floor(innerWidth) || state.H !== Math.floor(innerHeight)) {
+      return { first: 0, last: state.sentenceCount - 1 };
+    }
+    const horizontal = mode() === "paginated";
+    const offset = horizontal ? window.pageXOffset : window.pageYOffset - start();
+    const pitch = horizontal ? state.W : state.H;
+    const extent = horizontal ? innerWidth : innerHeight;
+    const start2 = clampPage(Math.floor(offset / pitch));
+    const end2 = clampPage(Math.ceil((offset + extent) / pitch) - 1);
+    let first = state.sentenceCount;
+    let last = -1;
+    for (let strip = start2; strip <= end2; strip++) {
+      first = Math.min(first, stripSentences[strip].first);
+      last = Math.max(last, stripSentences[strip].last);
+    }
+    return { first, last };
   }
   var targetPage = null;
   var targetY = null;
@@ -3422,6 +3456,229 @@
     if (layers.length || activeNames.length) draw2();
   }
 
+  // src/visible.ts
+  function isHiddenElement(el2, content5) {
+    let cur = el2;
+    while (cur && cur !== content5.parentElement) {
+      if (cur.nodeName === "RT" || cur.nodeName === "RP" || cur.nodeName === "YY-TR" || cur.classList && (cur.classList.contains("yy-noteref") || cur.classList.contains("yy-tr") || cur.classList.contains("yy-meta") || cur.classList.contains("yy-footnote") || cur.classList.contains("yy-continuous-preview"))) {
+        return true;
+      }
+      const cs = getComputedStyle(cur);
+      if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity || "1") <= 0.05) {
+        return true;
+      }
+      if (cur === content5) break;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+  function activeViewport(content5) {
+    if (isPreview) return null;
+    if (document.visibilityState === "hidden") return null;
+    if (document.documentElement.getAttribute("data-yy-tr-mode") === "only") return null;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    if (vw <= 2 || vh <= 2) return null;
+    if (mode() === "scrolled") {
+      const b = band();
+      const contentRect = content5.getBoundingClientRect();
+      const top = Math.max(b.top, contentRect.top);
+      const bottom = Math.min(b.bottom, contentRect.bottom);
+      if (bottom - top <= 1) return null;
+      return { left: 1, right: vw - 1, top, bottom };
+    }
+    return { left: 1, right: vw - 1, top: 0, bottom: vh };
+  }
+  function rectIntersects(r, vp) {
+    return r.width > 0.5 && r.height > 0.5 && r.right > vp.left && r.left < vp.right && r.bottom > vp.top && r.top < vp.bottom;
+  }
+  function getOccludedRects() {
+    const els = document.querySelectorAll('[data-yy-occluded="1"]');
+    const rects = [];
+    for (let i = 0; i < els.length; i++) {
+      const r = els[i].getBoundingClientRect();
+      if (r.width > 1 && r.height > 1) rects.push(r);
+    }
+    return rects;
+  }
+  function rectConservativelyInside(r, vp, occluded) {
+    if (r.width <= 0.25 || r.height <= 0.25) return false;
+    const cx = (r.left + r.right) * 0.5;
+    const cy = (r.top + r.bottom) * 0.5;
+    if (cx < vp.left || cx > vp.right || cy < vp.top || cy > vp.bottom) return false;
+    for (let i = 0; i < occluded.length; i++) {
+      const o = occluded[i];
+      if (cx >= o.left && cx <= o.right && cy >= o.top && cy <= o.bottom) return false;
+    }
+    const ow = Math.min(r.right, vp.right) - Math.max(r.left, vp.left);
+    const oh = Math.min(r.bottom, vp.bottom) - Math.max(r.top, vp.top);
+    return ow >= r.width * 0.5 && oh >= r.height * 0.5;
+  }
+  function utf16Step(data, idx) {
+    const c = data.charCodeAt(idx);
+    if (c >= 55296 && c <= 56319 && idx + 1 < data.length) {
+      const next2 = data.charCodeAt(idx + 1);
+      if (next2 >= 56320 && next2 <= 57343) return 2;
+    }
+    return 1;
+  }
+  function visibleRunsInTextNode(t, vp, occluded, probe) {
+    const data = t.data;
+    const len = data.length;
+    if (len === 0) return [];
+    probe.setStart(t, 0);
+    probe.setEnd(t, len);
+    const bbox = probe.getBoundingClientRect();
+    if (!rectIntersects(bbox, vp)) return [];
+    const rects = probe.getClientRects();
+    if (rects.length > 0) {
+      let allIn = true;
+      let anyIn = false;
+      for (let k = 0; k < rects.length; k++) {
+        const r = rects[k];
+        if (r.width <= 0.25 || r.height <= 0.25) continue;
+        if (rectConservativelyInside(r, vp, occluded)) anyIn = true;
+        else allIn = false;
+      }
+      if (anyIn && allIn) return [[0, len]];
+      if (!anyIn) {
+        let anyHit = false;
+        for (let k = 0; k < rects.length; k++) {
+          if (rectIntersects(rects[k], vp)) {
+            anyHit = true;
+            break;
+          }
+        }
+        if (!anyHit) return [];
+      }
+    }
+    const runs = [];
+    let runStart = -1;
+    let runEnd = 0;
+    function finishRun() {
+      if (runStart >= 0) runs.push([runStart, runEnd]);
+      runStart = -1;
+    }
+    function scan(lo, hi) {
+      if (hi - lo > 32) {
+        probe.setStart(t, lo);
+        probe.setEnd(t, hi);
+        const box = probe.getBoundingClientRect();
+        if (box.right < vp.left || box.left > vp.right || box.bottom < vp.top || box.top > vp.bottom) {
+          if (runStart >= 0 && /\S/.test(data.slice(lo, hi))) finishRun();
+          return;
+        }
+        if (box.left < vp.left || box.right > vp.right || box.top < vp.top || box.bottom > vp.bottom) {
+          let mid = lo + Math.floor((hi - lo) / 2);
+          if (utf16Step(data, mid - 1) === 2) mid++;
+          scan(lo, mid);
+          scan(mid, hi);
+          return;
+        }
+      }
+      for (let i = lo; i < hi; ) {
+        const next2 = i + utf16Step(data, i);
+        if (data.slice(i, next2).trim()) {
+          probe.setStart(t, i);
+          probe.setEnd(t, next2);
+          const rs = probe.getClientRects();
+          let visible = false;
+          for (let k = 0; k < rs.length; k++) {
+            if (rectConservativelyInside(rs[k], vp, occluded)) {
+              visible = true;
+              break;
+            }
+          }
+          if (visible) {
+            if (runStart < 0) runStart = i;
+            runEnd = next2;
+          } else {
+            finishRun();
+          }
+        }
+        i = next2;
+      }
+    }
+    scan(0, len);
+    finishRun();
+    return runs;
+  }
+  function computeVisibleSpans(content5) {
+    const vp = activeViewport(content5);
+    if (!vp) return [];
+    const { first, last } = viewportSentences();
+    if (last < first) return [];
+    const occluded = getOccludedRects();
+    const probe = document.createRange();
+    const raw = [];
+    const sentenceLengths = [];
+    for (let s = first; s <= last; s++) {
+      const frags2 = fragmentsOf(s);
+      if (!frags2.length) {
+        sentenceLengths[s] = 0;
+        continue;
+      }
+      let maybeVisible = false;
+      for (const f of frags2) {
+        if (!content5.contains(f)) continue;
+        const r = f.getBoundingClientRect();
+        if (rectIntersects(r, vp)) {
+          maybeVisible = true;
+          break;
+        }
+      }
+      if (!maybeVisible) continue;
+      let baseOff = 0;
+      for (const t of textNodes(s)) {
+        const nodeLen = t.data.length;
+        if (nodeLen > 0 && content5.contains(t) && !isHiddenElement(t.parentElement, content5)) {
+          const runs = visibleRunsInTextNode(t, vp, occluded, probe);
+          for (const [lo, hi] of runs) {
+            if (hi > lo) {
+              raw.push({
+                start: { s, o: baseOff + lo },
+                end: { s, o: baseOff + hi }
+              });
+            }
+          }
+        }
+        baseOff += nodeLen;
+      }
+      sentenceLengths[s] = baseOff;
+    }
+    if (!raw.length) return [];
+    const merged = [raw[0]];
+    for (let k = 1; k < raw.length; k++) {
+      const cur = raw[k];
+      const prev = merged[merged.length - 1];
+      let touching2 = false;
+      if (cur.start.s < prev.end.s || cur.start.s === prev.end.s && cur.start.o <= prev.end.o) {
+        touching2 = true;
+      } else if (cur.start.s > prev.end.s && cur.start.o === 0) {
+        const prevLen = sentenceLengths[prev.end.s] || 0;
+        if (prev.end.o >= prevLen) {
+          touching2 = true;
+          for (let mid = prev.end.s + 1; mid < cur.start.s; mid++) {
+            const length = sentenceLengths[mid];
+            const hasText = length === void 0 ? textNodes(mid).some((t) => t.length > 0) : length > 0;
+            if (hasText) {
+              touching2 = false;
+              break;
+            }
+          }
+        }
+      }
+      if (touching2) {
+        if (cur.end.s > prev.end.s || cur.end.s === prev.end.s && cur.end.o > prev.end.o) {
+          prev.end = cur.end;
+        }
+      } else {
+        merged.push(cur);
+      }
+    }
+    return merged;
+  }
+
   // src/main.ts
   var VERSION = "0.1.0";
   var root2 = document.documentElement;
@@ -3429,6 +3686,7 @@
   var section = parseInt(content4.getAttribute("data-section") || "0", 10) || 0;
   var ready = false;
   var lastGeometry = "";
+  var layoutGeneration = 0;
   var lastAnchor = null;
   var settled = { x: 0, y: 0 };
   var pinnedToStart = true;
@@ -3477,6 +3735,7 @@
     placeFills2();
     drawGlosses();
     if (ready && mode() === "scrolled") postScroll(true);
+    layoutGeneration += 1;
     const g = geometry();
     const key = JSON.stringify(g);
     const changed = key !== lastGeometry;
@@ -3497,6 +3756,7 @@
   }
   function requestRelayout(delay, keepAtStart = false) {
     if (!ready) return;
+    invalidateViewportSentences();
     if (keepAtStart && pinnedToStart && isAtStart()) pendingKeepStart = true;
     if (pendingAnchor === void 0) pendingAnchor = anchorNow();
     if (pendingTimer) return;
@@ -3690,6 +3950,9 @@
     setSource(s) {
       setSource(s);
     },
+    visibleTextRanges() {
+      return { section, layoutGeneration, spans: computeVisibleSpans(content4) };
+    },
     setUi(ui) {
       const tag = ui === "en" ? "en" : ui === "zh-Hant" ? "zh-Hant" : "zh";
       document.documentElement.setAttribute("data-yy-ui", tag);
@@ -3869,6 +4132,7 @@
       settled = { x: window.pageXOffset, y: window.pageYOffset };
       postedPage2 = currentPage();
       refresh();
+      layoutGeneration += 1;
       const g = geometry();
       lastGeometry = JSON.stringify(g);
       ready = true;

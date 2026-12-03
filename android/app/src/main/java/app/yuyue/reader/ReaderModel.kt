@@ -208,6 +208,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     private var opened = false
     private var saving: Job? = null
     private var saved: Position? = null
+    private var shelfNeedsRefresh = false
     private var searching: Job? = null
     private var toastJob: Job? = null
     private var selectionContextJob: Job? = null
@@ -1070,19 +1071,29 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
     }
 
-    fun flush() {
-        val job = saving ?: return
-        job.cancel()
-        saving = null
-        saved?.let(::write)
+    fun flush(refreshShelf: Boolean = false) {
+        if (saving != null) {
+            saving?.cancel()
+            saving = null
+            saved?.let(::write)
+        }
+        if (refreshShelf) refreshShelfAfterReading()
     }
 
     private fun write(p: Position) {
         try {
             core.saveProgress(bookID, p)
+            shelfNeedsRefresh = true
         } catch (e: Exception) {
             failure = Library.message(e)
         }
+        if (library.presented != bookID || infoShown) refreshShelfAfterReading()
+    }
+
+    /** The shelf stays composed under the reader. Reload it once when it becomes visible. */
+    private fun refreshShelfAfterReading() {
+        if (!shelfNeedsRefresh) return
+        shelfNeedsRefresh = false
         library.reload()
     }
 
@@ -1256,7 +1267,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         wantWatch.cancel()
         if (ImmersivePrefs.quiet) DoNotDisturb.set(context, false)
         tick()
-        flush()
+        flush(refreshShelf = true)
         player?.close()
         setListening(false)
         pager.close()
