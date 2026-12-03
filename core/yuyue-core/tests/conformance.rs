@@ -77,6 +77,7 @@ fn parse_format(s: &str) -> BookFormat {
     match s {
         "epub" => BookFormat::Epub,
         "txt" => BookFormat::Txt,
+        "markdown" => BookFormat::Markdown,
         "pdf" => BookFormat::Pdf,
         "mobi" => BookFormat::Mobi,
         "audio" => BookFormat::Audio,
@@ -166,6 +167,9 @@ fn run_scenario(path: &Path) {
                     }
                     if let Some(ref_k) = exp["same_id_as"].as_str() {
                         assert_eq!(book.id, vars[ref_k], "{ctx}: dedup id mismatch");
+                    }
+                    if let Some(exact) = exp["exact_id"].as_str() {
+                        assert_eq!(book.id, exact, "{ctx}: exact_id mismatch");
                     }
                     if let Some(sub) = exp["title_contains"].as_str() {
                         assert!(book.title.contains(sub), "{ctx}: title '{}' missing '{}'", book.title, sub);

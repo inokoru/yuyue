@@ -216,6 +216,12 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     private var turnsSinceJump = 0
     private var jumpHits = false
     private var jumpHitTurns = 0
+    /** Explicitly tapped TOC entry ID for same-section multi-anchor navigation (e.g. Markdown),
+     *  preserved until the reader moves to another page or section. */
+    var pinnedTocChapterID by mutableStateOf<Int?>(null)
+        private set
+    private var pendingPinnedTocID: Int? = null
+    private var pinnedTocOrigin: Pair<Int, Int>? = null
     /** 计时: when time was last added, and when a page was last turned. */
     private var since = android.os.SystemClock.elapsedRealtime()
     private var lastTurn = since
@@ -557,6 +563,17 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     fun go(item: TocItem) {
         leaving()
         turnedByHand(pager)
+        val matched = tocChapters.firstOrNull {
+            it.item.section == item.section &&
+                it.item.anchor == item.anchor &&
+                it.item.sentence == item.sentence &&
+                it.title == item.title
+        }
+        if (matched != null) {
+            pinnedTocChapterID = matched.id
+            pendingPinnedTocID = matched.id
+            pinnedTocOrigin = null
+        }
         pager.show(item.section.toInt(), item.anchor?.let { Target.Anchor(it) } ?: Target.Start)
     }
 
@@ -582,7 +599,17 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         pager.show(back.section.toInt(), Target.Sentence(back.sentence.toInt(), "third"))
     }
 
-    val chapterTitle: String? get() = detail?.let { chapterTitle(it, section) }
+    val chapterTitle: String?
+        get() {
+            if (detail?.summary?.format == BookFormat.MARKDOWN) {
+                val chapters = tocChapters
+                val id = currentChapter(chapters)
+                if (id != null) {
+                    chapters.firstOrNull { it.id == id }?.title?.let { return it }
+                }
+            }
+            return detail?.let { chapterTitle(it, section) }
+        }
 
     // MARK: Notes
 
@@ -1319,6 +1346,18 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         section = cur.section ?: 0
         page = cur.page
         pageCount = layout.pageCount
+        val pendingPin = pendingPinnedTocID
+        if (pendingPin != null) {
+            pinnedTocChapterID = pendingPin
+            pinnedTocOrigin = section to page
+            pendingPinnedTocID = null
+        } else {
+            val origin = pinnedTocOrigin
+            if (origin != null && (origin.first != section || origin.second != page)) {
+                pinnedTocChapterID = null
+                pinnedTocOrigin = null
+            }
+        }
         val activeSpot = player?.spot?.takeIf {
             it.section == section && ((isPlaying && following) || (player.state == app.yuyue.speech.Player.State.Paused && isOnScreen(it)))
         }

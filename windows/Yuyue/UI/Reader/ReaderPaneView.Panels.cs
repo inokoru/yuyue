@@ -199,17 +199,19 @@ public sealed partial class ReaderPaneView
                 {
                     string title = _detail.Sections[i].Title ?? L10n.T($"第 {i + 1} 节");
                     if (!string.IsNullOrWhiteSpace(q) && !title.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
-                    var b = AddTocButton(listStack, title, 0, i, null, i == _currentSection, p, tc);
+                    var b = AddTocButton(listStack, title, 0, i, null, -1, i == _currentSection, p, tc);
                     if (i == _currentSection && activeBtn is null) activeBtn = b;
                 }
             }
             else
             {
-                foreach (var item in items)
+                int activeIdx = ResolveCurrentTocIndex();
+                for (int idx = 0; idx < items.Length; idx++)
                 {
+                    var item = items[idx];
                     if (!string.IsNullOrWhiteSpace(q) && !item.Title.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
-                    bool isCur = item.Section == _currentSection;
-                    var b = AddTocButton(listStack, item.Title, item.Depth, item.Section, item.Anchor, isCur, p, tc);
+                    bool isCur = activeIdx >= 0 ? idx == activeIdx : item.Section == _currentSection;
+                    var b = AddTocButton(listStack, item.Title, item.Depth, item.Section, item.Anchor, idx, isCur, p, tc);
                     if (isCur && activeBtn is null) activeBtn = b;
                 }
             }
@@ -237,14 +239,60 @@ public sealed partial class ReaderPaneView
         return g;
     }
 
+    private int? _pinnedTocIndex;
+    private int? _pendingPinnedTocIndex;
+    private (uint Section, int Page)? _pinnedTocOrigin;
+
+    private int ResolveCurrentTocIndex()
+    {
+        var items = _detail.Toc;
+        if (items.Length == 0) return -1;
+        if (_pinnedTocIndex is int pinned && pinned >= 0 && pinned < items.Length)
+            return pinned;
+        int curSent = Math.Max(0, _currentSentence);
+        int match = -1;
+        int firstInSection = -1;
+        for (int i = 0; i < items.Length; i++)
+        {
+            var item = items[i];
+            if (item.Section < _currentSection)
+            {
+                match = i;
+            }
+            else if (item.Section == _currentSection)
+            {
+                if (firstInSection < 0) firstInSection = i;
+                if (item.Sentence is null || item.Sentence.Value <= (uint)curSent)
+                    match = i;
+            }
+        }
+        return match >= 0 ? match : firstInSection;
+    }
+
+    private void SyncPinnedTocOnLocationChanged()
+    {
+        if (_pendingPinnedTocIndex is int pending)
+        {
+            _pinnedTocIndex = pending;
+            _pinnedTocOrigin = (_currentSection, _currentPage);
+            _pendingPinnedTocIndex = null;
+        }
+        else if (_pinnedTocOrigin is { } origin && (origin.Section != _currentSection || origin.Page != _currentPage))
+        {
+            _pinnedTocIndex = null;
+            _pinnedTocOrigin = null;
+        }
+    }
+
     private sealed class TocRowState
     {
         public required uint Section { get; init; }
         public required string? Anchor { get; init; }
+        public int TocIndex { get; init; } = -1;
         public bool IsCurrent { get; set; }
     }
 
-    private Button AddTocButton(StackPanel host, string title, ushort depth, uint section, string? anchor, bool isCur, YYPalette p, YYTintColors tc)
+    private Button AddTocButton(StackPanel host, string title, ushort depth, uint section, string? anchor, int tocIndex, bool isCur, YYPalette p, YYTintColors tc)
     {
         var rowHost = new Grid();
         rowHost.Children.Add(L10n.Skip(new TextBlock
@@ -264,13 +312,20 @@ public sealed partial class ReaderPaneView
             BorderThickness = new Thickness(0),
             UseSystemFocusVisuals = false,
             Content = rowHost,
-            Tag = new TocRowState { Section = section, Anchor = anchor, IsCurrent = isCur },
+            Tag = new TocRowState { Section = section, Anchor = anchor, TocIndex = tocIndex, IsCurrent = isCur },
         };
         ApplyTocButtonStyle(btn, isCur, p, tc);
         btn.Click += async (_, _) =>
         {
             PushHistoryPoint();
             RecordReturnOrigin();
+            if (tocIndex >= 0)
+            {
+                _pinnedTocIndex = tocIndex;
+                _pendingPinnedTocIndex = tocIndex;
+                _pinnedTocOrigin = null;
+                UpdateTocCurrentHighlight();
+            }
             await JumpToTocAsync(section, anchor);
         };
         host.Children.Add(btn);
@@ -355,11 +410,12 @@ public sealed partial class ReaderPaneView
         bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        int activeIdx = ResolveCurrentTocIndex();
         Button? firstCurrent = null;
         foreach (var child in _tocListStack.Children)
         {
             if (child is not Button btn || btn.Tag is not TocRowState state) continue;
-            bool isCur = state.Section == _currentSection;
+            bool isCur = state.TocIndex >= 0 ? state.TocIndex == activeIdx : state.Section == _currentSection;
             if (state.IsCurrent != isCur)
             {
                 state.IsCurrent = isCur;

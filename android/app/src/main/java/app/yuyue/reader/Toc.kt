@@ -104,7 +104,7 @@ val ReaderModel.tocChapters: List<TocChapter>
         if (items.isEmpty()) {
             items = d.sections.mapIndexedNotNull { i, s ->
                 if (!s.linear || s.kind != SectionKind.TEXT || s.continued) null
-                else TocItem(s.title ?: t("第 %lld 节", i + 1), 0u, i.toUInt(), null)
+                else TocItem(s.title ?: t("第 %lld 节", i + 1), 0u, i.toUInt(), null, null)
             }
         }
         return items.mapIndexed { i, item ->
@@ -117,7 +117,22 @@ val ReaderModel.tocChapters: List<TocChapter>
         }
     }
 
-fun ReaderModel.currentChapter(chapters: List<TocChapter>): Int? = chapters.lastOrNull { it.sections.first <= section }?.id
+fun ReaderModel.currentChapter(chapters: List<TocChapter>): Int? {
+    pinnedTocChapterID?.let { pinned ->
+        if (chapters.any { it.id == pinned }) return pinned
+    }
+    return chapters.lastOrNull { ch ->
+        val s = ch.item.section.toInt()
+        when {
+            s < section -> true
+            s > section -> false
+            else -> {
+                val anchorSentence = ch.item.sentence?.toInt()
+                anchorSentence == null || anchorSentence <= sentence
+            }
+        }
+    }?.id ?: chapters.firstOrNull { it.item.section.toInt() == section }?.id
+}
 
 /** About how long the chapter takes to read. */
 fun ReaderModel.minutes(c: TocChapter): Int = c.sections.sumOf { minutes(it) }
@@ -145,7 +160,7 @@ fun TocSheet(model: ReaderModel, initialTab: Int = 0, dismiss: () -> Unit) {
     var editing by remember { mutableStateOf<Mark?>(null) }
     var editingFocus by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf<app.yuyue.notes.QuoteShare?>(null) }
-    val chapters = remember(model.section) { model.tocChapters }
+    val chapters = remember(model.detail) { model.tocChapters }
     val current = model.currentChapter(chapters)
     fun openEdit(mark: Mark, focus: Boolean) {
         editingFocus = focus

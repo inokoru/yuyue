@@ -316,6 +316,7 @@ public sealed class AirTrafficClient : IDisposable
         {
             "epub" => "epub",
             "txt" or "text" => "txt",
+            "md" or "markdown" => "markdown",
             "pdf" => "pdf",
             "azw3" => "azw3",
             "mobi" or "azw" or "prc" => "mobi",
@@ -330,6 +331,7 @@ public sealed class AirTrafficClient : IDisposable
             {
                 "epub" => "epub",
                 "txt" => "txt",
+                "md" or "markdown" => "markdown",
                 "pdf" => "pdf",
                 "azw3" => "azw3",
                 "mobi" or "azw" or "prc" => "mobi",
@@ -365,6 +367,7 @@ public sealed class AirTrafficClient : IDisposable
         {
             "epub" => "epub",
             "txt" or "text" => "txt",
+            "md" or "markdown" => "markdown",
             "pdf" => "pdf",
             "azw3" => "azw3",
             "mobi" or "azw" or "prc" => "mobi",
@@ -378,6 +381,7 @@ public sealed class AirTrafficClient : IDisposable
             {
                 "epub" => "epub",
                 "txt" => "txt",
+                "md" or "markdown" => "markdown",
                 "pdf" => "pdf",
                 "azw3" => "azw3",
                 "mobi" or "azw" or "prc" => "mobi",

@@ -1274,7 +1274,7 @@ struct MacShelfView: View {
             }
         } else {
             let (symbol, text): (String, String) = if library.books.isEmpty {
-                ("books.vertical", String(localized: "书架是空的，把 EPUB、PDF、MOBI、TXT 拖进窗口就能开始读"))
+                ("books.vertical", String(localized: "书架是空的，把 EPUB、PDF、MOBI、TXT、MD 拖进窗口就能开始读"))
             } else if let colID = currentCollection {
                 if pinnedCollections.contains(where: { $0.id == colID }) {
                     ("tray", String(localized: "还没有书。把书拖到左边这个合集上，或者把文件拖进来"))

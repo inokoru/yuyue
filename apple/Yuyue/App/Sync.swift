@@ -536,20 +536,32 @@ final class Sync {
         let books = ((try? core.books()) ?? []).filter { all || $0.format == .podcast }
         var took: UInt32 = 0
         var missed = 0
-        // Up: each book here the folder doesn't have yet.
-        for book in books where book.available && !files.keys.contains(where: { $0.hasPrefix(book.id + ".book.") }) {
-            guard !Task.isCancelled, let path = try? core.originalFile(bookId: book.id) else { continue }
+        // Up: each book here the folder doesn't have yet. Markdown uses `.mdbook.md` so older
+        // clients without native Markdown support never mis-download and import it as TXT.
+        for book in books where book.available {
+            let prefix = book.format == .markdown ? book.id + ".mdbook." : book.id + ".book."
+            guard !files.keys.contains(where: { $0.hasPrefix(prefix) }),
+                  !Task.isCancelled,
+                  let path = try? core.originalFile(bookId: book.id) else { continue }
             let url = URL(filePath: path)
-            try? await folder.upload("\(book.id).book.\(url.pathExtension)", from: url)
+            let ext = book.format == .markdown ? "md" : url.pathExtension
+            try? await folder.upload("\(prefix)\(ext)", from: url)
         }
         // Down: each book known here only from another device.
         let temp = fm.temporaryDirectory.appending(path: "yuyue-sync-\(UUID().uuidString)", directoryHint: .isDirectory)
         try? fm.createDirectory(at: temp, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: temp) }
         for book in books where !book.available {
-            guard !Task.isCancelled, let name = files.keys.first(where: { $0.hasPrefix(book.id + ".book.") }) else { continue }
-            // Named as the book is, so a TXT's title (taken from its file name) comes out the same.
-            let ext = (name as NSString).pathExtension
+            let name: String? = if book.format == .markdown {
+                files.keys.first(where: { $0.hasPrefix(book.id + ".mdbook.") })
+                    ?? files.keys.first(where: { $0.hasPrefix(book.id + ".book.") })
+            } else {
+                files.keys.first(where: { $0.hasPrefix(book.id + ".book.") })
+            }
+            guard !Task.isCancelled, let name else { continue }
+            // Named as the book is, so a TXT/Markdown title (taken from its file name) comes out the same.
+            let rawExt = (name as NSString).pathExtension
+            let ext = book.format == .markdown && rawExt.lowercased() != "md" && rawExt.lowercased() != "markdown" ? "md" : rawExt
             let url = temp.appending(path: fileName(book.title) + "." + ext)
             do {
                 try await folder.download(name, to: url)

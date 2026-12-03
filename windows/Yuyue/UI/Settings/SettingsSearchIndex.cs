@@ -17,7 +17,7 @@ public static class SettingsSearchIndex
         new("general", "通用", "书架打开习惯", "单击选中+双击打开（支持多选）或单击直开", "click double select 单击 双击 多选 书架 书库"),
         new("general", "通用", "阅读器空格键行为", "智能空格（静读翻页/听书暂停）或始终控制朗读", "space key smart 空格 翻页 朗读"),
         new("general", "通用", "Windows 快捷键速查", "F11全屏、Ctrl+滚轮缩放、Alt+←/→历史、Ctrl+W/Shift+T", "shortcut hotkey keyboard 快捷键 全屏 缩放"),
-        new("general", "通用", "文件格式关联", "将 EPUB / PDF / TXT / MOBI / AZW3 关联到语阅打开", "file association epub pdf txt mobi 文件 关联 默认"),
+        new("general", "通用", "文件格式关联", "将 EPUB / PDF / TXT / MD / MOBI / AZW3 关联到语阅打开", "file association epub pdf txt md mobi 文件 关联 默认"),
         new("general", "通用", "开机自动启动", "登录 Windows 时静默常驻系统托盘", "startup login autolaunch 开机 自启"),
         new("general", "通用", "朗读时防止系统休眠", "朗读或播放有声书期间保持系统唤醒", "awake sleep power 休眠 常亮"),
         new("general", "通用", "语言", "跟随系统 / 简体中文 / 繁體中文 / English", "language zh en 语言 英文 中文 简体 繁體 繁体"),

@@ -1,0 +1,132 @@
+{
+  "id": "10-markdown-reading",
+  "description": "Markdown domain-separated identity, GFM/anchor HTML, emoji+code search, UTF-16 marks, two-device sync, and snapshot backup/restore.",
+  "steps": [
+    { "op": "open", "device": "a", "name": "Mac", "platform": "macos" },
+    { "op": "open", "device": "b", "name": "Android", "platform": "android" },
+    { "op": "open", "device": "c", "name": "Restored", "platform": "ios" },
+    {
+      "op": "import_book",
+      "device": "a",
+      "fixture": "books/lecture-1.md",
+      "save_as": "book",
+      "expect": {
+        "format": "markdown",
+        "available": true,
+        "exact_id": "8a248b32a7c51b0b46fecf61e6349a87",
+        "title_contains": "阅读方法"
+      }
+    },
+    {
+      "op": "import_book",
+      "device": "a",
+      "fixture": "books/lecture-1.md",
+      "expect": {
+        "format": "markdown",
+        "same_id_as": "book"
+      }
+    },
+    { "op": "assert_books", "device": "a", "count": 1, "first_id_ref": "book" },
+    {
+      "op": "assert_section_document",
+      "device": "a",
+      "book": "book",
+      "section": 0,
+      "contains": [
+        "<body class=\"yy-md\">",
+        "id=\"md-h-阅读方法\"",
+        "data-yy-target=\"0#md-h-练习\"",
+        "data-yy-target=\"0#md-h-练习-1\"",
+        "data-yy-external=\"https://example.org/notes\"",
+        "class=\"yy-md-code\"",
+        "  x  =  42"
+      ]
+    },
+    {
+      "op": "assert_sentences",
+      "device": "a",
+      "book": "book",
+      "section": 0,
+      "min_count": 8,
+      "any_contains": "重点📖"
+    },
+    {
+      "op": "assert_sentences",
+      "device": "a",
+      "book": "book",
+      "section": 0,
+      "any_contains": "  x  =  42"
+    },
+    { "op": "search_book", "device": "a", "book": "book", "query": "重点📖", "min_hits": 1 },
+    { "op": "search_book", "device": "a", "book": "book", "query": "42", "min_hits": 1 },
+    { "op": "save_progress", "device": "a", "book": "book", "section": 0, "sentence": 6 },
+    {
+      "op": "add_mark",
+      "device": "a",
+      "book": "book",
+      "section": 0,
+      "start_sentence": 3,
+      "start_offset": 3,
+      "end_sentence": 3,
+      "end_offset": 11,
+      "text": "重点📖 记下来",
+      "style": "yellow",
+      "note": "跨加粗与emoji划线",
+      "save_as": "m1"
+    },
+    {
+      "op": "import_book",
+      "device": "b",
+      "fixture": "books/lecture-1.md",
+      "expect": {
+        "format": "markdown",
+        "same_id_as": "book"
+      }
+    },
+    { "op": "sync", "from": "a", "to": "b", "min_changed": 1 },
+    {
+      "op": "assert_progress",
+      "device": "b",
+      "book": "book",
+      "kind": "latest",
+      "present": true,
+      "section": 0,
+      "sentence": 6,
+      "this_device": false
+    },
+    {
+      "op": "assert_marks",
+      "device": "b",
+      "book": "book",
+      "count": 1,
+      "first_style": "yellow",
+      "first_note": "跨加粗与emoji划线"
+    },
+    {
+      "op": "make_snapshot",
+      "device": "a",
+      "snapshot_name": "markdown-backup.yuyue",
+      "progress": true,
+      "notes": true,
+      "words": true,
+      "settings": true,
+      "files": true
+    },
+    {
+      "op": "restore_snapshot",
+      "device": "c",
+      "snapshot_name": "markdown-backup.yuyue",
+      "replace": false
+    },
+    { "op": "assert_snapshot_counts", "device": "c", "min_books": 1, "min_notes": 1 },
+    { "op": "assert_books", "device": "c", "count": 1, "first_id_ref": "book" },
+    {
+      "op": "assert_marks",
+      "device": "c",
+      "book": "book",
+      "count": 1,
+      "first_style": "yellow",
+      "first_note": "跨加粗与emoji划线"
+    }
+  ]
+}

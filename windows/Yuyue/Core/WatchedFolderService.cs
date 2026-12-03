@@ -127,7 +127,7 @@ public sealed class WatchedFolderService : IDisposable
 
             BookSummary imported = isAudio
                 ? await AudiobookImporter.ImportFilesAsync(_library, [fullPath])
-                : await _library.ImportBookWithExtrasAsync(fullPath);
+                : await _library.ImportBookWithExtrasAsync(fullPath, resourceDir: _library.Prefs.WatchedFolder);
             _library.Analytics.TrackBookImported(imported.Format.ToString(), "other", fullPath);
 
             SaveFingerprints(_seenStorePath, _seenFingerprints);

@@ -263,7 +263,7 @@ export function classify(content: HTMLElement): void {
       continue;
     }
     if (tag === 'YY-PAGES' || el.classList.contains('yy-meta')) continue;
-    if (el.closest('.yy-meta, .yy-footnote')) continue;
+    if (el.closest('.yy-meta, .yy-footnote, .yy-md-img-fallback, .yy-md-net-img, .yy-md-task')) continue;
     if (PARA.test(tag) && isStandalonePictureContainer(el)) {
       el.classList.add('yy-pic');
     }
@@ -395,11 +395,15 @@ export function classify(content: HTMLElement): void {
     if (!flowing) continue;
     if (/^(P|DIV|LI|DD|BLOCKQUOTE)$/.test(b.tag)) c.add('yy-j');
     if (PARA.test(b.tag)) {
+      const noMdIndent =
+        document.body.classList.contains('yy-md')
+        && (b.el.classList.contains('yy-md-img-block') || !!b.el.closest('blockquote, li, td, th, pre'));
       const ik = indentKey(b);
       const sameIndent =
-        ik === mIndent
-        || (mIndent > 0 && ik > 0 && Math.abs(ik - mIndent) <= 0.35)
-        || (b.indent === 0 && mIndent === 0 && b.literalIndent >= 1.5 && b.literalIndent <= 2.5 && b.len >= 20);
+        !noMdIndent
+        && (ik === mIndent
+          || (mIndent > 0 && ik > 0 && Math.abs(ik - mIndent) <= 0.35)
+          || (b.indent === 0 && mIndent === 0 && b.literalIndent >= 1.5 && b.literalIndent <= 2.5 && b.len >= 20));
       if (sameIndent) {
         c.add('yy-i');
         if (b.leadSlices.length) {

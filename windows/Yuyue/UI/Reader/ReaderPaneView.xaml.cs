@@ -1122,6 +1122,9 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     private string ResolveCurrentChapterTitle()
     {
+        int tocIdx = ResolveCurrentTocIndex();
+        if (tocIdx >= 0 && tocIdx < _detail.Toc.Length && !string.IsNullOrWhiteSpace(_detail.Toc[tocIdx].Title))
+            return _detail.Toc[tocIdx].Title;
         var tocHit = _detail.Toc.LastOrDefault(t => t.Section <= _currentSection);
         if (tocHit is not null && !string.IsNullOrWhiteSpace(tocHit.Title)) return tocHit.Title;
         if (_currentSection < _detail.Sections.Length && !string.IsNullOrWhiteSpace(_detail.Sections[_currentSection].Title))
@@ -1962,7 +1965,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     {
         var menu = new MenuFlyout();
         var others = _library.GetShelfBooks()
-            .Where(b => b.Id != _bookId && b.Available && b.Format is BookFormat.Epub or BookFormat.Txt or BookFormat.Mobi)
+            .Where(b => b.Id != _bookId && b.Available && b.Format is BookFormat.Epub or BookFormat.Txt or BookFormat.Markdown or BookFormat.Mobi)
             .OrderByDescending(b => b.OpenedAt ?? b.AddedAt)
             .Take(12)
             .ToList();

@@ -218,7 +218,7 @@ impl YuyueCore {
             w.kind = Some(MatchKind::Same);
             return Ok(());
         }
-        let books: Vec<String> = self.books()?.into_iter().filter(|b| matches!(b.format, BookFormat::Epub | BookFormat::Txt | BookFormat::Mobi)).map(|b| b.id).collect();
+        let books: Vec<String> = self.books()?.into_iter().filter(|b| matches!(b.format, BookFormat::Epub | BookFormat::Txt | BookFormat::Markdown | BookFormat::Mobi)).map(|b| b.id).collect();
         let mut best_of: Option<(String, f32, MatchKind)> = None;
         for b in books {
             let zh = self.lang_of_book(&b);

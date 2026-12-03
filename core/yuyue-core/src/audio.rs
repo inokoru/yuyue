@@ -306,7 +306,7 @@ impl YuyueCore {
             .sections
             .iter()
             .enumerate()
-            .filter_map(|(i, s)| s.title.clone().map(|title| TocEntry { title, depth: 0, section: i as u32, anchor: None }))
+            .filter_map(|(i, s)| s.title.clone().map(|title| TocEntry { title, depth: 0, section: i as u32, anchor: None, sentence: None }))
             .collect();
         let tmp = dir.join(format!("book.json.{}", std::process::id()));
         fs::write(&tmp, serde_json::to_string_pretty(&m)?)?;
@@ -378,12 +378,13 @@ fn build(tmp: &Path, id: &str, import: &AudioImport) -> Result<Manifest> {
             units: (c.seconds.round() as u32).max(1),
             pages: 0,
             ms: ((c.seconds * 1000.0).round() as u32).max(1),
+            speech_skip: Vec::new(),
         })
         .collect();
     let toc = chapters
         .iter()
         .enumerate()
-        .filter_map(|(i, c)| c.title.clone().map(|title| TocEntry { title, depth: 0, section: i as u32, anchor: None }))
+        .filter_map(|(i, c)| c.title.clone().map(|title| TocEntry { title, depth: 0, section: i as u32, anchor: None, sentence: None }))
         .collect();
     let total: f64 = import.files.iter().map(|f| f.seconds).sum();
     let title = import.title.trim();
@@ -437,12 +438,13 @@ impl YuyueCore {
                 units: (c.seconds.round() as u32).max(1),
                 pages: 0,
                 ms: ((c.seconds * 1000.0).round() as u32).max(1),
+                speech_skip: Vec::new(),
             })
             .collect();
         m.toc = chs
             .iter()
             .enumerate()
-            .filter_map(|(i, c)| c.title.clone().map(|title| TocEntry { title, depth: 0, section: i as u32, anchor: None }))
+            .filter_map(|(i, c)| c.title.clone().map(|title| TocEntry { title, depth: 0, section: i as u32, anchor: None, sentence: None }))
             .collect();
         m.units = m.sections.iter().map(|s| s.units).sum();
         let dir = self.book_dir(book_id)?;

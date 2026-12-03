@@ -373,7 +373,12 @@ final class Player {
             ?? queued.dropFirst().first(where: { $0.extra == nil && $0.canReplay })
         let targetSpot = first(from: Spot(section: position.section, sentence: Int(position.sentence)))
         guard let start = targetSpot else {
-            return stop()
+            let hasAnySpeakable = first(from: Spot(section: detail.start, sentence: 0)) != nil
+            stop()
+            failure = hasAnySpeakable
+                ? String(localized: "当前位置之后没有可朗读的正文内容")
+                : String(localized: "这本书没有可朗读的正文内容")
+            return
         }
 
         // If the listener pressed Next while `start` is already mid-synthesis in `rendering`,
@@ -1667,25 +1672,54 @@ final class Player {
         return sys
     }
 
-    /// `spot` itself when it can be read, or the first sentence after it that can.
+    private static func isSpeakable(_ text: String) -> Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// `spot` itself when it can be read, or the first speakable sentence after it.
     private func first(from spot: Spot) -> Spot? {
-        spot.sentence < sentences(spot.section).count
-            ? Spot(section: spot.section, sentence: max(0, spot.sentence))
-            : firstSentence(after: spot.section)
+        let list = sentences(spot.section)
+        var i = max(0, spot.sentence)
+        while i < list.count {
+            if Self.isSpeakable(list[i]) {
+                return Spot(section: spot.section, sentence: i)
+            }
+            i += 1
+        }
+        return firstSentence(after: spot.section)
     }
 
     private func after(_ spot: Spot) -> Spot? {
-        spot.sentence + 1 < sentences(spot.section).count
-            ? Spot(section: spot.section, sentence: spot.sentence + 1)
-            : firstSentence(after: spot.section)
+        let list = sentences(spot.section)
+        var i = max(0, spot.sentence + 1)
+        while i < list.count {
+            if Self.isSpeakable(list[i]) {
+                return Spot(section: spot.section, sentence: i)
+            }
+            i += 1
+        }
+        return firstSentence(after: spot.section)
     }
 
     private func before(_ spot: Spot) -> Spot? {
-        if spot.sentence > 0 { return Spot(section: spot.section, sentence: spot.sentence - 1) }
+        let current = sentences(spot.section)
+        var i = min(spot.sentence - 1, current.count - 1)
+        while i >= 0 {
+            if Self.isSpeakable(current[i]) {
+                return Spot(section: spot.section, sentence: i)
+            }
+            i -= 1
+        }
         var section = spot.section
         while let previous = script.previous(section) {
-            let count = sentences(previous).count
-            if count > 0 { return Spot(section: previous, sentence: count - 1) }
+            let list = sentences(previous)
+            var j = list.count - 1
+            while j >= 0 {
+                if Self.isSpeakable(list[j]) {
+                    return Spot(section: previous, sentence: j)
+                }
+                j -= 1
+            }
             section = previous
         }
         return nil
@@ -1694,7 +1728,10 @@ final class Player {
     private func firstSentence(after section: UInt32) -> Spot? {
         var section = section
         while let next = script.next(section) {
-            if !sentences(next).isEmpty { return Spot(section: next, sentence: 0) }
+            let list = sentences(next)
+            for i in list.indices where Self.isSpeakable(list[i]) {
+                return Spot(section: next, sentence: i)
+            }
             section = next
         }
         return nil

@@ -354,6 +354,7 @@ struct MacReaderMorePopover: View {
         let formatName: String = switch format {
         case .epub: "EPUB"
         case .txt: "TXT"
+        case .markdown: "Markdown"
         case .pdf: "PDF"
         case .podcast: "PODCAST"
         default: "BOOK"

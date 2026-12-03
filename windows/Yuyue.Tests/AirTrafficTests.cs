@@ -248,6 +248,8 @@ public sealed class AirTrafficTests
         // Import formats (including .azw3 precedence over BookFormat.Mobi)
         Assert.Equal("epub", AirTrafficClient.NormalizeImportFormat("Epub"));
         Assert.Equal("txt", AirTrafficClient.NormalizeImportFormat("Txt"));
+        Assert.Equal("markdown", AirTrafficClient.NormalizeImportFormat("Markdown", "notes.md"));
+        Assert.Equal("markdown", AirTrafficClient.NormalizeImportFormat(null, "guide.MARKDOWN"));
         Assert.Equal("pdf", AirTrafficClient.NormalizeImportFormat("Pdf"));
         Assert.Equal("mobi", AirTrafficClient.NormalizeImportFormat("Mobi", "novel.mobi"));
         Assert.Equal("azw3", AirTrafficClient.NormalizeImportFormat("Mobi", "C:\\Books\\novel.azw3"));
@@ -266,6 +268,8 @@ public sealed class AirTrafficTests
         // Reading formats (.azw3 overrides Mobi; audio maps to other)
         Assert.Equal("epub", AirTrafficClient.NormalizeReadingFormat("Epub"));
         Assert.Equal("txt", AirTrafficClient.NormalizeReadingFormat("Txt"));
+        Assert.Equal("markdown", AirTrafficClient.NormalizeReadingFormat("Markdown"));
+        Assert.Equal("markdown", AirTrafficClient.NormalizeReadingFormat(null, "notes.md"));
         Assert.Equal("pdf", AirTrafficClient.NormalizeReadingFormat("Pdf"));
         Assert.Equal("mobi", AirTrafficClient.NormalizeReadingFormat("Mobi", "book.mobi"));
         Assert.Equal("azw3", AirTrafficClient.NormalizeReadingFormat("Mobi", "book.AZW3"));

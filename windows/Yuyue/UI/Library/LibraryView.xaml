@@ -256,7 +256,7 @@
                                         Style="{StaticResource YYAccentOverlayButtonStyle}"
                                         Padding="11,0,10,0"
                                         CornerRadius="6,0,0,6"
-                                        ToolTipService.ToolTip="导入书 (Ctrl+O)：EPUB、PDF、MOBI、AZW3、TXT；也可以直接拖进窗口"
+                                        ToolTipService.ToolTip="导入书 (Ctrl+O)：EPUB、PDF、MOBI、AZW3、TXT、MD；也可以直接拖进窗口"
                                         Click="ImportPrimary_Click">
                                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                             <ContentPresenter x:Name="ImportBtnIcon" VerticalAlignment="Center" />

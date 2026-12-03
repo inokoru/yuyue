@@ -291,7 +291,7 @@ public sealed class BookRecordPageBuilder
         bool eink = _library.Prefs.GlobalEinkMode;
         int sectionCount = 1;
         int curSection = 0;
-        if (!book.Record && book.Format is BookFormat.Epub or BookFormat.Txt or BookFormat.Mobi)
+        if (!book.Record && book.Format is BookFormat.Epub or BookFormat.Txt or BookFormat.Markdown or BookFormat.Mobi)
         {
             try
             {
@@ -722,6 +722,7 @@ public sealed class BookRecordPageBuilder
 
     private static string FormatBookFormatBadge(BookFormat fmt) => fmt switch
     {
+        BookFormat.Markdown => "Markdown",
         BookFormat.Mobi => "Kindle",
         BookFormat.Audio => L10n.T("有声书"),
         BookFormat.Podcast => L10n.T("播客"),

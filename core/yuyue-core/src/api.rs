@@ -68,6 +68,7 @@ fn without(batch: &mut Batch, parts: &[SyncPart]) {
 pub enum BookFormat {
     Epub,
     Txt,
+    Markdown,
     Pdf,
     /// A Kindle book (MOBI, AZW3), read like an EPUB.
     Mobi,
@@ -157,6 +158,9 @@ pub struct SectionSummary {
     /// An audiobook chapter's length in milliseconds; its positions count milliseconds.
     #[uniffi(default = 0)]
     pub ms: u32,
+    /// Half-open `[start, end)` sentence ranges skipped during continuous speech (e.g. Markdown code blocks).
+    #[uniffi(default = [])]
+    pub speech_skip: Vec<crate::book::SentenceRange>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -165,6 +169,9 @@ pub struct TocItem {
     pub depth: u16,
     pub section: u32,
     pub anchor: Option<String>,
+    /// First sentence index at or after this TOC entry within `section`, when known.
+    #[uniffi(default = None)]
+    pub sentence: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -284,6 +291,8 @@ pub struct YuyueCore {
     pub(crate) drama: crate::drama::api::DramaState,
     /// 有声书: tasks out.
     pub(crate) audiobook: crate::audiobook::api::AudiobookState,
+    /// One-shot user-facing notices produced during import (e.g. Markdown coexisting with legacy TXT).
+    pub(crate) import_notices: Mutex<HashMap<String, String>>,
 }
 
 pub(crate) fn now_ms() -> i64 {
@@ -319,6 +328,7 @@ impl YuyueCore {
         Ok(Arc::new(YuyueCore {
             books_dir, store: Mutex::new(store), manifests: Default::default(), word_index: Default::default(),
             casts: Default::default(), drama: Default::default(), audiobook: Default::default(),
+            import_notices: Default::default(),
         }))
     }
 
@@ -326,14 +336,34 @@ impl YuyueCore {
         lock(&self.store).device().to_string()
     }
 
-    /// Imports an EPUB or TXT file. Importing the same file again returns the same book.
+    /// Imports a book file (EPUB, MOBI, PDF, TXT, Markdown). Importing the same file again returns the same book.
     pub fn import_book(&self, path: String) -> Result<BookSummary> {
-        self.finish_book_import(book::import(&self.books_dir, Path::new(&path))?)
+        let imported = book::import_with_dir(&self.books_dir, Path::new(&path), None)?;
+        self.finish_book_import(imported.manifest, imported.legacy_txt_id.as_deref())
+    }
+
+    /// Imports a book file with an explicitly authorized directory for resolving relative images (folder imports).
+    pub fn import_book_in_dir(&self, path: String, resource_dir: String) -> Result<BookSummary> {
+        let imported = book::import_with_dir(&self.books_dir, Path::new(&path), Some(Path::new(&resource_dir)))?;
+        self.finish_book_import(imported.manifest, imported.legacy_txt_id.as_deref())
     }
 
     /// Adds a desktop file in place, with only generated reader data kept in the library.
     pub fn link_book(&self, path: String) -> Result<BookSummary> {
-        self.finish_book_import(book::link(&self.books_dir, Path::new(&path))?)
+        let imported = book::link_with_dir(&self.books_dir, Path::new(&path), None)?;
+        self.finish_book_import(imported.manifest, imported.legacy_txt_id.as_deref())
+    }
+
+    /// Adds a desktop file in place while granting an explicit folder for relative Markdown images.
+    pub fn link_book_in_dir(&self, path: String, resource_dir: String) -> Result<BookSummary> {
+        let imported = book::link_with_dir(&self.books_dir, Path::new(&path), Some(Path::new(&resource_dir)))?;
+        self.finish_book_import(imported.manifest, imported.legacy_txt_id.as_deref())
+    }
+
+    /// Returns and clears any one-shot notice recorded when `book_id` was just imported
+    /// (for example, adding a Markdown edition alongside an existing legacy TXT copy).
+    pub fn take_import_notice(&self, book_id: String) -> Option<String> {
+        lock(&self.import_notices).remove(&book_id)
     }
 
     /// The file a book was imported from, as kept here. 同步 · 书文件 puts it in the shared
@@ -435,12 +465,19 @@ impl YuyueCore {
                     units: s.units,
                     pages: s.pages,
                     ms: s.ms,
+                    speech_skip: s.speech_skip.clone(),
                 })
                 .collect(),
             toc: m
                 .toc
                 .iter()
-                .map(|e| TocItem { title: rules.convert(&e.title), depth: e.depth, section: e.section, anchor: e.anchor.clone() })
+                .map(|e| TocItem {
+                    title: rules.convert(&e.title),
+                    depth: e.depth,
+                    section: e.section,
+                    anchor: e.anchor.clone(),
+                    sentence: e.sentence,
+                })
                 .collect(),
         })
     }
@@ -536,11 +573,26 @@ impl YuyueCore {
     }
 
     /// The text of each sentence in a section, indexed like `data-s`, as the page shows it:
-    /// after the replace rules, not the 只改朗读 ones.
+    /// after the replace rules, not the 只改朗读 ones. Code block lines (`speech_skip`) stay verbatim.
     pub fn sentences(&self, book_id: String, section: u32) -> Result<Vec<String>> {
+        let manifest = self.manifest(&book_id)?;
         let rules = self.rules_for(&book_id, false)?;
         let out = book::sentences(&self.book_dir(&book_id)?, section)?;
-        Ok(if rules.is_empty() { out } else { out.iter().map(|s| rules.apply(s)).collect() })
+        if rules.is_empty() {
+            return Ok(out);
+        }
+        let sec_info = manifest.sections.get(section as usize);
+        Ok(out
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| {
+                if sec_info.is_some_and(|info| info.is_speech_skipped(i as u32)) {
+                    s
+                } else {
+                    rules.apply(&s)
+                }
+            })
+            .collect())
     }
 
     /// The section after `section` in reading order. For speech, pictures and licence pages
@@ -615,10 +667,36 @@ impl YuyueCore {
 }
 
 impl YuyueCore {
-    fn finish_book_import(&self, manifest: book::Manifest) -> Result<BookSummary> {
+    fn finish_book_import(&self, manifest: book::Manifest, legacy_txt_id: Option<&str>) -> Result<BookSummary> {
         let id = manifest.id.clone();
+        let (was_absent_or_deleted, has_legacy_txt) = {
+            let store = lock(&self.store);
+            let current = store.fields(&format!("book/{id}"))?;
+            let absent_or_deleted = current.is_empty() || current.get("deleted") == Some(&json!(true));
+            let legacy = legacy_txt_id.is_some_and(|raw_id| {
+                store
+                    .fields(&format!("book/{raw_id}"))
+                    .ok()
+                    .is_some_and(|f| {
+                        !f.is_empty()
+                            && f.get("deleted") != Some(&json!(true))
+                            && f.get("format").and_then(Value::as_str) == Some("txt")
+                    })
+            });
+            (absent_or_deleted, legacy)
+        };
         let epub = manifest.format == book::Format::Epub;
+        let is_md = manifest.format == book::Format::Markdown;
         self.record_import(&manifest)?;
+        if is_md && was_absent_or_deleted && has_legacy_txt {
+            lock(&self.import_notices).insert(
+                id.clone(),
+                crate::i18n::tr(
+                    "已添加 Markdown 版，原 TXT 版及笔记已保留",
+                    "Added Markdown edition; original TXT edition and notes preserved",
+                ),
+            );
+        }
         lock(&self.manifests).insert(id.clone(), Arc::new(manifest));
         // A book with its own reading brings the recording in with it, laid out already.
         if epub && self.audio_recording(id.clone()).is_err() {
@@ -851,6 +929,7 @@ impl YuyueCore {
         let format = match (&manifest, fields.get("format").and_then(Value::as_str)) {
             (Some(m), _) => m.format.into(),
             (None, Some("txt")) => BookFormat::Txt,
+            (None, Some("markdown")) => BookFormat::Markdown,
             (None, Some("pdf")) => BookFormat::Pdf,
             (None, Some("mobi")) => BookFormat::Mobi,
             (None, Some("audio")) => BookFormat::Audio,
@@ -1032,7 +1111,7 @@ fn section_kind(kind: Kind) -> SectionKind {
 
 fn in_order(m: &Manifest, i: usize, speech: bool) -> bool {
     let s = &m.sections[i];
-    s.linear && (!speech || (s.kind == Kind::Text && s.sentences > 0))
+    s.linear && (!speech || (s.kind == Kind::Text && s.spoken_sentence_count() > 0))
 }
 
 /// How far through the main text a position is: the text sections before it, plus the share
@@ -1124,12 +1203,19 @@ impl From<Format> for BookFormat {
         match f {
             Format::Epub => BookFormat::Epub,
             Format::Txt => BookFormat::Txt,
+            Format::Markdown => BookFormat::Markdown,
             Format::Pdf => BookFormat::Pdf,
             Format::Mobi => BookFormat::Mobi,
             Format::Audio => BookFormat::Audio,
             Format::Podcast => BookFormat::Podcast,
         }
     }
+}
+
+/// Computes the domain-separated Markdown book ID (`BLAKE3("yuyue:markdown:v1\0" || bytes)[..32]`).
+#[uniffi::export]
+pub fn markdown_book_id(bytes: Vec<u8>) -> String {
+    book::markdown_book_id(&bytes)
 }
 
 #[cfg(test)]

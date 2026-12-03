@@ -17,6 +17,7 @@ pub mod drama;
 pub mod document;
 pub mod dom;
 pub mod epub;
+pub mod markdown;
 pub mod error;
 pub mod export;
 pub mod fonts;

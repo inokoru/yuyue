@@ -713,7 +713,7 @@ private fun Empty(library: Library, place: ShelfPlace, import: () -> Unit) {
     val audio = place == ShelfPlace.Audio
     val (icon, text) = when {
         audio -> Icons.headphones to t("还没有有声书。点右上角的加号，导入 M4B、MP3 或 M4A 音频文件")
-        library.books.isEmpty() -> Icons.books to t("书架是空的。点右上角的加号，导入 EPUB、PDF、MOBI 或 TXT")
+        library.books.isEmpty() -> Icons.books to t("书架是空的。点右上角的加号，导入 EPUB、PDF、MOBI、TXT 或 MD")
         place is ShelfPlace.Collection -> Icons.inbox to t("这个合集里还没有书。长按一本书，点「加入合集」")
         else -> Icons.book to t("这里还没有书")
     }

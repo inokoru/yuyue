@@ -60,7 +60,7 @@ public sealed class ShareStreamTrack
 public sealed class RemoteLibraryService
 {
     private static readonly string[] FormatPriority =
-        ["epub", "azw3", "mobi", "azw", "pdf", "txt", "m4b", "m4a", "mp3", "aac", "flac", "ogg", "opus", "wav"];
+        ["epub", "azw3", "mobi", "azw", "pdf", "txt", "md", "markdown", "m4b", "m4a", "mp3", "aac", "flac", "ogg", "opus", "wav"];
 
     private const int HashSliceBytes = 1024 * 1024; // 1 MB head & tail for AudioIdParts
 
@@ -1363,6 +1363,7 @@ public sealed class RemoteLibraryService
     private static string? InferFormatFromLink(string mime, string url)
     {
         if (mime.Contains("epub")) return "epub";
+        if (mime.Split(';')[0].Trim() is "text/markdown" or "text/x-markdown") return "md";
         if (mime.Contains("pdf")) return "pdf";
         if (mime.Contains("mobipocket") || mime.Contains("x-mobi")) return "mobi";
         if (mime.Contains("audiobook") || mime.Contains("mp4")) return "m4b";

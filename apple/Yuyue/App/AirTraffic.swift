@@ -197,6 +197,7 @@ enum AirTraffic {
         switch key {
         case "epub": return "epub"
         case "txt", "text": return "txt"
+        case "md", "markdown": return "markdown"
         case "pdf": return "pdf"
         case "mobi", "azw", "prc": return "mobi"
         case "azw3", "kf8": return "azw3"
@@ -213,6 +214,7 @@ enum AirTraffic {
         switch key {
         case "epub": return "epub"
         case "txt", "text": return "txt"
+        case "md", "markdown": return "markdown"
         case "pdf": return "pdf"
         case "mobi", "azw", "prc": return "mobi"
         case "azw3", "kf8": return "azw3"
@@ -232,6 +234,7 @@ enum AirTraffic {
         switch format {
         case .epub: return "epub"
         case .txt: return "txt"
+        case .markdown: return "markdown"
         case .pdf: return "pdf"
         case .mobi: return "mobi"
         case .audio: return "audio"

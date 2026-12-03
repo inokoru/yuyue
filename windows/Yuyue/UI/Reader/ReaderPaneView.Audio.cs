@@ -276,8 +276,29 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             try { _currentSentences = _library.GetSpokenSentences(_bookId, _currentSection); }
             catch { _currentSentences = []; }
         }
-        if (_currentSentences.Count == 0)
+        int index = -1;
+        if (_currentSentences.Count > 0)
         {
+            int from = Math.Clamp(startIdx, 0, _currentSentences.Count - 1);
+            for (int i = from; i < _currentSentences.Count; i++)
+            {
+                if (!string.IsNullOrWhiteSpace(_currentSentences[i]))
+                {
+                    index = i;
+                    break;
+                }
+            }
+        }
+        if (index < 0)
+        {
+            if (_library.NextSection(_bookId, _currentSection, speech: true) is uint nextSec)
+            {
+                _autoListenOnReady = true;
+                _ttsFollowPage = true;
+                _pendingEndOfSection = false;
+                LoadSection(nextSec);
+                return;
+            }
             ShowReaderAlert("本节没有可朗读的正文内容");
             return;
         }
@@ -286,7 +307,6 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         ReaderRecapAndSleepHelper.ClearSleepReturn(_library, _bookId);
 
         _ttsFollowPage = true;
-        int index = Math.Clamp(startIdx, 0, _currentSentences.Count - 1);
         if (TtsBarHost.Visibility == Visibility.Visible &&
             _audio.TrySeekStepSentence(_currentSection, _dramaModeOn, _currentSentences, index))
             return;

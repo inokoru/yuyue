@@ -762,6 +762,7 @@ struct PhoneStorage: View {
         switch b.format {
         case .pdf: "PDF"
         case .txt: "TXT"
+        case .markdown: "Markdown"
         case .mobi: "MOBI"
         case .epub: "EPUB"
         case .audio: String(localized: "有声书")

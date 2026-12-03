@@ -170,6 +170,7 @@ struct PhoneBookInfo: View {
         switch book.format {
         case .epub: "EPUB"
         case .txt: "TXT"
+        case .markdown: "Markdown"
         case .pdf: "PDF"
         case .mobi: "MOBI"
         case .audio: String(localized: "有声书")

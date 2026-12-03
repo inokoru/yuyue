@@ -230,6 +230,11 @@ final class ReaderModel {
     @ObservationIgnored var unreadShown = false
     /// 回到昨晚: the timer stopped the voice last time; where it was set.
     var sleepReturn: SleepReturn?
+    /// Explicitly tapped TOC entry ID for same-section multi-anchor navigation (e.g. Markdown),
+    /// preserved until the reader moves to another page or section.
+    private(set) var pinnedTocChapterID: Int?
+    @ObservationIgnored private var pendingPinnedTocID: Int?
+    @ObservationIgnored private var pinnedTocOrigin: (section: UInt32?, page: Int)?
     @ObservationIgnored private var turnsSinceJump = 0
     @ObservationIgnored private var jumpHits = false
     @ObservationIgnored private var jumpHitTurns = 0
@@ -643,6 +648,13 @@ final class ReaderModel {
         #if os(iOS)
         if chromeShown { chromeShown = false }
         #endif
+        if let matched = tocChapters.first(where: {
+            $0.item.section == item.section && $0.item.anchor == item.anchor && $0.item.sentence == item.sentence && $0.title == item.title
+        }) {
+            pinnedTocChapterID = matched.id
+            pendingPinnedTocID = matched.id
+            pinnedTocOrigin = nil
+        }
         pager.show(section: item.section, target: item.anchor.map { .anchor($0) } ?? .start, animated: false)
     }
 
@@ -686,7 +698,12 @@ final class ReaderModel {
     }
 
     var chapterTitle: String? {
-        section.flatMap { detail?.chapterTitle(for: $0) }
+        if detail?.summary.format == .markdown,
+           let id = currentChapter(in: tocChapters),
+           let chapter = tocChapters.first(where: { $0.id == id }) {
+            return chapter.title
+        }
+        return section.flatMap { detail?.chapterTitle(for: $0) }
     }
 
     /// "3 / 12" in paginated mode.
@@ -1073,6 +1090,15 @@ extension ReaderModel: ReaderPagerDelegate {
         section = current.section
         page = current.page
         pageCount = layout.pageCount
+        if let pending = pendingPinnedTocID, let sec = current.section {
+            pinnedTocChapterID = pending
+            pinnedTocOrigin = (sec, current.page)
+            pendingPinnedTocID = nil
+        } else if let origin = pinnedTocOrigin,
+                  origin.section != current.section || origin.page != current.page {
+            pinnedTocChapterID = nil
+            pinnedTocOrigin = nil
+        }
         if let position = pager.position {
             if opened { save(position) } else { opened = true; saved = position }
             if let spot = player?.spot, spot.section == current.section, isPlaying || !pausedOffSpot {

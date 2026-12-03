@@ -109,6 +109,7 @@ class RemoteSources {
                 val cover = if (needsCover) e.cover?.let { runCatching { client.data(it) }.getOrNull() } else null
                 val book = withContext(Dispatchers.IO) { library.importPath(file.path, title = e.title, author = e.author, cover = cover) }
                 library.reload()
+                library.consumeImportNotice(book.id)
                 if (book.id !in had) {
                     val sourceTag = if (s.kind == RemoteSource.Kind.OPDS) "opds" else "webdav"
                     app.yuyue.analytics.AirTraffic.trackBookImported(
@@ -168,7 +169,7 @@ object RemoteFormats {
     private val types = listOf(
         "application/epub+zip" to "epub", "application/x-mobi8-ebook" to "azw3", "application/vnd.amazon.mobi8-ebook" to "azw3",
         "application/x-mobipocket-ebook" to "mobi", "application/pdf" to "pdf",
-        "text/plain" to "txt",
+        "text/plain" to "txt", "text/markdown" to "md", "text/x-markdown" to "md",
         "audio/x-m4b" to "m4b", "audio/m4b" to "m4b", "audio/mp4b" to "m4b",
         "audio/mp4" to "m4a", "audio/x-m4a" to "m4a", "audio/m4a" to "m4a", "audio/mp4a-latm" to "m4a",
         "audio/mpeg" to "mp3", "audio/mp3" to "mp3", "audio/x-mp3" to "mp3",
@@ -203,7 +204,8 @@ object RemoteFormats {
         types.indexOfFirst { it.first == t }.takeIf { it >= 0 }?.let { return it }
         val urlExt = pathExt(href)
         if ((t.isEmpty() || t == "application/octet-stream" || t.startsWith("audio/")) && urlExt != null) {
-            return types.indexOfFirst { it.second == urlExt }.takeIf { it >= 0 }
+            val normExt = if (urlExt == "markdown") "md" else urlExt
+            return types.indexOfFirst { it.second == normExt }.takeIf { it >= 0 }
         }
         return null
     }

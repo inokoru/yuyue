@@ -270,7 +270,17 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         val nextCandidate = preRenderedNext?.takeIf { it.canReplay }
             ?: staged.firstOrNull { it.extra == null && it.canReplay }
             ?: queued.drop(1).firstOrNull { it.extra == null && it.canReplay }
-        val start = first(Spot(from.section.toInt(), from.sentence.toInt())) ?: return stop()
+        val start = first(Spot(from.section.toInt(), from.sentence.toInt()))
+        if (start == null) {
+            val hasAnySpeakable = first(Spot(detail.start.toInt(), 0)) != null
+            stop()
+            failure = if (hasAnySpeakable) {
+                t("当前位置之后没有可朗读的正文内容")
+            } else {
+                t("这本书没有可朗读的正文内容")
+            }
+            return
+        }
 
         // Keep an already-running synthesis for `start` alive when pressing Next mid-synthesis.
         if (word == null && rendering != null && renderingSpot == start &&
@@ -339,7 +349,17 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         pausedAtSentenceEnd = false
         reset()
         startWord = null
-        val start = first(Spot(from.section.toInt(), from.sentence.toInt())) ?: return stop()
+        val start = first(Spot(from.section.toInt(), from.sentence.toInt()))
+        if (start == null) {
+            val hasAnySpeakable = first(Spot(detail.start.toInt(), 0)) != null
+            stop()
+            failure = if (hasAnySpeakable) {
+                t("当前位置之后没有可朗读的正文内容")
+            } else {
+                t("这本书没有可朗读的正文内容")
+            }
+            return
+        }
         spot = start
         nextToRender = start
         state = State.Paused
@@ -1665,33 +1685,58 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     /** What the notification calls the section being read. */
     val sectionTitle: String? get() = spot?.let { script.title(it.section) }
 
-    /** `s` itself when it can be read, or the first sentence after it that can. */
+    private fun isSpeakable(text: String): Boolean = text.any { !it.isWhitespace() }
+
+    /** `s` itself when it can be read, or the first speakable sentence after it. */
     private fun first(s: Spot): Spot? {
-        if (sentences(s.section).isNotEmpty() && s.sentence < sentences(s.section).size) return s
+        val list = sentences(s.section)
+        var i = s.sentence.coerceAtLeast(0)
+        while (i < list.size) {
+            if (isSpeakable(list[i])) return Spot(s.section, i)
+            i++
+        }
         var n = next(s.section)
         while (n != null) {
-            if (sentences(n).isNotEmpty()) return Spot(n, 0)
+            val nextList = sentences(n)
+            for (j in nextList.indices) {
+                if (isSpeakable(nextList[j])) return Spot(n, j)
+            }
             n = next(n)
         }
         return null
     }
 
     private fun after(s: Spot): Spot? {
-        if (s.sentence + 1 < sentences(s.section).size) return s.copy(sentence = s.sentence + 1)
+        val list = sentences(s.section)
+        var i = (s.sentence + 1).coerceAtLeast(0)
+        while (i < list.size) {
+            if (isSpeakable(list[i])) return Spot(s.section, i)
+            i++
+        }
         var n = next(s.section)
         while (n != null) {
-            if (sentences(n).isNotEmpty()) return Spot(n, 0)
+            val nextList = sentences(n)
+            for (j in nextList.indices) {
+                if (isSpeakable(nextList[j])) return Spot(n, j)
+            }
             n = next(n)
         }
         return null
     }
 
     private fun before(s: Spot): Spot? {
-        if (s.sentence > 0) return s.copy(sentence = s.sentence - 1)
+        val list = sentences(s.section)
+        var i = minOf(s.sentence - 1, list.lastIndex)
+        while (i >= 0) {
+            if (isSpeakable(list[i])) return Spot(s.section, i)
+            i--
+        }
         var p = previous(s.section)
         while (p != null) {
-            val n = sentences(p).size
-            if (n > 0) return Spot(p, n - 1)
+            val prevList = sentences(p)
+            for (j in prevList.lastIndex downTo 0) {
+                if (isSpeakable(prevList[j])) return Spot(p, j)
+            }
             p = previous(p)
         }
         return null

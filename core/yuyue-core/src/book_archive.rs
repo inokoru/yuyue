@@ -61,11 +61,11 @@ fn unzip_books(path: &Path, into: &Path) -> Result<BookArchive> {
         }
         if !matches!(
             ext.as_str(),
-            "epub" | "txt" | "text" | "pdf" | "mobi" | "azw3" | "azw4" | "azw" | "prc"
+            "epub" | "txt" | "text" | "md" | "markdown" | "pdf" | "mobi" | "azw3" | "azw4" | "azw" | "prc"
         ) {
             continue;
         }
-        if matches!(ext.as_str(), "txt" | "text")
+        if matches!(ext.as_str(), "txt" | "text" | "md" | "markdown")
             && matches!(
                 stem.trim().to_ascii_lowercase().as_str(),
                 "readme"
@@ -253,6 +253,8 @@ mod tests {
                     "丙/背影.epub",
                     include_bytes!("../../../fixtures/books/beiying.epub"),
                 ),
+                ("乙/札记.MD", "# 札记\n\n保留 **强调** 标记。".as_bytes()),
+                ("乙/README.md", b"# Instructions"),
                 ("乙/README.txt", b"Read me first"),
                 ("乙/说明.txt", b"Instructions"),
                 ("封面.jpg", b"image"),
@@ -279,7 +281,7 @@ mod tests {
                 dir.join("extracted").to_string_lossy().into_owned(),
             )
             .unwrap();
-        assert_eq!(out.files.len(), 4);
+        assert_eq!(out.files.len(), 5);
         assert_eq!(out.failures.len(), 1);
         assert_eq!(out.failures[0].name, "损坏.txt");
         assert!(!out.has_audio);
@@ -290,6 +292,7 @@ mod tests {
             .collect();
         assert!(books[2].is_err());
         assert_eq!(books[3].as_ref().unwrap().format, crate::BookFormat::Epub);
+        assert_eq!(books[4].as_ref().unwrap().format, crate::BookFormat::Markdown);
         let first = books[0].as_ref().unwrap();
         let second = books[1].as_ref().unwrap();
         assert_ne!(first.id, second.id);

@@ -309,6 +309,7 @@ mod tests {
             units: 1,
             pages: 0,
             ms: 0,
+            speech_skip: Vec::new(),
         };
         Manifest {
             version: 1,

@@ -311,22 +311,106 @@
     }
   }
   function fitPictures() {
-    if (content.getAttribute("data-kind") !== "image") return;
-    root.style.removeProperty("--yy-imgh");
-    const colh = parseFloat(getComputedStyle(content).minHeight);
-    const over = content.offsetHeight - colh;
-    if (!(colh > 0) || over <= 0.5) return;
-    let tallest = 0;
-    let sum = 0;
-    const pics = content.querySelectorAll("img, svg, video");
-    for (let i = 0; i < pics.length; i++) {
-      const h = pics[i].getBoundingClientRect().height;
-      tallest = Math.max(tallest, h);
-      sum += h;
+    const prevOpen = content.querySelectorAll(".yy-open-pic");
+    for (let i = 0; i < prevOpen.length; i++) prevOpen[i].classList.remove("yy-open-pic");
+    root.style.removeProperty("--yy-open-imgh");
+    if (content.getAttribute("data-kind") === "image") {
+      root.style.removeProperty("--yy-imgh");
+      const colh2 = parseFloat(getComputedStyle(content).minHeight);
+      const over = content.offsetHeight - colh2;
+      if (!(colh2 > 0) || over <= 0.5) return;
+      let tallest = 0;
+      let sum = 0;
+      const pics = content.querySelectorAll("img, svg, video");
+      for (let i = 0; i < pics.length; i++) {
+        const h = pics[i].getBoundingClientRect().height;
+        tallest = Math.max(tallest, h);
+        sum += h;
+      }
+      if (!sum) return;
+      const scale = Math.max(0.3, (sum - over) / sum);
+      root.style.setProperty("--yy-imgh", Math.floor(tallest * scale) + "px");
+      return;
     }
-    if (!sum) return;
-    const scale = Math.max(0.3, (sum - over) / sum);
-    root.style.setProperty("--yy-imgh", Math.floor(tallest * scale) + "px");
+    const header = content.querySelector(".yy-meta") || content.querySelector(".yy-t");
+    if (!header) return;
+    const pic = content.querySelector("img, svg");
+    if (!pic || !(header.compareDocumentPosition(pic) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+    const between = document.createRange();
+    between.setStartAfter(header);
+    between.setEndBefore(pic);
+    if (between.toString().replace(/\s+/g, "").length > 40) return;
+    const hr = header.getBoundingClientRect();
+    const pr = pic.getBoundingClientRect();
+    if (!(pr.height > 0) || !(state.W > 0)) return;
+    const x = window.pageXOffset;
+    const headerPage = Math.floor((hr.left + x + hr.width / 2) / state.W);
+    const picPage = Math.floor((pr.left + x + pr.width / 2) / state.W);
+    if (headerPage !== 0 || picPage <= 0) return;
+    const top = topInset();
+    const colh = state.H - top - cssPx("--yy-bottom", 88);
+    const headerMb = parseFloat(getComputedStyle(header).marginBottom) || 0;
+    const fig = pic.closest("figure");
+    const container = fig || pic.parentElement;
+    const containerCs = container && container !== content ? getComputedStyle(container) : null;
+    const containerMt = containerCs ? parseFloat(containerCs.marginTop) || 0 : 0;
+    const containerMb = containerCs ? parseFloat(containerCs.marginBottom) || 0 : 0;
+    const containerPadV = containerCs ? (parseFloat(containerCs.paddingTop) || 0) + (parseFloat(containerCs.paddingBottom) || 0) : 0;
+    const gapBetween = Math.max(headerMb, containerMt);
+    const headerBottom = hr.bottom - top + gapBetween + containerPadV + containerMb;
+    const cap = fig ? fig.querySelector("figcaption") : null;
+    const capH = cap ? cap.getBoundingClientRect().height + 12 : 0;
+    const avail = Math.floor(colh - headerBottom - capH - 12);
+    if (avail >= Math.max(160, Math.floor(colh * 0.38))) {
+      pic.classList.add("yy-open-pic");
+      root.style.setProperty("--yy-open-imgh", avail + "px");
+    }
+  }
+  function fitTables() {
+    const wraps = content.querySelectorAll(".yy-md-table-wrap");
+    if (!wraps.length) return;
+    const paginated = mode() === "paginated";
+    const m = margin();
+    const cols = Math.max(1, parseInt(getComputedStyle(root).getPropertyValue("--yy-cols"), 10) || 1);
+    const colW = paginated ? Math.max(1, state.W / cols - 2 * m) : Math.max(1, state.W - 2 * m);
+    const colH = Math.max(120, state.H - topInset() - cssPx("--yy-bottom", 88));
+    for (let i = 0; i < wraps.length; i++) {
+      const wrap = wraps[i];
+      wrap.classList.remove("yy-md-table-x", "yy-md-table-scroll");
+      const table = wrap.querySelector("table");
+      if (!table) continue;
+      const availableW = Math.min(colW, wrap.clientWidth || colW);
+      const rows = table.querySelectorAll("tr");
+      let needsX = false;
+      let totalRowH = 0;
+      let hasGiantRow = false;
+      for (let r = 0; r < rows.length; r++) {
+        const row = rows[r];
+        const cells = row.cells;
+        let rowW = 0;
+        let cellMaxH = row.offsetHeight;
+        for (let c = 0; c < cells.length; c++) {
+          const cell = cells[c];
+          rowW += cell.offsetWidth;
+          if (cell.scrollWidth > cell.clientWidth + 1) needsX = true;
+          if (cell.scrollHeight > cellMaxH) cellMaxH = cell.scrollHeight;
+        }
+        if (rowW > availableW + 1) needsX = true;
+        totalRowH += cellMaxH;
+        if (cellMaxH > colH - 2) hasGiantRow = true;
+      }
+      if (!paginated) {
+        if (needsX) wrap.classList.add("yy-md-table-x");
+        continue;
+      }
+      if (hasGiantRow) {
+        if (needsX) wrap.classList.add("yy-md-table-x", "yy-md-table-scroll");
+        else wrap.classList.add("yy-md-table-scroll");
+      } else if (needsX) {
+        if (totalRowH > colH - 2) wrap.classList.add("yy-md-table-x", "yy-md-table-scroll");
+        else wrap.classList.add("yy-md-table-x");
+      }
+    }
   }
   function measure() {
     forgetSteps();
@@ -338,6 +422,7 @@
     setVar("--yy-ph", H + "px");
     if (mode() === "paginated") {
       fitPictures();
+      fitTables();
       pagesEl.style.setProperty("display", "none", "important");
       const raw = scroller().scrollWidth;
       const m = margin();
@@ -353,6 +438,7 @@
       }
       state.pageCount = n;
     } else {
+      fitTables();
       setMarkers(0, W);
       const sh = end() - start();
       state.pageCount = Math.max(1, Math.ceil((sh - 1) / H));
@@ -593,25 +679,39 @@
     return st ? scrollToRect(st.r, st.el, animated, align) : currentPage();
   }
   function scrollToAnchor(id, animated, align = "third") {
-    if (!id) return -1;
-    let el2 = document.getElementById(id) || document.getElementsByName(id)[0];
-    if (!el2 && id.includes("%")) {
-      try {
-        const decoded = decodeURIComponent(id);
-        el2 = document.getElementById(decoded) || document.getElementsByName(decoded)[0];
-      } catch (e) {
-      }
-    }
+    const el2 = findAnchorElement(id);
     if (!el2) return -1;
     const r = firstRectOf(el2);
     if (!r) return -1;
     return scrollToRect(r, el2, animated, align);
   }
+  function findAnchorElement(id) {
+    if (!id) return null;
+    let el2 = document.getElementById(id) || document.getElementsByName(id)[0] || null;
+    if (!el2 && id.includes("%")) {
+      try {
+        const decoded = decodeURIComponent(id);
+        el2 = document.getElementById(decoded) || document.getElementsByName(decoded)[0] || null;
+      } catch (e) {
+      }
+    }
+    return el2;
+  }
+  function anchorSentence(id) {
+    const el2 = findAnchorElement(id);
+    if (!el2) return null;
+    const direct = sentenceOf(el2);
+    if (direct != null) return direct;
+    const inner = el2.querySelector(".s");
+    return inner ? sentenceOf(inner) : null;
+  }
   var skipText = (t) => {
     for (let p = t.parentNode; p && p !== content; p = p.parentNode) {
       const tag = p.nodeName;
       if (tag === "RT" || tag === "RP") return true;
-      if (p.classList && p.classList.contains("yy-noteref")) return true;
+      if (p.classList && (p.classList.contains("yy-noteref") || p.classList.contains("yy-md-task") || p.classList.contains("yy-md-img-fallback") || p.classList.contains("yy-md-net-img"))) {
+        return true;
+      }
     }
     return false;
   };
@@ -673,6 +773,17 @@
       else lo = mid + 1;
     }
     return lo;
+  }
+  function pageEntry(p, direction) {
+    const q = docChars();
+    const pageFor = pageMapper();
+    const boundary = firstIndexWhere(q, (r) => pageFor(r) >= (direction > 0 ? p : p + 1));
+    const c = boxAt(q, direction > 0 ? boundary : boundary - 1, direction);
+    if (!c || pageFor(c.r) !== p) return null;
+    const unit = c.node.data.charCodeAt(c.offset);
+    if (direction < 0) return { node: c.node, offset: unit >= 56320 && unit <= 57343 ? Math.max(0, c.offset - 1) : c.offset };
+    const length = (c.node.data.codePointAt(c.offset) || 0) > 65535 ? 2 : 1;
+    return { node: c.node, offset: c.offset + length };
   }
   function firstInBand() {
     const q = docChars();
@@ -784,6 +895,36 @@
   var INLINE = /^(SPAN|A|EM|I|B|STRONG|RUBY|RB|RT|RP|RTC|SUP|SUB|SMALL|BIG|CODE|KBD|SAMP|VAR|MARK|Q|CITE|ABBR|ACRONYM|DFN|TIME|U|S|STRIKE|DEL|INS|FONT|BDI|BDO|WBR|BR|IMG|SVG|MATH|LABEL|TT|NOBR)$/;
   var HEADING = /^H[1-6]$/;
   var PARA = /^(P|DIV)$/;
+  var WRAPPER = /^(DIV|SECTION|ARTICLE|MAIN|BLOCKQUOTE)$/;
+  function hasBoxDecoration(cs) {
+    const bw = (w, st) => st !== "none" && st !== "hidden" && px(w) > 0.25;
+    if (bw(cs.borderLeftWidth, cs.borderLeftStyle) || bw(cs.borderRightWidth, cs.borderRightStyle) || bw(cs.borderTopWidth, cs.borderTopStyle) || bw(cs.borderBottomWidth, cs.borderBottomStyle)) {
+      return true;
+    }
+    const bg = cs.backgroundColor;
+    if (bg && bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)") return true;
+    return !!cs.backgroundImage && cs.backgroundImage !== "none";
+  }
+  function isStandalonePictureContainer(el2) {
+    if ((el2.textContent || "").trim()) return false;
+    let hasPic = false;
+    for (let c = el2.firstChild; c; c = c.nextSibling) {
+      if (c.nodeType === 3) {
+        if (c.data.trim()) return false;
+        continue;
+      }
+      if (c.nodeType !== 1) continue;
+      const tag = c.nodeName.toUpperCase();
+      if (tag === "IMG" || tag === "SVG" || tag === "PICTURE") {
+        hasPic = true;
+      } else if (tag === "BR" || tag === "WBR") {
+        continue;
+      } else {
+        return false;
+      }
+    }
+    return hasPic;
+  }
   var LEAD_WS = /^[\u0020\t\r\n\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\u3164\u2800]+/;
   var WIDE_SPACE = /[\u3000\u2003\u3164\u2800]/;
   var NARROW_NBSP = /[\u00a0\u1680\u2000-\u2002\u2004-\u200a\u202f\u205f]/;
@@ -939,6 +1080,7 @@
     root3.setAttribute("data-yy-raw", "");
     const blocks = [];
     const styled = [];
+    const wrappers = [];
     const all = content5.getElementsByTagName("*");
     for (let i = 0; i < all.length; i++) {
       const el2 = all[i];
@@ -948,11 +1090,17 @@
         continue;
       }
       if (tag === "YY-PAGES" || el2.classList.contains("yy-meta")) continue;
-      if (el2.closest(".yy-meta, .yy-footnote")) continue;
-      const len = hasDirectText(el2);
-      if (!len) continue;
+      if (el2.closest(".yy-meta, .yy-footnote, .yy-md-img-fallback, .yy-md-net-img, .yy-md-task")) continue;
+      if (PARA.test(tag) && isStandalonePictureContainer(el2)) {
+        el2.classList.add("yy-pic");
+      }
       const cs = getComputedStyle(el2);
       if (cs.display === "none" || cs.display.indexOf("inline") === 0) continue;
+      if (WRAPPER.test(tag) && !el2.closest("pre, table") && !hasBoxDecoration(cs) && (px(cs.marginLeft) > 0.5 || px(cs.marginRight) > 0.5 || px(cs.paddingLeft) > 0.5 || px(cs.paddingRight) > 0.5)) {
+        wrappers.push(el2);
+      }
+      const len = hasDirectText(el2);
+      if (!len) continue;
       const size = px(cs.fontSize) || 16;
       const align = alignOf(cs.textAlign, cs.direction === "rtl");
       const lead = PARA.test(tag) && (align === "start" || align === "justify") && !el2.closest("pre, code, kbd, samp, tt") ? scanLeadingIndent(el2, cs) : { em: 0, slices: [] };
@@ -969,6 +1117,11 @@
         leadSlices: lead.slices,
         mt: round(px(cs.marginTop) / size),
         mb: round(px(cs.marginBottom) / size),
+        ml: round(px(cs.marginLeft) / size),
+        mr: round(px(cs.marginRight) / size),
+        pl: round(px(cs.paddingLeft) / size),
+        pr: round(px(cs.paddingRight) / size),
+        boxed: hasBoxDecoration(cs),
         align,
         ls: round((cs.letterSpacing === "normal" ? 0 : px(cs.letterSpacing)) / size),
         color: cs.color
@@ -1003,8 +1156,18 @@
     const mWeight = modal(body, (b) => b.weight) || 400;
     const mIndent = (_a = modal(ref, indentKey)) != null ? _a : 0;
     const mMargins = modal(ref, (b) => b.mt + "/" + b.mb);
+    const mHInset = modal(ref, (b) => b.ml + "/" + b.mr + "/" + b.pl + "/" + b.pr);
     const mLs = modal(body, (b) => b.ls);
     const mColor = modal(body, (b) => b.color);
+    for (const w of wrappers) {
+      let wrappedLen = 0;
+      for (const b of blocks) {
+        if (w.contains(b.el)) wrappedLen += b.len;
+      }
+      if (allLen > 0 && wrappedLen >= allLen * 0.8) {
+        w.classList.add("yy-wrap");
+      }
+    }
     const title = findTitle(content5, blocks);
     for (const b of blocks) {
       const c = b.el.classList;
@@ -1039,15 +1202,22 @@
       if (!flowing) continue;
       if (/^(P|DIV|LI|DD|BLOCKQUOTE)$/.test(b.tag)) c.add("yy-j");
       if (PARA.test(b.tag)) {
+        const noMdIndent = document.body.classList.contains("yy-md") && (b.el.classList.contains("yy-md-img-block") || !!b.el.closest("blockquote, li, td, th, pre"));
         const ik = indentKey(b);
-        const sameIndent = ik === mIndent || mIndent > 0 && ik > 0 && Math.abs(ik - mIndent) <= 0.35 || b.indent === 0 && mIndent === 0 && b.literalIndent >= 1.5 && b.literalIndent <= 2.5 && b.len >= 20;
+        const sameIndent = !noMdIndent && (ik === mIndent || mIndent > 0 && ik > 0 && Math.abs(ik - mIndent) <= 0.35 || b.indent === 0 && mIndent === 0 && b.literalIndent >= 1.5 && b.literalIndent <= 2.5 && b.len >= 20);
         if (sameIndent) {
           c.add("yy-i");
-          if (b.leadSlices.length) wrapLeadingIndent(b.leadSlices, false);
+          if (b.leadSlices.length) {
+            c.add("yy-i-literal");
+            wrapLeadingIndent(b.leadSlices, false);
+          }
         } else if (b.indent >= 1 && b.literalIndent >= 1 && b.leadSlices.length) {
           wrapLeadingIndent(b.leadSlices, true);
         }
         if (b.mt + "/" + b.mb === mMargins) c.add("yy-m");
+        if (!b.boxed && b.ml + "/" + b.mr + "/" + b.pl + "/" + b.pr === mHInset && (b.ml > 0 || b.mr > 0 || b.pl > 0 || b.pr > 0)) {
+          c.add("yy-hm");
+        }
       }
     }
     for (const r of inlineRuns) {
@@ -1124,7 +1294,9 @@
   var Highlight = window.Highlight;
   function skipped(t, frag) {
     for (let p = t.parentNode; p && p !== frag; p = p.parentNode) {
-      if (p.nodeName === "RT" || p.nodeName === "RP" || p.classList && p.classList.contains("yy-noteref")) return true;
+      if (p.nodeName === "RT" || p.nodeName === "RP" || p.classList && (p.classList.contains("yy-noteref") || p.classList.contains("yy-md-task") || p.classList.contains("yy-md-img-fallback") || p.classList.contains("yy-md-net-img"))) {
+        return true;
+      }
     }
     return false;
   }
@@ -1215,19 +1387,46 @@
   function textBetween(start2, end2) {
     if (!before(start2, end2)) return "";
     if (start2.s === end2.s) return sentenceText(start2.s).slice(start2.o, end2.o);
+    const preOf = (s) => {
+      const f = fragmentsOf(s)[0];
+      return f ? f.closest("pre") : null;
+    };
+    const startPre = preOf(start2.s);
+    if (startPre && startPre === preOf(end2.s)) {
+      const r = rangeOf(start2, end2);
+      if (r) return r.toString();
+    }
     const blockOf3 = (s) => {
       const f = fragmentsOf(s)[0];
-      return f ? f.closest("p, li, div, blockquote, td, h1, h2, h3, h4, h5, h6") : null;
+      return f ? f.closest("p, li, div, blockquote, td, th, pre, h1, h2, h3, h4, h5, h6") : null;
     };
     let out = sentenceText(start2.s).slice(start2.o);
     let prevBlock = blockOf3(start2.s);
+    let prevPre = startPre;
     for (let s = start2.s + 1; s <= end2.s; s++) {
       const seg = s === end2.s ? sentenceText(s).slice(0, end2.o) : sentenceText(s);
       if (!seg) continue;
       const blk = blockOf3(s);
-      if (blk && prevBlock && blk !== prevBlock && out && !out.endsWith("\n")) out += "\n";
+      const curPre = preOf(s);
+      if (curPre && curPre === prevPre) {
+        const prevFrags = fragmentsOf(s - 1);
+        const curFrags = fragmentsOf(s);
+        const lastPrev = prevFrags[prevFrags.length - 1];
+        const firstCur = curFrags[0];
+        if (lastPrev && firstCur) {
+          const gap = document.createRange();
+          gap.setStartAfter(lastPrev);
+          gap.setEndBefore(firstCur);
+          out += gap.toString() || "\n";
+        } else if (!out.endsWith("\n")) {
+          out += "\n";
+        }
+      } else if (blk && prevBlock && blk !== prevBlock && out && !out.endsWith("\n")) {
+        out += "\n";
+      }
       out += seg;
       prevBlock = blk;
+      prevPre = curPre;
     }
     return out;
   }
@@ -1351,12 +1550,16 @@
     if (activeMarkId && !marks.some((m) => m.id === activeMarkId)) activeMarkId = null;
     draw();
   }
+  var PAGE_EDGE_WIDTH = 20;
+  var PAGE_EDGE_HOLD_MS = 400;
   var activeMarkId = null;
   var handlesEl = null;
   var startHandleEl = null;
   var endHandleEl = null;
   var activeDrag = null;
   var lastDragEndAt = 0;
+  var turnForHandle;
+  var touchSelection = null;
   function isHandleEvent(target) {
     if (activeDrag) return true;
     if (Date.now() - lastDragEndAt < 180) return true;
@@ -1431,39 +1634,65 @@
   }
   function onHandleDown(e, edge) {
     const id = activeMarkId;
-    const m = id ? marks.find((x) => x.id === id) : null;
-    if (!m || !e.isPrimary) return;
+    const range2 = touchSelection || marks.find((m) => m.id === id);
+    if (!range2 || activeDrag || !e.isPrimary || e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    clearSelection();
+    if (!touchSelection) clearSelection();
     const el2 = e.currentTarget;
     el2.setAttribute("data-grabbed", "1");
+    handlesEl == null ? void 0 : handlesEl.setAttribute("data-dragging", "1");
     try {
       el2.setPointerCapture(e.pointerId);
     } catch (e2) {
     }
     activeDrag = {
-      id: m.id,
-      fixed: edge === "start" ? __spreadValues({}, m.end) : __spreadValues({}, m.start),
-      origStart: __spreadValues({}, m.start),
-      origEnd: __spreadValues({}, m.end),
+      id: touchSelection ? null : id,
+      fixed: edge === "start" ? __spreadValues({}, range2.end) : __spreadValues({}, range2.start),
+      origStart: __spreadValues({}, range2.start),
+      origEnd: __spreadValues({}, range2.end),
       pointerId: e.pointerId,
       el: el2,
-      moved: false
+      edge: 0,
+      edgeTimer: 0,
+      turnedAtEdge: false
     };
-    post({ type: "markDrag", id: m.id, dragging: true });
+    if (activeDrag.id !== null) post({ type: "markDrag", id: activeDrag.id, dragging: true });
     window.addEventListener("pointermove", onHandleMove, true);
     window.addEventListener("pointerup", onHandleUp, true);
     window.addEventListener("pointercancel", onHandleUp, true);
+    el2.addEventListener("lostpointercapture", onHandleUp);
   }
   function onHandleMove(e) {
     const d = activeDrag;
     if (!d || e.pointerId !== d.pointerId) return;
-    const m = marks.find((x) => x.id === d.id);
-    if (!m) return;
     e.preventDefault();
+    if (e.pointerType === "touch" && mode() === "paginated" && paging() === "native" && trackPageEdge(d, e.clientX)) return;
     const pt = pointAtViewport(e.clientX, e.clientY);
-    if (!pt) return;
+    if (pt) moveHandle(d, pt);
+  }
+  function trackPageEdge(d, x) {
+    const edge = x <= PAGE_EDGE_WIDTH ? -1 : x >= window.innerWidth - PAGE_EDGE_WIDTH ? 1 : 0;
+    if (edge === d.edge) return d.turnedAtEdge;
+    clearTimeout(d.edgeTimer);
+    d.edge = edge;
+    d.turnedAtEdge = false;
+    const from = currentPage();
+    const target = from + edge;
+    if (!edge || target < 0 || target >= state.pageCount) return false;
+    d.edgeTimer = window.setTimeout(() => {
+      if (activeDrag !== d || mode() !== "paginated" || paging() !== "native" || currentPage() !== from) return;
+      d.turnedAtEdge = true;
+      const entry = pageEntry(target, edge);
+      turnForHandle(target);
+      const pt = entry && pointOf(entry.node, entry.offset, edge > 0);
+      if (pt) moveHandle(d, pt);
+    }, PAGE_EDGE_HOLD_MS);
+    return false;
+  }
+  function moveHandle(d, pt) {
+    const range2 = d.id === null ? touchSelection : marks.find((m) => m.id === d.id);
+    if (!range2) return;
     let candidate = pt;
     if (samePoint(candidate, d.fixed)) {
       const len = sentenceText(candidate.s).length;
@@ -1473,30 +1702,39 @@
     }
     const nextStart = before(candidate, d.fixed) ? candidate : d.fixed;
     const nextEnd = before(candidate, d.fixed) ? d.fixed : candidate;
-    if (!samePoint(nextStart, m.start) || !samePoint(nextEnd, m.end)) {
-      m.start = nextStart;
-      m.end = nextEnd;
-      d.moved = true;
-      draw();
-    }
+    if (samePoint(nextStart, range2.start) && samePoint(nextEnd, range2.end)) return;
+    range2.start = nextStart;
+    range2.end = nextEnd;
+    if (d.id === null) placeHandles();
+    else draw();
   }
   function onHandleUp(e) {
+    if ((activeDrag == null ? void 0 : activeDrag.pointerId) === e.pointerId) finishHandleDrag();
+  }
+  function finishHandleDrag() {
     const d = activeDrag;
-    if (!d || e.pointerId !== d.pointerId) return;
+    if (!d) return;
+    activeDrag = null;
+    clearTimeout(d.edgeTimer);
     window.removeEventListener("pointermove", onHandleMove, true);
     window.removeEventListener("pointerup", onHandleUp, true);
     window.removeEventListener("pointercancel", onHandleUp, true);
+    d.el.removeEventListener("lostpointercapture", onHandleUp);
     d.el.removeAttribute("data-grabbed");
+    handlesEl == null ? void 0 : handlesEl.removeAttribute("data-dragging");
     try {
       d.el.releasePointerCapture(d.pointerId);
-    } catch (e2) {
+    } catch (e) {
     }
-    activeDrag = null;
     lastDragEndAt = Date.now();
+    if (d.id === null) {
+      if (touchSelection) postSelection();
+      return;
+    }
     post({ type: "markDrag", id: d.id, dragging: false });
     const m = marks.find((x) => x.id === d.id);
     if (!m) return;
-    const changed = d.moved && (!samePoint(m.start, d.origStart) || !samePoint(m.end, d.origEnd));
+    const changed = !samePoint(m.start, d.origStart) || !samePoint(m.end, d.origEnd);
     if (!changed) return;
     const text = textBetween(m.start, m.end).trim();
     if (!text) {
@@ -1515,10 +1753,11 @@
     });
   }
   function placeHandles(pulse = false) {
-    const m = activeMarkId ? marks.find((x) => x.id === activeMarkId) : null;
-    const r = m ? rangeOf(m.start, m.end) : null;
+    const range2 = touchSelection || marks.find((m) => m.id === activeMarkId);
+    const r = range2 ? rangeOf(range2.start, range2.end) : null;
     const boxes = r ? lineBoxes(r) : [];
-    if (!m || !boxes.length) {
+    placeTouchSelection(touchSelection ? boxes : []);
+    if (!boxes.length) {
       if (handlesEl) handlesEl.style.display = "none";
       return;
     }
@@ -1686,18 +1925,43 @@
   }
   var posted = false;
   var timer = 0;
+  var lastPointerType = "";
+  var selectionEl = null;
+  function hasTouchSelection() {
+    return touchSelection !== null;
+  }
+  function placeTouchSelection(boxes) {
+    if (!selectionEl && boxes.length) {
+      selectionEl = document.createElement("yy-selection");
+      selectionEl.setAttribute("aria-hidden", "true");
+      document.documentElement.appendChild(selectionEl);
+    }
+    if (!selectionEl) return;
+    const fills = document.createDocumentFragment();
+    const dx = window.pageXOffset;
+    const dy = window.pageYOffset;
+    for (const b of boxes) {
+      const fill = document.createElement("i");
+      fill.style.cssText = "left:".concat(b.left + dx, "px;top:").concat(b.top + dy, "px;width:").concat(b.right - b.left, "px;height:").concat(b.bottom - b.top, "px");
+      fills.appendChild(fill);
+    }
+    selectionEl.textContent = "";
+    selectionEl.appendChild(fills);
+  }
   function postSelection() {
+    clearTimeout(timer);
     timer = 0;
+    if (activeDrag) return;
     const sel = window.getSelection ? window.getSelection() : null;
-    const text = sel ? sel.toString() : "";
-    if (!sel || sel.isCollapsed || !sel.rangeCount || !text.trim()) {
+    const r = touchSelection ? rangeOf(touchSelection.start, touchSelection.end) : sel && sel.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : null;
+    const text = touchSelection ? textBetween(touchSelection.start, touchSelection.end) : (sel == null ? void 0 : sel.toString()) || "";
+    if (!r || !text.trim()) {
       if (posted) post({ type: "selection", start: null, end: null, text: null, rect: null });
       posted = false;
       return;
     }
-    const r = sel.getRangeAt(0);
-    const start2 = pointOf(r.startContainer, r.startOffset, true);
-    const end2 = pointOf(r.endContainer, r.endOffset, false);
+    const start2 = (touchSelection == null ? void 0 : touchSelection.start) || pointOf(r.startContainer, r.startOffset, true);
+    const end2 = (touchSelection == null ? void 0 : touchSelection.end) || pointOf(r.endContainer, r.endOffset, false);
     if (!start2 || !end2 || !before(start2, end2)) return;
     const boxes = Array.prototype.filter.call(
       r.getClientRects(),
@@ -1714,6 +1978,11 @@
       top = Math.min(top, b.top);
       bottom = Math.max(bottom, b.bottom);
     }
+    if (!touchSelection && lastPointerType === "touch" && mode() === "paginated" && paging() === "native") {
+      touchSelection = { start: start2, end: end2 };
+      sel == null ? void 0 : sel.removeAllRanges();
+      placeHandles();
+    }
     posted = true;
     post({
       type: "selection",
@@ -1728,12 +1997,19 @@
     timer = window.setTimeout(postSelection, delay);
   }
   var pressing = false;
-  function initSelection() {
+  function initSelection(turn) {
+    turnForHandle = turn;
     document.addEventListener(
       "pointerdown",
       (e) => {
-        if (isHandleEvent(e.target)) return;
+        if (!e.isPrimary || isHandleEvent(e.target)) return;
+        lastPointerType = e.pointerType;
         if (e.pointerType === "mouse") pressing = true;
+        if (touchSelection) {
+          touchSelection = null;
+          placeHandles();
+          schedule(0);
+        }
       },
       true
     );
@@ -1747,12 +2023,20 @@
     };
     document.addEventListener("pointerup", released, true);
     document.addEventListener("pointercancel", released, true);
-    window.addEventListener("blur", () => pressing = false);
+    window.addEventListener("blur", () => {
+      pressing = false;
+      finishHandleDrag();
+    });
     document.addEventListener("selectionchange", () => {
-      if (!pressing) schedule(250);
+      if (!pressing && !touchSelection) schedule(250);
     });
   }
   function clearSelection() {
+    if (touchSelection) {
+      touchSelection = null;
+      finishHandleDrag();
+      placeHandles();
+    }
     const sel = window.getSelection ? window.getSelection() : null;
     if (sel) sel.removeAllRanges();
     posted = false;
@@ -1761,6 +2045,7 @@
     const r = rangeOf(start2, end2);
     const sel = window.getSelection ? window.getSelection() : null;
     if (!r || !sel) return;
+    if (touchSelection) clearSelection();
     sel.removeAllRanges();
     sel.addRange(r);
   }
@@ -3050,10 +3335,55 @@
   var content3;
   var down = null;
   var pending2 = null;
-  var stepDoubleGuard = null;
+  var lastStepTap = null;
   var isScrollAnimating = () => false;
   var now2 = () => window.performance && performance.now ? performance.now() : Date.now();
+  function scrollableTableOf(el2) {
+    if (!el2 || !(el2 instanceof Element)) return null;
+    const wrap = el2.closest(".yy-md-table-x, .yy-md-table-scroll");
+    if (!wrap) return null;
+    if (wrap.scrollWidth > wrap.clientWidth + 1 || wrap.scrollHeight > wrap.clientHeight + 1) return wrap;
+    return null;
+  }
+  function canScrollTableAt(x, y, dx = 0) {
+    const el2 = document.elementFromPoint(x, y);
+    const wrap = scrollableTableOf(el2);
+    if (!wrap) return false;
+    const maxX = wrap.scrollWidth - wrap.clientWidth;
+    if (maxX <= 1) return false;
+    if (dx > 0) return wrap.scrollLeft < maxX - 1;
+    if (dx < 0) return wrap.scrollLeft > 1;
+    return true;
+  }
+  function onWheel(e) {
+    const wrap = scrollableTableOf(e.target);
+    if (!wrap) return;
+    const absX = Math.abs(e.deltaX);
+    const absY = Math.abs(e.deltaY);
+    if (absX > absY && absX > 0) {
+      const maxX = wrap.scrollWidth - wrap.clientWidth;
+      if (maxX > 1) {
+        const canConsume = e.deltaX > 0 && wrap.scrollLeft < maxX - 1 || e.deltaX < 0 && wrap.scrollLeft > 1;
+        if (canConsume) {
+          wrap.scrollLeft = Math.max(0, Math.min(maxX, wrap.scrollLeft + e.deltaX));
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }
+    } else if (absY > 0 && wrap.classList.contains("yy-md-table-scroll")) {
+      const maxY2 = wrap.scrollHeight - wrap.clientHeight;
+      if (maxY2 > 1) {
+        const canConsume = e.deltaY > 0 && wrap.scrollTop < maxY2 - 1 || e.deltaY < 0 && wrap.scrollTop > 1;
+        if (canConsume) {
+          wrap.scrollTop = Math.max(0, Math.min(maxY2, wrap.scrollTop + e.deltaY));
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }
+    }
+  }
   function hasSelection() {
+    if (hasTouchSelection()) return true;
     const s = window.getSelection ? window.getSelection() : null;
     return !!s && !s.isCollapsed && s.toString().length > 0;
   }
@@ -3112,19 +3442,18 @@
         clearTimeout(pending2);
         pending2 = null;
       }
-      if (stepDoubleGuard != null) {
-        clearTimeout(stepDoubleGuard);
-        stepDoubleGuard = null;
-      }
+      lastStepTap = null;
       return;
     }
     down = null;
-    if (stepDoubleGuard != null) {
-      clearTimeout(stepDoubleGuard);
-      stepDoubleGuard = null;
+    const previous2 = lastStepTap;
+    lastStepTap = null;
+    if (previous2 && e.button === 0 && e.pointerType === "mouse" && now2() - previous2.at <= DOUBLE_CLICK_MS && document.documentElement.getAttribute("data-yy-step") === "1" && Math.hypot(previous2.x - e.clientX, previous2.y - e.clientY) <= 6) {
       const target = e.target;
-      post({ type: "doubleTap", sentence: sentenceAt(target, e.clientX, e.clientY), x: Math.round(e.clientX), y: Math.round(e.clientY) });
-      return;
+      if (!linkOf(target) && !bubbleHit(target) && sentenceAt(target, e.clientX, e.clientY) === previous2.sentence) {
+        post({ type: "doubleTap", sentence: previous2.sentence, x: Math.round(e.clientX), y: Math.round(e.clientY) });
+        return;
+      }
     }
     if (pending2 != null) {
       clearTimeout(pending2);
@@ -3134,6 +3463,7 @@
       return;
     }
     if (e.button > 0 || hasSelection()) return;
+    const table = scrollableTableOf(e.target);
     down = {
       id: e.pointerId,
       x: e.clientX,
@@ -3141,6 +3471,9 @@
       t: now2(),
       sx: window.pageXOffset,
       sy: window.pageYOffset,
+      table,
+      tsx: table ? table.scrollLeft : 0,
+      tsy: table ? table.scrollTop : 0,
       type: e.pointerType || "mouse",
       moved: false
     };
@@ -3167,7 +3500,8 @@
     const androidPaged = root3.getAttribute("data-yy-android") === "1" && root3.getAttribute("data-yy-mode") !== "scrolled";
     const movedX = !androidPaged && Math.abs(window.pageXOffset - d.sx) > 4;
     const movedY = Math.abs(window.pageYOffset - d.sy) > 4;
-    if ((movedX || movedY) && !isScrollAnimating()) return;
+    const tableMoved = !!d.table && (Math.abs(d.table.scrollLeft - d.tsx) > 2 || Math.abs(d.table.scrollTop - d.tsy) > 2);
+    if (tableMoved || (movedX || movedY) && !isScrollAnimating()) return;
     const target = e.target;
     const hit = bubbleHit(target);
     if (hit) {
@@ -3189,9 +3523,7 @@
     const stepImmediate = root3.getAttribute("data-yy-step") === "1" && d.type === "mouse" && !translatesOnDoubleTap();
     if (!link && msg.sentence != null && stepImmediate) {
       post(msg);
-      stepDoubleGuard = window.setTimeout(() => {
-        stepDoubleGuard = null;
-      }, DOUBLE_CLICK_MS);
+      lastStepTap = { sentence: msg.sentence, x: e.clientX, y: e.clientY, at: now2() };
     } else if (!link && msg.sentence != null && (d.type === "mouse" || translatesOnDoubleTap())) {
       pending2 = window.setTimeout(() => {
         pending2 = null;
@@ -3222,6 +3554,7 @@
     document.addEventListener("pointermove", onMove, true);
     document.addEventListener("pointerup", onUp, true);
     document.addEventListener("pointercancel", onCancel, true);
+    document.addEventListener("wheel", onWheel, { passive: false, capture: true });
     document.addEventListener("click", stopLink, true);
     document.addEventListener("auxclick", stopLink, true);
     document.addEventListener("dragstart", () => down = null, true);
@@ -3460,7 +3793,7 @@
   function isHiddenElement(el2, content5) {
     let cur = el2;
     while (cur && cur !== content5.parentElement) {
-      if (cur.nodeName === "RT" || cur.nodeName === "RP" || cur.nodeName === "YY-TR" || cur.classList && (cur.classList.contains("yy-noteref") || cur.classList.contains("yy-tr") || cur.classList.contains("yy-meta") || cur.classList.contains("yy-footnote") || cur.classList.contains("yy-continuous-preview"))) {
+      if (cur.nodeName === "RT" || cur.nodeName === "RP" || cur.nodeName === "YY-TR" || cur.classList && (cur.classList.contains("yy-noteref") || cur.classList.contains("yy-tr") || cur.classList.contains("yy-meta") || cur.classList.contains("yy-footnote") || cur.classList.contains("yy-md-task") || cur.classList.contains("yy-md-img-fallback") || cur.classList.contains("yy-md-net-img") || cur.classList.contains("yy-continuous-preview"))) {
         return true;
       }
       const cs = getComputedStyle(cur);
@@ -3916,8 +4249,24 @@
     },
     scrollToAnchor(id, animated, opts) {
       pinnedToStart = false;
-      const p = scrollToAnchor(String(id || "").replace(/^#/, ""), !!animated, alignOf2(opts));
-      return p >= 0 ? navigated(p) : p;
+      const clean = String(id || "").replace(/^#/, "");
+      const p = scrollToAnchor(clean, !!animated, alignOf2(opts));
+      if (p < 0) return p;
+      navigated(p);
+      if (mode() === "paginated") {
+        const s = anchorSentence(clean);
+        if (s != null) {
+          const a = sentenceAnchor(s);
+          if (a) {
+            lastAnchor = a;
+            if (pendingTimer) pendingAnchor = a;
+          }
+        }
+      }
+      return p;
+    },
+    canScrollTableAt(x, y, dx) {
+      return canScrollTableAt(x, y, dx || 0);
     },
     currentPage() {
       return logicalPage();
@@ -4095,7 +4444,10 @@
     }
     initLayout(content4);
     initTaps(content4, animating);
-    initSelection();
+    initSelection((p) => {
+      api.scrollToPage(p, false);
+      post({ type: "page", page: p });
+    });
     measure3();
     lastGeometry = JSON.stringify(geometry());
     window.addEventListener("resize", () => requestRelayout(0));

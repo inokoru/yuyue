@@ -177,6 +177,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     private var pendingManualSound = false
     /** Pending tap turn across a section edge while the neighbour WebView is still settling (+1 / -1 / 0). */
     private var pendingTurn = 0
+    /** True when the current touch began inside a horizontally scrollable Markdown table. */
+    private var touchOverScrollableTable = false
 
     // Cover transition overlay (single recycled viewport snapshot + trailing edge shadow).
     private var coverBitmap: android.graphics.Bitmap? = null
@@ -1239,6 +1241,15 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 downX = e.x
                 downY = e.y
                 dragging = false
+                touchOverScrollableTable = false
+                current?.webView?.let { wv ->
+                    val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                    val cx = e.x / density
+                    val cy = e.y / density
+                    wv.evaluateJavascript("window.yy&&yy.canScrollTableAt($cx,$cy,0)") { res ->
+                        if (!dragging && res == "true") touchOverScrollableTable = true
+                    }
+                }
                 velocity?.recycle()
                 velocity = VelocityTracker.obtain().apply { addMovement(e) }
                 // Finish an in-flight turn immediately so rapid taps register as the next page turn
@@ -1249,12 +1260,15 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 velocity?.addMovement(e)
                 val dx = e.x - downX
                 val dy = e.y - downY
-                if (current?.webView?.selecting == true) return false
+                if (current?.webView?.selecting == true || touchOverScrollableTable) return false
                 if (abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.2f) {
                     startDrag()
                     downX = e.x
                     return true
                 }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                touchOverScrollableTable = false
             }
         }
         return false

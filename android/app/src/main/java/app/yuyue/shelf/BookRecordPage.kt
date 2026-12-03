@@ -241,7 +241,7 @@ private fun Record(library: Library, book: BookSummary, pick: () -> Unit, delete
 private fun meta(book: BookSummary, rows: List<ChapterRow>): String {
     if (book.record) return t("纸书")
     val label = when (book.format) {
-        BookFormat.EPUB -> "EPUB"; BookFormat.TXT -> "TXT"; BookFormat.PDF -> "PDF"; BookFormat.MOBI -> "Kindle"
+        BookFormat.EPUB -> "EPUB"; BookFormat.TXT -> "TXT"; BookFormat.MARKDOWN -> "Markdown"; BookFormat.PDF -> "PDF"; BookFormat.MOBI -> "Kindle"
         BookFormat.AUDIO -> t("有声书"); BookFormat.PODCAST -> t("播客")
     }
     return listOfNotNull(label, if (rows.isNotEmpty()) t("%lld 章", rows.size) else null, if (book.readMinutes > 0u) t("约 %@", hoursText(book.readMinutes.toInt())) else null).joinToString(" · ")

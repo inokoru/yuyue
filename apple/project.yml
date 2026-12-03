@@ -128,6 +128,10 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [public.plain-text]
+          - CFBundleTypeName: Markdown
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [net.daringfireball.markdown]
           - CFBundleTypeName: PDF
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
@@ -151,6 +155,12 @@ targets:
             UTTypeTagSpecification:
               public.filename-extension: [yuyue]
         UTImportedTypeDeclarations:
+          - UTTypeIdentifier: net.daringfireball.markdown
+            UTTypeDescription: Markdown
+            UTTypeConformsTo: [public.plain-text]
+            UTTypeTagSpecification:
+              public.filename-extension: [md, markdown]
+              public.mime-type: [text/markdown, text/x-markdown]
           # Kindle books: an old MOBI (also .azw, .prc), or KF8 (.azw3).
           - UTTypeIdentifier: app.yuyue.mobi
             UTTypeDescription: Kindle 电子书

@@ -137,7 +137,7 @@ public sealed partial class SettingsView
         };
         assocBtn.Click += (_, _) => RegisterWindowsFileAssociations();
         PageBodyStack.Children.Add(new FluentSettingsCard(
-            "Windows 文件格式关联 (.epub / .pdf / .txt / .mobi / .azw3)",
+            "Windows 文件格式关联 (.epub / .pdf / .txt / .md / .mobi / .azw3)",
             "注册当前用户打开方式，在资源管理器双击电子书可直接用语阅新标签打开",
             "folder",
             assocBtn,
@@ -254,12 +254,12 @@ public sealed partial class SettingsView
                 using var cmd = k.CreateSubKey(@"shell\open\command");
                 cmd.SetValue("", $"\"{exe}\" \"%1\"");
             }
-            foreach (var ext in new[] { ".epub", ".pdf", ".txt", ".mobi", ".azw3", ".yuyue" })
+            foreach (var ext in new[] { ".epub", ".pdf", ".txt", ".md", ".markdown", ".mobi", ".azw3", ".yuyue" })
             {
                 using var ek = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{ext}\OpenWithProgids");
                 ek.SetValue(progId, "", RegistryValueKind.String);
             }
-            _ownerWindow.ShowToast("已将 .epub / .pdf / .txt / .mobi / .azw3 / .yuyue 注册到 Windows 打开方式");
+            _ownerWindow.ShowToast("已将 .epub / .pdf / .txt / .md / .mobi / .azw3 / .yuyue 注册到 Windows 打开方式");
         }
         catch (Exception ex)
         {

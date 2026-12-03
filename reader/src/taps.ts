@@ -16,6 +16,9 @@ interface Down {
   t: number;
   sx: number;
   sy: number;
+  table: HTMLElement | null;
+  tsx: number;
+  tsy: number;
   type: string;
   moved: boolean;
 }
@@ -31,6 +34,55 @@ let lastStepTap: { sentence: number; x: number; y: number; at: number } | null =
 let isScrollAnimating: () => boolean = () => false;
 
 const now = (): number => (window.performance && performance.now ? performance.now() : Date.now());
+
+function scrollableTableOf(el: EventTarget | null): HTMLElement | null {
+  if (!el || !(el instanceof Element)) return null;
+  const wrap = el.closest('.yy-md-table-x, .yy-md-table-scroll') as HTMLElement | null;
+  if (!wrap) return null;
+  if (wrap.scrollWidth > wrap.clientWidth + 1 || wrap.scrollHeight > wrap.clientHeight + 1) return wrap;
+  return null;
+}
+
+/** Whether a scrollable Markdown table at viewport point (x, y) can consume a horizontal drag/wheel
+ *  of `dx` (positive = scroll right / swipe left; 0 = any horizontal scrollability). */
+export function canScrollTableAt(x: number, y: number, dx = 0): boolean {
+  const el = document.elementFromPoint(x, y);
+  const wrap = scrollableTableOf(el);
+  if (!wrap) return false;
+  const maxX = wrap.scrollWidth - wrap.clientWidth;
+  if (maxX <= 1) return false;
+  if (dx > 0) return wrap.scrollLeft < maxX - 1;
+  if (dx < 0) return wrap.scrollLeft > 1;
+  return true;
+}
+
+function onWheel(e: WheelEvent): void {
+  const wrap = scrollableTableOf(e.target);
+  if (!wrap) return;
+  const absX = Math.abs(e.deltaX);
+  const absY = Math.abs(e.deltaY);
+  if (absX > absY && absX > 0) {
+    const maxX = wrap.scrollWidth - wrap.clientWidth;
+    if (maxX > 1) {
+      const canConsume = (e.deltaX > 0 && wrap.scrollLeft < maxX - 1) || (e.deltaX < 0 && wrap.scrollLeft > 1);
+      if (canConsume) {
+        wrap.scrollLeft = Math.max(0, Math.min(maxX, wrap.scrollLeft + e.deltaX));
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }
+  } else if (absY > 0 && wrap.classList.contains('yy-md-table-scroll')) {
+    const maxY = wrap.scrollHeight - wrap.clientHeight;
+    if (maxY > 1) {
+      const canConsume = (e.deltaY > 0 && wrap.scrollTop < maxY - 1) || (e.deltaY < 0 && wrap.scrollTop > 1);
+      if (canConsume) {
+        wrap.scrollTop = Math.max(0, Math.min(maxY, wrap.scrollTop + e.deltaY));
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }
+  }
+}
 
 function hasSelection(): boolean {
   if (hasTouchSelection()) return true;
@@ -134,6 +186,7 @@ function onDown(e: PointerEvent): void {
     return;
   }
   if (e.button > 0 || hasSelection()) return;
+  const table = scrollableTableOf(e.target);
   down = {
     id: e.pointerId,
     x: e.clientX,
@@ -141,6 +194,9 @@ function onDown(e: PointerEvent): void {
     t: now(),
     sx: window.pageXOffset,
     sy: window.pageYOffset,
+    table,
+    tsx: table ? table.scrollLeft : 0,
+    tsy: table ? table.scrollTop : 0,
     type: e.pointerType || 'mouse',
     moved: false,
   };
@@ -174,7 +230,8 @@ function onUp(e: PointerEvent): void {
   const androidPaged = root.getAttribute('data-yy-android') === '1' && root.getAttribute('data-yy-mode') !== 'scrolled';
   const movedX = !androidPaged && Math.abs(window.pageXOffset - d.sx) > 4;
   const movedY = Math.abs(window.pageYOffset - d.sy) > 4;
-  if ((movedX || movedY) && !isScrollAnimating()) return;
+  const tableMoved = !!d.table && (Math.abs(d.table.scrollLeft - d.tsx) > 2 || Math.abs(d.table.scrollTop - d.tsy) > 2);
+  if (tableMoved || ((movedX || movedY) && !isScrollAnimating())) return;
 
   const target = e.target as Element | null;
   const hit = bubbleHit(target);
@@ -238,6 +295,7 @@ export function initTaps(c: HTMLElement, animating: () => boolean): void {
   document.addEventListener('pointermove', onMove, true);
   document.addEventListener('pointerup', onUp, true);
   document.addEventListener('pointercancel', onCancel, true);
+  document.addEventListener('wheel', onWheel, { passive: false, capture: true });
   document.addEventListener('click', stopLink, true);
   document.addEventListener('auxclick', stopLink, true);
   // A drag (of a link, a picture or selected text) is never a tap.

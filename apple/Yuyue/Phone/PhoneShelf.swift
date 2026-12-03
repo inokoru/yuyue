@@ -897,7 +897,7 @@ struct PhoneShelf: View {
             audiobookEmpty
         } else {
             let (symbol, text): (String, String) = if library.books.isEmpty {
-                ("books.vertical", String(localized: "书架是空的。点右上角的加号，导入 EPUB、PDF、MOBI、TXT"))
+                ("books.vertical", String(localized: "书架是空的。点右上角的加号，导入 EPUB、PDF、MOBI、TXT、MD"))
             } else if currentCollection != nil {
                 ("tray", String(localized: "这个合集里还没有书。长按一本书，点「加入合集」"))
             } else {

@@ -112,7 +112,7 @@ struct MacImportPopover: View {
                 symbol: "folder",
                 accent: false,
                 title: String(localized: "从文件导入…"),
-                detail: String(localized: "EPUB、PDF、TXT、MOBI、AZW3"),
+                detail: String(localized: "EPUB、PDF、TXT、MD、MOBI、AZW3"),
                 trailing: "⌘O",
                 chevron: false,
                 action: onImportLocal

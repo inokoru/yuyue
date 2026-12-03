@@ -174,6 +174,63 @@ function fitPictures(): void {
   }
 }
 
+/** Fits Markdown tables to the current column/viewport geometry:
+ *  - Narrow tables (including multi-page long tables) stay `overflow: visible` so CSS columns
+ *    paginate cleanly between `<tr>` rows.
+ *  - Wide tables get table-local horizontal scroll (`.yy-md-table-x`).
+ *  - Giant-row tables or wide+tall tables in paginated mode get 2D local scroll (`.yy-md-table-scroll`)
+ *    capped at column height so the rightmost column and very last line stay reachable. */
+function fitTables(): void {
+  const wraps = content.querySelectorAll('.yy-md-table-wrap');
+  if (!wraps.length) return;
+  const paginated = mode() === 'paginated';
+  const m = margin();
+  const cols = Math.max(1, parseInt(getComputedStyle(root).getPropertyValue('--yy-cols'), 10) || 1);
+  const colW = paginated ? Math.max(1, state.W / cols - 2 * m) : Math.max(1, state.W - 2 * m);
+  const colH = Math.max(120, state.H - topInset() - cssPx('--yy-bottom', 88));
+
+  for (let i = 0; i < wraps.length; i++) {
+    const wrap = wraps[i] as HTMLElement;
+    wrap.classList.remove('yy-md-table-x', 'yy-md-table-scroll');
+    const table = wrap.querySelector('table') as HTMLElement | null;
+    if (!table) continue;
+
+    // Measure per-row intrinsic width without multicolumn fragmentation skewing table.scrollWidth.
+    const availableW = Math.min(colW, wrap.clientWidth || colW);
+    const rows = table.querySelectorAll('tr');
+    let needsX = false;
+    let totalRowH = 0;
+    let hasGiantRow = false;
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r] as HTMLTableRowElement;
+      const cells = row.cells;
+      let rowW = 0;
+      let cellMaxH = row.offsetHeight;
+      for (let c = 0; c < cells.length; c++) {
+        const cell = cells[c] as HTMLElement;
+        rowW += cell.offsetWidth;
+        if (cell.scrollWidth > cell.clientWidth + 1) needsX = true;
+        if (cell.scrollHeight > cellMaxH) cellMaxH = cell.scrollHeight;
+      }
+      if (rowW > availableW + 1) needsX = true;
+      totalRowH += cellMaxH;
+      if (cellMaxH > colH - 2) hasGiantRow = true;
+    }
+    if (!paginated) {
+      if (needsX) wrap.classList.add('yy-md-table-x');
+      continue;
+    }
+
+    if (hasGiantRow) {
+      if (needsX) wrap.classList.add('yy-md-table-x', 'yy-md-table-scroll');
+      else wrap.classList.add('yy-md-table-scroll');
+    } else if (needsX) {
+      if (totalRowH > colH - 2) wrap.classList.add('yy-md-table-x', 'yy-md-table-scroll');
+      else wrap.classList.add('yy-md-table-x');
+    }
+  }
+}
+
 /** Measures the page box, counts pages, places the markers and computes the geometry. */
 export function measure(): void {
   forgetSteps();
@@ -188,6 +245,7 @@ export function measure(): void {
 
   if (mode() === 'paginated') {
     fitPictures();
+    fitTables();
     pagesEl.style.setProperty('display', 'none', 'important');
     const raw = scroller().scrollWidth; // forces layout
     const m = margin();
@@ -207,6 +265,7 @@ export function measure(): void {
     }
     state.pageCount = n;
   } else {
+    fitTables();
     setMarkers(0, W);
     const sh = continuous.end() - continuous.start();
     state.pageCount = Math.max(1, Math.ceil((sh - 1) / H));
@@ -518,18 +577,33 @@ export function scrollToSentence(s: number, animated: boolean, align: Align = 't
 }
 
 export function scrollToAnchor(id: string, animated: boolean, align: Align = 'third'): number {
-  if (!id) return -1;
-  let el = document.getElementById(id) || document.getElementsByName(id)[0];
-  if (!el && id.includes('%')) {
-    try {
-      const decoded = decodeURIComponent(id);
-      el = document.getElementById(decoded) || document.getElementsByName(decoded)[0];
-    } catch { /* An unescaped percent can be part of an EPUB identifier. */ }
-  }
+  const el = findAnchorElement(id);
   if (!el) return -1;
   const r = firstRectOf(el);
   if (!r) return -1;
   return scrollToRect(r, el, animated, align);
+}
+
+export function findAnchorElement(id: string): Element | null {
+  if (!id) return null;
+  let el = document.getElementById(id) || document.getElementsByName(id)[0] || null;
+  if (!el && id.includes('%')) {
+    try {
+      const decoded = decodeURIComponent(id);
+      el = document.getElementById(decoded) || document.getElementsByName(decoded)[0] || null;
+    } catch { /* An unescaped percent can be part of an EPUB identifier. */ }
+  }
+  return el;
+}
+
+/** First sentence index inside an anchor element, for pinning relayouts after `scrollToAnchor`. */
+export function anchorSentence(id: string): number | null {
+  const el = findAnchorElement(id);
+  if (!el) return null;
+  const direct = sentenceOf(el);
+  if (direct != null) return direct;
+  const inner = el.querySelector('.s');
+  return inner ? sentenceOf(inner) : null;
 }
 
 // ---------- reading-position anchors ----------
@@ -549,7 +623,15 @@ const skipText = (t: Node): boolean => {
   for (let p = t.parentNode as Element | null; p && p !== content; p = p.parentNode as Element | null) {
     const tag = p.nodeName;
     if (tag === 'RT' || tag === 'RP') return true;
-    if (p.classList && p.classList.contains('yy-noteref')) return true;
+    if (
+      p.classList
+      && (p.classList.contains('yy-noteref')
+        || p.classList.contains('yy-md-task')
+        || p.classList.contains('yy-md-img-fallback')
+        || p.classList.contains('yy-md-net-img'))
+    ) {
+      return true;
+    }
   }
   return false;
 };

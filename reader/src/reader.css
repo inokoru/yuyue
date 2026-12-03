@@ -1279,3 +1279,331 @@ html[data-yy-paper="kaminight"]:not([data-yy-eink="1"]) #yy-content .yy-bq-bu {
 html[data-yy-eink="1"] #yy-content .yy-bq-av { background: none; color: #000000; box-shadow: inset 0 0 0 1px #000000; }
 html[data-yy-eink="1"] #yy-content .yy-bq-nm b { color: #000000; }
 html[data-yy-eink="1"] #yy-content .yy-bq-bu { background: none; box-shadow: inset 0 0 0 1px #000000; }
+
+/* ---------- Markdown documents (body.yy-md) ----------
+   Scoped strictly to Markdown sections so EPUB/TXT layouts stay untouched. */
+body.yy-md #yy-content h1:not(.yy-t) {
+  font-size: calc(var(--yy-base) * 1.48);
+  font-weight: 650;
+  line-height: var(--yy-p-title-lh);
+  margin: 1.45em 0 .6em;
+}
+body.yy-md #yy-content h2 {
+  font-size: calc(var(--yy-base) * 1.28);
+  font-weight: 620;
+  line-height: var(--yy-p-title-lh);
+  margin: 1.35em 0 .52em;
+}
+body.yy-md #yy-content h3 {
+  font-size: calc(var(--yy-base) * 1.14);
+  font-weight: 600;
+  line-height: var(--yy-p-title-lh);
+  margin: 1.15em 0 .45em;
+}
+body.yy-md #yy-content h4 {
+  font-size: calc(var(--yy-base) * 1.05);
+  font-weight: 600;
+  line-height: var(--yy-p-title-lh);
+  margin: 1em 0 .38em;
+}
+body.yy-md #yy-content h5 {
+  font-size: calc(var(--yy-base) * .96);
+  font-weight: 600;
+  line-height: var(--yy-p-title-lh);
+  margin: .9em 0 .35em;
+}
+body.yy-md #yy-content h6 {
+  font-size: calc(var(--yy-base) * .9);
+  font-weight: 600;
+  line-height: var(--yy-p-title-lh);
+  color: var(--yy-p-ink-2);
+  margin: .85em 0 .32em;
+}
+body.yy-md #yy-content h1,
+body.yy-md #yy-content h2,
+body.yy-md #yy-content h3,
+body.yy-md #yy-content h4,
+body.yy-md #yy-content h5,
+body.yy-md #yy-content h6 {
+  text-indent: 0 !important;
+  -webkit-column-break-after: avoid;
+  break-after: avoid;
+}
+body.yy-md #yy-content hr {
+  border: 0;
+  border-top: 1px solid var(--yy-p-line);
+  margin: 1.4em 0;
+}
+body.yy-md #yy-content del {
+  text-decoration: line-through;
+  opacity: .78;
+}
+
+/* Exempt quotes, lists, code, tables and standalone image placeholders from novel first-line indent. */
+body.yy-md #yy-content blockquote,
+body.yy-md #yy-content blockquote p,
+body.yy-md #yy-content ul,
+body.yy-md #yy-content ol,
+body.yy-md #yy-content li,
+body.yy-md #yy-content li p,
+body.yy-md #yy-content table,
+body.yy-md #yy-content th,
+body.yy-md #yy-content td,
+body.yy-md #yy-content pre,
+body.yy-md #yy-content .yy-md-img-block {
+  text-indent: 0 !important;
+}
+
+body.yy-md #yy-content blockquote {
+  margin: .75em 0 var(--yy-ps-eff);
+  padding: .12em 0 .12em .95em;
+  border-left: 2.5px solid var(--yy-p-line);
+  color: var(--yy-p-ink-2);
+}
+body.yy-md #yy-content blockquote blockquote {
+  margin: .45em 0;
+}
+body.yy-md #yy-content blockquote p:last-child {
+  margin-bottom: 0 !important;
+}
+
+body.yy-md #yy-content ul,
+body.yy-md #yy-content ol {
+  margin: .4em 0 var(--yy-ps-eff);
+  padding-left: 1.55em;
+}
+body.yy-md #yy-content ul ul,
+body.yy-md #yy-content ul ol,
+body.yy-md #yy-content ol ul,
+body.yy-md #yy-content ol ol {
+  margin: .22em 0;
+}
+body.yy-md #yy-content li {
+  margin: .24em 0;
+}
+body.yy-md #yy-content li > p {
+  margin-bottom: .35em !important;
+}
+body.yy-md #yy-content li > p:last-child {
+  margin-bottom: 0 !important;
+}
+body.yy-md #yy-content li.yy-md-task-item {
+  list-style: none;
+}
+body.yy-md #yy-content .yy-md-task {
+  position: relative;
+  display: inline-block;
+  width: .92em;
+  height: .92em;
+  margin-right: .42em;
+  margin-left: -1.34em;
+  vertical-align: -.12em;
+  border: 1.4px solid color-mix(in srgb, var(--yy-p-ink) 45%, transparent);
+  border-radius: .22em;
+  box-sizing: border-box;
+  -webkit-user-select: none;
+  user-select: none;
+}
+body.yy-md #yy-content .yy-md-task[data-checked="1"] {
+  background-color: var(--yy-p-pa);
+  border-color: var(--yy-p-pa);
+}
+body.yy-md #yy-content .yy-md-task[data-checked="1"]::after {
+  content: "";
+  position: absolute;
+  left: .24em;
+  top: .08em;
+  width: .26em;
+  height: .5em;
+  border: solid var(--yy-p-bg);
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(42deg);
+}
+
+/* Inline and block code: monospace, wrapped visually on narrow screens, raw whitespace kept in DOM. */
+body.yy-md #yy-content :not(pre) > code {
+  font-family: var(--yy-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace) !important;
+  font-size: .88em;
+  padding: .08em .32em;
+  border-radius: .28em;
+  background-color: color-mix(in srgb, var(--yy-p-ink) 7%, transparent);
+  overflow-wrap: break-word;
+}
+body.yy-md #yy-content pre.yy-md-code {
+  margin: .75em 0 var(--yy-ps-eff);
+  padding: .75em .95em;
+  border-radius: 8px;
+  border: .5px solid var(--yy-p-line);
+  background-color: color-mix(in srgb, var(--yy-p-ink) 5%, transparent);
+  font-family: var(--yy-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace) !important;
+  font-size: calc(var(--yy-base) * .84) !important;
+  line-height: 1.55 !important;
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  -webkit-column-break-inside: auto;
+  break-inside: auto;
+}
+body.yy-md #yy-content pre.yy-md-code > code {
+  font-family: inherit !important;
+  font-size: inherit !important;
+  line-height: inherit !important;
+  background: transparent !important;
+  padding: 0;
+  border-radius: 0;
+}
+
+/* Tables: wrap cells first; paginate between rows for long narrow tables; enable table-local
+   horizontal scroll (.yy-md-table-x) or 2D scroll (.yy-md-table-scroll) when wide or giant-row. */
+body.yy-md #yy-content .yy-md-table-wrap {
+  display: block;
+  max-width: 100% !important;
+  margin: .8em 0 var(--yy-ps-eff);
+  overflow: visible;
+  -webkit-column-break-inside: auto;
+  break-inside: auto;
+}
+body.yy-md #yy-content .yy-md-table-wrap.yy-md-table-x {
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y !important;
+  -webkit-column-break-inside: avoid;
+  break-inside: avoid;
+}
+html[data-yy-mode="scrolled"] body.yy-md #yy-content .yy-md-table-wrap.yy-md-table-x {
+  overflow-y: visible !important;
+  max-height: none !important;
+}
+body.yy-md #yy-content .yy-md-table-wrap.yy-md-table-scroll {
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  max-height: var(--yy-colh) !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y !important;
+  -webkit-column-break-inside: avoid;
+  break-inside: avoid;
+}
+body.yy-md #yy-content .yy-md-table-wrap.yy-md-table-x.yy-md-table-scroll {
+  overflow: auto !important;
+}
+body.yy-md #yy-content .yy-md-table-wrap table {
+  border-collapse: collapse;
+  max-width: none !important;
+  width: 100%;
+  font-size: calc(var(--yy-base) * .88);
+  line-height: 1.55;
+  -webkit-column-break-inside: auto !important;
+  break-inside: auto !important;
+}
+body.yy-md #yy-content .yy-md-table-wrap.yy-md-table-x table {
+  width: auto;
+  min-width: 100%;
+}
+body.yy-md #yy-content .yy-md-table-wrap tr {
+  -webkit-column-break-inside: avoid;
+  break-inside: avoid;
+}
+body.yy-md #yy-content .yy-md-table-wrap th,
+body.yy-md #yy-content .yy-md-table-wrap td {
+  min-width: 4.2em;
+  max-width: 18em;
+  padding: .45em .65em;
+  border: .5px solid var(--yy-p-line);
+  vertical-align: top;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+body.yy-md #yy-content .yy-md-table-wrap thead th {
+  font-weight: 600;
+  background-color: color-mix(in srgb, var(--yy-p-ink) 5.5%, transparent);
+}
+body.yy-md #yy-content .yy-md-table-wrap.yy-md-table-scroll tr {
+  -webkit-column-break-inside: auto !important;
+  break-inside: auto !important;
+}
+
+/* Image fallback & offline network-image cards. */
+body.yy-md #yy-content .yy-md-img-fallback,
+body.yy-md #yy-content .yy-md-net-img {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .3em .6em;
+  padding: .42em .72em;
+  border-radius: 6px;
+  border: .5px solid var(--yy-p-line);
+  background-color: color-mix(in srgb, var(--yy-p-ink) 4%, transparent);
+  color: var(--yy-p-ink-2);
+  font-size: .86em;
+  line-height: 1.5;
+  text-indent: 0 !important;
+}
+body.yy-md #yy-content .yy-md-img-block .yy-md-img-fallback,
+body.yy-md #yy-content .yy-md-img-block .yy-md-net-img {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+}
+body.yy-md #yy-content .yy-md-net-img-link {
+  color: var(--yy-p-pa) !important;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+/* Dark papers: restore reader-owned Markdown surfaces over the publisher dark-mode reset. */
+html[data-yy-paper="dark"]:not([data-yy-eink="1"]) body.yy-md #yy-content blockquote,
+html[data-yy-paper="kaminight"]:not([data-yy-eink="1"]) body.yy-md #yy-content blockquote,
+html[data-yy-paper="dark"]:not([data-yy-eink="1"]) body.yy-md #yy-content h6,
+html[data-yy-paper="kaminight"]:not([data-yy-eink="1"]) body.yy-md #yy-content h6,
+html[data-yy-paper="dark"]:not([data-yy-eink="1"]) body.yy-md #yy-content .yy-md-img-fallback,
+html[data-yy-paper="kaminight"]:not([data-yy-eink="1"]) body.yy-md #yy-content .yy-md-img-fallback,
+html[data-yy-paper="dark"]:not([data-yy-eink="1"]) body.yy-md #yy-content .yy-md-net-img,
+html[data-yy-paper="kaminight"]:not([data-yy-eink="1"]) body.yy-md #yy-content .yy-md-net-img {
+  color: var(--yy-p-ink-2) !important;
+}
+html[data-yy-paper="dark"]:not([data-yy-eink="1"]) body.yy-md #yy-content :not(pre) > code,
+html[data-yy-paper="kaminight"]:not([data-yy-eink="1"]) body.yy-md #yy-content :not(pre) > code {
+  background-color: color-mix(in srgb, var(--yy-p-ink) 12%, transparent) !important;
+}
+html[data-yy-paper="dark"]:not([data-yy-eink="1"]) body.yy-md #yy-content pre.yy-md-code,
+html[data-yy-paper="kaminight"]:not([data-yy-eink="1"]) body.yy-md #yy-content pre.yy-md-code {
+  background-color: color-mix(in srgb, var(--yy-p-ink) 8%, transparent) !important;
+}
+html[data-yy-paper="dark"]:not([data-yy-eink="1"]) body.yy-md #yy-content .yy-md-table-wrap thead th,
+html[data-yy-paper="kaminight"]:not([data-yy-eink="1"]) body.yy-md #yy-content .yy-md-table-wrap thead th {
+  background-color: color-mix(in srgb, var(--yy-p-ink) 9%, transparent) !important;
+}
+html[data-yy-paper="dark"]:not([data-yy-eink="1"]) body.yy-md #yy-content .yy-md-img-fallback,
+html[data-yy-paper="kaminight"]:not([data-yy-eink="1"]) body.yy-md #yy-content .yy-md-img-fallback,
+html[data-yy-paper="dark"]:not([data-yy-eink="1"]) body.yy-md #yy-content .yy-md-net-img,
+html[data-yy-paper="kaminight"]:not([data-yy-eink="1"]) body.yy-md #yy-content .yy-md-net-img {
+  background-color: color-mix(in srgb, var(--yy-p-ink) 7%, transparent) !important;
+}
+html[data-yy-paper="dark"]:not([data-yy-eink="1"]) body.yy-md #yy-content .yy-md-task[data-checked="1"],
+html[data-yy-paper="kaminight"]:not([data-yy-eink="1"]) body.yy-md #yy-content .yy-md-task[data-checked="1"] {
+  background-color: var(--yy-p-pa) !important;
+  border-color: var(--yy-p-pa) !important;
+}
+
+/* E-ink monochrome overrides for Markdown elements. */
+html[data-yy-eink="1"] body.yy-md #yy-content pre.yy-md-code,
+html[data-yy-eink="1"] body.yy-md #yy-content :not(pre) > code,
+html[data-yy-eink="1"] body.yy-md #yy-content .yy-md-table-wrap thead th,
+html[data-yy-eink="1"] body.yy-md #yy-content .yy-md-img-fallback,
+html[data-yy-eink="1"] body.yy-md #yy-content .yy-md-net-img {
+  background-color: transparent !important;
+  border-color: #000000 !important;
+}
+html[data-yy-eink="1"] body.yy-md #yy-content .yy-md-task {
+  border-color: #000000 !important;
+}
+html[data-yy-eink="1"] body.yy-md #yy-content .yy-md-task[data-checked="1"] {
+  background-color: #000000 !important;
+  border-color: #000000 !important;
+}
+html[data-yy-eink="1"] body.yy-md #yy-content .yy-md-task[data-checked="1"]::after {
+  border-color: #FFFFFF !important;
+}

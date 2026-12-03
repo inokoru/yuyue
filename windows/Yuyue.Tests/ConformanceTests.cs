@@ -94,6 +94,8 @@ public sealed class ConformanceTests
                                 Assert.Equal(avail.GetBoolean(), book.Available);
                             if (exp.TryGetProperty("same_id_as", out var sameRef))
                                 Assert.Equal(vars[sameRef.GetString()!], book.Id);
+                            if (exp.TryGetProperty("exact_id", out var exactId))
+                                Assert.Equal(exactId.GetString()!, book.Id);
                             if (exp.TryGetProperty("title_contains", out var tc))
                                 Assert.Contains(tc.GetString()!, book.Title);
                         }
@@ -623,6 +625,7 @@ public sealed class ConformanceTests
     {
         "epub" => BookFormat.Epub,
         "txt" => BookFormat.Txt,
+        "markdown" => BookFormat.Markdown,
         "pdf" => BookFormat.Pdf,
         "mobi" => BookFormat.Mobi,
         "audio" => BookFormat.Audio,

@@ -1095,7 +1095,7 @@ struct PhoneGeneral: View {
                 VStack(alignment: .leading, spacing: YYUI.s(4)) {
                     Text("在「文件」中选择书籍，用语阅打开即可导入").font(YYUI.font(11.5)).foregroundStyle(YYColor.t1)
                     Text("文件会复制到书库，移动或删除原文件不受影响").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
-                    Text(verbatim: "EPUB  PDF  MOBI  AZW3  TXT").font(YYUI.font(9.5, design: .monospaced)).foregroundStyle(YYColor.t2)
+                    Text(verbatim: "EPUB  PDF  MOBI  AZW3  TXT  MD").font(YYUI.font(9.5, design: .monospaced)).foregroundStyle(YYColor.t2)
                         .padding(.top, YYUI.s(2))
                 }
                 .padding(.vertical, YYUI.s(10))

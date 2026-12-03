@@ -762,6 +762,7 @@ private extension BookFormat {
         switch self {
         case .epub: "EPUB"
         case .txt: "TXT"
+        case .markdown: "Markdown"
         case .pdf: "PDF"
         case .mobi: "Kindle"
         case .audio: String(localized: "有声书")

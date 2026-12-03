@@ -363,18 +363,29 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         var took = 0
         var missed = 0
         for (b in books.filter { it.available }) {
-            if (files.keys.any { it.startsWith(b.id + ".book.") }) continue
+            val isMd = b.format == uniffi.yuyue_core.BookFormat.MARKDOWN
+            val prefix = if (isMd) b.id + ".mdbook." else b.id + ".book."
+            if (files.keys.any { it.startsWith(prefix) }) continue
             coroutineContext.ensureActive()
             val path = runCatching { core.originalFile(b.id) }.getOrNull() ?: continue
-            runCatching { folder.upload("${b.id}.book.${File(path).extension}", File(path)) }
+            val ext = if (isMd) "md" else File(path).extension
+            runCatching { folder.upload("$prefix$ext", File(path)) }
         }
         val temp = File(context.cacheDir, "sync-${System.nanoTime()}").apply { mkdirs() }
         try {
             for (b in books.filter { !it.available }) {
-                val name = files.keys.firstOrNull { it.startsWith(b.id + ".book.") } ?: continue
+                val isMd = b.format == uniffi.yuyue_core.BookFormat.MARKDOWN
+                val name = if (isMd) {
+                    files.keys.firstOrNull { it.startsWith(b.id + ".mdbook.") }
+                        ?: files.keys.firstOrNull { it.startsWith(b.id + ".book.") }
+                } else {
+                    files.keys.firstOrNull { it.startsWith(b.id + ".book.") }
+                } ?: continue
                 coroutineContext.ensureActive()
-                // Named as the book is, so a TXT's title (taken from its file name) comes out the same.
-                val file = File(temp, b.title.replace(Regex("""[/\\:?*"<>|]"""), "-") + "." + name.substringAfterLast('.'))
+                // Named as the book is, so a TXT/Markdown title (taken from its file name) comes out the same.
+                val rawExt = name.substringAfterLast('.')
+                val ext = if (isMd && !rawExt.equals("md", ignoreCase = true) && !rawExt.equals("markdown", ignoreCase = true)) "md" else rawExt
+                val file = File(temp, b.title.replace(Regex("""[/\\:?*"<>|]"""), "-") + "." + ext)
                 runCatching {
                     folder.download(name, file)
                     library.importPath(file.path)

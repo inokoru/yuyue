@@ -152,7 +152,7 @@
                         Foreground="{ThemeResource YYText1Brush}"
                         HorizontalAlignment="Center" />
                     <TextBlock
-                        Text="支持 EPUB、PDF、TXT、MOBI、AZW3 与 M4B、MP3 有声书"
+                        Text="支持 EPUB、PDF、TXT、MD、MOBI、AZW3 与 M4B、MP3 有声书"
                         FontSize="12"
                         Foreground="{ThemeResource YYText2Brush}"
                         HorizontalAlignment="Center" />

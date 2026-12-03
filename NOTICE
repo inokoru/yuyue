@@ -20,7 +20,7 @@ Third-party components keep their own licences:
   aho-corasick, base64, crypto_box, flate2,
   getrandom, lewton, markup5ever_rcdom,
   ripemd                                      MIT / Apache-2.0
-  rars, rust-lzo1x                            MIT
+  rars, rust-lzo1x, pulldown-cmark            MIT
   foliate-js mobi.js (ported in mobi.rs,
     Copyright (c) 2022 John Factotum)         MIT
   zhconv (with OpenCC dictionaries)           GPL-2.0-or-later (OpenCC data Apache-2.0)

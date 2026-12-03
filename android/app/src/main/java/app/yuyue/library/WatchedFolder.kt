@@ -68,7 +68,12 @@ class WatchedFolder(private val context: Context) {
             }
             if (fresh.isNotEmpty()) {
                 val keysByUri = fresh.associate { it.first to it.second }
-                val job = library.importUrisJob(fresh.map { it.first }, folder = name, source = "other") { uri ->
+                val job = library.importUrisJob(
+                    fresh.map { it.first },
+                    folder = name,
+                    treeUri = tree,
+                    source = "other",
+                ) { uri ->
                     if (Prefs.shared.getString(TREE, null) != treeString) return@importUrisJob
                     val key = keysByUri[uri] ?: return@importUrisJob
                     if (seen.add(key)) Prefs.set(SEEN, seen.joinToString("\n"))
@@ -83,7 +88,7 @@ class WatchedFolder(private val context: Context) {
     }
 
     companion object {
-        val EXTENSIONS = setOf("epub", "azw3", "mobi", "azw", "pdf", "txt")
+        val EXTENSIONS = setOf("epub", "azw3", "mobi", "azw", "pdf", "txt", "md", "markdown")
         private const val TREE = "watch.tree"
         private const val NAME = "watch.name"
         private const val SEEN = "watch.seen"

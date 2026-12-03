@@ -61,7 +61,7 @@ public sealed partial class LibraryView
     private static string FormatImportError(Exception ex) => ex switch
     {
         CoreException.Protected => L10n.T("这本书有版权保护（DRM），打不开"),
-        CoreException.Unsupported => L10n.T("不支持这种文件，目前能打开 EPUB、PDF、MOBI、AZW3、TXT"),
+        CoreException.Unsupported => L10n.T("不支持这种文件，目前能打开 EPUB、PDF、MOBI、AZW3、TXT、MD"),
         CoreException.BadBook bad => FormatBadBookError(bad.detail),
         CoreException.NotFound => L10n.T("找不到这本书的文件，可能被移走或删掉了"),
         CoreException.Io io => string.IsNullOrWhiteSpace(io.detail) ? L10n.T("无法读取文件") : L10n.T($"出错了（{io.detail}）"),
@@ -111,14 +111,19 @@ public sealed partial class LibraryView
 
         var audioCandidates = new List<string>();
         var bookFiles = new List<string>();
+        var bookResourceDirs = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var seenBookFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var failures = new List<(string FileName, string Reason)>();
         string? snapshotPath = null;
 
-        void AddBookFile(string filePath)
+        void AddBookFile(string filePath, string? resourceDir = null)
         {
             if (seenBookFiles.Add(filePath))
+            {
                 bookFiles.Add(filePath);
+                if (!string.IsNullOrWhiteSpace(resourceDir))
+                    bookResourceDirs[filePath] = resourceDir;
+            }
         }
 
         foreach (var path in rawPaths)
@@ -147,14 +152,14 @@ public sealed partial class LibraryView
                         audioCandidates.Add(path);
                         foreach (var eb in dirEbooks)
                         {
-                            if (!string.Equals(Path.GetExtension(eb), ".txt", StringComparison.OrdinalIgnoreCase))
-                                AddBookFile(eb);
+                            if (Path.GetExtension(eb).ToLowerInvariant() is not (".txt" or ".md" or ".markdown"))
+                                AddBookFile(eb, path);
                         }
                     }
                     else if (dirEbooks.Count > 0)
                     {
                         foreach (var eb in dirEbooks)
-                            AddBookFile(eb);
+                            AddBookFile(eb, path);
                     }
                 }
                 catch (Exception ex)
@@ -205,7 +210,7 @@ public sealed partial class LibraryView
             }
             else
             {
-                ShowToast(L10n.T("未找到可导入的书籍或有声书（支持 EPUB / PDF / TXT / MOBI / 有声书 / .yuyue 快照）"));
+                ShowToast(L10n.T("未找到可导入的书籍或有声书（支持 EPUB / PDF / TXT / MD / MOBI / 有声书 / .yuyue 快照）"));
             }
             return;
         }
@@ -285,6 +290,7 @@ public sealed partial class LibraryView
         _importCardAutoHideTimer?.Stop();
         BookSummary? firstImported = null;
         BookSummary? firstExisted = null;
+        string? firstImportNotice = null;
         int newlyImported = 0;
         int alreadyExisted = 0;
 
@@ -296,7 +302,17 @@ public sealed partial class LibraryView
             {
                 // Archive entries must be copied into the library before their scratch files go away.
                 bool link = linkSource && !bookFiles[i].StartsWith(archiveScratch + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-                var imported = await _library.ImportBookWithExtrasAsync(bookFiles[i], linkSource: link);
+                bookResourceDirs.TryGetValue(bookFiles[i], out string? resDir);
+                var imported = await _library.ImportBookWithExtrasAsync(bookFiles[i], linkSource: link, resourceDir: resDir);
+                if (firstImportNotice is null)
+                {
+                    var notice = _library.TakeImportNotice(imported.Id);
+                    if (!string.IsNullOrWhiteSpace(notice)) firstImportNotice = notice;
+                }
+                else
+                {
+                    _ = _library.TakeImportNotice(imported.Id);
+                }
                 bool existed = !existingIds.Add(imported.Id);
                 if (!string.IsNullOrWhiteSpace(targetCollectionId))
                 {
@@ -333,6 +349,8 @@ public sealed partial class LibraryView
 
         var revealBook = firstImported ?? firstExisted;
         RenderImportProgressCard(rows, done: bookFiles.Count, total: bookFiles.Count, newlyImported, alreadyExisted, failures.Count, targetColName, targetCollectionId, revealBook, finished: true);
+        if (!string.IsNullOrWhiteSpace(firstImportNotice))
+            ShowToast(L10n.T(firstImportNotice));
 
         if (openFirst && firstImported is not null)
             TryOpenBook(firstImported);
@@ -594,8 +612,8 @@ public sealed partial class LibraryView
         try
         {
             var files = await NativePickerHelper.PickMultipleFilesAsync(_ownerWindow, linkSource
-                ? [".epub", ".pdf", ".txt", ".mobi", ".azw3", ".azw", ".prc"]
-                : [".epub", ".pdf", ".txt", ".mobi", ".azw3", ".azw", ".prc", ".mp3", ".m4b", ".m4a", ".zip"]);
+                ? LibraryService.SupportedExtensions
+                : [.. LibraryService.SupportedExtensions, ".mp3", ".m4b", ".m4a", ".zip"]);
             if (files.Count > 0)
                 await ImportPathsAsync(files, openFirst: false, targetCollectionId: ActiveCollectionId, linkSource: linkSource);
         }

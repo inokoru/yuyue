@@ -203,6 +203,7 @@ object AirTraffic {
         return when (key) {
             "epub" -> "epub"
             "txt", "text" -> "txt"
+            "md", "markdown" -> "markdown"
             "pdf" -> "pdf"
             "mobi", "azw", "prc" -> "mobi"
             "azw3", "kf8" -> "azw3"
@@ -216,6 +217,7 @@ object AirTraffic {
         return when (key) {
             "epub" -> "epub"
             "txt", "text" -> "txt"
+            "md", "markdown" -> "markdown"
             "pdf" -> "pdf"
             "mobi", "azw", "prc" -> "mobi"
             "azw3", "kf8" -> "azw3"
@@ -231,6 +233,7 @@ object AirTraffic {
         return when (format) {
             BookFormat.EPUB -> "epub"
             BookFormat.TXT -> "txt"
+            BookFormat.MARKDOWN -> "markdown"
             BookFormat.PDF -> "pdf"
             BookFormat.MOBI -> "mobi"
             BookFormat.AUDIO -> "audio"

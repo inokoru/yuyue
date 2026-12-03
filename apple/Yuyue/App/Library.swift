@@ -595,11 +595,11 @@ final class Library {
     }
 
     /// What 导入 can pick: books, or a folder of them.
-    static let importTypes: [UTType] = [.epub, .yuyueSnapshot, .pdf, .plainText, .folder, .audio, .zip] + ["mobi", "azw3", "azw", "prc", "aax", "aa"].compactMap { UTType(filenameExtension: $0) }
+    static let importTypes: [UTType] = [.epub, .yuyueSnapshot, .pdf, .plainText, .folder, .audio, .zip] + ["md", "markdown", "mobi", "azw3", "azw", "prc", "aax", "aa"].compactMap { UTType(filenameExtension: $0) }
 
     /// Imports the files, into the collection when given; `folder` names the watched folder
-    /// they came from.
-    func importFiles(_ urls: [URL], into collection: String? = nil, from folder: String? = nil, source: String = "file_picker") async {
+    /// they came from; `resourceDir` authorizes relative local resources (e.g. Markdown images).
+    func importFiles(_ urls: [URL], into collection: String? = nil, from folder: String? = nil, resourceDir: URL? = nil, source: String = "file_picker") async {
         importing += 1
         defer { importing -= 1 }
         // A folder of books brings in each of them.
@@ -653,9 +653,13 @@ final class Library {
                 Task { for files in recordings { await importRecording(files, source: source) } }
             }
         }
-        let urls = rest.flatMap(Self.booksInside) + archivedBooks
+        let entries: [(url: URL, resourceDir: URL?)] =
+            rest.flatMap { Self.booksInside($0, fallbackDir: resourceDir) }
+            + archivedBooks.map { (url: $0, resourceDir: $0.deletingLastPathComponent()) }
+        let urls = entries.map(\.url)
         var failures = archiveFailures.map { "\($0.name)：\($0.reason)" }
         var imported: [BookSummary] = []
+        var importNotices: [String] = []
         #if os(iOS)
         var alreadyExisted = 0
         #endif
@@ -679,7 +683,8 @@ final class Library {
         }
         #endif
         var had = Set(books.map(\.id))
-        for url in urls {
+        for entry in entries {
+            let url = entry.url
             if url.pathExtension.lowercased() == Snapshots.fileExtension {
                 openedSnapshot = url
                 continue
@@ -688,7 +693,15 @@ final class Library {
             setImport(row, .reading)
             let scoped = url.startAccessingSecurityScopedResource()
             do {
-                let book = try await Self.importBook(core, path: url.path(percentEncoded: false))
+                let book = try await Self.importBook(
+                    core,
+                    path: url.path(percentEncoded: false),
+                    resourceDir: entry.resourceDir?.path(percentEncoded: false)
+                )
+                if let notice = core.takeImportNotice(bookId: book.id), !notice.isEmpty,
+                   !importNotices.contains(notice) {
+                    importNotices.append(notice)
+                }
                 if !had.insert(book.id).inserted {
                     setImport(row, .already(book.id))
                     #if os(iOS)
@@ -715,6 +728,9 @@ final class Library {
         reload()
         #if os(macOS)
         foldImports()
+        if let firstNotice = importNotices.first {
+            note(icon: "doc.text", firstNotice, "")
+        }
         #else
         if !imported.isEmpty || failures.isEmpty {
             for archive in unpackedArchives { Self.removeInboxCopy(archive) }
@@ -730,11 +746,13 @@ final class Library {
         } else if !imported.isEmpty {
             let first = imported[0]
             let title = folder != nil ? String(localized: "导入了 \(imported.count) 本") : imported.count == 1 ? String(localized: "已导入《\(first.title)》") : String(localized: "已导入 \(imported.count) 本书")
-            let detail = existingSummary ?? folder.map { String(localized: "来自“\($0)”文件夹") } ?? String(localized: "在书架最前面")
+            let detail = importNotices.first ?? existingSummary ?? folder.map { String(localized: "来自“\($0)”文件夹") } ?? String(localized: "在书架最前面")
             show(Toast(icon: folder != nil ? "folder" : "plus", title: title, detail: detail) { [weak self] in
                 for book in imported { try? self?.core.deleteBook(id: book.id) }
                 self?.reload()
             })
+        } else if let firstNotice = importNotices.first {
+            note(icon: "doc.text", firstNotice, "")
         } else if let existingSummary {
             note(icon: "checkmark", existingSummary, "")
         }
@@ -766,7 +784,7 @@ final class Library {
                 let all = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants])?
                     .compactMap { $0 as? URL } ?? []
                 let audio = all.filter(isAudio)
-                if !audio.isEmpty, !all.contains(where: { ["epub", "azw3", "mobi", "pdf", "txt"].contains($0.pathExtension.lowercased()) }) {
+                if !audio.isEmpty, !all.contains(where: { ["epub", "azw3", "mobi", "pdf", "txt", "md", "markdown"].contains($0.pathExtension.lowercased()) }) {
                     books.append(audio)
                 } else {
                     rest.append(url)
@@ -895,17 +913,20 @@ final class Library {
         pendingRecording = nil
     }
 
-    /// The books in a folder, all the way down.
-    nonisolated private static func booksInside(_ url: URL) -> [URL] {
+    /// The books in a folder, all the way down. Files coming from a selected/dropped folder
+    /// carry that folder as `resourceDir` so Markdown relative images can be safely embedded.
+    nonisolated private static func booksInside(_ url: URL, fallbackDir: URL?) -> [(url: URL, resourceDir: URL?)] {
         let fm = FileManager.default
-        let books: Set<String> = ["epub", "azw3", "mobi", "azw", "prc", "pdf", "txt"]
+        let books: Set<String> = ["epub", "azw3", "mobi", "azw", "prc", "pdf", "txt", "md", "markdown"]
         guard url.hasDirectoryPath,
               let top = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: .skipsHiddenFiles),
               !top.isEmpty,
               let all = fm.enumerator(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants])
-        else { return [url] }
+        else { return [(url: url, resourceDir: fallbackDir)] }
         let found = all.compactMap { $0 as? URL }.filter { books.contains($0.pathExtension.lowercased()) }
-        return found.isEmpty ? [url] : found.sorted { $0.path < $1.path }
+        return found.isEmpty
+            ? [(url: url, resourceDir: fallbackDir)]
+            : found.sorted { $0.path < $1.path }.map { (url: $0, resourceDir: url) }
     }
 
     private func setImport(_ id: UUID?, _ state: ImportFile.State) {
@@ -986,6 +1007,9 @@ final class Library {
             fallbackAuthors: fallbackAuthors,
             fallbackCover: cover
         )
+        if let notice = core.takeImportNotice(bookId: book.id), !notice.isEmpty {
+            note(icon: "doc.text", notice, "")
+        }
         if let collection { try? core.setInCollection(collection: collection, book: book.id, inside: true) }
         if !had.contains(book.id) {
             AirTraffic.trackBookImported(
@@ -1033,6 +1057,7 @@ final class Library {
     @concurrent nonisolated static func importBook(
         _ core: YuyueCore,
         path: String,
+        resourceDir: String? = nil,
         fallbackTitle: String? = nil,
         fallbackAuthors: [String] = [],
         fallbackCover: Data? = nil
@@ -1042,7 +1067,11 @@ final class Library {
         }
         let url = URL(filePath: path)
         let stem = url.deletingPathExtension().lastPathComponent
-        var book = try core.importBook(path: path)
+        var book = if let resourceDir {
+            try core.importBookInDir(path: path, resourceDir: resourceDir)
+        } else {
+            try core.importBook(path: path)
+        }
         if book.format == .pdf {
             guard book.readMinutes == 0 else { return book }
             // The core keeps a PDF as it is; the system's viewer says what is in it.
@@ -1091,7 +1120,7 @@ final class Library {
         if let lost = offline(error) { return lost }
         guard let error = error as? CoreError else { return error.localizedDescription }
         switch error {
-        case .Unsupported: return String(localized: "不支持这种文件，目前能打开 EPUB、PDF、MOBI、AZW3、TXT")
+        case .Unsupported: return String(localized: "不支持这种文件，目前能打开 EPUB、PDF、MOBI、AZW3、TXT、MD")
         case .Protected: return String(localized: "这本书有版权保护（DRM），打不开")
         case .BadBook(let message) where message == "empty": return String(localized: "这个文件是空的，里面没有内容")
         case .BadBook(let message) where message.lowercased().contains("password"): return String(localized: "这个压缩包设了密码，打不开")

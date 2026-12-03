@@ -379,7 +379,7 @@ nonisolated private final class RemoteDelegate: NSObject, URLSessionTaskDelegate
 
 /// The kinds of file the shelf takes, and what servers call them.
 nonisolated enum RemoteFormats {
-    static let extensions = ["epub", "azw3", "mobi", "azw", "pdf", "txt"]
+    static let extensions = ["epub", "azw3", "mobi", "azw", "pdf", "txt", "md", "markdown"]
     /// A recording's files, for OPDS and 边下边听.
     static let audio = ["mp3", "m4a", "m4b", "aac", "flac", "wav", "ogg", "opus"]
     /// Best first, when a book comes in more than one: e-books ahead of audio.
@@ -390,6 +390,8 @@ nonisolated enum RemoteFormats {
         ("application/x-mobipocket-ebook", "mobi"),
         ("application/pdf", "pdf"),
         ("text/plain", "txt"),
+        ("text/markdown", "md"),
+        ("text/x-markdown", "md"),
         ("audio/x-m4b", "m4b"),
         ("audio/m4b", "m4b"),
         ("audio/mp4b", "m4b"),
@@ -440,9 +442,11 @@ nonisolated enum RemoteFormats {
             return index
         }
         if t.isEmpty || t == "application/octet-stream" || t.hasPrefix("audio/"),
-           let urlExt = pathExt(href),
-           let index = types.firstIndex(where: { $0.1 == urlExt }) {
-            return index
+           let urlExt = pathExt(href) {
+            let normalized = urlExt == "markdown" ? "md" : urlExt
+            if let index = types.firstIndex(where: { $0.1 == normalized }) {
+                return index
+            }
         }
         return nil
     }

@@ -381,15 +381,16 @@ public sealed class SyncService
             foreach (var book in eligibleBooks)
             {
                 if (!book.Available || book.Record) continue;
-                string prefix = book.Id + ".book.";
+                bool isMd = book.Format == BookFormat.Markdown;
+                string prefix = isMd ? book.Id + ".mdbook." : book.Id + ".book.";
                 if (remoteFiles.Keys.Any(k => k.StartsWith(prefix, StringComparison.Ordinal))) continue;
                 try
                 {
                     var orig = _library.Core.OriginalFile(book.Id);
                     if (File.Exists(orig))
                     {
-                        var ext = Path.GetExtension(orig).TrimStart('.');
-                        await folder.UploadFileAsync($"{book.Id}.book.{ext}", orig);
+                        var ext = isMd ? "md" : Path.GetExtension(orig).TrimStart('.');
+                        await folder.UploadFileAsync($"{prefix}{ext}", orig);
                     }
                 }
                 catch { /* try next round */ }
@@ -402,12 +403,18 @@ public sealed class SyncService
                 foreach (var book in eligibleBooks)
                 {
                     if (book.Available || book.Record) continue;
-                    string prefix = book.Id + ".book.";
-                    var remoteName = remoteFiles.Keys.FirstOrDefault(k => k.StartsWith(prefix, StringComparison.Ordinal));
+                    bool isMd = book.Format == BookFormat.Markdown;
+                    string? remoteName = isMd
+                        ? remoteFiles.Keys.FirstOrDefault(k => k.StartsWith(book.Id + ".mdbook.", StringComparison.Ordinal))
+                          ?? remoteFiles.Keys.FirstOrDefault(k => k.StartsWith(book.Id + ".book.", StringComparison.Ordinal))
+                        : remoteFiles.Keys.FirstOrDefault(k => k.StartsWith(book.Id + ".book.", StringComparison.Ordinal));
                     if (remoteName is null) continue;
                     try
                     {
-                        var ext = Path.GetExtension(remoteName);
+                        var rawExt = Path.GetExtension(remoteName);
+                        var ext = isMd && !rawExt.Equals(".md", StringComparison.OrdinalIgnoreCase) && !rawExt.Equals(".markdown", StringComparison.OrdinalIgnoreCase)
+                            ? ".md"
+                            : rawExt;
                         var safeTitle = SanitizeFileName(book.Title);
                         var dest = Path.Combine(tempDir, safeTitle + ext);
                         await folder.DownloadFileAsync(remoteName, dest);

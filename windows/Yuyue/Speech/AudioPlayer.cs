@@ -1540,7 +1540,19 @@ public sealed class AudioPlayer : IDisposable
         _sentences = sentences;
         if (_sentences.Count == 0) return;
 
-        _currentIndex = Math.Clamp(startIndex, 0, _sentences.Count - 1);
+        int clamped = Math.Clamp(startIndex, 0, _sentences.Count - 1);
+        int speakable = -1;
+        for (int i = clamped; i < _sentences.Count; i++)
+        {
+            if (!string.IsNullOrWhiteSpace(_sentences[i]))
+            {
+                speakable = i;
+                break;
+            }
+        }
+        if (speakable < 0) return;
+
+        _currentIndex = speakable;
         _playing = true;
         _sleepLastTickUtc = DateTime.UtcNow;
         NotifyPlayingState(true);

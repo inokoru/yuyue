@@ -327,12 +327,14 @@ class Library(private val context: Context) {
         uris: List<Uri>,
         collection: String? = null,
         folder: String? = null,
+        treeUri: Uri? = null,
         source: String = "other",
         onHandled: ((Uri) -> Unit)? = null,
     ): Job = scope.launch {
         importing++
         val failures = mutableListOf<String>()
         val imported = mutableListOf<BookSummary>()
+        val importNotices = mutableListOf<String>()
         var alreadyExisted = 0
         var hasArchiveBooks = false
         // Sound files picked together are one 有声书; an M4B is one on its own.
@@ -344,6 +346,9 @@ class Library(private val context: Context) {
         suspend fun addBook(name: String, had: MutableSet<String>, read: () -> BookSummary): Boolean {
             return try {
                 val book = withContext(Dispatchers.IO) { read() }
+                core.takeImportNotice(book.id)?.takeIf { it.isNotBlank() }?.let { msg ->
+                    if (msg !in importNotices) importNotices += msg
+                }
                 if (had.add(book.id)) {
                     imported += book
                     if (collection != null) runCatching { core.setInCollection(collection, book.id, true) }
@@ -419,7 +424,7 @@ class Library(private val context: Context) {
                     }
                     continue
                 }
-                if (addBook(name, had) { importOne(uri, name) }) onHandled?.invoke(uri)
+                if (addBook(name, had) { importOne(uri, name, treeUri) }) onHandled?.invoke(uri)
                 reload()
             }
         } finally {
@@ -439,12 +444,13 @@ class Library(private val context: Context) {
                     imported.size == 1 -> t("已导入《%@》", first.title)
                     else -> t("已导入 %lld 本书", imported.size)
                 }
-                val detail = existingSummary ?: folder?.let { t("来自“%@”文件夹", it) } ?: t("在书架最前面")
+                val detail = importNotices.firstOrNull() ?: existingSummary ?: folder?.let { t("来自“%@”文件夹", it) } ?: t("在书架最前面")
                 show(Toast(if (folder != null) Toast.Icon.Folder else Toast.Icon.Add, title, detail) {
                     for (b in imported) runCatching { core.deleteBook(b.id) }
                     reload()
                 })
             }
+            importNotices.isNotEmpty() -> note(Toast.Icon.Check, importNotices.first(), "")
             alreadyExisted > 0 -> note(Toast.Icon.Check, existingSummary ?: t("书库中已存在此书，已自动跳过"), "")
         }
         // Recordings after the books: their sheet waits on the reader, and the books
@@ -545,11 +551,28 @@ class Library(private val context: Context) {
         pendingRecording = null
     }
 
-    /** Copies the picked file next to the library (the core reads paths) and imports it. */
-    private fun importOne(uri: Uri, name: String): BookSummary {
+    /** Consumes any one-shot core import notice (e.g. legacy TXT Markdown coexistence) and shows a toast. */
+    fun consumeImportNotice(bookId: String) {
+        core.takeImportNotice(bookId)?.takeIf { it.isNotBlank() }?.let { msg ->
+            note(Toast.Icon.Check, msg, "")
+        }
+    }
+
+    /** Copies the picked file next to the library (the core reads paths) and imports it.
+     *  When `treeUri` is non-null (an explicitly authorized watched folder) and the file is Markdown,
+     *  also stages relative raster images inside that folder so `importBookInDir` can embed them safely. */
+    private fun importOne(uri: Uri, name: String, treeUri: Uri? = null): BookSummary {
         val tmp = File(context.cacheDir, "import-${UUID.randomUUID()}").apply { mkdirs() }
-        val file = File(tmp, name.replace('/', '-'))
+        val safeName = name.replace('/', '-')
         try {
+            val isMd = safeName.endsWith(".md", ignoreCase = true) || safeName.endsWith(".markdown", ignoreCase = true)
+            if (isMd && treeUri != null) {
+                val staged = stageMarkdownFromTree(uri, safeName, treeUri, tmp)
+                if (staged != null) {
+                    return importPath(staged.path, resourceDir = tmp.path)
+                }
+            }
+            val file = File(tmp, safeName)
             context.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
                 ?: throw CoreException.NotFound(name)
             return importPath(file.path)
@@ -558,8 +581,66 @@ class Library(private val context: Context) {
         }
     }
 
+    private fun stageMarkdownFromTree(targetUri: Uri, fallbackName: String, treeUri: Uri, outRoot: File): File? {
+        val root = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, treeUri) ?: return null
+        val imageExts = setOf("png", "jpg", "jpeg", "webp")
+        val maxSingleBytes = 10L * 1024L * 1024L
+        val maxTotalBytes = 50L * 1024L * 1024L
+        var totalBytes = 0L
+        var targetFile: File? = null
+
+        fun walk(dir: androidx.documentfile.provider.DocumentFile, relDir: File, depth: Int) {
+            if (depth > 5) return
+            for (entry in dir.listFiles()) {
+                val n = entry.name ?: continue
+                if (n.startsWith(".") || n.contains('/') || n.contains('\\')) continue
+                if (entry.isDirectory) {
+                    walk(entry, File(relDir, n), depth + 1)
+                    continue
+                }
+                if (entry.uri == targetUri) {
+                    val dest = File(relDir, n)
+                    dest.parentFile?.mkdirs()
+                    context.contentResolver.openInputStream(entry.uri)?.use { input ->
+                        dest.outputStream().use { input.copyTo(it) }
+                    }
+                    targetFile = dest
+                    continue
+                }
+                val ext = n.substringAfterLast('.', "").lowercase()
+                if (ext !in imageExts) continue
+                val size = entry.length()
+                if (size <= 0L || size > maxSingleBytes || totalBytes + size > maxTotalBytes) continue
+                val dest = File(relDir, n)
+                dest.parentFile?.mkdirs()
+                runCatching {
+                    context.contentResolver.openInputStream(entry.uri)?.use { input ->
+                        dest.outputStream().use { input.copyTo(it) }
+                    }
+                    totalBytes += dest.length()
+                }
+            }
+        }
+
+        walk(root, outRoot, 0)
+        if (targetFile == null) {
+            val dest = File(outRoot, fallbackName)
+            context.contentResolver.openInputStream(targetUri)?.use { input ->
+                dest.outputStream().use { input.copyTo(it) }
+            } ?: return null
+            targetFile = dest
+        }
+        return targetFile
+    }
+
     /** A file already on disk (Wi‑Fi 传书, 远程书库, a watched folder): into the library, or why not. */
-    fun importPath(path: String, title: String? = null, author: String? = null, cover: ByteArray? = null): BookSummary {
+    fun importPath(
+        path: String,
+        title: String? = null,
+        author: String? = null,
+        cover: ByteArray? = null,
+        resourceDir: String? = null,
+    ): BookSummary {
         val file = File(path)
         val stem = file.nameWithoutExtension
         val cleanTitle = title?.trim()?.takeIf { it.isNotEmpty() }
@@ -580,7 +661,7 @@ class Library(private val context: Context) {
             }
             return core.importAudiobook(audio)
         }
-        var book = core.importBook(path)
+        var book = if (resourceDir != null) core.importBookInDir(path, resourceDir) else core.importBook(path)
         if (book.format == BookFormat.PDF) {
             if (book.readMinutes != 0u) return book
             // The core keeps a PDF as it is; the system's renderer says what is in it.
@@ -606,10 +687,18 @@ class Library(private val context: Context) {
     }
 
     private fun displayName(uri: Uri): String {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() }?.let { return it }
+        val raw = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } else null
+        } ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "book"
+        val dot = raw.lastIndexOf('.')
+        val hasExt = dot > 0 && dot < raw.lastIndex
+        if (!hasExt) {
+            val mime = context.contentResolver.getType(uri)?.substringBefore(';')?.trim()?.lowercase()
+            if (mime == "text/markdown" || mime == "text/x-markdown") {
+                return "$raw.md"
+            }
         }
-        return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "book"
+        return raw
     }
 
     fun originalFile(book: BookSummary): File? =
@@ -628,7 +717,7 @@ class Library(private val context: Context) {
         fun message(e: Throwable): String = when (e) {
             is PdfInfoReader.Locked -> t("这个 PDF 设了密码，打不开")
             is PdfInfoReader.Unreadable -> t("这个 PDF 读不出来")
-            is CoreException.Unsupported -> t("不支持这种文件，目前能打开 EPUB、PDF、MOBI、AZW3 和 TXT")
+            is CoreException.Unsupported -> t("不支持这种文件，目前能打开 EPUB、PDF、MOBI、AZW3、TXT 和 MD")
             is CoreException.Protected -> t("这本书有版权保护（DRM），打不开")
             is CoreException.BadBook -> when {
                 e.detail == "empty" -> t("这个文件是空的，里面没有内容")

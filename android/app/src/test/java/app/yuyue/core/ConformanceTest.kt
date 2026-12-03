@@ -130,6 +130,7 @@ class ConformanceTest {
                             (exp["format"] as? String)?.let { assertEquals(ctx, parseFormat(it), book.format) }
                             (exp["available"] as? Boolean)?.let { assertEquals(ctx, it, book.available) }
                             (exp["same_id_as"] as? String)?.let { assertEquals(ctx, vars.getValue(it), book.id) }
+                            (exp["exact_id"] as? String)?.let { assertEquals(ctx, it, book.id) }
                             (exp["title_contains"] as? String)?.let { assertTrue(ctx, book.title.contains(it)) }
                         }
                     }
@@ -498,6 +499,7 @@ class ConformanceTest {
     private fun parseFormat(s: String) = when (s) {
         "epub" -> BookFormat.EPUB
         "txt" -> BookFormat.TXT
+        "markdown" -> BookFormat.MARKDOWN
         "pdf" -> BookFormat.PDF
         "mobi" -> BookFormat.MOBI
         "audio" -> BookFormat.AUDIO

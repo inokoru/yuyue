@@ -347,7 +347,7 @@ public sealed class WifiTransferService : IDisposable
             .Replace("{{lang}}", en ? "en" : "zh-Hans")
             .Replace("{{title}}", en ? "Yuyue · Wi-Fi Transfer" : "语阅 · Wi‑Fi 传书")
             .Replace("{{heading}}", en ? $"Send books to {dev}" : $"传书到「{dev}」")
-            .Replace("{{formats}}", en ? "EPUB, PDF, TXT, MOBI, AZW3, M4B, MP3. Added straight to your shelf." : "EPUB、PDF、TXT、MOBI、AZW3、M4B、MP3。传完直接放进书架。")
+            .Replace("{{formats}}", en ? "EPUB, PDF, TXT, MD, MOBI, AZW3, M4B, MP3. Added straight to your shelf." : "EPUB、PDF、TXT、MD、MOBI、AZW3、M4B、MP3。传完直接放进书架。")
             .Replace("{{drop}}", en ? "Drop books here, or click to choose files" : "把书拖到这里，或者点这里选文件")
             .Replace("{{many}}", en ? "You can pick several files at once" : "一次可以放很多本")
             .Replace("{{sending}}", en ? "Sending" : "正在传")

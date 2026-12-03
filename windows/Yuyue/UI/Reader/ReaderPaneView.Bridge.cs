@@ -118,6 +118,7 @@ public sealed partial class ReaderPaneView
         UpdateHeaderAndStatus();
         _pager.OpenSection(section, forceReload, joinAtEnd: _pendingEndOfSection, continuousCarry: continuousCarry);
         // Rebuilding the whole TOC tree here froze the UI on large books. Just move the current mark.
+        SyncPinnedTocOnLocationChanged();
         if (_leftPaneOpen && _leftPaneTab == "toc") UpdateTocCurrentHighlight();
     }
 
@@ -611,6 +612,7 @@ public sealed partial class ReaderPaneView
                 case "page":
                     _currentPage = Math.Max(0, msg.Page ?? 0);
                     _currentSentence = _layout?.FirstSentenceOn(_currentPage) ?? _currentSentence;
+                    SyncPinnedTocOnLocationChanged();
                     if (_autoTurnTargetPage == _currentPage)
                     {
                         _autoTurnTargetPage = null;
@@ -625,6 +627,7 @@ public sealed partial class ReaderPaneView
                         }
                     }
                     UpdateHeaderAndStatus();
+                    if (_leftPaneOpen && _leftPaneTab == "toc") UpdateTocCurrentHighlight();
                     SaveCurrentProgress();
                     break;
 
@@ -640,8 +643,9 @@ public sealed partial class ReaderPaneView
                         else if (msg.Progress is double sp2)
                             _currentPage = Math.Clamp((int)Math.Round(sp2 * Math.Max(0, _layout.PageCount - 1)), 0, Math.Max(0, _layout.PageCount - 1));
                     }
-
+                    SyncPinnedTocOnLocationChanged();
                     UpdateHeaderAndStatus();
+                    if (_leftPaneOpen && _leftPaneTab == "toc") UpdateTocCurrentHighlight();
                     SaveCurrentProgress();
                     if (_settings.Mode == LayoutMode.Scrolled
                         && _library.NextSection(_bookId, _currentSection) is null

@@ -24,7 +24,7 @@ schema_version: 1
 features:
   # ==================== 一、读书 ====================
   - id: reading.import.formats
-    title: 多格式导入（EPUB / TXT / PDF / MOBI / ZIP 小说合集）与去重
+    title: 多格式导入（EPUB / TXT / Markdown / PDF / MOBI / ZIP 小说合集）与去重
     owner_layer: core+native
     testing_ref: 一.2-4
     platforms:
@@ -34,6 +34,8 @@ features:
           - rust:yuyue-core/src/book.rs::imports_an_epub
           - rust:yuyue-core/src/book_archive.rs::imports_nested_books_from_zip_with_normal_deduplication
           - rust:yuyue-core/src/api.rs::imports_a_pdf
+          - rust:yuyue-core/src/book.rs::imports_markdown_with_domain_separated_id_and_semantics
+          - conformance:10-markdown-reading
           - conformance:01-import-and-dedup
           - apple:YuyueSnapshotTests/ConformanceTests.swift::ConformanceTests
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::OPDS author splitting
@@ -44,6 +46,8 @@ features:
           - rust:yuyue-core/src/book.rs::imports_an_epub
           - rust:yuyue-core/src/book_archive.rs::imports_nested_books_from_zip_with_normal_deduplication
           - rust:yuyue-core/src/api.rs::imports_a_pdf
+          - rust:yuyue-core/src/book.rs::imports_markdown_with_domain_separated_id_and_semantics
+          - conformance:10-markdown-reading
           - conformance:01-import-and-dedup
           - apple:YuyueSnapshotTests/ConformanceTests.swift::ConformanceTests
           - midscene:01-empty-shelf-and-import.yaml
@@ -53,12 +57,16 @@ features:
           - rust:yuyue-core/src/book.rs::imports_an_epub
           - rust:yuyue-core/src/book_archive.rs::imports_nested_books_from_zip_with_normal_deduplication
           - rust:yuyue-core/src/book.rs::rejects_other_files
+          - rust:yuyue-core/src/book.rs::imports_markdown_with_domain_separated_id_and_semantics
+          - conformance:10-markdown-reading
           - conformance:01-import-and-dedup
           - android:app/src/test/java/app/yuyue/core/ConformanceTest.kt::ConformanceTest
           - midscene:01-empty-shelf-and-import.yaml
       windows:
         status: done
         tests:
+          - rust:yuyue-core/src/book.rs::imports_markdown_with_domain_separated_id_and_semantics
+          - conformance:10-markdown-reading
           - conformance:01-import-and-dedup
           - rust:yuyue-core/src/book_archive.rs::imports_nested_books_from_zip_with_normal_deduplication
           - windows:Yuyue.Tests/ConformanceTests.cs::ConformanceTests

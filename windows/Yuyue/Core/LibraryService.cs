@@ -536,7 +536,7 @@ public sealed class LibraryService : IDisposable
 
     private readonly string _prefsPath;
 
-    public static readonly string[] SupportedExtensions = [".epub", ".txt", ".pdf", ".mobi", ".azw3", ".azw", ".prc"];
+    public static readonly string[] SupportedExtensions = [".epub", ".txt", ".md", ".markdown", ".pdf", ".mobi", ".azw3", ".azw", ".prc"];
 
     public LibraryService(string? customDataDir = null)
     {
@@ -705,8 +705,9 @@ public sealed class LibraryService : IDisposable
     public IReadOnlyList<BookCollection> GetCollections() => Core.Collections();
     public Dictionary<string, uint> GetMarkCounts() => Core.MarkCounts();
     public BookSummary ImportBook(string filePath) => Core.ImportBook(filePath);
+    public string? TakeImportNotice(string bookId) { try { return Core.TakeImportNotice(bookId); } catch { return null; } }
 
-    public async Task<BookSummary> ImportBookWithExtrasAsync(string filePath, string? fallbackTitle = null, string? fallbackAuthor = null, byte[]? fallbackCover = null, bool linkSource = false)
+    public async Task<BookSummary> ImportBookWithExtrasAsync(string filePath, string? fallbackTitle = null, string? fallbackAuthor = null, byte[]? fallbackCover = null, bool linkSource = false, string? resourceDir = null)
     {
         string stem = Path.GetFileNameWithoutExtension(filePath);
         string? cleanTitle = string.IsNullOrWhiteSpace(fallbackTitle) ? null : fallbackTitle.Trim();
@@ -714,7 +715,12 @@ public sealed class LibraryService : IDisposable
             ? []
             : fallbackAuthor.Split(['、', ',', '，', ';', '；', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        var summary = await Task.Run(() => linkSource ? Core.LinkBook(filePath) : Core.ImportBook(filePath));
+        var summary = await Task.Run(() =>
+        {
+            if (!string.IsNullOrWhiteSpace(resourceDir))
+                return linkSource ? Core.LinkBookInDir(filePath, resourceDir) : Core.ImportBookInDir(filePath, resourceDir);
+            return linkSource ? Core.LinkBook(filePath) : Core.ImportBook(filePath);
+        });
         if (summary.Format == BookFormat.Pdf)
         {
             if (summary.ReadMinutes != 0) return summary;

@@ -6702,28 +6702,28 @@
         }
       }
     },
-    "EPUB、PDF、TXT、MOBI" : {
+    "EPUB、PDF、TXT、MD、MOBI" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EPUB, PDF, TXT, MOBI"
+            "value" : "EPUB, PDF, TXT, MD, MOBI"
           }
         }
       }
     },
-    "EPUB、PDF、TXT、MOBI、AZW3。传完直接放进书架。" : {
+    "EPUB、PDF、TXT、MD、MOBI、AZW3。传完直接放进书架。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EPUB, PDF, TXT, MOBI, AZW3. Sent books go straight onto the shelf."
+            "value" : "EPUB, PDF, TXT, MD, MOBI, AZW3. Sent books go straight onto the shelf."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EPUB、PDF、TXT、MOBI、AZW3。傳完直接放進書架。"
+            "value" : "EPUB、PDF、TXT、MD、MOBI、AZW3。傳完直接放進書架。"
           }
         }
       }
@@ -10588,18 +10588,18 @@
         }
       }
     },
-    "不支持这种文件，目前能打开 EPUB、PDF、MOBI、AZW3、TXT" : {
+    "不支持这种文件，目前能打开 EPUB、PDF、MOBI、AZW3、TXT、MD" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This kind of file isn't supported. Yuyue opens EPUB, PDF, MOBI, AZW3 and TXT"
+            "value" : "This kind of file isn't supported. Yuyue opens EPUB, PDF, MOBI, AZW3, TXT and MD"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "不支援這種檔案，目前能開啟 EPUB、PDF、MOBI、AZW3、TXT"
+            "value" : "不支援這種檔案，目前能開啟 EPUB、PDF、MOBI、AZW3、TXT、MD"
           }
         }
       }
@@ -12835,34 +12835,34 @@
         }
       }
     },
-    "书架是空的。点右上角的加号，导入 EPUB、PDF、MOBI、TXT" : {
+    "书架是空的。点右上角的加号，导入 EPUB、PDF、MOBI、TXT、MD" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your library is empty. Tap + at the top right to import EPUB, PDF, MOBI or TXT"
+            "value" : "Your library is empty. Tap + at the top right to import EPUB, PDF, MOBI, TXT or MD"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "書架是空的。點右上角的加號，匯入 EPUB、PDF、MOBI 或 TXT"
+            "value" : "書架是空的。點右上角的加號，匯入 EPUB、PDF、MOBI、TXT 或 MD"
           }
         }
       }
     },
-    "书架是空的，把 EPUB、PDF、MOBI、TXT 拖进窗口就能开始读" : {
+    "书架是空的，把 EPUB、PDF、MOBI、TXT、MD 拖进窗口就能开始读" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your library is empty. Drag EPUB, PDF, MOBI or TXT files into the window to start reading"
+            "value" : "Your library is empty. Drag EPUB, PDF, MOBI, TXT or MD files into the window to start reading"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "書架是空的，把 EPUB、PDF、MOBI、TXT 拖進視窗就能開始讀"
+            "value" : "書架是空的，把 EPUB、PDF、MOBI、TXT、MD 拖進視窗就能開始讀"
           }
         }
       }
@@ -29624,18 +29624,18 @@
         }
       }
     },
-    "导入 EPUB、PDF、MOBI、TXT 就能开始读" : {
+    "导入 EPUB、PDF、MOBI、TXT、MD 就能开始读" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Import EPUB, PDF, MOBI, or TXT files to start reading"
+            "value" : "Import EPUB, PDF, MOBI, TXT, or MD files to start reading"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "匯入 EPUB、PDF、MOBI、TXT 就能開始讀"
+            "value" : "匯入 EPUB、PDF、MOBI、TXT、MD 就能開始讀"
           }
         }
       }
@@ -29786,18 +29786,18 @@
         }
       }
     },
-    "导入书（⌘O）：EPUB、PDF、MOBI、AZW3、TXT；也可以直接拖进窗口" : {
+    "导入书（⌘O）：EPUB、PDF、MOBI、AZW3、TXT、MD；也可以直接拖进窗口" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Import books (⌘O): EPUB, PDF, MOBI, AZW3, TXT; or drag them into the window"
+            "value" : "Import books (⌘O): EPUB, PDF, MOBI, AZW3, TXT, MD; or drag them into the window"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "匯入書（⌘O）：EPUB、PDF、MOBI、AZW3、TXT；也可以直接拖進視窗"
+            "value" : "匯入書（⌘O）：EPUB、PDF、MOBI、AZW3、TXT、MD；也可以直接拖進視窗"
           }
         }
       }
@@ -40881,18 +40881,18 @@
         }
       }
     },
-    "支持 EPUB、PDF、MOBI、AZW3、TXT，文件会复制到书库" : {
+    "支持 EPUB、PDF、MOBI、AZW3、TXT、MD，文件会复制到书库" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Supports EPUB, PDF, MOBI, AZW3, and TXT; files are copied to your library"
+            "value" : "Supports EPUB, PDF, MOBI, AZW3, TXT, and MD; files are copied to your library"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "支援 EPUB、PDF、MOBI、AZW3、TXT，檔案會複製到書庫"
+            "value" : "支援 EPUB、PDF、MOBI、AZW3、TXT、MD，檔案會複製到書庫"
           }
         }
       }
@@ -80887,12 +80887,18 @@
         }
       }
     },
-    "EPUB、PDF、TXT、MOBI、AZW3" : {
+    "EPUB、PDF、TXT、MD、MOBI、AZW3" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EPUB, PDF, TXT, MOBI, AZW3"
+            "value" : "EPUB, PDF, TXT, MD, MOBI, AZW3"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "EPUB、PDF、TXT、MD、MOBI、AZW3"
           }
         }
       }
@@ -81773,6 +81779,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "頂欄最多放 3 個按鈕，可先點上方 − 收起"
+          }
+        }
+      }
+    },
+    "已添加 Markdown 版，原 TXT 版及笔记已保留" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Added Markdown version; original TXT version and notes are preserved"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已新增 Markdown 版，原 TXT 版及筆記已保留"
+          }
+        }
+      }
+    },
+    "当前位置之后没有可朗读的正文内容" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No speakable text after the current position"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前位置之後沒有可朗讀的正文內容"
+          }
+        }
+      }
+    },
+    "这本书没有可朗读的正文内容" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This book has no speakable text"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這本書沒有可朗讀的正文內容"
           }
         }
       }

@@ -43,7 +43,17 @@ export const Highlight = (window as unknown as { Highlight?: HighlightCtor }).Hi
 
 function skipped(t: Node, frag: Element): boolean {
   for (let p = t.parentNode as Element | null; p && p !== frag; p = p.parentNode as Element | null) {
-    if (p.nodeName === 'RT' || p.nodeName === 'RP' || (p.classList && p.classList.contains('yy-noteref'))) return true;
+    if (
+      p.nodeName === 'RT'
+      || p.nodeName === 'RP'
+      || (p.classList
+        && (p.classList.contains('yy-noteref')
+          || p.classList.contains('yy-md-task')
+          || p.classList.contains('yy-md-img-fallback')
+          || p.classList.contains('yy-md-net-img')))
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -147,23 +157,52 @@ const before = (a: Point, b: Point): boolean => a.s < b.s || (a.s === b.s && a.o
 const notAfter = (a: Point, b: Point): boolean => !before(b, a);
 const samePoint = (a: Point, b: Point): boolean => a.s === b.s && a.o === b.o;
 
-/** The clean text between two points, skipping ruby readings and note markers. */
+/** The clean text between two points, skipping ruby readings and note markers.
+ *  Selections spanning multiple lines inside a `<pre>` preserve exact DOM newlines and blank lines. */
 function textBetween(start: Point, end: Point): string {
   if (!before(start, end)) return '';
   if (start.s === end.s) return sentenceText(start.s).slice(start.o, end.o);
+  const preOf = (s: number): Element | null => {
+    const f = fragmentsOf(s)[0];
+    return f ? f.closest('pre') : null;
+  };
+  const startPre = preOf(start.s);
+  if (startPre && startPre === preOf(end.s)) {
+    const r = rangeOf(start, end);
+    if (r) return r.toString();
+  }
   const blockOf = (s: number): Element | null => {
     const f = fragmentsOf(s)[0];
-    return f ? f.closest('p, li, div, blockquote, td, h1, h2, h3, h4, h5, h6') : null;
+    return f ? f.closest('p, li, div, blockquote, td, th, pre, h1, h2, h3, h4, h5, h6') : null;
   };
   let out = sentenceText(start.s).slice(start.o);
   let prevBlock = blockOf(start.s);
+  let prevPre = startPre;
   for (let s = start.s + 1; s <= end.s; s++) {
     const seg = s === end.s ? sentenceText(s).slice(0, end.o) : sentenceText(s);
     if (!seg) continue;
     const blk = blockOf(s);
-    if (blk && prevBlock && blk !== prevBlock && out && !out.endsWith('\n')) out += '\n';
+    const curPre = preOf(s);
+    if (curPre && curPre === prevPre) {
+      // Preserve exact newlines / blank lines between two sentences in the same code block.
+      const prevFrags = fragmentsOf(s - 1);
+      const curFrags = fragmentsOf(s);
+      const lastPrev = prevFrags[prevFrags.length - 1];
+      const firstCur = curFrags[0];
+      if (lastPrev && firstCur) {
+        const gap = document.createRange();
+        gap.setStartAfter(lastPrev);
+        gap.setEndBefore(firstCur);
+        out += gap.toString() || '\n';
+      } else if (!out.endsWith('\n')) {
+        out += '\n';
+      }
+    } else if (blk && prevBlock && blk !== prevBlock && out && !out.endsWith('\n')) {
+      out += '\n';
+    }
     out += seg;
     prevBlock = blk;
+    prevPre = curPre;
   }
   return out;
 }

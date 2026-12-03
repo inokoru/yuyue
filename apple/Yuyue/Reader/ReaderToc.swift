@@ -64,7 +64,7 @@ extension ReaderModel {
             items = detail.sections.enumerated().compactMap { i, s in
                 guard s.linear, s.kind == .text, !s.continued else { return nil }
                 n += 1
-                return TocItem(title: s.title ?? String(localized: "第 \(n) 节"), depth: 0, section: UInt32(i), anchor: nil)
+                return TocItem(title: s.title ?? String(localized: "第 \(n) 节"), depth: 0, section: UInt32(i), anchor: nil, sentence: nil)
             }
         }
         let kinds = detail.sections.map(\.kind)
@@ -85,10 +85,21 @@ extension ReaderModel {
         return built
     }
 
-    /// The chapter being read.
+    /// The chapter being read. For single-section multi-anchor formats like Markdown,
+    /// compares `TocItem.sentence` against the current sentence and preserves an explicitly
+    /// tapped TOC item while the reader stays on that landing page.
     func currentChapter(in chapters: [TocChapter]) -> Int? {
         guard let section else { return nil }
-        return chapters.last { $0.sections.lowerBound <= Int(section) }?.id
+        if let pinned = pinnedTocChapterID, chapters.contains(where: { $0.id == pinned }) {
+            return pinned
+        }
+        return chapters.last { chapter in
+            let s = chapter.item.section
+            if s < section { return true }
+            if s > section { return false }
+            guard let anchorSentence = chapter.item.sentence else { return true }
+            return Int(anchorSentence) <= sentence
+        }?.id ?? chapters.first(where: { $0.item.section == section })?.id
     }
 
     /// About how long the chapter takes to read.

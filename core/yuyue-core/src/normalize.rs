@@ -3,6 +3,7 @@
 //! breaks between CJK characters removed, every sentence wrapped in `<span class="s" data-s>`,
 //! and adjacent full-width punctuation marked for compression.
 
+use crate::book::SentenceRange;
 use crate::dom::{Element, Node};
 use crate::punct::{self, Style};
 use crate::segment;
@@ -26,23 +27,69 @@ pub struct Context<'a> {
     pub link: &'a dyn Fn(&str) -> Link,
 }
 
-pub struct Normalized {
-    pub content: Vec<Node>,
-    /// Text of each sentence (whitespace collapsed), indexed by `data-s`.
-    pub sentences: Vec<String>,
-    pub stats: Stats,
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    /// Re-join hard-wrapped scanned Chinese `<p>` lines. Disabled for Markdown to preserve authored blocks.
+    pub join_wrapped_lines: bool,
+    /// Infer `.yy-noteref` on short internal links like `[1]`. Disabled for Markdown v1.
+    pub detect_noterefs: bool,
+    /// Preserve `<pre><code>` verbatim line-by-line with `speech_skip` ranges (Markdown).
+    pub markdown_code_blocks: bool,
 }
 
-pub fn normalize(mut body: Element, ctx: &Context) -> Normalized {
-    sanitize(&mut body, ctx);
-    join_wrapped_lines(&mut body);
-    let mut st = WrapState { sentences: Vec::new(), style: punct::style_for(ctx.lang) };
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            join_wrapped_lines: true,
+            detect_noterefs: true,
+            markdown_code_blocks: false,
+        }
+    }
+}
+
+pub struct Normalized {
+    pub content: Vec<Node>,
+    /// Text of each sentence (whitespace collapsed for prose, verbatim per non-empty line for Markdown code), indexed by `data-s`.
+    pub sentences: Vec<String>,
+    pub stats: Stats,
+    /// Stats of spoken sentences only (excluding `speech_skip`).
+    pub spoken_stats: Stats,
+    /// Half-open sentence index ranges excluded from speech (e.g. Markdown block code).
+    pub speech_skip: Vec<SentenceRange>,
+}
+
+pub fn normalize(body: Element, ctx: &Context) -> Normalized {
+    normalize_with(body, ctx, &Options::default())
+}
+
+pub fn normalize_with(mut body: Element, ctx: &Context, opts: &Options) -> Normalized {
+    sanitize(&mut body, ctx, opts);
+    if opts.join_wrapped_lines {
+        join_wrapped_lines(&mut body);
+    }
+    let mut st = WrapState {
+        sentences: Vec::new(),
+        style: punct::style_for(ctx.lang),
+        speech_skip: Vec::new(),
+        markdown_code_blocks: opts.markdown_code_blocks,
+    };
     wrap_container(&mut body, &mut st);
     let mut stats = Stats::default();
-    for s in &st.sentences {
-        stats.add(Stats::of(s));
+    let mut spoken_stats = Stats::default();
+    for (idx, s) in st.sentences.iter().enumerate() {
+        let one = Stats::of(s);
+        stats.add(one);
+        if !st.speech_skip.iter().any(|r| r.contains(idx as u32)) {
+            spoken_stats.add(one);
+        }
     }
-    Normalized { content: body.children, sentences: st.sentences, stats }
+    Normalized {
+        content: body.children,
+        sentences: st.sentences,
+        stats,
+        spoken_stats,
+        speech_skip: st.speech_skip,
+    }
 }
 
 /// Inserts `<div class="yy-meta">` after the first heading near the top of the section.
@@ -189,7 +236,7 @@ const KEEP_STYLE: &[&str] = &[
     "text-transform", "white-space",
 ];
 
-fn sanitize(el: &mut Element, ctx: &Context) {
+fn sanitize(el: &mut Element, ctx: &Context, opts: &Options) {
     let children = std::mem::take(&mut el.children);
     for child in children {
         match child {
@@ -202,7 +249,7 @@ fn sanitize(el: &mut Element, ctx: &Context) {
                 if e.ns == crate::dom::Ns::Svg && matches!(e.name.as_str(), "script" | "foreignObject") {
                     continue;
                 }
-                sanitize(&mut e, ctx);
+                sanitize(&mut e, ctx, opts);
                 if is_html && UNWRAP.contains(&e.name.as_str()) {
                     el.children.append(&mut e.children);
                     continue;
@@ -211,14 +258,14 @@ fn sanitize(el: &mut Element, ctx: &Context) {
                     e.name = "div".into();
                     e.set_attr("style", "text-align: center");
                 }
-                clean_attrs(&mut e, ctx);
+                clean_attrs(&mut e, ctx, opts);
                 el.children.push(Node::Element(e));
             }
         }
     }
 }
 
-fn clean_attrs(e: &mut Element, ctx: &Context) {
+fn clean_attrs(e: &mut Element, ctx: &Context, opts: &Options) {
     let attrs = std::mem::take(&mut e.attrs);
     let has_explicit_lang = attrs.iter().any(|(k, v)| k.eq_ignore_ascii_case("lang") && keep_lang(v, e));
     for (k, v) in attrs {
@@ -261,7 +308,7 @@ fn clean_attrs(e: &mut Element, ctx: &Context) {
         rewrite_resource(e, "href", ctx);
     }
     if e.is("a") {
-        rewrite_link(e, ctx);
+        rewrite_link(e, ctx, opts.detect_noterefs);
     }
     if e.is("aside") && (e.has_epub_type("footnote") || e.has_epub_type("endnote") || e.has_epub_type("rearnote")) {
         e.add_class("yy-footnote");
@@ -314,12 +361,13 @@ fn rewrite_resource(e: &mut Element, attr: &str, ctx: &Context) {
     }
 }
 
-fn rewrite_link(e: &mut Element, ctx: &Context) {
+fn rewrite_link(e: &mut Element, ctx: &Context, detect_noterefs: bool) {
     let Some(href) = e.remove_attr("href") else { return };
-    let noteref = e.has_epub_type("noteref")
-        || e.has_class("fnanchor")
-        || e.has_class("noteref")
-        || e.has_class("footnote-ref");
+    let noteref = detect_noterefs
+        && (e.has_epub_type("noteref")
+            || e.has_class("fnanchor")
+            || e.has_class("noteref")
+            || e.has_class("footnote-ref"));
     match (ctx.link)(&href) {
         Link::Internal(section, anchor) => {
             let target = match anchor {
@@ -328,7 +376,7 @@ fn rewrite_link(e: &mut Element, ctx: &Context) {
             };
             e.set_attr("href", "#");
             e.set_attr("data-yy-target", target);
-            if noteref || looks_like_noteref(e) {
+            if detect_noterefs && (noteref || looks_like_noteref(e)) {
                 e.add_class("yy-noteref");
             }
         }
@@ -357,6 +405,8 @@ fn looks_like_noteref(e: &Element) -> bool {
 struct WrapState {
     sentences: Vec<String>,
     style: Option<Style>,
+    speech_skip: Vec<SentenceRange>,
+    markdown_code_blocks: bool,
 }
 
 const BLOCKS: &[&str] = &[
@@ -376,6 +426,9 @@ fn is_excluded(e: &Element) -> bool {
         || e.has_class("yy-noteref")
         || e.has_class("yy-meta")
         || e.has_class("yy-footnote")
+        || e.has_class("yy-md-task")
+        || e.has_class("yy-md-img-fallback")
+        || e.has_class("yy-md-net-img")
 }
 
 fn contains_block(e: &Element) -> bool {
@@ -391,6 +444,10 @@ fn is_blockish(n: &Node) -> bool {
 
 fn wrap_container(el: &mut Element, st: &mut WrapState) {
     if is_excluded(el) || el.is("nav") {
+        return;
+    }
+    if st.markdown_code_blocks && el.is("pre") {
+        wrap_markdown_code_block(el, st);
         return;
     }
     let children = std::mem::take(&mut el.children);
@@ -411,19 +468,61 @@ fn wrap_container(el: &mut Element, st: &mut WrapState) {
     el.children = out;
 }
 
-/// One piece of a run's text, in document order: a text node or a `<br>`.
+/// Preserves block code verbatim in DOM (indentation, blank lines, newlines, punctuation) while
+/// assigning one sentence index per non-empty code line and recording the range in `speech_skip`.
+fn wrap_markdown_code_block(pre: &mut Element, st: &mut WrapState) {
+    let target = if pre.children.len() == 1
+        && matches!(&pre.children[0], Node::Element(e) if e.is("code"))
+    {
+        match &mut pre.children[0] {
+            Node::Element(code) => code,
+            _ => unreachable!(),
+        }
+    } else {
+        pre
+    };
+    let raw = target.text_content().replace("\r\n", "\n").replace('\r', "\n");
+    let body = raw.strip_suffix('\n').unwrap_or(&raw);
+    let start = st.sentences.len() as u32;
+    let mut out = Vec::new();
+    for (idx, line) in body.split('\n').enumerate() {
+        if idx > 0 {
+            out.push(Node::Text("\n".into()));
+        }
+        if !line.trim().is_empty() {
+            let k = st.sentences.len();
+            st.sentences.push(line.to_string());
+            out.push(Node::Element(
+                Element::new("span")
+                    .with_attr("class", "s")
+                    .with_attr("data-s", k.to_string())
+                    .with_text(line.to_string()),
+            ));
+        } else if !line.is_empty() {
+            out.push(Node::Text(line.to_string()));
+        }
+    }
+    let end = st.sentences.len() as u32;
+    if end > start {
+        st.speech_skip.push(SentenceRange { start, end });
+    }
+    target.children = out;
+}
+
+/// One piece of a run's text, in document order: a text node, an inline code text node, or a `<br>`.
 enum Piece {
     Text(String),
+    Code(String),
     Break,
 }
 
-fn collect(nodes: &[Node], out: &mut Vec<Piece>) {
+fn collect(nodes: &[Node], in_code: bool, out: &mut Vec<Piece>) {
     for n in nodes {
         match n {
-            Node::Text(t) => out.push(Piece::Text(t.clone())),
+            Node::Text(t) => out.push(if in_code { Piece::Code(t.clone()) } else { Piece::Text(t.clone()) }),
             Node::Element(e) if e.is("br") => out.push(Piece::Break),
             Node::Element(e) if is_excluded(e) => {}
-            Node::Element(e) => collect(&e.children, out),
+            Node::Element(e) => collect(&e.children, in_code || e.is("code"), out),
         }
     }
 }
@@ -443,19 +542,42 @@ fn flush_run(run: &mut Vec<Node>, out: &mut Vec<Node>, st: &mut WrapState) {
     }
     let nodes = std::mem::take(run);
     let mut raw = Vec::new();
-    collect(&nodes, &mut raw);
+    collect(&nodes, false, &mut raw);
 
     // Clean each text piece knowing its neighbours, so line breaks at element boundaries
-    // between CJK characters vanish too.
-    let raw_text: Vec<&str> = raw.iter().map(|p| match p { Piece::Text(t) => t.as_str(), Piece::Break => "\n" }).collect();
+    // between CJK characters vanish too. Inline `<code>` pieces keep their spaces verbatim and
+    // are exempt from CJK punctuation compression.
+    let raw_text: Vec<&str> = raw
+        .iter()
+        .map(|p| match p {
+            Piece::Text(t) | Piece::Code(t) => t.as_str(),
+            Piece::Break => "\n",
+        })
+        .collect();
     let mut pieces = Vec::with_capacity(raw.len());
+    let mut code_ranges: Vec<(usize, usize)> = Vec::new();
+    let mut run_offset = 0usize;
     for (i, p) in raw.iter().enumerate() {
         match p {
-            Piece::Break => pieces.push("\n".to_string()),
+            Piece::Break => {
+                pieces.push("\n".to_string());
+                run_offset += 1;
+            }
+            Piece::Code(t) => {
+                let kept = t.replace('\r', "");
+                let start = run_offset;
+                run_offset += kept.len();
+                if run_offset > start {
+                    code_ranges.push((start, run_offset));
+                }
+                pieces.push(kept);
+            }
             Piece::Text(t) => {
                 let before = pieces.iter().rev().find_map(|s: &String| s.chars().last());
                 let after = raw_text[i + 1..].iter().find_map(|s| s.chars().next());
-                pieces.push(text::clean(t, before, after));
+                let cleaned = text::clean(t, before, after);
+                run_offset += cleaned.len();
+                pieces.push(cleaned);
             }
         }
     }
@@ -473,7 +595,11 @@ fn flush_run(run: &mut Vec<Node>, out: &mut Vec<Node>, st: &mut WrapState) {
         st.sentences.push(text::collapse_ws(&run_text[s..e]));
     }
     let marks = match st.style {
-        Some(style) => punct::marks(&run_text, style).into_iter().map(|(i, m)| (i, m.class())).collect(),
+        Some(style) => punct::marks(&run_text, style)
+            .into_iter()
+            .filter(|(i, _)| !code_ranges.iter().any(|&(cs, ce)| *i >= cs && *i < ce))
+            .map(|(i, m)| (i, m.class()))
+            .collect(),
         None => Vec::new(),
     };
     let plan = Plan { pieces, sentences, marks };

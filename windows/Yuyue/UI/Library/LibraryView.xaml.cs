@@ -810,6 +810,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
                 "epub" => q.Where(b => b.Format is BookFormat.Epub or BookFormat.Mobi),
                 "pdf" => q.Where(b => b.Format == BookFormat.Pdf),
                 "txt" => q.Where(b => b.Format == BookFormat.Txt),
+                "markdown" => q.Where(b => b.Format == BookFormat.Markdown),
                 "audio" => q.Where(b => b.Format == BookFormat.Audio),
                 _ => q,
             };
@@ -1786,7 +1787,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
                     ? "把 M4B、MP3、M4A 拖进窗口，或导入音频与书架上的电子书合成听读同步。"
                     : isCollectionEmpty
                         ? "把文件拖进窗口，或在书架上右键一本书「加入合集…」"
-                        : "把 EPUB、PDF、MOBI、AZW3、TXT 拖进窗口就能开始读")
+                        : "把 EPUB、PDF、MOBI、AZW3、TXT、MD 拖进窗口就能开始读")
                 : "清空搜索词或切换上方状态筛选即可查看全部书。"),
             FontSize = 12.5,
             Foreground = ThemeHelper.Brush(p.T2),
@@ -2303,6 +2304,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
     {
         BookFormat.Pdf => "PDF",
         BookFormat.Txt => "TXT",
+        BookFormat.Markdown => "Markdown",
         BookFormat.Audio => "有声",
         BookFormat.Mobi => "Kindle",
         _ => "EPUB",

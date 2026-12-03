@@ -898,7 +898,7 @@ private struct GeneralSettings: View {
             SettingsHeading(String(localized: "导入"))
             SettingsCard {
                 SettingsRow(String(localized: "拖入书架即可导入"), detail: String(localized: "文件会复制到书库，移动或删除原文件不受影响")) {
-                    Text(verbatim: "EPUB PDF MOBI AZW3 TXT").font(.yy(size: 11, design: .monospaced)).foregroundStyle(YYColor.t3)
+                    Text(verbatim: "EPUB PDF MOBI AZW3 TXT MD").font(.yy(size: 11, design: .monospaced)).foregroundStyle(YYColor.t3)
                         .lineLimit(1).fixedSize()
                 }
                 .settingsAnchor(.generalImport)

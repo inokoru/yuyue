@@ -215,7 +215,7 @@ fun GeneralPage(library: Library, push: (MePage) -> Unit) {
                 Column(Modifier.padding(vertical = YY.s(10)), verticalArrangement = Arrangement.spacedBy(YY.s(3))) {
                     Text(t("在文件管理中打开或分享至语阅即可导入"), style = YY.font(11.5f), color = YY.c.t1)
                     Text(t("文件会复制到书库，移动或删除原文件不受影响"), style = YY.font(10f), color = YY.c.t3)
-                    Text("EPUB  PDF  MOBI  AZW3  TXT", style = YY.font(9.5f).copy(fontFamily = FontFamily.Monospace), color = YY.c.t2, modifier = Modifier.padding(top = YY.s(2)))
+                    Text("EPUB  PDF  MOBI  AZW3  TXT  MD", style = YY.font(9.5f).copy(fontFamily = FontFamily.Monospace), color = YY.c.t2, modifier = Modifier.padding(top = YY.s(2)))
                 }
             }
             row { YYRow(t("书库来源"), Icons.server, if (library.sources.all.isEmpty()) null else t("%lld 个来源", library.sources.all.size), chevron = true) { push(MePage.Sources) } }

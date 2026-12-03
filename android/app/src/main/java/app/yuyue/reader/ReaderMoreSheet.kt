@@ -814,6 +814,7 @@ fun ReaderMoreSheet(
             val formatName = when (format) {
                 BookFormat.EPUB -> "EPUB"
                 BookFormat.TXT -> "TXT"
+                BookFormat.MARKDOWN -> "Markdown"
                 BookFormat.PDF -> "PDF"
                 else -> "BOOK"
             }

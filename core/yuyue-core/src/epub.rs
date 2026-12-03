@@ -80,6 +80,9 @@ pub struct TocEntry {
     pub section: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<String>,
+    /// First sentence index at or after this TOC entry inside `section`, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sentence: Option<u32>,
 }
 
 pub struct Book {
@@ -2118,7 +2121,7 @@ fn final_toc(
             } else {
                 e.title.clone()
             };
-            entries.push((section, i, TocEntry { title, depth: e.depth, section, anchor }));
+            entries.push((section, i, TocEntry { title, depth: e.depth, section, anchor, sentence: None }));
         }
     }
     let generated: Vec<(u32, usize, TocEntry)> = a
@@ -2133,7 +2136,7 @@ fn final_toc(
         })
         .filter_map(|(i, s)| {
             let title = s.title.clone()?;
-            Some((i as u32, raw.len() + i, TocEntry { title, depth: 0, section: i as u32, anchor: None }))
+            Some((i as u32, raw.len() + i, TocEntry { title, depth: 0, section: i as u32, anchor: None, sentence: None }))
         })
         .collect();
     if !generated.is_empty() {
@@ -2149,7 +2152,7 @@ fn final_toc(
             .filter(|(_, s)| s.linear && s.kind == Kind::Text && !s.continued)
             .filter_map(|(i, s)| {
                 let title = s.title.clone()?;
-                Some(TocEntry { title, depth: 0, section: i as u32, anchor: None })
+                Some(TocEntry { title, depth: 0, section: i as u32, anchor: None, sentence: None })
             })
             .collect();
     }
@@ -2542,7 +2545,7 @@ mod tests {
         assert_eq!(book.sections.len(), 2);
         assert_eq!(book.language, "zh-CN");
         assert_eq!(titles(&book), vec!["第一章 标点和注音", "Chapter Two", "Part Two"]);
-        assert_eq!(book.toc[2], TocEntry { title: "Part Two".into(), depth: 0, section: 1, anchor: Some("part2".into()) });
+        assert_eq!(book.toc[2], TocEntry { title: "Part Two".into(), depth: 0, section: 1, anchor: Some("part2".into()), sentence: None });
         assert_eq!(book.sections[1].lang.as_deref(), Some("en"));
         assert!(matches!(book.link("/OEBPS/text/ch2.xhtml#part2"), Link::Internal(1, Some(a)) if a == "part2"));
         assert!(matches!(book.link("/OEBPS/text/ch1.xhtml#fn1"), Link::Internal(0, Some(a)) if a == "fn1"));

@@ -6,7 +6,7 @@ import * as L from './layout';
 import { classify } from './typography';
 import * as ink from './ink';
 import { applyToRoot, currentSettings, normalizeRoot, Settings } from './settings';
-import { initTaps } from './taps';
+import { initTaps, canScrollTableAt } from './taps';
 import { fitCompression } from './compress';
 import * as marks from './marks';
 import * as colors from './colors';
@@ -311,8 +311,24 @@ const api = {
   },
   scrollToAnchor(id: string, animated?: boolean, opts?: ScrollOptions | null): number {
     pinnedToStart = false;
-    const p = L.scrollToAnchor(String(id || '').replace(/^#/, ''), !!animated, alignOf(opts));
-    return p >= 0 ? navigated(p) : p;
+    const clean = String(id || '').replace(/^#/, '');
+    const p = L.scrollToAnchor(clean, !!animated, alignOf(opts));
+    if (p < 0) return p;
+    navigated(p);
+    if (L.mode() === 'paginated') {
+      const s = L.anchorSentence(clean);
+      if (s != null) {
+        const a = L.sentenceAnchor(s);
+        if (a) {
+          lastAnchor = a;
+          if (pendingTimer) pendingAnchor = a;
+        }
+      }
+    }
+    return p;
+  },
+  canScrollTableAt(x: number, y: number, dx?: number): boolean {
+    return canScrollTableAt(x, y, dx || 0);
   },
   currentPage(): number {
     return L.logicalPage();

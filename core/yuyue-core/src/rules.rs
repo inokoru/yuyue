@@ -93,31 +93,55 @@ impl Rules {
 
     /// Runs the rules on a section document's sentence spans, leaving the markup alone: what a
     /// sentence's text loses is taken out of its text nodes, what it gains goes where the
-    /// match began. A sentence split by inline markup (`<em>`) is matched as one.
+    /// match began. A sentence split by inline markup (`<em>`) is matched as one, while text
+    /// inside `<code>` or `<pre>` stays verbatim (never rewritten or script-converted).
     pub(crate) fn apply_html(&self, html: &str) -> String {
         if self.is_empty() {
             return html.to_string();
         }
         let tokens = tokenize(html);
-        // Each sentence's text pieces: (token, plain text).
-        let mut by_sentence: BTreeMap<u32, Vec<(usize, String)>> = BTreeMap::new();
+        // Each sentence run's text pieces: ((sentence, segment_run), vec of (token, plain text)).
+        // Separating runs around `<code>` prevents a rule from matching across a skipped code span.
+        let mut by_run: BTreeMap<(u32, u32), Vec<(usize, String)>> = BTreeMap::new();
         let mut stack: Vec<Option<u32>> = Vec::new();
+        let mut code_depth: usize = 0;
+        let mut pre_depth: usize = 0;
+        let mut run_id: u32 = 0;
+        let mut protected_tokens: Vec<bool> = vec![false; tokens.len()];
         for (i, t) in tokens.iter().enumerate() {
             match t {
-                Token::Tag(raw) if raw.starts_with("</span") => {
-                    stack.pop();
+                Token::Tag(raw) => {
+                    if is_open_tag(raw, "code") {
+                        code_depth += 1;
+                        run_id = run_id.wrapping_add(1);
+                    } else if is_close_tag(raw, "code") {
+                        code_depth = code_depth.saturating_sub(1);
+                        run_id = run_id.wrapping_add(1);
+                    } else if is_open_tag(raw, "pre") {
+                        pre_depth += 1;
+                        run_id = run_id.wrapping_add(1);
+                    } else if is_close_tag(raw, "pre") {
+                        pre_depth = pre_depth.saturating_sub(1);
+                        run_id = run_id.wrapping_add(1);
+                    } else if raw.starts_with("</span") {
+                        stack.pop();
+                    } else if raw.starts_with("<span") && !raw.ends_with("/>") {
+                        stack.push(sentence_of(raw));
+                    }
                 }
-                Token::Tag(raw) if raw.starts_with("<span") && !raw.ends_with("/>") => stack.push(sentence_of(raw)),
-                Token::Tag(_) => {}
                 Token::Text(raw) => {
+                    if code_depth > 0 || pre_depth > 0 {
+                        protected_tokens[i] = true;
+                        continue;
+                    }
                     if let Some(s) = stack.iter().rev().find_map(|s| *s) {
-                        by_sentence.entry(s).or_default().push((i, unescape(raw)));
+                        by_run.entry((s, run_id)).or_default().push((i, unescape(raw)));
                     }
                 }
             }
         }
         let mut replaced: BTreeMap<usize, String> = BTreeMap::new();
-        for pieces in by_sentence.values() {
+        for pieces in by_run.values() {
             let plain: String = pieces.iter().map(|(_, t)| t.as_str()).collect();
             let after = self.apply(&plain);
             if after == plain {
@@ -131,8 +155,10 @@ impl Rules {
         for (i, t) in tokens.iter().enumerate() {
             match (t, replaced.get(&i)) {
                 (_, Some(text)) => crate::dom::escape_text(text, &mut out),
-                // Outside the sentences (headings, captions): only the 简繁 conversion.
-                (Token::Text(raw), None) if self.1.is_some() => crate::dom::escape_text(&self.convert(&unescape(raw)), &mut out),
+                // Outside sentences (headings, captions): only 简繁 conversion, never inside code/pre.
+                (Token::Text(raw), None) if self.1.is_some() && !protected_tokens[i] => {
+                    crate::dom::escape_text(&self.convert(&unescape(raw)), &mut out)
+                }
                 (Token::Tag(raw) | Token::Text(raw), None) => out.push_str(raw),
             }
         }
@@ -222,6 +248,25 @@ fn sentence_of(tag: &str) -> Option<u32> {
     }
     let at = tag.find(r#"data-s=""#)? + 8;
     tag[at..].split('"').next()?.parse().ok()
+}
+
+fn is_open_tag(raw: &str, name: &str) -> bool {
+    if raw.ends_with("/>") {
+        return false;
+    }
+    let Some(rest) = raw.strip_prefix('<') else { return false };
+    let Some(after) = rest.get(..name.len()).filter(|p| p.eq_ignore_ascii_case(name)).map(|_| &rest[name.len()..]) else {
+        return false;
+    };
+    after.starts_with(['>', ' ', '\t', '\n', '\r', '/'])
+}
+
+fn is_close_tag(raw: &str, name: &str) -> bool {
+    let Some(rest) = raw.strip_prefix("</") else { return false };
+    let Some(after) = rest.get(..name.len()).filter(|p| p.eq_ignore_ascii_case(name)).map(|_| &rest[name.len()..]) else {
+        return false;
+    };
+    after.trim_start().starts_with('>')
 }
 
 fn unescape(raw: &str) -> String {
@@ -392,13 +437,16 @@ impl YuyueCore {
                 return Ok(preview);
             }
         };
-        let detail = self.book(book)?;
-        for (i, section) in detail.sections.iter().enumerate() {
+        let manifest = self.manifest(&book)?;
+        for (i, section) in manifest.sections.iter().enumerate() {
             if section.sentences == 0 {
                 continue;
             }
             let Ok(sentences) = crate::book::sentences(&dir, i as u32) else { continue };
             for (s, text) in sentences.iter().enumerate() {
+                if section.is_speech_skipped(s as u32) {
+                    continue;
+                }
                 for m in re.find_iter(text) {
                     if m.is_empty() && rule.replace.is_empty() {
                         continue;
@@ -454,11 +502,30 @@ impl YuyueCore {
     }
 
     /// The text of each sentence as the voice should read it: every rule on, the 只改朗读
-    /// ones too. Same count as `sentences`.
+    /// ones too. Same count as `sentences`. Sentences in `speech_skip` (e.g. Markdown block code)
+    /// return an empty string so players skip over them while keeping sentence indices intact.
     pub fn spoken_sentences(&self, book_id: String, section: u32) -> Result<Vec<String>> {
+        let manifest = self.manifest(&book_id)?;
         let rules = self.rules_for(&book_id, true)?;
         let out = crate::book::sentences(&self.book_dir(&book_id)?, section)?;
-        Ok(if rules.is_empty() { out } else { out.iter().map(|s| rules.apply(s)).collect() })
+        let sec_info = manifest.sections.get(section as usize);
+        let has_skip = sec_info.is_some_and(|info| !info.speech_skip.is_empty());
+        if rules.is_empty() && !has_skip {
+            return Ok(out);
+        }
+        Ok(out
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| {
+                if sec_info.is_some_and(|info| info.is_speech_skipped(i as u32)) {
+                    String::new()
+                } else if rules.is_empty() {
+                    s
+                } else {
+                    rules.apply(&s)
+                }
+            })
+            .collect())
     }
 }
 

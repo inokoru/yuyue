@@ -33,11 +33,18 @@ use crate::txt;
 /// re-imported from their original file.
 pub const FORMAT_VERSION: u32 = 4;
 
+/// Fixed domain prefix separating Markdown book IDs from legacy TXT IDs of identical bytes.
+pub const MARKDOWN_ID_PREFIX: &[u8] = b"yuyue:markdown:v1\0";
+
+static SWAP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Format {
     Epub,
     Txt,
+    /// Markdown documents (`.md`, `.markdown`), parsed to controlled semantic HTML.
+    Markdown,
     /// Shown as it is printed (PDFKit, PdfRenderer); its pages are the one section's positions.
     Pdf,
     /// MOBI and AZW3, turned into an EPUB to read.
@@ -53,12 +60,26 @@ impl Format {
         match self {
             Format::Epub => "epub",
             Format::Txt => "txt",
+            Format::Markdown => "md",
             Format::Pdf => "pdf",
             Format::Mobi => "mobi",
             // No one file it came from: the recording is its files under `a/`.
             Format::Audio => "audio",
             Format::Podcast => "podcast",
         }
+    }
+}
+
+/// Half-open `[start, end)` range of sentence indices within a section (e.g. code blocks skipped in speech).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SentenceRange {
+    pub start: u32,
+    pub end: u32,
+}
+
+impl SentenceRange {
+    pub fn contains(self, sentence: u32) -> bool {
+        sentence >= self.start && sentence < self.end
     }
 }
 
@@ -124,6 +145,25 @@ pub struct SectionInfo {
     /// An audiobook chapter's length in milliseconds; its positions count milliseconds.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub ms: u32,
+    /// Sentence index ranges excluded from continuous read-aloud (e.g. Markdown block code).
+    /// Older manifests without this field deserialize with an empty list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speech_skip: Vec<SentenceRange>,
+}
+
+impl SectionInfo {
+    pub fn is_speech_skipped(&self, sentence: u32) -> bool {
+        self.speech_skip.iter().any(|r| r.contains(sentence))
+    }
+
+    pub fn spoken_sentence_count(&self) -> u32 {
+        let skipped: u32 = self
+            .speech_skip
+            .iter()
+            .map(|r| r.end.min(self.sentences).saturating_sub(r.start.min(self.sentences)))
+            .sum();
+        self.sentences.saturating_sub(skipped)
+    }
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -140,10 +180,59 @@ pub fn book_id(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex()[..32].to_string()
 }
 
+pub fn markdown_book_id(bytes: &[u8]) -> String {
+    let mut hash = blake3::Hasher::new();
+    hash.update(MARKDOWN_ID_PREFIX);
+    hash.update(bytes);
+    hash.finalize().to_hex()[..32].to_string()
+}
+
+pub fn book_id_for(format: Format, bytes: &[u8]) -> String {
+    match format {
+        Format::Markdown => markdown_book_id(bytes),
+        _ => book_id(bytes),
+    }
+}
+
+fn hash_file_ids(format: Format, reader: &mut impl Read) -> Result<(String, Option<String>)> {
+    if format != Format::Markdown {
+        let mut hash = blake3::Hasher::new();
+        hash.update_reader(reader)?;
+        return Ok((hash.finalize().to_hex()[..32].to_string(), None));
+    }
+    let mut md_hash = blake3::Hasher::new();
+    md_hash.update(MARKDOWN_ID_PREFIX);
+    let mut raw_hash = blake3::Hasher::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        md_hash.update(&buf[..n]);
+        raw_hash.update(&buf[..n]);
+    }
+    Ok((
+        md_hash.finalize().to_hex()[..32].to_string(),
+        Some(raw_hash.finalize().to_hex()[..32].to_string()),
+    ))
+}
+
+/// Result of importing or linking a file: the manifest and, for Markdown files, the legacy
+/// unprefixed raw-byte BLAKE3 ID so callers can detect coexistence with an earlier TXT copy.
+pub(crate) struct ImportedBook {
+    pub manifest: Manifest,
+    pub legacy_txt_id: Option<String>,
+}
+
 /// Imports a book file into `books_dir`. Importing a file that is already there returns the
 /// existing book. Streams the BLAKE3 hash and copies the file directly so large comic EPUBs/PDFs
 /// never load hundreds of megabytes into RAM at once.
 pub fn import(books_dir: &Path, source: &Path) -> Result<Manifest> {
+    Ok(import_with_dir(books_dir, source, None)?.manifest)
+}
+
+pub(crate) fn import_with_dir(books_dir: &Path, source: &Path, resource_dir: Option<&Path>) -> Result<ImportedBook> {
     let mut file = std::io::BufReader::new(fs::File::open(source)?);
     let mut header = Vec::new();
     (&mut file).take(8192).read_to_end(&mut header)?;
@@ -152,33 +241,59 @@ pub fn import(books_dir: &Path, source: &Path) -> Result<Manifest> {
     }
     let format = detect_source(source, &header)?;
     file.rewind()?;
-    let mut hash = blake3::Hasher::new();
-    hash.update_reader(&mut file)?;
-    let id = hash.finalize().to_hex()[..32].to_string();
+    let (id, legacy_txt_id) = hash_file_ids(format, &mut file)?;
     drop(file);
     let dir = books_dir.join(&id);
-    if let Ok(existing) = load(&dir)
-        && existing.version == FORMAT_VERSION {
-            return Ok(existing);
+    let existing = load(&dir).ok().filter(|m| m.version == FORMAT_VERSION);
+    if let Some(existing_manifest) = &existing {
+        let should_enrich = format == Format::Markdown
+            && resource_dir.is_some()
+            && crate::markdown::can_enrich_resources(&dir, source, resource_dir);
+        if !should_enrich {
+            return Ok(ImportedBook {
+                manifest: existing_manifest.clone(),
+                legacy_txt_id,
+            });
         }
+    }
     let fallback_title = source.file_stem().and_then(|s| s.to_str()).unwrap_or("").trim().to_string();
-    build_into(books_dir, &id, |tmp| {
+    let existing_cover = existing
+        .as_ref()
+        .and_then(|m| m.cover.as_deref().filter(|c| c.starts_with("cover-own-")).map(str::to_string));
+    let manifest = build_into(books_dir, &id, |tmp| {
         let original = tmp.join(format!("original.{}", format.extension()));
         fs::copy(source, &original)?;
-        match format {
+        let built = match format {
             Format::Epub => build_epub(tmp, &id, &original, &fallback_title, Format::Epub),
             Format::Mobi => build_mobi(tmp, &id, &fs::read(&original)?, &fallback_title),
             Format::Txt => build_txt(tmp, &id, &fs::read(&original)?, &fallback_title, &TxtOptions::default()),
+            Format::Markdown => crate::markdown::build(
+                tmp,
+                &id,
+                &fs::read(&original)?,
+                &fallback_title,
+                Some(source),
+                resource_dir,
+                existing.as_ref().map(|_| dir.as_path()),
+            ),
             Format::Pdf => build_pdf(tmp, &id, &fallback_title),
             Format::Audio | Format::Podcast => Err(CoreError::bad_book("not a book file")),
-        }
-    })
+        };
+        preserve_own_cover(built, &dir, tmp, existing_cover.as_deref())
+    })?;
+    Ok(ImportedBook { manifest, legacy_txt_id })
 }
 
 pub(crate) const LOCAL_SOURCE: &str = ".local-source";
 
 /// Builds the reader cache while leaving the source file in its original location.
+#[cfg(test)]
 pub(crate) fn link(books_dir: &Path, source: &Path) -> Result<Manifest> {
+    Ok(link_with_dir(books_dir, source, None)?.manifest)
+}
+
+/// Builds the reader cache while leaving the source file in its original location.
+pub(crate) fn link_with_dir(books_dir: &Path, source: &Path, resource_dir: Option<&Path>) -> Result<ImportedBook> {
     let source = std::path::absolute(source)?;
     if source.canonicalize()?.starts_with(books_dir.canonicalize()?) {
         return Err(CoreError::bad_book("the source is already inside the library"));
@@ -191,29 +306,61 @@ pub(crate) fn link(books_dir: &Path, source: &Path) -> Result<Manifest> {
     }
     let format = detect_source(&source, &header)?;
     file.rewind()?;
-    let mut hash = blake3::Hasher::new();
-    hash.update_reader(&mut file)?;
-    let id = hash.finalize().to_hex()[..32].to_string();
+    let (id, legacy_txt_id) = hash_file_ids(format, &mut file)?;
+    drop(file);
     let dir = books_dir.join(&id);
-    if let Ok(existing) = load(&dir)
-        && existing.version == FORMAT_VERSION
-    {
-        if dir.join(LOCAL_SOURCE).is_file() {
-            write_source(&dir, &source)?;
+    let existing = load(&dir).ok().filter(|m| m.version == FORMAT_VERSION);
+    if let Some(existing_manifest) = &existing {
+        let should_enrich = format == Format::Markdown
+            && resource_dir.is_some()
+            && crate::markdown::can_enrich_resources(&dir, &source, resource_dir);
+        if !should_enrich {
+            if dir.join(LOCAL_SOURCE).is_file() {
+                write_source(&dir, &source)?;
+            }
+            return Ok(ImportedBook {
+                manifest: existing_manifest.clone(),
+                legacy_txt_id,
+            });
         }
-        return Ok(existing);
     }
     let title = source.file_stem().and_then(|s| s.to_str()).unwrap_or("").trim();
-    build_into(books_dir, &id, |tmp| {
+    let existing_cover = existing
+        .as_ref()
+        .and_then(|m| m.cover.as_deref().filter(|c| c.starts_with("cover-own-")).map(str::to_string));
+    let manifest = build_into(books_dir, &id, |tmp| {
         write_source(tmp, &source)?;
-        match format {
+        let built = match format {
             Format::Pdf => build_pdf(tmp, &id, title),
             Format::Epub => build_epub(tmp, &id, &source, title, Format::Epub),
             Format::Mobi => build_mobi(tmp, &id, &fs::read(&source)?, title),
             Format::Txt => build_txt(tmp, &id, &fs::read(&source)?, title, &TxtOptions::default()),
+            Format::Markdown => crate::markdown::build(
+                tmp,
+                &id,
+                &fs::read(&source)?,
+                title,
+                Some(&source),
+                resource_dir,
+                existing.as_ref().map(|_| dir.as_path()),
+            ),
             Format::Audio | Format::Podcast => Err(CoreError::bad_book("not a book file")),
+        };
+        preserve_own_cover(built, &dir, tmp, existing_cover.as_deref())
+    })?;
+    Ok(ImportedBook { manifest, legacy_txt_id })
+}
+
+fn preserve_own_cover(built: Result<Manifest>, old_dir: &Path, tmp: &Path, own: Option<&str>) -> Result<Manifest> {
+    match (built, own) {
+        (Ok(mut m), Some(own)) if m.format != Format::Pdf && old_dir.join(own).is_file() => {
+            fs::copy(old_dir.join(own), tmp.join(own))?;
+            m.cover = Some(own.to_string());
+            fs::write(tmp.join("book.json"), serde_json::to_string_pretty(&m)?)?;
+            Ok(m)
         }
-    })
+        (built, _) => built,
+    }
 }
 
 fn write_source(dir: &Path, source: &Path) -> Result<()> {
@@ -263,6 +410,15 @@ pub fn reimport(books_dir: &Path, id: &str, txt: Option<&TxtOptions>) -> Result<
             Format::Epub => build_epub(tmp, id, &copy, &title, Format::Epub),
             Format::Mobi => build_mobi(tmp, id, &fs::read(&copy)?, &title),
             Format::Txt => build_txt(tmp, id, &fs::read(&copy)?, &title, &options),
+            Format::Markdown => crate::markdown::build(
+                tmp,
+                id,
+                &fs::read(&copy)?,
+                &title,
+                Some(&copy),
+                None,
+                Some(&dir),
+            ),
             // What the app read from the PDF is kept; there is nothing of ours to rebuild.
             Format::Pdf => {
                 if let Some(cover) = &manifest.cover {
@@ -276,15 +432,7 @@ pub fn reimport(books_dir: &Path, id: &str, txt: Option<&TxtOptions>) -> Result<
             Format::Audio | Format::Podcast => Err(CoreError::bad_book("not a book file")),
         };
         // A cover the user picked (换封面) outlives the rebuild.
-        match (built, manifest.cover.as_deref().filter(|c| c.starts_with("cover-own-"))) {
-            (Ok(mut m), Some(own)) if m.format != Format::Pdf => {
-                fs::copy(dir.join(own), tmp.join(own))?;
-                m.cover = Some(own.to_string());
-                fs::write(tmp.join("book.json"), serde_json::to_string_pretty(&m)?)?;
-                Ok(m)
-            }
-            (built, _) => built,
-        }
+        preserve_own_cover(built, &dir, tmp, manifest.cover.as_deref().filter(|c| c.starts_with("cover-own-")))
     })
 }
 
@@ -357,9 +505,17 @@ pub(crate) fn cleanup_and_prune_library(books_dir: &Path) {
     }
 }
 
+fn is_markdown_extension(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else { return false };
+    matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown")
+}
+
 fn is_book_extension(path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else { return false };
-    matches!(ext.to_ascii_lowercase().as_str(), "epub" | "mobi" | "azw" | "azw3" | "azw4" | "pdf" | "txt" | "text")
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "epub" | "mobi" | "azw" | "azw3" | "azw4" | "pdf" | "txt" | "text" | "md" | "markdown"
+    )
 }
 
 fn detect_source(path: &Path, bytes: &[u8]) -> Result<Format> {
@@ -367,6 +523,7 @@ fn detect_source(path: &Path, bytes: &[u8]) -> Result<Format> {
         Ok(Format::Txt) if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("epub")) => {
             Err(CoreError::bad_book("unreadable"))
         }
+        Ok(Format::Txt) if is_markdown_extension(path) => Ok(Format::Markdown),
         Err(CoreError::Unsupported) if is_book_extension(path) => Err(CoreError::bad_book("unreadable")),
         result => result,
     }
@@ -431,6 +588,7 @@ pub(crate) fn pdf_section(pages: u32) -> SectionInfo {
         units: pages,
         pages,
         ms: 0,
+        speech_skip: Vec::new(),
     }
 }
 
@@ -448,17 +606,21 @@ pub(crate) fn build_into(books_dir: &Path, id: &str, build: impl FnOnce(&Path) -
     };
     let dir = books_dir.join(id);
     let old = books_dir.join(format!(".old-{id}-{nonce}"));
-    let had_old = dir.exists();
-    if had_old {
-        fs::rename(&dir, &old)?;
-    }
-    if let Err(e) = fs::rename(&tmp, &dir) {
-        if had_old {
-            let _ = fs::rename(&old, &dir);
+    let had_old = {
+        let _guard = SWAP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let existed = dir.exists();
+        if existed {
+            fs::rename(&dir, &old)?;
         }
-        let _ = fs::remove_dir_all(&tmp);
-        return Err(e.into());
-    }
+        if let Err(e) = fs::rename(&tmp, &dir) {
+            if existed {
+                let _ = fs::rename(&old, &dir);
+            }
+            let _ = fs::remove_dir_all(&tmp);
+            return Err(e.into());
+        }
+        existed
+    };
     if had_old {
         let _ = fs::remove_dir_all(&old);
     }
@@ -466,10 +628,11 @@ pub(crate) fn build_into(books_dir: &Path, id: &str, build: impl FnOnce(&Path) -
 }
 
 /// A section ready to be written: its normalized content and what the manifest says about it.
-struct Built {
-    info: SectionInfo,
-    normalized: Normalized,
-    stats: Stats,
+pub(crate) struct Built {
+    pub(crate) info: SectionInfo,
+    pub(crate) normalized: Normalized,
+    pub(crate) stats: Stats,
+    pub(crate) spoken_stats: Stats,
 }
 
 fn sniff_image_ext(bytes: &[u8]) -> Option<String> {
@@ -524,6 +687,7 @@ fn build_epub(tmp: &Path, id: &str, original: &Path, fallback_title: &str, forma
         let ctx = Context { lang: &lang, resource: &resource, link: &link };
         let normalized = normalize::normalize(s.body, &ctx);
         let stats = normalized.stats;
+        let spoken_stats = normalized.spoken_stats;
         built.push(Built {
             info: SectionInfo {
                 title: s.title,
@@ -537,9 +701,11 @@ fn build_epub(tmp: &Path, id: &str, original: &Path, fallback_title: &str, forma
                 units: stats.units(),
                 pages: 0,
                 ms: 0,
+                speech_skip: Vec::new(),
             },
             normalized,
             stats,
+            spoken_stats,
         });
     }
     let title = book.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| fallback_title.to_string());
@@ -582,10 +748,11 @@ fn build_txt(tmp: &Path, id: &str, bytes: &[u8], fallback_title: &str, options: 
             start = i + 1;
         }
         if let (Some(t), false) = (&ch.title, ch.continued) {
-            toc.push(TocEntry { title: t.clone(), depth: 0, section: i as u32, anchor: None });
+            toc.push(TocEntry { title: t.clone(), depth: 0, section: i as u32, anchor: None, sentence: None });
         }
         let normalized = normalize::normalize(txt::chapter_body(ch), &ctx);
         let stats = normalized.stats;
+        let spoken_stats = normalized.spoken_stats;
         built.push(Built {
             info: SectionInfo {
                 title: ch.title.clone(),
@@ -599,9 +766,11 @@ fn build_txt(tmp: &Path, id: &str, bytes: &[u8], fallback_title: &str, options: 
                 units: stats.units(),
                 pages: 0,
                 ms: 0,
+                speech_skip: Vec::new(),
             },
             normalized,
             stats,
+            spoken_stats,
         });
     }
     if built.is_empty() {
@@ -626,7 +795,7 @@ fn build_txt(tmp: &Path, id: &str, bytes: &[u8], fallback_title: &str, options: 
 
 /// Adds the reading-time line to chapter openings, writes the sections and the manifest.
 #[allow(clippy::too_many_arguments)]
-fn finish(
+pub(crate) fn finish(
     tmp: &Path,
     id: &str,
     format: Format,
@@ -639,27 +808,34 @@ fn finish(
     mut built: Vec<Built>,
     toc: Vec<TocEntry>,
 ) -> Result<Manifest> {
-    let chapter_starts: HashSet<u32> = toc.iter().filter(|e| e.anchor.is_none()).map(|e| e.section).collect();
+    let mut chapter_starts: HashSet<u32> = toc.iter().filter(|e| e.anchor.is_none()).map(|e| e.section).collect();
+    if format == Format::Markdown && !built.is_empty() {
+        chapter_starts.insert(0);
+    }
     for i in 0..built.len() {
         if !chapter_starts.contains(&(i as u32)) || built[i].info.kind != Kind::Text || built[i].info.continued {
             continue;
         }
         // A chapter cut into parts is timed as a whole.
         let mut stats = built[i].stats;
+        let mut spoken_stats = built[i].spoken_stats;
         for next in built[i + 1..].iter().take_while(|b| b.info.continued) {
             stats.add(next.stats);
+            spoken_stats.add(next.spoken_stats);
         }
         if stats.units() > 0 {
-            let line = meta_line(&stats);
+            let line = meta_line_with(&stats, &spoken_stats);
             normalize::insert_meta(&mut built[i].normalized.content, &line);
         }
     }
 
     let mut total = Stats::default();
+    let mut total_spoken = Stats::default();
     let mut sections = Vec::with_capacity(built.len());
     for (i, b) in built.into_iter().enumerate() {
         if b.info.linear && b.info.kind == Kind::Text {
             total.add(b.stats);
+            total_spoken.add(b.spoken_stats);
         }
         let s = tmp.join("s");
         fs::write(s.join(format!("{i}.html")), dom::to_html(&b.normalized.content))?;
@@ -680,7 +856,7 @@ fn finish(
         toc,
         units: total.units(),
         read_minutes: total.read_minutes(),
-        listen_minutes: total.listen_minutes(),
+        listen_minutes: total_spoken.listen_minutes(),
     };
     fs::write(tmp.join("book.json"), serde_json::to_string_pretty(&manifest)?)?;
     Ok(manifest)
@@ -688,12 +864,26 @@ fn finish(
 
 /// "读 8 分钟 · 听 12 分钟"
 pub fn meta_line(stats: &Stats) -> String {
-    if crate::i18n::english() {
-        format!("Read {} min · Listen {} min", stats.read_minutes(), stats.listen_minutes())
+    meta_line_with(stats, stats)
+}
+
+fn meta_line_with(read_stats: &Stats, spoken_stats: &Stats) -> String {
+    let read = read_stats.read_minutes();
+    let listen = spoken_stats.listen_minutes();
+    if listen == 0 {
+        if crate::i18n::english() {
+            format!("Read {read} min")
+        } else if crate::i18n::traditional() {
+            format!("讀 {read} 分鐘")
+        } else {
+            format!("读 {read} 分钟")
+        }
+    } else if crate::i18n::english() {
+        format!("Read {read} min · Listen {listen} min")
     } else if crate::i18n::traditional() {
-        format!("讀 {} 分鐘 · 聽 {} 分鐘", stats.read_minutes(), stats.listen_minutes())
+        format!("讀 {read} 分鐘 · 聽 {listen} 分鐘")
     } else {
-        format!("读 {} 分钟 · 听 {} 分钟", stats.read_minutes(), stats.listen_minutes())
+        format!("读 {read} 分钟 · 听 {listen} 分钟")
     }
 }
 
@@ -772,6 +962,88 @@ mod tests {
         let again = reimport(&books, &m.id, None).unwrap();
         assert_eq!(again, m);
         fs::remove_dir_all(&books).unwrap();
+    }
+
+    #[test]
+    fn imports_markdown_with_domain_separated_id_and_semantics() {
+        let books = temp_dir("markdown");
+        let file = books.join("札记.MD");
+        let source = "# 札记\n\n读到 **这里**，记下一句。\n";
+        fs::write(&file, source).unwrap();
+        let book = import(&books, &file).unwrap();
+        assert_eq!(book.format, Format::Markdown);
+        assert_eq!(book.title, "札记");
+        assert!(book.authors.is_empty());
+        assert_eq!(book.id, markdown_book_id(source.as_bytes()));
+        assert_ne!(book.id, book_id(source.as_bytes()));
+        let dir = books.join(&book.id);
+        assert!(dir.join("original.md").is_file());
+        assert_eq!(fs::read_to_string(original_path(&dir, book.format).unwrap()).unwrap(), source);
+        let html = section_html(&dir, 0).unwrap();
+        assert!(html.contains("<strong>"), "{html}");
+        assert!(!html.contains("**这里**"), "{html}");
+        assert_eq!(reimport(&books, &book.id, None).unwrap(), book);
+        fs::remove_dir_all(books).unwrap();
+    }
+
+    #[test]
+    fn keeps_reading_legacy_txt_cached_markdown_without_speech_skip_field() {
+        // Legacy book.json created before Markdown support: stored as format="txt", original.txt,
+        // with no `speech_skip` or `sentence` fields in JSON.
+        let books = temp_dir("legacy-md-txt");
+        let source = "# 札记\n\n读到 **这里**，记下一句。\n";
+        let legacy_id = book_id(source.as_bytes());
+        let dir = books.join(&legacy_id);
+        fs::create_dir_all(dir.join("s")).unwrap();
+        fs::write(dir.join("original.txt"), source).unwrap();
+        fs::write(
+            dir.join("s/0.html"),
+            r#"<p><span class="s" data-s="0"># 札记</span></p><p><span class="s" data-s="1">读到 **这里**，记下一句。</span></p>"#,
+        )
+        .unwrap();
+        fs::write(dir.join("s/0.json"), r##"["# 札记","读到 **这里**，记下一句。"]"##).unwrap();
+        fs::write(
+            dir.join("book.json"),
+            format!(
+                r#"{{
+  "version": {FORMAT_VERSION},
+  "id": "{legacy_id}",
+  "format": "txt",
+  "title": "札记",
+  "authors": [],
+  "language": "zh-Hans",
+  "cover": null,
+  "start": 0,
+  "sections": [{{
+    "title": "札记",
+    "linear": true,
+    "kind": "text",
+    "sentences": 2,
+    "units": 12
+  }}],
+  "toc": [{{ "title": "札记", "depth": 0, "section": 0 }}],
+  "units": 12,
+  "read_minutes": 1,
+  "listen_minutes": 1
+}}"#
+            ),
+        )
+        .unwrap();
+
+        let loaded = load(&dir).unwrap();
+        assert_eq!(loaded.format, Format::Txt);
+        assert!(loaded.sections[0].speech_skip.is_empty());
+        assert_eq!(loaded.toc[0].sentence, None);
+        assert_eq!(sentences(&dir, 0).unwrap(), vec!["# 札记", "读到 **这里**，记下一句。"]);
+
+        // Importing the same bytes as `.md` creates a separate Markdown entry without altering legacy TXT.
+        let md_file = books.join("札记.md");
+        fs::write(&md_file, source).unwrap();
+        let md_book = import(&books, &md_file).unwrap();
+        assert_eq!(md_book.format, Format::Markdown);
+        assert_ne!(md_book.id, legacy_id);
+        assert_eq!(load(&dir).unwrap().format, Format::Txt);
+        fs::remove_dir_all(books).unwrap();
     }
 
     #[test]

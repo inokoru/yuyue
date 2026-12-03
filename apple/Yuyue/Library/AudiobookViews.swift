@@ -246,6 +246,7 @@ private struct AudiobookPair: View {
         switch book.format {
         case .epub: "EPUB"
         case .txt: "TXT"
+        case .markdown: "Markdown"
         case .mobi: "Kindle"
         case .pdf: "PDF"
         case .audio: String(localized: "有声书")

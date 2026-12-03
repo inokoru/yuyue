@@ -199,7 +199,7 @@ struct MacDropHint: View {
                     .padding(.top, 6)
                     .padding(.bottom, 20)
                 VStack(alignment: .leading, spacing: 9) {
-                    formats(String(localized: "书"), ["EPUB", "TXT", "PDF", "MOBI", "AZW3"])
+                    formats(String(localized: "书"), ["EPUB", "TXT", "MD", "PDF", "MOBI", "AZW3"])
                     formats(String(localized: "有声书"), ["M4B", "MP3"])
                 }
                 .padding(.leading, 16).padding(.trailing, 20).padding(.vertical, 14)

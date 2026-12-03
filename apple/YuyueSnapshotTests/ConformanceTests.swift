@@ -66,6 +66,7 @@ struct ConformanceTests {
                     if let fmt = exp["format"] as? String { #expect(book.format == parseFormat(fmt)) }
                     if let avail = exp["available"] as? Bool { #expect(book.available == avail) }
                     if let same = exp["same_id_as"] as? String { #expect(book.id == vars[same]) }
+                    if let exact = exp["exact_id"] as? String { #expect(book.id == exact) }
                     if let sub = exp["title_contains"] as? String { #expect(book.title.contains(sub)) }
                 }
             case "assert_books":
@@ -460,6 +461,7 @@ struct ConformanceTests {
         switch s {
         case "epub": .epub
         case "txt": .txt
+        case "markdown": .markdown
         case "pdf": .pdf
         case "mobi": .mobi
         case "audio": .audio
