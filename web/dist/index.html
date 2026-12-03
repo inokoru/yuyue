@@ -21,7 +21,7 @@
   <meta property="og:image" content="/images/icon-256.png">
   <meta name="twitter:card" content="summary">
   <link rel="manifest" href="/site.webmanifest">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23FBFAF7'/%3E%3Ctext x='32' y='42' font-size='32' text-anchor='middle' font-family='serif' font-weight='700' fill='%231C1D20'%3E%E9%98%85%3C/text%3E%3Crect x='20' y='50' width='24' height='2.5' rx='1.2' fill='%232B4C7E'/%3E%3C/svg%3E">
+  <link rel="icon" href="/favicon.ico">
   <link rel="apple-touch-icon" href="/images/icon-256.png">
   <script type="application/ld+json">
   {
@@ -59,7 +59,7 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/styles.css?v=20261202e">
+  <link rel="stylesheet" href="/styles.css?v=20261203c">
 </head>
 <body>
   <div class="reading-progress" aria-hidden="true"><div class="reading-progress-fill" id="reading-progress-fill"></div></div>
@@ -80,7 +80,7 @@
   <!-- Floating Yuyue Glass Pill (appears softly once scrolled past Hero) -->
   <nav class="float-nav" aria-hidden="true" data-aria-zh="快速导航" data-aria-zh-hant="快速導覽" data-aria-en="Quick navigation">
     <a href="/" style="text-decoration:none" data-aria-zh="回到顶部" data-aria-zh-hant="回到頂部" data-aria-en="Back to top">
-      <span class="mark mark-sm" aria-hidden="true">阅</span>
+      <img class="mark mark-sm" src="/images/logo.png" width="28" height="28" alt="" aria-hidden="true">
     </a>
     <div class="float-links">
       <a href="/demo/"><span class="i18n-zh">试读</span><span class="i18n-zh-hant">試讀</span><span class="i18n-en">Try</span></a>
@@ -96,6 +96,7 @@
       <svg class="nav-star-icon" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
       <span class="nav-star-full"><span class="i18n-zh">给语阅点个 Star</span><span class="i18n-zh-hant">給語閱點個 Star</span><span class="i18n-en">Star on GitHub</span></span>
       <span class="nav-star-short">Star</span>
+      <span class="nav-star-count" hidden></span>
       <svg class="nav-star-ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
     </a>
     <div class="lang-seg" role="group" data-aria-zh="选择语言" data-aria-zh-hant="選擇語言" data-aria-en="Choose language">
@@ -118,7 +119,7 @@
     <div class="mobile-sheet">
       <div class="mobile-sheet-head">
         <span style="display:inline-flex;align-items:center;gap:10px;font-weight:700">
-          <span class="mark mark-sm" aria-hidden="true">阅</span>
+          <img class="mark mark-sm" src="/images/logo.png" width="28" height="28" alt="" aria-hidden="true">
           <span class="i18n-zh">语阅 Yuyue</span><span class="i18n-zh-hant">語閱 Yuyue</span><span class="i18n-en">Yuyue 语阅</span>
         </span>
         <button type="button" data-menu-close style="font-size:20px;color:var(--t2);padding:2px 6px" data-aria-zh="关闭菜单" data-aria-zh-hant="關閉選單" data-aria-en="Close menu">×</button>
@@ -141,7 +142,7 @@
   <!-- Top Strip (Clean warm-paper opening across the open-book spread) -->
   <header class="spread top-strip" id="top">
     <a class="mark-link mark-brand" href="/" data-aria-zh="语阅首页" data-aria-zh-hant="語閱首頁" data-aria-en="Yuyue Home">
-      <div class="mark" aria-hidden="true">阅</div>
+      <img class="mark" src="/images/logo.png" width="56" height="56" alt="" aria-hidden="true">
       <span class="mark-wordmark">
         <span class="mark-wordmark-zh"><span class="i18n-zh">语阅</span><span class="i18n-zh-hant">語閱</span><span class="i18n-en">Yuyue</span></span>
         <span class="mark-wordmark-sub"><span class="i18n-zh">Yuyue · 离线读听</span><span class="i18n-zh-hant">Yuyue · 離線讀聽</span><span class="i18n-en">Quiet Reader</span></span>
@@ -161,6 +162,7 @@
         <svg class="nav-star-icon" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
         <span class="nav-star-full"><span class="i18n-zh">给语阅点个 Star</span><span class="i18n-zh-hant">給語閱點個 Star</span><span class="i18n-en">Star on GitHub</span></span>
         <span class="nav-star-short">Star</span>
+        <span class="nav-star-count" hidden></span>
         <svg class="nav-star-ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
       </a>
 
@@ -519,7 +521,7 @@
                       <span class="i18n-zh">《悉达多》 · 赫尔曼·黑塞</span><span class="i18n-zh-hant">《悉達多》 · 赫爾曼·黑塞</span>
                       <span class="i18n-en">Siddhartha · Hermann Hesse</span>
                     </span>
-                    <span class="mark mark-sm" aria-hidden="true">阅</span>
+                    <img class="mark mark-sm" src="/images/logo.png" width="28" height="28" alt="" aria-hidden="true">
                   </div>
                 </article>
               </div>
@@ -838,7 +840,7 @@ Hesse paints light and shadow with a quiet weight—you can almost hear the rive
           <div class="pledge-note is-colophon">
             <div class="pledge-colophon-head">
               <span><span class="i18n-zh">语阅 · 扉页承诺</span><span class="i18n-zh-hant">語閱 · 扉頁承諾</span><span class="i18n-en">YUYUE · COLOPHON</span></span>
-              <span class="mark mark-sm" aria-hidden="true">阅</span>
+              <img class="mark mark-sm" src="/images/logo.png" width="28" height="28" alt="" aria-hidden="true">
             </div>
             <blockquote>
               <span class="i18n-zh">“永远不做：账号系统、自己的内容服务器、收集个人阅读数据、广告、书城、推荐流、社交。不是做不了，是做了就不是语阅了。”</span><span class="i18n-zh-hant">「永遠不做：帳號系統、自己的內容伺服器、收集個人閱讀資料、廣告、書城、推薦流、社交。不是做不了，是做了就不是語閱了。」</span>
@@ -993,7 +995,7 @@ Hesse paints light and shadow with a quiet weight—you can almost hear the rive
       <div class="footer-cols">
         <div class="footer-brand">
           <div style="display:flex;align-items:center;gap:10px;font-weight:700;color:var(--t1);margin-bottom:8px">
-            <span class="mark mark-sm" aria-hidden="true">阅</span>
+            <img class="mark mark-sm" src="/images/logo.png" width="28" height="28" alt="" aria-hidden="true">
             <span class="i18n-zh">语阅 Yuyue</span><span class="i18n-zh-hant">語閱 Yuyue</span><span class="i18n-en">Yuyue 语阅</span>
           </div>
           <p style="margin:0;font-size:13.5px;line-height:1.6">
@@ -1047,6 +1049,6 @@ Hesse paints light and shadow with a quiet weight—you can almost hear the rive
     </div>
   </footer>
 
-  <script src="/site.js?v=20261202d" defer></script>
+  <script src="/site.js?v=20261203c" defer></script>
 </body>
 </html>

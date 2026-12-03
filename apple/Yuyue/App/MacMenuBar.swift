@@ -43,7 +43,7 @@ final class MacMenuBar: NSObject, NSMenuDelegate {
         animate()
     }
 
-    /// The three lines in the 门 move while a voice is playing, and stand still when it stops.
+    /// The fish's two sound marks move while audio is playing.
     private var frames: Timer?
     private var playing = false
     private var screenAsleep = false
@@ -86,9 +86,10 @@ final class MacMenuBar: NSObject, NSMenuDelegate {
         let moving = playing && item != nil && !screenAsleep && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if moving, frames == nil {
             let preRendered = MenuBarIcon.loopFrames
+            guard !preRendered.isEmpty else { return }
             let timer = Timer(timeInterval: 1.0 / 10, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self, !preRendered.isEmpty else { return }
+                    guard let self else { return }
                     self.frameIndex = (self.frameIndex + 1) % preRendered.count
                     self.item?.button?.image = preRendered[self.frameIndex]
                 }
@@ -144,9 +145,8 @@ final class MacMenuBar: NSObject, NSMenuDelegate {
     }
 }
 
-/// 门里出声: 阅's 门 (ResourceHanRounded Medium) with three lines of voice inside, short, long,
-/// middle. `menubar` is the whole still icon; `menubar-door` is the 门 alone, with the lines drawn
-/// over it here, a little longer and shorter each frame, so they move like a voice speaking.
+/// The blue fish menu bar templates track the system's menu bar appearance.
+@MainActor
 enum MenuBarIcon {
     private static let size = NSSize(width: 18, height: 18)
 
@@ -157,42 +157,21 @@ enum MenuBarIcon {
         return image
     }()
 
-    private static let door = NSImage(named: "menubar-door")
-
-    /// x in points, half the still length, how long one rise and fall takes, where it starts.
-    /// From menubar.svg: 1000 units over 18 pt, lines centred 0.59 down, 64 units wide.
-    private static let lines: [(x: CGFloat, half: CGFloat, period: Double, phase: Double)] = [
-        (5.94, 1.44, 0.62, 0.0), (9.04, 3.6, 0.9, 1.9), (12.13, 2.34, 0.74, 3.7),
-    ]
-    private static let middle: CGFloat = 18 * 0.59
-    private static let width: CGFloat = 18 * 0.064
-
-    /// Pre-rendered looping frames so playback doesn't allocate & redraw an NSImage 10–12×/sec.
-    static let loopFrames: [NSImage] = (0 ..< 30).map { i in
-        frame(at: Double(i) * 0.1)
-    }
-
-    /// The icon `t` seconds into playing.
-    static func frame(at t: TimeInterval) -> NSImage {
-        let image = NSImage(size: size, flipped: true) { rect in
-            door?.draw(in: rect)
-            NSColor.black.setStroke()
-            for l in lines {
-                // Between about half and a little over the still length.
-                let k = 0.8 + 0.32 * sin(2 * .pi * t / l.period + l.phase)
-                let half = max(l.half * k, 0.5)
-                let path = NSBezierPath()
-                path.move(to: NSPoint(x: l.x, y: middle - half))
-                path.line(to: NSPoint(x: l.x, y: middle + half))
-                path.lineWidth = width
-                path.lineCapStyle = .round
-                path.stroke()
-            }
-            return true
+    /// Decode the frame strip once so the playback timer only swaps images.
+    static let loopFrames: [NSImage] = {
+        guard let strip = NSImage(named: "menubar-playing"),
+              let cg = strip.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              cg.height > 0, cg.width == cg.height * 30
+        else { return [] }
+        let side = cg.height
+        return (0 ..< 30).compactMap { index in
+            let frame = CGRect(x: index * side, y: 0, width: side, height: side)
+            guard let crop = cg.cropping(to: frame) else { return nil }
+            let image = NSImage(cgImage: crop, size: size)
+            image.isTemplate = true
+            return image
         }
-        image.isTemplate = true
-        return image
-    }
+    }()
 }
 
 /// 开机时打开语阅: a login item, so shows are written at their time after a restart too. Started

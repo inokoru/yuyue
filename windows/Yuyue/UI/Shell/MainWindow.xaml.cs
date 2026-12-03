@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 using Windows.UI;
@@ -89,6 +90,9 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         Library = library;
         IsPrimaryShell = isPrimaryShell;
         InitializeComponent();
+        string logoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "TitlebarLogo.png");
+        if (File.Exists(logoPath))
+            TitlebarLogo.Source = new BitmapImage(new Uri(logoPath));
 
         Title = L10n.T("语阅");
         // IMPORTANT: Use ONLY Window.ExtendsContentIntoTitleBar + Window.SetTitleBar(TabDragRegion).
@@ -669,12 +673,8 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
     {
         bool appDark = ThemeHelper.IsDark(Library.Prefs.ToElementTheme());
         var p = ThemeHelper.Palette(appDark);
-        var tc = ThemeHelper.TintColors(Library.Prefs.Tint, appDark);
-
         SidebarToggleBtn.Content = YYIcons.Make("nav-toggle", 14, ThemeHelper.Brush(p.T2));
         TitleBarBackIcon.Content = YYIcons.Make("arrow-left", 13.5, ThemeHelper.Brush(p.T1));
-        BrandDoorPath.Fill = ThemeHelper.Brush(p.T1);
-        BrandBarsPath.Stroke = ThemeHelper.Brush(tc.Accent);
 
         if (_activeTab is Yuyue.UI.Library.LibraryView lv)
         {

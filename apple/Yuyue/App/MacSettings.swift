@@ -1034,9 +1034,9 @@ struct AppearanceSettings: View {
     @AppStorage(LiquidGlass.key) private var liquid = false
 
     @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
-    @AppStorage(AppIconChoice.storageKey) private var iconID = AppIconChoice.default.id
+    @AppStorage(AppIconChoice.storageKey) private var iconID = AppIconChoice.fish.id
     private var tint: YYTint { YYTint.all.first { $0.id == tintID } ?? .byDefault }
-    private var activeIcon: AppIconChoice { AppIconChoice(rawValue: iconID) ?? .default }
+    private var activeIcon: AppIconChoice { AppIconChoice(rawValue: iconID) ?? .fish }
     @Environment(\.colorScheme) private var scheme
     @State private var hoverMode: AppAppearance?
     @State private var hoverIcon: AppIconChoice?
@@ -1122,7 +1122,7 @@ struct AppearanceSettings: View {
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("应用图标").font(.yy(size: 13, weight: .medium)).foregroundStyle(YYColor.t1)
-                            Text("运行语阅时应用于程序坞；退出后恢复默认宣纸图标").font(.yy(size: 11.5)).foregroundStyle(YYColor.t2)
+                            Text("运行语阅时应用于程序坞，退出后显示默认图标").font(.yy(size: 11.5)).foregroundStyle(YYColor.t2)
                         }
                         Spacer()
                         Text(activeIcon.title).font(.yy(size: 11.5, weight: .medium)).foregroundStyle(YYColor.t2)

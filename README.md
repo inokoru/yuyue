@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icon.png" width="96" height="96" alt="语阅 Yuyue" />
+  <img src="assets/icon.png" width="96" height="96" alt="语阅的蓝鱼与书页标志" />
 </p>
 
 <h1 align="center">语阅 Yuyue</h1>

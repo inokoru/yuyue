@@ -333,7 +333,7 @@ enum SettingsSearchIndex {
             SettingsSearchItem(
                 anchor: .appearanceIcon,
                 title: String(localized: "应用图标"),
-                detail: String(localized: "运行语阅时应用于程序坞；退出后恢复默认宣纸图标"),
+                detail: String(localized: "运行语阅时应用于程序坞，退出后显示默认图标"),
                 section: nil,
                 keywords: ["app icon", "dock", "icon", "图标", "程序坞", "换图标", "宣纸"],
                 isPopular: false

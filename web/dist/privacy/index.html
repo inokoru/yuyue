@@ -16,7 +16,7 @@
   <title>语阅隐私说明 · Yuyue Privacy Policy</title>
   <meta name="description" content="Yuyue (语阅) has no accounts, no ads, and no cross-app tracking. Your books and notes stay on your own device; optional anonymous usage-shape analytics can be turned off anytime.">
   <link rel="manifest" href="/site.webmanifest">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23FBFAF7'/%3E%3Ctext x='32' y='42' font-size='32' text-anchor='middle' font-family='serif' font-weight='700' fill='%231C1D20'%3E%E9%98%85%3C/text%3E%3Crect x='20' y='50' width='24' height='2.5' rx='1.2' fill='%232B4C7E'/%3E%3C/svg%3E">
+  <link rel="icon" href="/favicon.ico">
   <link rel="apple-touch-icon" href="/images/icon-256.png">
   <script>
     (function () {
@@ -43,14 +43,14 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/styles.css?v=20261202e">
+  <link rel="stylesheet" href="/styles.css?v=20261203c">
 </head>
 <body>
   <div class="reading-progress" aria-hidden="true"><div class="reading-progress-fill" id="reading-progress-fill"></div></div>
   <a class="skip-link" href="#main"><span class="i18n-zh">跳到正文</span><span class="i18n-zh-hant">跳到正文</span><span class="i18n-en">Skip to content</span></a>
 
   <nav class="float-nav" aria-hidden="true" data-aria-zh="快速导航" data-aria-zh-hant="快速導覽" data-aria-en="Quick navigation">
-    <a href="/" style="text-decoration:none" data-aria-zh="返回首页" data-aria-zh-hant="返回首頁" data-aria-en="Home"><span class="mark mark-sm" aria-hidden="true">阅</span></a>
+    <a href="/" style="text-decoration:none" data-aria-zh="返回首页" data-aria-zh-hant="返回首頁" data-aria-en="Home"><img class="mark mark-sm" src="/images/logo.png" width="28" height="28" alt="" aria-hidden="true"></a>
     <div class="float-links">
       <a href="/"><span class="i18n-zh">首页</span><span class="i18n-zh-hant">首頁</span><span class="i18n-en">Home</span></a>
       <a href="/demo/"><span class="i18n-zh">试读</span><span class="i18n-zh-hant">試讀</span><span class="i18n-en">Try</span></a>
@@ -63,6 +63,7 @@
       <svg class="nav-star-icon" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
       <span class="nav-star-full"><span class="i18n-zh">给语阅点个 Star</span><span class="i18n-zh-hant">給語閱點個 Star</span><span class="i18n-en">Star on GitHub</span></span>
       <span class="nav-star-short">Star</span>
+      <span class="nav-star-count" hidden></span>
       <svg class="nav-star-ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
     </a>
     <div class="lang-seg" role="group" data-aria-zh="选择语言" data-aria-zh-hant="選擇語言" data-aria-en="Choose language">
@@ -79,7 +80,7 @@
   <div class="mobile-drawer" id="mobile-drawer" aria-hidden="true">
     <div class="mobile-sheet">
       <div class="mobile-sheet-head">
-        <span style="display:inline-flex;align-items:center;gap:10px;font-weight:700"><span class="mark mark-sm" aria-hidden="true">阅</span><span class="i18n-zh">语阅 Yuyue</span><span class="i18n-zh-hant">語閱 Yuyue</span><span class="i18n-en">Yuyue 语阅</span></span>
+        <span style="display:inline-flex;align-items:center;gap:10px;font-weight:700"><img class="mark mark-sm" src="/images/logo.png" width="28" height="28" alt="" aria-hidden="true"><span class="i18n-zh">语阅 Yuyue</span><span class="i18n-zh-hant">語閱 Yuyue</span><span class="i18n-en">Yuyue 语阅</span></span>
         <button type="button" data-menu-close style="font-size:20px;color:var(--t2);padding:2px 6px">×</button>
       </div>
       <nav class="mobile-nav-list">
@@ -96,7 +97,7 @@
 
   <header class="spread top-strip">
     <a class="mark-link mark-brand" href="/" data-aria-zh="语阅首页" data-aria-zh-hant="語閱首頁" data-aria-en="Yuyue Home">
-      <div class="mark" aria-hidden="true">阅</div>
+      <img class="mark" src="/images/logo.png" width="56" height="56" alt="" aria-hidden="true">
       <span class="mark-wordmark">
         <span class="mark-wordmark-zh"><span class="i18n-zh">语阅</span><span class="i18n-zh-hant">語閱</span><span class="i18n-en">Yuyue</span></span>
         <span class="mark-wordmark-sub"><span class="i18n-zh">Yuyue · 离线读听</span><span class="i18n-zh-hant">Yuyue · 離線讀聽</span><span class="i18n-en">Quiet Reader</span></span>
@@ -114,6 +115,7 @@
         <svg class="nav-star-icon" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
         <span class="nav-star-full"><span class="i18n-zh">给语阅点个 Star</span><span class="i18n-zh-hant">給語閱點個 Star</span><span class="i18n-en">Star on GitHub</span></span>
         <span class="nav-star-short">Star</span>
+        <span class="nav-star-count" hidden></span>
         <svg class="nav-star-ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
       </a>
       <div class="lang-seg" role="group" data-aria-zh="选择语言" data-aria-zh-hant="選擇語言" data-aria-en="Choose language">
@@ -327,6 +329,6 @@
     </div>
   </footer>
 
-  <script src="/site.js?v=20261202c" defer></script>
+  <script src="/site.js?v=20261203c" defer></script>
 </body>
 </html>

@@ -427,7 +427,7 @@ public sealed partial class SettingsView
 
         PageBodyStack.Children.Add(MakeSectionHeader("图标与护眼", dark));
 
-        // Visual App Icon preview selector (6 bundled PNG tiles matching the circular tint swatches above)
+        // Visual app icon preview selector
         string curIconId = ThemeHelper.NormalizeAppIconId(_library.Prefs.AppIconId);
         var iconRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         foreach (var (iconId, iconTitle) in ThemeHelper.AppIcons)
@@ -489,7 +489,7 @@ public sealed partial class SettingsView
             };
             iconRow.Children.Add(iconBtn);
         }
-        PageBodyStack.Children.Add(new FluentSettingsCard("应用图标", "切换任务栏与标题栏图标色调", "photo", iconRow, dark: dark));
+        PageBodyStack.Children.Add(new FluentSettingsCard("应用图标", "切换任务栏图标", "photo", iconRow, dark: dark));
 
         var einkSw = new ToggleSwitch { IsOn = _library.Prefs.GlobalEinkMode };
         einkSw.Toggled += (_, _) =>

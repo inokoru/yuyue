@@ -1,0 +1,82 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.98824,0.98431,0.97255,1.00000",
+          "srgb:0.92941,0.90980,0.86667,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.98824,0.98431,0.97255,1.00000",
+          "srgb:0.92941,0.90980,0.86667,1.00000"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "hidden-specializations": [
+        {
+          "value": false
+        },
+        {
+          "appearance": "tinted",
+          "value": true
+        }
+      ],
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "cover.png",
+          "name": "Cover"
+        }
+      ],
+      "name": "Cover",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "hidden-specializations": [
+        {
+          "value": true
+        },
+        {
+          "appearance": "tinted",
+          "value": false
+        }
+      ],
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "tinted-fish.png",
+          "name": "Tinted fish"
+        }
+      ],
+      "name": "Tinted",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": true,
+        "value": 0.25
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

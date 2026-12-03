@@ -200,7 +200,12 @@ struct MacUpdateSettings: View {
     private var leftFolio: some View {
         let isEn = AppLanguage.running == .en
         return VStack(alignment: .leading, spacing: 0) {
-            YuyueMark(px: 54 / YYUI.k)
+            Image(.aboutBrandMark)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(1, contentMode: .fit)
+                .frame(width: 54, height: 54)
+                .accessibilityHidden(true)
             if isEn {
                 Text("语阅")
                     .font(.system(size: 28, weight: .semibold, design: .serif))

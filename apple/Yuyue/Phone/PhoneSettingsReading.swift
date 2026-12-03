@@ -187,7 +187,7 @@ struct PhoneAppearance: View {
     }
 
     private var appIconCard: some View {
-        let columnCount = horizontalSizeClass == .regular ? 6 : 3
+        let columnCount = horizontalSizeClass == .regular ? AppIconChoice.allCases.count : 3
         let columns = Array(repeating: GridItem(.flexible(), spacing: YYUI.s(10)), count: columnCount)
 
         return YYGroup {

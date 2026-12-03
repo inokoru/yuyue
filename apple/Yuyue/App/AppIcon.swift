@@ -5,9 +5,9 @@ import UIKit
 import AppKit
 #endif
 
-/// The six finalized Apple app icons, ordered to lead with the monochrome paper pair and then
-/// mirror `YYTint.all` from left to right.
+/// The primary blue fish followed by the original paper and theme icons.
 nonisolated enum AppIconChoice: String, CaseIterable, Identifiable, Sendable, Hashable {
+    case fish = "fish"
     case `default` = "default"
     case night = "night"
     case camel = "camel"
@@ -19,10 +19,11 @@ nonisolated enum AppIconChoice: String, CaseIterable, Identifiable, Sendable, Ha
 
     var id: String { rawValue }
 
-    /// Value passed to `UIApplication.setAlternateIconName(_:)`; `nil` selects the primary `AppIcon`.
+    /// A nil alternate name selects the bundled blue fish icon.
     var alternateIconName: String? {
         switch self {
-        case .default: nil
+        case .fish: nil
+        case .default: "AppIcon"
         case .night: "AppIconNight"
         case .camel: "AppIconCamelCloth"
         case .sage: "AppIconSageCloth"
@@ -33,7 +34,7 @@ nonisolated enum AppIconChoice: String, CaseIterable, Identifiable, Sendable, Ha
 
     /// Underlying `.icon` / `.appiconset` asset name.
     var assetName: String {
-        alternateIconName ?? "AppIcon"
+        alternateIconName ?? "AppIconFish"
     }
 
     /// Rendered preview image set in `Assets.xcassets` (`ictool` light/dark outputs).
@@ -43,6 +44,7 @@ nonisolated enum AppIconChoice: String, CaseIterable, Identifiable, Sendable, Ha
 
     var title: String {
         switch self {
+        case .fish: String(localized: "蓝鱼")
         case .default: String(localized: "宣纸")
         case .night: String(localized: "暗夜")
         case .camel: String(localized: "暖纸")
@@ -54,14 +56,14 @@ nonisolated enum AppIconChoice: String, CaseIterable, Identifiable, Sendable, Ha
 
     init(alternateIconName: String?) {
         guard let alternateIconName else {
-            self = .default
+            self = .fish
             return
         }
-        self = Self.allCases.first { $0.alternateIconName == alternateIconName } ?? .default
+        self = Self.allCases.first { $0.alternateIconName == alternateIconName } ?? .fish
     }
 
     static var stored: AppIconChoice {
-        UserDefaults.standard.string(forKey: storageKey).flatMap(Self.init(rawValue:)) ?? .default
+        UserDefaults.standard.string(forKey: storageKey).flatMap(Self.init(rawValue:)) ?? .fish
     }
 
     #if os(iOS)
@@ -75,10 +77,7 @@ nonisolated enum AppIconChoice: String, CaseIterable, Identifiable, Sendable, Ha
     @MainActor
     private static var lastAppliedMacState: (choice: AppIconChoice, isDark: Bool)?
 
-    /// Applies the chosen Dock icon while running on macOS.
-    ///
-    /// Selecting `.default` clears `NSApp.applicationIconImage` (`nil`) so macOS 26+ renders
-    /// the native dynamic Liquid Glass `AppIcon.icon` across light, dark, clear, and tinted modes.
+    /// Applies the chosen Dock icon while running on macOS, including the primary blue fish.
     @MainActor
     static func applyMacDockIcon(for choice: AppIconChoice? = nil, force: Bool = false) {
         guard let app = NSApp else { return }
@@ -87,17 +86,12 @@ nonisolated enum AppIconChoice: String, CaseIterable, Identifiable, Sendable, Ha
         if !force, let last = lastAppliedMacState, last.choice == target, last.isDark == isDark {
             return
         }
-        if target == .default {
-            app.applicationIconImage = nil
-            lastAppliedMacState = (target, isDark)
-            return
-        }
         guard let image = renderMacDockIcon(for: target, isDark: isDark) else { return }
         app.applicationIconImage = image
         lastAppliedMacState = (target, isDark)
     }
 
-    /// Renders an alternate icon on Apple's 824/1024 Dock grid (512pt canvas, centered 412pt card,
+    /// Renders a picker icon on Apple's 824/1024 Dock grid (512pt canvas, centered 412pt card,
     /// soft downward Dock shadow) so its optical size matches native macOS icons.
     @MainActor
     static func renderMacDockIcon(for choice: AppIconChoice, isDark: Bool) -> NSImage? {

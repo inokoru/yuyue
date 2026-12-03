@@ -108,6 +108,55 @@
   });
   syncLocalizedMeta(getLang());
 
+  async function loadGitHubStarCount() {
+    const counts = document.querySelectorAll('.nav-star-count');
+    if (!counts.length) return;
+
+    const cacheKey = 'yuyue-github-stars';
+    let count;
+    const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+
+    function render() {
+      if (count === undefined) return;
+      const lang = getLang();
+      const number = new Intl.NumberFormat(lang).format(count);
+      const description = pick({
+        zh: `${number} 个星标`,
+        'zh-Hant': `${number} 個星標`,
+        en: `${number} ${count === 1 ? 'star' : 'stars'}`,
+      }, lang);
+      for (const counter of counts) {
+        counter.textContent = number;
+        counter.hidden = false;
+        const link = counter.parentElement;
+        link.setAttribute('aria-label', `${attrForLang(link, 'data-aria', lang)} (${description})`);
+      }
+    }
+    window.addEventListener('yuyue:langchange', render);
+
+    let cached;
+    try { cached = JSON.parse(localStorage.getItem(cacheKey)); } catch (_) {}
+    const age = Date.now() - cached?.updatedAt;
+    if (isCount(cached?.count) && age >= 0 && age < 24 * 60 * 60_000) {
+      count = cached.count;
+      render();
+      if (age < 5 * 60_000) return;
+    }
+
+    try {
+      const response = await fetch('https://api.github.com/repos/inokoru/yuyue');
+      if (!response.ok) return;
+      const repo = await response.json();
+      if (!isCount(repo.stargazers_count)) return;
+      count = repo.stargazers_count;
+      render();
+      localStorage.setItem(cacheKey, JSON.stringify({ count, updatedAt: Date.now() }));
+    } catch (_) {
+      // The repository link still works when the count is unavailable.
+    }
+  }
+  loadGitHubStarCount();
+
   /* ------------------------------------------------------------------------
      2. Theme Toggle (Warm Paper / Espresso Night)
      ------------------------------------------------------------------------ */

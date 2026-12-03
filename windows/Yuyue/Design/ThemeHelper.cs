@@ -300,8 +300,11 @@ public static class ThemeHelper
         }
     }
 
+    public const string DefaultAppIconId = "fish";
+
     public static readonly (string Id, string Title)[] AppIcons =
     [
+        (DefaultAppIconId, "蓝鱼"),
         ("default", "宣纸"),
         ("night", "暗夜"),
         ("camel", "暖纸"),
@@ -311,7 +314,7 @@ public static class ThemeHelper
     ];
 
     public static string NormalizeAppIconId(string? id) =>
-        AppIcons.Any(x => x.Id == id) ? id! : "default";
+        AppIcons.Any(x => x.Id == id) ? id! : DefaultAppIconId;
 
     public static string GetAppIconTitle(string? id)
     {
@@ -467,7 +470,7 @@ public static class ThemeHelper
 
         try
         {
-            string iconId = App.CurrentApp?.Library?.Prefs.AppIconId ?? "default";
+            string iconId = App.CurrentApp?.Library?.Prefs.AppIconId ?? DefaultAppIconId;
             string iconPath = ResolveAppIconAssetPath(iconId, dark, ico: true);
             if (File.Exists(iconPath)) appWindow.SetIcon(iconPath);
         }

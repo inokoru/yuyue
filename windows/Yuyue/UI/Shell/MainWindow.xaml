@@ -30,7 +30,7 @@
 
             <!-- 左侧 214px / 54px 品牌标识与侧栏控制槽（书库/设置页显示，阅读器页自动收起） -->
             <Grid x:Name="TitleBarLeftSlot" Grid.Column="0">
-                <!-- 书库态：16×16 精致双色矢量「门 + 暖色声波三竖」（可点回书库首页，与下方图标列同轴），右侧折叠键 -->
+                <!-- 书库态：16×16 应用标识（可点回书库首页，与下方图标列同轴），右侧折叠键 -->
                 <Grid x:Name="LibraryHeaderHost">
                     <Button
                         x:Name="BrandMarkPanel"
@@ -45,22 +45,8 @@
                         VerticalAlignment="Center"
                         ToolTipService.ToolTip="语阅 · 回到书架"
                         Click="BrandMark_Click">
-                        <Viewbox Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Canvas Width="1000" Height="1000">
-                                <Path
-                                    x:Name="BrandDoorPath"
-                                    Fill="{ThemeResource YYText1Brush}"
-                                    Opacity="0.84"
-                                    Data="M712,979 Q652,978 653,934 Q654,891 715,893 Q751,895 761,894 Q793,891 800,891 Q807,891 813,885.5 Q819,880 819,865 V190 Q819,185 814,185 H423 Q363,185 363,140 Q363,96 423,96 H853 Q913,96 913,156 V866 Q913,907 901.5,929.5 Q890,952 876,957 Q862,962 835,973 Q817,980 712,979 Z M139,979 Q92,979 92,919 V329 Q92,269 139,269 Q186,269 186,329 V919 Q186,979 139,979 Z M302,266 Q262,290 232,237 Q220,216 167,155 Q128,109 160,81 Q192,53 232,98 Q305,181 311,191 Q342,243 302,266 Z" />
-                                <Path
-                                    x:Name="BrandBarsPath"
-                                    Stroke="{ThemeResource YYAccentBrush}"
-                                    StrokeThickness="56"
-                                    StrokeStartLineCap="Round"
-                                    StrokeEndLineCap="Round"
-                                    Data="M330,520 V660 M502,400 V780 M674,470 V710" />
-                            </Canvas>
-                        </Viewbox>
+                        <Image x:Name="TitlebarLogo" Width="16" Height="16"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Button>
                     <Button
                         x:Name="SidebarToggleBtn"
