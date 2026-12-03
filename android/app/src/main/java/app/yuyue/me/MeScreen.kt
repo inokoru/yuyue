@@ -2,6 +2,7 @@ package app.yuyue.me
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,6 +42,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import app.yuyue.R
 import android.text.format.Formatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -693,14 +696,11 @@ private fun About(push: (MePage) -> Unit) {
         val starGold = if (YY.dark) Color(0xFFF0B43C) else Color(0xFFE5A020)
         val starBorder = if (YY.dark) Color(0x24FFFFFF) else Color(0xFFD4D0C8)
         Column(Modifier.fillMaxWidth().padding(top = YY.s(24)), horizontalAlignment = Alignment.CenterHorizontally) {
-            // 阅 on paper, the blue rule under it.
-            Box(
-                Modifier.size(YY.s(64)).shadow(8.dp, RoundedCornerShape(YY.s(15))).background(Color(0xFFFBFAF7), RoundedCornerShape(YY.s(15))),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("阅", fontFamily = YY.serif, fontWeight = FontWeight.Bold, fontSize = YY.sp(30f), color = Color(0xFF1C1D20), modifier = Modifier.padding(bottom = YY.s(6)))
-                Box(Modifier.align(Alignment.BottomCenter).padding(bottom = YY.s(13)).width(YY.s(24)).height(YY.s(2.5f)).background(Color(0xFF2B4C7E), CircleShape))
-            }
+            Image(
+                painter = painterResource(R.drawable.about_brand_mark),
+                contentDescription = null,
+                modifier = Modifier.size(YY.s(64)),
+            )
             Text(t("语阅"), style = YY.font(17f, FontWeight.Bold), color = YY.c.t1, modifier = Modifier.padding(top = YY.s(10)))
             Text(t("版本 %@", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"), style = YY.font(10f, tnum = true), color = YY.c.t3)
             Text(t("免费，书库与笔记留在本地，没有账号与广告。"), style = YY.font(12.5f, FontWeight.SemiBold), color = YY.c.t1, modifier = Modifier.padding(top = YY.s(22), bottom = YY.s(14)))

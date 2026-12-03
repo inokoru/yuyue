@@ -4,6 +4,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Yuyue.Core;
 using Yuyue.Design;
 using Yuyue.UI.Controls;
@@ -2320,38 +2321,18 @@ public sealed partial class SettingsView
 
         var leftTop = new StackPanel { Spacing = 0 };
 
-        // 阅 seal mark
-        var markInner = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        markInner.Children.Add(L10n.Skip(new TextBlock
-        {
-            Text = "阅",
-            FontFamily = serif,
-            FontSize = 29,
-            FontWeight = FontWeights.Bold,
-            Foreground = ThemeHelper.Brush(Windows.UI.Color.FromArgb(255, 28, 29, 32)),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, -2, 0, 0),
-        }));
-        markInner.Children.Add(new Border
-        {
-            Width = 20,
-            Height = 3,
-            CornerRadius = new CornerRadius(1.5),
-            Background = ThemeHelper.Brush(Windows.UI.Color.FromArgb(255, 43, 76, 126)),
-            HorizontalAlignment = HorizontalAlignment.Center,
-        });
-        var yuyueMark = new Border
+        // Blue fish brand mark (matches Apple AboutBrandMark / Android about_brand_mark)
+        var brandMark = new Image
         {
             Width = 58,
             Height = 58,
-            CornerRadius = new CornerRadius(13),
+            Stretch = Stretch.Uniform,
             HorizontalAlignment = HorizontalAlignment.Left,
-            Background = ThemeHelper.Brush(Colors.White),
-            BorderBrush = ThemeHelper.Brush(Windows.UI.Color.FromArgb(20, 0, 0, 0)),
-            BorderThickness = new Thickness(1),
-            Child = markInner,
         };
-        leftTop.Children.Add(yuyueMark);
+        string brandMarkPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AboutBrandMark.png");
+        if (File.Exists(brandMarkPath))
+            brandMark.Source = new BitmapImage(new Uri(brandMarkPath));
+        leftTop.Children.Add(brandMark);
 
         leftTop.Children.Add(new TextBlock
         {

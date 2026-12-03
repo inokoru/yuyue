@@ -57,6 +57,9 @@
     <Content Include="Assets\TitlebarLogo.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="Assets\AboutBrandMark.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="Assets\AppIcons\**\*.*" Condition="Exists('Assets\AppIcons')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

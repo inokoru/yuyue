@@ -2,6 +2,7 @@ package app.yuyue.update
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,6 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import app.yuyue.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -360,9 +363,9 @@ private fun Ghost(title: String, wide: Boolean = false, onClick: () -> Unit) {
 
 @Composable
 private fun Mark(px: Int) {
-    val s = YY.s(px)
-    Box(Modifier.size(s).clip(RoundedCornerShape(s * 0.23f)).background(Color(0xFFFBFAF7)), contentAlignment = Alignment.Center) {
-        Text("阅", fontFamily = YY.serif, fontWeight = FontWeight.Bold, fontSize = (px * 0.46f).sp, color = Color(0xFF1C1D20))
-        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = s * 0.18f).width(s * 0.38f).height(2.dp).clip(CircleShape).background(Color(0xFF2B4C7E)))
-    }
+    Image(
+        painter = painterResource(R.drawable.about_brand_mark),
+        contentDescription = null,
+        modifier = Modifier.size(YY.s(px)),
+    )
 }

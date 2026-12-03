@@ -1,5 +1,7 @@
-// Draws all 6 finalized Apple app icons from 关于's 64-unit 阅 logo geometry:
-//   1. AppIcon            — 宣纸 (Rice paper)  [Primary default, Liquid Glass Floating]
+// Draws the 6 alternate Apple app icons from the original 64-unit 阅 logo geometry.
+// Note: the primary icon is now `AppIconFish` (蓝鱼), maintained outside this script;
+// running this script only regenerates the 6 alternate paper/cloth variants below:
+//   1. AppIcon            — 宣纸 (Rice paper)  [Original default, Liquid Glass Floating]
 //   2. AppIconNight       — 暗夜 (Night)       [Always-dark obsidian paper]
 //   3. AppIconCamelCloth  — 暖纸 (Paper)       [Hardcover camel bookcloth]
 //   4. AppIconSageCloth   — 草木 (Sage)        [Hardcover moss-sage bookcloth]

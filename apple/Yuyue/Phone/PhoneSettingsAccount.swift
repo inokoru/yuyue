@@ -823,19 +823,7 @@ struct PhoneAbout: View {
     var body: some View {
         YYPage {
             VStack(spacing: 0) {
-                // 阅 on paper, the blue rule under it.
-                Text(verbatim: "阅")
-                    .font(YYUI.font(30, .bold, design: .serif))
-                    .foregroundStyle(Color(yy: YYRGBA(28, 29, 32)))
-                    .padding(.bottom, YYUI.s(6))
-                    .frame(width: YYUI.s(64), height: YYUI.s(64))
-                    .overlay(alignment: .bottom) {
-                        Capsule().fill(Color(yy: YYRGBA(43, 76, 126))).frame(height: YYUI.s(2.5))
-                            .padding(.horizontal, YYUI.s(20)).padding(.bottom, YYUI.s(13))
-                    }
-                    .background(Color(yy: YYRGBA(251, 250, 247)), in: .rect(cornerRadius: YYUI.s(15)))
-                    .overlay(RoundedRectangle(cornerRadius: YYUI.s(15)).strokeBorder(.black.opacity(0.1), lineWidth: 0.5))
-                    .shadow(color: Color(yy: YYRGBA(30, 28, 24, 0.14)), radius: YYUI.s(10), y: YYUI.s(8))
+                YuyueMark(px: 64)
                 Text("语阅").font(YYUI.font(17, .bold)).foregroundStyle(YYColor.t1).padding(.top, YYUI.s(10))
                 Text("版本 \(version)").font(YYUI.font(10).monospacedDigit()).foregroundStyle(YYColor.t3).padding(.top, 2)
                 Text("免费，书库与笔记留在本地，没有账号与广告。")

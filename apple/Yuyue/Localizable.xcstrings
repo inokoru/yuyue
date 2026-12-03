@@ -63720,6 +63720,22 @@
         }
       }
     },
+    "蓝鱼" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blue Fish"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "藍魚"
+          }
+        }
+      }
+    },
     "藏起 Key" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -69014,6 +69030,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "執行語閱時套用於 Dock；結束後恢復預設宣紙圖示"
+          }
+        }
+      }
+    },
+    "运行语阅时应用于程序坞，退出后显示默认图标" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shown in the Dock while running; shows the default icon after quitting"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "執行語閱時套用於 Dock，結束後顯示預設圖示"
           }
         }
       }

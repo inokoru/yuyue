@@ -41,8 +41,12 @@ its light or dark preview as the effective appearance changes. A stopped app use
 blue fish icon. The About page displays the transparent `AboutBrandMark` image.
 
 The macOS menu bar uses the fixed `menubar` template and the 30-frame `menubar-playing` strip.
-The Windows title bar button uses the fixed `Assets/TitlebarLogo.png`. The Windows app icon picker
-uses `Assets/AppIcon.ico` for 蓝鱼 and `Assets/AppIcons/default-*.ico` for 宣纸.
+The Apple About and update views render `AboutBrandMark`. Android uses the blue fish adaptive
+launcher layers (`mipmap-*/ic_launcher_foreground.png` over `@color/icon_paper` `#F7EFE6`, plus
+`ic_launcher_monochrome.png` for themed icons and update notifications) and `drawable-nodpi/about_brand_mark.png`
+for its About and update views. The Windows title bar button uses `Assets/TitlebarLogo.png`, the
+About bookplate uses `Assets/AboutBrandMark.png`, and the Windows app icon picker uses
+`Assets/AppIcon.ico` for 蓝鱼 and `Assets/AppIcons/default-*.ico` for 宣纸.
 
 If the Dock or Finder still shows an old icon after a rebuild, that's the system's icon cache:
 `lsregister -f` the app, or move it once.

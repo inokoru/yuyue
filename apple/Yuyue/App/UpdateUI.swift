@@ -15,22 +15,12 @@ struct YuyueMark: View {
 
     var body: some View {
         let s = YYUI.s(px)
-        ZStack {
-            RoundedRectangle(cornerRadius: s * 0.23, style: .continuous)
-                .fill(Color(yy: YYRGBA(251, 250, 247)))
-                .shadow(color: Color(yy: YYRGBA(30, 28, 24, 0.14)), radius: s * 0.12, y: s * 0.08)
-                .overlay(RoundedRectangle(cornerRadius: s * 0.23, style: .continuous).strokeBorder(Color.black.opacity(0.10), lineWidth: 0.5))
-            Text(verbatim: "阅")
-                .font(YYUI.serif(s * 0.46, .bold))
-                .foregroundStyle(Color(yy: YYRGBA(28, 29, 32)))
-                .offset(y: -s * 0.05)
-            Capsule()
-                .fill(Color(yy: YYRGBA(43, 76, 126)))
-                .frame(width: s * 0.375, height: max(2, s * 0.04))
-                .offset(y: s * 0.27)
-        }
-        .frame(width: s, height: s)
-        .accessibilityHidden(true)
+        Image(.aboutBrandMark)
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(1, contentMode: .fit)
+            .frame(width: s, height: s)
+            .accessibilityHidden(true)
     }
 }
 
