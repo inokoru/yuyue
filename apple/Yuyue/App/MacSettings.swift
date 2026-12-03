@@ -219,7 +219,7 @@ struct MacSettings: View {
     @ViewBuilder private func content(_ p: SettingsPage) -> some View {
         Group {
             switch p {
-            case .general: GeneralSettings()
+            case .general: GeneralSettings(library: library)
             case .appearance: AppearanceSettings()
             case .reading: ReadingSettings(library: library)
             case .listening: ListeningPage(library: library)
@@ -844,10 +844,33 @@ struct SettingsHeading: View {
 // MARK: - 通用
 
 private struct GeneralSettings: View {
+    let library: Library
     @AppStorage("general.reopenLast") private var reopenLast = true
     @AppStorage("general.keepAwake") private var keepAwake = true
+    private enum SourceFormMode: Identifiable {
+        case add
+        case edit(RemoteSource)
+
+        var id: String {
+            switch self {
+            case .add: "add"
+            case .edit(let s): s.id
+            }
+        }
+
+        var source: RemoteSource? {
+            switch self {
+            case .add: nil
+            case .edit(let s): s
+            }
+        }
+    }
+
     @State private var langChoice = AppLanguage.chosen
     @State private var langLater = false
+    @State private var sourceForm: SourceFormMode?
+    @State private var confirming: YYConfirm?
+    @Environment(\.openWindow) private var openWindow
 
     private var canRelaunch: Bool {
         let library = SettingsLog.shared.library
@@ -880,9 +903,48 @@ private struct GeneralSettings: View {
                 }
                 .settingsAnchor(.generalImport)
             }
+            SettingsHeading(
+                String(localized: "书库来源"),
+                note: library.sources.all.isEmpty ? nil : String(localized: "\(library.sources.all.count) 个")
+            )
+            SettingsCard {
+                ForEach(library.sources.all) { source in
+                    SettingsRow(source.name, detail: source.line) {
+                        HStack(spacing: 12) {
+                            Button("浏览") {
+                                openWindow(id: "library")
+                                NotificationCenter.default.post(name: .showRemoteSource, object: source.id)
+                            }
+                            Button("修改") { sourceForm = .edit(source) }
+                            Button("删除", role: .destructive) {
+                                confirming = YYConfirm(
+                                    title: String(localized: "删除“\(source.name)”？"),
+                                    message: String(localized: "只删这个来源的地址和登录信息，已经下载到书架的书不受影响。"),
+                                    button: String(localized: "删除")
+                                ) {
+                                    library.sources.remove(source)
+                                }
+                            }
+                        }
+                    }
+                }
+                SettingsRow(
+                    String(localized: "远程书库"),
+                    detail: String(localized: "Calibre、Kavita、Komga 用 OPDS；坚果云、群晖、NAS 用 WebDAV")
+                ) {
+                    Button("添加书库…") { sourceForm = .add }
+                }
+            }
+            .settingsAnchor(.generalRemoteSources)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, minHeight: 520, alignment: .top)
+        .sheet(item: $sourceForm) { mode in
+            MacRemoteSourceSheet(library: library, source: mode.source)
+                .paperWindow()
+                .buttonStyle(.automatic)
+        }
+        .yyConfirm($confirming)
     }
 
     private var languageDetail: String {

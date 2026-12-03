@@ -897,7 +897,7 @@ final class Library {
     }
 
     /// One file that came over Wi‑Fi 传书 or 远程书库: into the library, or why not.
-    func importReceived(_ url: URL, title: String? = nil, author: String? = nil, cover: Data? = nil, source: String = "other") async throws -> BookSummary {
+    func importReceived(_ url: URL, title: String? = nil, author: String? = nil, cover: Data? = nil, source: String = "other", into collection: String? = nil) async throws -> BookSummary {
         importing += 1
         defer { importing -= 1 }
         let had = Set(books.map(\.id))
@@ -918,6 +918,7 @@ final class Library {
                 audio.cover = Self.coverJPEG(cover) ?? cover
             }
             let book = try await Self.importAudiobook(core, audio: audio)
+            if let collection { try? core.setInCollection(collection: collection, book: book.id, inside: true) }
             if !had.contains(book.id) {
                 AirTraffic.trackBookImported(
                     format: AirTraffic.resolveBookFormat(book.format, fileNameOrExt: url.lastPathComponent),
@@ -934,6 +935,7 @@ final class Library {
             fallbackAuthors: fallbackAuthors,
             fallbackCover: cover
         )
+        if let collection { try? core.setInCollection(collection: collection, book: book.id, inside: true) }
         if !had.contains(book.id) {
             AirTraffic.trackBookImported(
                 format: AirTraffic.resolveBookFormat(book.format, fileNameOrExt: url.lastPathComponent),

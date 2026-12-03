@@ -181,6 +181,8 @@ struct MacSecretField: NSViewRepresentable {
     @Binding var text: String
     @Binding var focused: Bool
     var mono = true
+    var alignment: NSTextAlignment = .right
+    var fontSize: CGFloat? = nil
     var accentColor: Color = YYTint.standard.accent
     var scheme: ColorScheme = .light
     var onSubmit: () -> Void = {}
@@ -206,7 +208,7 @@ struct MacSecretField: NSViewRepresentable {
         let container = NSTextContainer(containerSize: NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = false
         container.heightTracksTextView = false
-        container.lineFragmentPadding = 2
+        container.lineFragmentPadding = alignment == .left ? 0 : 2
         layoutManager.addTextContainer(container)
 
         let tv = SecretNSTextView(frame: .zero, textContainer: container)
@@ -270,18 +272,19 @@ struct MacSecretField: NSViewRepresentable {
     }
 
     private func applyStyling(to tv: NSTextView) {
+        let size = fontSize ?? (mono ? YYUI.s(12) : YYUI.s(12.5))
         let font: NSFont = mono
-            ? .monospacedSystemFont(ofSize: YYUI.s(12), weight: .regular)
-            : .systemFont(ofSize: YYUI.s(12.5))
+            ? .monospacedSystemFont(ofSize: size, weight: .regular)
+            : .systemFont(ofSize: size)
         let ink = NSColor(YYColor.t1)
         let para = NSMutableParagraphStyle()
-        para.alignment = .right
+        para.alignment = alignment
         para.lineBreakMode = .byClipping
 
         if tv.font != font { tv.font = font }
         tv.textColor = ink
         tv.insertionPointColor = NSColor(accentColor)
-        tv.alignment = .right
+        tv.alignment = alignment
         tv.defaultParagraphStyle = para
         tv.typingAttributes = [
             .font: font,

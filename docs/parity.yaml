@@ -287,6 +287,7 @@ features:
         status: done
         tests:
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::remote library hasEntry clears after deletion
+          - apple:YuyueSnapshotTests/MacRemoteLibraryTests.swift::MacRemoteLibraryTests
       ios:
         status: done
         tests:

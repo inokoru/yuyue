@@ -58,7 +58,11 @@ nonisolated enum RemoteError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        #if os(macOS)
+        case .unreachable(let host): String(localized: "连不上 \(host)：看看地址对不对，这台 Mac 和书库是不是在同一个网络")
+        #else
         case .unreachable(let host): String(localized: "连不上 \(host)：看看地址对不对，手机和书库是不是在同一个网络")
+        #endif
         case .login: String(localized: "连上了，但用户名或密码不对")
         case .notFound(.opds): String(localized: "连上了，但这个地址上没有书库。OPDS 地址一般以 /opds 结尾")
         case .notFound(.webdav): String(localized: "连上了，但没有这个文件夹")
@@ -130,7 +134,7 @@ final class RemoteSources {
     }
 
     /// Downloads a book and puts it on the shelf.
-    func take(_ entry: RemoteEntry, from source: RemoteSource, into library: Library) async throws {
+    func take(_ entry: RemoteEntry, from source: RemoteSource, into library: Library, collection: String? = nil) async throws {
         let key = Self.key(source, entry)
         guard downloading[key] == nil else { return }
         downloading[key] = 0
@@ -144,7 +148,7 @@ final class RemoteSources {
         let isAudio = RemoteFormats.audio.contains(ext) || Audiobooks.extensions.contains(ext)
         let cover = (isAudio || ext == "pdf") ? await entry.cover.asyncFlatMap { try? await client.data($0) } : nil
         let importSource = source.kind == .opds ? "opds" : "webdav"
-        let imported = try await library.importReceived(file, title: entry.title, author: entry.author, cover: cover, source: importSource)
+        let imported = try await library.importReceived(file, title: entry.title, author: entry.author, cover: cover, source: importSource, into: collection)
         got[key] = imported.id
         UserDefaults.standard.set(got, forKey: Self.gotBooksKey)
     }
@@ -305,7 +309,7 @@ nonisolated struct RemoteClient: Sendable {
         }
         var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         r.httpMethod = method
-        r.setValue(String(localized: "语阅"), forHTTPHeaderField: "User-Agent")
+        r.setValue("Yuyue", forHTTPHeaderField: "User-Agent")
         return r
     }
 

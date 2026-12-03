@@ -17,6 +17,8 @@ enum ShelfFilter: Hashable, Sendable {
     case words
     /// 播客: Audio-Magazine & Private Studio hub.
     case podcasts
+    /// 远程书库: a saved OPDS / WebDAV source mounted in the Mac sidebar.
+    case remote(String)
 
     static let prefKey = "shelf.lastPlace"
 
@@ -30,6 +32,7 @@ enum ShelfFilter: Hashable, Sendable {
         case .words: "words"
         case .collections: "collections"
         case .collection(let id): "collection:\(id)"
+        case .remote(let id): "remote:\(id)"
         }
     }
 
@@ -46,14 +49,19 @@ enum ShelfFilter: Hashable, Sendable {
         default:
             if raw.hasPrefix("collection:"), raw.count > 11 {
                 .collection(String(raw.dropFirst(11)))
+            } else if raw.hasPrefix("remote:"), raw.count > 7 {
+                .remote(String(raw.dropFirst(7)))
             } else {
                 .all
             }
         }
     }
 
-    static func resolveValid(_ filter: ShelfFilter, collectionIDs: Set<String>) -> ShelfFilter {
+    static func resolveValid(_ filter: ShelfFilter, collectionIDs: Set<String>, sourceIDs: Set<String>? = nil) -> ShelfFilter {
         if case .collection(let id) = filter, !collectionIDs.contains(id) {
+            return .all
+        }
+        if case .remote(let id) = filter, let sourceIDs, !sourceIDs.contains(id) {
             return .all
         }
         return filter

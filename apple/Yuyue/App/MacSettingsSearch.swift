@@ -13,6 +13,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     case generalLoginItem
     case generalKeepAwake
     case generalImport
+    case generalRemoteSources
 
     // 外观
     case appearanceMode
@@ -115,7 +116,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
 
     var page: SettingsPage {
         switch self {
-        case .generalLanguage, .generalReopenLast, .generalLoginItem, .generalKeepAwake, .generalImport:
+        case .generalLanguage, .generalReopenLast, .generalLoginItem, .generalKeepAwake, .generalImport, .generalRemoteSources:
             .general
         case .appearanceMode, .appearanceTint, .appearanceFont, .appearanceTextScale, .appearanceIcon,
              .appearanceCoverSize, .appearanceShowProgress,
@@ -285,6 +286,14 @@ enum SettingsSearchIndex {
                 detail: String(localized: "支持 EPUB、PDF、MOBI、AZW3、TXT，文件会复制到书库"),
                 section: String(localized: "导入"),
                 keywords: ["import", "drag", "drop", "epub", "pdf", "mobi", "azw3", "txt", "导入", "拖拽", "格式", "电子书"],
+                isPopular: false
+            ),
+            SettingsSearchItem(
+                anchor: .generalRemoteSources,
+                title: String(localized: "书库来源"),
+                detail: String(localized: "添加与管理 OPDS、WebDAV 远程书库（Calibre、Kavita、Komga、坚果云、NAS）"),
+                section: String(localized: "书库来源"),
+                keywords: ["remote", "opds", "webdav", "calibre", "kavita", "komga", "nas", "jianguoyun", "远程", "远程书库", "书库来源", "书库", "网盘", "坚果云", "导入"],
                 isPopular: false
             ),
 

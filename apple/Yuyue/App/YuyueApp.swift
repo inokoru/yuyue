@@ -20,7 +20,18 @@ struct YuyueApp: App {
         }
         .defaultSize(width: 1040, height: 720)
         .commands {
-            CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .newItem) {
+                Button("从文件导入…") {
+                    MacMenuBar.openWindow?(id: "library")
+                    NotificationCenter.default.post(name: .importLocalFiles, object: nil)
+                }
+                .keyboardShortcut("o")
+                Button("远程书库…") {
+                    MacMenuBar.openWindow?(id: "library")
+                    NotificationCenter.default.post(name: .openRemoteLibrary, object: nil)
+                }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+            }
             ReaderCommands()
             FeedbackCommands()
             UpdateCommands()
@@ -135,5 +146,8 @@ extension Notification.Name {
     static let filesOpened = Notification.Name("yuyue.filesOpened")
     /// An episode's ‹ 播客: the shelf window opens on 播客, not on 全部.
     static let showPodcasts = Notification.Name("yuyue.showPodcasts")
+    static let importLocalFiles = Notification.Name("yuyue.importLocalFiles")
+    static let openRemoteLibrary = Notification.Name("yuyue.openRemoteLibrary")
+    static let showRemoteSource = Notification.Name("yuyue.showRemoteSource")
 }
 #endif

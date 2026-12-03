@@ -18,7 +18,11 @@ struct MacShelfView: View {
     init(library: Library) {
         self.library = library
         let saved = ShelfFilter.parse(UserDefaults.standard.string(forKey: ShelfFilter.prefKey))
-        let valid = ShelfFilter.resolveValid(saved, collectionIDs: Set(library.collections.map(\.id)))
+        let valid = ShelfFilter.resolveValid(
+            saved,
+            collectionIDs: Set(library.collections.map(\.id)),
+            sourceIDs: Set(library.sources.all.map(\.id))
+        )
         _filter = State(initialValue: valid)
     }
     /// Whether the 在读 card strip shows every reading book inline instead of capping at one row.
@@ -30,6 +34,8 @@ struct MacShelfView: View {
     @State private var quick: String?
     @State private var sort = ShelfSort.recent
     @State private var importerShown = false
+    @State private var remoteForm: RemoteFormMode?
+    @State private var remoteVersion = 0
     @State private var menu: OpenMenu?
     @State private var picking: String?
     #if DEBUG
@@ -59,6 +65,25 @@ struct MacShelfView: View {
 
     private struct PickingID: Identifiable { let id: String }
 
+    private enum RemoteFormMode: Identifiable {
+        case add
+        case edit(RemoteSource)
+
+        var id: String {
+            switch self {
+            case .add: "add"
+            case .edit(let s): s.id
+            }
+        }
+
+        var source: RemoteSource? {
+            switch self {
+            case .add: nil
+            case .edit(let s): s
+            }
+        }
+    }
+
     private struct OpenMenu: Equatable {
         let book: String
         let at: CGPoint
@@ -78,13 +103,42 @@ struct MacShelfView: View {
         }
     }
 
-    var body: some View {
+    private var shelfWithImports: some View {
         deskCanvas
             .fileImporter(isPresented: $importerShown, allowedContentTypes: Library.importTypes, allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result {
-                Task { await library.importFiles(urls, into: currentCollection) }
+                if case .success(let urls) = result {
+                    Task { await library.importFiles(urls, into: currentCollection) }
+                }
             }
-        }
+            .onReceive(NotificationCenter.default.publisher(for: .importLocalFiles)) { _ in importerShown = true }
+            .onReceive(NotificationCenter.default.publisher(for: .openRemoteLibrary)) { _ in
+                if let first = library.sources.all.first {
+                    filter = .remote(first.id)
+                } else {
+                    remoteForm = .add
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .showRemoteSource)) { note in
+                if let id = note.object as? String, library.sources.all.contains(where: { $0.id == id }) {
+                    filter = .remote(id)
+                }
+            }
+            .onChange(of: library.sources.all.map(\.id)) { _, ids in
+                if case .remote(let id) = filter, !ids.contains(id) {
+                    filter = ids.first.map { .remote($0) } ?? .all
+                }
+            }
+            .sheet(item: $remoteForm) { mode in
+                MacRemoteSourceSheet(library: library, source: mode.source) { saved in
+                    remoteVersion += 1
+                    filter = .remote(saved.id)
+                }
+                .paperWindow()
+            }
+    }
+
+    var body: some View {
+        shelfWithImports
         .onAppear(perform: takeOpenedFiles)
         // Opened again for a new language: straight back to 设置, where it was changed.
         .onAppear { if AppLanguage.settingsPending { openSettings() } }
@@ -161,6 +215,14 @@ struct MacShelfView: View {
             }
             // `-debugPodcast 1` opens on 播客; `desk` on its 编辑部, `make` with 配一档节目.
             if UserDefaults.standard.string(forKey: "debugPodcast") != nil { filter = .podcasts }
+            // `-debugRemote 1` opens first 远程书库 or add form on launch.
+            if UserDefaults.standard.bool(forKey: "debugRemote") {
+                if let first = library.sources.all.first {
+                    filter = .remote(first.id)
+                } else {
+                    remoteForm = .add
+                }
+            }
             // `-debugMenu 1` / `-debugPick 1` open the card or the picker on the first book,
             // to look at them without clicking.
             guard let first = shown.first else { return }
@@ -282,6 +344,20 @@ struct MacShelfView: View {
                     CollectionWall(library: library, pinnedRaw: $pinnedRaw, leading: headerInset) {
                         cameFromWall = true
                         filter = .collection($0)
+                    }
+                case .remote(let id):
+                    if let source = library.sources.all.first(where: { $0.id == id }) {
+                        MacRemoteCanvasView(
+                            library: library,
+                            source: source,
+                            openBook: { open($0, nil) },
+                            onEditSource: { remoteForm = .edit(source) },
+                            onAddSource: { remoteForm = .add },
+                            onDeleteSource: { askDeleteRemoteSource(source) }
+                        )
+                        .id("\(source.id)#\(remoteVersion)")
+                    } else {
+                        main
                     }
                 default: main
                 }
@@ -411,6 +487,57 @@ struct MacShelfView: View {
                     collectionRow(c)
                 }
             }
+            SidebarGroupTitle(
+                title: String(localized: "远程书库"),
+                closed: closedGroups.contains("remote"),
+                toggle: { toggleGroup("remote") },
+                addAction: { remoteForm = .add },
+                addHelp: String(localized: "添加远程书库")
+            )
+            if !closedGroups.contains("remote") {
+                if library.sources.all.isEmpty {
+                    Button { remoteForm = .add } label: {
+                        SidebarRow(symbol: "server.rack", color: YYColor.t2) {
+                            Text("添加远程书库")
+                        }
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    ForEach(library.sources.all) { source in
+                        remoteSourceRow(source)
+                    }
+                }
+            }
+        }
+    }
+
+    private func remoteSourceRow(_ source: RemoteSource) -> some View {
+        let on = filter == .remote(source.id)
+        return Button { filter = .remote(source.id) } label: {
+            SidebarRow(
+                symbol: source.kind == .opds ? "server.rack" : "externaldrive",
+                trailing: source.kind == .opds ? "OPDS" : "DAV",
+                on: on,
+                tint: tint
+            ) {
+                Text(source.name)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .contextMenu {
+            Button("修改书库…", systemImage: "pencil") { remoteForm = .edit(source) }
+            Button("删除书库…", systemImage: "trash", role: .destructive) { askDeleteRemoteSource(source) }
+        }
+    }
+
+    private func askDeleteRemoteSource(_ source: RemoteSource) {
+        confirming = YYConfirm(
+            title: String(localized: "删除“\(source.name)”？"),
+            message: String(localized: "只删这个来源的地址和登录信息，已经下载到书架的书不受影响。"),
+            button: String(localized: "删除")
+        ) {
+            library.sources.remove(source)
         }
     }
 
@@ -458,6 +585,7 @@ struct MacShelfView: View {
     private var filterOrder: [ShelfFilter] {
         [.all, .books, .podcasts, .audio, .notes, .words, .collections]
             + pinnedCollections.map { .collection($0.id) }
+            + library.sources.all.map { .remote($0.id) }
     }
 
     private func moveFilter(_ direction: MoveCommandDirection) {
@@ -746,6 +874,7 @@ struct MacShelfView: View {
         case .collections: return String(localized: "全部合集")
         case .notes: return String(localized: "笔记")
         case .words: return String(localized: "生词本")
+        case .remote(let id): return library.sources.all.first { $0.id == id }?.name ?? String(localized: "远程书库")
         }
     }
 
@@ -757,7 +886,7 @@ struct MacShelfView: View {
         case .audio: books = books.filter(library.hasAudio)
         case .status(let s): books = books.filter { $0.status == s }
         case .collection(let id): books = books.filter { $0.collections.contains(id) }
-        case .notes, .words, .collections, .podcasts: break
+        case .notes, .words, .collections, .podcasts, .remote: break
         }
         return sort.sorted(books)
     }
@@ -989,24 +1118,13 @@ struct MacShelfView: View {
     }
 
     private var importButton: some View {
-        Button { importerShown = true } label: {
-            HStack(spacing: 5) {
-                if library.importing > 0 {
-                    ProgressView().controlSize(.mini)
-                    Text("正在导入")
-                } else {
-                    Image(systemName: "plus").font(.yy(size: 11, weight: .semibold))
-                    Text("导入")
-                }
-            }
-            .font(.yy(size: 12))
-            .foregroundStyle(YYColor.t1)
-            .padding(.horizontal, 13)
-            .frame(height: 28)
-        }
-        .buttonStyle(YYPillChrome())
-        .keyboardShortcut("o")
-        .help("导入书（⌘O）：EPUB、PDF、MOBI、AZW3、TXT；也可以直接拖进窗口")
+        MacImportSplitPill(
+            library: library,
+            tint: tint,
+            onImportLocal: { importerShown = true },
+            onOpenSource: { source in filter = .remote(source.id) },
+            onAddSource: { remoteForm = .add }
+        )
     }
 
     /// A status page cut into 书, 有声书: each shelf with books in it, the empty ones left out.
@@ -1470,32 +1588,51 @@ private struct SidebarGroupTitle: View {
     let title: String
     let closed: Bool
     let toggle: () -> Void
+    var addAction: (() -> Void)? = nil
+    var addHelp: String? = nil
     @State private var hover = false
 
     var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 4) {
-                Text(title)
-                    .font(.yy(size: 10.5, weight: .semibold))
-                    .foregroundStyle(YYColor.t3)
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.yy(size: 9, weight: .semibold))
-                    .foregroundStyle(YYColor.t3)
-                    .rotationEffect(.degrees(closed ? 0 : 90))
-                    .opacity(hover || closed ? 1 : 0)
-                    .animation(YYMotion.quick, value: hover)
+        HStack(spacing: 4) {
+            Button(action: toggle) {
+                HStack(spacing: 4) {
+                    Text(title)
+                        .font(.yy(size: 10.5, weight: .semibold))
+                        .foregroundStyle(YYColor.t3)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.yy(size: 9, weight: .semibold))
+                        .foregroundStyle(YYColor.t3)
+                        .rotationEffect(.degrees(closed ? 0 : 90))
+                        .opacity(hover || closed ? 1 : 0)
+                        .animation(YYMotion.quick, value: hover)
+                }
+                .contentShape(.rect)
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 14)
-            .padding(.bottom, 4)
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityValue(closed ? String(localized: "已收起") : String(localized: "已展开"))
+            .help(closed ? String(localized: "展开") : String(localized: "收起"))
+
+            if let addAction {
+                Button(action: addAction) {
+                    Image(systemName: "plus")
+                        .font(.yy(size: 9.5, weight: .semibold))
+                        .foregroundStyle(YYColor.t2)
+                        .frame(width: 18, height: 18)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .opacity(hover ? 1 : 0)
+                .animation(YYMotion.quick, value: hover)
+                .help(addHelp ?? String(localized: "添加"))
+                .accessibilityLabel(addHelp ?? String(localized: "添加"))
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .padding(.top, 14)
+        .padding(.bottom, 4)
         .onHover { hover = $0 }
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityValue(closed ? String(localized: "已收起") : String(localized: "已展开"))
-        .help(closed ? String(localized: "展开") : String(localized: "收起"))
     }
 }
 
