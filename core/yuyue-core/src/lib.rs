@@ -8,6 +8,7 @@ pub mod align;
 pub mod api;
 pub mod audio;
 pub mod book;
+mod book_archive;
 pub mod changelog;
 pub mod color_rules;
 pub mod audiobook;

@@ -24,7 +24,7 @@ schema_version: 1
 features:
   # ==================== 一、读书 ====================
   - id: reading.import.formats
-    title: 多格式导入（EPUB / TXT / PDF / MOBI）与去重
+    title: 多格式导入（EPUB / TXT / PDF / MOBI / ZIP 小说合集）与去重
     owner_layer: core+native
     testing_ref: 一.2-4
     platforms:
@@ -32,6 +32,7 @@ features:
         status: done
         tests:
           - rust:yuyue-core/src/book.rs::imports_an_epub
+          - rust:yuyue-core/src/book_archive.rs::imports_nested_books_from_zip_with_normal_deduplication
           - rust:yuyue-core/src/api.rs::imports_a_pdf
           - conformance:01-import-and-dedup
           - apple:YuyueSnapshotTests/ConformanceTests.swift::ConformanceTests
@@ -41,6 +42,7 @@ features:
         status: done
         tests:
           - rust:yuyue-core/src/book.rs::imports_an_epub
+          - rust:yuyue-core/src/book_archive.rs::imports_nested_books_from_zip_with_normal_deduplication
           - rust:yuyue-core/src/api.rs::imports_a_pdf
           - conformance:01-import-and-dedup
           - apple:YuyueSnapshotTests/ConformanceTests.swift::ConformanceTests
@@ -49,6 +51,7 @@ features:
         status: done
         tests:
           - rust:yuyue-core/src/book.rs::imports_an_epub
+          - rust:yuyue-core/src/book_archive.rs::imports_nested_books_from_zip_with_normal_deduplication
           - rust:yuyue-core/src/book.rs::rejects_other_files
           - conformance:01-import-and-dedup
           - android:app/src/test/java/app/yuyue/core/ConformanceTest.kt::ConformanceTest
@@ -57,6 +60,7 @@ features:
         status: done
         tests:
           - conformance:01-import-and-dedup
+          - rust:yuyue-core/src/book_archive.rs::imports_nested_books_from_zip_with_normal_deduplication
           - windows:Yuyue.Tests/ConformanceTests.cs::ConformanceTests
           - windows:Yuyue.Tests/CoreServicesTests.cs::RustCore_ImportMarkAndSoundLibraryZip_SmokeTest
           - windows:Yuyue.Tests/WaveDParityTests.cs::PdfInfoReader_SanitizesJunkMetadataAndDetectsLanguage

@@ -605,18 +605,42 @@ final class Library {
         // A folder of books brings in each of them.
         let folders = urls.filter { $0.hasDirectoryPath && $0.startAccessingSecurityScopedResource() }
         defer { folders.forEach { $0.stopAccessingSecurityScopedResource() } }
-        // A zip of sound files is a recording: taken out, then brought in as a folder would be.
         var zipped: [[URL]] = []
+        var archivedBooks: [URL] = []
+        var archiveFailures: [(name: String, reason: String)] = []
+        var archiveScratch: [URL] = []
+        defer { for dir in archiveScratch { try? FileManager.default.removeItem(at: dir) } }
+        #if os(iOS)
+        var unpackedArchives: [URL] = []
+        #endif
         var incoming = urls
-        for z in urls where z.pathExtension.lowercased() == "zip" {
+        for z in urls where !z.hasDirectoryPath && z.pathExtension.lowercased() == "zip" {
             let scoped = z.startAccessingSecurityScopedResource()
             defer { if scoped { z.stopAccessingSecurityScopedResource() } }
-            // Into a folder named for the zip: the recording takes its name from it.
-            let into = FileManager.default.temporaryDirectory.appending(path: "unzip-\(UUID().uuidString)", directoryHint: .isDirectory)
-                .appending(path: z.deletingPathExtension().lastPathComponent, directoryHint: .isDirectory)
-            let files = await Self.unzipAudiobook(core, zip: z.path(percentEncoded: false), into: into.path(percentEncoded: false))
-            if !files.isEmpty {
-                zipped.append(files.map { URL(filePath: $0) })
+            let scratch = FileManager.default.temporaryDirectory.appending(path: "unzip-\(UUID().uuidString)", directoryHint: .isDirectory)
+            do {
+                let archive = try await Self.unzipBooks(core, zip: z.path(percentEncoded: false), into: scratch.path(percentEncoded: false))
+                if archive.hasAudio {
+                    // The recording takes its name from the folder the audio is unpacked into.
+                    let audioFolder = scratch.appending(path: z.deletingPathExtension().lastPathComponent, directoryHint: .isDirectory)
+                    let files = await Self.unzipAudiobook(core, zip: z.path(percentEncoded: false), into: audioFolder.path(percentEncoded: false))
+                    if !files.isEmpty {
+                        zipped.append(files.map { URL(filePath: $0) })
+                        incoming.removeAll { $0 == z }
+                    }
+                    continue
+                }
+                guard !archive.files.isEmpty || !archive.failures.isEmpty else { continue }
+                archiveScratch.append(scratch)
+                archivedBooks.append(contentsOf: archive.files.map { URL(filePath: $0) })
+                archiveFailures.append(contentsOf: archive.failures.map { ($0.name, $0.reason) })
+                incoming.removeAll { $0 == z }
+                #if os(iOS)
+                unpackedArchives.append(z)
+                #endif
+            } catch {
+                try? FileManager.default.removeItem(at: scratch)
+                archiveFailures.append((z.lastPathComponent, Self.message(for: error)))
                 incoming.removeAll { $0 == z }
             }
         }
@@ -629,9 +653,12 @@ final class Library {
                 Task { for files in recordings { await importRecording(files, source: source) } }
             }
         }
-        let urls = rest.flatMap(Self.booksInside)
-        var failures: [String] = []
+        let urls = rest.flatMap(Self.booksInside) + archivedBooks
+        var failures = archiveFailures.map { "\($0.name)：\($0.reason)" }
         var imported: [BookSummary] = []
+        #if os(iOS)
+        var alreadyExisted = 0
+        #endif
         let place = collection.flatMap { id in collections.first { $0.id == id }?.name } ?? String(localized: "全部")
         var rows: [UUID: URL] = [:]
         #if os(macOS)
@@ -644,6 +671,11 @@ final class Library {
             rows[file.id] = url
             imports.append(file)
             importsTouched = .now
+        }
+        for failure in archiveFailures {
+            let file = ImportFile(name: failure.name)
+            imports.append(file)
+            setImport(file.id, .failed(failure.reason))
         }
         #endif
         var had = Set(books.map(\.id))
@@ -659,6 +691,9 @@ final class Library {
                 let book = try await Self.importBook(core, path: url.path(percentEncoded: false))
                 if !had.insert(book.id).inserted {
                     setImport(row, .already(book.id))
+                    #if os(iOS)
+                    alreadyExisted += 1
+                    #endif
                 } else {
                     imported.append(book)
                     AirTraffic.trackBookImported(
@@ -674,33 +709,49 @@ final class Library {
             }
             if scoped { url.stopAccessingSecurityScopedResource() }
             #if os(iOS)
-            // Files delivered via Share / "Open in 语阅" are copied into Documents/Inbox by iOS;
-            // remove the Inbox copy after importing so large books aren't stored twice in iOS Storage.
-            if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
-                let inbox = docs.appending(path: "Inbox", directoryHint: .isDirectory).standardizedFileURL.path(percentEncoded: false)
-                let importedPath = url.standardizedFileURL.path(percentEncoded: false)
-                if importedPath.hasPrefix(inbox + "/") {
-                    try? FileManager.default.removeItem(at: url)
-                }
-            }
+            Self.removeInboxCopy(url)
             #endif
         }
         reload()
         #if os(macOS)
         foldImports()
         #else
+        if !imported.isEmpty || failures.isEmpty {
+            for archive in unpackedArchives { Self.removeInboxCopy(archive) }
+        }
+        let existingSummary = !archivedBooks.isEmpty && alreadyExisted > 0
+            ? String(localized: "已存在 \(alreadyExisted) 本") : nil
         if !failures.isEmpty {
+            if let existingSummary { failures.insert(existingSummary, at: 0) }
+            if !archivedBooks.isEmpty, !imported.isEmpty {
+                failures.insert(String(localized: "已导入 \(imported.count) 本书"), at: 0)
+            }
             alert = failures.joined(separator: "\n")
         } else if !imported.isEmpty {
             let first = imported[0]
             let title = folder != nil ? String(localized: "导入了 \(imported.count) 本") : imported.count == 1 ? String(localized: "已导入《\(first.title)》") : String(localized: "已导入 \(imported.count) 本书")
-            show(Toast(icon: folder != nil ? "folder" : "plus", title: title, detail: folder.map { String(localized: "来自“\($0)”文件夹") } ?? String(localized: "在书架最前面")) { [weak self] in
+            let detail = existingSummary ?? folder.map { String(localized: "来自“\($0)”文件夹") } ?? String(localized: "在书架最前面")
+            show(Toast(icon: folder != nil ? "folder" : "plus", title: title, detail: detail) { [weak self] in
                 for book in imported { try? self?.core.deleteBook(id: book.id) }
                 self?.reload()
             })
+        } else if let existingSummary {
+            note(icon: "checkmark", existingSummary, "")
         }
         #endif
     }
+
+    #if os(iOS)
+    /// iOS copies shared files to Documents/Inbox; the library keeps its own copy.
+    nonisolated private static func removeInboxCopy(_ url: URL) {
+        let fm = FileManager.default
+        guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let inbox = docs.appending(path: "Inbox", directoryHint: .isDirectory).standardizedFileURL.path(percentEncoded: false)
+        if url.standardizedFileURL.path(percentEncoded: false).hasPrefix(inbox + "/") {
+            try? fm.removeItem(at: url)
+        }
+    }
+    #endif
 
     /// The recordings among what was brought in: each M4B on its own, the other sound files
     /// together as one book, and a folder of sound files as one book.
@@ -1026,6 +1077,10 @@ final class Library {
 
     @concurrent nonisolated private static func unzipAudiobook(_ core: YuyueCore, zip: String, into: String) async -> [String] {
         (try? core.audiobookUnzip(path: zip, into: into)) ?? []
+    }
+
+    @concurrent nonisolated private static func unzipBooks(_ core: YuyueCore, zip: String, into: String) async throws -> BookArchive {
+        try core.unzipBooks(path: zip, into: into)
     }
 
     static func message(for error: Error) -> String {

@@ -333,21 +333,69 @@ class Library(private val context: Context) {
         importing++
         val failures = mutableListOf<String>()
         val imported = mutableListOf<BookSummary>()
-        var skippedExisting = false
+        var alreadyExisted = 0
+        var hasArchiveBooks = false
         // Sound files picked together are one 有声书; an M4B is one on its own.
         val named = uris.map { it to displayName(it) }
         val (sounds, files) = named.partition { AudioImporter.isAudio(it.second) }
         val (m4b, loose) = sounds.partition { it.second.endsWith(".m4b", ignoreCase = true) }
         val zippedRecordings = mutableListOf<PendingRecording>()
+
+        suspend fun addBook(name: String, had: MutableSet<String>, read: () -> BookSummary): Boolean {
+            return try {
+                val book = withContext(Dispatchers.IO) { read() }
+                if (had.add(book.id)) {
+                    imported += book
+                    if (collection != null) runCatching { core.setInCollection(collection, book.id, true) }
+                    app.yuyue.analytics.AirTraffic.trackBookImported(
+                        app.yuyue.analytics.AirTraffic.resolveBookFormat(book.format, name),
+                        source,
+                    )
+                } else {
+                    alreadyExisted++
+                }
+                true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failures += t("%@：%@", name, message(e))
+                false
+            }
+        }
+
         try {
             for ((uri, name) in files) {
-                // A zip of sound files is a recording, brought in as a folder would be.
+                val had = books.filter { it.available }.mapTo(mutableSetOf()) { it.id }
                 if (name.endsWith(".zip", ignoreCase = true)) {
+                    val scratch = File(context.cacheDir, "import-${UUID.randomUUID()}")
+                    var keepRecording = false
                     try {
-                        val unzipped = withContext(Dispatchers.IO) { unzipRecording(uri, name, source) }
-                        if (unzipped != null) {
-                            zippedRecordings += unzipped
-                            onHandled?.invoke(uri)
+                        val zip = File(scratch, "archive.zip")
+                        val archive = withContext(Dispatchers.IO) {
+                            scratch.mkdirs()
+                            context.contentResolver.openInputStream(uri)?.use { input ->
+                                zip.outputStream().use { input.copyTo(it) }
+                            } ?: throw CoreException.NotFound(name)
+                            core.unzipBooks(zip.path, File(scratch, "books").path)
+                        }
+                        if (archive.hasAudio) {
+                            val pending = withContext(Dispatchers.IO) { unzipRecording(zip, scratch, name, source) }
+                            if (pending != null) {
+                                keepRecording = true
+                                zippedRecordings += pending
+                                onHandled?.invoke(uri)
+                                continue
+                            }
+                        }
+                        if (archive.files.isNotEmpty() || archive.failures.isNotEmpty()) {
+                            hasArchiveBooks = true
+                            var handled = false
+                            failures += archive.failures.map { t("%@：%@", it.name, it.reason) }
+                            for (path in archive.files) {
+                                if (addBook(File(path).name, had) { importPath(path) }) handled = true
+                            }
+                            reload()
+                            if (handled) onHandled?.invoke(uri)
                             continue
                         }
                     } catch (e: kotlinx.coroutines.CancellationException) {
@@ -355,6 +403,8 @@ class Library(private val context: Context) {
                     } catch (e: Exception) {
                         failures += t("%@：%@", name, message(e))
                         continue
+                    } finally {
+                        if (!keepRecording) scratch.deleteRecursively()
                     }
                 }
                 if (name.endsWith(".yuyue", ignoreCase = true)) {
@@ -369,32 +419,19 @@ class Library(private val context: Context) {
                     }
                     continue
                 }
-                val had = books.filter { it.available }.map { it.id }.toSet()
-                try {
-                    val book = withContext(Dispatchers.IO) { importOne(uri, name) }
-                    if (book.id !in had) {
-                        imported += book
-                        if (collection != null) runCatching { core.setInCollection(collection, book.id, true) }
-                        app.yuyue.analytics.AirTraffic.trackBookImported(
-                            app.yuyue.analytics.AirTraffic.resolveBookFormat(book.format, name),
-                            source,
-                        )
-                    } else {
-                        skippedExisting = true
-                    }
-                    onHandled?.invoke(uri)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    failures += t("%@：%@", name, message(e))
-                }
+                if (addBook(name, had) { importOne(uri, name) }) onHandled?.invoke(uri)
                 reload()
             }
         } finally {
             importing--
         }
+        val existingSummary = if (hasArchiveBooks && alreadyExisted > 0) t("已存在 %lld 本", alreadyExisted) else null
         when {
-            failures.isNotEmpty() -> currentAlert = Alert(failures.joinToString("\n"), t("无法导入"))
+            failures.isNotEmpty() -> {
+                if (existingSummary != null) failures.add(0, existingSummary)
+                if (hasArchiveBooks && imported.isNotEmpty()) failures.add(0, t("已导入 %lld 本书", imported.size))
+                currentAlert = Alert(failures.joinToString("\n"), t("无法导入"))
+            }
             imported.isNotEmpty() -> {
                 val first = imported[0]
                 val title = when {
@@ -402,12 +439,13 @@ class Library(private val context: Context) {
                     imported.size == 1 -> t("已导入《%@》", first.title)
                     else -> t("已导入 %lld 本书", imported.size)
                 }
-                show(Toast(if (folder != null) Toast.Icon.Folder else Toast.Icon.Add, title, folder?.let { t("来自“%@”文件夹", it) } ?: t("在书架最前面")) {
+                val detail = existingSummary ?: folder?.let { t("来自“%@”文件夹", it) } ?: t("在书架最前面")
+                show(Toast(if (folder != null) Toast.Icon.Folder else Toast.Icon.Add, title, detail) {
                     for (b in imported) runCatching { core.deleteBook(b.id) }
                     reload()
                 })
             }
-            skippedExisting -> note(Toast.Icon.Check, t("书库中已存在此书，已自动跳过"), "")
+            alreadyExisted > 0 -> note(Toast.Icon.Check, existingSummary ?: t("书库中已存在此书，已自动跳过"), "")
         }
         // Recordings after the books: their sheet waits on the reader, and the books
         // shouldn't wait on it.
@@ -467,26 +505,13 @@ class Library(private val context: Context) {
         }
     }
 
-    /** A zip's sound files taken out and read as one recording named for the zip; null when it
-     *  holds none (it's a book, or something else). */
-    private fun unzipRecording(uri: Uri, name: String, source: String = "other"): PendingRecording? {
-        val tmp = File(context.cacheDir, "import-${UUID.randomUUID()}").apply { mkdirs() }
-        try {
-            val zip = File(tmp, "in.zip")
-            context.contentResolver.openInputStream(uri)?.use { input -> zip.outputStream().use { input.copyTo(it) } } ?: return null.also { tmp.deleteRecursively() }
-            val folder = name.substringBeforeLast('.')
-            val files = core.audiobookUnzip(zip.path, File(tmp, folder.replace('/', '-')).path).map(::File)
-            zip.delete()
-            if (files.isEmpty()) {
-                tmp.deleteRecursively()
-                return null
-            }
-            val audio = AudioImporter.read(core, files, folder)
-            return PendingRecording(audio, tmp, audio.files.map { File(it.path).name }, source)
-        } catch (e: Exception) {
-            tmp.deleteRecursively()
-            throw e
-        }
+    /** A ZIP's sound files are read as one recording named for the ZIP. */
+    private fun unzipRecording(zip: File, scratch: File, name: String, source: String): PendingRecording? {
+        val files = core.audiobookUnzip(zip.path, File(scratch, "recording").path).map(::File)
+        zip.delete()
+        if (files.isEmpty()) return null
+        val audio = AudioImporter.read(core, files, name.substringBeforeLast('.'))
+        return PendingRecording(audio, scratch, audio.files.map { File(it.path).name }, source)
     }
 
     /** 完成 on 导入有声书: onto the shelf as a book of its own. */

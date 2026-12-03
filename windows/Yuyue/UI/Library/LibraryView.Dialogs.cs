@@ -92,6 +92,19 @@ public sealed partial class LibraryView
     {
         if (rawPaths.Count == 0) return;
 
+        string archiveScratch = Path.Combine(_library.DataDir, "cache", $"import-{Guid.NewGuid():N}");
+        try
+        {
+            await ImportPathsCoreAsync(rawPaths, openFirst, targetCollectionId, linkSource, archiveScratch);
+        }
+        finally
+        {
+            try { if (Directory.Exists(archiveScratch)) Directory.Delete(archiveScratch, recursive: true); } catch { }
+        }
+    }
+
+    private async Task ImportPathsCoreAsync(IReadOnlyList<string> rawPaths, bool openFirst, string? targetCollectionId, bool linkSource, string archiveScratch)
+    {
         string? targetColName = !string.IsNullOrWhiteSpace(targetCollectionId)
             ? _collections.FirstOrDefault(c => string.Equals(c.Id, targetCollectionId, StringComparison.OrdinalIgnoreCase))?.Name
             : null;
@@ -151,13 +164,35 @@ public sealed partial class LibraryView
                 }
                 continue;
             }
-            if (File.Exists(path) && AudiobookImporter.IsAudiobookOrArchivePath(path))
+            if (!File.Exists(path)) continue;
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            if (ext == ".zip")
+            {
+                try
+                {
+                    string into = Path.Combine(archiveScratch, Guid.NewGuid().ToString("N"));
+                    var archive = await Task.Run(() => _library.Core.UnzipBooks(path, into));
+                    if (archive.HasAudio)
+                        audioCandidates.Add(path);
+                    else if (archive.Files.Length == 0 && archive.Failures.Length == 0)
+                        AddBookFile(path);
+                    foreach (var book in archive.Files)
+                        AddBookFile(book);
+                    foreach (var failure in archive.Failures)
+                        failures.Add((failure.Name, failure.Reason));
+                }
+                catch (Exception ex)
+                {
+                    failures.Add((Path.GetFileName(path), FormatImportError(ex)));
+                }
+                continue;
+            }
+            if (AudiobookImporter.IsAudiobookOrArchivePath(path))
             {
                 audioCandidates.Add(path);
                 continue;
             }
-            string ext = Path.GetExtension(path).ToLowerInvariant();
-            if (LibraryService.SupportedExtensions.Contains(ext) && File.Exists(path))
+            if (LibraryService.SupportedExtensions.Contains(ext))
                 AddBookFile(path);
         }
 
@@ -259,7 +294,9 @@ public sealed partial class LibraryView
             RenderImportProgressCard(rows, done: i, total: bookFiles.Count, newlyImported, alreadyExisted, failures.Count, targetColName, targetCollectionId, revealBook: null, finished: false);
             try
             {
-                var imported = await _library.ImportBookWithExtrasAsync(bookFiles[i], linkSource: linkSource);
+                // Archive entries must be copied into the library before their scratch files go away.
+                bool link = linkSource && !bookFiles[i].StartsWith(archiveScratch + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                var imported = await _library.ImportBookWithExtrasAsync(bookFiles[i], linkSource: link);
                 bool existed = !existingIds.Add(imported.Id);
                 if (!string.IsNullOrWhiteSpace(targetCollectionId))
                 {
