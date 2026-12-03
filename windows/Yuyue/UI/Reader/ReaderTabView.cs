@@ -37,6 +37,12 @@ public sealed class ReaderTabView : UserControl, ITabContent
     public bool IsAudioPlaying => _primaryPane.IsAudioPlaying || (_secondaryPane?.IsAudioPlaying == true);
     public PaperChromeTheme? ActivePaperChrome => _primaryPane.CurrentPaperChrome;
     public UIElement ViewElement => this;
+    public bool SupportsLeftSidebar => true;
+    public bool IsLeftSidebarOpen => _primaryPane.IsLeftPaneOpen;
+    public string LeftSidebarToolTip => _primaryPane.IsLeftPaneOpen
+        ? "收起目录、书签与搜索 (Ctrl+B)"
+        : "展开目录、书签与搜索 (Ctrl+B)";
+    public void ToggleLeftSidebar() => _primaryPane.ToggleLeftPane();
     public event Action? TabMetaChanged;
 
     public ReaderPaneView PrimaryPane => _primaryPane;

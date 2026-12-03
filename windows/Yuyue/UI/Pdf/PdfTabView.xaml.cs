@@ -44,8 +44,11 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     private string _layoutMode; // scroll | single | double
     private bool _nightMode;
     private bool _leftOpen;
+    private double _leftPaneWidth = 240;
+    private bool _isFullScreen;
     private string _leftTab = "outline"; // outline | search
     private bool _rightOpen;
+    private string _outlineFilterQuery = "";
     private string _searchQuery = "";
     private IReadOnlyList<string> _currentPageSentences = [];
     private int _speakingIdx = -1;
@@ -87,6 +90,10 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     public PaperChromeTheme? ActivePaperChrome => _activePaperChrome;
     private PaperChromeTheme? _activePaperChrome;
     public UIElement ViewElement => this;
+    public bool SupportsLeftSidebar => true;
+    public bool IsLeftSidebarOpen => _leftOpen;
+    public string LeftSidebarToolTip => _leftOpen ? "收起目录与搜索 (Ctrl+B)" : "展开目录与搜索 (Ctrl+B)";
+    public void ToggleLeftSidebar() => ToggleLeftPane();
     public event Action? TabMetaChanged;
 
     // IMiniPlayerSource
@@ -156,8 +163,8 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
 
         LeftSplitter.DragDelta += dx =>
         {
-            double cur = LeftCol.Width.Value > 0 ? LeftCol.Width.Value : 240;
-            LeftCol.Width = new GridLength(Math.Clamp(cur + dx, 180, 380));
+            _leftPaneWidth = Math.Clamp(_leftPaneWidth + dx, 180, 380);
+            LeftCol.Width = new GridLength(_leftPaneWidth);
         };
         RightSplitter.DragDelta += dx =>
         {
@@ -718,8 +725,12 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         _activePaperChrome = new PaperChromeTheme(chromeBg, tabStripBg, p.T1, p.T2, line, dark);
         RootGrid.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
         ThemeHelper.ApplyControlThemeResources(RootGrid.Resources, dark, _library.Prefs.Tint);
-        RootGrid.Background = ThemeHelper.Brush(chromeBg);
-        TopBar.Background = ThemeHelper.Brush(chromeBg);
+        RootGrid.Background = ThemeHelper.Brush(tabStripBg);
+        LeftPaneHost.Background = new SolidColorBrush(Colors.Transparent);
+        MainWorkspaceBorder.Background = ThemeHelper.Brush(chromeBg);
+        MainWorkspaceBorder.BorderBrush = ThemeHelper.Brush(line);
+        UpdateWorkspaceFrame();
+        TopBar.Background = new SolidColorBrush(Colors.Transparent);
         TopBar.BorderBrush = ThemeHelper.Brush(line);
         StatusBarHost.Background = ThemeHelper.Brush(chromeBg);
         StatusBarHost.BorderBrush = ThemeHelper.Brush(line);
@@ -752,26 +763,18 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
 
         LeftTabsBar.Children.Clear();
-        foreach (var (id, lbl) in new[] { ("outline", "目录"), ("search", "搜索") })
-        {
-            bool on = _leftTab == id;
-            string cap = id;
-            var b = new Button
+        var leftSeg = YYChrome.MakeSegmentedBar(
+            [("outline", "目录"), ("search", "搜索")],
+            _leftTab,
+            cap =>
             {
-                Content = L10n.T(lbl),
-                Height = 26,
-                MinHeight = 26,
-                Padding = new Thickness(9, 0, 9, 0),
-                CornerRadius = new CornerRadius(5),
-                BorderThickness = new Thickness(0),
-                FontSize = 12,
-                Background = on ? ThemeHelper.Brush(tc.Soft) : new SolidColorBrush(Colors.Transparent),
-                Foreground = ThemeHelper.Brush(on ? tc.Accent : p.T2),
-                UseSystemFocusVisuals = false,
-            };
-            b.Click += (_, _) => { _leftTab = cap; RenderLeftPane(); };
-            LeftTabsBar.Children.Add(b);
-        }
+                _leftTab = cap;
+                RenderLeftPane();
+            },
+            dark,
+            fontSize: 11.5,
+            height: 28);
+        LeftTabsBar.Children.Add(leftSeg);
 
         LeftPaneBody.Children.Clear();
         if (_leftTab == "search")
@@ -779,22 +782,12 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
             var g = new Grid();
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            var box = new TextBox
-            {
-                Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
-                Text = _searchQuery,
-                PlaceholderText = L10n.T("在这个 PDF 里找"),
-                Margin = new Thickness(10, 0, 10, 8),
-                Height = 30,
-                MinHeight = 30,
-                FontSize = 12,
-                Padding = new Thickness(9, 0, 9, 0),
-            };
-            var resStack = new StackPanel { Spacing = 6, Padding = new Thickness(10, 0, 10, 14) };
+            var resStack = new StackPanel { Spacing = 6, Padding = new Thickness(10, 0, 10, 16) };
+            TextBox? box = null;
 
             void RunSearch()
             {
-                _searchQuery = (box.Text ?? "").Trim();
+                _searchQuery = (box?.Text ?? _searchQuery).Trim();
                 resStack.Children.Clear();
                 if (string.IsNullOrEmpty(_searchQuery) || string.IsNullOrEmpty(_pdfPath)) return;
                 bool curDark = IsEffectiveDark;
@@ -826,7 +819,16 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
                     resStack.Children.Add(btn);
                 }
             }
+
+            box = YYChrome.MakeSearchBox("在这个 PDF 里找", _searchQuery, height: 30, fontSize: 12, onCleared: () =>
+            {
+                _searchQuery = "";
+                RunSearch();
+            });
+            box.Margin = new Thickness(10, 0, 10, 8);
+            box.Padding = new Thickness(9, 0, 4, 0);
             box.KeyDown += (_, e) => { if (e.Key == VirtualKey.Enter) { RunSearch(); e.Handled = true; } };
+            if (!string.IsNullOrWhiteSpace(_searchQuery)) RunSearch();
             Grid.SetRow(box, 0);
             var sv = new ScrollViewer { Content = resStack };
             Grid.SetRow(sv, 1);
@@ -836,47 +838,102 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         }
         else
         {
-            var stack = new StackPanel { Spacing = 2, Padding = new Thickness(8, 0, 8, 16) };
+            var g = new Grid();
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            var filterBox = YYChrome.MakeSearchBox("筛选章节…", _outlineFilterQuery, height: 30, fontSize: 12);
+            filterBox.Margin = new Thickness(10, 0, 10, 8);
+            filterBox.Padding = new Thickness(9, 0, 4, 0);
+
+            var stack = new StackPanel { Spacing = 2, Padding = new Thickness(8, 2, 8, 24) };
             var outline = !string.IsNullOrEmpty(_pdfPath) ? PdfInfoReader.ExtractOutline(_pdfPath) : [];
-            if (outline.Count == 0)
+
+            void AddOutlineRow(string title, int pg, int lvl, bool localizeTitle)
             {
-                for (int i = 0; i < Math.Min(_pageCount, 200); i++)
+                bool isCur = pg == _currentPage;
+                var rowHost = new Grid();
+                if (isCur)
                 {
-                    int pg = i;
-                    var b = new Button
+                    rowHost.Children.Add(new Border
                     {
-                        HorizontalAlignment = HorizontalAlignment.Stretch,
-                        HorizontalContentAlignment = HorizontalAlignment.Left,
-                        Content = L10n.T($"第 {pg + 1} 页"),
-                        Background = pg == _currentPage ? ThemeHelper.Brush(tc.Soft) : new SolidColorBrush(Colors.Transparent),
-                        Foreground = ThemeHelper.Brush(pg == _currentPage ? tc.Accent : p.T1),
-                        BorderThickness = new Thickness(0),
-                        CornerRadius = new CornerRadius(5),
-                    };
-                    b.Click += (_, _) => JumpToPage(pg);
-                    stack.Children.Add(b);
+                        Width = 3,
+                        Height = 14,
+                        CornerRadius = new CornerRadius(1.5),
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(-8, 0, 0, 0),
+                        Background = ThemeHelper.Brush(tc.Accent),
+                    });
+                }
+                var tb = new TextBlock
+                {
+                    Text = localizeTitle ? L10n.T(title) : title,
+                    FontSize = 12.5,
+                    FontWeight = isCur ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = ThemeHelper.Brush(isCur ? tc.Accent : p.T1),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                if (!localizeTitle) L10n.Skip(tb);
+                rowHost.Children.Add(tb);
+
+                int pCap = pg;
+                var b = new Button
+                {
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Padding = new Thickness(12 + Math.Min(3, lvl) * 14, 7, 10, 7),
+                    Background = isCur ? ThemeHelper.Brush(tc.Soft) : new SolidColorBrush(Colors.Transparent),
+                    BorderThickness = new Thickness(0),
+                    CornerRadius = new CornerRadius(6),
+                    UseSystemFocusVisuals = false,
+                    Content = rowHost,
+                };
+                b.Click += (_, _) => JumpToPage(pCap);
+                stack.Children.Add(b);
+            }
+
+            void PopulateOutline(string q)
+            {
+                stack.Children.Clear();
+                if (outline.Count == 0)
+                {
+                    for (int i = 0; i < Math.Min(_pageCount, 200); i++)
+                    {
+                        string lbl = L10n.T($"第 {i + 1} 页");
+                        if (!string.IsNullOrWhiteSpace(q) && !lbl.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
+                        AddOutlineRow(lbl, i, 0, localizeTitle: false);
+                    }
+                }
+                else
+                {
+                    foreach (var (title, pg, lvl) in outline)
+                    {
+                        if (!string.IsNullOrWhiteSpace(q) && !title.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
+                        AddOutlineRow(title, pg, lvl, localizeTitle: false);
+                    }
                 }
             }
-            else
+
+            filterBox.TextChanged += (_, _) =>
             {
-                foreach (var (title, pg, lvl) in outline)
-                {
-                    int pCap = pg;
-                    var b = new Button
-                    {
-                        HorizontalAlignment = HorizontalAlignment.Stretch,
-                        HorizontalContentAlignment = HorizontalAlignment.Left,
-                        Padding = new Thickness(10 + Math.Min(3, lvl) * 12, 6, 8, 6),
-                        Background = pCap == _currentPage ? ThemeHelper.Brush(tc.Soft) : new SolidColorBrush(Colors.Transparent),
-                        BorderThickness = new Thickness(0),
-                        CornerRadius = new CornerRadius(5),
-                        Content = L10n.Skip(new TextBlock { Text = title, FontSize = 12, Foreground = ThemeHelper.Brush(pCap == _currentPage ? tc.Accent : p.T1), TextTrimming = TextTrimming.CharacterEllipsis }),
-                    };
-                    b.Click += (_, _) => JumpToPage(pCap);
-                    stack.Children.Add(b);
-                }
-            }
-            LeftPaneBody.Children.Add(new ScrollViewer { Content = stack });
+                _outlineFilterQuery = filterBox.Text ?? "";
+                PopulateOutline(_outlineFilterQuery);
+            };
+            PopulateOutline(_outlineFilterQuery);
+
+            var sv = new ScrollViewer
+            {
+                Content = stack,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Margin = new Thickness(0, 0, 0, 4),
+            };
+            Grid.SetRow(filterBox, 0);
+            Grid.SetRow(sv, 1);
+            g.Children.Add(filterBox);
+            g.Children.Add(sv);
+            LeftPaneBody.Children.Add(g);
         }
     }
 
@@ -955,15 +1012,36 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     }
 
     // Event handlers
-    private void LeftPaneBtn_Click(object sender, RoutedEventArgs e)
+    private void UpdateWorkspaceFrame()
+    {
+        if (_leftOpen && !_isFullScreen)
+        {
+            MainWorkspaceBorder.CornerRadius = new CornerRadius(10, 0, 0, 0);
+            MainWorkspaceBorder.BorderThickness = new Thickness(1, 1, 0, 0);
+        }
+        else if (_leftOpen)
+        {
+            MainWorkspaceBorder.CornerRadius = new CornerRadius(0);
+            MainWorkspaceBorder.BorderThickness = new Thickness(1, 0, 0, 0);
+        }
+        else
+        {
+            MainWorkspaceBorder.CornerRadius = new CornerRadius(0);
+            MainWorkspaceBorder.BorderThickness = new Thickness(0, _isFullScreen ? 0 : 1, 0, 0);
+        }
+    }
+
+    private void ToggleLeftPane()
     {
         _leftOpen = !_leftOpen;
         LeftPaneHost.Visibility = _leftOpen ? Visibility.Visible : Visibility.Collapsed;
         LeftSplitter.Visibility = _leftOpen ? Visibility.Visible : Visibility.Collapsed;
-        LeftCol.Width = _leftOpen ? new GridLength(240) : new GridLength(0);
-        LeftSplitCol.Width = _leftOpen ? new GridLength(6) : new GridLength(0);
+        LeftCol.Width = _leftOpen ? new GridLength(_leftPaneWidth) : new GridLength(0);
+        UpdateWorkspaceFrame();
         ApplyAppearance();
     }
+
+    private void LeftPaneBtn_Click(object sender, RoutedEventArgs e) => ToggleLeftPane();
 
     private void RightPaneBtn_Click(object sender, RoutedEventArgs e)
     {
@@ -1159,8 +1237,10 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     public void SetOwnerWindow(MainWindow owner) => _ownerWindow = owner;
     public void SetFullScreenChrome(bool isFullScreen)
     {
-        TopBarRow.Height = isFullScreen ? new GridLength(0) : new GridLength(40);
+        _isFullScreen = isFullScreen;
+        TopBarRow.Height = isFullScreen ? new GridLength(0) : new GridLength(44);
         TopBar.Visibility = isFullScreen ? Visibility.Collapsed : Visibility.Visible;
+        UpdateWorkspaceFrame();
     }
 
     public bool HandleWindowKeyDown(VirtualKey key, bool ctrl, bool shift, bool alt)

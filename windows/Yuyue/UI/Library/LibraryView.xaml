@@ -14,14 +14,14 @@
         </Grid.ColumnDefinitions>
 
         <!-- 左侧可折叠 Warm Mica NavigationView 导航轨（214px ↔ 54px 图标轨，带 Win11 3px 左竖强调条） -->
-        <Grid x:Name="NavPane" Grid.Column="0" Padding="8,4,8,10">
+        <Grid x:Name="NavPane" Grid.Column="0" Padding="8,6,8,10">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- 顶部：全宽柔和凹陷感搜索 · 问 (Ctrl+K)，与下方导航项左右边线 100% 齐平 -->
+            <!-- 顶部：全宽柔和凹陷感搜索 · 问 (Ctrl+K)，32px 垂直中线与右侧 44px 工具栏严格齐平 -->
             <Button
                 x:Name="QuickSearchBtn"
                 Grid.Row="0"
@@ -141,22 +141,23 @@
             CornerRadius="10,0,0,0">
             <Grid x:Name="CanvasInnerGrid">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="44" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
-                    <RowDefinition Height="32" />
+                    <RowDefinition Height="28" />
                 </Grid.RowDefinitions>
 
                 <!-- 阴影接收面 -->
                 <Grid x:Name="CoverShadowReceiver" Grid.RowSpan="5" Background="Transparent" IsHitTestVisible="False" />
 
-                <!-- Row 0: 单层 58px 统一页头工具条（告别多层灰条堆叠） -->
+                <!-- Row 0: 全站统一 44px 页头工具条（与阅读页/PDF/有声书严格齐平，32px 原生控件上下留白 5.5px） -->
                 <Grid
                     x:Name="HeaderBar"
                     Grid.Row="0"
-                    MinHeight="56"
-                    Padding="24,10,20,10"
+                    Height="44"
+                    MinHeight="44"
+                    Padding="24,0,20,0"
                     BorderBrush="{ThemeResource YYLineBrush}"
                     BorderThickness="0,0,0,1"
                     ColumnSpacing="12">
@@ -170,7 +171,7 @@
                         <TextBlock
                             x:Name="PageTitleText"
                             Text="书"
-                            FontSize="19"
+                            FontSize="16"
                             FontWeight="SemiBold"
                             Foreground="{ThemeResource YYText1Brush}"
                             VerticalAlignment="Center" />
@@ -283,13 +284,14 @@
                 <Border
                     x:Name="BatchCommandBar"
                     Grid.Row="0"
-                    MinHeight="56"
+                    Height="44"
+                    MinHeight="44"
                     Visibility="Collapsed"
                     Background="{ThemeResource YYCanvasBrush}"
                     BorderBrush="{ThemeResource YYAccentEdgeBrush}"
                     BorderThickness="0,0,0,1">
                     <Border
-                        Padding="24,10,20,10"
+                        Padding="24,0,20,0"
                         Background="{ThemeResource YYAccentSoftBrush}">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
@@ -428,10 +430,11 @@
                                 <TextBlock Text="封面" FontSize="11" Foreground="{ThemeResource YYText3Brush}" VerticalAlignment="Center" />
                                 <Slider
                                     x:Name="CoverZoomSlider"
+                                    Style="{StaticResource YYStatusBarSliderStyle}"
                                     Width="96"
-                                    Height="26"
-                                    MinHeight="26"
-                                    Margin="0,1,0,0"
+                                    Height="24"
+                                    MinHeight="24"
+                                    Margin="0"
                                     Minimum="84"
                                     Maximum="152"
                                     StepFrequency="2"

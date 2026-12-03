@@ -5,81 +5,90 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:Yuyue.UI.Controls">
 
-    <!-- Windows 11 Edge 风格原生 PDF 标签页：40px 工具栏 + 左目录/搜索栏 + 高清渲染画布 + 右标注栏 + 听书条 + 28px 底栏 -->
+    <!-- Windows 11 原生 PDF 标签页：与书架/阅读页统一的外层两栏骨架（左目录/搜索贯通到底 + 右单角 10px 画布：40px 工具栏 + 渲染画布 + 听书条 + 28px 底栏） -->
     <Grid x:Name="RootGrid" Background="{ThemeResource YYCanvasBrush}">
-        <Grid.RowDefinitions>
-            <RowDefinition x:Name="TopBarRow" Height="40" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="28" />
-        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="LeftCol" Width="0" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
 
-        <!-- Row 0: Edge 灵感 40px 顶部工具栏（与标签栏统一暖纸色阶） -->
-        <Grid
-            x:Name="TopBar"
-            Grid.Row="0"
-            Padding="10,0,10,0"
-            BorderThickness="0,0,0,1"
-            ColumnSpacing="8">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-
-            <!-- 左：左侧栏开关 + 书名 + 页码快跳 -->
-            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <Button x:Name="LeftPaneBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="目录" Click="LeftPaneBtn_Click" />
-                <TextBlock x:Name="TitleText" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource YYText1Brush}" MaxWidth="220" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-            </StackPanel>
-
-            <!-- 中：页码导航 + 缩放控制 -->
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Button x:Name="PrevPageBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="上一页 (←)" Click="PrevPage_Click" />
-                <TextBlock x:Name="PageCounterText" Text="1 / 1" FontSize="12" Foreground="{ThemeResource YYText1Brush}" VerticalAlignment="Center" Margin="4,0" />
-                <Button x:Name="NextPageBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="下一页 (→)" Click="NextPage_Click" />
-
-                <Border Width="1" Height="16" Background="{ThemeResource YYLineBrush}" Margin="6,0" />
-
-                <Button Style="{StaticResource YYToolbarIconButtonStyle}" Content="−" FontSize="14" ToolTipService.ToolTip="缩小 (Ctrl+滚轮)" Click="ZoomOut_Click" />
-                <TextBlock x:Name="ZoomLabelText" Text="100%" FontSize="12" Foreground="{ThemeResource YYText2Brush}" VerticalAlignment="Center" Width="42" TextAlignment="Center" />
-                <Button Style="{StaticResource YYToolbarIconButtonStyle}" Content="+" FontSize="14" ToolTipService.ToolTip="放大 (Ctrl+滚轮)" Click="ZoomIn_Click" />
-            </StackPanel>
-
-            <!-- 右：布局切换 + 护眼夜间 + 朗读 + 标注栏 -->
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-                <Button x:Name="LayoutModeBtn" Style="{StaticResource YYToolbarIconButtonStyle}" Padding="9,0" FontSize="12" Content="连续滚动" ToolTipService.ToolTip="切换连续 / 单页 / 双页" Click="CycleLayout_Click" />
-                <Border Width="1" Height="14" Background="{ThemeResource YYLineBrush}" Margin="3,0" />
-                <Button x:Name="NightBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="夜间" Click="ToggleNight_Click" />
-                <Button x:Name="ListenBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="朗读这一页" Click="ToggleListen_Click" />
-                <Button x:Name="NotesPaneBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="笔记" Click="RightPaneBtn_Click" />
-                <Button x:Name="DetachBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="撕出到独立窗口" Click="Detach_Click" />
-            </StackPanel>
+        <!-- 左侧统一目录/搜索栏（与书架/阅读侧栏同起点 y=40 贯通到底部） -->
+        <Grid x:Name="LeftPaneHost" Grid.Column="0" Visibility="Collapsed" Background="Transparent">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="44" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <StackPanel x:Name="LeftTabsBar" Grid.Row="0" Orientation="Horizontal" Spacing="3" Padding="10,0,8,0" VerticalAlignment="Center" />
+            <Grid x:Name="LeftPaneBody" Grid.Row="1" />
         </Grid>
 
-        <!-- Row 1: 三栏工作区 -->
-        <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="LeftCol" Width="0" />
-                <ColumnDefinition x:Name="LeftSplitCol" Width="0" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition x:Name="RightSplitCol" Width="0" />
-                <ColumnDefinition x:Name="RightCol" Width="0" />
-            </Grid.ColumnDefinitions>
-
-            <!-- 左侧目录/搜索栏 -->
-            <Grid x:Name="LeftPaneHost" Grid.Column="0" Visibility="Collapsed" Background="{ThemeResource YYSettingsSideBrush}" BorderBrush="{ThemeResource YYLineBrush}" BorderThickness="0,0,1,0">
+        <!-- 右侧主工作区画布（侧栏展开时呈左上 10px 单角卡片，与书架/阅读页统一） -->
+        <Border
+            x:Name="MainWorkspaceBorder"
+            Grid.Column="1"
+            BorderThickness="0,1,0,0"
+            CornerRadius="0">
+            <Grid>
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
+                    <RowDefinition x:Name="TopBarRow" Height="44" />
                     <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="28" />
                 </Grid.RowDefinitions>
-                <StackPanel x:Name="LeftTabsBar" Grid.Row="0" Orientation="Horizontal" Spacing="4" Padding="10,8" />
-                <Grid x:Name="LeftPaneBody" Grid.Row="1" />
-            </Grid>
-            <controls:PaneSplitter x:Name="LeftSplitter" Grid.Column="1" Visibility="Collapsed" />
 
-            <!-- 中央 PDF 渲染舞台 -->
-            <Grid x:Name="CanvasHost" Grid.Column="2">
+                <!-- Row 0: 44px 顶部工具栏（与书架/阅读页/有声书严格对齐） -->
+                <Grid
+                    x:Name="TopBar"
+                    Grid.Row="0"
+                    Padding="12,0,10,0"
+                    BorderThickness="0,0,0,1"
+                    ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- 左：书名（侧栏开关由顶栏全局按钮接管） -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Button x:Name="LeftPaneBtn" Visibility="Collapsed" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="目录" Click="LeftPaneBtn_Click" />
+                        <TextBlock x:Name="TitleText" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource YYText1Brush}" MaxWidth="220" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <!-- 中：页码导航 + 缩放控制 -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Button x:Name="PrevPageBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="上一页 (←)" Click="PrevPage_Click" />
+                        <TextBlock x:Name="PageCounterText" Text="1 / 1" FontSize="12" Foreground="{ThemeResource YYText1Brush}" VerticalAlignment="Center" Margin="4,0" />
+                        <Button x:Name="NextPageBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="下一页 (→)" Click="NextPage_Click" />
+
+                        <Border Width="1" Height="16" Background="{ThemeResource YYLineBrush}" Margin="6,0" />
+
+                        <Button Style="{StaticResource YYToolbarIconButtonStyle}" Content="−" FontSize="14" ToolTipService.ToolTip="缩小 (Ctrl+滚轮)" Click="ZoomOut_Click" />
+                        <TextBlock x:Name="ZoomLabelText" Text="100%" FontSize="12" Foreground="{ThemeResource YYText2Brush}" VerticalAlignment="Center" Width="42" TextAlignment="Center" />
+                        <Button Style="{StaticResource YYToolbarIconButtonStyle}" Content="+" FontSize="14" ToolTipService.ToolTip="放大 (Ctrl+滚轮)" Click="ZoomIn_Click" />
+                    </StackPanel>
+
+                    <!-- 右：布局切换 + 护眼夜间 + 朗读 + 标注栏 -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                        <Button x:Name="LayoutModeBtn" Style="{StaticResource YYToolbarIconButtonStyle}" Padding="9,0" FontSize="12" Content="连续滚动" ToolTipService.ToolTip="切换连续 / 单页 / 双页" Click="CycleLayout_Click" />
+                        <Border Width="1" Height="14" Background="{ThemeResource YYLineBrush}" Margin="3,0" />
+                        <Button x:Name="NightBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="夜间" Click="ToggleNight_Click" />
+                        <Button x:Name="ListenBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="朗读这一页" Click="ToggleListen_Click" />
+                        <Button x:Name="NotesPaneBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="笔记" Click="RightPaneBtn_Click" />
+                        <Button x:Name="DetachBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="撕出到独立窗口" Click="Detach_Click" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Row 1: PDF 渲染画布 + 右侧标注栏 -->
+                <Grid Grid.Row="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition x:Name="RightSplitCol" Width="0" />
+                        <ColumnDefinition x:Name="RightCol" Width="0" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- 中央 PDF 渲染舞台 -->
+                    <Grid x:Name="CanvasHost" Grid.Column="0">
                 <ScrollViewer
                     x:Name="PdfScroller"
                     HorizontalScrollBarVisibility="Auto"
@@ -205,10 +214,10 @@
                 </Border>
             </Grid>
 
-            <controls:PaneSplitter x:Name="RightSplitter" Grid.Column="3" Visibility="Collapsed" />
+            <controls:PaneSplitter x:Name="RightSplitter" Grid.Column="1" Visibility="Collapsed" />
 
             <!-- 右侧标注栏 -->
-            <Grid x:Name="RightPaneHost" Grid.Column="4" Visibility="Collapsed" Background="{ThemeResource YYSettingsSideBrush}" BorderBrush="{ThemeResource YYLineBrush}" BorderThickness="1,0,0,0">
+            <Grid x:Name="RightPaneHost" Grid.Column="2" Visibility="Collapsed" Background="{ThemeResource YYSettingsSideBrush}" BorderBrush="{ThemeResource YYLineBrush}" BorderThickness="1,0,0,0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
@@ -260,5 +269,16 @@
                 <TextBlock x:Name="StatusRightText" Text="Ctrl+滚轮缩放 · F11 全屏" FontSize="11" Foreground="{ThemeResource YYText3Brush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
             </Grid>
         </Border>
+            </Grid>
+        </Border>
+
+        <!-- 左侧栏拖拽分割线（叠放在画布圆角接缝上，悬停/拖动高亮） -->
+        <controls:PaneSplitter
+            x:Name="LeftSplitter"
+            Grid.Column="1"
+            HorizontalAlignment="Left"
+            Margin="-3,10,0,0"
+            HideIdleHairline="True"
+            Visibility="Collapsed" />
     </Grid>
 </UserControl>

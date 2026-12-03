@@ -1751,5 +1751,13 @@
   "＋ 导入有声书": "+ Import Audiobook",
   "＋ 新建着色规则": "+ New coloring rule",
   "🎙 克隆一段自己的声音…": "Clone Your Own Voice…",
-  "💭 这句是全篇的落点": "This line anchors the whole chapter"
+  "💭 这句是全篇的落点": "This line anchors the whole chapter",
+  "展开导航栏 (Ctrl+B)": "Expand Navigation Pane (Ctrl+B)",
+  "收起导航栏 (Ctrl+B)": "Collapse Navigation Pane (Ctrl+B)",
+  "展开目录、书签与搜索 (Ctrl+B)": "Show TOC, Bookmarks & Search (Ctrl+B)",
+  "收起目录、书签与搜索 (Ctrl+B)": "Hide TOC, Bookmarks & Search (Ctrl+B)",
+  "展开目录与搜索 (Ctrl+B)": "Show Outline & Search (Ctrl+B)",
+  "收起目录与搜索 (Ctrl+B)": "Hide Outline & Search (Ctrl+B)",
+  "展开设置导航 (Ctrl+B)": "Show Settings Navigation (Ctrl+B)",
+  "收起设置导航 (Ctrl+B)": "Hide Settings Navigation (Ctrl+B)"
 }

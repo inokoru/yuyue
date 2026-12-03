@@ -17,7 +17,23 @@ public sealed class PaneSplitter : Grid
     private readonly Border _hairline;
     private bool _dragging;
     private bool _hovered;
+    private bool _hideIdleHairline;
     private double _lastScreenX;
+
+    /// <summary>
+    /// When true, the idle 1px hairline stays transparent (e.g. when overlaying an adjacent rounded card border)
+    /// and appears only on hover/drag.
+    /// </summary>
+    public bool HideIdleHairline
+    {
+        get => _hideIdleHairline;
+        set
+        {
+            if (_hideIdleHairline == value) return;
+            _hideIdleHairline = value;
+            ApplyHairlineVisual();
+        }
+    }
 
     public event Action<double>? DragDelta;
     public event Action? DragCompleted;
@@ -66,18 +82,21 @@ public sealed class PaneSplitter : Grid
         {
             var tc = ThemeHelper.TintColors(App.CurrentApp?.Library?.Prefs.Tint ?? YYTints.Default, dark);
             _hairline.Width = 2;
+            _hairline.Opacity = 1;
             _hairline.Background = ThemeHelper.Brush(tc.Accent);
         }
         else if (_hovered)
         {
             var tc = ThemeHelper.TintColors(App.CurrentApp?.Library?.Prefs.Tint ?? YYTints.Default, dark);
             _hairline.Width = 2;
+            _hairline.Opacity = 1;
             _hairline.Background = ThemeHelper.Brush(tc.Edge);
         }
         else
         {
             var p = ThemeHelper.Palette(dark);
             _hairline.Width = 1;
+            _hairline.Opacity = _hideIdleHairline ? 0 : 1;
             _hairline.Background = ThemeHelper.Brush(p.Line);
         }
     }

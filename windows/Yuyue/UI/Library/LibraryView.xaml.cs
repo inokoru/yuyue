@@ -99,6 +99,10 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
     public bool IsAudioPlaying => _library.SystemIntegration.IsAudioPlaying && _podcastBuilder.IsPlaying;
     public PaperChromeTheme? ActivePaperChrome => null;
     public UIElement ViewElement => this;
+    public bool SupportsLeftSidebar => true;
+    public bool IsLeftSidebarOpen => !_navCompact;
+    public string LeftSidebarToolTip => _navCompact ? "展开导航栏 (Ctrl+B)" : "收起导航栏 (Ctrl+B)";
+    public void ToggleLeftSidebar() => ToggleNavCompact();
     public event Action? TabMetaChanged;
 
     // ILibraryHost implementation
@@ -240,11 +244,6 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
         if (ctrl && !alt)
         {
-            if (key == VirtualKey.B)
-            {
-                ToggleNavCompact();
-                return true;
-            }
             if (key == VirtualKey.E)
             {
                 if (IsBooksSection())

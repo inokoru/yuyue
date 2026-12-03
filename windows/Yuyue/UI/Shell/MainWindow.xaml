@@ -19,71 +19,29 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 顶部 40px 原生标题栏与悬浮式多标签条：左槽严格对齐 214px 侧栏（品牌+收起键 / 设置返回），标签条与右侧画布左边线齐平；阅读器/PDF 激活时自动全宽融合纸色 -->
+        <!-- 顶部 40px 全局固定标题栏与多标签条：左侧恒定 54px 槽（与书架收起图标轨严格同轴），切换任意标签/侧栏状态 Tab 零跳变；所有标签命中热区撑满 40px -->
         <Grid x:Name="TitleBarChrome" Grid.Row="0" Background="Transparent" Padding="0">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="TitleBarLeftSlotCol" Width="214" />
+                <ColumnDefinition x:Name="TitleBarLeftSlotCol" Width="54" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- 左侧 214px / 54px 品牌标识与侧栏控制槽（书库/设置页显示，阅读器页自动收起） -->
-            <Grid x:Name="TitleBarLeftSlot" Grid.Column="0">
-                <!-- 书库态：16×16 应用标识（可点回书库首页，与下方图标列同轴），右侧折叠键 -->
-                <Grid x:Name="LibraryHeaderHost">
-                    <Button
-                        x:Name="BrandMarkPanel"
-                        Style="{StaticResource YYToolbarIconButtonStyle}"
-                        Width="28"
-                        Height="28"
-                        MinWidth="28"
-                        MinHeight="28"
-                        Padding="0"
-                        Margin="10,0,0,0"
-                        HorizontalAlignment="Left"
-                        VerticalAlignment="Center"
-                        ToolTipService.ToolTip="语阅 · 回到书架"
-                        Click="BrandMark_Click">
-                        <Image x:Name="TitlebarLogo" Width="16" Height="16"
-                               HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Button>
-                    <Button
-                        x:Name="SidebarToggleBtn"
-                        Style="{StaticResource YYToolbarIconButtonStyle}"
-                        Width="30"
-                        Height="28"
-                        MinWidth="30"
-                        MinHeight="28"
-                        Padding="0"
-                        Margin="0,0,8,0"
-                        HorizontalAlignment="Right"
-                        VerticalAlignment="Center"
-                        ToolTipService.ToolTip="显示或隐藏侧栏 (Ctrl+B)"
-                        Click="SidebarToggleBtn_Click" />
-                </Grid>
-
-                <!-- 设置态：返回书架按钮直接融入标题栏左槽，下方搜索框与书架对齐 -->
-                <Grid x:Name="SettingsHeaderHost" Visibility="Collapsed">
-                    <Button
-                        x:Name="TitleBarBackBtn"
-                        Style="{StaticResource YYTextActionButtonStyle}"
-                        Height="28"
-                        MinHeight="28"
-                        Margin="8,0,8,0"
-                        Padding="8,0"
-                        HorizontalAlignment="Left"
-                        VerticalAlignment="Center"
-                        Click="TitleBarBackBtn_Click">
-                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                            <ContentPresenter x:Name="TitleBarBackIcon" VerticalAlignment="Center" />
-                            <TextBlock Text="返回书架" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource YYText1Brush}" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                </Grid>
+            <!-- 左侧恒定 54px 全局槽：全角 54×40 命中热区（含屏幕左上角 0,0），视觉悬停框居中 36×28 与下方 54px 图标轨同轴 -->
+            <Grid x:Name="TitleBarLeftSlot" Grid.Column="0" VerticalAlignment="Stretch">
+                <Button
+                    x:Name="SidebarToggleBtn"
+                    Style="{StaticResource YYTitleBarIconButtonStyle}"
+                    Width="54"
+                    MinWidth="54"
+                    Padding="9,6,9,6"
+                    HorizontalAlignment="Stretch"
+                    ToolTipService.ToolTip="显示或隐藏侧栏 (Ctrl+B)"
+                    Click="SidebarToggleBtn_Click" />
             </Grid>
 
-            <!-- 水平多标签滚动区（与右侧主画布左边线齐平） -->
+            <!-- 水平多标签滚动区（全高 40px 命中热区，标签起点锁定在 x=54px，与收起态画布左边线齐平） -->
             <ScrollViewer
                 x:Name="TabStripScroller"
                 Grid.Column="1"
@@ -91,26 +49,23 @@
                 HorizontalScrollBarVisibility="Hidden"
                 VerticalScrollMode="Disabled"
                 VerticalScrollBarVisibility="Disabled"
-                VerticalAlignment="Center">
+                VerticalAlignment="Stretch">
                 <StackPanel
                     x:Name="TabStripPanel"
                     Orientation="Horizontal"
-                    Spacing="3"
-                    VerticalAlignment="Center" />
+                    Spacing="0"
+                    VerticalAlignment="Stretch" />
             </ScrollViewer>
 
-            <!-- 新建 / 快搜打开按钮 (+) -->
+            <!-- 新建 / 快搜打开按钮 (+)（无缝衔接最后一个标签，命中热区 34×40 满高，视觉仍为 28×28 居中图标） -->
             <Button
                 x:Name="AddTabBtn"
-                Style="{StaticResource YYToolbarIconButtonStyle}"
+                Style="{StaticResource YYTitleBarIconButtonStyle}"
                 Grid.Column="2"
-                Width="28"
-                Height="28"
-                MinWidth="28"
-                MinHeight="28"
-                Margin="4,0,0,0"
-                Padding="0"
-                VerticalAlignment="Center"
+                Width="34"
+                MinWidth="34"
+                Margin="0"
+                Padding="3,6,3,6"
                 ToolTipService.ToolTip="搜书名、原文、笔记，或者问书伴 (Ctrl+K)"
                 Click="AddTabBtn_Click" />
 
