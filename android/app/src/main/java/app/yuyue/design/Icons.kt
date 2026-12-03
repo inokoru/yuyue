@@ -92,6 +92,16 @@ object Icons {
         line("M7 17L17 7M8.75 7H17V15.25")
     }
 
+    /** arrow.up.left.and.arrow.down.right (专注写作 · 展开) */
+    val expand = sf("arrow.up.left.and.arrow.down.right") {
+        line("M10 10L4.75 4.75M4.75 9.75V4.75H9.75M14 14L19.25 19.25M19.25 14.25V19.25H14.25", width = 1.9f)
+    }
+
+    /** arrow.down.right.and.arrow.up.left (退出专注 · 收起) */
+    val collapse = sf("arrow.down.right.and.arrow.up.left") {
+        line("M4.75 4.75L10 10M5.25 10H10V5.25M19.25 19.25L14 14M18.75 14H14V18.75", width = 1.9f)
+    }
+
     /** arrow.left.arrow.right (替换规则) */
     val swapHoriz = sf("arrow.left.arrow.right") {
         line("M4.75 8.75H19.25M15.5 5L19.25 8.75L15.5 12.5M19.25 15.75H4.75M8.5 12L4.75 15.75L8.5 19.5")

@@ -35,6 +35,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -230,23 +231,36 @@ fun MarkStyleRail(
  *  (warm vermilion sine wave, tinted double-rule underline, or spacious circular pearls). */
 @Composable
 fun MarkText(mark: Mark, style: TextStyle, color: Color, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
-    val text = buildAnnotatedString {
-        if (mark.style.fills) {
-            withStyle(SpanStyle(background = mark.style.fill)) { append(mark.text) }
+    MarkText(mark.text, mark.style, style, color, modifier, maxLines)
+}
+
+@Composable
+fun MarkText(
+    text: String,
+    markStyle: MarkStyle,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
+) {
+    val annotated = buildAnnotatedString {
+        if (markStyle.fills) {
+            withStyle(SpanStyle(background = markStyle.fill)) { append(text) }
         } else {
-            append(mark.text)
+            append(text)
         }
     }
-    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var layout by remember(text, markStyle) { mutableStateOf<TextLayoutResult?>(null) }
     val accent = YY.tint.accent
     val waveColor = markWaveInk
-    val drawn = if (!mark.style.fills) Modifier.drawBehind {
+    val drawn = if (!markStyle.fills) Modifier.drawBehind {
         val l = layout ?: return@drawBehind
         for (i in 0 until l.lineCount) {
             val left = l.getLineLeft(i)
             val right = l.getLineRight(i)
             val base = l.getLineBottom(i)
-            when (mark.style) {
+            when (markStyle) {
                 MarkStyle.WAVE -> {
                     val path = Path()
                     val y = base + 0.5.dp.toPx()
@@ -285,7 +299,7 @@ fun MarkText(mark: Mark, style: TextStyle, color: Color, modifier: Modifier = Mo
             }
         }
     } else Modifier
-    Text(text, style = style, color = color, maxLines = maxLines, onTextLayout = { layout = it }, modifier = modifier.then(drawn))
+    Text(annotated, style = style, color = color, maxLines = maxLines, overflow = overflow, onTextLayout = { layout = it }, modifier = modifier.then(drawn))
 }
 
 /** When a note was made, a small headphone before it when it was marked by 双击耳机. */

@@ -274,7 +274,16 @@ fun NotesScreen(
             }
         }
     }
-    writing?.let { (n, m) -> ThoughtDialog(m.note ?: "", m.text) { text -> if (text != null) library.setNote(text.trim().ifEmpty { null }, n.id, m); writing = null } }
+    writing?.let { (n, m) ->
+        ThoughtDialog(
+            initial = m.note ?: "",
+            quote = m.text,
+            currentStyle = m.style,
+        ) { text ->
+            if (text != null) library.setNote(text.trim().ifEmpty { null }, n.id, m)
+            writing = null
+        }
+    }
     sharing?.let { QuoteShareSheet(it) { sharing = null } }
     reviewing?.let { r ->
         ReviewSheet(r, library, open = { item -> reviewing = null; library.open(item.book, Position(item.mark.section, item.mark.start.sentence)) }, only = { b -> reviewing = Review(library.core, b) }) {
