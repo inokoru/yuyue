@@ -89,7 +89,7 @@ import java.time.temporal.TemporalAdjusters
 
 /** A page under 我的: the Mac's settings pages, then what only the phone has. */
 enum class MePage {
-    General, Appearance, BottomNav, Reading, Foreign, Listening, VoiceSource, VoiceSourceSettings, Companion, CompanionService, CompanionModels,
+    General, Appearance, BottomNav, Reading, ReaderToolbar, Foreign, Listening, VoiceSource, VoiceSourceSettings, Companion, CompanionService, CompanionModels,
     Sync, NoteExport, NoteTarget, Storage, Snapshot, History,
     Feedback, Update, EInk, Sources, Stats, About, Privacy, Licences, Wifi,
 }
@@ -137,6 +137,7 @@ fun MeScreen(library: Library, pop: Int = 0, isForeground: Boolean = true) {
                 MePage.Appearance -> AppearancePage(push)
                 MePage.BottomNav -> app.yuyue.design.BottomNavPage(collectionCount = library.collections.size)
                 MePage.Reading -> ReadingPage(library, push)
+                MePage.ReaderToolbar -> app.yuyue.reader.ReaderToolbarSettingsPage()
                 MePage.Foreign -> ForeignPage(library.core)
                 MePage.Listening -> ListeningPage(library) { open(MePage.VoiceSource, it) }
                 MePage.VoiceSource -> VoiceSourcePage(route.arg ?: "") { open(MePage.VoiceSourceSettings, route.arg ?: "") }
@@ -194,6 +195,29 @@ private fun subPageAction(route: MeRoute, openVoiceSettings: () -> Unit): (@Comp
             )
         }
     }
+    if (route.page == MePage.ReaderToolbar) {
+        return {
+            val config = app.yuyue.reader.rememberReaderToolbarConfig()
+            val isDefault = app.yuyue.reader.ReaderToolbarPrefs.isDefault(config)
+            Text(
+                t("恢复默认"),
+                style = YY.font(11.5f, FontWeight.Medium),
+                color = YY.tint.accent.copy(alpha = if (isDefault) 0.28f else 1f),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .then(
+                        if (!isDefault) {
+                            Modifier.clickable {
+                                app.yuyue.reader.ReaderToolbarPrefs.write(app.yuyue.reader.ReaderToolbarPrefs.DEFAULT_CONFIG)
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+        }
+    }
     if (route.page != MePage.VoiceSource) return null
     val p = app.yuyue.speech.CloudVoice.Provider.entries.firstOrNull { it.key == route.arg }
     if (p != null && !p.isSetUp) return null
@@ -221,6 +245,7 @@ internal val MePage.title: String
         MePage.Appearance -> t("外观")
         MePage.BottomNav -> t("底部导航")
         MePage.Reading -> t("阅读")
+        MePage.ReaderToolbar -> t("自定义阅读栏")
         MePage.Foreign -> t("外文")
         MePage.Listening, MePage.VoiceSource, MePage.VoiceSourceSettings -> t("朗读")
         MePage.Companion, MePage.CompanionService, MePage.CompanionModels -> t("书伴")
@@ -247,6 +272,7 @@ internal val MePage.icon: ImageVector
         MePage.Appearance -> Icons.appearance
         MePage.BottomNav -> Icons.bottomNav
         MePage.Reading -> Icons.book
+        MePage.ReaderToolbar -> Icons.general
         MePage.EInk -> Icons.eink
         MePage.Foreign -> Icons.globe
         MePage.Listening, MePage.VoiceSource, MePage.VoiceSourceSettings -> Icons.headphones

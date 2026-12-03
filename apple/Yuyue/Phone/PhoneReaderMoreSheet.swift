@@ -17,6 +17,8 @@ struct PhoneReaderMoreSheet: View {
     let openColorRules: () -> Void
     let openTxtLayout: () -> Void
     let exportMarkdown: () -> Void
+    var openSearch: () -> Void = {}
+    var openToolbarSettings: () -> Void = {}
     let dismiss: () -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -28,6 +30,9 @@ struct PhoneReaderMoreSheet: View {
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(PageTurnPrefs.hapticKey) private var pageTurnHaptic = false
     @AppStorage(EInk.key) private var einkOn = false
+    @AppStorage(ReaderToolbarPrefs.topKey) private var toolbarTopRaw = ReaderToolbarPrefs.defaultTopRaw
+    @AppStorage(ReaderToolbarPrefs.thumbKey) private var toolbarThumbRaw = ReaderToolbarPrefs.defaultThumbRaw
+    @AppStorage(ReaderToolbarPrefs.thumbSideKey) private var toolbarThumbSideRaw = ReaderToolbarPrefs.defaultThumbSideRaw
     @State private var activeRuleCount = 0
     @State private var activeColorRuleCount = 0
     @State private var measuredHeight: CGFloat = 0
@@ -39,11 +44,19 @@ struct PhoneReaderMoreSheet: View {
     private var showTranslate: Bool { !isPdf && format != .podcast }
     private var showTurn: Bool { model.settings.mode == .paginated && !einkOn }
     private var resolvedPaper: PaperAppearance.Resolved { PaperAppearance.shared.resolve(model.settings) }
+    private var toolbarConfig: ReaderToolbarConfig {
+        ReaderToolbarPrefs.config(topRaw: toolbarTopRaw, thumbRaw: toolbarThumbRaw, thumbSideRaw: toolbarThumbSideRaw)
+    }
+    private var foldedDefaults: [ReaderTool] {
+        ReaderToolbarPrefs.foldedDefaults(toolbarConfig)
+    }
     private var estimatedHeight: CGFloat {
+        let foldedExtra: CGFloat = foldedDefaults.isEmpty ? 0 : 48
+        let customRowExtra: CGFloat = 54
         if einkOn {
-            return 350 + (showTranslate ? 54 : 0)
+            return 350 + foldedExtra + customRowExtra + (showTranslate ? 54 : 0)
         }
-        return 456 + (showTranslate ? 54 : 0) + (showTurn ? (pageTurnSound ? 210 : 56) : 0)
+        return 456 + foldedExtra + customRowExtra + (showTranslate ? 54 : 0) + (showTurn ? (pageTurnSound ? 210 : 56) : 0)
     }
     private var sheetHeight: CGFloat {
         measuredHeight > 0 ? measuredHeight : estimatedHeight
@@ -71,6 +84,11 @@ struct PhoneReaderMoreSheet: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 10) {
+                // 0. Auto-surfaced folded defaults (搜索 / 书签) when removed from both top bar and thumb orb
+                if !foldedDefaults.isEmpty {
+                    foldedDefaultsRow
+                }
+
                 // 1. Brightness micro-header + full-width luminous light-bar + Day/Night + Eye-Care Warmth
                 VStack(spacing: 8) {
                     brightnessSection
@@ -93,6 +111,9 @@ struct PhoneReaderMoreSheet: View {
 
                 // 4. Bottom 3-Card (4-Card for TXT) Bookstore Tool Footer
                 footerRow
+
+                // 5. Customize reader toolbar entry
+                customizeToolbarRow
             }
             .padding(.horizontal, 16)
             .padding(.top, YYUI.sheetGrabberTop)
@@ -120,6 +141,79 @@ struct PhoneReaderMoreSheet: View {
             let colorShared = (try? model.core.colorRules(book: nil)) ?? []
             activeColorRuleCount = colorMine.filter(\.enabled).count + colorShared.filter(\.enabled).count
         }
+    }
+
+    // MARK: 0. Folded Defaults & Customize Row
+
+    private var foldedDefaultsRow: some View {
+        HStack(spacing: 8) {
+            Text("已收起")
+                .font(.yy(size: 11, weight: .medium))
+                .foregroundStyle(ink2)
+                .padding(.leading, 4)
+            ForEach(foldedDefaults) { tool in
+                let bookmarked = tool == .bookmark && model.bookmarkHere != nil
+                Button {
+                    switch tool {
+                    case .search:
+                        dismiss()
+                        openSearch()
+                    case .bookmark:
+                        model.toggleBookmark()
+                    default:
+                        break
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: bookmarked ? "bookmark.fill" : tool.sfSymbol)
+                            .font(.yy(size: 13, weight: .medium))
+                            .foregroundStyle(bookmarked && !einkOn ? YYTint.standard.accent : ink)
+                        Text(bookmarked ? String(localized: "已加书签") : tool.title)
+                            .font(.yy(size: 12, weight: .semibold))
+                            .foregroundStyle(bookmarked && !einkOn ? YYTint.standard.accent : ink)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 38)
+                    .background(cardBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(borderColor, lineWidth: strokeWidth))
+                }
+                .buttonStyle(YYPressStyle(scale: 0.96))
+            }
+        }
+    }
+
+    private var customizeToolbarRow: some View {
+        Button {
+            dismiss()
+            openToolbarSettings()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.yy(size: 13.5, weight: .medium))
+                    .foregroundStyle(ink2)
+                    .frame(width: 20)
+                Text("自定义阅读栏")
+                    .font(.yy(size: 12.5, weight: .semibold))
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(ReaderToolbarPrefs.summary(toolbarConfig))
+                    .font(.yy(size: 11))
+                    .foregroundStyle(ink2)
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(ink2)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 44)
+            .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(borderColor, lineWidth: strokeWidth))
+            .contentShape(.rect)
+        }
+        .buttonStyle(YYPressStyle(scale: 0.98))
     }
 
     // MARK: 1. Brightness & Papers

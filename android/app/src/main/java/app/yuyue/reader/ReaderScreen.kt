@@ -113,8 +113,11 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -144,6 +147,7 @@ import app.yuyue.t
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
+import uniffi.yuyue_core.BookFormat
 import uniffi.yuyue_core.Mark
 import uniffi.yuyue_core.MarkStyle
 import uniffi.yuyue_core.Paper
@@ -267,7 +271,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
     // Independent reading brightness: restores system control automatically on leaving the reader.
     val brightnessFollow by app.yuyue.design.rememberPref(ReaderBrightness.FOLLOW_KEY, true)
     val readerBrightness by app.yuyue.design.rememberPref(ReaderBrightness.VALUE_KEY, 0.6f)
-    val eyeCare by app.yuyue.design.rememberPref(ReaderBrightness.EYE_CARE_KEY, false)
+    var eyeCare by app.yuyue.design.rememberPref(ReaderBrightness.EYE_CARE_KEY, false)
     val eyeCareAlpha by animateFloatAsState(
         targetValue = if (eyeCare && !EInk.on) (if (paper.isDark) 0.08f else 0.12f) else 0f,
         animationSpec = tween(200),
@@ -295,10 +299,11 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
     var readyVoicePickerShown by remember { mutableStateOf(false) }
     var pickedReadyVoiceId by remember { mutableStateOf<String?>(null) }
     var moreShown by remember { mutableStateOf(false) }
+    var toolbarSettingsShown by remember { mutableStateOf(false) }
     var tocInitialTab by remember { mutableIntStateOf(0) }
     var chromeActivity by remember { mutableIntStateOf(0) }
 
-    val chromeBusy = moreShown || model.listenShown || model.settingsShown || model.tocShown
+    val chromeBusy = moreShown || toolbarSettingsShown || model.listenShown || model.settingsShown || model.tocShown
         || model.castShown || model.immersiveShown || model.rulesShown || model.txtShown
         || model.infoShown || model.companionShown || readyVoicePickerShown
         || model.searchShown || thought != null || translating != null || model.translatingSentence != null
@@ -369,8 +374,11 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
                 haze = haze,
                 popupOpen = popupOpen,
                 showsStepCapsule = showsStepCapsule,
+                eyeCare = eyeCare,
+                toggleEyeCare = { eyeCare = !eyeCare },
                 openMore = { moreShown = true },
                 openToc = { tocInitialTab = 0; model.tocShown = true },
+                openNotes = { tocInitialTab = 2; model.tocShown = true },
                 openReadyVoicePicker = { readyId ->
                     pickedReadyVoiceId = readyId
                     readyVoicePickerShown = true
@@ -417,8 +425,16 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
                     tocInitialTab = 2
                     model.tocShown = true
                 },
+                openToolbarSettings = {
+                    toolbarSettingsShown = true
+                },
                 dismiss = { moreShown = false },
             )
+        }
+        if (toolbarSettingsShown) {
+            ReaderToolbarDialog(paper = paper) {
+                toolbarSettingsShown = false
+            }
         }
         if (model.tocShown) TocSheet(model, initialTab = tocInitialTab) { model.tocShown = false }
         if (model.settingsShown) TypesetSheet(model) { model.settingsShown = false }
@@ -549,12 +565,59 @@ private fun Chrome(
     haze: HazeState,
     popupOpen: Boolean,
     showsStepCapsule: Boolean,
+    eyeCare: Boolean,
+    toggleEyeCare: () -> Unit,
     openMore: () -> Unit,
     openToc: () -> Unit,
+    openNotes: () -> Unit,
     openReadyVoicePicker: (String) -> Unit,
     onChromeActivity: () -> Unit,
     close: () -> Unit,
 ) {
+    val toolbarConfig = rememberReaderToolbarConfig()
+    val format = model.detail?.summary?.format
+    val isPdf = format == BookFormat.PDF
+    val isPodcast = format == BookFormat.PODCAST
+    val eink = EInk.on
+    val visibleTopTools = remember(toolbarConfig, isPdf, isPodcast, eink) {
+        ReaderToolbarPrefs.visibleTop(toolbarConfig, isPdf = isPdf, isPodcast = isPodcast, eink = eink)
+    }
+    val visibleThumbTool = remember(toolbarConfig, isPdf, isPodcast, eink) {
+        ReaderToolbarPrefs.visibleThumb(toolbarConfig, isPdf = isPdf, isPodcast = isPodcast, eink = eink)
+    }
+    val runTool: (ReaderTool) -> Unit = { tool ->
+        when (tool) {
+            ReaderTool.Search -> {
+                model.chromeShown = false
+                model.searchShown = true
+            }
+            ReaderTool.Bookmark -> {
+                onChromeActivity()
+                model.toggleBookmark()
+            }
+            ReaderTool.Companion -> {
+                model.chromeShown = false
+                model.companionShown = true
+            }
+            ReaderTool.Notes -> openNotes()
+            ReaderTool.Translate -> {
+                onChromeActivity()
+                model.setTranslateShown(model.translateMode == TranslateMode.OFF)
+            }
+            ReaderTool.DayNight -> {
+                onChromeActivity()
+                PaperAppearance.togglePolarity(model.settings) { model.update(it) }
+            }
+            ReaderTool.Immersive -> {
+                model.chromeShown = false
+                model.immersive = !model.immersive
+            }
+            ReaderTool.EyeCare -> {
+                onChromeActivity()
+                toggleEyeCare()
+            }
+        }
+    }
     // 跳过了片头: offered for 5 seconds.
     val head = model.player?.skippedHead
     LaunchedEffect(head) {
@@ -608,7 +671,20 @@ private fun Chrome(
             val edge = Brush.verticalGradient(0f to paper.bg, 0.72f to paper.bg, 1f to paper.bg.copy(alpha = 0f))
             Box(Modifier.fillMaxWidth().background(edge).padding(bottom = 20.dp), contentAlignment = Alignment.TopCenter) {
                 Box(Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 12.dp).padding(top = 4.dp).widthIn(max = 560.dp)) {
-                    if (model.searchShown) SearchField(model, paper, haze) else TopBar(model, paper, haze, openMore, onChromeActivity, close)
+                    if (model.searchShown) {
+                        SearchField(model, paper, haze)
+                    } else {
+                        TopBar(
+                            model = model,
+                            paper = paper,
+                            haze = haze,
+                            tools = visibleTopTools,
+                            eyeCare = eyeCare,
+                            onTool = runTool,
+                            openMore = openMore,
+                            close = close,
+                        )
+                    }
                 }
             }
         }
@@ -746,7 +822,47 @@ private fun Chrome(
                             )
                         }
                     ) {
-                        Capsule(model, paper, haze, reduce, openToc, onChromeActivity)
+                        val capsuleContent: @Composable () -> Unit = {
+                            Capsule(model, paper, haze, reduce, openToc, onChromeActivity)
+                        }
+                        if (visibleThumbTool != null) {
+                            val outerDir = LocalLayoutDirection.current
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (toolbarConfig.thumbSide == ThumbSide.Left) {
+                                        ReaderThumbOrb(
+                                            tool = visibleThumbTool,
+                                            model = model,
+                                            paper = paper,
+                                            haze = haze,
+                                            eyeCare = eyeCare,
+                                            onClick = { runTool(visibleThumbTool) },
+                                        )
+                                    }
+                                    Box(Modifier.weight(1f)) {
+                                        CompositionLocalProvider(LocalLayoutDirection provides outerDir) {
+                                            capsuleContent()
+                                        }
+                                    }
+                                    if (toolbarConfig.thumbSide == ThumbSide.Right) {
+                                        ReaderThumbOrb(
+                                            tool = visibleThumbTool,
+                                            model = model,
+                                            paper = paper,
+                                            haze = haze,
+                                            eyeCare = eyeCare,
+                                            onClick = { runTool(visibleThumbTool) },
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            capsuleContent()
+                        }
                     }
                 }
             }
@@ -796,24 +912,125 @@ private fun Chrome(
     }
 }
 
+private data class ReaderToolVisual(
+    val icon: ImageVector,
+    val label: String,
+    val tint: Color,
+)
+
 @Composable
-private fun TopBar(model: ReaderModel, paper: YYPaper, haze: HazeState, openMore: () -> Unit, onChromeActivity: () -> Unit, close: () -> Unit) {
+private fun readerToolVisual(tool: ReaderTool, model: ReaderModel, paper: YYPaper, eyeCare: Boolean): ReaderToolVisual {
+    val eink = EInk.on
+    val activeTint = if (eink) paper.ink else YY.tint.accent
+    return when (tool) {
+        ReaderTool.Search -> ReaderToolVisual(Icons.search, t("搜索这本书"), paper.ink)
+        ReaderTool.Bookmark -> {
+            val on = model.bookmarkHere != null
+            ReaderToolVisual(
+                if (on) Icons.bookmark else Icons.bookmarkOutline,
+                if (on) t("拿掉书签") else t("加书签"),
+                if (on) activeTint else paper.ink,
+            )
+        }
+        ReaderTool.Companion -> ReaderToolVisual(Icons.sparkle, t("AI 书伴"), paper.ink)
+        ReaderTool.Notes -> ReaderToolVisual(Icons.docText, t("本书笔记"), paper.ink)
+        ReaderTool.Translate -> {
+            val on = model.translateMode != TranslateMode.OFF
+            ReaderToolVisual(
+                Icons.translate,
+                if (on) t("收起译文") else t("双语译文"),
+                if (on) activeTint else paper.ink,
+            )
+        }
+        ReaderTool.DayNight -> {
+            val dark = PaperAppearance.resolve(model.settings).isDark
+            ReaderToolVisual(
+                if (dark) Icons.appearance else Icons.moon,
+                if (dark) t("切换日间") else t("切换夜间"),
+                paper.ink,
+            )
+        }
+        ReaderTool.Immersive -> {
+            val on = model.immersive
+            ReaderToolVisual(
+                Icons.viewfinder,
+                if (on) t("退出沉浸阅读") else t("沉浸阅读"),
+                if (on) activeTint else paper.ink,
+            )
+        }
+        ReaderTool.EyeCare -> {
+            ReaderToolVisual(
+                Icons.eye,
+                if (eyeCare) t("关闭护眼柔光") else t("开启护眼柔光"),
+                if (eyeCare) activeTint else paper.ink,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TopBar(
+    model: ReaderModel,
+    paper: YYPaper,
+    haze: HazeState,
+    tools: List<ReaderTool>,
+    eyeCare: Boolean,
+    onTool: (ReaderTool) -> Unit,
+    openMore: () -> Unit,
+    close: () -> Unit,
+) {
     val line = listOfNotNull(model.chapterTitle?.takeIf { it != model.detail?.summary?.title }, model.bookPage?.let { t("第 %lld 页", it) }).joinToString(" · ")
-    ReaderTopBar(
-        paper, haze,
-        title = model.detail?.summary?.title ?: "",
-        subtitle = line,
-        bookmarked = model.bookmarkHere != null,
-        onClose = close,
-        onSearch = { model.chromeShown = false; model.searchShown = true },
-        onBookmark = {
-            onChromeActivity()
-            model.toggleBookmark()
-        },
-        more = {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp).glass(paper, haze).pressable(label = t("返回书架"), scale = 0.92f, onClick = close), contentAlignment = Alignment.Center) {
+            Icon(Icons.back, t("返回书架"), tint = paper.ink, modifier = Modifier.size(20.dp))
+        }
+        Column(Modifier.weight(1f).heightIn(min = 40.dp).glass(paper, haze).padding(horizontal = 12.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Text(model.detail?.summary?.title ?: "", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = paper.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (line.isNotEmpty()) Text(line, fontSize = 11.sp, color = paper.ink2, style = YY.tnum, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Row(Modifier.heightIn(min = 40.dp).glass(paper, haze).padding(horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            for (tool in tools) {
+                val visual = readerToolVisual(tool, model, paper, eyeCare)
+                Glyph(visual.icon, visual.label, visual.tint) { onTool(tool) }
+            }
             Glyph(Icons.more, t("更多"), paper.ink, openMore)
-        },
-    )
+        }
+    }
+}
+
+/** Detached circular glass orb docked beside the bottom capsule for one-handed thumb access. */
+@Composable
+private fun ReaderThumbOrb(
+    tool: ReaderTool,
+    model: ReaderModel,
+    paper: YYPaper,
+    haze: HazeState,
+    eyeCare: Boolean,
+    onClick: () -> Unit,
+) {
+    val visual = readerToolVisual(tool, model, paper, eyeCare)
+    val ink by androidx.compose.animation.animateColorAsState(visual.tint, YYMotion.quick(), label = "thumbOrbTint")
+    Column(
+        modifier = Modifier
+            .size(50.dp)
+            .glass(paper, haze, CircleShape)
+            .pressable(label = visual.label, scale = 0.92f, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        androidx.compose.animation.Crossfade(visual.icon, animationSpec = YYMotion.quick(), label = "thumbOrbIcon") { icon ->
+            Icon(icon, null, tint = ink, modifier = Modifier.size(18.dp))
+        }
+        Text(
+            tool.shortTitle,
+            fontSize = 9.sp,
+            lineHeight = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 /** The glass row over a page: 返回, the book's name, 搜索 · 书签 · 更多. The snapshot uses this

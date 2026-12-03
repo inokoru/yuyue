@@ -22,6 +22,16 @@ object Icons {
         line("M12 4.75V19.25M4.75 12H19.25")
     }
 
+    /** minus */
+    val minus = sf("minus") {
+        line("M5.5 12H18.5", width = 2.0f)
+    }
+
+    /** line.3.horizontal (drag reorder handle) */
+    val dragHandle = sf("line.3.horizontal") {
+        line("M4.75 7.5H19.25M4.75 12H19.25M4.75 16.5H19.25", width = 1.65f)
+    }
+
     /** chevron.left (Apple's standard back & previous chevron) */
     val chevronLeft = sf("chevron.left") {
         line("M14.75 5.25L8 12L14.75 18.75", width = 1.85f)

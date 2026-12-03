@@ -817,7 +817,18 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
             if (quiet && !allowed) row { YYRow(t("在系统设置中允许语阅管理勿扰"), titleColor = YY.c.warn, chevron = true) { DoNotDisturb.ask(context) } }
         }
         Spacer(Modifier.height(YY.s(12)))
-        YYGroup { row { YYRow(t("墨水屏"), Icons.eink, if (eink) t("开") else t("关"), chevron = true) { push(MePage.EInk) } } }
+        val toolbarConfig = app.yuyue.reader.rememberReaderToolbarConfig()
+        YYGroup {
+            row {
+                YYRow(
+                    t("阅读栏"),
+                    Icons.general,
+                    app.yuyue.reader.ReaderToolbarPrefs.summary(toolbarConfig),
+                    chevron = true,
+                ) { push(MePage.ReaderToolbar) }
+            }
+            row { YYRow(t("墨水屏"), Icons.eink, if (eink) t("开") else t("关"), chevron = true) { push(MePage.EInk) } }
+        }
     }
     editingPaper?.let { draft ->
         ModalBottomSheet(

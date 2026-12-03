@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -85,6 +87,7 @@ import kotlin.math.roundToInt
 fun ReaderMoreSheet(
     model: ReaderModel,
     openNotes: () -> Unit,
+    openToolbarSettings: () -> Unit = {},
     dismiss: () -> Unit,
 ) {
     val dark = YY.dark
@@ -93,6 +96,8 @@ fun ReaderMoreSheet(
     val format = model.detail?.summary?.format
     val isPdf = format == BookFormat.PDF
     val isTxt = format == BookFormat.TXT
+    val toolbarConfig = rememberReaderToolbarConfig()
+    val foldedDefaults = remember(toolbarConfig) { ReaderToolbarPrefs.foldedDefaults(toolbarConfig) }
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val view = androidx.compose.ui.platform.LocalView.current
@@ -153,11 +158,72 @@ fun ReaderMoreSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            // 0. Auto-surfaced folded defaults (搜索 / 书签) when removed from both top bar and thumb orb
+            if (foldedDefaults.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        t("已收起"),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = ink2,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                    for (tool in foldedDefaults) {
+                        val bookmarked = tool == ReaderTool.Bookmark && model.bookmarkHere != null
+                        val chipShape = RoundedCornerShape(12.dp)
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .clip(chipShape)
+                                .background(cardBg)
+                                .border(if (eink) 1.dp else 0.5.dp, borderColor, chipShape)
+                                .pressable(scale = 0.96f, label = tool.title) {
+                                    when (tool) {
+                                        ReaderTool.Search -> {
+                                            dismiss()
+                                            model.chromeShown = false
+                                            model.searchShown = true
+                                        }
+                                        ReaderTool.Bookmark -> {
+                                            model.toggleBookmark()
+                                        }
+                                        else -> {}
+                                    }
+                                }
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        ) {
+                            Icon(
+                                imageVector = if (bookmarked) Icons.bookmark else tool.icon,
+                                contentDescription = null,
+                                tint = if (bookmarked && !eink) YY.tint.accent else ink,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = if (bookmarked) t("已加书签") else tool.title,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (bookmarked && !eink) YY.tint.accent else ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
             // 1. Brightness micro-header + full-width luminous light-bar + 3 paper cards
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -864,6 +930,53 @@ fun ReaderMoreSheet(
                         model.txtShown = true
                     }
                 }
+            }
+
+            // 5. Customize reader toolbar entry
+            val customShape = RoundedCornerShape(14.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .clip(customShape)
+                    .background(cardBg)
+                    .border(if (eink) 1.dp else 0.5.dp, borderColor, customShape)
+                    .pressable(scale = 0.98f, label = t("自定义阅读栏")) {
+                        dismiss()
+                        openToolbarSettings()
+                    }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    Icons.general,
+                    contentDescription = null,
+                    tint = ink2,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    t("自定义阅读栏"),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    ReaderToolbarPrefs.summary(toolbarConfig),
+                    fontSize = 11.sp,
+                    color = ink2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    Icons.chevronRight,
+                    contentDescription = null,
+                    tint = ink2,
+                    modifier = Modifier.size(11.dp),
+                )
             }
         }
     }
