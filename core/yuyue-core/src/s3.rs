@@ -921,11 +921,9 @@ fn percent_decode_lossy(input: &str) -> String {
 }
 
 fn strip_prefix_ascii_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
-        Some(&s[prefix.len()..])
-    } else {
-        None
-    }
+    s.get(..prefix.len())
+        .filter(|head| head.eq_ignore_ascii_case(prefix))
+        .map(|_| &s[prefix.len()..])
 }
 
 /// Converts a Unix UTC timestamp into `(YYYYMMDD, YYYYMMDDTHHMMSSZ)`.
@@ -1288,5 +1286,12 @@ mod tests {
         let got = s3_sha256_file_hex(file.to_string_lossy().into_owned()).unwrap();
         assert_eq!(got, s3_sha256_hex(payload.to_vec()));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn strip_prefix_ascii_ci_handles_multibyte_utf8() {
+        assert_eq!(strip_prefix_ascii_ci("HTTPS://example.com", "https://"), Some("example.com"));
+        assert_eq!(strip_prefix_ascii_ci("/書籍同步/bucket", "https://"), None);
+        assert_eq!(strip_prefix_ascii_ci("語閱同步", "http://"), None);
     }
 }

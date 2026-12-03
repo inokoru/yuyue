@@ -300,7 +300,7 @@ fn filter_style(style: &str) -> Option<String> {
 fn rewrite_resource(e: &mut Element, attr: &str, ctx: &Context) {
     let Some(v) = e.attr(attr).map(str::to_string) else { return };
     let trimmed = v.trim();
-    if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
+    if trimmed.as_bytes().get(..5).is_some_and(|p| p.eq_ignore_ascii_case(b"data:")) {
         if trimmed != v {
             e.set_attr(attr, trimmed.to_string());
         }
@@ -711,5 +711,18 @@ mod tests {
         let html = to_html(&n.content);
         assert!(!html.contains(r#"lang="EN-US""#) && !html.contains(r#"lang="en"><span class="s" data-s="1""#), "{html}");
         assert!(html.contains(r#"<p lang="en"><span class="s" data-s="2">Hello world.</span></p>"#), "{html}");
+    }
+
+    #[test]
+    fn handles_multibyte_resource_paths_and_data_uris() {
+        // `/書籍/cover.jpg` puts byte index 5 inside '籍' (bytes 4..7); must not panic.
+        let n = run(
+            r#"<p><img src="/書籍/cover.jpg" alt="封面"/><img src="圖片/01.png" alt="插圖"/><img src=" DATA:image/png;base64,AA==" alt="内联"/></p>"#,
+            "zh-Hant",
+        );
+        let html = to_html(&n.content);
+        assert!(html.contains(r#"src="../r/OEBPS//書籍/cover.jpg""#), "{html}");
+        assert!(html.contains(r#"src="../r/OEBPS/圖片/01.png""#), "{html}");
+        assert!(html.contains(r#"src="DATA:image/png;base64,AA==""#), "{html}");
     }
 }
