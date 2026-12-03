@@ -427,6 +427,9 @@ struct PhoneReading: View {
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(PageTurnPrefs.hapticKey) private var pageTurnHaptic = false
     @AppStorage("reader.twoColumns") private var twoColumns = true
+    @AppStorage(ReaderToolbarPrefs.topKey) private var toolbarTopRaw = ReaderToolbarPrefs.defaultTopRaw
+    @AppStorage(ReaderToolbarPrefs.thumbKey) private var toolbarThumbRaw = ReaderToolbarPrefs.defaultThumbRaw
+    @AppStorage(ReaderToolbarPrefs.thumbSideKey) private var toolbarThumbSideRaw = ReaderToolbarPrefs.defaultThumbSideRaw
     @State private var editingPaper: PaperDraft?
     @State private var previewPaper: CustomPaper?
     @State private var renamingPaper: CustomPaper?
@@ -689,6 +692,20 @@ struct PhoneReading: View {
                 detailRow(String(localized: "专注模式联动"), String(localized: "iOS 暂不支持自动开启，请在系统「设置 › 专注模式」中添加「阅读」后从控制中心开启")) { EmptyView() }
             }
             YYGroup {
+                NavigationLink { PhoneReaderToolbarSettings() } label: {
+                    let toolbarConfig = ReaderToolbarPrefs.config(
+                        topRaw: toolbarTopRaw,
+                        thumbRaw: toolbarThumbRaw,
+                        thumbSideRaw: toolbarThumbSideRaw
+                    )
+                    YYRow(
+                        String(localized: "阅读栏"),
+                        icon: "slider.horizontal.3",
+                        value: ReaderToolbarPrefs.summary(toolbarConfig),
+                        chevron: true
+                    )
+                }
+                .buttonStyle(.plain)
                 NavigationLink { PhoneEInk(library: library) } label: {
                     YYRow(String(localized: "墨水屏"), icon: "rectangle.portrait.on.rectangle.portrait", value: einkOn ? String(localized: "开") : String(localized: "关"), chevron: true)
                 }

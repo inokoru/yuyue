@@ -33,6 +33,7 @@ struct PhoneReaderChrome: View {
     @State private var infoShown = false
     @State private var immersiveShown = false
     @State private var moreShown = false
+    @State private var toolbarSettingsShown = false
     @State private var pendingMoreAction: (() -> Void)?
     @State private var reopenTypeset = false
     @State private var chromeActivity = 0
@@ -41,14 +42,40 @@ struct PhoneReaderChrome: View {
     @State private var exported: URL?
     @FocusState private var typing: Bool
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(ReaderBrightness.followKey) private var brightnessFollow = true
     @AppStorage(ReaderBrightness.valueKey) private var readerBrightness = 0.6
     @AppStorage(ReaderBrightness.eyeCareKey) private var eyeCare = false
+    @AppStorage(EInk.key) private var einkOn = false
+    @AppStorage(ReaderToolbarPrefs.topKey) private var toolbarTopRaw = ReaderToolbarPrefs.defaultTopRaw
+    @AppStorage(ReaderToolbarPrefs.thumbKey) private var toolbarThumbRaw = ReaderToolbarPrefs.defaultThumbRaw
+    @AppStorage(ReaderToolbarPrefs.thumbSideKey) private var toolbarThumbSideRaw = ReaderToolbarPrefs.defaultThumbSideRaw
     @AppStorage("listen.stepGuideSeen") private var stepGuideSeen = false
     @State private var savedSystemBrightness: CGFloat?
 
     private var paper: YYPaper { model.paperTokens }
+    private var toolbarConfig: ReaderToolbarConfig {
+        ReaderToolbarPrefs.config(topRaw: toolbarTopRaw, thumbRaw: toolbarThumbRaw, thumbSideRaw: toolbarThumbSideRaw)
+    }
+    private var visibleTopTools: [ReaderTool] {
+        let format = model.detail?.summary.format
+        return ReaderToolbarPrefs.visibleTop(
+            toolbarConfig,
+            isPdf: format == .pdf,
+            isPodcast: format == .podcast,
+            eink: einkOn
+        )
+    }
+    private var visibleThumbTool: ReaderTool? {
+        let format = model.detail?.summary.format
+        return ReaderToolbarPrefs.visibleThumb(
+            toolbarConfig,
+            isPdf: format == .pdf,
+            isPodcast: format == .podcast,
+            eink: einkOn
+        )
+    }
 
     private enum BottomBarMode: Equatable {
         case search, morphCapsule, fullCapsule, miniOrb, footer, none
@@ -95,7 +122,7 @@ struct PhoneReaderChrome: View {
 
     /// True while any sheet, popover, panel, search bar, or morphed capsule is open so auto-hide pauses.
     private var chromeBusy: Bool {
-        listenShown || readyVoicePickerShown || hitsShown || infoShown || immersiveShown || moreShown
+        listenShown || readyVoicePickerShown || hitsShown || infoShown || immersiveShown || moreShown || toolbarSettingsShown
             || model.settingsShown || model.tocShown || model.rulesShown || model.colorRulesShown || model.txtShown
             || model.panel != nil || model.askingFinished || model.searchShown
             || model.capsuleMode != .idle || exported != nil
@@ -231,8 +258,17 @@ struct PhoneReaderChrome: View {
                 exportMarkdown: {
                     pendingMoreAction = { exportNotes() }
                 },
+                openSearch: {
+                    pendingMoreAction = { startSearch() }
+                },
+                openToolbarSettings: {
+                    pendingMoreAction = { toolbarSettingsShown = true }
+                },
                 dismiss: { moreShown = false }
             )
+        }
+        .sheet(isPresented: $toolbarSettingsShown) {
+            PhoneReaderToolbarSheet(previewPaper: paper)
         }
         .sheet(isPresented: $listenShown) {
             ScrollView { ListenCard(model: model) }
@@ -579,28 +615,131 @@ struct PhoneReaderChrome: View {
 
     // MARK: Top
 
+    private struct ToolVisual {
+        let symbol: String
+        let label: String
+        let tint: Color
+    }
+
+    private func toolVisual(for tool: ReaderTool) -> ToolVisual {
+        let activeTint = paper.isEink ? paper.ink : YYTint.standard.accent
+        switch tool {
+        case .search:
+            return ToolVisual(symbol: "magnifyingglass", label: String(localized: "搜索这本书"), tint: paper.ink)
+        case .bookmark:
+            let on = model.bookmarkHere != nil
+            return ToolVisual(
+                symbol: on ? "bookmark.fill" : "bookmark",
+                label: on ? String(localized: "拿掉书签") : String(localized: "加书签"),
+                tint: on ? activeTint : paper.ink
+            )
+        case .companion:
+            return ToolVisual(symbol: "sparkle", label: String(localized: "AI 书伴"), tint: paper.ink)
+        case .notes:
+            return ToolVisual(symbol: "doc.text", label: String(localized: "本书笔记"), tint: paper.ink)
+        case .translate:
+            let on = model.translateMode != .off
+            return ToolVisual(
+                symbol: "translate",
+                label: on ? String(localized: "收起译文") : String(localized: "双语译文"),
+                tint: on ? activeTint : paper.ink
+            )
+        case .daynight:
+            let dark = PaperAppearance.shared.resolve(model.settings).isDark
+            return ToolVisual(
+                symbol: dark ? "sun.max" : "moon",
+                label: dark ? String(localized: "切换日间") : String(localized: "切换夜间"),
+                tint: paper.ink
+            )
+        case .immersive:
+            let on = model.immersive
+            return ToolVisual(
+                symbol: "viewfinder",
+                label: on ? String(localized: "退出沉浸阅读") : String(localized: "沉浸阅读"),
+                tint: on ? activeTint : paper.ink
+            )
+        case .eyecare:
+            return ToolVisual(
+                symbol: "eye",
+                label: eyeCare ? String(localized: "关闭护眼柔光") : String(localized: "开启护眼柔光"),
+                tint: eyeCare ? activeTint : paper.ink
+            )
+        }
+    }
+
+    private func runTool(_ tool: ReaderTool) {
+        switch tool {
+        case .search:
+            startSearch()
+        case .bookmark:
+            chromeActivity &+= 1
+            model.toggleBookmark()
+        case .companion:
+            model.chromeShown = false
+            model.panel = .companion
+        case .notes:
+            model.tocInitialTab = 2
+            model.tocShown = true
+        case .translate:
+            chromeActivity &+= 1
+            model.setTranslateShown(model.translateMode == .off)
+        case .daynight:
+            chromeActivity &+= 1
+            PaperAppearance.shared.togglePolarity(in: model.settings) { model.update($0) }
+        case .immersive:
+            model.chromeShown = false
+            model.immersive.toggle()
+        case .eyecare:
+            chromeActivity &+= 1
+            eyeCare.toggle()
+        }
+    }
+
     private var top: some View {
-        PhoneReaderTopBar(
-            paper: paper,
-            title: model.detail?.summary.title ?? "",
-            subtitle: whereLine,
-            bookmarked: model.bookmarkHere != nil,
-            onClose: close,
-            onSearch: { startSearch() },
-            onBookmark: {
-                chromeActivity &+= 1
-                model.toggleBookmark()
-            }
-        ) {
-            Button {
-                moreShown = true
-            } label: {
-                readerIcon("ellipsis")
-                    .background(paper.ink.opacity(0.09), in: .circle)
+        HStack(spacing: 8) {
+            Button(action: close) {
+                Image(systemName: "chevron.left").font(.yy(size: 15, weight: .semibold))
+                    .frame(width: 40, height: 40)
+                    .glass(paper, in: Circle())
+                    .contentShape(Circle().inset(by: -2))
             }
             .buttonStyle(YYPressStyle(scale: 0.92))
-            .accessibilityLabel("更多")
+            .accessibilityLabel("返回书架")
+            VStack(spacing: 1) {
+                Text(model.detail?.summary.title ?? "").font(.yy(size: 13, weight: .semibold)).lineLimit(1)
+                Text(whereLine).font(.yy(size: 11)).foregroundStyle(paper.ink2).lineLimit(1).monospacedDigit()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 40)
+            .glass(paper, in: Capsule())
+            HStack(spacing: 0) {
+                ForEach(visibleTopTools) { tool in
+                    let visual = toolVisual(for: tool)
+                    Button { runTool(tool) } label: {
+                        readerIcon(visual.symbol)
+                            .foregroundStyle(visual.tint)
+                            .contentTransition(.symbolEffect(.replace))
+                            .animation(YYMotion.quick, value: visual.symbol)
+                    }
+                    .buttonStyle(YYPressStyle(scale: 0.92))
+                    .accessibilityLabel(visual.label)
+                }
+                Button {
+                    moreShown = true
+                } label: {
+                    readerIcon("ellipsis")
+                        .background(paper.ink.opacity(0.09), in: .circle)
+                }
+                .buttonStyle(YYPressStyle(scale: 0.92))
+                .accessibilityLabel("更多")
+            }
+            .padding(.horizontal, 3)
+            .frame(height: 40)
+            .glass(paper, in: Capsule())
         }
+        .padding(.top, 4)
     }
 
     private var whereLine: String {
@@ -654,11 +793,11 @@ struct PhoneReaderChrome: View {
         }
     }
 
-    private var capsule: some View {
+    @ViewBuilder private var capsule: some View {
         let reading = model.player?.spot != nil
         let n = model.sentenceCount
         let onCollapse: ((Bool) -> Void)? = model.listenOnly || model.capsuleAlert != nil ? nil : { collapseCapsule(toRight: $0) }
-        return PhoneReaderCapsule(
+        let baseCapsule = PhoneReaderCapsule(
             paper: paper,
             title: model.capsuleAlert?.title ?? (reading && n > 0 ? String(localized: "第 \(min(model.sentence + 1, n)) / \(n) 句") : (model.chapterTitle ?? model.detail?.summary.title ?? "")),
             note: model.capsuleAlert?.note ?? model.capsuleNote,
@@ -688,6 +827,43 @@ struct PhoneReaderChrome: View {
             onTypeset: { model.settingsShown = true },
             onCollapse: onCollapse
         )
+        if let thumbTool = visibleThumbTool {
+            HStack(spacing: 8) {
+                if toolbarConfig.thumbSide == .left {
+                    readerThumbOrb(thumbTool)
+                }
+                baseCapsule
+                    .environment(\.layoutDirection, layoutDirection)
+                if toolbarConfig.thumbSide == .right {
+                    readerThumbOrb(thumbTool)
+                }
+            }
+            .environment(\.layoutDirection, .leftToRight)
+        } else {
+            baseCapsule
+        }
+    }
+
+    private func readerThumbOrb(_ tool: ReaderTool) -> some View {
+        let visual = toolVisual(for: tool)
+        return Button { runTool(tool) } label: {
+            VStack(spacing: 1) {
+                Image(systemName: visual.symbol)
+                    .font(.yy(size: 16, weight: .medium))
+                    .foregroundStyle(visual.tint)
+                    .contentTransition(.symbolEffect(.replace))
+                    .animation(YYMotion.quick, value: visual.symbol)
+                Text(tool.shortTitle)
+                    .font(.yy(size: 9, weight: .medium))
+                    .foregroundStyle(visual.tint)
+                    .lineLimit(1)
+            }
+            .frame(width: 50, height: 50)
+            .glass(paper, in: Circle())
+            .contentShape(Circle().inset(by: -2))
+        }
+        .buttonStyle(YYPressStyle(scale: 0.92))
+        .accessibilityLabel(visual.label)
     }
 
     private func collapseCapsule(toRight: Bool? = nil) {
