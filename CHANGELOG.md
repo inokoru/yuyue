@@ -4,6 +4,28 @@
 
 Each version has a section, newest first. The app's changelog page and update notices come from here.
 
+## 0.2.1 · 2026-12-03
+
+### zh
+- 蓝鱼新图标与品牌焕新：全端换上全新「蓝鱼」应用图标与关于页品牌标识。
+- 直接导入 ZIP 书包：全端书架现可直接选中 ZIP 压缩包批量导入其中的电子书合集，自动去重并提示跳过项。
+- macOS 远程书库浏览器：macOS 侧边栏新增 OPDS 与 WebDAV 远程书库（支持 Calibre、Kavita、Komga、坚果云、NAS），支持分类筛选、书目搜索、文件夹浏览、卡片/列表切换、下载即读与有声书文件夹串流；书架顶部升级为快捷导入按钮，点击「正在阅读」卡片正文即可直接打开书。
+- EPUB 插图修复与左右边距调节：大幅改进 EPUB 插图兼容（修复部分书插图不显示、首图跨页或路径编码异常），全端排版设置新增「窄 / 适中 / 宽」左右页边距调节，并统一字重、行距与边距控件对齐、保留素纸首行缩进。
+- 跨页划选、翻页提速与词典卡片稳定：iOS 与 Android 支持在分页阅读时跨页选中文字；优化 Android 翻页与排版耗时，并修复导入词典展开释义时卡片不断拉长或初帧跳动的问题。
+- 笔记多行与完整 Markdown：全端笔记支持完整的 Markdown 排版（含标题、列表、表格、引用与高亮）；修复 Windows 多行笔记被截断的问题并自动修复历史换行，同时在 Windows 编辑器中加入列表回车续写与缩进。
+- 离线朗读提速降噪与 Android 语音修复：加速 Apple 芯片上的 Kokoro 离线语音生成并进一步消除高频杂音，切句时立即取消旧片段合成；修复 Android 系统 TTS 音色缺失并正确识别已安装的粤语云龙（WanLung）等音色。
+- S3 自定义 User-Agent 与 Windows 稳定启动：全端 S3 云同步新增可选自定义 User-Agent（兼容有 UA 白名单的网盘网关）；修复 Windows 阅读器 WebView2 初始化异常，在异常环境下自动回退恢复。
+
+### en
+- New Blue Fish icon & brand marks: refreshed the app icon and About page brand marks across all platforms.
+- Import ebook collections from ZIP archives: pick a ZIP archive directly from the shelf on any platform to batch-import the books inside, with automatic deduplication and clear failure reporting.
+- macOS OPDS & WebDAV remote library browser: browse and manage OPDS and WebDAV sources (Calibre, Kavita, Komga, Nextcloud, NAS) right from the macOS sidebar with category chips, search, folder breadcrumbs, card/list views, download-to-open, and audiobook folder streaming; upgraded the shelf import button and made the reading card body directly clickable.
+- EPUB image fixes & adjustable side margins: fixed missing or broken EPUB illustrations (including lazy-loaded images, legacy paths, and opening-page sizing), added Narrow / Medium / Wide side margins across all platforms, aligned typography controls (hiding the column toggle on iPhone), and preserved first-line indents on plain paper.
+- Cross-page selection, faster turns & steady dictionary cards: enabled cross-page text selection on iOS and Android, sped up Android page turns, and fixed expanded Android dictionary cards creeping taller or jumping on first display.
+- Multiline notes & full Markdown: upgraded note rendering across all platforms to full Markdown (CommonMark, GFM, and highlights), fixed Windows multiline note truncation while auto-healing legacy line breaks, and added smart list editing on Windows.
+- Faster, cleaner offline voices & Android TTS fixes: sped up Kokoro offline synthesis on Apple Silicon with stronger buzz suppression and immediate cancellation on skipped sentences; restored missing Android system TTS voices including installed WanLung.
+- Custom S3 User-Agent & Windows WebView2 recovery: added an optional custom User-Agent setting for S3 cloud sync across all platforms, and hardened Windows WebView2 startup with STA initialization and automatic recovery fallbacks.
+
 ## 0.2.0 · 2026-12-02
 
 ### zh
