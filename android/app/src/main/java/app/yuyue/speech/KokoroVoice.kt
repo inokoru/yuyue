@@ -20,6 +20,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -378,6 +379,7 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
     }
 
     object Engine {
+        internal const val CACHE_VERSION = "kokoro-v1_1-v3"
         private const val SAMPLE_RATE = 24_000
         private const val STYLE_DIM = 256
         private const val STYLE_MAX_LEN = 510
@@ -515,7 +517,7 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
             speech
         }
 
-        private fun runClauseClean(
+        private suspend fun runClauseClean(
             env: OrtEnvironment,
             h: Loaded,
             inner: List<Long>,
@@ -536,17 +538,14 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
             val rawAudio = OnnxTensor.createTensor(env, LongBuffer.wrap(padded), longArrayOf(1L, padded.size.toLong())).use { tokT ->
                 OnnxTensor.createTensor(env, FloatBuffer.wrap(styleVec), longArrayOf(1L, STYLE_DIM.toLong())).use { styleT ->
                     OnnxTensor.createTensor(env, FloatBuffer.wrap(floatArrayOf(speed)), longArrayOf(1L)).use { speedT ->
-                        h.session.run(
+                        runSession(
+                            h.session,
                             mapOf(
                                 "tokens" to tokT,
                                 "style" to styleT,
                                 "speed" to speedT,
                             )
-                        ).use { res ->
-                            val outT = res[0] as OnnxTensor
-                            val fb = outT.floatBuffer
-                            FloatArray(fb.remaining()).also { fb.get(it) }
-                        }
+                        )
                     }
                 }
             }
@@ -554,6 +553,32 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
             val norm = postprocessPcm(rawAudio, SAMPLE_RATE)
             return if (norm.isEmpty()) null else norm
         }
+
+        private suspend fun runSession(session: OrtSession, inputs: Map<String, OnnxTensor>): FloatArray =
+            suspendCancellableCoroutine { continuation ->
+                val options = OrtSession.RunOptions()
+                var finished = false
+                continuation.invokeOnCancellation {
+                    // Terminate is safe during inference. Serialize it with closing the native options.
+                    synchronized(options) {
+                        if (!finished) runCatching { options.setTerminate(true) }
+                    }
+                }
+                val result = try {
+                    runCatching {
+                        session.run(inputs, options).use { output ->
+                            val buffer = (output[0] as OnnxTensor).floatBuffer
+                            FloatArray(buffer.remaining()).also { buffer.get(it) }
+                        }
+                    }
+                } finally {
+                    synchronized(options) {
+                        finished = true
+                        options.close()
+                    }
+                }
+                continuation.resumeWith(result)
+            }
 
         /**
          * Zero-boxing primitive `FloatArray` port of `core/yuyue-core/src/drama/kokoro.rs::postprocess_pcm`,
@@ -593,8 +618,12 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
                 applyHighpass(clean, rateF, 65.0)
             }
             if (rate >= 20_000) {
-                applyNotch(clean, rateF, rateF / 5.0, 16.0)
-                applyNotch(clean, rateF, 2.0 * rateF / 5.0, 16.0)
+                // Match the forward/backward filtering in the core for modulated carrier buzz.
+                repeat(2) {
+                    applyNotch(clean, rateF, rateF / 5.0, 8.0)
+                    applyNotch(clean, rateF, 2.0 * rateF / 5.0, 8.0)
+                    clean.reverse()
+                }
             }
 
             var peak = 0f
@@ -711,7 +740,7 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
 
         internal fun cacheKey(speakerId: String, language: String, text: String): String {
             val md = MessageDigest.getInstance("SHA-256")
-            md.update("kokoro-v1_1-v2|$speakerId|$language|$text".toByteArray())
+            md.update("$CACHE_VERSION|$speakerId|$language|$text".toByteArray())
             return md.digest().take(16).joinToString("") { "%02x".format(it) }
         }
 

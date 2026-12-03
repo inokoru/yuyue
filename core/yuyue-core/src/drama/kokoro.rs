@@ -482,7 +482,7 @@ fn apply_notch(samples: &mut [f32], rate: f64, fc: f64, q: f64) {
 /// Specifically addresses known `Kokoro-82M-v1.1-zh Int8` artifacts:
 /// - Rejects degenerate NaN/Inf (`0/0` STFT) or rail-pinned (`|x| ≥ 0.995`) outputs so callers retry.
 /// - Removes envelope-coupled DC bias & sub-50 Hz drift via mean subtraction + 65 Hz Butterworth HPF.
-/// - Notches out exact iSTFTNet hop-rate carrier buzz at `fs/5` (4800 Hz) and `2*fs/5` (9600 Hz).
+/// - Suppresses iSTFTNet hop-rate buzz and nearby sidebands around `fs/5` (4800 Hz) and `2*fs/5` (9600 Hz).
 /// - Applies an 8 ms raised-cosine fade-in/out to prevent inter-clause/sentence clicks.
 /// - Caps normalization gain (`≤ 4.5×`) so quiet clauses never amplify quantization floor into static.
 pub fn postprocess_pcm(samples: &[f32], rate: u32) -> Vec<f32> {
@@ -525,10 +525,14 @@ pub fn postprocess_pcm(samples: &[f32], rate: u32) -> Vec<f32> {
     if rate >= 1_000 {
         apply_highpass(&mut clean, rate_f, 65.0);
     }
-    // Kokoro iSTFTNet hop_size = 5 generates exact narrowband carrier tones at fs/5 (4800 Hz) & 2*fs/5 (9600 Hz).
     if rate >= 20_000 {
-        apply_notch(&mut clean, rate_f, rate_f / 5.0, 16.0);
-        apply_notch(&mut clean, rate_f, 2.0 * rate_f / 5.0, 16.0);
+        // Speech modulates the hop-rate carriers. Filter forwards and backwards to suppress
+        // the nearby sidebands with no net phase shift and little loss outside the notches.
+        for _ in 0..2 {
+            apply_notch(&mut clean, rate_f, rate_f / 5.0, 8.0);
+            apply_notch(&mut clean, rate_f, 2.0 * rate_f / 5.0, 8.0);
+            clean.reverse();
+        }
     }
 
     let mut peak = 0.0f32;
@@ -655,15 +659,15 @@ mod tests {
     fn postprocess_removes_dc_and_istft_carrier_buzz_while_preserving_speech() {
         let rate = 24_000u32;
         let n = 24_000usize; // 1.0 s
-        let two_pi = 2.0 * std::f32::consts::PI;
-        // Synthetic signal: 300 Hz speech tone + +0.04 DC bias + 4800 Hz & 9600 Hz iSTFT carrier buzz.
+        let two_pi = 2.0 * std::f64::consts::PI;
+        // Model the vocoder buzz with speech-modulated carriers and a DC offset.
         let mut raw = Vec::with_capacity(n);
         for i in 0..n {
-            let t = i as f32 / rate as f32;
-            let speech = 0.14 * (two_pi * 300.0 * t).sin();
-            let buzz4800 = 0.02 * (two_pi * 4800.0 * t).sin();
-            let buzz9600 = 0.02 * (two_pi * 9600.0 * t).sin();
-            raw.push(0.04 + speech + buzz4800 + buzz9600);
+            let t = i as f64 / rate as f64;
+            let speech = 0.14 * (two_pi * 300.0 * t).sin() + 0.035 * (two_pi * 3400.0 * t).sin();
+            let envelope = 1.0 + (two_pi * 40.0 * t).sin();
+            let buzz = 0.04 * envelope * ((two_pi * 4800.0 * t).sin() + (two_pi * 9600.0 * t).sin());
+            raw.push((0.04 + speech + buzz) as f32);
         }
 
         let out = postprocess_pcm(&raw, rate);
@@ -677,7 +681,7 @@ mod tests {
         let dc = (out.iter().map(|&x| x as f64).sum::<f64>() / out.len() as f64).abs();
         assert!(dc < 1e-3, "DC offset remained too high: {dc}");
 
-        // Measure steady-state projection amplitude at 300 Hz, 4800 Hz, 9600 Hz in the middle 0.5 s.
+        // Measure steady-state projection amplitude in the middle 0.5 s.
         let measure = |buf: &[f32], freq: f64| -> f64 {
             let start = buf.len() / 4;
             let end = (buf.len() * 3) / 4;
@@ -693,11 +697,15 @@ mod tests {
         };
 
         let a300 = measure(&out, 300.0);
-        let a4800 = measure(&out, 4800.0);
-        let a9600 = measure(&out, 9600.0);
         assert!(a300 > 0.10, "speech fundamental attenuated unexpectedly: {a300}");
-        assert!(a4800 < a300 * 0.005, "4800 Hz carrier not suppressed enough: {a4800} vs {a300}");
-        assert!(a9600 < a300 * 0.005, "9600 Hz carrier not suppressed enough: {a9600} vs {a300}");
+        assert!(measure(&out, 3400.0) > a300 * 0.24, "speech presence attenuated");
+        for carrier in [4800.0, 9600.0] {
+            assert!(measure(&out, carrier) < a300 * 0.005, "{carrier} Hz carrier remains");
+            for sideband in [carrier - 40.0, carrier + 40.0] {
+                let amplitude = measure(&out, sideband);
+                assert!(amplitude < a300 * 0.02, "{sideband} Hz sideband remains: {amplitude}");
+            }
+        }
     }
 
     #[test]

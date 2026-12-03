@@ -37,6 +37,7 @@ pub mod speaker;
 pub mod scenes;
 pub mod sound;
 pub mod kokoro;
+mod kokoro_model;
 pub mod phoneme;
 pub mod zipvoice;
 pub mod spans;

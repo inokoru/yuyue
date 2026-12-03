@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -29,6 +30,38 @@ class KokoroDspTest {
         val active = out.filter { abs(it) > 1e-3f }
         val rms = sqrt(active.sumOf { (it * it).toDouble() } / active.size)
         assertTrue("Expected normalized active RMS near 0.10, got $rms", rms in 0.07..0.14)
+    }
+
+    @Test
+    fun postprocessPcmSuppressesCarrierSidebandsWhilePreservingSpeech() {
+        val rate = 24_000
+        val raw = FloatArray(rate) { i ->
+            val phase = 2.0 * Math.PI * i / rate
+            val voice = 0.14 * sin(300.0 * phase) + 0.035 * sin(3400.0 * phase)
+            val envelope = 1.0 + sin(40.0 * phase)
+            (voice + 0.04 * envelope * (sin(4800.0 * phase) + sin(9600.0 * phase))).toFloat()
+        }
+        val out = KokoroVoice.Engine.postprocessPcm(raw, rate)
+
+        fun amplitude(hz: Double): Double {
+            val start = out.size / 4
+            val end = out.size * 3 / 4
+            var real = 0.0
+            var imaginary = 0.0
+            for (i in start until end) {
+                val phase = 2.0 * Math.PI * hz * i / rate
+                real += out[i] * cos(phase)
+                imaginary += out[i] * sin(phase)
+            }
+            return 2.0 * Math.hypot(real, imaginary) / (end - start)
+        }
+
+        val fundamental = amplitude(300.0)
+        assertTrue(fundamental > 0.10)
+        assertTrue(amplitude(3400.0) > fundamental * 0.24)
+        for (frequency in doubleArrayOf(4760.0, 4840.0, 9560.0, 9640.0)) {
+            assertTrue("Residual buzz at $frequency Hz", amplitude(frequency) < fundamental * 0.02)
+        }
     }
 
     @Test

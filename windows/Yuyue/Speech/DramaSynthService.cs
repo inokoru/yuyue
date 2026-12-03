@@ -514,6 +514,9 @@ public static class DramaSynthService
 
         // 3. Check 500 MB live-clips SHA-256 disk cache
         var keySb = new StringBuilder($"v2:{section}:{sentence}:{dramaMode}:{sound.Acting}:{sound.Beds}:{sound.Spots}");
+        if (asks.Any(ask => ResolveVoiceForAsk(ask.Voice, plan.Narrator)
+            ?.StartsWith("kokoro.", StringComparison.Ordinal) == true))
+            keySb.Append('|').Append(KokoroEngine.CacheVersion);
         var tunings = new RoleVoice?[asks.Length];
         for (int i = 0; i < asks.Length; i++)
         {

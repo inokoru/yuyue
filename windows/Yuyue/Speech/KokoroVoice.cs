@@ -536,6 +536,7 @@ public sealed class KokoroVoiceModel
 public sealed class KokoroEngine : IDisposable
 {
     public const int SampleRate = 24_000;
+    internal const string CacheVersion = "kokoro-v1_1-v3";
     private const int StyleDim = 256;
     private const int StyleMaxLen = 510;
     private const int ClauseGapSamples = 2_400; // 0.10 s at 24 kHz
@@ -818,7 +819,7 @@ public sealed class KokoroEngine : IDisposable
 
     private static string GetCacheFilePath(string dataDir, string speakerId, string lang, string text)
     {
-        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes($"kokoro-v1_1-v2|{speakerId}|{lang}|{text}"));
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{CacheVersion}|{speakerId}|{lang}|{text}"));
         string hex = Convert.ToHexString(hash.AsSpan(0, 16)).ToLowerInvariant();
         return Path.Combine(dataDir, "cache", "kokoro", $"{hex}.wav");
     }

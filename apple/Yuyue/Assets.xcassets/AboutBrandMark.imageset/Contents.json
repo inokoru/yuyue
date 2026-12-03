@@ -2,7 +2,7 @@
   "images": [
     {
       "filename": "blue-fish@2x.png",
-      "idiom": "mac",
+      "idiom": "universal",
       "scale": "2x"
     }
   ],

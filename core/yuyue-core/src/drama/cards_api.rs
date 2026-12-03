@@ -403,6 +403,12 @@ impl YuyueCore {
         super::kokoro::set_model_dir(std::path::Path::new(&dir)) as u32
     }
 
+    /// Prepares the verified, CPU-optimized Kokoro graph in the device's local cache.
+    pub fn kokoro_accelerated_model(&self, original: String, cache_dir: String) -> Option<String> {
+        super::kokoro_model::prepare(std::path::Path::new(&original), std::path::Path::new(&cache_dir))?
+            .into_os_string().into_string().ok()
+    }
+
     /// Curated Mandarin & English narrator catalog for `Kokoro-82M-v1.1-zh`.
     pub fn kokoro_voices(&self) -> Vec<super::kokoro::KokoroSpeaker> {
         super::kokoro::builtin_speakers()

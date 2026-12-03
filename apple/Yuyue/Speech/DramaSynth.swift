@@ -620,6 +620,9 @@ import UIKit
         let chinese = language.hasPrefix("zh")
 
         var keyRaw = "v2:\(section):\(sentence):\(dramaMode):\(sound.acting):\(sound.beds):\(sound.spots)"
+        if asks.contains(where: { $0.voice.hasPrefix("kokoro.") }) {
+            keyRaw += "|\(KokoroEngine.cacheVersion)"
+        }
         for ask in asks {
             let tuning = core.dramaClipTuning(bookId: book, section: ask.section, sentence: ask.sentence, start: ask.start)
             let rateKey = tuning.map { String(format: "%.2f", $0.rate) } ?? "1.00"

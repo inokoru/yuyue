@@ -376,7 +376,23 @@ void yy_ort_kokoro_close(YYOrtKokoro *h) {
     free(h);
 }
 
+YYKokoroRun *yy_ort_kokoro_run_create(void) {
+    const OrtApi *api = OrtGetApiBase()->GetApi(ORT_API_VERSION);
+    YYKokoroRun *run = NULL;
+    return check_ok(api, api->CreateRunOptions(&run)) ? run : NULL;
+}
+
+void yy_ort_kokoro_run_cancel(YYKokoroRun *run) {
+    const OrtApi *api = OrtGetApiBase()->GetApi(ORT_API_VERSION);
+    (void)check_ok(api, api->RunOptionsSetTerminate(run));
+}
+
+void yy_ort_kokoro_run_free(YYKokoroRun *run) {
+    OrtGetApiBase()->GetApi(ORT_API_VERSION)->ReleaseRunOptions(run);
+}
+
 int yy_ort_kokoro_synth(YYOrtKokoro *h,
+                        const YYKokoroRun *run,
                         const int64_t *tokens,
                         int64_t n_tokens,
                         int32_t sid,
@@ -429,7 +445,7 @@ int yy_ort_kokoro_synth(YYOrtKokoro *h,
     const char *in_names[3] = {"tokens", "style", "speed"};
     const OrtValue *ins[3] = {v_tok, v_sty, v_spd};
     const char *out_names[1] = {"audio"};
-    if (!check_ok(api, api->Run(h->sess, NULL, in_names, ins, 3, out_names, 1, &v_out))) {
+    if (!check_ok(api, api->Run(h->sess, run, in_names, ins, 3, out_names, 1, &v_out))) {
         goto cleanup;
     }
 

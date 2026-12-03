@@ -526,6 +526,9 @@ class DramaSynth(private val context: android.content.Context, private val libra
         val chinese = language.startsWith("zh")
 
         val keyBuilder = StringBuilder("v2:$section:$sentence:$dramaMode:${sound.acting}:${sound.beds}:${sound.spots}")
+        if (asks.any { it.voice.startsWith("kokoro.") }) {
+            keyBuilder.append('|').append(KokoroVoice.Engine.CACHE_VERSION)
+        }
         for (ask in asks) {
             val t = runCatching { library.core.dramaClipTuning(book, ask.section, ask.sentence, ask.start) }.getOrNull()
             val rk = t?.let { "%.2f".format(it.rate) } ?: "1.00"

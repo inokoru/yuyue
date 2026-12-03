@@ -469,6 +469,7 @@ nonisolated struct KokoroVoice: Voice {
 /// 串行管理 `Kokoro-82M-v1.1-zh Int8` ONNX 会话与句子级缓存。
 actor KokoroEngine {
     static let shared = KokoroEngine()
+    nonisolated static let cacheVersion = "kokoro-v1_1-v3"
 
     private static let clauseGapSamples = Int(0.10 * 24_000)
     private static let maxCacheBytes = 180 * 1024 * 1024
@@ -506,6 +507,35 @@ actor KokoroEngine {
         speaker: KokoroSpeaker,
         text: String,
         language: String
+    ) async throws -> [Float]? {
+        let run = Run()
+        return try await withTaskCancellationHandler {
+            try synthesize(core: core, dataDir: dataDir, speaker: speaker, text: text, language: language, run: run.handle)
+        } onCancel: {
+            run.cancel()
+        }
+    }
+
+    // ONNX Runtime synchronizes cancellation with Run internally. Both calls hold this owner.
+    nonisolated private final class Run: @unchecked Sendable {
+        let handle = yy_ort_kokoro_run_create()
+
+        deinit {
+            if let handle { yy_ort_kokoro_run_free(handle) }
+        }
+
+        func cancel() {
+            if let handle { yy_ort_kokoro_run_cancel(handle) }
+        }
+    }
+
+    private func synthesize(
+        core: YuyueCore,
+        dataDir: URL,
+        speaker: KokoroSpeaker,
+        text: String,
+        language: String,
+        run: OpaquePointer?
     ) throws -> [Float]? {
         try Task.checkCancellation()
         let cacheURL = Self.cacheFile(speakerID: speaker.id, lang: language, text: text)
@@ -526,7 +556,8 @@ actor KokoroEngine {
             try Task.checkCancellation()
             let tokens = core.kokoroTokens(text: clause, lang: language)
             guard !tokens.isEmpty else { continue }
-            guard let chunk = Self.runClause(ort: ort, tokens: tokens, sid: Int32(speaker.sid), speed: 1.0) else {
+            guard let chunk = Self.runClause(ort: ort, run: run, tokens: tokens, sid: Int32(speaker.sid), speed: 1.0) else {
+                try Task.checkCancellation()
                 return nil
             }
             try Task.checkCancellation()
@@ -535,7 +566,7 @@ actor KokoroEngine {
                 try Task.checkCancellation()
                 // Retry once with slight token/speed perturbation if INT8 STFT hits 0/0 NaN or rail-pinning.
                 let nudged = tokens.count < 508 ? tokens + [tokens.last!] : tokens
-                if let retry = Self.runClause(ort: ort, tokens: nudged, sid: Int32(speaker.sid), speed: 1.015) {
+                if let retry = Self.runClause(ort: ort, run: run, tokens: nudged, sid: Int32(speaker.sid), speed: 1.015) {
                     clean = core.kokoroPostprocess(samples: retry, rate: 24_000)
                 }
             }
@@ -583,7 +614,7 @@ actor KokoroEngine {
             self.handle = nil
             openDir = nil
         }
-        let modelPath = dir.appending(path: "model.int8.onnx").path(percentEncoded: false)
+        let model = dir.appending(path: "model.int8.onnx")
         let voicesPath = dir.appending(path: "voices.bin").path(percentEncoded: false)
         #if os(macOS)
         let threads: Int32 = 4
@@ -591,21 +622,33 @@ actor KokoroEngine {
         let cores = ProcessInfo.processInfo.activeProcessorCount
         let threads = Int32(min(4, max(2, cores - 2)))
         #endif
-        let opened = modelPath.withCString { mp in
-            voicesPath.withCString { vp in
-                yy_ort_kokoro_open(mp, vp, threads)
+        func open(_ url: URL) -> OpaquePointer? {
+            url.path(percentEncoded: false).withCString { mp in
+                voicesPath.withCString { vp in
+                    yy_ort_kokoro_open(mp, vp, threads)
+                }
             }
         }
-        guard let opened else { return nil }
+        #if arch(arm64)
+        let caches = try? FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
+                                                   appropriateFor: nil, create: true)
+        let accelerated = caches.flatMap {
+            core.kokoroAcceleratedModel(original: model.path(percentEncoded: false),
+                                        cacheDir: $0.path(percentEncoded: false))
+        }.flatMap { open(URL(fileURLWithPath: $0)) }
+        #else
+        let accelerated: OpaquePointer? = nil
+        #endif
+        guard let opened = accelerated ?? open(model) else { return nil }
         handle = opened
         openDir = dir
         return opened
     }
 
-    nonisolated private static func runClause(ort: OpaquePointer, tokens: [Int64], sid: Int32, speed: Float = 1.0) -> [Float]? {
+    nonisolated private static func runClause(ort: OpaquePointer, run: OpaquePointer?, tokens: [Int64], sid: Int32, speed: Float) -> [Float]? {
         var audio = YYKokoroAudio()
         let rc = tokens.withUnsafeBufferPointer { ptr in
-            yy_ort_kokoro_synth(ort, ptr.baseAddress, Int64(tokens.count), sid, speed, &audio)
+            yy_ort_kokoro_synth(ort, run, ptr.baseAddress, Int64(tokens.count), sid, speed, &audio)
         }
         defer { yy_ort_kokoro_free(&audio) }
         guard rc == 0, audio.count > 0, let base = audio.samples else { return nil }
@@ -613,7 +656,7 @@ actor KokoroEngine {
     }
 
     nonisolated private static func cacheFile(speakerID: String, lang: String, text: String) -> URL {
-        let key = SHA256.hash(data: Data("kokoro-v1_1-v2|\(speakerID)|\(lang)|\(text)".utf8))
+        let key = SHA256.hash(data: Data("\(cacheVersion)|\(speakerID)|\(lang)|\(text)".utf8))
             .prefix(16).map { String(format: "%02x", $0) }.joined()
         return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appending(path: "yuyue-kokoro", directoryHint: .isDirectory)
