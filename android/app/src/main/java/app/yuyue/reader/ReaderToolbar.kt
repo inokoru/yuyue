@@ -491,132 +491,127 @@ fun ReaderToolbarSettingsPage(
                             .background(YY.c.card)
                             .border(0.5.dp, if (YY.dark) Color.White.copy(alpha = 0.06f) else YY.c.line, RoundedCornerShape(YY.s(14))),
                     ) {
-                        Box(Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 50.dp)
-                                    .clickable(role = Role.DropdownList) { thumbMenuOpen = true }
-                                    .padding(horizontal = YY.s(12), vertical = YY.s(10)),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                    Text(
-                                        t("快捷按钮"),
-                                        style = YY.font(12f, FontWeight.Medium),
-                                        color = YY.c.t1,
-                                    )
-                                    Text(
-                                        if (config.thumb == null) t("关闭时保持底栏原有宽度") else t("独立圆钮停靠底栏侧边，单手直达"),
-                                        style = YY.font(10f),
-                                        color = YY.c.t3,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                                .clickable(role = Role.DropdownList) { thumbMenuOpen = true }
+                                .padding(horizontal = YY.s(12), vertical = YY.s(10)),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    t("快捷按钮"),
+                                    style = YY.font(12f, FontWeight.Medium),
+                                    color = YY.c.t1,
+                                )
+                                Text(
+                                    if (config.thumb == null) t("关闭时保持底栏原有宽度") else t("独立圆钮停靠底栏侧边，单手直达"),
+                                    style = YY.font(10f),
+                                    color = YY.c.t3,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            // Anchor DropdownMenu directly on the trailing trigger so it opens on the right.
+                            Box {
                                 Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (config.thumb != null && !eink) YY.tint.accentSoft else YY.c.inset)
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    config.thumb?.let { tool ->
-                                        Icon(
-                                            tool.icon,
-                                            contentDescription = null,
-                                            tint = if (eink) YY.c.t1 else YY.tint.accent,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                    }
                                     Text(
                                         config.thumb?.title ?: t("关闭"),
-                                        style = YY.font(11.5f, FontWeight.Medium),
+                                        style = YY.font(12f, FontWeight.Medium),
                                         color = if (config.thumb != null && !eink) YY.tint.accent else YY.c.t2,
                                         maxLines = 1,
                                     )
                                     Icon(
                                         Icons.chevronUpDown,
                                         contentDescription = null,
-                                        tint = if (config.thumb != null && !eink) YY.tint.accent else YY.c.t3,
+                                        tint = if (config.thumb != null && !eink) YY.tint.accent.copy(alpha = 0.78f) else YY.c.t3,
                                         modifier = Modifier.size(12.dp),
                                     )
                                 }
-                            }
-                            DropdownMenu(
-                                expanded = thumbMenuOpen,
-                                onDismissRequest = { thumbMenuOpen = false },
-                                containerColor = YY.c.card,
-                            ) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            Text(
-                                                t("关闭"),
-                                                style = YY.font(12f, if (config.thumb == null) FontWeight.SemiBold else FontWeight.Normal),
-                                                color = YY.c.t1,
-                                            )
-                                            Text(
-                                                t("保持底栏原宽"),
-                                                style = YY.font(10.5f),
-                                                color = YY.c.t3,
-                                            )
-                                        }
-                                    },
-                                    trailingIcon = if (config.thumb == null) {
-                                        { Icon(Icons.check, null, tint = YY.tint.accent, modifier = Modifier.size(16.dp)) }
-                                    } else null,
-                                    onClick = {
-                                        thumbMenuOpen = false
-                                        commit(ReaderToolbarPrefs.setThumb(config, null))
-                                    },
-                                )
-                                HorizontalDivider(color = YY.c.line, thickness = 0.5.dp)
-                                for (tool in ReaderTool.entries) {
-                                    val selected = config.thumb == tool
-                                    val inTop = tool in config.top
+                                DropdownMenu(
+                                    expanded = thumbMenuOpen,
+                                    onDismissRequest = { thumbMenuOpen = false },
+                                    containerColor = YY.c.card,
+                                    shape = RoundedCornerShape(14.dp),
+                                ) {
                                     DropdownMenuItem(
-                                        leadingIcon = {
-                                            Icon(
-                                                tool.icon,
-                                                contentDescription = null,
-                                                tint = if (selected && !eink) YY.tint.accent else YY.c.t2,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        },
                                         text = {
                                             Row(
+                                                modifier = Modifier.widthIn(min = 172.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             ) {
                                                 Text(
-                                                    tool.title,
-                                                    style = YY.font(12f, if (selected) FontWeight.SemiBold else FontWeight.Normal),
-                                                    color = if (selected && !eink) YY.tint.accent else YY.c.t1,
+                                                    t("关闭"),
+                                                    style = YY.font(12f, if (config.thumb == null) FontWeight.SemiBold else FontWeight.Normal),
+                                                    color = YY.c.t1,
                                                 )
-                                                if (inTop) {
-                                                    Text(
-                                                        t("从顶栏移来"),
-                                                        style = YY.font(10f),
-                                                        color = YY.c.t3,
-                                                    )
-                                                }
+                                                Spacer(Modifier.weight(1f))
+                                                Text(
+                                                    t("保持底栏原宽"),
+                                                    style = YY.font(10f),
+                                                    color = YY.c.t3,
+                                                )
                                             }
                                         },
-                                        trailingIcon = if (selected) {
-                                            { Icon(Icons.check, null, tint = YY.tint.accent, modifier = Modifier.size(16.dp)) }
+                                        trailingIcon = if (config.thumb == null) {
+                                            { Icon(Icons.check, null, tint = YY.tint.accent, modifier = Modifier.size(15.dp)) }
                                         } else null,
                                         onClick = {
                                             thumbMenuOpen = false
-                                            val feedback = if (inTop) t("已将「%@」移至底栏快捷位", tool.title) else null
-                                            commit(ReaderToolbarPrefs.setThumb(config, tool), feedback = feedback)
+                                            commit(ReaderToolbarPrefs.setThumb(config, null))
                                         },
                                     )
+                                    HorizontalDivider(color = YY.c.line, thickness = 0.5.dp)
+                                    for (tool in ReaderTool.entries) {
+                                        val selected = config.thumb == tool
+                                        val inTop = tool in config.top
+                                        DropdownMenuItem(
+                                            leadingIcon = {
+                                                Icon(
+                                                    tool.icon,
+                                                    contentDescription = null,
+                                                    tint = if (selected && !eink) YY.tint.accent else YY.c.t2,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            },
+                                            text = {
+                                                Row(
+                                                    modifier = Modifier.widthIn(min = 148.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                ) {
+                                                    Text(
+                                                        tool.title,
+                                                        style = YY.font(12f, if (selected) FontWeight.SemiBold else FontWeight.Normal),
+                                                        color = if (selected && !eink) YY.tint.accent else YY.c.t1,
+                                                    )
+                                                    if (inTop) {
+                                                        Spacer(Modifier.weight(1f))
+                                                        Text(
+                                                            t("从顶栏移来"),
+                                                            style = YY.font(10f),
+                                                            color = YY.c.t3,
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            trailingIcon = if (selected) {
+                                                { Icon(Icons.check, null, tint = YY.tint.accent, modifier = Modifier.size(15.dp)) }
+                                            } else null,
+                                            onClick = {
+                                                thumbMenuOpen = false
+                                                val feedback = if (inTop) t("已将「%@」移至底栏快捷位", tool.title) else null
+                                                commit(ReaderToolbarPrefs.setThumb(config, tool), feedback = feedback)
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }

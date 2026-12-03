@@ -585,24 +585,17 @@ struct PhoneReaderToolbarSettings: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 5) {
-                            if let thumb = config.thumb {
-                                Image(systemName: thumb.sfSymbol)
-                                    .font(.yy(size: 12.5, weight: .medium))
-                            }
+                        HStack(spacing: 4) {
                             Text(config.thumb?.title ?? String(localized: "关闭"))
-                                .font(YYUI.font(11.5, .medium))
+                                .font(YYUI.font(12, .medium))
+                                .foregroundStyle(config.thumb != nil && !eink ? tint.accent : YYColor.t2)
                                 .lineLimit(1)
                             Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(config.thumb != nil && !eink ? tint.accent.opacity(0.78) : YYColor.t3)
                         }
-                        .foregroundStyle(config.thumb != nil && !eink ? tint.accent : YYColor.t2)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            config.thumb != nil && !eink ? tint.accentSoft : YYColor.inset,
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        )
+                        .padding(.vertical, 4)
+                        .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                 }
