@@ -348,6 +348,32 @@ class VoiceExperienceTest {
     }
 
     @Test
+    fun systemTtsReappliesDefaultAfterLanguageSwitchAndRetriesRejectedVoice() {
+        val selection = SystemVoice.Engine.VoiceSelection()
+        val freshClient = mutableListOf<Boolean>()
+        fun choose(request: String, accepted: Boolean = true) = selection.select(request) { fresh ->
+            freshClient += fresh
+            accepted
+        }
+        assertTrue(choose("default:zh"))
+        assertTrue(choose("default:zh"))
+        assertTrue(choose("default:en"))
+        assertTrue(choose("default:zh"))
+        assertFalse(choose("voice:custom", false))
+        assertTrue(choose("voice:custom"))
+        assertEquals(listOf(true, false, false, false, false), freshClient)
+    }
+
+    @Test
+    fun installedWanLungVoiceUsesRecognizableNameAndCantoneseLocale() {
+        assertEquals("云龙", SystemVoice.installedVoiceName("zh-HK-WanLungNeural"))
+        assertEquals("云龙", SystemVoice.installedVoiceName("Microsoft 雲龍"))
+        assertEquals(null, SystemVoice.installedVoiceName("zh-HK-HiuMaanNeural"))
+        assertEquals("zh-HK", SpokenLanguage.localeForTag("yue-HK").toLanguageTag())
+        assertTrue(SpokenLanguage.matches("zh-HK", "yue-HK"))
+    }
+
+    @Test
     fun systemTtsDetectsDefaultEngineSwitchAcrossOemEngines() {
         assertTrue(SystemVoice.Engine.hasEngineChanged("com.oplus.tts", "com.google.android.tts"))
         assertTrue(SystemVoice.Engine.hasEngineChanged("com.samsung.SMT", "com.google.android.tts"))

@@ -104,10 +104,14 @@ object SpokenLanguage {
         return normalizeTag(locale.toString())
     }
 
+    internal fun isCantonese(tag: String): Boolean =
+        tag == "yue" || tag.startsWith("yue-") || tag.startsWith("zh-yue") ||
+            (tag.startsWith("zh-") && tag.split('-').any { it == "hk" || it == "mo" })
+
     fun localeForTag(tag: String): Locale {
         val t = normalizeTag(tag)
         return when {
-            t == "yue" || t.startsWith("zh-hk") || t.startsWith("zh-mo") || t.startsWith("zh-yue") -> Locale.forLanguageTag("zh-HK")
+            isCantonese(t) -> Locale.forLanguageTag("zh-HK")
             t.startsWith("zh-hant") || t.startsWith("zh-tw") -> Locale.TRADITIONAL_CHINESE
             t == "zh" || t.startsWith("zh-") -> Locale.SIMPLIFIED_CHINESE
             t == "en-gb" || t.startsWith("en-gb-") -> Locale.UK
@@ -120,7 +124,7 @@ object SpokenLanguage {
     fun voiceLanguages(tag: String): List<String> {
         val t = normalizeTag(tag)
         return when {
-            t == "yue" || t.startsWith("zh-hk") || t.startsWith("zh-mo") || t.startsWith("zh-yue") -> listOf("zh-HK", "zh-TW", "zh-CN")
+            isCantonese(t) -> listOf("zh-HK", "zh-TW", "zh-CN")
             t.startsWith("zh-hant") || t.startsWith("zh-tw") -> listOf("zh-TW", "zh-HK", "zh-CN")
             t == "zh" || t.startsWith("zh-") -> listOf("zh-CN", "zh-TW")
             t == "en" || t.startsWith("en-") -> listOf("en-US", "en-GB", "en")
@@ -133,7 +137,7 @@ object SpokenLanguage {
         val t = normalizeTag(tag)
         if (v.isEmpty() || t.isEmpty()) return false
         return when {
-            t == "yue" || t.startsWith("zh-hk") || t.startsWith("zh-mo") || t.startsWith("zh-yue") ->
+            isCantonese(t) ->
                 v == "yue" || v.startsWith("yue-") || v == "zh" || v.startsWith("zh-")
             t.startsWith("zh-hant") || t.startsWith("zh-tw") ->
                 v == "zh" || v.startsWith("zh-tw") || v.startsWith("zh-hant") ||
@@ -175,16 +179,18 @@ class SystemVoice private constructor(
         voice = voice,
         isSystemDefault = false,
         id = "system.${voice.name}",
-        // The engine's own names (`en-us-x-iol-local`) say nothing to a person, so a language's voices
-        // are lettered in the order they're listed: 声音 A, 声音 B…
+        // Use the known voice name when available, otherwise number opaque engine IDs by locale.
         name = voice.locale.getDisplayName(Locale.getDefault()) + " · " +
-            app.yuyue.t("声音 %@", if (number < 26) ('A' + number).toString() else "${number + 1}"),
+            (installedVoiceName(voice.name) ?: app.yuyue.t("声音 %@", if (number < 26) ('A' + number).toString() else "${number + 1}")),
         qualityName = if (voice.quality >= Voice.QUALITY_HIGH) app.yuyue.t("高级") else null,
         isOffline = !voice.isNetworkConnectionRequired,
     )
 
     companion object {
         const val DEFAULT_ID = "system.default"
+
+        internal fun installedVoiceName(id: String): String? =
+            if (id.contains("WanLung", ignoreCase = true) || "雲龍" in id || "云龙" in id) "云龙" else null
 
         internal fun systemDefault(
             engineLabel: String?,
@@ -275,19 +281,15 @@ class SystemVoice private constructor(
         @Volatile private var needsRebind = false
         private var appContext: Context? = null
 
-        /** Cached params on the currently bound [tts] so we don't spam setVoice/setLanguage IPC per sentence. */
-        private var appliedVoiceExplicit = false
-        private var appliedVoiceName: String? = null
-        private var appliedLanguageTag: String? = null
-        private var appliedRate = Float.NaN
-        private var appliedPitch = Float.NaN
-        private var defaultLocaleChecked = false
-        private var cachedDefaultLocaleTag: String? = null
+        private var renderSelection = VoiceSelection()
+        private var appliedRate = 1f
+        private var appliedPitch = 1f
         private var listenerBoundEngine: TextToSpeech? = null
         @Volatile private var activeAttempt: SynthesisAttempt? = null
         private var lastCancelledStopAtMs = 0L
 
         /** Dedicated TTS client for 试听 so previewing never cancels or clears active synthesis on [tts]. */
+        private var previewSelection = VoiceSelection()
         private var previewTts: TextToSpeech? = null
         @Volatile private var previewReadyOk: Boolean? = null
         @Volatile private var previewEnginePkg: String? = null
@@ -405,13 +407,9 @@ class SystemVoice private constructor(
         }
 
         private fun resetAppliedParamsLocked() {
-            appliedVoiceExplicit = false
-            appliedVoiceName = null
-            appliedLanguageTag = null
-            appliedRate = Float.NaN
-            appliedPitch = Float.NaN
-            defaultLocaleChecked = false
-            cachedDefaultLocaleTag = null
+            renderSelection = VoiceSelection()
+            appliedRate = 1f
+            appliedPitch = 1f
             listenerBoundEngine = null
             activeAttempt = null
         }
@@ -572,6 +570,7 @@ class SystemVoice private constructor(
                         .thenBy { SpokenLanguage.localeTag(it.locale) }
                         .thenBy { it.isNetworkConnectionRequired }
                         .thenBy { -it.quality }
+                        .thenBy { it.name }
                 )
                 .let { all -> all.mapIndexed { i, v -> SystemVoice(v, all.take(i).count { it.locale == v.locale }) } }
         }
@@ -585,71 +584,60 @@ class SystemVoice private constructor(
             listOf(def) + named
         }
 
-        private fun applyVoiceOrLanguage(engine: TextToSpeech, voice: Voice?, language: String) {
-            if (voice != null) {
-                runCatching { engine.voice = voice }
-                return
-            }
-            val def = runCatching { engine.defaultVoice }.getOrNull()
-            if (def != null && def.locale != null &&
-                (language.isBlank() || SpokenLanguage.matches(SpokenLanguage.localeTag(def.locale), language))
-            ) {
-                runCatching { engine.voice = def }
-            } else if (language.isNotBlank()) {
-                runCatching { engine.setLanguage(SpokenLanguage.localeForTag(language)) }
+        /** One cache per TTS client. A rejected request must never reuse the previous voice. */
+        internal class VoiceSelection {
+            private var lastRequest: String? = null
+
+            fun select(request: String, apply: (fresh: Boolean) -> Boolean): Boolean {
+                if (request == lastRequest) return true
+                val success = apply(lastRequest == null)
+                if (success) lastRequest = request
+                return success
             }
         }
 
-        /** Applies voice/language/rate/pitch on [tts] only when changed, avoiding per-sentence reload IPC in engines like MultiTTS. */
+        private fun applyVoiceOrLanguage(
+            engine: TextToSpeech, selection: VoiceSelection, voice: Voice?, language: String,
+        ): Boolean = runCatching {
+            val tag = SpokenLanguage.normalizeTag(language)
+            val request = voice?.let { "voice:${it.name}" } ?: "default:$tag"
+            selection.select(request) { fresh ->
+                if (voice != null) return@select engine.setVoice(voice) == TextToSpeech.SUCCESS
+                val default = runCatching { engine.defaultVoice }.getOrNull()
+                val compatible = tag.isEmpty() || default?.let {
+                    val locale = SpokenLanguage.localeTag(it.locale)
+                    if (SpokenLanguage.isCantonese(tag)) SpokenLanguage.isCantonese(locale)
+                    else SpokenLanguage.matches(locale, tag)
+                } == true
+                when {
+                    fresh && (compatible || default == null) -> true
+                    compatible && default != null -> engine.setVoice(default) == TextToSpeech.SUCCESS
+                    tag.isNotEmpty() -> engine.setLanguage(SpokenLanguage.localeForTag(tag)) >= TextToSpeech.LANG_AVAILABLE
+                    else -> false
+                }
+            }
+        }.getOrDefault(false)
+
+        /** Android uses percentages for the pitch and speed saved in system TTS settings. */
+        private fun systemScale(setting: String): Float {
+            val resolver = appContext?.contentResolver ?: return 1f
+            val percent = runCatching { Settings.Secure.getInt(resolver, setting, 100) }.getOrDefault(100)
+            return if (percent > 0) percent / 100f else 1f
+        }
+
         private fun applyRenderParamsLocked(
             engine: TextToSpeech,
-            voice: Voice?,
-            language: String,
             speechRate: Float,
             speechPitch: Float,
         ) {
-            if (voice != null) {
-                if (!appliedVoiceExplicit || appliedVoiceName != voice.name) {
-                    runCatching { engine.voice = voice }
-                    appliedVoiceExplicit = true
-                    appliedVoiceName = voice.name
-                    appliedLanguageTag = null
-                }
-            } else {
-                if (!defaultLocaleChecked) {
-                    cachedDefaultLocaleTag = runCatching { engine.defaultVoice?.locale?.let(SpokenLanguage::localeTag) }
-                        .getOrNull()
-                        ?.takeIf { it.isNotEmpty() }
-                    defaultLocaleChecked = true
-                }
-                val defTag = cachedDefaultLocaleTag
-                val defaultMatches = defTag != null && (language.isBlank() || SpokenLanguage.matches(defTag, language))
-                if (appliedVoiceExplicit) {
-                    // Coming back from an explicit character voice to system default: restore once.
-                    val def = runCatching { engine.defaultVoice }.getOrNull()
-                    if (def != null && defaultMatches) {
-                        runCatching { engine.voice = def }
-                        appliedLanguageTag = null
-                    } else if (language.isNotBlank()) {
-                        runCatching { engine.setLanguage(SpokenLanguage.localeForTag(language)) }
-                        appliedLanguageTag = SpokenLanguage.normalizeTag(language)
-                    }
-                    appliedVoiceExplicit = false
-                    appliedVoiceName = null
-                } else if (!defaultMatches && language.isNotBlank()) {
-                    val normLang = SpokenLanguage.normalizeTag(language)
-                    if (appliedLanguageTag != normLang) {
-                        runCatching { engine.setLanguage(SpokenLanguage.localeForTag(language)) }
-                        appliedLanguageTag = normLang
-                    }
-                }
-            }
-            if (appliedRate != speechRate) {
-                runCatching { engine.setSpeechRate(speechRate) }
+            if (appliedRate != speechRate &&
+                engine.setSpeechRate(speechRate * systemScale("tts_default_rate")) == TextToSpeech.SUCCESS
+            ) {
                 appliedRate = speechRate
             }
-            if (appliedPitch != speechPitch) {
-                runCatching { engine.setPitch(speechPitch) }
+            if (appliedPitch != speechPitch &&
+                engine.setPitch(speechPitch * systemScale("tts_default_pitch")) == TextToSpeech.SUCCESS
+            ) {
                 appliedPitch = speechPitch
             }
         }
@@ -724,7 +712,10 @@ class SystemVoice private constructor(
             val startedAtMs = SystemClock.elapsedRealtime()
             var cancelled = false
             try {
-                applyRenderParamsLocked(engine, voice, language, speechRate, speechPitch)
+                if (!applyVoiceOrLanguage(engine, renderSelection, voice, language)) {
+                    return ChunkResult.Failed(t("你之前选的声音当前不可用或不支持这一章语言，请重新选择声音"))
+                }
+                applyRenderParamsLocked(engine, speechRate, speechPitch)
                 val params = Bundle().apply {
                     putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, id)
                 }
@@ -1116,33 +1107,33 @@ class SystemVoice private constructor(
         }
 
         private fun speakPreview(engine: TextToSpeech, token: Long, voice: Voice?, language: String, text: String): Boolean {
-            synchronized(previewLock) {
-                if (previewToken != token) return false
-            }
             val utteranceId = "preview-$token"
-            return runCatching {
-                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(id: String?) {}
-                    override fun onDone(id: String?) {
-                        if (id == utteranceId) finishPreview(token)
+            return synchronized(previewLock) {
+                if (previewToken != token || previewTts !== engine) return false
+                runCatching {
+                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(id: String?) {}
+                        override fun onDone(id: String?) {
+                            if (id == utteranceId) finishPreview(token)
+                        }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(id: String?) {
+                            if (id == utteranceId) finishPreview(token)
+                        }
+                        override fun onError(id: String?, errorCode: Int) {
+                            if (id == utteranceId) finishPreview(token)
+                        }
+                        override fun onStop(id: String?, interrupted: Boolean) {
+                            if (id == utteranceId) finishPreview(token)
+                        }
+                    })
+                    if (!applyVoiceOrLanguage(engine, previewSelection, voice, language)) return false
+                    val params = Bundle().apply {
+                        putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
                     }
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(id: String?) {
-                        if (id == utteranceId) finishPreview(token)
-                    }
-                    override fun onError(id: String?, errorCode: Int) {
-                        if (id == utteranceId) finishPreview(token)
-                    }
-                    override fun onStop(id: String?, interrupted: Boolean) {
-                        if (id == utteranceId) finishPreview(token)
-                    }
-                })
-                applyVoiceOrLanguage(engine, voice, language)
-                val params = Bundle().apply {
-                    putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
-                }
-                engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId) == TextToSpeech.SUCCESS
-            }.getOrDefault(false)
+                    engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId) == TextToSpeech.SUCCESS
+                }.getOrDefault(false)
+            }
         }
 
         /** Says a few words straight away, for 试听, on a dedicated TTS engine so active playback is never interrupted. */
@@ -1169,6 +1160,7 @@ class SystemVoice private constructor(
                         runCatching { existing?.shutdown() }
                         previewTts = null
                         previewReadyOk = null
+                        previewSelection = VoiceSelection()
                         previewEnginePkg = wantedPkg
                         var created: TextToSpeech? = null
                         created = TextToSpeech(ctx) { status ->
