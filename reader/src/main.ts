@@ -312,21 +312,22 @@ const api = {
     // after a page turn, so it names the sentence native will save for this page.
     if (mode !== before && mode === 'paginated') lastAnchor = L.captureAnchor();
   },
-  setContinuousNeighbors(previous: string | null, next: string | null): void {
+  setContinuousNeighbors(previous: continuous.NeighborSpec, next: continuous.NeighborSpec): void {
     if (L.mode() !== 'scrolled') return;
     const anchor = anchorNow();
     if (continuous.configure(content, previous, next)) relayout(anchor, true);
   },
-  scrollToSectionEdge(edge: 'start' | 'end', carry?: number): void {
+  scrollToSectionEdge(edge: 'start' | 'end', carry?: number): number {
     if (L.mode() === 'paginated') {
       pinnedToStart = edge === 'start';
       navigated(L.scrollToPage(edge === 'start' ? 0 : L.state.pageCount - 1, false));
-      return;
+      return 0;
     }
     L.clearTarget();
     pinnedToStart = edge === 'start' && !(carry && carry > 1);
-    continuous.join(edge, carry ?? (edge === 'end' ? window.innerHeight : 0));
+    const overflow = continuous.join(edge, carry ?? (edge === 'end' ? window.innerHeight : 0), carry != null);
     navigated(undefined);
+    return overflow;
   },
   currentSentence(): number | null {
     return L.firstVisibleSentence();
@@ -580,7 +581,10 @@ function boot(): void {
   if (continuous.isPreview) {
     applyToRoot({ mode: 'scrolled' });
     fitCompression(content);
-    root.setAttribute('data-yy-ready', '');
+    fontsReady().then(() => {
+      fitCompression(content);
+      root.setAttribute('data-yy-ready', '');
+    });
     return;
   }
   L.initLayout(content);

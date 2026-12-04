@@ -614,10 +614,14 @@ public sealed class ReaderWebViewHost : IDisposable
     public Task ScrollToPageAsync(int page, bool animated = false) =>
         CallAsync($"window.yy && window.yy.scrollToPage({page}, {(animated ? "true" : "false")});");
 
-    public Task SetContinuousNeighborsAsync(uint? previous, uint? next)
+    public Task SetContinuousNeighborsAsync(IReadOnlyList<uint>? previous, IReadOnlyList<uint>? next)
     {
-        static string Url(uint? section) => section is uint n ? $"'{n}.html?yy-preview=1'" : "null";
-        return CallAsync($"window.yy?.setContinuousNeighbors({Url(previous)}, {Url(next)})");
+        static string Urls(IReadOnlyList<uint>? sections)
+        {
+            if (sections is null || sections.Count == 0) return "null";
+            return "[" + string.Join(",", sections.Select(n => $"'{n}.html?yy-preview=1'")) + "]";
+        }
+        return CallAsync($"window.yy?.setContinuousNeighbors({Urls(previous)}, {Urls(next)})");
     }
 
     public Task ScrollToStartOfSectionAsync() => ScrollToSectionEdgeAsync(atEnd: false);
@@ -934,7 +938,7 @@ public sealed class ReaderWebViewHost : IDisposable
                     : rel.EndsWith(".css", StringComparison.OrdinalIgnoreCase)
                         ? "text/css; charset=utf-8"
                         : "application/octet-stream";
-                args.Response = FromBytes(env, File.ReadAllBytes(full), mime);
+                args.Response = FromBytes(env, File.ReadAllBytes(full), mime, cacheable: true);
                 TraceNav($"app {path} {reqSw.ElapsedMilliseconds}ms");
                 return;
             }
@@ -962,7 +966,7 @@ public sealed class ReaderWebViewHost : IDisposable
                         : rel.EndsWith(".ttc", StringComparison.OrdinalIgnoreCase)
                             ? "font/collection"
                             : "font/ttf";
-                args.Response = FromBytes(env, File.ReadAllBytes(full), mime);
+                args.Response = FromBytes(env, File.ReadAllBytes(full), mime, cacheable: true);
                 TraceNav($"font {path} {reqSw.ElapsedMilliseconds}ms");
                 return;
             }
@@ -1084,7 +1088,7 @@ public sealed class ReaderWebViewHost : IDisposable
         return body;
     }
 
-    private static CoreWebView2WebResourceResponse FromBytes(CoreWebView2Environment env, byte[] bytes, string contentType)
+    private static CoreWebView2WebResourceResponse FromBytes(CoreWebView2Environment env, byte[] bytes, string contentType, bool cacheable = false)
     {
         var stream = new InMemoryRandomAccessStream();
         using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
@@ -1094,7 +1098,8 @@ public sealed class ReaderWebViewHost : IDisposable
             writer.DetachStream();
         }
         stream.Seek(0);
-        return env.CreateWebResourceResponse(stream, 200, "OK", $"Content-Type: {contentType}\r\nCache-Control: no-store");
+        var cache = cacheable ? "private, max-age=3600" : "no-store";
+        return env.CreateWebResourceResponse(stream, 200, "OK", $"Content-Type: {contentType}\r\nCache-Control: {cache}");
     }
 
     private static CoreWebView2WebResourceResponse NotFound(CoreWebView2Environment env) =>

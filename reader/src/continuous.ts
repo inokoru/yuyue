@@ -1,13 +1,31 @@
 // Each chapter stays in its own reader document; neighboring preview iframes render the
 // adjacent chapter text/images on either side of the seam while native swaps the active chapter.
+// When an adjacent section is shorter than the viewport, additional neighbor previews chain
+// lazily inside the same 100vh strip so there is never an empty gap across short divider chapters.
 import { post } from './bridge';
 import type { Settings } from './settings';
 
-type Preview = { path: string; box: HTMLElement; frame: HTMLIFrameElement; loaded: boolean };
+export type NeighborSpec = string | string[] | null | undefined;
+
+type Slice = {
+  path: string;
+  wrap: HTMLElement;
+  frame: HTMLIFrameElement;
+  loaded: boolean;
+  fontsDone: boolean;
+  observer: ResizeObserver | null;
+};
+
+type Strip = {
+  tail: boolean;
+  paths: string[];
+  box: HTMLElement;
+  slices: Slice[];
+};
 
 let chapter: HTMLElement | null = null;
-let previous: Preview | null = null;
-let next: Preview | null = null;
+let previous: Strip | null = null;
+let next: Strip | null = null;
 let crossing = false;
 let crossingReset = 0;
 let touching = false;
@@ -55,60 +73,202 @@ if (!isPreview) {
   window.addEventListener('touchcancel', endTouch, { passive: true });
 }
 
-function preview(path: string, tail: boolean): Preview {
-  const box = document.createElement('div');
-  box.className = 'yy-continuous-preview';
-  box.setAttribute('aria-hidden', 'true');
+function normalizePaths(spec: NeighborSpec): string[] {
+  if (typeof spec === 'string') return spec ? [spec] : [];
+  if (Array.isArray(spec)) return spec.filter((p): p is string => typeof p === 'string' && p.length > 0);
+  return [];
+}
+
+function samePaths(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function viewportWidth(): number {
+  return Math.max(1, Math.floor(window.innerWidth));
+}
+
+function viewportHeight(): number {
+  return Math.max(1, Math.floor(window.innerHeight));
+}
+
+function syncViewportVars(doc: Document): void {
+  const root = doc.documentElement;
+  const pw = viewportWidth() + 'px';
+  const ph = viewportHeight() + 'px';
+  if (root.style.getPropertyValue('--yy-pw') !== pw) root.style.setProperty('--yy-pw', pw);
+  if (root.style.getPropertyValue('--yy-ph') !== ph) root.style.setProperty('--yy-ph', ph);
+}
+
+function waitPreviewFonts(doc: Document | null, done: () => void): void {
+  const fonts = (doc as unknown as { fonts?: { ready?: Promise<unknown>; status?: string } } | null)?.fonts;
+  if (!fonts || !fonts.ready) {
+    done();
+    return;
+  }
+  let finished = false;
+  const finish = (): void => {
+    if (finished) return;
+    finished = true;
+    done();
+  };
+  fonts.ready.then(finish, finish);
+  const t0 = Date.now();
+  const poll = (): void => {
+    if (finished) return;
+    if (fonts.status === 'loaded' || Date.now() - t0 >= 1500) finish();
+    else window.setTimeout(poll, 20);
+  };
+  window.setTimeout(poll, 0);
+}
+
+function syncSlice(slice: Slice): void {
+  if (!slice.loaded) return;
+  const win = slice.frame.contentWindow;
+  if (!win?.yy) return;
+  syncViewportVars(win.document);
+  win.yy.applySettings({ ...bridgeSettings, mode: 'scrolled' });
+}
+
+function revealReady(strip: Strip): void {
+  for (const slice of strip.slices) {
+    if (!slice.fontsDone) break;
+    slice.frame.setAttribute('data-yy-shown', '1');
+  }
+}
+
+function destroySlice(slice: Slice): void {
+  slice.observer?.disconnect();
+  slice.observer = null;
+  slice.wrap.remove();
+}
+
+function destroyStrip(strip: Strip | null): void {
+  if (!strip) return;
+  for (const slice of strip.slices) destroySlice(slice);
+  strip.slices = [];
+  strip.box.remove();
+}
+
+function mountSlice(strip: Strip, index: number, initialHeightPx?: number): void {
+  const path = strip.paths[index];
+  if (!path) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'yy-continuous-slice';
+  wrap.style.height = initialHeightPx != null ? Math.max(0, initialHeightPx) + 'px' : '100%';
   const frame = document.createElement('iframe');
   frame.tabIndex = -1;
   frame.src = path;
-  box.append(frame);
-  const item = { path, box, frame, loaded: false };
+  wrap.append(frame);
+  if (strip.tail) strip.box.prepend(wrap);
+  else strip.box.append(wrap);
+
+  const slice: Slice = { path, wrap, frame, loaded: false, fontsDone: false, observer: null };
+  strip.slices.push(slice);
+
   frame.addEventListener('load', () => {
-    item.loaded = !!frame.contentWindow?.yy;
-    syncPreview(item, tail);
-    if (tail && item.loaded && frame.contentDocument) {
-      const observer = new ResizeObserver(() => positionTail(item));
+    if (!slice.wrap.isConnected) return;
+    slice.loaded = !!frame.contentWindow?.yy;
+    syncSlice(slice);
+    if (slice.loaded && frame.contentDocument?.body) {
+      const observer = new ResizeObserver(() => layoutStrip(strip));
       observer.observe(frame.contentDocument.body);
+      slice.observer = observer;
     }
+    layoutStrip(strip);
+    waitPreviewFonts(frame.contentDocument, () => {
+      if (!slice.wrap.isConnected) return;
+      slice.fontsDone = true;
+      layoutStrip(strip);
+      revealReady(strip);
+    });
   });
-  return item;
 }
 
-function syncPreview(item: Preview | null, tail: boolean): void {
-  if (!item?.loaded) return;
-  const win = item.frame.contentWindow;
-  if (!win?.yy) return;
-  win.yy.applySettings({ ...bridgeSettings, mode: 'scrolled' });
-  if (tail) positionTail(item);
+function createStrip(paths: string[], tail: boolean): Strip {
+  const box = document.createElement('div');
+  box.className = tail ? 'yy-continuous-preview yy-continuous-preview-prev' : 'yy-continuous-preview';
+  box.setAttribute('aria-hidden', 'true');
+  const strip: Strip = { tail, paths: paths.slice(), box, slices: [] };
+  mountSlice(strip, 0);
+  return strip;
 }
 
-function positionTail(item: Preview): void {
-  const win = item.frame.contentWindow;
-  if (!win || !item.box.isConnected) return;
-  const height = win.document.body.getBoundingClientRect().height;
-  item.frame.style.transform = 'translateY(' + Math.max(0, window.innerHeight - height) + 'px)';
-  win.scrollTo(0, height);
+function layoutStrip(strip: Strip | null): void {
+  if (!strip || !strip.box.isConnected) return;
+  const H = viewportHeight();
+  let used = 0;
+  let keep = strip.slices.length;
+  let waiting = false;
+
+  for (let i = 0; i < strip.slices.length; i++) {
+    const slice = strip.slices[i];
+    const rem = Math.max(0, H - used);
+    if (rem <= 0) {
+      keep = i;
+      break;
+    }
+    if (!slice.loaded) {
+      slice.wrap.style.height = rem + 'px';
+      used = H;
+      keep = i + 1;
+      waiting = true;
+      break;
+    }
+    const win = slice.frame.contentWindow;
+    if (!win?.document.body) continue;
+    syncViewportVars(win.document);
+    const body = win.document.body;
+    const h = Math.max(0, body.getBoundingClientRect().height);
+    const sliceH = Math.min(rem, Math.ceil(h));
+    slice.wrap.style.height = sliceH + 'px';
+    if (strip.tail) {
+      win.scrollTo(0, h);
+      const bottom = body.getBoundingClientRect().bottom;
+      slice.frame.style.transform = 'translateY(' + (sliceH - bottom) + 'px)';
+    } else {
+      slice.frame.style.transform = '';
+      if (win.scrollY !== 0) win.scrollTo(0, 0);
+    }
+    used += sliceH;
+  }
+
+  while (strip.slices.length > keep) {
+    const extra = strip.slices.pop();
+    if (extra) destroySlice(extra);
+  }
+
+  if (!waiting && used < H - 1 && strip.slices.length < strip.paths.length) {
+    mountSlice(strip, strip.slices.length, H - used);
+  }
 }
 
 export function applySettings(settings: Settings): void {
   bridgeSettings = { ...bridgeSettings, ...settings };
-  syncPreview(previous, true);
-  syncPreview(next, false);
+  for (const strip of [previous, next]) {
+    if (!strip) continue;
+    for (const slice of strip.slices) syncSlice(slice);
+    layoutStrip(strip);
+  }
 }
 
-export function configure(content: HTMLElement, prevPath: string | null, nextPath: string | null): boolean {
-  if (isPreview || (prevPath === (previous?.path ?? null) && nextPath === (next?.path ?? null))) return false;
+export function configure(content: HTMLElement, prevSpec: NeighborSpec, nextSpec: NeighborSpec): boolean {
+  const prevPaths = normalizePaths(prevSpec);
+  const nextPaths = normalizePaths(nextSpec);
+  if (isPreview || (samePaths(prevPaths, previous?.paths ?? []) && samePaths(nextPaths, next?.paths ?? []))) {
+    return false;
+  }
   const offset = window.scrollY - start();
   const oldPrevious = previous;
   const oldNext = next;
-  if (prevPath !== (previous?.path ?? null)) {
-    previous?.box.remove();
-    previous = prevPath ? preview(prevPath, true) : null;
+  if (!samePaths(prevPaths, previous?.paths ?? [])) {
+    destroyStrip(previous);
+    previous = prevPaths.length ? createStrip(prevPaths, true) : null;
   }
-  if (nextPath !== (next?.path ?? null)) {
-    next?.box.remove();
-    next = nextPath ? preview(nextPath, false) : null;
+  if (!samePaths(nextPaths, next?.paths ?? [])) {
+    destroyStrip(next);
+    next = nextPaths.length ? createStrip(nextPaths, false) : null;
   }
   crossing = false;
   if (crossingReset) {
@@ -133,11 +293,14 @@ export function configure(content: HTMLElement, prevPath: string | null, nextPat
     document.documentElement.removeAttribute('data-yy-continuous');
   }
   window.scrollTo(0, start() + offset);
+  layoutStrip(previous);
+  layoutStrip(next);
   return true;
 }
 
 export function onResize(): void {
-  if (previous?.loaded) positionTail(previous);
+  layoutStrip(previous);
+  layoutStrip(next);
 }
 
 export function start(): number {
@@ -148,7 +311,7 @@ export function end(): number {
   return chapter ? start() + chapter.offsetHeight : document.scrollingElement?.scrollHeight ?? 0;
 }
 
-export function join(edge: 'start' | 'end', offset: number): void {
+export function join(edge: 'start' | 'end', offset: number, allowOverflow = false): number {
   crossing = true;
   touching = false;
   touchGlide = false;
@@ -162,16 +325,30 @@ export function join(edge: 'start' | 'end', offset: number): void {
   }
   const s = start();
   const e = end();
-  // Keep landed scrollY inside [s, e - 2] whenever adjacent previews exist so a short chapter
-  // or a 0-1px backward carry never immediately re-triggers the opposite continuousEdge.
-  const target =
-    edge === 'start'
-      ? next
-        ? Math.min(Math.max(s, e - 2), s + Math.max(0, offset))
-        : s + Math.max(0, offset)
-      : Math.max(s, e - Math.max(next ? 2 : 0, offset));
+  const carry = Math.max(0, offset);
+  let target: number;
+  let overflow = 0;
+  if (edge === 'start') {
+    if (next && allowOverflow && e > s && s + carry > e - 2) {
+      target = Math.max(s, e - 2);
+      overflow = Math.round(s + carry - e);
+    } else {
+      // Keep landed scrollY inside [s, e - 2] whenever adjacent previews exist so a short chapter
+      // or a 0-1px backward carry never immediately re-triggers the opposite continuousEdge.
+      target = next ? Math.min(Math.max(s, e - 2), s + carry) : s + carry;
+    }
+  } else {
+    const wanted = e - Math.max(next ? 2 : 0, carry);
+    if (previous && allowOverflow && e > s && wanted < s) {
+      target = Math.max(0, wanted);
+      overflow = Math.round(s - target);
+    } else {
+      target = Math.max(s, wanted);
+    }
+  }
   window.scrollTo(0, target);
   requestAnimationFrame(() => { crossing = false; });
+  return overflow;
 }
 
 export function onSettle(): void {
@@ -186,7 +363,9 @@ export function onScroll(): void {
   if (!chapter || crossing) return;
   lastScrollAt = performance.now();
   const y = window.scrollY;
-  const forward = !!next && y >= end() - 1;
+  const maxY = (document.scrollingElement?.scrollHeight ?? 0) - window.innerHeight;
+  const forwardEdge = next && maxY > start() ? Math.min(end(), maxY) : end();
+  const forward = !!next && y >= forwardEdge - 1;
   // On touch screens, keep dragging/gliding smoothly into the previous preview while the finger
   // or momentum is active, and hand off seamlessly once settled or at the top of the preview.
   const backward = !!previous && y < start() - 1 && (!(touching || touchGlide) || y <= 1);
@@ -197,5 +376,9 @@ export function onScroll(): void {
     crossing = false;
     crossingReset = 0;
   }, 350);
-  post({ type: 'continuousEdge', deltaY: forward ? 1 : -1, offset: Math.max(0, Math.round(forward ? y - end() : start() - y)) });
+  post({
+    type: 'continuousEdge',
+    deltaY: forward ? 1 : -1,
+    offset: Math.max(0, Math.round(forward ? y - forwardEdge : start() - y)),
+  });
 }

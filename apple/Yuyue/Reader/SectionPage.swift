@@ -412,7 +412,7 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
             } else {
                 return respond(task, url, status: 404)
             }
-            return respond(task, url, data: data, mime: name.hasSuffix(".css") ? "text/css" : "text/javascript")
+            return respond(task, url, data: data, mime: name.hasSuffix(".css") ? "text/css" : "text/javascript", cacheable: true)
         }
         switch core.serve(path: path, geometry: geometry()) {
         case .html(let body):
@@ -432,12 +432,12 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
             respond(task, url, data: Data(html.utf8), mime: "text/html; charset=utf-8")
         case .file(let file, let mime):
             if let data = try? Data(contentsOf: URL(filePath: file), options: .mappedIfSafe) {
-                respond(task, url, data: data, mime: mime)
+                respond(task, url, data: data, mime: mime, cacheable: true)
             } else {
                 respond(task, url, status: 404)
             }
         case .bytes(let data, let mime):
-            respond(task, url, data: data, mime: mime)
+            respond(task, url, data: data, mime: mime, cacheable: true)
         case .notFound:
             respond(task, url, status: 404)
         }
@@ -445,8 +445,9 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
 
-    private func respond(_ task: any WKURLSchemeTask, _ url: URL, status: Int = 200, data: Data = Data(), mime: String = "text/plain") {
-        let headers = ["Content-Type": mime, "Content-Length": String(data.count), "Cache-Control": "no-store"]
+    private func respond(_ task: any WKURLSchemeTask, _ url: URL, status: Int = 200, data: Data = Data(), mime: String = "text/plain", cacheable: Bool = false) {
+        let cache = (cacheable && status == 200) ? "private, max-age=3600" : "no-store"
+        let headers = ["Content-Type": mime, "Content-Length": String(data.count), "Cache-Control": cache]
         guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers) else { return }
         task.didReceive(response)
         task.didReceive(data)

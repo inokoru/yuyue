@@ -247,10 +247,26 @@ public sealed class ReaderPagerHost : IDisposable
         });
     }
 
+    private List<uint> CollectNeighborChain(uint section, bool forward, int limit = 3)
+    {
+        var list = new List<uint>(limit);
+        uint cursor = section;
+        for (int i = 0; i < limit; i++)
+        {
+            uint? step = forward
+                ? _library.NextSection(_bookId, cursor)
+                : _library.PreviousSection(_bookId, cursor);
+            if (step is not uint next || next == cursor) break;
+            list.Add(next);
+            cursor = next;
+        }
+        return list;
+    }
+
     private Task ConfigureContinuousNeighborsAsync(ReaderWebViewHost host, uint section)
     {
-        uint? previous = _library.PreviousSection(_bookId, section);
-        uint? next = _library.NextSection(_bookId, section);
+        var previous = CollectNeighborChain(section, forward: false);
+        var next = CollectNeighborChain(section, forward: true);
         return host.SetContinuousNeighborsAsync(previous, next);
     }
 

@@ -1364,9 +1364,11 @@ extension ReaderModel: ReaderPagerDelegate {
         if section != current.section {
             flushReadCoverage()
             tick()
-            // A chapter too short to scroll could not bring the capsule back.
+            // Only force bars back when the new chapter cannot scroll continuously.
             #if os(iOS)
-            self.pager(pager, barsAway: false)
+            if settings.mode != .scrolled || !pager.hasAnyContinuousNeighbor {
+                self.pager(pager, barsAway: false)
+            }
             #endif
         }
         section = current.section

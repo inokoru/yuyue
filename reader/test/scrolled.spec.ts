@@ -130,6 +130,98 @@ test('continuous backward touch drag defers handoff until release and join(end, 
   expect(await waitMessages(page, 'continuousEdge')).toEqual([expect.objectContaining({ deltaY: -1, offset: 220 })]);
 });
 
+test('continuous preview chains following and preceding chapters when a divider section is shorter than the viewport', async ({ page }) => {
+  const shortDoc = `<!DOCTYPE html>
+<html lang="zh-CN" data-yy-paper="kami" data-yy-mode="scrolled" data-yy-paging="native" data-yy-justify="auto" data-yy-indent="auto" data-yy-compress="1" data-yy-motion="full" style="--yy-fs:18px;--yy-margin:24px;--yy-top:56px;--yy-bottom:88px;--yy-cols:1">
+<head><meta charset="utf-8"><link rel="stylesheet" href="/app/reader.css"></head>
+<body>
+<main id="yy-content" class="yy-section" data-section="99"><h1><span class="s" data-s="0">第三回</span></h1><div class="yy-meta">读 1 分钟 · 听 1 分钟</div></main>
+<script src="/app/reader.js"></script>
+</body></html>`;
+
+  await page.route('**/book/pride/s/99.html*', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: shortDoc }),
+  );
+
+  // 1) Forward and backward preview chaining across a short divider section.
+  await open(page, 'pride/s/3.html?mode=scrolled');
+  await page.evaluate(() =>
+    window.yy.setContinuousNeighbors(
+      ['99.html?yy-preview=1', '4.html?yy-preview=1'],
+      ['99.html?yy-preview=1', '4.html?yy-preview=1'],
+    ),
+  );
+
+  const prevSlices = page.locator('.yy-continuous-preview-prev .yy-continuous-slice iframe');
+  const nextSlices = page.locator('.yy-continuous-preview:not(.yy-continuous-preview-prev) .yy-continuous-slice iframe');
+  await expect(prevSlices).toHaveCount(2);
+  await expect(nextSlices).toHaveCount(2);
+  await expect(prevSlices.nth(0)).toHaveAttribute('data-yy-shown', '1');
+  await expect(prevSlices.nth(1)).toHaveAttribute('data-yy-shown', '1');
+  await expect(nextSlices.nth(0)).toHaveAttribute('data-yy-shown', '1');
+  await expect(nextSlices.nth(1)).toHaveAttribute('data-yy-shown', '1');
+
+  const geometry = await page.evaluate(() => {
+    const H = Math.floor(window.innerHeight);
+    const prevBox = document.querySelector('.yy-continuous-preview-prev') as HTMLElement;
+    const nextBox = document.querySelector('.yy-continuous-preview:not(.yy-continuous-preview-prev)') as HTMLElement;
+    const chapter = document.getElementById('yy-continuous-chapter') as HTMLElement;
+    const pWraps = Array.from(prevBox.querySelectorAll('.yy-continuous-slice')) as HTMLElement[];
+    const nWraps = Array.from(nextBox.querySelectorAll('.yy-continuous-slice')) as HTMLElement[];
+    return {
+      H,
+      prevHeights: pWraps.map((w) => w.getBoundingClientRect().height),
+      nextHeights: nWraps.map((w) => w.getBoundingClientRect().height),
+      prevSeamGap: Math.abs(pWraps[pWraps.length - 1].getBoundingClientRect().bottom - chapter.getBoundingClientRect().top),
+      nextSeamGap: Math.abs(nWraps[0].getBoundingClientRect().top - chapter.getBoundingClientRect().bottom),
+      nextChainGap: Math.abs(nWraps[1].getBoundingClientRect().top - nWraps[0].getBoundingClientRect().bottom),
+      prevChainGap: Math.abs(pWraps[1].getBoundingClientRect().top - pWraps[0].getBoundingClientRect().bottom),
+    };
+  });
+  expect(geometry.nextHeights[0]).toBeGreaterThan(150);
+  expect(geometry.nextHeights[0]).toBeLessThan(geometry.H);
+  expect(geometry.nextHeights[0] + geometry.nextHeights[1]).toBe(geometry.H);
+  expect(geometry.prevHeights[0] + geometry.prevHeights[1]).toBe(geometry.H);
+  expect(geometry.prevSeamGap).toBeLessThan(1);
+  expect(geometry.nextSeamGap).toBeLessThan(1);
+  expect(geometry.nextChainGap).toBeLessThan(1);
+  expect(geometry.prevChainGap).toBeLessThan(1);
+
+  // 2) Tall immediate neighbors do NOT eagerly mount secondary preview iframes.
+  await page.evaluate(() =>
+    window.yy.setContinuousNeighbors(
+      ['4.html?yy-preview=1', '99.html?yy-preview=1'],
+      ['4.html?yy-preview=1', '99.html?yy-preview=1'],
+    ),
+  );
+  await expect(prevSlices.first()).toHaveAttribute('data-yy-shown', '1');
+  await expect(nextSlices.first()).toHaveAttribute('data-yy-shown', '1');
+  await expect(prevSlices).toHaveCount(1);
+  await expect(nextSlices).toHaveCount(1);
+
+  // 3) Active short chapter with explicit continuous carry reports overflow instead of snapping back.
+  await open(page, 'pride/s/99.html?mode=scrolled');
+  await page.evaluate(() => window.yy.setContinuousNeighbors(['3.html?yy-preview=1'], ['4.html?yy-preview=1']));
+  await expect(page.locator('.yy-continuous-preview iframe').last()).toHaveAttribute('data-yy-shown', '1');
+
+  const noCarry = await page.evaluate(() => {
+    const ch = document.getElementById('yy-continuous-chapter') as HTMLElement;
+    const overflow = window.yy.scrollToSectionEdge('end');
+    return { overflow, y: window.scrollY, start: ch.offsetTop, height: ch.offsetHeight };
+  });
+  expect(noCarry.overflow).toBe(0);
+  expect(noCarry.y).toBe(noCarry.start);
+
+  const carryBack = await page.evaluate(() => {
+    const ch = document.getElementById('yy-continuous-chapter') as HTMLElement;
+    const carry = ch.offsetHeight + 120;
+    const overflow = window.yy.scrollToSectionEdge('end', carry);
+    return { overflow, y: window.scrollY, expectedY: ch.offsetTop - 120 };
+  });
+  expect(carryBack.overflow).toBe(120);
+  expect(Math.abs(carryBack.y - carryBack.expectedY)).toBeLessThan(2);
+});
+
 test('scrolled TOC targets resolve named and encoded anchors in the current chapter', async ({ page }) => {
   await open(page, 'pride/s/4.html?mode=scrolled');
   const hit = await page.evaluate(() => {

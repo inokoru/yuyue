@@ -19,6 +19,7 @@ import uniffi.yuyue_core.YuyueCore
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
 /** A place in the text: sentence and UTF-16 offset (reader contract §8). */
@@ -149,7 +150,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
             builtInZoomControls = false
             displayZoomControls = false
             mediaPlaybackRequiresUserGesture = false
-            cacheMode = WebSettings.LOAD_NO_CACHE
+            cacheMode = WebSettings.LOAD_DEFAULT
             textZoom = 100
         }
         webView.isHorizontalScrollBarEnabled = false
@@ -274,7 +275,10 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
                 val name = path.removePrefix("/app/")
                 if (name.contains("..")) return notFound()
                 return runCatching {
-                    WebResourceResponse(if (name.endsWith(".css")) "text/css" else "text/javascript", "utf-8", view.context.assets.open(name))
+                    val bytes = appAssetCache.getOrPut(name) {
+                        view.context.assets.open(name).use { it.readBytes() }
+                    }
+                    WebResourceResponse(if (name.endsWith(".css")) "text/css" else "text/javascript", "utf-8", ByteArrayInputStream(bytes)).noStore()
                 }.getOrElse { notFound() }
             }
             return when (val served = runCatching { core.serve(path, geometry()) }.getOrElse { Served.NotFound }) {
@@ -305,9 +309,9 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
                 }
                 is Served.File -> {
                     val f = File(served.path)
-                    if (f.isFile) WebResourceResponse(served.mime.substringBefore(';'), null, FileInputStream(f)) else notFound()
+                    if (f.isFile) WebResourceResponse(served.mime.substringBefore(';'), null, FileInputStream(f)).cacheable() else notFound()
                 }
-                is Served.Bytes -> WebResourceResponse(served.mime.substringBefore(';'), null, ByteArrayInputStream(served.data))
+                is Served.Bytes -> WebResourceResponse(served.mime.substringBefore(';'), null, ByteArrayInputStream(served.data)).cacheable()
                 Served.NotFound -> notFound()
             }
         }
@@ -319,6 +323,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
     companion object {
         const val HOST = "appassets.androidplatform.net"
         const val ORIGIN = "https://$HOST"
+        private val appAssetCache = ConcurrentHashMap<String, ByteArray>()
 
         private fun notFound() = WebResourceResponse("text/plain", "utf-8", 404, "Not Found", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(ByteArray(0)))
 
@@ -326,6 +331,8 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
         private fun blocked() = WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
         private fun WebResourceResponse.noStore() = apply { responseHeaders = mapOf("Cache-Control" to "no-store") }
+
+        private fun WebResourceResponse.cacheable() = apply { responseHeaders = mapOf("Cache-Control" to "private, max-age=3600") }
     }
 }
 

@@ -101,58 +101,186 @@
     window.addEventListener("touchend", endTouch, { passive: true });
     window.addEventListener("touchcancel", endTouch, { passive: true });
   }
-  function preview(path, tail) {
-    const box = document.createElement("div");
-    box.className = "yy-continuous-preview";
-    box.setAttribute("aria-hidden", "true");
+  function normalizePaths(spec) {
+    if (typeof spec === "string") return spec ? [spec] : [];
+    if (Array.isArray(spec)) return spec.filter((p) => typeof p === "string" && p.length > 0);
+    return [];
+  }
+  function samePaths(a, b) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function viewportWidth() {
+    return Math.max(1, Math.floor(window.innerWidth));
+  }
+  function viewportHeight() {
+    return Math.max(1, Math.floor(window.innerHeight));
+  }
+  function syncViewportVars(doc) {
+    const root3 = doc.documentElement;
+    const pw = viewportWidth() + "px";
+    const ph = viewportHeight() + "px";
+    if (root3.style.getPropertyValue("--yy-pw") !== pw) root3.style.setProperty("--yy-pw", pw);
+    if (root3.style.getPropertyValue("--yy-ph") !== ph) root3.style.setProperty("--yy-ph", ph);
+  }
+  function waitPreviewFonts(doc, done) {
+    const fonts2 = doc == null ? void 0 : doc.fonts;
+    if (!fonts2 || !fonts2.ready) {
+      done();
+      return;
+    }
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      done();
+    };
+    fonts2.ready.then(finish, finish);
+    const t0 = Date.now();
+    const poll = () => {
+      if (finished) return;
+      if (fonts2.status === "loaded" || Date.now() - t0 >= 1500) finish();
+      else window.setTimeout(poll, 20);
+    };
+    window.setTimeout(poll, 0);
+  }
+  function syncSlice(slice) {
+    if (!slice.loaded) return;
+    const win = slice.frame.contentWindow;
+    if (!(win == null ? void 0 : win.yy)) return;
+    syncViewportVars(win.document);
+    win.yy.applySettings(__spreadProps(__spreadValues({}, bridgeSettings), { mode: "scrolled" }));
+  }
+  function revealReady(strip) {
+    for (const slice of strip.slices) {
+      if (!slice.fontsDone) break;
+      slice.frame.setAttribute("data-yy-shown", "1");
+    }
+  }
+  function destroySlice(slice) {
+    var _a;
+    (_a = slice.observer) == null ? void 0 : _a.disconnect();
+    slice.observer = null;
+    slice.wrap.remove();
+  }
+  function destroyStrip(strip) {
+    if (!strip) return;
+    for (const slice of strip.slices) destroySlice(slice);
+    strip.slices = [];
+    strip.box.remove();
+  }
+  function mountSlice(strip, index, initialHeightPx) {
+    const path = strip.paths[index];
+    if (!path) return;
+    const wrap = document.createElement("div");
+    wrap.className = "yy-continuous-slice";
+    wrap.style.height = initialHeightPx != null ? Math.max(0, initialHeightPx) + "px" : "100%";
     const frame = document.createElement("iframe");
     frame.tabIndex = -1;
     frame.src = path;
-    box.append(frame);
-    const item = { path, box, frame, loaded: false };
+    wrap.append(frame);
+    if (strip.tail) strip.box.prepend(wrap);
+    else strip.box.append(wrap);
+    const slice = { path, wrap, frame, loaded: false, fontsDone: false, observer: null };
+    strip.slices.push(slice);
     frame.addEventListener("load", () => {
-      var _a;
-      item.loaded = !!((_a = frame.contentWindow) == null ? void 0 : _a.yy);
-      syncPreview(item, tail);
-      if (tail && item.loaded && frame.contentDocument) {
-        const observer = new ResizeObserver(() => positionTail(item));
+      var _a, _b;
+      if (!slice.wrap.isConnected) return;
+      slice.loaded = !!((_a = frame.contentWindow) == null ? void 0 : _a.yy);
+      syncSlice(slice);
+      if (slice.loaded && ((_b = frame.contentDocument) == null ? void 0 : _b.body)) {
+        const observer = new ResizeObserver(() => layoutStrip(strip));
         observer.observe(frame.contentDocument.body);
+        slice.observer = observer;
       }
+      layoutStrip(strip);
+      waitPreviewFonts(frame.contentDocument, () => {
+        if (!slice.wrap.isConnected) return;
+        slice.fontsDone = true;
+        layoutStrip(strip);
+        revealReady(strip);
+      });
     });
-    return item;
   }
-  function syncPreview(item, tail) {
-    if (!(item == null ? void 0 : item.loaded)) return;
-    const win = item.frame.contentWindow;
-    if (!(win == null ? void 0 : win.yy)) return;
-    win.yy.applySettings(__spreadProps(__spreadValues({}, bridgeSettings), { mode: "scrolled" }));
-    if (tail) positionTail(item);
+  function createStrip(paths, tail) {
+    const box = document.createElement("div");
+    box.className = tail ? "yy-continuous-preview yy-continuous-preview-prev" : "yy-continuous-preview";
+    box.setAttribute("aria-hidden", "true");
+    const strip = { tail, paths: paths.slice(), box, slices: [] };
+    mountSlice(strip, 0);
+    return strip;
   }
-  function positionTail(item) {
-    const win = item.frame.contentWindow;
-    if (!win || !item.box.isConnected) return;
-    const height = win.document.body.getBoundingClientRect().height;
-    item.frame.style.transform = "translateY(" + Math.max(0, window.innerHeight - height) + "px)";
-    win.scrollTo(0, height);
+  function layoutStrip(strip) {
+    if (!strip || !strip.box.isConnected) return;
+    const H = viewportHeight();
+    let used = 0;
+    let keep = strip.slices.length;
+    let waiting = false;
+    for (let i = 0; i < strip.slices.length; i++) {
+      const slice = strip.slices[i];
+      const rem = Math.max(0, H - used);
+      if (rem <= 0) {
+        keep = i;
+        break;
+      }
+      if (!slice.loaded) {
+        slice.wrap.style.height = rem + "px";
+        used = H;
+        keep = i + 1;
+        waiting = true;
+        break;
+      }
+      const win = slice.frame.contentWindow;
+      if (!(win == null ? void 0 : win.document.body)) continue;
+      syncViewportVars(win.document);
+      const body = win.document.body;
+      const h = Math.max(0, body.getBoundingClientRect().height);
+      const sliceH = Math.min(rem, Math.ceil(h));
+      slice.wrap.style.height = sliceH + "px";
+      if (strip.tail) {
+        win.scrollTo(0, h);
+        const bottom = body.getBoundingClientRect().bottom;
+        slice.frame.style.transform = "translateY(" + (sliceH - bottom) + "px)";
+      } else {
+        slice.frame.style.transform = "";
+        if (win.scrollY !== 0) win.scrollTo(0, 0);
+      }
+      used += sliceH;
+    }
+    while (strip.slices.length > keep) {
+      const extra = strip.slices.pop();
+      if (extra) destroySlice(extra);
+    }
+    if (!waiting && used < H - 1 && strip.slices.length < strip.paths.length) {
+      mountSlice(strip, strip.slices.length, H - used);
+    }
   }
   function applySettings(settings) {
     bridgeSettings = __spreadValues(__spreadValues({}, bridgeSettings), settings);
-    syncPreview(previous, true);
-    syncPreview(next, false);
+    for (const strip of [previous, next]) {
+      if (!strip) continue;
+      for (const slice of strip.slices) syncSlice(slice);
+      layoutStrip(strip);
+    }
   }
-  function configure(content5, prevPath, nextPath) {
+  function configure(content5, prevSpec, nextSpec) {
     var _a, _b, _c, _d;
-    if (isPreview || prevPath === ((_a = previous == null ? void 0 : previous.path) != null ? _a : null) && nextPath === ((_b = next == null ? void 0 : next.path) != null ? _b : null)) return false;
+    const prevPaths = normalizePaths(prevSpec);
+    const nextPaths = normalizePaths(nextSpec);
+    if (isPreview || samePaths(prevPaths, (_a = previous == null ? void 0 : previous.paths) != null ? _a : []) && samePaths(nextPaths, (_b = next == null ? void 0 : next.paths) != null ? _b : [])) {
+      return false;
+    }
     const offset = window.scrollY - start();
     const oldPrevious = previous;
     const oldNext = next;
-    if (prevPath !== ((_c = previous == null ? void 0 : previous.path) != null ? _c : null)) {
-      previous == null ? void 0 : previous.box.remove();
-      previous = prevPath ? preview(prevPath, true) : null;
+    if (!samePaths(prevPaths, (_c = previous == null ? void 0 : previous.paths) != null ? _c : [])) {
+      destroyStrip(previous);
+      previous = prevPaths.length ? createStrip(prevPaths, true) : null;
     }
-    if (nextPath !== ((_d = next == null ? void 0 : next.path) != null ? _d : null)) {
-      next == null ? void 0 : next.box.remove();
-      next = nextPath ? preview(nextPath, false) : null;
+    if (!samePaths(nextPaths, (_d = next == null ? void 0 : next.paths) != null ? _d : [])) {
+      destroyStrip(next);
+      next = nextPaths.length ? createStrip(nextPaths, false) : null;
     }
     crossing = false;
     if (crossingReset) {
@@ -177,10 +305,13 @@
       document.documentElement.removeAttribute("data-yy-continuous");
     }
     window.scrollTo(0, start() + offset);
+    layoutStrip(previous);
+    layoutStrip(next);
     return true;
   }
   function onResize() {
-    if (previous == null ? void 0 : previous.loaded) positionTail(previous);
+    layoutStrip(previous);
+    layoutStrip(next);
   }
   function start() {
     return chapter ? chapter.offsetTop : 0;
@@ -189,7 +320,7 @@
     var _a, _b;
     return chapter ? start() + chapter.offsetHeight : (_b = (_a = document.scrollingElement) == null ? void 0 : _a.scrollHeight) != null ? _b : 0;
   }
-  function join(edge, offset) {
+  function join(edge, offset, allowOverflow = false) {
     crossing = true;
     touching = false;
     touchGlide = false;
@@ -203,11 +334,30 @@
     }
     const s = start();
     const e = end();
-    const target = edge === "start" ? next ? Math.min(Math.max(s, e - 2), s + Math.max(0, offset)) : s + Math.max(0, offset) : Math.max(s, e - Math.max(next ? 2 : 0, offset));
+    const carry = Math.max(0, offset);
+    let target;
+    let overflow = 0;
+    if (edge === "start") {
+      if (next && allowOverflow && e > s && s + carry > e - 2) {
+        target = Math.max(s, e - 2);
+        overflow = Math.round(s + carry - e);
+      } else {
+        target = next ? Math.min(Math.max(s, e - 2), s + carry) : s + carry;
+      }
+    } else {
+      const wanted = e - Math.max(next ? 2 : 0, carry);
+      if (previous && allowOverflow && e > s && wanted < s) {
+        target = Math.max(0, wanted);
+        overflow = Math.round(s - target);
+      } else {
+        target = Math.max(s, wanted);
+      }
+    }
     window.scrollTo(0, target);
     requestAnimationFrame(() => {
       crossing = false;
     });
+    return overflow;
   }
   function onSettle() {
     if (touching) return;
@@ -217,10 +367,13 @@
     }
   }
   function onScroll() {
+    var _a, _b;
     if (!chapter || crossing) return;
     lastScrollAt = performance.now();
     const y = window.scrollY;
-    const forward = !!next && y >= end() - 1;
+    const maxY2 = ((_b = (_a = document.scrollingElement) == null ? void 0 : _a.scrollHeight) != null ? _b : 0) - window.innerHeight;
+    const forwardEdge = next && maxY2 > start() ? Math.min(end(), maxY2) : end();
+    const forward = !!next && y >= forwardEdge - 1;
     const backward = !!previous && y < start() - 1 && (!(touching || touchGlide) || y <= 1);
     if (!forward && !backward) return;
     crossing = true;
@@ -229,7 +382,11 @@
       crossing = false;
       crossingReset = 0;
     }, 350);
-    post({ type: "continuousEdge", deltaY: forward ? 1 : -1, offset: Math.max(0, Math.round(forward ? y - end() : start() - y)) });
+    post({
+      type: "continuousEdge",
+      deltaY: forward ? 1 : -1,
+      offset: Math.max(0, Math.round(forward ? y - forwardEdge : start() - y))
+    });
   }
 
   // src/layout.ts
@@ -1228,7 +1385,6 @@
         r.el.classList.add("yy-w");
       }
     }
-    decorateMeta(content5);
   }
   function findTitle(content5, blocks) {
     const meta = content5.querySelector(".yy-meta");
@@ -1252,36 +1408,6 @@
       const e = n;
       if (e.nodeName === "BR") e.classList.add("yy-hide");
       else if ((e.textContent || "").trim() || e.querySelector("img,svg,video")) return;
-    }
-  }
-  function decorateMeta(content5) {
-    const metas = content5.querySelectorAll(".yy-meta");
-    for (let i = 0; i < metas.length; i++) {
-      const m = metas[i];
-      const kind = (t) => /^(读|讀|read)/i.test(t) ? "yy-rd" : /^(听|聽|listen)/i.test(t) ? "yy-ls" : null;
-      if (m.children.length) {
-        for (let k = 0; k < m.children.length; k++) {
-          const ch = m.children[k];
-          const cls = kind((ch.textContent || "").trim());
-          if (cls) ch.classList.add(cls);
-        }
-        continue;
-      }
-      const parts = (m.textContent || "").split(/\s*[·・•]\s*/).filter((p) => p.trim());
-      if (parts.length < 1) continue;
-      m.textContent = "";
-      parts.forEach((p, k) => {
-        if (k) {
-          const dot = document.createElement("span");
-          dot.textContent = "\xB7";
-          m.appendChild(dot);
-        }
-        const span = document.createElement("span");
-        span.textContent = p.trim();
-        const cls = kind(p.trim());
-        if (cls) span.className = cls;
-        m.appendChild(span);
-      });
     }
   }
 
@@ -4561,12 +4687,13 @@
       if (mode() === "paginated") {
         pinnedToStart = edge === "start";
         navigated(scrollToPage(edge === "start" ? 0 : state.pageCount - 1, false));
-        return;
+        return 0;
       }
       clearTarget();
       pinnedToStart = edge === "start" && !(carry && carry > 1);
-      join(edge, carry != null ? carry : edge === "end" ? window.innerHeight : 0);
+      const overflow = join(edge, carry != null ? carry : edge === "end" ? window.innerHeight : 0, carry != null);
       navigated(void 0);
+      return overflow;
     },
     currentSentence() {
       return firstVisibleSentence();
@@ -4803,7 +4930,10 @@
     if (isPreview) {
       applyToRoot({ mode: "scrolled" });
       fitCompression(content4);
-      root2.setAttribute("data-yy-ready", "");
+      fontsReady().then(() => {
+        fitCompression(content4);
+        root2.setAttribute("data-yy-ready", "");
+      });
       return;
     }
     initLayout(content4);

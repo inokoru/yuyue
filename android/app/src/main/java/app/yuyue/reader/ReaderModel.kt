@@ -1533,8 +1533,10 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         if (section != cur.section) {
             flushReadCoverage()
             tick()
-            // A chapter too short to scroll could not bring the capsule back.
-            barsAway(false)
+            // Only force bars back when the new chapter cannot scroll continuously.
+            if (settings.mode != LayoutMode.SCROLLED || !pager.hasAnyContinuousNeighbor) {
+                barsAway(false)
+            }
             if (isDramaActive()) {
                 val sec = (cur.section ?: 0).coerceAtLeast(0).toUInt()
                 library.scope.launch {

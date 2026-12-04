@@ -372,34 +372,35 @@ final class ReaderPager: PlatformView {
         for slot in slots { join(slot) }
     }
 
+    private func continuousNeighborChain(from section: UInt32, forward: Bool, limit: Int = 3) -> [String] {
+        var urls: [String] = []
+        var cursor = section
+        for _ in 0..<limit {
+            let step = forward
+                ? (try? core.nextSection(bookId: bookID, section: cursor, speech: false))
+                : (try? core.previousSection(bookId: bookID, section: cursor, speech: false))
+            guard let nextSec = step, nextSec != cursor else { break }
+            urls.append("\(nextSec).html?yy-preview=1")
+            cursor = nextSec
+        }
+        return urls
+    }
+
     private func syncContinuousNeighbors(for page: SectionPage) {
         guard page.isReady, let section = page.section else { return }
         guard mode == .scrolled else {
             page.call("yy.setContinuousNeighbors(null, null)")
             return
         }
-        let curSection = current?.section
-        let prevSec: UInt32?
-        let nextSec: UInt32?
-        if page === current {
-            prevSec = try? core.previousSection(bookId: bookID, section: section, speech: false)
-            nextSec = try? core.nextSection(bookId: bookID, section: section, speech: false)
-        } else if let i = slots.firstIndex(where: { $0 === page }),
-                  let c = slots.firstIndex(where: { $0 === current }) {
-            if i < c {
-                prevSec = nil
-                nextSec = curSection
-            } else {
-                prevSec = curSection
-                nextSec = nil
-            }
-        } else {
-            prevSec = nil
-            nextSec = nil
-        }
-        let pArg: Any = prevSec.map { "\($0).html?yy-preview=1" } ?? NSNull()
-        let nArg: Any = nextSec.map { "\($0).html?yy-preview=1" } ?? NSNull()
+        let prevChain = continuousNeighborChain(from: section, forward: false)
+        let nextChain = continuousNeighborChain(from: section, forward: true)
+        let pArg: Any = prevChain.isEmpty ? NSNull() : prevChain
+        let nArg: Any = nextChain.isEmpty ? NSNull() : nextChain
         page.call("yy.setContinuousNeighbors(p, n)", ["p": pArg, "n": nArg])
+    }
+
+    var hasAnyContinuousNeighbor: Bool {
+        hasContinuousNeighbor(for: .previous) || hasContinuousNeighbor(for: .next)
     }
 
     private func hasContinuousNeighbor(for edge: PullEdge) -> Bool {
@@ -431,11 +432,13 @@ final class ReaderPager: PlatformView {
         let edge = forward ? "start" : "end"
         Task { [weak self] in
             guard let self else { return }
-            defer { self.continuousSwitching = false }
-            _ = await target.ask("yy.scrollToSectionEdge(e, c)", ["e": edge, "c": carry])
+            let overflow = (await target.ask("yy.scrollToSectionEdge(e, c)", ["e": edge, "c": carry]) as? Int) ?? 0
             guard self.current === cur, self.mode == .scrolled,
                   let idx = self.slots.firstIndex(where: { $0 === target })
-            else { return }
+            else {
+                self.continuousSwitching = false
+                return
+            }
             #if os(iOS)
             let oldScroll = cur.webView.scrollView
             oldScroll.panGestureRecognizer.isEnabled = false
@@ -444,6 +447,8 @@ final class ReaderPager: PlatformView {
             self.arranging = true
             self.outer.contentOffset = CGPoint(x: CGFloat(idx) * self.bounds.width, y: 0)
             self.arranging = false
+            self.barsLastY = target.webView.scrollView.contentOffset.y
+            self.barsTravel = 0
             self.loadNeighbours()
             self.moved()
             #else
@@ -452,6 +457,10 @@ final class ReaderPager: PlatformView {
             self.loadNeighbours()
             self.moved()
             #endif
+            self.continuousSwitching = false
+            if overflow > 0 {
+                self.handleContinuousEdge(forward: forward, carry: Double(overflow))
+            }
         }
     }
 
@@ -2118,6 +2127,7 @@ extension ReaderPager: UIScrollViewDelegate {
         barsTravel = 0
         delegate?.pagerTurnedByHand(self)
         if mode == .scrolled, scrollView === current?.webView.scrollView {
+            pendingContinuousEdge = nil
             pullEdge = nil
             pullArmed = false
             hidePullCue(animated: false)
@@ -2136,7 +2146,9 @@ extension ReaderPager: UIScrollViewDelegate {
         let y = scroll.contentOffset.y
         let moved = y - barsLastY
         barsLastY = y
-        if y <= 0 || y >= scroll.contentSize.height - scroll.bounds.height - 1 {
+        let atBookStart = y <= 0 && !hasContinuousNeighbor(for: .previous)
+        let atBookEnd = y >= scroll.contentSize.height - scroll.bounds.height - 1 && !hasContinuousNeighbor(for: .next)
+        if atBookStart || atBookEnd {
             barsTravel = 0
             delegate?.pager(self, barsAway: false)
             return
@@ -2241,6 +2253,8 @@ extension ReaderPager: UIScrollViewDelegate {
         guard animated, !reduceMotion, bounds.height > 0 else {
             csv.isScrollEnabled = !(mode == .paginated && holding)
             self.current = target
+            self.barsLastY = target.webView.scrollView.contentOffset.y
+            self.barsTravel = 0
             loadNeighbours()
             moved()
             return
@@ -2269,6 +2283,8 @@ extension ReaderPager: UIScrollViewDelegate {
             self.verticalTransitioning = false
             guard self.current === current else { return }
             self.current = target
+            self.barsLastY = target.webView.scrollView.contentOffset.y
+            self.barsTravel = 0
             self.loadNeighbours()
             self.moved()
         }

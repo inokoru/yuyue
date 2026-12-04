@@ -409,6 +409,25 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         render()
     }
 
+    val hasAnyContinuousNeighbor: Boolean
+        get() {
+            if (mode != LayoutMode.SCROLLED) return false
+            val sec = current?.section ?: return false
+            return previous(sec) != null || next(sec) != null
+        }
+
+    private fun continuousNeighborChain(from: Int, forward: Boolean, limit: Int = 3): List<String> {
+        val urls = mutableListOf<String>()
+        var cursor = from
+        repeat(limit) {
+            val step = if (forward) next(cursor) else previous(cursor)
+            if (step == null || step == cursor) return urls
+            urls += "'$step.html?yy-preview=1'"
+            cursor = step
+        }
+        return urls
+    }
+
     private fun syncContinuousNeighbors(page: SectionPage) {
         if (!page.isReady) return
         val section = page.section ?: return
@@ -416,15 +435,10 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             page.call("yy.setContinuousNeighbors(null, null)")
             return
         }
-        val curSection = current?.section
-        val (prevSec, nextSec) = when {
-            page === current -> previous(section) to next(section)
-            page === previousSlot -> null to curSection
-            page === nextSlot -> curSection to null
-            else -> null to null
-        }
-        val pArg = prevSec?.let { "'$it.html?yy-preview=1'" } ?: "null"
-        val nArg = nextSec?.let { "'$it.html?yy-preview=1'" } ?: "null"
+        val prevChain = continuousNeighborChain(section, forward = false)
+        val nextChain = continuousNeighborChain(section, forward = true)
+        val pArg = if (prevChain.isEmpty()) "null" else "[${prevChain.joinToString(",")}]"
+        val nArg = if (nextChain.isEmpty()) "null" else "[${nextChain.joinToString(",")}]"
         page.call("yy.setContinuousNeighbors($pArg, $nArg)")
     }
 
@@ -440,8 +454,10 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         continuousSwitching = true
         val edge = if (forward) "start" else "end"
         scope.launch {
+            var overflow = 0
+            var swapped = false
             try {
-                target.ask("yy.scrollToSectionEdge('$edge', $carry), 0")
+                overflow = (target.ask("yy.scrollToSectionEdge('$edge', $carry)") as? Number)?.toInt() ?: 0
                 if (current !== cur || mode != LayoutMode.SCROLLED) return@launch
                 if (target !== (if (forward) nextSlot else previousSlot)) return@launch
                 cur.webView.cancelTouch()
@@ -450,11 +466,16 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 val last = maxOf(0, (target.layout?.pageCount ?: 1) - 1)
                 target.page = if (forward) 0 else last
                 position = target.page.toFloat()
+                barsTravel = 0
                 loadNeighbours()
                 render()
                 listener?.moved(this@ReaderPager)
+                swapped = true
             } finally {
                 continuousSwitching = false
+            }
+            if (swapped && overflow > 0) {
+                handleContinuousEdge(forward = forward, carry = overflow)
             }
         }
     }
@@ -486,7 +507,10 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     private fun trackBars(page: SectionPage, dy: Int) {
         if (mode != LayoutMode.SCROLLED || page !== current || verticalTransitioning) return
         val view = page.webView
-        if (!view.canScrollVertically(-1) || !view.canScrollVertically(1)) {
+        val sec = page.section
+        val atBookStart = !view.canScrollVertically(-1) && (sec == null || previous(sec) == null)
+        val atBookEnd = !view.canScrollVertically(1) && (sec == null || next(sec) == null)
+        if (atBookStart || atBookEnd) {
             barsTravel = 0
             listener?.barsAway(false)
             return
@@ -1240,6 +1264,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         if (mode != LayoutMode.PAGINATED) return false
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                pendingContinuousEdge = null
                 downX = e.x
                 downY = e.y
                 dragging = false
@@ -1281,6 +1306,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         if (verticalTransitioning) return true
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                pendingContinuousEdge = null
                 downX = e.x
                 downY = e.y
                 pulling = false

@@ -118,14 +118,16 @@ paper default in the reader CSS: `auto` or an absent variable means "use the pap
 | `scrollToSentence(s, animated)` | go to the page where sentence `s` starts (scrolled mode: bring it to the top third); returns the page |
 | `scrollToAnchor(id, animated)` | go to an element ID or named anchor and return the page, or `-1` when missing |
 | `currentPage()` / `currentSentence()` | active section's page index / first visible sentence index (or null) |
-| `setContinuousNeighbors(previous, next)` | Windows scrolled mode: mount previews from the adjacent section URLs, using null for a missing neighbor |
-| `scrollToSectionEdge(edge, carry?)` | go to the chapter's start or end. During a continuous handoff, keep `carry` CSS pixels of movement from the seam |
+| `setContinuousNeighbors(previous, next)` | scrolled mode: mount adjacent section previews from a URL or nearest-first URL array (lazily chaining past short sections), using `null` for a missing neighbor |
+| `scrollToSectionEdge(edge, carry?)` | go to the chapter's start or end. During a continuous handoff, keep `carry` CSS pixels of movement from the seam and return any remaining overflow pixels past a short chapter (`0` otherwise) |
 | `setActive(s, {durationMs, elapsedMs, playing})` | draw the ink line under sentence `s`; `s = null` clears it |
 | `setPlaying(playing)` | pause/resume the ink line |
 | `setMarks(list)` | draw the section's highlights (§8): `[{id, start: {s, o}, end: {s, o}, style, note}]` |
 | `setColorLayers(list)` | render rule-based text coloring layers from core's `section_color_layers`: `[{id, light, dark, bgLight, bgDark, style, priority, spans: [{start: {s, o}, end: {s, o}}]}]` using CSS Custom Highlights (`yy-cr-*`, priority ≤ 40 so read-aloud always wins) and non-interactive `<yy-cr-fills>` backdrop boxes (`style: 'tint'`), with zero DOM mutation of book text |
 | `setHits(query, current)` | mark every place `query` turns up; `current` (`{s, nth}`) gets the solid colour; returns the count. `null` clears |
 | `setSource(s)` | highlight the cited source sentence `s` jumped from Book Companion; `null` clears |
+| `setSourceSpan(start, end)` | highlight the exact `{s, o}` UTF-16 evidence span jumped from Book Companion and place the badge beside it; `null` clears |
+| `visibleTextRanges()` | return currently visible `{start: {s, o}, end: {s, o}}[]` UTF-16 text spans in the active section viewport (excluding hidden/preview DOM, `[data-yy-occluded="1"]` occluded overlays, `<rt>`/`<rp>`, `.yy-noteref`, `<yy-tr>`, and `data-yy-tr-mode="only"`) |
 | `setUi(ui)` | set reader UI language (`'zh'`, `'zh-Hant'`, or `'en'`) for reader-rendered labels |
 | `setLookup(on, translate = on)` / `setLooking(start, end)` | toggle word lookup and double-tap translation / highlight the currently looked-up word span |
 | `setFlag(first, last)` | audiobook alignment: draw an amber marker beside paragraphs spanning sentences `first..last` (`null` clears) |
@@ -150,8 +152,9 @@ payload fixtures in `fixtures/conformance/reader-messages.json`.
 
 | `type` | Fields | When |
 |---|---|---|
-| `ready` | `section`, `pageCount`, `pageWidth`, `pageHeight`, `sentencePages`, `pageFirstSentence` | first layout done (after fonts) |
+| `ready` | `section`, `pageCount`, `pageWidth`, `pageHeight`, `sentencePages`, `pageFirstSentence`, `layoutGeneration?` | first layout done (after fonts) |
 | `layout` | same as `ready` | any later re-layout (settings, resize, late images) |
+| `visibleTextRanges` | `section`, `layoutGeneration`, `spans` (`[{start: {s, o}, end: {s, o}}]`), `confirmed?` (`boolean`) | exact visible UTF-16 text spans in the active section viewport (excluding `[data-yy-occluded="1"]`); posted immediately as `confirmed: false` on ready/re-layout/page turn/settled scroll, and again with `confirmed: true` only after 1 second of uninterrupted foreground dwell (native shells record read coverage only when `confirmed === true`) |
 | `tap` | `x`, `y`, `width`, `height`, `sentence` (index or null), `link` (`{target, note?}` or `{external}` or null), `mark` (highlight id or null), `word` (`WordHit` or null) | a tap that was not part of a scroll |
 | `doubleTap` | `sentence` (index or null), `x`, `y` | double tap on a sentence (e.g. translate) |
 | `context` | `sentence`, `offset`, `x`, `y` | right-click / long-press before context menu opens |
