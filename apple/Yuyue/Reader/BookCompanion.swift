@@ -1,5 +1,4 @@
 import Foundation
-import NaturalLanguage
 import YuyueCore
 
 /// Selection or existing highlight carried along when opening 书伴 via 问, so an answer can be
@@ -18,19 +17,14 @@ nonisolated struct CompanionAnchor: Equatable, Sendable {
 @Observable
 final class BookCompanion {
     nonisolated enum Scope: String, Sendable {
-        /// 只用读过的部分.
+        /// 仅限已读（默认，防剧透）.
         case read
-        /// 问全书.
+        /// 这次查全书（单次授权，问完或取消即失效）.
+        case wholeOnce
+        /// 本书总是查全书（按书持久保存，随时可收回）.
         case whole
-    }
 
-    nonisolated enum QueryKind: Equatable, Sendable {
-        /// 总结本章: feed the current chapter's text in full reading order.
-        case chapter
-        /// 前情回顾 / 人物关系 / 梳理大纲: broader book coverage and structured length.
-        case broad
-        /// Specific question on a line, character or detail.
-        case focused
+        var isWhole: Bool { self == .whole || self == .wholeOnce }
     }
 
     struct Source: Codable, Equatable, Sendable {
@@ -40,6 +34,24 @@ final class BookCompanion {
         let page: Int?
         /// 问全书 only: past where the reader is, 没读到.
         var later: Bool? = nil
+        var evidenceID: String? = nil
+        var startSentence: UInt32? = nil
+        var startOffset: UInt32? = nil
+        var endSentence: UInt32? = nil
+        var endOffset: UInt32? = nil
+        var sectionLabel: String? = nil
+        var quoteText: String? = nil
+        var bookID: String? = nil
+        var bookTitle: String? = nil
+
+        nonisolated var textSpan: TextSpan? {
+            guard let s0 = startSentence, let o0 = startOffset, let s1 = endSentence, let o1 = endOffset else { return nil }
+            return TextSpan(
+                section: section,
+                start: TextPoint(sentence: s0, offset: o0),
+                end: TextPoint(sentence: s1, offset: o1)
+            )
+        }
     }
 
     struct SentExcerpt: Codable, Equatable, Sendable, Identifiable {
@@ -66,22 +78,54 @@ final class BookCompanion {
         let outputTokens: Int
         let estimated: Bool
         let excerpts: [SentExcerpt]
-        var fromLocalCache: Bool? = nil
+        var coveredRanges: String? = nil
+        var toolCallsUsed: Int? = nil
+        var coverageNote: String? = nil
+        var strictTextOnly: Bool? = nil
 
         var totalInputTokens: Int { inputTokens + cachedTokens }
     }
 
     struct Answer: Codable, Equatable {
-        /// With [n] where it leans on source n.
+        /// With `[e1]` (or legacy `[n]`) where it leans on verified evidence.
         let text: String
         let sources: [Int: Source]
         let label: String
-        /// The excerpts didn't have it: maybe later in the book.
-        let notYet: Bool
         /// Two questions to ask next, under the answer.
         var next: [String]? = nil
         /// Transparent snapshot of what context and tokens were used for this answer.
         var context: ContextInfo? = nil
+        /// True when ReadOnly turn encountered missing/future evidence and offers one-shot whole-book retry.
+        var offerWholeOnce: Bool? = nil
+        var coverageNote: String? = nil
+        var strictTextOnly: Bool? = nil
+    }
+
+    nonisolated struct ReferencedBook: Codable, Equatable, Hashable, Sendable, Identifiable {
+        let id: String
+        let title: String
+        let author: String?
+        let coverPath: String?
+        let progress: Double
+        let finished: Bool
+
+        init(summary: BookSummary) {
+            self.id = summary.id
+            self.title = summary.title
+            self.author = summary.authors.first
+            self.coverPath = summary.coverPath
+            self.progress = summary.progress
+            self.finished = summary.status == .finished || summary.progress >= 0.995
+        }
+
+        init(id: String, title: String, author: String? = nil, coverPath: String? = nil, progress: Double = 0, finished: Bool = false) {
+            self.id = id
+            self.title = title
+            self.author = author
+            self.coverPath = coverPath
+            self.progress = progress
+            self.finished = finished
+        }
     }
 
     struct Turn: Identifiable {
@@ -93,57 +137,290 @@ final class BookCompanion {
         let scope: Scope
         let anchor: CompanionAnchor?
         let askedAt: Position
+        var action: CompanionCommand.Action? = nil
+        var referencedBooks: [ReferencedBook] = []
+        var turnID: String? = nil
+        var attemptID: String = UUID().uuidString
         var streaming: String? = nil
         var thinking: Bool = false
+        /// Real-time tool status ("正在翻阅已读段落…", "正在阅读第 2 节…"), nil when no tool is running.
+        var toolStatus: String? = nil
         var answer: Answer?
         var failed: String?
+        var incomplete: Bool = false
+        var strictTextOnly: Bool = false
+        var collapsedWhole: Bool = false
         var savedMarkID: String? = nil
     }
 
+    static let cloudDisclosedKey = "companion.cloudDisclosed.v1"
+
     var scope = Scope.read
     private(set) var turns: [Turn] = []
-    /// The source being shown on the page.
+    /// The source being highlighted on the page.
     var shown: Source?
+    /// Verified evidence currently previewed in the panel/sheet before clicking "到原文".
+    var previewingSource: Source?
+    /// Live coverage summary from Rust core for scope display & legacy breakpoint confirmation.
+    private(set) var coverageSummary: ReadCoverageSummary?
+    /// Strict text-only requirement ("只据原文"), independent of scope and inherited by follow-ups.
+    private(set) var strictTextOnly: Bool = false
 
     @ObservationIgnored weak var model: ReaderModel?
     @ObservationIgnored private var asking: Task<Void, Never>?
+    @ObservationIgnored private var activeAttemptID: String?
+    @ObservationIgnored private var activeTurnID: String?
+    @ObservationIgnored var customTransport: Companion.ChatTurnTransport?
 
-    var busy: Bool { turns.last.map { $0.answer == nil && $0.failed == nil } ?? false }
+    var busy: Bool {
+        turns.last.map { $0.answer == nil && $0.failed == nil && !$0.incomplete } ?? false
+    }
+
+    static var currentUILang: String {
+        let tag = Bundle.main.preferredLocalizations.first ?? "zh-Hans"
+        if tag.hasPrefix("en") { return "en" }
+        if AppLanguage.isTraditional(tag: tag) { return "zh-Hant" }
+        return "zh"
+    }
+
+    var needsCloudDisclosure: Bool {
+        CompanionConfig.current.provider.isPaidCloud && !UserDefaults.standard.bool(forKey: Self.cloudDisclosedKey)
+    }
+
+    func markCloudDisclosed() {
+        UserDefaults.standard.set(true, forKey: Self.cloudDisclosedKey)
+    }
+
+    /// Loads the saved scope at open. The companion panel requests coverage when shown.
+    func loadBookState() {
+        guard let model else { return }
+        let whole = (try? model.core.companionWholeBook(bookId: model.bookID)) ?? false
+        scope = whole ? .whole : .read
+    }
+
+    @ObservationIgnored private var coverageRefreshEpoch = 0
+    @ObservationIgnored private var coverageRefreshTask: Task<Void, Never>?
+
+    func refreshCoverageSummary() {
+        guard let model else { return }
+        coverageRefreshEpoch &+= 1
+        let epoch = coverageRefreshEpoch
+        coverageRefreshTask?.cancel()
+        let core = model.core
+        let bookID = model.bookID
+        let lang = Self.currentUILang
+        coverageRefreshTask = Task { [weak self] in
+            let summary = await Self.loadCoverageSummary(core, bookID: bookID, lang: lang)
+            guard let self, !Task.isCancelled, self.coverageRefreshEpoch == epoch else { return }
+            self.coverageRefreshTask = nil
+            self.coverageSummary = summary
+        }
+    }
+
+    @concurrent nonisolated private static func loadCoverageSummary(
+        _ core: YuyueCore,
+        bookID: String,
+        lang: String
+    ) async -> ReadCoverageSummary? {
+        try? core.readCoverageSummary(bookId: bookID, uiLang: lang)
+    }
+
+    private func applyCoverageSummary(_ summary: ReadCoverageSummary) {
+        coverageRefreshEpoch &+= 1
+        coverageRefreshTask?.cancel()
+        coverageRefreshTask = nil
+        coverageSummary = summary
+    }
+
+    /// Applies a user scope change from the scope menu or slash command (`/read`, `/whole`).
+    func selectScope(_ newScope: Scope) {
+        let wasWhole = scope.isWhole
+        scope = newScope
+        guard let model else { return }
+        switch newScope {
+        case .whole:
+            try? model.core.setCompanionWholeBook(bookId: model.bookID, whole: true)
+            refreshCoverageSummary()
+        case .read:
+            try? model.core.setCompanionWholeBook(bookId: model.bookID, whole: false)
+            if wasWhole {
+                // Narrowing scope cancels any running request immediately and marks prior whole replies.
+                if busy { stop() }
+                for i in turns.indices where turns[i].scope.isWhole {
+                    turns[i].collapsedWhole = true
+                }
+            }
+            refreshCoverageSummary()
+        case .wholeOnce:
+            // Transient one-shot authorization: stays in memory for the next attempt only.
+            break
+        }
+    }
+
+    func confirmLegacyReadUpTo() {
+        guard let model, let bp = coverageSummary?.legacyBreakpoint else { return }
+        if let updated = try? model.core.confirmReadUpTo(bookId: model.bookID, position: bp, uiLang: Self.currentUILang) {
+            applyCoverageSummary(updated)
+        }
+    }
+
+    func setReadCoverage(_ spans: [TextSpan]) {
+        guard let model else { return }
+        if busy { stop() }
+        model.discardPendingReadSpans()
+        if let updated = try? model.core.setReadCoverage(bookId: model.bookID, spans: spans, uiLang: Self.currentUILang) {
+            applyCoverageSummary(updated)
+        }
+    }
+
+    func clearReadCoverage() {
+        guard let model else { return }
+        if busy { stop() }
+        model.discardPendingReadSpans()
+        if let updated = try? model.core.clearReadCoverage(bookId: model.bookID, uiLang: Self.currentUILang) {
+            applyCoverageSummary(updated)
+        }
+    }
+
+    /// Cancels the active turn immediately, invalidates core cursors, and marks partial output incomplete.
+    func stop() {
+        asking?.cancel()
+        asking = nil
+        activeAttemptID = nil
+        if let tid = activeTurnID {
+            activeTurnID = nil
+            try? model?.core.companionCancelTurn(turnId: tid)
+        }
+        if let idx = turns.indices.last, turns[idx].answer == nil && turns[idx].failed == nil && !turns[idx].incomplete {
+            turns[idx].incomplete = true
+            turns[idx].thinking = false
+            turns[idx].toolStatus = nil
+            if let partial = turns[idx].streaming, !partial.isEmpty {
+                turns[idx].streaming = partial
+            } else {
+                turns[idx].streaming = nil
+            }
+        }
+        // One-shot whole-book authorization expires immediately on cancel.
+        if scope == .wholeOnce {
+            let persistent = (try? model?.core.companionWholeBook(bookId: model?.bookID ?? "")) ?? false
+            scope = persistent ? .whole : .read
+        }
+    }
 
     func clear() {
-        asking?.cancel()
+        _ = clearWithUndo()
+    }
+
+    /// Clears the conversation and returns a snapshot of the removed turns so the UI can offer Undo.
+    @discardableResult
+    func clearWithUndo() -> [Turn] {
+        stop()
+        let snapshot = turns
         turns = []
         shown = nil
+        previewingSource = nil
+        strictTextOnly = false
         model?.pager.setSource(nil)
+        return snapshot
+    }
+
+    /// Restores a previously cleared conversation snapshot.
+    func restore(turns snapshot: [Turn]) {
+        guard !snapshot.isEmpty else { return }
+        stop()
+        turns = snapshot
+    }
+
+    /// Retries a failed or stopped turn with the same question/selection under the intersection
+    /// of current authorization and original authorization (never expanding scope silently).
+    func retry(turnID: UUID) {
+        guard let turn = turns.first(where: { $0.id == turnID }), !busy else { return }
+        let safeScope: Scope = (self.scope.isWhole && turn.scope.isWhole) ? self.scope : .read
+        ask(
+            turn.question,
+            quote: turn.quote,
+            scope: safeScope,
+            anchor: turn.anchor,
+            action: turn.action,
+            displayQuestion: turn.displayQuestion,
+            retryOfTurnID: turn.turnID,
+            referencedBooks: turn.referencedBooks,
+            readingPosition: turn.action == .recap ? turn.askedAt : nil
+        )
+    }
+
+    /// Explicitly resolves concurrent cross-device coverage calibration branches (spec §2).
+    func mergeCoverageBranches(mode: String, preferredGeneration: String? = nil) {
+        guard let model else { return }
+        stop()
+        model.discardPendingReadSpans()
+        if let summary = try? model.core.mergeReadCoverageBranches(
+            bookId: model.bookID,
+            mode: mode,
+            preferredGeneration: preferredGeneration,
+            uiLang: Self.currentUILang
+        ) {
+            applyCoverageSummary(summary)
+        }
+    }
+
+    /// Replays audio from the cited source sentence without widening read coverage ("回听这一句").
+    func replaySourceAudio(_ source: Source) {
+        jumpToSource(source)
+        model?.playFromCompanionSource(Position(section: source.section, sentence: source.sentence))
     }
 
     /// Asks, in `scope` (the current one when nil). Words chosen on the page go along as `quote`.
+    /// When `referencedBooks` includes books beyond the currently open book, runs a multi-book
+    /// comparative session backed by `YuyueCore`'s isolated per-book research engine.
     func ask(
         _ question: String,
         quote: String? = nil,
         scope: Scope? = nil,
         anchor: CompanionAnchor? = nil,
         action: CompanionCommand.Action? = nil,
-        displayQuestion: String? = nil
+        displayQuestion: String? = nil,
+        retryOfTurnID: String? = nil,
+        referencedBooks: [ReferencedBook] = [],
+        readingPosition: Position? = nil
     ) {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, let model, !busy else { return }
-        let scope = scope ?? self.scope
+        let isResume = action == .recap && quote == nil && !referencedBooks.contains { $0.id != model.bookID }
+        let effectiveScope = isResume ? Scope.read : (scope ?? self.scope)
+        // One-shot authorization is bound to this attempt only: restore base scope right away.
+        if self.scope == .wholeOnce {
+            let persistent = (try? model.core.companionWholeBook(bookId: model.bookID)) ?? false
+            self.scope = persistent ? .whole : .read
+        }
+
         let config = CompanionConfig.current
         let detail = model.detail
-        let here = model.pager.position ?? (try? model.core.progress(bookId: model.bookID))?.position ?? Position(section: detail?.start ?? 0, sentence: 0)
+        let here = readingPosition ?? (anchor == nil && quote == nil ? model.companionListeningPosition : nil)
+            ?? model.pager.position
+            ?? (try? model.core.progress(bookId: model.bookID))?.position
+            ?? Position(section: detail?.start ?? 0, sentence: 0)
         let resolvedAnchor = quote != nil ? (anchor ?? model.companionAnchor) : nil
         let cleanDisplay = displayQuestion?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attemptID = UUID().uuidString
+
         turns.append(Turn(
             question: q,
             displayQuestion: (cleanDisplay?.isEmpty == false && cleanDisplay != q) ? cleanDisplay : nil,
             quote: quote,
-            scope: scope,
+            scope: effectiveScope,
             anchor: resolvedAnchor,
-            askedAt: here
+            askedAt: here,
+            action: action,
+            referencedBooks: referencedBooks,
+            turnID: retryOfTurnID,
+            attemptID: attemptID
         ))
         let index = turns.count - 1
-        guard config.isReady else {
+
+        guard config.isReady || customTransport != nil else {
+            // Keep question & selection intact so user can configure and retry directly.
             turns[index].failed = if config.isUnconfiguredFallback {
                 String(localized: "还没配置 AI 模型，请先去设置 · 书伴添加服务商")
             } else if config.provider == .apple {
@@ -153,189 +430,817 @@ final class BookCompanion {
             }
             return
         }
+
+        if config.provider.isPaidCloud {
+            markCloudDisclosed()
+        }
+
+        activeAttemptID = attemptID
         let core = model.core
         let book = model.bookID
-        let kind = Self.classify(question: q, action: action)
-        let structured = kind != .focused
-        let earlier = turns.prefix(index).suffix(2).compactMap { t in t.answer.map { (t.question, $0.text) } }
+        let uiLang = Self.currentUILang
         let globalPrompt = CompanionPrompts.globalPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let placeTag = kind == .chapter ? "\(here.section):\(here.sentence / 15)" : (scope == .read ? "\(here.section)" : "")
-        let baseCacheKey = [scope.rawValue, placeTag, quote ?? "", q].joined(separator: "|")
-        let cacheKey = globalPrompt.isEmpty
-            ? baseCacheKey
-            : baseCacheKey + "|gp:" + CompanionPrompts.globalPromptHash(globalPrompt)
-        if var cached = Self.cache(model)?[cacheKey], var ctx = cached.context {
-            ctx.fromLocalCache = true
-            cached.context = ctx
-            turns[index].answer = cached
-            return
-        }
-        let chapterSpan = Self.chapterSections(detail: detail, section: here.section)
-        let startSection = Int(detail?.start ?? 0)
+        let priorSummaries = Self.buildPriorSummaries(from: Array(turns.prefix(index)))
+        let inheritedStrict = strictTextOnly
+        let transport = customTransport
+        let isMultiBook = referencedBooks.contains(where: { $0.id != book })
+
         asking = Task { [weak self, weak model] in
-            let excerpts = await Self.excerpts(
-                core: core,
-                book: book,
-                question: q + " " + (quote ?? ""),
-                here: here,
-                upTo: scope == .read ? here : nil,
-                kind: kind,
-                chapterSections: chapterSpan,
-                bookStart: startSection
-            )
-            guard let model, !Task.isCancelled else { return }
-            let title = detail?.summary.title ?? ""
-            let percent = Int((model.fraction(section: here.section, sentence: Int(here.sentence)) * 100).rounded())
-            let styleRule = structured
-                ? "用\(Companion.replyLanguage)，条理清晰，可用简短分段或要点梳理关键脉络，紧扣原文，不说空话。"
-                : "用\(Companion.replyLanguage)，口语，简短，一般三到五句话。"
-            var system = "你是「语阅」里的书伴，陪读者读《\(title)》\(detail?.summary.author.map { "（\($0)）" } ?? "")。\n"
-            switch scope {
-            case .read:
-                system += """
-                读者现在读到全书的 \(percent)%。
-                规则：
-                1. 只根据下面给出的原文片段回答。不要用你知道的、这本书后面的情节，不要剧透。
-                2. \(styleRule)
-                3. 说到原文里的内容时，在那句话后面写上片段编号，比如 [2]。只用给出的编号。
-                4. 如果这些片段不够回答，或者答案在读者还没读到的地方，只回答三个字：没读到
-                5. 能回答的话，最后另起一行，写"接着问："，后面是读者可能想接着问的两个短问题，用"｜"隔开。
-                """
-            case .whole:
-                system += """
-                读者想用整本书来回答，不介意提前知道后面的情节。
-                规则：
-                1. 可以用整本书的内容，也可以结合你对这本书的了解。
-                2. \(styleRule)
-                3. 说到下面原文片段里的内容时，在那句话后面写上片段编号，比如 [2]。只用给出的编号。
-                4. 最后另起一行，写"接着问："，后面是读者可能想接着问的两个短问题，用"｜"隔开。
-                """
+            await model?.flushReadCoverageAsync()
+            guard let self, let model, !Task.isCancelled, self.activeAttemptID == attemptID else { return }
+
+            let selectionSpan: TextSpan? = resolvedAnchor.map {
+                TextSpan(section: $0.section, start: $0.start, end: $0.end)
             }
-            if !globalPrompt.isEmpty {
-                system += "\n\n读者自定义的全局回答要求（在不违反上述防剧透与 [n] 出处格式的前提下尽量遵循）：\n\(globalPrompt)"
-            }
-            var prompt = ""
-            if !earlier.isEmpty {
-                prompt += "之前的对话：\n" + earlier.map { "读者：\($0.0)\n书伴：\($0.1)" }.joined(separator: "\n") + "\n\n"
-            }
-            prompt += kind == .chapter ? "当前章节原文片段（按阅读顺序）：\n" : "原文片段：\n"
-            var prebuiltSources: [Int: Source] = [:]
-            var sentExcerpts: [SentExcerpt] = []
-            var excerptChars = 0
-            for (n, e) in excerpts.enumerated() {
-                let rawChapter = detail?.chapterTitle(for: e.section)
-                let chapter = rawChapter.map { "（\($0)）" } ?? ""
-                prompt += "[\(n + 1)]\(chapter)\(e.text)\n"
-                excerptChars += e.text.count
-                let later = scope == .whole && (e.section, e.sentence) > (here.section, here.sentence + 8)
-                let estPage = model.estimatedPage(section: e.section, sentence: Int(e.sentence))
-                prebuiltSources[n + 1] = Source(
-                    section: e.section,
-                    sentence: e.sentence,
-                    page: estPage,
-                    later: later ? true : nil
-                )
-                sentExcerpts.append(SentExcerpt(
-                    index: n + 1,
-                    section: e.section,
-                    sentence: e.sentence,
-                    page: estPage,
-                    chapter: rawChapter,
-                    text: e.text,
-                    later: later ? true : nil
-                ))
-            }
-            if let quote { prompt += "\n读者选中的句子：「\(quote)」\n" }
-            prompt += "\n读者问：\(q)"
-            final class UsageBox: @unchecked Sendable {
-                private let lock = NSLock()
-                private var value: (input: Int, output: Int, cached: Int, estimated: Bool)?
-                func set(_ input: Int, _ output: Int, _ cached: Int, _ estimated: Bool) {
-                    lock.lock(); value = (input, output, cached, estimated); lock.unlock()
-                }
-                func get() -> (input: Int, output: Int, cached: Int, estimated: Bool)? {
-                    lock.lock(); defer { lock.unlock() }; return value
-                }
-            }
-            let usageBox = UsageBox()
+            let actionTag: String? = action.flatMap(Self.actionTag)
+            let initialCap = Companion.CapabilityStore.capability(for: config)
+
             do {
-                let rawReply = try await Companion.answer(
-                    config,
-                    system: system,
-                    prompt: prompt,
-                    maxTokens: structured ? 2048 : 1024,
-                    source: .companion,
-                    onStream: { [weak self] raw in
-                        let (preview, isThinking) = Self.streamingPreview(from: raw, hideNotYet: scope == .read)
-                        Task { @MainActor [weak self] in
-                            guard let self, self.turns.indices.contains(index), self.turns[index].answer == nil else { return }
-                            self.turns[index].thinking = isThinking
-                            if !preview.isEmpty {
-                                self.turns[index].streaming = preview
+                let outcome: Answer
+                if isMultiBook {
+                    outcome = try await Self.executeMultiBookTurn(
+                        core: core,
+                        config: config,
+                        currentBookID: book,
+                        referencedBooks: referencedBooks,
+                        question: q,
+                        quote: quote,
+                        effectiveScope: effectiveScope,
+                        initialCapability: initialCap,
+                        uiLang: uiLang,
+                        globalPrompt: globalPrompt.isEmpty ? nil : globalPrompt,
+                        estimatePage: { sec, sent in model.estimatedPage(section: sec, sentence: sent) },
+                        here: here,
+                        transport: transport,
+                        onToolStatus: { [weak self] label in
+                            Task { @MainActor [weak self] in
+                                guard let self, self.activeAttemptID == attemptID, self.turns.indices.contains(index) else { return }
+                                self.turns[index].toolStatus = label
+                            }
+                        },
+                        onStream: { [weak self] raw in
+                            let (preview, isThinking) = Self.streamingPreview(from: raw)
+                            Task { @MainActor [weak self] in
+                                guard let self, self.activeAttemptID == attemptID,
+                                      self.turns.indices.contains(index),
+                                      self.turns[index].answer == nil, !self.turns[index].incomplete
+                                else { return }
+                                self.turns[index].thinking = isThinking
+                                if !preview.isEmpty {
+                                    self.turns[index].toolStatus = nil
+                                    self.turns[index].streaming = preview
+                                }
                             }
                         }
-                    },
-                    onUsage: { input, output, cached, estimated in
-                        usageBox.set(input, output, cached, estimated)
+                    )
+                } else {
+                    let makeRequest: (CompanionCapability) -> CompanionTurnRequest = { cap in
+                        CompanionTurnRequest(
+                            bookId: book,
+                            attemptId: attemptID,
+                            question: q,
+                            actionKind: actionTag,
+                            scope: Self.coreScope(effectiveScope),
+                            capability: cap,
+                            selectionSpan: selectionSpan,
+                            selectionText: quote,
+                            anchor: here,
+                            strictTextOnlyInherited: inheritedStrict,
+                            priorTurns: priorSummaries,
+                            uiLang: uiLang,
+                            globalPrompt: globalPrompt.isEmpty ? nil : globalPrompt,
+                            contextCharBudget: config.provider.group == .local ? 1600 : nil,
+                            isCloudModel: config.provider.isPaidCloud,
+                            retryOfTurnId: retryOfTurnID
+                        )
                     }
-                )
-                let (text, next) = Self.split(rawReply)
-                guard let self, !Task.isCancelled else { return }
-                let notYet = scope == .read && text.hasPrefix("没读到")
-                // Only the ones it pointed at.
-                let used = Set(Self.citations(in: text))
-                let captured = usageBox.get()
-                let ctxInfo = ContextInfo(
-                    scope: scope.rawValue,
-                    queryKind: Self.queryKindTag(kind),
-                    excerptCount: sentExcerpts.count,
-                    excerptChars: excerptChars,
-                    quoteChars: quote?.count ?? 0,
-                    historyTurns: earlier.count,
-                    hasGlobalPrompt: !globalPrompt.isEmpty,
-                    inputTokens: captured?.input ?? Companion.estimateTokens(system + prompt),
-                    cachedTokens: captured?.cached ?? 0,
-                    outputTokens: captured?.output ?? Companion.estimateTokens(rawReply),
-                    estimated: captured?.estimated ?? true,
-                    excerpts: sentExcerpts,
-                    fromLocalCache: false
-                )
-                let answer = Answer(
-                    text: text,
-                    sources: prebuiltSources.filter { used.contains($0.key) },
-                    label: config.label,
-                    notYet: notYet,
-                    next: notYet || next.isEmpty ? nil : next,
-                    context: ctxInfo
-                )
-                if self.turns.indices.contains(index) {
-                    self.turns[index].streaming = nil
-                    self.turns[index].thinking = false
-                    self.turns[index].answer = answer
+                    outcome = try await Self.executeTurn(
+                        core: core,
+                        config: config,
+                        makeRequest: makeRequest,
+                        initialCapability: initialCap,
+                        detail: detail,
+                        estimatePage: { sec, sent in model.estimatedPage(section: sec, sentence: sent) },
+                        here: here,
+                        transport: transport,
+                        onPlan: { [weak self] plan in
+                            Task { @MainActor [weak self] in
+                                guard let self, self.activeAttemptID == attemptID, self.turns.indices.contains(index) else { return }
+                                self.activeTurnID = plan.turnId
+                                self.turns[index].turnID = plan.turnId
+                                self.turns[index].strictTextOnly = plan.strictTextOnly
+                                self.strictTextOnly = plan.strictTextOnly
+                                self.refreshCoverageSummary()
+                            }
+                        },
+                        onToolStatus: { [weak self] label in
+                            Task { @MainActor [weak self] in
+                                guard let self, self.activeAttemptID == attemptID, self.turns.indices.contains(index) else { return }
+                                self.turns[index].toolStatus = label
+                            }
+                        },
+                        onStream: { [weak self] raw in
+                            let (preview, isThinking) = Self.streamingPreview(from: raw)
+                            Task { @MainActor [weak self] in
+                                guard let self, self.activeAttemptID == attemptID,
+                                      self.turns.indices.contains(index),
+                                      self.turns[index].answer == nil, !self.turns[index].incomplete
+                                else { return }
+                                self.turns[index].thinking = isThinking
+                                if !preview.isEmpty {
+                                    self.turns[index].toolStatus = nil
+                                    self.turns[index].streaming = preview
+                                }
+                            }
+                        }
+                    )
                 }
-                Self.store(model, key: cacheKey, answer)
-            } catch {
-                guard let self, !Task.isCancelled, self.turns.indices.contains(index) else { return }
+                guard !Task.isCancelled, self.activeAttemptID == attemptID, self.turns.indices.contains(index) else { return }
+                self.activeTurnID = nil
+                self.activeAttemptID = nil
                 self.turns[index].streaming = nil
                 self.turns[index].thinking = false
+                self.turns[index].toolStatus = nil
+                self.turns[index].answer = outcome
+                self.refreshCoverageSummary()
+            } catch is CancellationError {
+                // A local stop has already handled its partial reply. Only the still-current
+                // attempt can receive a cancellation from a core preflight or tool.
+                guard self.activeAttemptID == attemptID, self.turns.indices.contains(index) else { return }
+                self.activeAttemptID = nil
+                self.activeTurnID = nil
+                self.turns[index].streaming = nil
+                self.turns[index].incomplete = true
+                self.turns[index].thinking = false
+                self.turns[index].toolStatus = nil
+            } catch {
+                guard !Task.isCancelled, self.activeAttemptID == attemptID, self.turns.indices.contains(index) else { return }
+                if let tid = self.activeTurnID {
+                    try? core.companionCancelTurn(turnId: tid)
+                }
+                self.activeTurnID = nil
+                self.activeAttemptID = nil
+                self.turns[index].streaming = nil
+                self.turns[index].thinking = false
+                self.turns[index].toolStatus = nil
                 self.turns[index].failed = Companion.message(for: error)
             }
         }
     }
 
-    nonisolated private static func queryKindTag(_ kind: QueryKind) -> String {
-        switch kind {
-        case .chapter: "chapter"
-        case .broad: "broad"
-        case .focused: "focused"
+    /// Reusable, deterministic turn execution loop shared by runtime UI and fake-provider tests.
+    static func executeTurn(
+        core: YuyueCore,
+        config: CompanionConfig,
+        makeRequest: (CompanionCapability) -> CompanionTurnRequest,
+        initialCapability: CompanionCapability,
+        detail: BookDetail?,
+        estimatePage: (UInt32, Int) -> Int?,
+        here: Position,
+        transport: Companion.ChatTurnTransport?,
+        onPlan: (@Sendable (CompanionTurnPlan) -> Void)? = nil,
+        onToolStatus: (@Sendable (String?) -> Void)? = nil,
+        onStream: (@Sendable (String) -> Void)? = nil
+    ) async throws -> Answer {
+        var capability = initialCapability
+        var downgradedOnce = false
+
+        while true {
+            let request = makeRequest(capability)
+            let usageSource: CompanionUsage.Source = request.actionKind == "recap" ? .recap : .companion
+            let plan = try core.companionBeginTurn(request: request)
+            onPlan?(plan)
+
+            // Short clarification without spending a model call when "here" has no selection/anchor.
+            if plan.route == .needClarification {
+                let text = plan.clarificationPrompt ?? String(localized: "请先划选想问的句子，或直接说出词句、人名。")
+                _ = try? core.companionFinishTurn(turnId: plan.turnId)
+                return Answer(
+                    text: text,
+                    sources: [:],
+                    label: config.label,
+                    next: nil,
+                    context: ContextInfo(
+                        scope: plan.scopeLabel,
+                        queryKind: "clarify",
+                        excerptCount: 0,
+                        excerptChars: 0,
+                        quoteChars: 0,
+                        historyTurns: plan.historyMessages.count / 2,
+                        hasGlobalPrompt: false,
+                        inputTokens: 0,
+                        cachedTokens: 0,
+                        outputTokens: 0,
+                        estimated: false,
+                        excerpts: [],
+                        coveredRanges: plan.coveredRangesSummary,
+                        toolCallsUsed: 0,
+                        coverageNote: plan.coverageNote,
+                        strictTextOnly: plan.strictTextOnly
+                    ),
+                    offerWholeOnce: false,
+                    coverageNote: plan.coverageNote,
+                    strictTextOnly: plan.strictTextOnly
+                )
+            }
+
+            var messages: [CompanionChatMessage] = [
+                CompanionChatMessage(role: .system, content: plan.systemPrompt)
+            ]
+            for h in plan.historyMessages {
+                messages.append(CompanionChatMessage(role: h.role == "assistant" ? .assistant : .user, content: h.content))
+            }
+            messages.append(CompanionChatMessage(role: .user, content: plan.userPrompt))
+
+            var totalIn = 0
+            var totalOut = 0
+            var totalCached = 0
+            var anyEstimated = false
+            var finalRawText = ""
+            var didDowngrade = false
+
+            do {
+                let maxRounds = plan.tools.isEmpty ? 1 : Int(max(1, plan.maxToolRounds)) + 1
+                // Spec §4.5 & §6: Buffer paragraphs for fact-checking or hold spoiler-guard turns.
+                let filteredStream: (@Sendable (String) -> Void)? = {
+                    guard let onStream else { return nil }
+                    switch plan.presentationMode {
+                    case .streamDirect:
+                        return { partial in
+                            if (try? core.companionPreflightTurn(turnId: plan.turnId, consumeGeneration: false).allowed) == true {
+                                onStream(partial)
+                            }
+                        }
+                    case .conservativeSpoilerGuard:
+                        return nil
+                    case .bufferedFactCheck:
+                        let tid = plan.turnId
+                        return { @Sendable partial in
+                            // Release only completed paragraphs after verifying live citations & fingerprints.
+                            if let range = partial.range(of: "\n\n", options: .backwards) {
+                                let completed = String(partial[..<range.upperBound])
+                                if let check = try? core.companionValidateSegment(turnId: tid, segmentText: completed),
+                                   !check.hasInvalidCitation {
+                                    onStream(check.safeText)
+                                }
+                            }
+                        }
+                    }
+                }()
+
+                for round in 0 ..< maxRounds {
+                    try Task.checkCancellation()
+                    let preflight = try core.companionPreflightTurn(turnId: plan.turnId, consumeGeneration: true)
+                    guard preflight.allowed else {
+                        if preflight.reason == "generation_limit_reached" { break }
+                        throw CancellationError()
+                    }
+                    let isFinalForcedRound = !plan.tools.isEmpty && round == maxRounds - 1
+                    let roundTools = isFinalForcedRound ? [] : plan.tools
+                    let streamHandler: (@Sendable (String) -> Void)? = roundTools.isEmpty ? filteredStream : { @Sendable partial in
+                        if !partial.isEmpty { filteredStream?(partial) }
+                    }
+
+                    let step = try await Companion.chatTurn(
+                        config,
+                        messages: messages,
+                        tools: roundTools,
+                        maxTokens: Int(plan.maxOutputTokens),
+                        source: usageSource,
+                        idleTimeoutMs: plan.idleTimeoutMs,
+                        totalTimeoutMs: plan.totalTimeoutMs,
+                        transport: transport,
+                        onStream: streamHandler
+                    )
+                    totalIn += step.inputTokens
+                    totalOut += step.outputTokens
+                    totalCached += step.cachedTokens
+                    if step.estimated { anyEstimated = true }
+
+                    if step.toolCalls.isEmpty || isFinalForcedRound {
+                        finalRawText = step.text
+                        break
+                    }
+
+                    // Record assistant tool-call turn and execute each tool call serially in Rust core.
+                    messages.append(CompanionChatMessage(role: .assistant, content: step.text, toolCalls: step.toolCalls))
+                    var budgetExhausted = false
+                    var protocolError = false
+                    for call in step.toolCalls {
+                        try Task.checkCancellation()
+                        let toolRes = try core.companionRunTool(
+                            turnId: plan.turnId,
+                            callId: call.callID,
+                            toolName: call.name,
+                            argsJson: call.argumentsJSON
+                        )
+                        if !toolRes.statusLabel.isEmpty {
+                            onToolStatus?(toolRes.statusLabel)
+                        }
+                        if toolRes.status == .cancelled {
+                            throw CancellationError()
+                        }
+                        if toolRes.status == .protocolError {
+                            protocolError = true
+                            break
+                        }
+                        if toolRes.budgetExhausted {
+                            budgetExhausted = true
+                        }
+                        messages.append(CompanionChatMessage(
+                            role: .tool,
+                            content: toolRes.resultJson,
+                            toolCallID: call.callID,
+                            toolName: call.name
+                        ))
+                    }
+                    onToolStatus?(nil)
+                    if protocolError || budgetExhausted {
+                        // Force final answering turn with no tools (if preflight budget still allows).
+                        let finalPf = try core.companionPreflightTurn(turnId: plan.turnId, consumeGeneration: true)
+                        guard finalPf.allowed else { break }
+                        let finalStep = try await Companion.chatTurn(
+                            config,
+                            messages: messages,
+                            tools: [],
+                            maxTokens: Int(plan.maxOutputTokens),
+                            source: usageSource,
+                            idleTimeoutMs: plan.idleTimeoutMs,
+                            totalTimeoutMs: plan.totalTimeoutMs,
+                            transport: transport,
+                            onStream: filteredStream
+                        )
+                        totalIn += finalStep.inputTokens
+                        totalOut += finalStep.outputTokens
+                        totalCached += finalStep.cachedTokens
+                        if finalStep.estimated { anyEstimated = true }
+                        finalRawText = finalStep.text
+                        break
+                    }
+                }
+            } catch CompanionError.toolsUnsupported where !downgradedOnce && capability == .toolCalling {
+                // Endpoint explicitly rejected tool protocol: downgrade ONCE to plain text on the SAME endpoint.
+                Companion.CapabilityStore.markUnsupported(for: config)
+                try? core.companionCancelTurn(turnId: plan.turnId)
+                capability = .plainText
+                downgradedOnce = true
+                didDowngrade = true
+            } catch {
+                try? core.companionCancelTurn(turnId: plan.turnId)
+                throw error
+            }
+
+            if didDowngrade { continue }
+
+            // Validate citations locally against this turn's live-verified evidence registry.
+            var validated = try core.companionValidateAnswer(turnId: plan.turnId, rawAnswer: finalRawText)
+            if validated.needsRepair, let repairPrompt = validated.repairPrompt, !Task.isCancelled {
+                let repairPf = try core.companionPreflightTurn(turnId: plan.turnId, consumeGeneration: true)
+                if repairPf.allowed {
+                    messages.append(CompanionChatMessage(role: .assistant, content: finalRawText))
+                    messages.append(CompanionChatMessage(role: .user, content: repairPrompt))
+                    if let repaired = try? await Companion.chatTurn(
+                        config,
+                        messages: messages,
+                        tools: [],
+                        maxTokens: Int(plan.maxOutputTokens),
+                        source: usageSource,
+                        idleTimeoutMs: plan.idleTimeoutMs,
+                        totalTimeoutMs: plan.totalTimeoutMs,
+                        transport: transport,
+                        onStream: nil
+                    ) {
+                        totalIn += repaired.inputTokens
+                        totalOut += repaired.outputTokens
+                        totalCached += repaired.cachedTokens
+                        if repaired.estimated { anyEstimated = true }
+                        validated = try core.companionValidateAnswer(turnId: plan.turnId, rawAnswer: repaired.text)
+                    }
+                }
+            }
+
+            let report = try core.companionFinishTurn(turnId: plan.turnId)
+            let isWhole = plan.effectiveScope != .readOnly
+
+            var sourcesMap: [Int: Source] = [:]
+            for ev in validated.citedEvidence {
+                guard let idx = Self.evidenceNumber(from: ev.evidenceId) else { continue }
+                let later = isWhole && (ev.span.section, ev.span.start.sentence) > (here.section, here.sentence)
+                sourcesMap[idx] = Source(
+                    section: ev.span.section,
+                    sentence: ev.span.start.sentence,
+                    page: estimatePage(ev.span.section, Int(ev.span.start.sentence)),
+                    later: later ? true : nil,
+                    evidenceID: ev.evidenceId,
+                    startSentence: ev.span.start.sentence,
+                    startOffset: ev.span.start.offset,
+                    endSentence: ev.span.end.sentence,
+                    endOffset: ev.span.end.offset,
+                    sectionLabel: ev.sectionLabel,
+                    quoteText: ev.text
+                )
+            }
+
+            let sentExcerpts: [SentExcerpt] = report.evidence.enumerated().map { idx, ev in
+                let later = isWhole && (ev.span.section, ev.span.start.sentence) > (here.section, here.sentence)
+                return SentExcerpt(
+                    index: idx + 1,
+                    section: ev.span.section,
+                    sentence: ev.span.start.sentence,
+                    page: estimatePage(ev.span.section, Int(ev.span.start.sentence)),
+                    chapter: ev.sectionLabel,
+                    text: ev.text,
+                    later: later ? true : nil
+                )
+            }
+
+            let ctx = ContextInfo(
+                scope: plan.scopeLabel,
+                queryKind: Self.routeTag(plan.route),
+                excerptCount: sentExcerpts.count,
+                excerptChars: Int(report.charsRead),
+                quoteChars: 0,
+                historyTurns: plan.historyMessages.count / 2,
+                hasGlobalPrompt: !CompanionPrompts.globalPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                inputTokens: totalIn,
+                cachedTokens: totalCached,
+                outputTokens: totalOut,
+                estimated: anyEstimated,
+                excerpts: sentExcerpts,
+                coveredRanges: plan.coveredRangesSummary,
+                toolCallsUsed: Int(report.toolCallsUsed),
+                coverageNote: report.coverageNote,
+                strictTextOnly: plan.strictTextOnly
+            )
+
+            return Answer(
+                text: validated.cleanText,
+                sources: sourcesMap,
+                label: config.label,
+                next: validated.followUps.isEmpty ? nil : validated.followUps,
+                context: ctx,
+                offerWholeOnce: validated.offerWholeOnce ? true : nil,
+                coverageNote: report.coverageNote,
+                strictTextOnly: plan.strictTextOnly
+            )
         }
     }
 
-    /// 出处: the page goes there and the sentence is washed in the accent.
-    func show(_ source: Source) {
+    /// Multi-book comparative reading turn driven by `YuyueCore`'s isolated per-book research API.
+    static func executeMultiBookTurn(
+        core: YuyueCore,
+        config: CompanionConfig,
+        currentBookID: String,
+        referencedBooks: [ReferencedBook],
+        question: String,
+        quote: String?,
+        effectiveScope: Scope,
+        initialCapability: CompanionCapability,
+        uiLang: String,
+        globalPrompt: String?,
+        estimatePage: (UInt32, Int) -> Int?,
+        here: Position,
+        transport: Companion.ChatTurnTransport?,
+        onToolStatus: (@Sendable (String?) -> Void)? = nil,
+        onStream: (@Sendable (String) -> Void)? = nil
+    ) async throws -> Answer {
+        let specs: [ResearchBookSpec] = referencedBooks.map { ref in
+            let bookScope: CompanionScope = if ref.id == currentBookID {
+                Self.coreScope(effectiveScope)
+            } else {
+                .readOnly
+            }
+            return ResearchBookSpec(bookId: ref.id, scope: bookScope)
+        }
+        let plan = try core.companionResearchBegin(books: specs, question: question, uiLang: uiLang)
+
+        let checkedStream: (@Sendable (String) -> Void)?
+        if let onStream {
+            checkedStream = { @Sendable partial in
+                do {
+                    try core.companionResearchPreflight(sessionId: plan.sessionId)
+                    onStream(partial)
+                } catch { return }
+            }
+        } else {
+            checkedStream = nil
+        }
+
+        let searchTool = CompanionToolSpec(
+            name: "search_books",
+            description: "Search across all selected books within each book's authorized reading scope. Returns matching passage IDs and previews grouped by book.",
+            parametersJson: #"{"type":"object","properties":{"query":{"type":"string","description":"Keywords, character name, theme, or phrase to search"}},"required":["query"]}"#
+        )
+        let readTool = CompanionToolSpec(
+            name: "read_passage",
+            description: "Read the full authorized passage text for a passageId returned by search_books. Returns a verified evidenceId (e.g. b1:e1) that can be cited.",
+            parametersJson: #"{"type":"object","properties":{"passageId":{"type":"string","description":"The passageId returned by search_books"}},"required":["passageId"]}"#
+        )
+
+        var systemText = plan.systemPrompt
+        if let globalPrompt, !globalPrompt.isEmpty {
+            systemText += "\n\n用户附加偏好：\n" + globalPrompt
+        }
+        var userText = question
+        if let quote, !quote.isEmpty {
+            userText = "选中的原文片段：\n「\(quote)」\n\n问题：\(question)"
+        }
+
+        var capability = initialCapability
+        var downgradedOnce = false
+        var totalIn = 0
+        var totalOut = 0
+        var totalCached = 0
+        var anyEstimated = false
+        var toolCallsUsed = 0
+        var collectedEvidences: [ResearchEvidence] = []
+        var finalRawText = ""
+
+        while true {
+            var didDowngrade = false
+            let useTools = capability == .toolCalling && config.provider.kind != .apple
+            var messages: [CompanionChatMessage] = [
+                CompanionChatMessage(role: .system, content: systemText)
+            ]
+
+            if !useTools {
+                // Pre-search across selected books so plain-text / Apple Intelligence models still get real grounded excerpts.
+                onToolStatus?(String(localized: "正在翻阅多本书籍…"))
+                if let resp = try? core.companionResearchSearch(sessionId: plan.sessionId, query: question) {
+                    var excerptBlocks: [String] = []
+                    for hit in resp.mergedHits.prefix(6) {
+                        if let ev = try? core.companionResearchReadPassage(sessionId: plan.sessionId, passageId: hit.passageId) {
+                            if !collectedEvidences.contains(where: { $0.evidenceId == ev.evidenceId }) {
+                                collectedEvidences.append(ev)
+                            }
+                            excerptBlocks.append("[\(ev.evidenceId)] 《\(ev.bookTitle)》· \(ev.sectionLabel)：\n\(ev.text)")
+                        }
+                    }
+                    if !excerptBlocks.isEmpty {
+                        userText = "已授权范围内检索到的原文片段：\n\n" + excerptBlocks.joined(separator: "\n\n") + "\n\n问题：\(question)"
+                    }
+                }
+                onToolStatus?(nil)
+            }
+            messages.append(CompanionChatMessage(role: .user, content: userText))
+
+            do {
+                let tools = useTools ? [searchTool, readTool] : []
+                let maxRounds = useTools ? 6 : 1
+                for round in 0 ..< maxRounds {
+                    try Task.checkCancellation()
+                    try core.companionResearchPreflight(sessionId: plan.sessionId)
+                    let isFinal = useTools && round == maxRounds - 1
+                    let roundTools = isFinal ? [] : tools
+                    let step = try await Companion.chatTurn(
+                        config,
+                        messages: messages,
+                        tools: roundTools,
+                        maxTokens: 1536,
+                        source: .companion,
+                        idleTimeoutMs: 45_000,
+                        totalTimeoutMs: 120_000,
+                        transport: transport,
+                        onStream: roundTools.isEmpty ? checkedStream : nil
+                    )
+                    totalIn += step.inputTokens
+                    totalOut += step.outputTokens
+                    totalCached += step.cachedTokens
+                    if step.estimated { anyEstimated = true }
+
+                    if step.toolCalls.isEmpty || isFinal {
+                        finalRawText = step.text
+                        break
+                    }
+
+                    messages.append(CompanionChatMessage(role: .assistant, content: step.text, toolCalls: step.toolCalls))
+                    for call in step.toolCalls {
+                        try Task.checkCancellation()
+                        toolCallsUsed += 1
+                        let args = (try? JSONSerialization.jsonObject(with: Data(call.argumentsJSON.utf8))) as? [String: Any] ?? [:]
+                        let resultJSON: String
+                        if call.name == "search_books", let query = args["query"] as? String {
+                            onToolStatus?(String(localized: "正在对照检索「\(query)」…"))
+                            if let resp = try? core.companionResearchSearch(sessionId: plan.sessionId, query: query) {
+                                let groupsPayload: [[String: Any]] = resp.groups.map { g in
+                                    [
+                                        "bookTitle": g.bookTitle,
+                                        "namespace": g.namespace,
+                                        "hits": g.hits.prefix(4).map { h in
+                                            [
+                                                "passageId": h.passageId,
+                                                "sectionLabel": h.sectionLabel,
+                                                "preview": h.preview,
+                                            ]
+                                        },
+                                    ]
+                                }
+                                let data = (try? JSONSerialization.data(withJSONObject: ["groups": groupsPayload])) ?? Data("{}".utf8)
+                                resultJSON = String(decoding: data, as: UTF8.self)
+                            } else {
+                                resultJSON = #"{"groups":[]}"#
+                            }
+                        } else if call.name == "read_passage", let pid = args["passageId"] as? String {
+                            onToolStatus?(String(localized: "正在翻阅对照原文…"))
+                            if let ev = try? core.companionResearchReadPassage(sessionId: plan.sessionId, passageId: pid) {
+                                if !collectedEvidences.contains(where: { $0.evidenceId == ev.evidenceId }) {
+                                    collectedEvidences.append(ev)
+                                }
+                                let payload: [String: Any] = [
+                                    "evidenceId": ev.evidenceId,
+                                    "bookTitle": ev.bookTitle,
+                                    "sectionLabel": ev.sectionLabel,
+                                    "text": ev.text,
+                                ]
+                                let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
+                                resultJSON = String(decoding: data, as: UTF8.self)
+                            } else {
+                                resultJSON = #"{"error":"passage_not_found"}"#
+                            }
+                        } else {
+                            resultJSON = #"{"error":"unknown_tool"}"#
+                        }
+                        messages.append(CompanionChatMessage(
+                            role: .tool,
+                            content: resultJSON,
+                            toolCallID: call.callID,
+                            toolName: call.name
+                        ))
+                    }
+                    onToolStatus?(nil)
+                }
+            } catch CompanionError.toolsUnsupported where !downgradedOnce && capability == .toolCalling {
+                Companion.CapabilityStore.markUnsupported(for: config)
+                capability = .plainText
+                downgradedOnce = true
+                didDowngrade = true
+            }
+
+            if !didDowngrade { break }
+        }
+
+        try core.companionResearchPreflight(sessionId: plan.sessionId)
+        let (cleanedText, _) = Self.stripThinking(finalRawText)
+        var rewrittenText = cleanedText
+        var sourcesMap: [Int: Source] = [:]
+        var nextIndex = 1
+        let isWhole = effectiveScope.isWhole
+
+        for ev in collectedEvidences {
+            let token = "[\(ev.evidenceId)]"
+            guard rewrittenText.contains(token) else { continue }
+            let idx = nextIndex
+            nextIndex += 1
+            rewrittenText = rewrittenText.replacingOccurrences(of: token, with: "[\(idx)]")
+            let isCurrent = ev.bookId == currentBookID
+            let later = isCurrent && isWhole && (ev.span.section, ev.span.start.sentence) > (here.section, here.sentence)
+            sourcesMap[idx] = Source(
+                section: ev.span.section,
+                sentence: ev.span.start.sentence,
+                page: isCurrent ? estimatePage(ev.span.section, Int(ev.span.start.sentence)) : nil,
+                later: later ? true : nil,
+                evidenceID: ev.evidenceId,
+                startSentence: ev.span.start.sentence,
+                startOffset: ev.span.start.offset,
+                endSentence: ev.span.end.sentence,
+                endOffset: ev.span.end.offset,
+                sectionLabel: isCurrent ? ev.sectionLabel : "《\(ev.bookTitle)》· \(ev.sectionLabel)",
+                quoteText: ev.text,
+                bookID: ev.bookId,
+                bookTitle: ev.bookTitle
+            )
+        }
+
+        let sentExcerpts: [SentExcerpt] = collectedEvidences.enumerated().map { idx, ev in
+            let isCurrent = ev.bookId == currentBookID
+            return SentExcerpt(
+                index: idx + 1,
+                section: ev.span.section,
+                sentence: ev.span.start.sentence,
+                page: isCurrent ? estimatePage(ev.span.section, Int(ev.span.start.sentence)) : nil,
+                chapter: "《\(ev.bookTitle)》· \(ev.sectionLabel)",
+                text: ev.text,
+                later: nil
+            )
+        }
+
+        let totalChars = collectedEvidences.reduce(0) { $0 + $1.text.count }
+        let scopeSummary = String(localized: "多书对照（\(plan.books.count) 本）")
+        let ctx = ContextInfo(
+            scope: scopeSummary,
+            queryKind: "compare",
+            excerptCount: sentExcerpts.count,
+            excerptChars: totalChars,
+            quoteChars: quote?.count ?? 0,
+            historyTurns: 0,
+            hasGlobalPrompt: globalPrompt != nil,
+            inputTokens: totalIn,
+            cachedTokens: totalCached,
+            outputTokens: totalOut,
+            estimated: anyEstimated,
+            excerpts: sentExcerpts,
+            coveredRanges: plan.books.map { "《\($0.bookTitle)》(\($0.scopeLabel))" }.joined(separator: " · "),
+            toolCallsUsed: toolCallsUsed,
+            coverageNote: nil,
+            strictTextOnly: false
+        )
+
+        return Answer(
+            text: rewrittenText,
+            sources: sourcesMap,
+            label: config.label,
+            next: nil,
+            context: ctx,
+            offerWholeOnce: nil,
+            coverageNote: nil,
+            strictTextOnly: false
+        )
+    }
+
+    nonisolated private static func coreScope(_ scope: Scope) -> CompanionScope {
+        switch scope {
+        case .read: .readOnly
+        case .wholeOnce: .wholeOnce
+        case .whole: .wholeBook
+        }
+    }
+
+    nonisolated private static func actionTag(_ action: CompanionCommand.Action) -> String? {
+        switch action {
+        case .recap: "recap"
+        case .chapter: "chapter"
+        case .characters: "characters"
+        case .explain: "explain"
+        case .quote: "quote"
+        case .quiz: "quiz"
+        case .custom: "custom"
+        default: nil
+        }
+    }
+
+    nonisolated private static func routeTag(_ route: CompanionRoute) -> String {
+        switch route {
+        case .directSelection: "direct"
+        case .chapterRecap: "chapter"
+        case .toolLoop: "tool"
+        case .plainTextGuided: "plain"
+        case .needClarification: "clarify"
+        }
+    }
+
+    nonisolated private static func evidenceNumber(from id: String) -> Int? {
+        if id.hasPrefix("e") || id.hasPrefix("E") {
+            return Int(id.dropFirst())
+        }
+        return Int(id)
+    }
+
+    nonisolated private static func buildPriorSummaries(from turns: [Turn]) -> [CompanionPriorTurn] {
+        turns.map { t in
+            let completed = (t.answer != nil) && !t.incomplete && (t.failed == nil)
+            let citedSpans: [TextSpan] = t.answer?.sources.values.compactMap(\.textSpan) ?? []
+            let selSpan: TextSpan? = t.anchor.map { TextSpan(section: $0.section, start: $0.start, end: $0.end) }
+            return CompanionPriorTurn(
+                turnId: t.turnID ?? t.id.uuidString,
+                scopeIsWhole: t.scope.isWhole,
+                completed: completed,
+                strictTextOnly: t.strictTextOnly,
+                question: t.question,
+                answer: t.answer?.text ?? "",
+                selectionText: t.quote,
+                selectionSpan: selSpan,
+                citedSpans: citedSpans
+            )
+        }
+    }
+
+    /// Preview verified evidence first; user clicks "到原文" (`jumpToSource`) to jump without advancing coverage.
+    func preview(_ source: Source) {
+        previewingSource = source
+    }
+
+    /// Jumps to a verified source span without pushing read coverage forward and saves return spot.
+    func jumpToSource(_ source: Source) {
+        if let bookID = source.bookID, let currentID = model?.bookID, bookID != currentID {
+            previewingSource = source
+            return
+        }
         shown = source
-        model?.jump(section: source.section, sentence: Int(source.sentence))
-        model?.pager.setSource(Position(section: source.section, sentence: source.sentence))
+        let position = Position(section: source.section, sentence: source.sentence)
+        model?.jumpToCompanionSource(position, span: source.textSpan)
+    }
+
+    /// 出处: opens preview if full quote text is available (or if the source is from another book), otherwise jumps directly.
+    func show(_ source: Source) {
+        if let bookID = source.bookID, let currentID = model?.bookID, bookID != currentID {
+            previewingSource = source
+            return
+        }
+        if let q = source.quoteText, !q.isEmpty {
+            previewingSource = source
+        } else {
+            jumpToSource(source)
+        }
     }
 
     nonisolated struct MessagePick: Hashable, Sendable {
@@ -349,7 +1254,7 @@ final class BookCompanion {
         guard !picks.isEmpty else { return "" }
         let hasQuestions = turns.contains { picks.contains(MessagePick(turnID: $0.id, role: .question)) && !$0.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let hasAnswers = turns.contains { t in
-            guard picks.contains(MessagePick(turnID: t.id, role: .answer)), let a = t.answer, !a.notYet else { return false }
+            guard picks.contains(MessagePick(turnID: t.id, role: .answer)), let a = t.answer else { return false }
             return !noteText(from: a.text).isEmpty
         }
         let labelBoth = hasQuestions && hasAnswers
@@ -362,7 +1267,7 @@ final class BookCompanion {
                     lines.append(labelBoth ? String(localized: "问：\(q)") : q)
                 }
             }
-            if picks.contains(MessagePick(turnID: turn.id, role: .answer)), let answer = turn.answer, !answer.notYet {
+            if picks.contains(MessagePick(turnID: turn.id, role: .answer)), let answer = turn.answer {
                 let a = noteText(from: answer.text)
                 if !a.isEmpty {
                     lines.append(labelBoth ? String(localized: "答：\(a)") : a)
@@ -378,7 +1283,7 @@ final class BookCompanion {
     /// Saves a completed answer onto the anchor highlight (or the cited / current sentence) as a thought.
     func saveThought(for turnID: UUID) {
         guard let index = turns.firstIndex(where: { $0.id == turnID }),
-              let answer = turns[index].answer, !answer.notYet,
+              let answer = turns[index].answer,
               let model else { return }
         if let savedID = turns[index].savedMarkID,
            let existing = model.marks.first(where: { $0.id == savedID }) {
@@ -412,7 +1317,7 @@ final class BookCompanion {
         let anchor = pickedTurns.compactMap(\.anchor).first(where: { $0.markID != nil })
             ?? pickedTurns.compactMap(\.anchor).first
         let firstCited = pickedTurns.compactMap { turn -> Source? in
-            guard let answer = turn.answer, !answer.notYet else { return nil }
+            guard let answer = turn.answer else { return nil }
             return answer.sources.keys.sorted().first.flatMap { answer.sources[$0] }
         }.first
         let answerTurnIDs = pickedTurns.compactMap { t -> UUID? in
@@ -612,10 +1517,10 @@ final class BookCompanion {
         return "\(old)\n\n\(addition)"
     }
 
-    /// Strips `[n]` citation markers and raw Markdown syntax so an answer saved into 想法 or copied
+    /// Strips `[eN]` / `[n]` citation markers and raw Markdown syntax so an answer saved into 想法 or copied
     /// to the clipboard reads cleanly in notes & exports.
     nonisolated static func noteText(from answerText: String) -> String {
-        let noCites = answerText.replacingOccurrences(of: #"[ \t\u00A0]*\[\d+\]"#, with: "", options: .regularExpression)
+        let noCites = answerText.replacingOccurrences(of: #"[ \t\u00A0]*\[[eE]?\d+\]"#, with: "", options: .regularExpression)
         let lines = noCites.components(separatedBy: "\n").map { rawLine -> String in
             var line = rawLine
             if line.firstMatch(of: /^\s*([-*_])\1{2,}\s*$/) != nil { return "" }
@@ -701,8 +1606,8 @@ final class BookCompanion {
         }
         while i < input.endIndex {
             let slice = input[i...]
-            // 1. Citation `[n]` (with optional single leading space)
-            if let m = slice.prefixMatch(of: /\s?\[(\d+)\]/) {
+            // 1. Citation `[eN]` or legacy `[n]` (with optional single leading space)
+            if let m = slice.prefixMatch(of: /\s?\[[eE]?(\d+)\]/) {
                 flushPlain(upTo: i)
                 if let n = Int(m.1) { out.append(.citation(n)) }
                 i = m.range.upperBound
@@ -715,7 +1620,7 @@ final class BookCompanion {
                 if let close = input[innerStart...].range(of: "**"), close.lowerBound > innerStart {
                     flushPlain(upTo: i)
                     let inner = String(input[innerStart ..< close.lowerBound])
-                    if inner.firstMatch(of: /\[\d+\]/) != nil {
+                    if inner.firstMatch(of: /\[[eE]?\d+\]/) != nil {
                         // Bold span containing a citation: split citations out cleanly.
                         var sub: [RichSegment] = []
                         parseInlineSegments(input[innerStart ..< close.lowerBound], into: &sub)
@@ -785,260 +1690,18 @@ final class BookCompanion {
     }
 
     /// Live preview string during SSE streaming: hides `<think>`, hides the trailing `接着问` line,
-    /// and trims an incomplete `[1` bracket at the very tail.
-    nonisolated static func streamingPreview(from raw: String, hideNotYet: Bool) -> (visible: String, thinking: Bool) {
+    /// and trims an incomplete `[e1` / `[1` bracket at the very tail.
+    nonisolated static func streamingPreview(from raw: String) -> (visible: String, thinking: Bool) {
         let (cleaned, thinking) = stripThinking(raw)
         guard !cleaned.isEmpty else { return ("", thinking) }
-        if hideNotYet, cleaned.hasPrefix("没读到") { return ("", thinking) }
         var lines = cleaned.components(separatedBy: "\n")
         if let i = lines.lastIndex(where: { $0.contains("接着问") }) {
             lines.removeSubrange(i...)
         }
-        var body = lines.joined(separator: "\n")
-            .replacingOccurrences(of: #"\s*\[\d*$"#, with: "", options: .regularExpression)
+        let body = lines.joined(separator: "\n")
+            .replacingOccurrences(of: #"\s*\[[eE]?\d*$"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if hideNotYet, "没读到".hasPrefix(body) { body = "" }
         return (body, thinking)
-    }
-
-    /// The answer (with `<think>` blocks removed), and the 接着问 line taken off its end.
-    nonisolated static func split(_ reply: String) -> (String, [String]) {
-        let cleaned = stripThinking(reply).visible
-        var lines = cleaned.components(separatedBy: "\n")
-        guard let i = lines.lastIndex(where: { $0.contains("接着问") }) else { return (cleaned, []) }
-        let line = lines.remove(at: i)
-        let asks = line.components(separatedBy: "接着问").last?
-            .trimmingCharacters(in: CharacterSet(charactersIn: "：: *"))
-            .components(separatedBy: CharacterSet(charactersIn: "｜|"))
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty } ?? []
-        return (lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), Array(asks.prefix(2)))
-    }
-
-    nonisolated static func citations(in text: String) -> [Int] {
-        text.matches(of: /\[(\d+)\]/).compactMap { Int($0.1) }
-    }
-
-    nonisolated static func classify(question: String, action: CompanionCommand.Action? = nil) -> QueryKind {
-        if let action {
-            switch action {
-            case .chapter: return .chapter
-            case .recap, .characters, .quote, .quiz: return .broad
-            default: break
-            }
-        }
-        let lower = question.lowercased()
-        let chapterMarkers = ["这一章", "本章", "这章", "当前章", "这回", "本回", "这一回", "这一节", "本节", "this chapter", "current chapter"]
-        if chapterMarkers.contains(where: { lower.contains($0) }) {
-            return .chapter
-        }
-        let broadMarkers = [
-            "前面发生", "前情", "目前为止", "主要人物", "人物关系", "出场人物",
-            "总结", "概括", "梳理", "大纲", "脉络", "主旨", "分析", "思考题", "考考我", "挑几句", "挑两三句",
-            "what happened", "so far", "main characters", "summarize", "summary", "outline", "analyze",
-        ]
-        if broadMarkers.contains(where: { lower.contains($0) }) {
-            return .broad
-        }
-        return .focused
-    }
-
-    nonisolated static func chapterSections(detail: BookDetail?, section: UInt32) -> Range<Int> {
-        guard let detail else { return Int(section) ..< Int(section) + 1 }
-        let total = max(1, detail.sections.count)
-        let toc = detail.toc
-        if let entry = toc.last(where: { $0.section <= section }) ?? toc.first(where: { $0.section == section }) {
-            let start = Int(entry.section)
-            let end = toc.first(where: { $0.section > entry.section }).map { Int($0.section) } ?? total
-            return start ..< max(start + 1, end)
-        }
-        let cur = min(Int(section), total - 1)
-        return cur ..< cur + 1
-    }
-
-    // MARK: Finding the sentences
-
-    nonisolated struct Excerpt: Sendable {
-        let section: UInt32
-        let sentence: UInt32
-        let text: String
-    }
-
-    nonisolated private static let stopWords: Set<String> = [
-        "什么", "为什么", "怎么", "怎么样", "怎样", "如何", "哪里", "哪儿", "哪个", "谁", "是不是", "有没有",
-        "这个", "那个", "这些", "那些", "这里", "那里", "这本书", "本书", "这本", "这章", "这一章", "一章",
-        "意思", "后来", "之后", "以后", "现在", "时候", "为何", "是否", "可以", "能不能", "一个", "一下",
-        "他们", "她们", "我们", "你们", "自己", "就是", "还是", "但是", "因为", "所以", "然后", "发生",
-        "总结", "概括", "梳理", "讲了", "主要", "内容", "目前", "为止", "前面", "人物", "关系", "出场",
-        "the", "and", "what", "why", "how", "who", "does", "did", "this", "that", "with", "about",
-    ]
-
-    /// Builds numbered passages `[1]…[K]` grounded in the book:
-    /// - `.chapter`: chunks the entire current chapter (within `upTo` when spoiler-free) into sequential passages
-    ///   so chapter summaries see the whole chapter rather than keyword fragments.
-    /// - `.broad`: combines keyword hits with milestone passages across read sections and recent prose.
-    /// - `.focused`: top keyword matches plus the sentences around the current reading spot.
-    @concurrent nonisolated static func excerpts(
-        core: YuyueCore,
-        book: String,
-        question: String,
-        here: Position,
-        upTo: Position?,
-        kind: QueryKind,
-        chapterSections: Range<Int>,
-        bookStart: Int
-    ) async -> [Excerpt] {
-        let tokenizer = NLTokenizer(unit: .word)
-        tokenizer.string = question
-        var words = Set<String>()
-        tokenizer.enumerateTokens(in: question.startIndex ..< question.endIndex) { range, _ in
-            let w = question[range].lowercased()
-            let latin = w.unicodeScalars.allSatisfy { $0.isASCII }
-            if (latin ? w.count >= 3 : w.count >= 2), !stopWords.contains(w) { words.insert(w) }
-            return true
-        }
-        var sentences: [UInt32: [String]] = [:]
-        func text(_ section: UInt32) -> [String] {
-            if let s = sentences[section] { return s }
-            let s = (try? core.sentences(bookId: book, section: section)) ?? []
-            sentences[section] = s
-            return s
-        }
-        func allowed(_ section: UInt32, _ sentence: UInt32) -> Bool {
-            guard let upTo else { return true }
-            return section < upTo.section || (section == upTo.section && sentence <= upTo.sentence + 8)
-        }
-
-        // 1. Chapter-level context: sequential ~480-char passages across the current chapter.
-        if kind == .chapter {
-            var chapterChunks: [Excerpt] = []
-            for sec in chapterSections where sec >= 0 {
-                let secU = UInt32(sec)
-                if let upTo, secU > upTo.section { break }
-                let all = text(secU)
-                guard !all.isEmpty else { continue }
-                let limit = (upTo != nil && secU == upTo!.section) ? min(all.count, Int(upTo!.sentence) + 9) : all.count
-                var idx = 0
-                while idx < limit {
-                    let startSent = idx
-                    var parts: [String] = []
-                    var chars = 0
-                    while idx < limit, chars < 480 || parts.isEmpty {
-                        let s = all[idx].trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
-                        if !s.isEmpty {
-                            parts.append(s)
-                            chars += s.count
-                        }
-                        idx += 1
-                    }
-                    if !parts.isEmpty {
-                        chapterChunks.append(Excerpt(section: secU, sentence: UInt32(startSent), text: String(parts.joined(separator: " ").prefix(540))))
-                    }
-                }
-            }
-            if !chapterChunks.isEmpty {
-                let maxChunks = 24
-                if chapterChunks.count <= maxChunks { return chapterChunks }
-                // Extra-long chapter: keep first, last, keyword-matching chunks, chunk near `here`, and evenly strided chunks.
-                var chosen = Set<Int>([0, chapterChunks.count - 1])
-                if let nearIdx = chapterChunks.lastIndex(where: { ($0.section, $0.sentence) <= (here.section, here.sentence) }) {
-                    chosen.insert(nearIdx)
-                }
-                if !words.isEmpty {
-                    for (ci, chunk) in chapterChunks.enumerated() where chosen.count < maxChunks / 2 {
-                        let lower = chunk.text.lowercased()
-                        if words.contains(where: { lower.contains($0) }) { chosen.insert(ci) }
-                    }
-                }
-                let step = Double(chapterChunks.count - 1) / Double(maxChunks - 1)
-                for k in 0 ..< maxChunks where chosen.count < maxChunks {
-                    chosen.insert(min(chapterChunks.count - 1, Int((Double(k) * step).rounded())))
-                }
-                return chosen.sorted().prefix(maxChunks).map { chapterChunks[$0] }
-            }
-        }
-
-        // 2. Keyword search + broad/focused context.
-        var score: [String: (Int, UInt32, UInt32)] = [:]
-        for word in words {
-            let hits = (try? core.searchBook(book: book, query: word)) ?? []
-            for h in hits where allowed(h.section, h.sentence) {
-                let key = "\(h.section)/\(h.sentence)"
-                let old = score[key]?.0 ?? 0
-                score[key] = (old + 1, h.section, h.sentence)
-            }
-        }
-        let keywordCap = kind == .broad ? 10 : 10
-        var picked: [(UInt32, UInt32)] = []
-        let ranked = score.values.sorted { a, b in a.0 != b.0 ? a.0 > b.0 : (a.1, a.2) > (b.1, b.2) }
-        for (_, section, sentence) in ranked where picked.count < keywordCap {
-            if picked.contains(where: { $0.0 == section && abs(Int($0.1) - Int(sentence)) <= 2 }) { continue }
-            picked.append((section, sentence))
-        }
-
-        // Recent context near the reading spot.
-        let anchorPos = upTo ?? here
-        let recentSpan = kind == .broad ? 20 : 12
-        let end = Int(anchorPos.sentence) + 3
-        for s in stride(from: end, through: max(0, end - recentSpan), by: -4) where !picked.contains(where: { $0.0 == anchorPos.section && abs(Int($0.1) - s) <= 2 }) {
-            if s < text(anchorPos.section).count { picked.append((anchorPos.section, UInt32(s))) }
-        }
-
-        // For broad narrative questions (recap / characters / quotes) with sparse keyword hits,
-        // sample milestone passages across earlier read sections so the model sees the story arc.
-        if kind == .broad, picked.count < 16 {
-            let maxSec = Int(anchorPos.section)
-            let minSec = max(0, min(bookStart, maxSec))
-            if maxSec >= minSec {
-                let totalSecs = maxSec - minSec + 1
-                let strideSec = max(1, totalSecs / 8)
-                for sec in stride(from: minSec, through: maxSec, by: strideSec) where picked.count < 16 {
-                    let secU = UInt32(sec)
-                    let all = text(secU)
-                    guard !all.isEmpty else { continue }
-                    let cap = (upTo != nil && secU == anchorPos.section) ? min(all.count, Int(anchorPos.sentence) + 1) : all.count
-                    guard cap > 0 else { continue }
-                    for probe in [0, cap / 2] where probe < cap && picked.count < 16 {
-                        if !picked.contains(where: { $0.0 == secU && abs(Int($0.1) - probe) <= 3 }) {
-                            picked.append((secU, UInt32(probe)))
-                        }
-                    }
-                }
-            }
-        }
-
-        picked.sort { ($0.0, $0.1) < ($1.0, $1.1) }
-        let charLimit = kind == .broad ? 360 : 280
-        let tailWindow = kind == .broad ? 2 : 1
-        return picked.compactMap { section, sentence in
-            let all = text(section)
-            let i = Int(sentence)
-            guard all.indices.contains(i) else { return nil }
-            let from = max(0, i - 1), to = min(all.count - 1, i + tailWindow)
-            // A space between sentences: English ones would run together otherwise.
-            let joined = all[from ... to].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: " ").replacingOccurrences(of: "\n", with: " ")
-            return Excerpt(section: section, sentence: sentence, text: String(joined.prefix(charLimit)))
-        }
-    }
-
-    // MARK: Kept answers
-
-    /// 按"书 + 章节"缓存: the same question at the same place costs nothing the second time.
-    private static func file(_ model: ReaderModel) -> URL? {
-        model.library.map { $0.dataDir.appending(path: "companion", directoryHint: .isDirectory).appending(path: "\(model.bookID).json") }
-    }
-
-    private static func cache(_ model: ReaderModel) -> [String: Answer]? {
-        guard let url = file(model), let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode([String: Answer].self, from: data)
-    }
-
-    private static func store(_ model: ReaderModel, key: String, _ answer: Answer) {
-        guard let url = file(model) else { return }
-        var all = cache(model) ?? [:]
-        all[key] = answer
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(all).write(to: url, options: .atomic)
     }
 }
 
@@ -1130,16 +1793,6 @@ nonisolated enum CompanionPrompts {
             }
             NotificationCenter.default.post(name: changed, object: nil)
         }
-    }
-
-    /// Deterministic FNV-1a 64-bit hex digest so changing globalPrompt invalidates disk Q&A cache keys.
-    static func globalPromptHash(_ text: String) -> String {
-        var hash: UInt64 = 14695981039346656037
-        for b in text.utf8 {
-            hash ^= UInt64(b)
-            hash &*= 1099511628211
-        }
-        return String(format: "%016llx", hash)
     }
 
     /// Selection -> 问书伴 behavior: `""` (put in quote bar), `"explain"`, or `"prompt:<id>"`.
@@ -1603,5 +2256,84 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
         case .scope, .model, .clear, .settings:
             return nil
         }
+    }
+}
+
+// MARK: - `@` book mentions (多书对照)
+
+/// Parses inline `@` / `＠` book mention queries in 书伴's composer and ranks shelf books.
+nonisolated enum CompanionMention {
+    struct Match: Equatable, Sendable {
+        let range: Range<String.Index>
+        let query: String
+    }
+
+    private static let leadingBoundaries: Set<Character> = [
+        "，", "。", "、", "；", "：", ",", ".", "!", "?", "(", "（", "【", "「", "『",
+    ]
+
+    /// Detects an active `@query` (or full-width `＠query`) ending at `cursorUTF16` (or the end of `draft`).
+    static func activeQuery(in draft: String, cursorUTF16: Int? = nil) -> Match? {
+        let caret: String.Index
+        if let utf16Offset = cursorUTF16 {
+            let clamped = min(max(0, utf16Offset), draft.utf16.count)
+            let utf16Idx = draft.utf16.index(draft.utf16.startIndex, offsetBy: clamped)
+            caret = utf16Idx.samePosition(in: draft) ?? draft.endIndex
+        } else {
+            caret = draft.endIndex
+        }
+
+        var idx = caret
+        while idx > draft.startIndex {
+            let prev = draft.index(before: idx)
+            let ch = draft[prev]
+            if ch == "@" || ch == "＠" {
+                let validBoundary: Bool
+                if prev == draft.startIndex {
+                    validBoundary = true
+                } else {
+                    let before = draft[draft.index(before: prev)]
+                    validBoundary = before.isWhitespace || leadingBoundaries.contains(before)
+                }
+                guard validBoundary else { return nil }
+                let queryStart = draft.index(after: prev)
+                return Match(range: prev ..< caret, query: String(draft[queryStart ..< caret]))
+            }
+            if ch.isWhitespace { return nil }
+            idx = prev
+        }
+        return nil
+    }
+
+    /// Removes the `@query` token from `draft` and returns the updated draft + UTF-16 caret offset.
+    static func removing(_ match: Match, from draft: String) -> (text: String, cursorUTF16: Int) {
+        let prefix = String(draft[..<match.range.lowerBound])
+        let suffix = String(draft[match.range.upperBound...])
+        let combined = prefix + suffix
+        return (combined, prefix.utf16.count)
+    }
+
+    /// Filters readable books by title or author, placing the current book first, then reading books.
+    static func matching(_ query: String, books: [BookSummary], currentBookID: String) -> [BookSummary] {
+        let readable = books.filter { $0.format != .podcast && $0.format != .audio && !$0.record }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = readable.filter { book in
+            guard !q.isEmpty else { return true }
+            if book.title.lowercased().contains(q) { return true }
+            return book.authors.contains { $0.lowercased().contains(q) }
+        }
+        var current: [BookSummary] = []
+        var reading: [BookSummary] = []
+        var others: [BookSummary] = []
+        for book in filtered {
+            if book.id == currentBookID {
+                current.append(book)
+            } else if book.status == .reading {
+                reading.append(book)
+            } else {
+                others.append(book)
+            }
+        }
+        return current + reading + others
     }
 }

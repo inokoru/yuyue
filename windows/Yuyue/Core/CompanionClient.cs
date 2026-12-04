@@ -82,17 +82,16 @@ public sealed class CompanionClient
             Group: "key", KeyHint: "可不填"),
     ];
 
-    private static readonly Regex CitationRx = new(@"\[(\d+)\]", RegexOptions.Compiled);
+    private static readonly Regex CitationRx = new(@"\[e?(\d+)\]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex ThinkBlockRx = new(@"<think>.*?</think>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
-    private static readonly Regex TrailingCiteOpenRx = new(@"\s*\[\d*$", RegexOptions.Compiled);
+    private static readonly Regex TrailingCiteOpenRx = new(@"\s*\[e?\d*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex TrailingMdTokenRx = new(@"(?:\*\*|\*|`|~~)$", RegexOptions.Compiled);
     private static readonly Regex HrLineRx = new(@"^\s*([-*_])\1{2,}\s*$", RegexOptions.Compiled);
     private static readonly Regex HeadingLineRx = new(@"^\s{0,3}#{1,6}\s+(.*)$", RegexOptions.Compiled);
     private static readonly Regex BulletLineRx = new(@"^\s*[-*•]\s+(.*)$", RegexOptions.Compiled);
     private static readonly Regex QuoteLineRx = new(@"^\s*>\s?(.*)$", RegexOptions.Compiled);
-    private static readonly Regex InlineCitePrefixRx = new(@"\G\s?\[(\d+)\]", RegexOptions.Compiled);
+    private static readonly Regex InlineCitePrefixRx = new(@"\G\s?\[e?(\d+)\]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex MultiBlankRx = new(@"\n{3,}", RegexOptions.Compiled);
-    private static readonly JsonSerializerOptions CacheJsonOpts = new() { WriteIndented = false };
     private static readonly HttpClient Http = new() { Timeout = System.TimeSpan.FromSeconds(240) };
 
     private readonly LibraryService _library;
@@ -199,7 +198,35 @@ public sealed class CompanionClient
 
     public readonly record struct CompanionRichSegment(CompanionRichKind Kind, string Text = "", int CitationIndex = 0);
 
-    public sealed record CompanionSource(int Index, uint Section, uint Sentence, string Snippet, bool Later = false, string? Chapter = null);
+    public enum CompanionUserScope
+    {
+        Read,
+        WholeOnce,
+        Whole,
+    }
+
+    public sealed record CompanionReferencedBook(string Id, string Title, string? Author = null);
+
+    public sealed record CompanionSource(
+        int Index,
+        uint Section,
+        uint Sentence,
+        string Snippet,
+        bool Later = false,
+        string? Chapter = null,
+        string? EvidenceId = null,
+        uint? StartSentence = null,
+        uint? StartOffset = null,
+        uint? EndSentence = null,
+        uint? EndOffset = null,
+        string? BookId = null,
+        string? BookTitle = null)
+    {
+        public TextSpan? ToTextSpan() =>
+            StartSentence is uint s0 && StartOffset is uint o0 && EndSentence is uint s1 && EndOffset is uint o1
+                ? new TextSpan(Section, new TextPoint(s0, o0), new TextPoint(s1, o1))
+                : null;
+    }
 
     public sealed record CompanionContextInfo(
         string Scope,
@@ -213,7 +240,10 @@ public sealed class CompanionClient
         long OutputTokens,
         bool Estimated,
         IReadOnlyList<CompanionSource> Excerpts,
-        bool FromLocalCache = false)
+        string? CoveredRanges = null,
+        int? ToolCallsUsed = null,
+        string? CoverageNote = null,
+        bool StrictTextOnly = false)
     {
         public long TotalInputTokens => InputTokens + CachedTokens;
     }
@@ -221,114 +251,12 @@ public sealed class CompanionClient
     public sealed record CompanionAnswer(
         string Text,
         IReadOnlyList<CompanionSource> Sources,
-        bool NotInRead,
         IReadOnlyList<string>? NextQuestions = null,
         string? ProviderLabel = null,
-        CompanionContextInfo? Context = null);
-
-    private sealed class CachedQaEntry
-    {
-        [JsonPropertyName("text")]
-        public string Text { get; set; } = "";
-
-        [JsonPropertyName("sources")]
-        public Dictionary<string, CachedQaSource> Sources { get; set; } = new();
-
-        [JsonPropertyName("notYet")]
-        public bool NotYet { get; set; }
-
-        [JsonPropertyName("next")]
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public List<string>? Next { get; set; }
-
-        [JsonPropertyName("label")]
-        public string Label { get; set; } = "";
-
-        [JsonPropertyName("context")]
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public CachedQaContext? Context { get; set; }
-    }
-
-    private sealed class CachedQaContext
-    {
-        [JsonPropertyName("scope")]
-        public string Scope { get; set; } = "read";
-
-        [JsonPropertyName("excerptCount")]
-        public int ExcerptCount { get; set; }
-
-        [JsonPropertyName("excerptChars")]
-        public int ExcerptChars { get; set; }
-
-        [JsonPropertyName("quoteChars")]
-        public int QuoteChars { get; set; }
-
-        [JsonPropertyName("historyTurns")]
-        public int HistoryTurns { get; set; }
-
-        [JsonPropertyName("hasGlobalPrompt")]
-        public bool HasGlobalPrompt { get; set; }
-
-        [JsonPropertyName("inputTokens")]
-        public long InputTokens { get; set; }
-
-        [JsonPropertyName("cachedTokens")]
-        public long CachedTokens { get; set; }
-
-        [JsonPropertyName("outputTokens")]
-        public long OutputTokens { get; set; }
-
-        [JsonPropertyName("estimated")]
-        public bool Estimated { get; set; }
-
-        [JsonPropertyName("excerpts")]
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public List<CachedQaSentExcerpt>? Excerpts { get; set; }
-    }
-
-    private sealed class CachedQaSentExcerpt
-    {
-        [JsonPropertyName("index")]
-        public int Index { get; set; }
-
-        [JsonPropertyName("section")]
-        public uint Section { get; set; }
-
-        [JsonPropertyName("sentence")]
-        public uint Sentence { get; set; }
-
-        [JsonPropertyName("chapter")]
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public string? Chapter { get; set; }
-
-        [JsonPropertyName("text")]
-        public string Text { get; set; } = "";
-
-        [JsonPropertyName("later")]
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public bool? Later { get; set; }
-    }
-
-    private sealed class CachedQaSource
-    {
-        [JsonPropertyName("section")]
-        public uint Section { get; set; }
-
-        [JsonPropertyName("sentence")]
-        public uint Sentence { get; set; }
-
-        [JsonPropertyName("chapter")]
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public string? Chapter { get; set; }
-
-        [JsonPropertyName("quote")]
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public string? Quote { get; set; }
-
-        [JsonPropertyName("later")]
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public bool? Later { get; set; }
-    }
+        CompanionContextInfo? Context = null,
+        bool OfferWholeOnce = false,
+        string? CoverageNote = null,
+        bool StrictTextOnly = false);
 
     public async Task<(bool Ok, string Message)> TestConnectionAsync()
     {
@@ -408,254 +336,6 @@ public sealed class CompanionClient
         return result;
     }
 
-    /// <summary>
-    /// 1:1 <c>BookCompanion.ask</c>: structured companion Q&amp;A with disk cache (<c>companion/{bookId}.json</c>),
-    /// chapter-annotated excerpts (<c>i-1..i+1</c>, <c>upTo+8</c>), dynamic <c>接着问</c> suggestions,
-    /// numbered <c>[n]</c> citations (only keeping cited sources), and <c>Later</c> spoiler badges in whole-book mode.
-    /// </summary>
-    public async Task<CompanionAnswer> AskBookStructuredAsync(
-        string bookId,
-        string bookTitle,
-        uint currentSection,
-        int currentSentence,
-        string question,
-        string? selectedQuote = null,
-        bool wholeBook = false,
-        IReadOnlyList<(string Role, string Content)>? history = null,
-        BookDetail? detail = null,
-        double readingFraction = 0,
-        CancellationToken ct = default,
-        Action<string, bool>? onStreamPreview = null)
-    {
-        string cleanQ = question.Trim();
-        string scopeKey = wholeBook ? "whole" : "read";
-        string globalPrompt = CompanionPromptsHelper.GetGlobalPrompt(_library.Prefs);
-        string baseCacheKey = $"{scopeKey}|{(wholeBook ? "" : currentSection.ToString())}|{selectedQuote ?? ""}|{cleanQ}";
-        string cacheKey = string.IsNullOrEmpty(globalPrompt)
-            ? baseCacheKey
-            : $"{baseCacheKey}|gp:{CompanionPromptsHelper.GlobalPromptHash(globalPrompt)}";
-
-        // Cache lookup (skip when multi-turn history exists so follow-ups reflect prior turns)
-        if ((history is null || history.Count == 0) && TryLoadCachedQa(bookId, cacheKey) is { Context: not null } cached)
-        {
-            return cached with { Context = cached.Context with { FromLocalCache = true } };
-        }
-
-        var picked = new List<(uint Section, uint Sentence)>();
-        var sentCache = new Dictionary<uint, IReadOnlyList<string>>();
-        IReadOnlyList<string> GetSents(uint sec)
-        {
-            if (!sentCache.TryGetValue(sec, out var list))
-            {
-                try { list = _library.GetSentences(bookId, sec); }
-                catch { list = Array.Empty<string>(); }
-                sentCache[sec] = list;
-            }
-            return list;
-        }
-
-        bool Allowed(uint sec, uint sent) =>
-            wholeBook || sec < currentSection || (sec == currentSection && sent <= (uint)Math.Max(0, currentSentence + 8));
-
-        // 1. Score keyword search hits (1:1 BookCompanion.excerpts)
-        var scores = new Dictionary<(uint Sec, uint Sent), int>();
-        var keywords = ExtractKeywords(cleanQ, selectedQuote).Take(8).ToArray();
-        foreach (var kw in keywords)
-        {
-            try
-            {
-                var hits = _library.SearchBook(bookId, kw);
-                foreach (var h in hits)
-                {
-                    if (!Allowed(h.Section, h.Sentence)) continue;
-                    var key = (h.Section, h.Sentence);
-                    scores[key] = scores.GetValueOrDefault(key) + 1;
-                }
-            }
-            catch { }
-        }
-
-        foreach (var kv in scores.OrderByDescending(k => k.Value).ThenByDescending(k => k.Key.Sec).ThenByDescending(k => k.Key.Sent))
-        {
-            if (picked.Count >= 8) break;
-            if (picked.Any(x => x.Section == kv.Key.Sec && Math.Abs((int)x.Sentence - (int)kv.Key.Sent) <= 2)) continue;
-            picked.Add(kv.Key);
-        }
-
-        // 2. Include surrounding sentences near current reading spot (stride -4 from +3 down to -12)
-        if (!wholeBook)
-        {
-            var curSents = GetSents(currentSection);
-            int end = Math.Min(curSents.Count - 1, Math.Max(0, currentSentence) + 3);
-            for (int s = end; s >= Math.Max(0, end - 12); s -= 4)
-            {
-                if (s < 0 || s >= curSents.Count) continue;
-                if (picked.Any(x => x.Section == currentSection && Math.Abs((int)x.Sentence - s) <= 2)) continue;
-                picked.Add((currentSection, (uint)s));
-            }
-        }
-        else if (picked.Count == 0)
-        {
-            var curSents = GetSents(currentSection);
-            if (currentSentence >= 0 && currentSentence < curSents.Count)
-                picked.Add((currentSection, (uint)currentSentence));
-        }
-
-        picked.Sort((a, b) => a.Section != b.Section ? a.Section.CompareTo(b.Section) : a.Sentence.CompareTo(b.Sentence));
-
-        var allSources = new List<CompanionSource>();
-        for (int idx = 0; idx < picked.Count; idx++)
-        {
-            var (sec, sent) = picked[idx];
-            var all = GetSents(sec);
-            int i = (int)sent;
-            if (i < 0 || i >= all.Count) continue;
-            int from = Math.Max(0, i - 1);
-            int to = Math.Min(all.Count - 1, i + 1);
-            var sb = new StringBuilder();
-            for (int k = from; k <= to; k++)
-            {
-                string part = all[k].Trim().Replace('\n', ' ');
-                if (part.Length == 0) continue;
-                if (sb.Length > 0) sb.Append(' ');
-                sb.Append(part);
-            }
-            string snippet = sb.ToString();
-            if (snippet.Length > 240) snippet = snippet[..240];
-            bool later = wholeBook && (sec > currentSection || (sec == currentSection && sent > (uint)Math.Max(0, currentSentence + 8)));
-            string? chapName = detail is not null && sec < detail.Sections.Length && !string.IsNullOrWhiteSpace(detail.Sections[sec].Title)
-                ? detail.Sections[sec].Title
-                : null;
-            allSources.Add(new CompanionSource(allSources.Count + 1, sec, sent, snippet, later, chapName));
-        }
-
-        string authorSuffix = detail?.Summary.Authors is { Length: > 0 } a && !string.IsNullOrWhiteSpace(a[0]) ? $"（{a[0]}）" : "";
-        int percent = Math.Clamp((int)Math.Round(readingFraction * 100.0), 0, 100);
-        string replyLang = ReplyLanguage;
-
-        var system = new StringBuilder();
-        system.AppendLine($"你是「语阅」里的书伴，陪读者读《{bookTitle}》{authorSuffix}。");
-        if (!wholeBook)
-        {
-            system.AppendLine($"读者现在读到全书的 {percent}%。");
-            system.AppendLine("规则：");
-            system.AppendLine("1. 只根据下面给出的原文片段回答。不要用你知道的、这本书后面的情节，不要剧透。");
-            system.AppendLine($"2. 用{replyLang}，口语，简短，一般三到五句话。");
-            system.AppendLine("3. 说到原文里的内容时，在那句话后面写上片段编号，比如 [2]。只用给出的编号。");
-            system.AppendLine("4. 如果这些片段不够回答，或者答案在读者还没读到的地方，只回答三个字：没读到");
-            system.AppendLine("5. 能回答的话，最后另起一行，写「接着问：」，后面是读者可能想接着问的两个短问题，用「｜」隔开。");
-        }
-        else
-        {
-            system.AppendLine("读者想用整本书来回答，不介意提前知道后面的情节。");
-            system.AppendLine("规则：");
-            system.AppendLine("1. 可以用整本书的内容，也可以结合你对这本书的了解。");
-            system.AppendLine($"2. 用{replyLang}，口语，简短，一般三到五句话。");
-            system.AppendLine("3. 说到下面原文片段里的内容时，在那句话后面写上片段编号，比如 [2]。只用给出的编号。");
-            system.AppendLine("4. 最后另起一行，写「接着问：」，后面是读者可能想接着问的两个短问题，用「｜」隔开。");
-        }
-        if (!string.IsNullOrEmpty(globalPrompt))
-        {
-            system.AppendLine();
-            system.AppendLine("读者自定义的全局回答要求（在不违反上述防剧透与 [n] 出处格式的前提下尽量遵循）：");
-            system.AppendLine(globalPrompt);
-        }
-
-        var user = new StringBuilder();
-        int historyCount = 0;
-        if (history is { Count: > 0 })
-        {
-            user.AppendLine("之前的对话：");
-            var recentHist = history.TakeLast(4).ToList();
-            historyCount = (recentHist.Count + 1) / 2;
-            foreach (var (role, content) in recentHist)
-            {
-                string tag = role == "user" ? "读者" : "书伴";
-                string shortText = content.Length > 260 ? content[..260] + "…" : content;
-                user.AppendLine($"{tag}：{shortText}");
-            }
-            user.AppendLine();
-        }
-        user.AppendLine("原文片段：");
-        int excerptChars = 0;
-        foreach (var s in allSources)
-        {
-            string chapTitle = detail is not null && s.Section < detail.Sections.Length && !string.IsNullOrWhiteSpace(detail.Sections[s.Section].Title)
-                ? $"（{detail.Sections[s.Section].Title}）"
-                : "";
-            user.AppendLine($"[{s.Index}]{chapTitle}{s.Snippet}");
-            excerptChars += s.Snippet.Length;
-        }
-        if (!string.IsNullOrWhiteSpace(selectedQuote))
-            user.AppendLine($"\n读者选中的句子：「{selectedQuote}」");
-        user.AppendLine($"\n读者问：{cleanQ}");
-
-        Action<string>? onRawAccum = onStreamPreview is null
-            ? null
-            : rawAccum =>
-            {
-                var (visible, thinking) = FormatStreamingPreview(rawAccum, hideNotYet: !wholeBook);
-                onStreamPreview(visible, thinking);
-            };
-        long capturedIn = 0, capturedOut = 0, capturedCached = 0;
-        bool capturedEst = true, hasUsage = false;
-        string rawReply = await ChatAsync(
-            user.ToString(),
-            system.ToString(),
-            maxTokens: 1024,
-            fast: false,
-            cachePrefixLen: 0,
-            source: UsageSource.Companion,
-            ct: ct,
-            onStreamRaw: onRawAccum,
-            onUsage: (inTok, outTok, cachedTok, est) =>
-            {
-                capturedIn = inTok;
-                capturedOut = outTok;
-                capturedCached = cachedTok;
-                capturedEst = est;
-                hasUsage = true;
-            });
-        var (answerText, followUps) = SplitFollowUpQuestions(rawReply);
-
-        bool notInRead = !wholeBook && (
-            answerText.StartsWith("没读到", StringComparison.Ordinal) ||
-            answerText.Contains("还没提到", StringComparison.Ordinal) ||
-            answerText.Contains("目前读到的地方还没", StringComparison.Ordinal));
-
-        var citedIds = ExtractCitations(answerText);
-        var finalSources = notInRead || citedIds.Count == 0
-            ? Array.Empty<CompanionSource>()
-            : allSources.Where(s => citedIds.Contains(s.Index)).ToArray();
-
-        var ctxInfo = new CompanionContextInfo(
-            Scope: scopeKey,
-            ExcerptCount: allSources.Count,
-            ExcerptChars: excerptChars,
-            QuoteChars: selectedQuote?.Length ?? 0,
-            HistoryTurns: historyCount,
-            HasGlobalPrompt: !string.IsNullOrEmpty(globalPrompt),
-            InputTokens: hasUsage ? capturedIn : EstimateTokens(system.ToString() + user.ToString()),
-            CachedTokens: hasUsage ? capturedCached : 0,
-            OutputTokens: hasUsage ? capturedOut : EstimateTokens(rawReply),
-            Estimated: !hasUsage || capturedEst,
-            Excerpts: allSources,
-            FromLocalCache: false);
-
-        var result = new CompanionAnswer(
-            answerText,
-            finalSources,
-            notInRead,
-            notInRead || followUps.Count == 0 ? null : followUps,
-            CurrentProviderLabel,
-            ctxInfo);
-
-        if (history is null || history.Count == 0)
-            SaveCachedQa(bookId, cacheKey, result);
-
-        return result;
-    }
-
     /// <summary>Removes <c>&lt;think&gt;…&lt;/think&gt;</c> blocks from reasoning models, reporting whether an unclosed block is still streaming.</summary>
     public static (string Visible, bool Thinking) StripThinking(string raw)
     {
@@ -667,12 +347,11 @@ public sealed class CompanionClient
         return (completed.Trim(), false);
     }
 
-    /// <summary>Live preview string during SSE streaming: hides <c>&lt;think&gt;</c>, trailing <c>接着问</c> line, and partial <c>[n</c> tail.</summary>
-    public static (string Visible, bool Thinking) FormatStreamingPreview(string raw, bool hideNotYet)
+    /// <summary>Live preview string during SSE streaming: hides <c>&lt;think&gt;</c>, trailing <c>接着问</c> line, and partial <c>[e1</c> / <c>[n</c> tail.</summary>
+    public static (string Visible, bool Thinking) FormatStreamingPreview(string raw)
     {
         var (cleaned, thinking) = StripThinking(raw);
         if (string.IsNullOrEmpty(cleaned)) return ("", thinking);
-        if (hideNotYet && cleaned.StartsWith("没读到", StringComparison.Ordinal)) return ("", thinking);
 
         var lines = cleaned.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').ToList();
         int followIdx = lines.FindLastIndex(l => l.Contains("接着问", StringComparison.Ordinal));
@@ -680,8 +359,6 @@ public sealed class CompanionClient
             lines.RemoveRange(followIdx, lines.Count - followIdx);
 
         string body = TrailingCiteOpenRx.Replace(string.Join("\n", lines), "").Trim();
-        if (hideNotYet && body.Length > 0 && "没读到".StartsWith(body, StringComparison.Ordinal))
-            body = "";
         return (body, thinking);
     }
 
@@ -857,245 +534,6 @@ public sealed class CompanionClient
         }
 
         FlushPlain(input.Length);
-    }
-
-    public static (string AnswerText, IReadOnlyList<string> FollowUps) SplitFollowUpQuestions(string reply)
-    {
-        string cleaned = StripThinking(reply).Visible;
-        var lines = cleaned.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').ToList();
-        int idx = lines.FindLastIndex(l => l.Contains("接着问", StringComparison.Ordinal));
-        if (idx < 0) return (cleaned.Trim(), Array.Empty<string>());
-
-        string line = lines[idx];
-        lines.RemoveAt(idx);
-        int pos = line.IndexOf("接着问", StringComparison.Ordinal);
-        string tail = line[(pos + 3)..].Trim(' ', '：', ':', '*', '\t');
-        var asks = tail
-            .Split(['｜', '|'], StringSplitOptions.RemoveEmptyEntries)
-            .Select(s => s.Trim(' ', '\t', '·', '-', '•', '1', '2', '.', '、'))
-            .Where(s => !string.IsNullOrWhiteSpace(s))
-            .Take(2)
-            .ToArray();
-
-        return (string.Join("\n", lines).Trim(), asks);
-    }
-
-    public static HashSet<int> ExtractCitations(string text)
-    {
-        var set = new HashSet<int>();
-        foreach (Match m in CitationRx.Matches(text))
-        {
-            if (int.TryParse(m.Groups[1].Value, out int n)) set.Add(n);
-        }
-        return set;
-    }
-
-    private string GetQaCachePath(string bookId) => Path.Combine(_library.DataDir, "companion", $"{bookId}.json");
-
-    private CompanionAnswer? TryLoadCachedQa(string bookId, string key) => LoadCachedQa(bookId, key);
-
-    internal CompanionAnswer? LoadCachedQa(string bookId, string key)
-    {
-        try
-        {
-            string path = GetQaCachePath(bookId);
-            if (!File.Exists(path)) return null;
-            return ParseCachedQaJson(File.ReadAllText(path), key);
-        }
-        catch { return null; }
-    }
-
-    internal void SaveCachedQa(string bookId, string key, CompanionAnswer ans)
-    {
-        try
-        {
-            string path = GetQaCachePath(bookId);
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            string? existingJson = File.Exists(path) ? File.ReadAllText(path) : null;
-            string serialized = SerializeUpdatedQaCacheJson(existingJson, key, ans);
-            string tmp = path + ".part";
-            File.WriteAllText(tmp, serialized);
-            File.Move(tmp, path, overwrite: true);
-        }
-        catch { }
-    }
-
-    internal static CompanionAnswer? ParseCachedQaJson(string json, string key)
-    {
-        if (string.IsNullOrWhiteSpace(json)) return null;
-        using var doc = JsonDocument.Parse(json);
-        if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
-        if (!doc.RootElement.TryGetProperty(key, out var entryEl) || entryEl.ValueKind != JsonValueKind.Object)
-            return null;
-        return ParseCachedQaEntry(entryEl);
-    }
-
-    internal static string SerializeUpdatedQaCacheJson(string? existingJson, string key, CompanionAnswer ans)
-    {
-        var map = new Dictionary<string, CachedQaEntry>(StringComparer.Ordinal);
-        if (!string.IsNullOrWhiteSpace(existingJson))
-        {
-            try
-            {
-                using var doc = JsonDocument.Parse(existingJson);
-                if (doc.RootElement.ValueKind == JsonValueKind.Object)
-                {
-                    foreach (var prop in doc.RootElement.EnumerateObject())
-                    {
-                        if (prop.Name == key || prop.Value.ValueKind != JsonValueKind.Object) continue;
-                        if (ParseCachedQaEntry(prop.Value) is { } parsed)
-                            map[prop.Name] = ToCachedQaEntry(parsed);
-                    }
-                }
-            }
-            catch { }
-        }
-        map[key] = ToCachedQaEntry(ans);
-        return JsonSerializer.Serialize(map, CacheJsonOpts);
-    }
-
-    private static CachedQaEntry ToCachedQaEntry(CompanionAnswer ans)
-    {
-        var dict = new Dictionary<string, CachedQaSource>(StringComparer.Ordinal);
-        foreach (var s in ans.Sources)
-        {
-            dict[s.Index.ToString()] = new CachedQaSource
-            {
-                Section = s.Section,
-                Sentence = s.Sentence,
-                Chapter = string.IsNullOrEmpty(s.Chapter) ? null : s.Chapter,
-                Quote = string.IsNullOrEmpty(s.Snippet) ? null : s.Snippet,
-                Later = s.Later ? true : null,
-            };
-        }
-        CachedQaContext? cachedCtx = ans.Context is { } ctx
-            ? new CachedQaContext
-            {
-                Scope = ctx.Scope,
-                ExcerptCount = ctx.ExcerptCount,
-                ExcerptChars = ctx.ExcerptChars,
-                QuoteChars = ctx.QuoteChars,
-                HistoryTurns = ctx.HistoryTurns,
-                HasGlobalPrompt = ctx.HasGlobalPrompt,
-                InputTokens = ctx.InputTokens,
-                CachedTokens = ctx.CachedTokens,
-                OutputTokens = ctx.OutputTokens,
-                Estimated = ctx.Estimated,
-                Excerpts = ctx.Excerpts.Count > 0
-                    ? ctx.Excerpts.Select(e => new CachedQaSentExcerpt
-                    {
-                        Index = e.Index,
-                        Section = e.Section,
-                        Sentence = e.Sentence,
-                        Chapter = string.IsNullOrEmpty(e.Chapter) ? null : e.Chapter,
-                        Text = e.Snippet,
-                        Later = e.Later ? true : null,
-                    }).ToList()
-                    : null,
-            }
-            : null;
-        return new CachedQaEntry
-        {
-            Text = ans.Text,
-            Sources = dict,
-            NotYet = ans.NotInRead,
-            Next = ans.NextQuestions is { Count: > 0 } ? ans.NextQuestions.ToList() : null,
-            Label = ans.ProviderLabel ?? "",
-            Context = cachedCtx,
-        };
-    }
-
-    private static CompanionAnswer? ParseCachedQaEntry(JsonElement el)
-    {
-        static string? GetStr(JsonElement obj, string name) =>
-            obj.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
-
-        static bool? GetBool(JsonElement obj, string name) =>
-            obj.TryGetProperty(name, out var p) && p.ValueKind is JsonValueKind.True or JsonValueKind.False ? p.GetBoolean() : null;
-
-        static uint? GetUInt(JsonElement obj, string name) =>
-            obj.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetUInt32(out uint v) ? v : null;
-
-        static List<string>? GetStrList(JsonElement obj, string name)
-        {
-            if (!obj.TryGetProperty(name, out var p) || p.ValueKind != JsonValueKind.Array) return null;
-            var list = new List<string>();
-            foreach (var item in p.EnumerateArray())
-            {
-                if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } s)
-                    list.Add(s);
-            }
-            return list.Count > 0 ? list : null;
-        }
-
-        static CompanionSource ParseSourceObj(JsonElement srcObj, int fallbackIdx)
-        {
-            int idx = srcObj.TryGetProperty("index", out var ip) && ip.ValueKind == JsonValueKind.Number && ip.TryGetInt32(out int vi)
-                ? vi
-                : fallbackIdx;
-            uint sec = GetUInt(srcObj, "section") ?? 0;
-            uint sent = GetUInt(srcObj, "sentence") ?? 0;
-            string? chap = GetStr(srcObj, "chapter");
-            string quote = GetStr(srcObj, "quote") ?? "";
-            bool later = GetBool(srcObj, "later") ?? false;
-            return new CompanionSource(idx, sec, sent, quote, later, chap);
-        }
-
-        string text = GetStr(el, "text") ?? "";
-        if (string.IsNullOrWhiteSpace(text)) return null;
-
-        bool notYet = GetBool(el, "notYet") ?? false;
-        string? label = GetStr(el, "label");
-        var next = GetStrList(el, "next");
-
-        var sources = new List<CompanionSource>();
-        if (el.TryGetProperty("sources", out var srcEl) && srcEl.ValueKind == JsonValueKind.Object)
-        {
-            foreach (var prop in srcEl.EnumerateObject())
-            {
-                if (prop.Value.ValueKind != JsonValueKind.Object) continue;
-                int idx = int.TryParse(prop.Name, out int parsedIdx) ? parsedIdx : (sources.Count + 1);
-                sources.Add(ParseSourceObj(prop.Value, idx));
-            }
-            sources.Sort((a, b) => a.Index.CompareTo(b.Index));
-        }
-
-        CompanionContextInfo? parsedContext = null;
-        if (el.TryGetProperty("context", out var ctxEl) && ctxEl.ValueKind == JsonValueKind.Object)
-        {
-            var sentExcerpts = new List<CompanionSource>();
-            if (ctxEl.TryGetProperty("excerpts", out var exArr) && exArr.ValueKind == JsonValueKind.Array)
-            {
-                int fallbackIdx = 1;
-                foreach (var exItem in exArr.EnumerateArray())
-                {
-                    if (exItem.ValueKind != JsonValueKind.Object) continue;
-                    int idx = exItem.TryGetProperty("index", out var ip) && ip.ValueKind == JsonValueKind.Number && ip.TryGetInt32(out int vi) ? vi : fallbackIdx;
-                    uint sec = GetUInt(exItem, "section") ?? 0;
-                    uint sent = GetUInt(exItem, "sentence") ?? 0;
-                    string? chap = GetStr(exItem, "chapter");
-                    string snip = GetStr(exItem, "text") ?? GetStr(exItem, "quote") ?? "";
-                    bool later = GetBool(exItem, "later") ?? false;
-                    sentExcerpts.Add(new CompanionSource(idx, sec, sent, snip, later, chap));
-                    fallbackIdx++;
-                }
-            }
-            parsedContext = new CompanionContextInfo(
-                Scope: GetStr(ctxEl, "scope") ?? "read",
-                ExcerptCount: (int)TryLong(ctxEl, "excerptCount"),
-                ExcerptChars: (int)TryLong(ctxEl, "excerptChars"),
-                QuoteChars: (int)TryLong(ctxEl, "quoteChars"),
-                HistoryTurns: (int)TryLong(ctxEl, "historyTurns"),
-                HasGlobalPrompt: GetBool(ctxEl, "hasGlobalPrompt") ?? false,
-                InputTokens: TryLong(ctxEl, "inputTokens"),
-                CachedTokens: TryLong(ctxEl, "cachedTokens"),
-                OutputTokens: TryLong(ctxEl, "outputTokens"),
-                Estimated: GetBool(ctxEl, "estimated") ?? false,
-                Excerpts: sentExcerpts,
-                FromLocalCache: false);
-        }
-
-        return new CompanionAnswer(text, sources, notYet, next, string.IsNullOrEmpty(label) ? null : label, parsedContext);
     }
 
     /// <summary>
@@ -1813,64 +1251,1312 @@ public sealed class CompanionClient
         return map;
     }
 
-    private static readonly HashSet<string> StopWords = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "什么", "为什么", "怎么", "怎样", "哪里", "哪些", "这个", "那个", "这些", "那些",
-        "是不是", "有没有", "可以", "一下", "帮我", "请问", "介绍", "分析", "解释",
-        "这里", "那里", "他们", "她们", "我们", "你们", "自己", "因为", "所以", "但是", "如果",
-        "这本书", "本书", "这本", "这章", "这一章", "一章", "意思", "后来", "之后", "以后", "现在", "时候",
-        "what", "why", "how", "who", "where", "when", "this", "that", "these", "those",
-        "with", "from", "have", "about", "does", "there", "their", "would", "could", "should",
-    };
+    // ---------- Redesigned Book Companion: Tool-Calling Adapters & Core-Driven Turn Loop ----------
 
-    private static IEnumerable<string> ExtractKeywords(string question, string? quote)
+    public sealed class ToolsUnsupportedException : InvalidOperationException
     {
-        var raw = ((quote ?? "") + " " + question).Trim();
-        var result = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public ToolsUnsupportedException(string? detail) : base(detail ?? "tools unsupported") { }
+    }
 
-        void Add(string s)
+    public sealed record CompanionToolCall(string CallId, string Name, string ArgumentsJson);
+
+    public sealed record CompanionChatMessage(
+        string Role,
+        string Content,
+        IReadOnlyList<CompanionToolCall>? ToolCalls = null,
+        string? ToolCallId = null,
+        string? ToolName = null);
+
+    public sealed record CompanionTurnStepResult(
+        string Text,
+        IReadOnlyList<CompanionToolCall> ToolCalls,
+        string? FinishReason,
+        long InputTokens,
+        long OutputTokens,
+        long CachedTokens,
+        bool Estimated);
+
+    public delegate Task<CompanionTurnStepResult> CompanionChatTurnTransport(
+        IReadOnlyList<CompanionChatMessage> messages,
+        IReadOnlyList<CompanionToolSpec> tools,
+        int maxTokens,
+        Action<string>? onStream,
+        CancellationToken ct);
+
+    public static bool IsToolProtocolRejection(int code, string? message)
+    {
+        if (code is not (400 or 422 or 501)) return false;
+        string m = (message ?? "").ToLowerInvariant();
+        return m.Contains("tool")
+            || m.Contains("function")
+            || m.Contains("tool_choice")
+            || m.Contains("unsupported")
+            || m.Contains("not support")
+            || m.Contains("does not support")
+            || m.Contains("unknown field");
+    }
+
+    private string CurrentEndpointCapabilityKey()
+    {
+        var p = _library.Prefs;
+        string url = (p.AiBaseUrl ?? "").Trim().ToLowerInvariant();
+        return $"{p.AiProvider.ToLowerInvariant()}|{url}|{p.AiModel.Trim().ToLowerInvariant()}";
+    }
+
+    public CompanionCapability GetEndpointCapability()
+    {
+        string key = CurrentEndpointCapabilityKey();
+        if (_library.Prefs.CompanionEndpointToolCaps.TryGetValue(key, out string? val))
         {
-            string t = s.Trim();
-            if (t.Length < 2 || StopWords.Contains(t)) return;
-            if (seen.Add(t)) result.Add(t);
+            if (string.Equals(val, "plain", StringComparison.OrdinalIgnoreCase))
+                return CompanionCapability.PlainText;
+            if (string.Equals(val, "tool", StringComparison.OrdinalIgnoreCase))
+                return CompanionCapability.ToolCalling;
+        }
+        return IsCurrentProviderPaidCloud ? CompanionCapability.ToolCalling : CompanionCapability.PlainText;
+    }
+
+    public void MarkEndpointToolsUnsupported()
+    {
+        _library.Prefs.CompanionEndpointToolCaps[CurrentEndpointCapabilityKey()] = "plain";
+        _library.SavePrefs();
+    }
+
+    public sealed class CompanionOpenAISSEAccumulator
+    {
+        private sealed class PartialCall
+        {
+            public string Id = "";
+            public string Name = "";
+            public readonly StringBuilder Args = new();
         }
 
-        var parts = raw.Split(
-            [' ', '\t', '\r', '\n', '，', '。', '？', '！', '“', '”', '‘', '’', '、', '；', '：', '（', '）', '《', '》',
-             ',', '.', '?', '!', '"', '\'', ';', ':', '(', ')', '-', '—', '的', '了', '吗', '呢', '吧', '在', '是', '和', '与', '对', '把', '被', '让', '给', '到'],
-            StringSplitOptions.RemoveEmptyEntries);
+        private readonly StringBuilder _text = new();
+        private readonly Dictionary<int, PartialCall> _calls = new();
+        public string? FinishReason { get; private set; }
+        public long InputTokens { get; private set; }
+        public long OutputTokens { get; private set; }
+        public long CachedTokens { get; private set; }
+        public string Text => _text.ToString();
 
-        foreach (var part in parts)
+        public string? Ingest(JsonElement ev)
         {
-            bool hasCjk = part.Any(c => c >= '\u4E00' && c <= '\u9FFF');
-            if (!hasCjk)
+            if (ev.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
             {
-                if (part.Length >= 3) Add(part);
-                continue;
+                var parsed = ParseOpenAiUsage(u);
+                if (parsed.Input > 0) InputTokens = parsed.Input;
+                if (parsed.Output > 0) OutputTokens = parsed.Output;
+                if (parsed.Cached > 0) CachedTokens = parsed.Cached;
             }
+            if (!ev.TryGetProperty("choices", out var ch) || ch.ValueKind != JsonValueKind.Array || ch.GetArrayLength() == 0)
+                return null;
+            var first = ch[0];
+            if (first.TryGetProperty("finish_reason", out var fr) && fr.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(fr.GetString()))
+                FinishReason = fr.GetString();
+            if (!first.TryGetProperty("delta", out var delta) || delta.ValueKind != JsonValueKind.Object)
+                return null;
 
-            string clean = part;
-            foreach (var sw in new[] { "为什么", "怎么样", "是什么", "怎么", "什么", "请问", "帮我", "能否", "一下", "分析", "梳理", "解释" })
-                clean = clean.Replace(sw, " ");
-
-            foreach (var sub in clean.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            if (delta.TryGetProperty("tool_calls", out var tcs) && tcs.ValueKind == JsonValueKind.Array)
             {
-                if (sub.Length <= 4)
+                foreach (var td in tcs.EnumerateArray())
                 {
-                    Add(sub);
-                }
-                else
-                {
-                    for (int len = 3; len >= 2; len--)
+                    int idx = td.TryGetProperty("index", out var ip) && ip.ValueKind == JsonValueKind.Number ? ip.GetInt32() : 0;
+                    if (!_calls.TryGetValue(idx, out var p))
                     {
-                        for (int i = 0; i <= sub.Length - len; i++)
-                            Add(sub.Substring(i, len));
+                        p = new PartialCall();
+                        _calls[idx] = p;
+                    }
+                    if (td.TryGetProperty("id", out var idp) && idp.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(idp.GetString()))
+                        p.Id = idp.GetString()!;
+                    if (td.TryGetProperty("function", out var fn) && fn.ValueKind == JsonValueKind.Object)
+                    {
+                        if (fn.TryGetProperty("name", out var np) && np.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(np.GetString()))
+                            p.Name += np.GetString();
+                        if (fn.TryGetProperty("arguments", out var ap) && ap.ValueKind == JsonValueKind.String)
+                            p.Args.Append(ap.GetString());
                     }
                 }
             }
+
+            if (delta.TryGetProperty("content", out var c) && c.ValueKind == JsonValueKind.String)
+            {
+                string piece = c.GetString() ?? "";
+                if (piece.Length > 0)
+                {
+                    _text.Append(piece);
+                    return piece;
+                }
+            }
+            return null;
         }
 
-        return result.OrderByDescending(s => s.Length >= 2 && s.Length <= 4 ? 10 : s.Length).ThenByDescending(s => s.Length);
+        public void IngestNonStreaming(JsonElement doc)
+        {
+            if (doc.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
+            {
+                var parsed = ParseOpenAiUsage(u);
+                InputTokens = parsed.Input;
+                OutputTokens = parsed.Output;
+                CachedTokens = parsed.Cached;
+            }
+            if (!doc.TryGetProperty("choices", out var ch) || ch.ValueKind != JsonValueKind.Array || ch.GetArrayLength() == 0)
+                return;
+            var first = ch[0];
+            if (first.TryGetProperty("finish_reason", out var fr) && fr.ValueKind == JsonValueKind.String)
+                FinishReason = fr.GetString();
+            if (!first.TryGetProperty("message", out var msg) || msg.ValueKind != JsonValueKind.Object)
+                return;
+            if (msg.TryGetProperty("content", out var cp) && cp.ValueKind == JsonValueKind.String)
+            {
+                _text.Clear();
+                _text.Append(cp.GetString());
+            }
+            if (msg.TryGetProperty("tool_calls", out var tcs) && tcs.ValueKind == JsonValueKind.Array)
+            {
+                int i = 0;
+                foreach (var tc in tcs.EnumerateArray())
+                {
+                    if (tc.TryGetProperty("function", out var fn) && fn.ValueKind == JsonValueKind.Object)
+                    {
+                        var p = new PartialCall
+                        {
+                            Id = tc.TryGetProperty("id", out var idp) && idp.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(idp.GetString()) ? idp.GetString()! : $"call_{i}",
+                            Name = fn.TryGetProperty("name", out var np) && np.ValueKind == JsonValueKind.String ? (np.GetString() ?? "") : "",
+                        };
+                        string a = fn.TryGetProperty("arguments", out var ap) && ap.ValueKind == JsonValueKind.String ? (ap.GetString() ?? "{}") : "{}";
+                        p.Args.Append(a);
+                        _calls[i] = p;
+                    }
+                    i++;
+                }
+            }
+        }
+
+        public CompanionTurnStepResult FinalizeStep()
+        {
+            var built = _calls
+                .OrderBy(kv => kv.Key)
+                .Where(kv => !string.IsNullOrEmpty(kv.Value.Name))
+                .Select(kv => new CompanionToolCall(
+                    string.IsNullOrEmpty(kv.Value.Id) ? $"call_{kv.Key}" : kv.Value.Id,
+                    kv.Value.Name,
+                    string.IsNullOrWhiteSpace(kv.Value.Args.ToString()) ? "{}" : kv.Value.Args.ToString().Trim()))
+                .ToArray();
+            return new CompanionTurnStepResult(Text, built, FinishReason, InputTokens, OutputTokens, CachedTokens, Estimated: false);
+        }
+    }
+
+    public sealed class CompanionAnthropicSSEAccumulator
+    {
+        private sealed class BlockCall
+        {
+            public string Id = "";
+            public string Name = "";
+            public readonly StringBuilder Json = new();
+        }
+
+        private readonly StringBuilder _text = new();
+        private readonly Dictionary<int, BlockCall> _blocks = new();
+        public string? FinishReason { get; private set; }
+        public long InputTokens { get; private set; }
+        public long OutputTokens { get; private set; }
+        public long CachedTokens { get; private set; }
+        public string Text => _text.ToString();
+
+        public string? Ingest(JsonElement ev)
+        {
+            string type = ev.TryGetProperty("type", out var tp) && tp.ValueKind == JsonValueKind.String ? (tp.GetString() ?? "") : "";
+            switch (type)
+            {
+                case "message_start":
+                    if (ev.TryGetProperty("message", out var msg) && msg.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
+                    {
+                        InputTokens = TryLong(u, "input_tokens") + TryLong(u, "cache_creation_input_tokens");
+                        CachedTokens = TryLong(u, "cache_read_input_tokens");
+                    }
+                    break;
+                case "content_block_start":
+                    if (ev.TryGetProperty("index", out var ip) && ip.ValueKind == JsonValueKind.Number
+                        && ev.TryGetProperty("content_block", out var cb) && cb.ValueKind == JsonValueKind.Object
+                        && cb.TryGetProperty("type", out var cbt) && cbt.GetString() == "tool_use")
+                    {
+                        int idx = ip.GetInt32();
+                        var b = new BlockCall
+                        {
+                            Id = cb.TryGetProperty("id", out var idp) && idp.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(idp.GetString()) ? idp.GetString()! : $"tool_{idx}",
+                            Name = cb.TryGetProperty("name", out var np) && np.ValueKind == JsonValueKind.String ? (np.GetString() ?? "") : "",
+                        };
+                        if (cb.TryGetProperty("input", out var inp) && inp.ValueKind == JsonValueKind.Object && inp.EnumerateObject().Any())
+                            b.Json.Append(inp.GetRawText());
+                        _blocks[idx] = b;
+                    }
+                    break;
+                case "content_block_delta":
+                    if (ev.TryGetProperty("delta", out var d) && d.ValueKind == JsonValueKind.Object)
+                    {
+                        string dt = d.TryGetProperty("type", out var dtp) && dtp.ValueKind == JsonValueKind.String ? (dtp.GetString() ?? "") : "";
+                        if (dt == "text_delta" && d.TryGetProperty("text", out var txt) && txt.ValueKind == JsonValueKind.String)
+                        {
+                            string piece = txt.GetString() ?? "";
+                            if (piece.Length > 0)
+                            {
+                                _text.Append(piece);
+                                return piece;
+                            }
+                        }
+                        else if (dt == "input_json_delta"
+                            && ev.TryGetProperty("index", out var bIdx) && bIdx.ValueKind == JsonValueKind.Number
+                            && d.TryGetProperty("partial_json", out var pj) && pj.ValueKind == JsonValueKind.String
+                            && _blocks.TryGetValue(bIdx.GetInt32(), out var blk))
+                        {
+                            blk.Json.Append(pj.GetString());
+                        }
+                    }
+                    break;
+                case "message_delta":
+                    if (ev.TryGetProperty("delta", out var md) && md.TryGetProperty("stop_reason", out var sr) && sr.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(sr.GetString()))
+                        FinishReason = sr.GetString();
+                    if (ev.TryGetProperty("usage", out var mu) && mu.ValueKind == JsonValueKind.Object)
+                    {
+                        long o = TryLong(mu, "output_tokens");
+                        if (o > 0) OutputTokens = o;
+                    }
+                    break;
+            }
+            return null;
+        }
+
+        public void IngestNonStreaming(JsonElement doc)
+        {
+            if (doc.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
+            {
+                InputTokens = TryLong(u, "input_tokens") + TryLong(u, "cache_creation_input_tokens");
+                OutputTokens = TryLong(u, "output_tokens");
+                CachedTokens = TryLong(u, "cache_read_input_tokens");
+            }
+            if (doc.TryGetProperty("stop_reason", out var sr) && sr.ValueKind == JsonValueKind.String)
+                FinishReason = sr.GetString();
+            if (!doc.TryGetProperty("content", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                return;
+            int i = 0;
+            foreach (var b in arr.EnumerateArray())
+            {
+                string bt = b.TryGetProperty("type", out var btp) && btp.ValueKind == JsonValueKind.String ? (btp.GetString() ?? "") : "";
+                if (bt == "text" && b.TryGetProperty("text", out var txt) && txt.ValueKind == JsonValueKind.String)
+                    _text.Append(txt.GetString());
+                else if (bt == "tool_use")
+                {
+                    var call = new BlockCall
+                    {
+                        Id = b.TryGetProperty("id", out var idp) && idp.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(idp.GetString()) ? idp.GetString()! : $"tool_{i}",
+                        Name = b.TryGetProperty("name", out var np) && np.ValueKind == JsonValueKind.String ? (np.GetString() ?? "") : "",
+                    };
+                    if (b.TryGetProperty("input", out var inp) && inp.ValueKind == JsonValueKind.Object)
+                        call.Json.Append(inp.GetRawText());
+                    _blocks[i] = call;
+                }
+                i++;
+            }
+        }
+
+        public CompanionTurnStepResult FinalizeStep()
+        {
+            var built = _blocks
+                .OrderBy(kv => kv.Key)
+                .Where(kv => !string.IsNullOrEmpty(kv.Value.Name))
+                .Select(kv => new CompanionToolCall(
+                    kv.Value.Id,
+                    kv.Value.Name,
+                    string.IsNullOrWhiteSpace(kv.Value.Json.ToString()) ? "{}" : kv.Value.Json.ToString().Trim()))
+                .ToArray();
+            return new CompanionTurnStepResult(Text, built, FinishReason, InputTokens, OutputTokens, CachedTokens, Estimated: false);
+        }
+    }
+
+    public async Task<CompanionTurnStepResult> ChatTurnAsync(
+        IReadOnlyList<CompanionChatMessage> messages,
+        IReadOnlyList<CompanionToolSpec> tools,
+        int maxTokens = 1024,
+        UsageSource source = UsageSource.Companion,
+        CompanionChatTurnTransport? transport = null,
+        Action<string>? onStream = null,
+        CancellationToken ct = default)
+    {
+        bool paid = IsCurrentProviderPaidCloud;
+        _library.Usage.CheckLlmBudget(paid);
+
+        if (transport is not null)
+        {
+            var step = await transport(messages, tools, maxTokens, onStream, ct);
+            _library.Usage.RecordLlm(step.InputTokens, step.OutputTokens, step.CachedTokens, paid, source);
+            return step;
+        }
+
+        var p = _library.Prefs;
+        var preset = FindPreset(p.AiProvider);
+        string baseUrl = (string.IsNullOrWhiteSpace(p.AiBaseUrl) ? preset?.BaseUrl : p.AiBaseUrl)?.Trim().TrimEnd('/') ?? "";
+        string model = (string.IsNullOrWhiteSpace(p.AiModel) ? preset?.DefaultModel : p.AiModel)?.Trim() ?? "";
+        string apiKey = _library.Secrets.Get($"ai.key.{p.AiProvider}");
+        if (string.IsNullOrWhiteSpace(apiKey) && preset is { DefaultKey.Length: > 0 })
+            apiKey = preset.DefaultKey;
+        if (string.IsNullOrEmpty(baseUrl) || string.IsNullOrEmpty(model))
+            throw new InvalidOperationException("书伴还没接上：在设置 · 书伴里添加一个服务商");
+
+        bool isAnthropic = preset?.Kind == "anthropic" || baseUrl.Contains("api.anthropic.com", StringComparison.OrdinalIgnoreCase);
+        string promptEstText = string.Join("\n", messages.Select(m => m.Content));
+
+        try
+        {
+            var rawStep = isAnthropic
+                ? await SendAnthropicTurnAsync(baseUrl, model, apiKey, messages, tools, maxTokens, onStream, ct)
+                : await SendOpenAiTurnAsync(p.AiProvider, baseUrl, model, apiKey, messages, tools, maxTokens, onStream, ct);
+
+            var finalStep = rawStep.InputTokens == 0 && rawStep.OutputTokens == 0
+                ? rawStep with
+                {
+                    InputTokens = EstimateTokens(promptEstText),
+                    OutputTokens = EstimateTokens(rawStep.Text + string.Concat(rawStep.ToolCalls.Select(t => t.ArgumentsJson))),
+                    Estimated = true,
+                }
+                : rawStep;
+            _library.Usage.RecordLlm(finalStep.InputTokens, finalStep.OutputTokens, finalStep.CachedTokens, paid, source);
+            return finalStep;
+        }
+        catch (HttpStatusException ex) when (tools.Count > 0 && IsToolProtocolRejection(ex.StatusCode, ex.Message))
+        {
+            throw new ToolsUnsupportedException(ex.Message);
+        }
+    }
+
+    private static async Task<CompanionTurnStepResult> SendOpenAiTurnAsync(
+        string providerId,
+        string baseUrl,
+        string model,
+        string apiKey,
+        IReadOnlyList<CompanionChatMessage> messages,
+        IReadOnlyList<CompanionToolSpec> tools,
+        int maxTokens,
+        Action<string>? onStream,
+        CancellationToken ct)
+    {
+        var encoded = new List<object>(messages.Count);
+        foreach (var m in messages)
+        {
+            if (m.Role == "assistant" && m.ToolCalls is { Count: > 0 })
+            {
+                var tcArr = m.ToolCalls.Select(tc => new Dictionary<string, object>
+                {
+                    ["id"] = tc.CallId,
+                    ["type"] = "function",
+                    ["function"] = new Dictionary<string, object>
+                    {
+                        ["name"] = tc.Name,
+                        ["arguments"] = tc.ArgumentsJson,
+                    },
+                }).ToArray();
+                var obj = new Dictionary<string, object?> { ["role"] = "assistant", ["tool_calls"] = tcArr };
+                obj["content"] = string.IsNullOrEmpty(m.Content) ? null : m.Content;
+                encoded.Add(obj);
+            }
+            else if (m.Role == "tool")
+            {
+                var obj = new Dictionary<string, object> { ["role"] = "tool", ["content"] = m.Content };
+                if (!string.IsNullOrEmpty(m.ToolCallId)) obj["tool_call_id"] = m.ToolCallId;
+                if (!string.IsNullOrEmpty(m.ToolName)) obj["name"] = m.ToolName;
+                encoded.Add(obj);
+            }
+            else
+            {
+                encoded.Add(new Dictionary<string, object> { ["role"] = m.Role, ["content"] = m.Content });
+            }
+        }
+
+        bool stream = onStream is not null;
+        var payload = new Dictionary<string, object>
+        {
+            ["model"] = model,
+            ["temperature"] = 0.3,
+            ["max_tokens"] = maxTokens,
+            ["stream"] = stream,
+            ["messages"] = encoded,
+        };
+        if (tools.Count > 0)
+        {
+            var toolObjs = new List<object>(tools.Count);
+            foreach (var spec in tools)
+            {
+                JsonElement schema;
+                try { using var sd = JsonDocument.Parse(spec.ParametersJson); schema = sd.RootElement.Clone(); }
+                catch { using var sd = JsonDocument.Parse("""{"type":"object","properties":{}}"""); schema = sd.RootElement.Clone(); }
+                toolObjs.Add(new Dictionary<string, object>
+                {
+                    ["type"] = "function",
+                    ["function"] = new Dictionary<string, object>
+                    {
+                        ["name"] = spec.Name,
+                        ["description"] = spec.Description,
+                        ["parameters"] = schema,
+                    },
+                });
+            }
+            payload["tools"] = toolObjs;
+            payload["tool_choice"] = "auto";
+        }
+        if (stream && providerId is "openai" or "deepseek" or "openrouter" or "dashscope" or "moonshot")
+            payload["stream_options"] = new Dictionary<string, object> { ["include_usage"] = true };
+
+        string endpoint = baseUrl.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase)
+            ? baseUrl
+            : baseUrl + "/chat/completions";
+        using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
+        if (!string.IsNullOrWhiteSpace(apiKey))
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        return await ExecuteTurnHttpAsync(req, expectOpenAi: true, onStream, ct);
+    }
+
+    private static async Task<CompanionTurnStepResult> SendAnthropicTurnAsync(
+        string baseUrl,
+        string model,
+        string apiKey,
+        IReadOnlyList<CompanionChatMessage> messages,
+        IReadOnlyList<CompanionToolSpec> tools,
+        int maxTokens,
+        Action<string>? onStream,
+        CancellationToken ct)
+    {
+        string sysText = string.Join("\n\n", messages.Where(m => m.Role == "system").Select(m => m.Content));
+        var encoded = new List<object>();
+        var pendingToolResults = new List<object>();
+
+        void FlushToolResults()
+        {
+            if (pendingToolResults.Count == 0) return;
+            encoded.Add(new Dictionary<string, object> { ["role"] = "user", ["content"] = pendingToolResults.ToArray() });
+            pendingToolResults.Clear();
+        }
+
+        foreach (var m in messages)
+        {
+            if (m.Role == "system") continue;
+            if (m.Role == "tool")
+            {
+                pendingToolResults.Add(new Dictionary<string, object>
+                {
+                    ["type"] = "tool_result",
+                    ["tool_use_id"] = m.ToolCallId ?? "",
+                    ["content"] = m.Content,
+                });
+            }
+            else if (m.Role == "user")
+            {
+                FlushToolResults();
+                encoded.Add(new Dictionary<string, object> { ["role"] = "user", ["content"] = m.Content });
+            }
+            else if (m.Role == "assistant")
+            {
+                FlushToolResults();
+                if (m.ToolCalls is not { Count: > 0 })
+                {
+                    encoded.Add(new Dictionary<string, object> { ["role"] = "assistant", ["content"] = m.Content });
+                }
+                else
+                {
+                    var blocks = new List<object>();
+                    if (!string.IsNullOrEmpty(m.Content))
+                        blocks.Add(new Dictionary<string, object> { ["type"] = "text", ["text"] = m.Content });
+                    foreach (var tc in m.ToolCalls)
+                    {
+                        JsonElement inputEl;
+                        try { using var id = JsonDocument.Parse(tc.ArgumentsJson); inputEl = id.RootElement.Clone(); }
+                        catch { using var id = JsonDocument.Parse("{}"); inputEl = id.RootElement.Clone(); }
+                        blocks.Add(new Dictionary<string, object>
+                        {
+                            ["type"] = "tool_use",
+                            ["id"] = tc.CallId,
+                            ["name"] = tc.Name,
+                            ["input"] = inputEl,
+                        });
+                    }
+                    encoded.Add(new Dictionary<string, object> { ["role"] = "assistant", ["content"] = blocks });
+                }
+            }
+        }
+        FlushToolResults();
+
+        bool stream = onStream is not null;
+        object sysPayload = Encoding.UTF8.GetByteCount(sysText) >= 1024
+            ? new object[] { new Dictionary<string, object> { ["type"] = "text", ["text"] = sysText, ["cache_control"] = new Dictionary<string, object> { ["type"] = "ephemeral" } } }
+            : sysText;
+        var payload = new Dictionary<string, object>
+        {
+            ["model"] = model,
+            ["max_tokens"] = maxTokens,
+            ["system"] = sysPayload,
+            ["messages"] = encoded,
+            ["stream"] = stream,
+        };
+        if (tools.Count > 0)
+        {
+            var toolObjs = new List<object>(tools.Count);
+            foreach (var spec in tools)
+            {
+                JsonElement schema;
+                try { using var sd = JsonDocument.Parse(spec.ParametersJson); schema = sd.RootElement.Clone(); }
+                catch { using var sd = JsonDocument.Parse("""{"type":"object","properties":{}}"""); schema = sd.RootElement.Clone(); }
+                toolObjs.Add(new Dictionary<string, object>
+                {
+                    ["name"] = spec.Name,
+                    ["description"] = spec.Description,
+                    ["input_schema"] = schema,
+                });
+            }
+            payload["tools"] = toolObjs;
+        }
+
+        string endpoint = baseUrl.EndsWith("/messages", StringComparison.OrdinalIgnoreCase)
+            ? baseUrl
+            : baseUrl + "/messages";
+        using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
+        req.Headers.TryAddWithoutValidation("x-api-key", apiKey);
+        req.Headers.TryAddWithoutValidation("anthropic-version", "2023-06-01");
+        req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        return await ExecuteTurnHttpAsync(req, expectOpenAi: false, onStream, ct);
+    }
+
+    private static async Task<CompanionTurnStepResult> ExecuteTurnHttpAsync(
+        HttpRequestMessage req,
+        bool expectOpenAi,
+        Action<string>? onStream,
+        CancellationToken ct)
+    {
+        using var res = await Http.SendAsync(req, onStream is not null ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, ct);
+        if (!res.IsSuccessStatusCode)
+        {
+            string errBody = await res.Content.ReadAsStringAsync(ct);
+            EnsureSuccessOrThrow((int)res.StatusCode, errBody);
+        }
+
+        if (onStream is null)
+        {
+            string raw = await res.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(raw) ? "{}" : raw);
+            if (expectOpenAi)
+            {
+                var acc = new CompanionOpenAISSEAccumulator();
+                acc.IngestNonStreaming(doc.RootElement);
+                return acc.FinalizeStep();
+            }
+            else
+            {
+                var acc = new CompanionAnthropicSSEAccumulator();
+                acc.IngestNonStreaming(doc.RootElement);
+                return acc.FinalizeStep();
+            }
+        }
+
+        using var stream = await res.Content.ReadAsStreamAsync(ct);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var openAi = new CompanionOpenAISSEAccumulator();
+        var anthropic = new CompanionAnthropicSSEAccumulator();
+        var rawLines = new List<string>();
+        bool sawSse = false;
+        while (await reader.ReadLineAsync(ct) is string line)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!line.StartsWith("data:", StringComparison.Ordinal))
+            {
+                if (!sawSse && rawLines.Count < 512) rawLines.Add(line);
+                continue;
+            }
+            sawSse = true;
+            string data = line[5..].Trim();
+            if (data == "[DONE]") break;
+            try
+            {
+                using var doc = JsonDocument.Parse(data);
+                string? piece = expectOpenAi ? openAi.Ingest(doc.RootElement) : anthropic.Ingest(doc.RootElement);
+                if (!string.IsNullOrEmpty(piece))
+                    onStream(expectOpenAi ? openAi.Text : anthropic.Text);
+            }
+            catch { }
+        }
+        if (!sawSse && rawLines.Count > 0)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(string.Join("\n", rawLines));
+                if (expectOpenAi) openAi.IngestNonStreaming(doc.RootElement);
+                else anthropic.IngestNonStreaming(doc.RootElement);
+            }
+            catch { }
+        }
+        var finalStep = expectOpenAi ? openAi.FinalizeStep() : anthropic.FinalizeStep();
+        if (!string.IsNullOrEmpty(finalStep.Text)) onStream(finalStep.Text);
+        return finalStep;
+    }
+
+    public static async Task<CompanionAnswer> ExecuteTurnAsync(
+        YuyueCore core,
+        Func<CompanionCapability, CompanionTurnRequest> makeRequest,
+        CompanionCapability initialCapability,
+        Position here,
+        string providerLabel,
+        bool hasGlobalPrompt,
+        CompanionChatTurnTransport sendTurn,
+        Action? onMarkToolsUnsupported = null,
+        Action<CompanionTurnPlan>? onPlan = null,
+        Action<string?>? onToolStatus = null,
+        Action<string>? onStream = null,
+        CancellationToken ct = default)
+    {
+        var capability = initialCapability;
+        bool downgradedOnce = false;
+
+        while (true)
+        {
+            var plan = await Task.Run(() => core.CompanionBeginTurn(makeRequest(capability)), ct);
+            onPlan?.Invoke(plan);
+
+            if (plan.Route == CompanionRoute.NeedClarification)
+            {
+                string clarify = plan.ClarificationPrompt ?? "请先划选想问的句子，或直接说出词句、人名。";
+                try { core.CompanionFinishTurn(plan.TurnId); } catch { }
+                return new CompanionAnswer(
+                    Text: clarify,
+                    Sources: [],
+                    NextQuestions: null,
+                    ProviderLabel: providerLabel,
+                    Context: new CompanionContextInfo(
+                        Scope: plan.ScopeLabel,
+                        ExcerptCount: 0,
+                        ExcerptChars: 0,
+                        QuoteChars: 0,
+                        HistoryTurns: plan.HistoryMessages.Length / 2,
+                        HasGlobalPrompt: hasGlobalPrompt,
+                        InputTokens: 0,
+                        CachedTokens: 0,
+                        OutputTokens: 0,
+                        Estimated: false,
+                        Excerpts: [],
+                        CoveredRanges: plan.CoveredRangesSummary,
+                        ToolCallsUsed: 0,
+                        CoverageNote: plan.CoverageNote,
+                        StrictTextOnly: plan.StrictTextOnly),
+                    OfferWholeOnce: false,
+                    CoverageNote: plan.CoverageNote,
+                    StrictTextOnly: plan.StrictTextOnly);
+            }
+
+            var messages = new List<CompanionChatMessage> { new("system", plan.SystemPrompt) };
+            foreach (var h in plan.HistoryMessages)
+                messages.Add(new(h.Role == "assistant" ? "assistant" : "user", h.Content));
+            messages.Add(new("user", plan.UserPrompt));
+
+            long totalIn = 0, totalOut = 0, totalCached = 0;
+            bool anyEst = false;
+            string finalRaw = "";
+            bool didDowngrade = false;
+
+            try
+            {
+                int maxRounds = plan.Tools.Length == 0 ? 1 : (int)Math.Max(1u, plan.MaxToolRounds) + 1;
+                Action<string>? filteredStream = onStream is null
+                    ? null
+                    : plan.PresentationMode switch
+                    {
+                        CompanionPresentationMode.StreamDirect => partial =>
+                        {
+                            if (core.CompanionPreflightTurn(plan.TurnId, false).Allowed) onStream(partial);
+                        },
+                        CompanionPresentationMode.ConservativeSpoilerGuard => null,
+                        _ => partial =>
+                        {
+                            int cut = partial.LastIndexOf("\n\n", StringComparison.Ordinal);
+                            if (cut > 0)
+                            {
+                                string completed = partial[..(cut + 2)];
+                                try
+                                {
+                                    var check = core.CompanionValidateSegment(plan.TurnId, completed);
+                                    if (!check.HasInvalidCitation) onStream(check.SafeText);
+                                }
+                                catch { }
+                            }
+                        }
+                    };
+
+                async Task<CompanionTurnStepResult> SendWithTimeoutsAsync(
+                    IReadOnlyList<CompanionChatMessage> msgs,
+                    IReadOnlyList<CompanionToolSpec> tools,
+                    Action<string>? streamCb)
+                {
+                    int totalMs = (int)Math.Max(1000u, plan.TotalTimeoutMs);
+                    int idleMs = (int)Math.Max(1000u, plan.IdleTimeoutMs);
+                    long lastProgressTicks = Environment.TickCount64;
+                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    linked.CancelAfter(totalMs);
+                    Action<string>? tracked = streamCb is null
+                        ? null
+                        : chunk =>
+                        {
+                            if (!string.IsNullOrEmpty(chunk))
+                                System.Threading.Interlocked.Exchange(ref lastProgressTicks, Environment.TickCount64);
+                            streamCb(chunk);
+                        };
+                    using var watchdogCts = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
+                    var watchdog = Task.Run(async () =>
+                    {
+                        while (!watchdogCts.IsCancellationRequested)
+                        {
+                            await Task.Delay(500, watchdogCts.Token);
+                            if (Environment.TickCount64 - System.Threading.Interlocked.Read(ref lastProgressTicks) >= idleMs)
+                            {
+                                linked.Cancel();
+                                break;
+                            }
+                        }
+                    }, watchdogCts.Token);
+                    try
+                    {
+                        return await sendTurn(msgs, tools, (int)plan.MaxOutputTokens, tracked, linked.Token);
+                    }
+                    finally
+                    {
+                        watchdogCts.Cancel();
+                        try { await watchdog; } catch { }
+                    }
+                }
+
+                for (int round = 0; round < maxRounds; round++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var preflight = await Task.Run(() => core.CompanionPreflightTurn(plan.TurnId, true), ct);
+                    if (!preflight.Allowed)
+                    {
+                        if (preflight.Reason == "generation_limit_reached") break;
+                        throw new OperationCanceledException(ct);
+                    }
+                    bool isFinalForced = plan.Tools.Length > 0 && round == maxRounds - 1;
+                    IReadOnlyList<CompanionToolSpec> roundTools = isFinalForced ? Array.Empty<CompanionToolSpec>() : plan.Tools;
+                    Action<string>? streamHandler = roundTools.Count == 0
+                        ? filteredStream
+                        : (partial => { if (!string.IsNullOrEmpty(partial)) filteredStream?.Invoke(partial); });
+
+                    var step = await SendWithTimeoutsAsync(messages, roundTools, streamHandler);
+                    totalIn += step.InputTokens;
+                    totalOut += step.OutputTokens;
+                    totalCached += step.CachedTokens;
+                    if (step.Estimated) anyEst = true;
+
+                    if (step.ToolCalls.Count == 0 || isFinalForced)
+                    {
+                        finalRaw = step.Text;
+                        break;
+                    }
+
+                    messages.Add(new("assistant", step.Text, ToolCalls: step.ToolCalls));
+                    bool budgetExhausted = false;
+                    bool protocolError = false;
+                    foreach (var call in step.ToolCalls)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var toolRes = await Task.Run(() => core.CompanionRunTool(plan.TurnId, call.CallId, call.Name, call.ArgumentsJson), ct);
+                        if (!string.IsNullOrEmpty(toolRes.StatusLabel))
+                            onToolStatus?.Invoke(toolRes.StatusLabel);
+                        if (toolRes.Status == CompanionToolStatus.Cancelled)
+                            throw new OperationCanceledException(ct);
+                        if (toolRes.Status == CompanionToolStatus.ProtocolError)
+                        {
+                            protocolError = true;
+                            break;
+                        }
+                        if (toolRes.BudgetExhausted) budgetExhausted = true;
+                        messages.Add(new("tool", toolRes.ResultJson, ToolCallId: call.CallId, ToolName: call.Name));
+                    }
+                    onToolStatus?.Invoke(null);
+                    if (protocolError || budgetExhausted)
+                    {
+                        var finalPf = await Task.Run(() => core.CompanionPreflightTurn(plan.TurnId, true), ct);
+                        if (!finalPf.Allowed) break;
+                        var finalStep = await SendWithTimeoutsAsync(messages, Array.Empty<CompanionToolSpec>(), filteredStream);
+                        totalIn += finalStep.InputTokens;
+                        totalOut += finalStep.OutputTokens;
+                        totalCached += finalStep.CachedTokens;
+                        if (finalStep.Estimated) anyEst = true;
+                        finalRaw = finalStep.Text;
+                        break;
+                    }
+                }
+            }
+            catch (ToolsUnsupportedException) when (!downgradedOnce && capability == CompanionCapability.ToolCalling)
+            {
+                onMarkToolsUnsupported?.Invoke();
+                try { core.CompanionCancelTurn(plan.TurnId); } catch { }
+                capability = CompanionCapability.PlainText;
+                downgradedOnce = true;
+                didDowngrade = true;
+            }
+            catch
+            {
+                try { core.CompanionCancelTurn(plan.TurnId); } catch { }
+                throw;
+            }
+
+            if (didDowngrade) continue;
+
+            var validated = await Task.Run(() => core.CompanionValidateAnswer(plan.TurnId, finalRaw), ct);
+            if (validated.NeedsRepair && !string.IsNullOrEmpty(validated.RepairPrompt) && !ct.IsCancellationRequested)
+            {
+                var repairPf = await Task.Run(() => core.CompanionPreflightTurn(plan.TurnId, true), ct);
+                if (repairPf.Allowed)
+                {
+                    messages.Add(new("assistant", finalRaw));
+                    messages.Add(new("user", validated.RepairPrompt));
+                    try
+                    {
+                        var repaired = await sendTurn(messages, Array.Empty<CompanionToolSpec>(), (int)plan.MaxOutputTokens, null, ct);
+                        totalIn += repaired.InputTokens;
+                        totalOut += repaired.OutputTokens;
+                        totalCached += repaired.CachedTokens;
+                        if (repaired.Estimated) anyEst = true;
+                        validated = await Task.Run(() => core.CompanionValidateAnswer(plan.TurnId, repaired.Text), ct);
+                    }
+                    catch { }
+                }
+            }
+
+            var report = await Task.Run(() => core.CompanionFinishTurn(plan.TurnId), ct);
+            bool isWhole = plan.EffectiveScope != CompanionScope.ReadOnly;
+
+            static int ParseEvNum(string eid)
+            {
+                string s = eid.StartsWith("e", StringComparison.OrdinalIgnoreCase) ? eid[1..] : eid;
+                return int.TryParse(s, out int n) ? n : 0;
+            }
+
+            var citedSources = new List<CompanionSource>(validated.CitedEvidence.Length);
+            foreach (var ev in validated.CitedEvidence)
+            {
+                int idx = ParseEvNum(ev.EvidenceId);
+                if (idx <= 0) continue;
+                bool later = isWhole && (ev.Span.Section > here.Section || (ev.Span.Section == here.Section && ev.Span.Start.Sentence > here.Sentence));
+                citedSources.Add(new CompanionSource(
+                    Index: idx,
+                    Section: ev.Span.Section,
+                    Sentence: ev.Span.Start.Sentence,
+                    Snippet: ev.Text,
+                    Later: later,
+                    Chapter: ev.SectionLabel,
+                    EvidenceId: ev.EvidenceId,
+                    StartSentence: ev.Span.Start.Sentence,
+                    StartOffset: ev.Span.Start.Offset,
+                    EndSentence: ev.Span.End.Sentence,
+                    EndOffset: ev.Span.End.Offset));
+            }
+
+            var allExcerpts = new List<CompanionSource>(report.Evidence.Length);
+            for (int i = 0; i < report.Evidence.Length; i++)
+            {
+                var ev = report.Evidence[i];
+                bool later = isWhole && (ev.Span.Section > here.Section || (ev.Span.Section == here.Section && ev.Span.Start.Sentence > here.Sentence));
+                allExcerpts.Add(new CompanionSource(
+                    Index: i + 1,
+                    Section: ev.Span.Section,
+                    Sentence: ev.Span.Start.Sentence,
+                    Snippet: ev.Text,
+                    Later: later,
+                    Chapter: ev.SectionLabel,
+                    EvidenceId: ev.EvidenceId,
+                    StartSentence: ev.Span.Start.Sentence,
+                    StartOffset: ev.Span.Start.Offset,
+                    EndSentence: ev.Span.End.Sentence,
+                    EndOffset: ev.Span.End.Offset));
+            }
+
+            var ctxInfo = new CompanionContextInfo(
+                Scope: plan.ScopeLabel,
+                ExcerptCount: allExcerpts.Count,
+                ExcerptChars: (int)report.CharsRead,
+                QuoteChars: 0,
+                HistoryTurns: plan.HistoryMessages.Length / 2,
+                HasGlobalPrompt: hasGlobalPrompt,
+                InputTokens: totalIn,
+                CachedTokens: totalCached,
+                OutputTokens: totalOut,
+                Estimated: anyEst,
+                Excerpts: allExcerpts,
+                CoveredRanges: plan.CoveredRangesSummary,
+                ToolCallsUsed: (int)report.ToolCallsUsed,
+                CoverageNote: report.CoverageNote,
+                StrictTextOnly: plan.StrictTextOnly);
+
+            return new CompanionAnswer(
+                Text: validated.CleanText,
+                Sources: citedSources,
+                NextQuestions: validated.FollowUps.Length == 0 ? null : validated.FollowUps,
+                ProviderLabel: providerLabel,
+                Context: ctxInfo,
+                OfferWholeOnce: validated.OfferWholeOnce,
+                CoverageNote: report.CoverageNote,
+                StrictTextOnly: plan.StrictTextOnly);
+        }
+    }
+
+    public Task<CompanionAnswer> AskBookTurnAsync(
+        Func<CompanionCapability, CompanionTurnRequest> makeRequest,
+        Position here,
+        CompanionChatTurnTransport? transport = null,
+        Action<CompanionTurnPlan>? onPlan = null,
+        Action<string?>? onToolStatus = null,
+        Action<string, bool>? onStreamPreview = null,
+        CancellationToken ct = default,
+        UsageSource usageSource = UsageSource.Companion)
+    {
+        bool hasGlobalPrompt = !string.IsNullOrWhiteSpace(CompanionPromptsHelper.GetGlobalPrompt(_library.Prefs));
+        Action<string>? streamAdapter = onStreamPreview is null
+            ? null
+            : raw =>
+            {
+                var (visible, thinking) = FormatStreamingPreview(raw);
+                onStreamPreview(visible, thinking);
+            };
+        return ExecuteTurnAsync(
+            core: _library.Core,
+            makeRequest: makeRequest,
+            initialCapability: GetEndpointCapability(),
+            here: here,
+            providerLabel: CurrentProviderLabel,
+            hasGlobalPrompt: hasGlobalPrompt,
+            sendTurn: (msgs, tools, maxTok, onStr, token) => ChatTurnAsync(msgs, tools, maxTok, usageSource, transport, onStr, token),
+            onMarkToolsUnsupported: MarkEndpointToolsUnsupported,
+            onPlan: onPlan,
+            onToolStatus: onToolStatus,
+            onStream: streamAdapter,
+            ct: ct);
+    }
+
+    /// <summary>
+    /// Executes a multi-book comparative reading turn triggered by <c>@</c> mentions in the composer,
+    /// backed by Rust core's scoped <c>CompanionResearchBegin/Search/ReadPassage</c> session.
+    /// </summary>
+    public static async Task<CompanionAnswer> ExecuteMultiBookTurnAsync(
+        YuyueCore core,
+        string currentBookId,
+        IReadOnlyList<CompanionReferencedBook> referencedBooks,
+        string question,
+        string? quote,
+        CompanionUserScope effectiveScope,
+        CompanionCapability initialCapability,
+        Position here,
+        string uiLang,
+        string? globalPrompt,
+        string providerLabel,
+        Func<IReadOnlyList<CompanionChatMessage>, IReadOnlyList<CompanionToolSpec>, int, Action<string>?, CancellationToken, Task<CompanionTurnStepResult>> sendTurn,
+        Action? onMarkToolsUnsupported = null,
+        Action<string?>? onToolStatus = null,
+        Action<string>? onStream = null,
+        CancellationToken ct = default)
+    {
+        bool isWhole = effectiveScope is CompanionUserScope.Whole or CompanionUserScope.WholeOnce;
+        var currentCoreScope = effectiveScope switch
+        {
+            CompanionUserScope.Whole => CompanionScope.WholeBook,
+            CompanionUserScope.WholeOnce => CompanionScope.WholeOnce,
+            _ => CompanionScope.ReadOnly,
+        };
+
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+        var specs = new List<ResearchBookSpec>();
+        foreach (var rb in referencedBooks)
+        {
+            if (string.IsNullOrWhiteSpace(rb.Id) || !seenIds.Add(rb.Id)) continue;
+            var scopeForBook = string.Equals(rb.Id, currentBookId, StringComparison.Ordinal)
+                ? currentCoreScope
+                : CompanionScope.ReadOnly;
+            specs.Add(new ResearchBookSpec(rb.Id, scopeForBook));
+        }
+        if (specs.Count == 0)
+            specs.Add(new ResearchBookSpec(currentBookId, currentCoreScope));
+
+        var plan = await Task.Run(() => core.CompanionResearchBegin(specs.ToArray(), question, uiLang), ct);
+
+        Action<string>? checkedStream = onStream is null ? null : partial =>
+        {
+            core.CompanionResearchPreflight(plan.SessionId);
+            onStream(partial);
+        };
+
+        var searchTool = new CompanionToolSpec(
+            Name: "search_books",
+            Description: "Search passages across the authorized books in this comparative reading session. Returns passageId handles grouped by book.",
+            ParametersJson: """{"type":"object","properties":{"query":{"type":"string","description":"Keywords or phrase to search across the books"}},"required":["query"]}""");
+        var readTool = new CompanionToolSpec(
+            Name: "read_passage",
+            Description: "Read the exact grounded text of a passage returned by search_books and register an evidenceId for citation.",
+            ParametersJson: """{"type":"object","properties":{"passageId":{"type":"string","description":"The passageId returned by search_books"}},"required":["passageId"]}""");
+
+        string systemText = plan.SystemPrompt;
+        if (!string.IsNullOrWhiteSpace(globalPrompt))
+            systemText += "\n\n用户附加偏好：\n" + globalPrompt.Trim();
+
+        string baseUserText = string.IsNullOrWhiteSpace(quote)
+            ? question
+            : $"选中的原文片段：\n「{quote}」\n\n问题：{question}";
+
+        var capability = initialCapability;
+        bool downgradedOnce = false;
+        long totalIn = 0, totalOut = 0, totalCached = 0;
+        bool anyEst = false;
+        int toolCallsUsed = 0;
+        var collected = new List<ResearchEvidence>();
+        string finalRaw = "";
+
+        while (true)
+        {
+            bool didDowngrade = false;
+            bool useTools = capability == CompanionCapability.ToolCalling;
+            var messages = new List<CompanionChatMessage> { new("system", systemText) };
+            string userText = baseUserText;
+
+            if (!useTools)
+            {
+                onToolStatus?.Invoke(L10n.Tr("正在翻阅多本书籍…", "Searching selected books…"));
+                try
+                {
+                    var resp = await Task.Run(() => core.CompanionResearchSearch(plan.SessionId, question), ct);
+                    var blocks = new List<string>();
+                    foreach (var hit in resp.MergedHits.Take(6))
+                    {
+                        try
+                        {
+                            var ev = await Task.Run(() => core.CompanionResearchReadPassage(plan.SessionId, hit.PassageId), ct);
+                            if (collected.All(x => !string.Equals(x.EvidenceId, ev.EvidenceId, StringComparison.Ordinal)))
+                                collected.Add(ev);
+                            blocks.Add($"[{ev.EvidenceId}] 《{ev.BookTitle}》· {ev.SectionLabel}：\n{ev.Text}");
+                        }
+                        catch { }
+                    }
+                    if (blocks.Count > 0)
+                        userText = "已授权范围内检索到的原文片段：\n\n" + string.Join("\n\n", blocks) + "\n\n问题：" + question;
+                }
+                catch { }
+                onToolStatus?.Invoke(null);
+            }
+
+            messages.Add(new("user", userText));
+
+            try
+            {
+                IReadOnlyList<CompanionToolSpec> allTools = useTools ? [searchTool, readTool] : Array.Empty<CompanionToolSpec>();
+                int maxRounds = useTools ? 6 : 1;
+                for (int round = 0; round < maxRounds; round++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    bool isFinal = useTools && round == maxRounds - 1;
+                    IReadOnlyList<CompanionToolSpec> roundTools = isFinal ? Array.Empty<CompanionToolSpec>() : allTools;
+
+                    core.CompanionResearchPreflight(plan.SessionId);
+                    var step = await sendTurn(messages, roundTools, 1536, roundTools.Count == 0 ? checkedStream : null, ct);
+                    totalIn += step.InputTokens;
+                    totalOut += step.OutputTokens;
+                    totalCached += step.CachedTokens;
+                    if (step.Estimated) anyEst = true;
+
+                    if (step.ToolCalls.Count == 0 || isFinal)
+                    {
+                        finalRaw = step.Text;
+                        break;
+                    }
+
+                    messages.Add(new("assistant", step.Text, ToolCalls: step.ToolCalls));
+                    foreach (var call in step.ToolCalls)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        toolCallsUsed++;
+                        string resultJson;
+                        try
+                        {
+                            using var argDoc = JsonDocument.Parse(string.IsNullOrWhiteSpace(call.ArgumentsJson) ? "{}" : call.ArgumentsJson);
+                            var root = argDoc.RootElement;
+                            if (call.Name == "search_books" && root.TryGetProperty("query", out var qEl) && qEl.ValueKind == JsonValueKind.String)
+                            {
+                                string qStr = qEl.GetString() ?? "";
+                                onToolStatus?.Invoke(L10n.Tr($"正在对照检索「{qStr}」…", $"Searching \"{qStr}\"…"));
+                                var resp = await Task.Run(() => core.CompanionResearchSearch(plan.SessionId, qStr), ct);
+                                var groupsObj = resp.Groups.Select(g => new
+                                {
+                                    bookTitle = g.BookTitle,
+                                    @namespace = g.Namespace,
+                                    hits = g.Hits.Take(4).Select(h => new
+                                    {
+                                        passageId = h.PassageId,
+                                        sectionLabel = h.SectionLabel,
+                                        preview = h.Preview,
+                                    }).ToArray(),
+                                }).ToArray();
+                                resultJson = JsonSerializer.Serialize(new { groups = groupsObj });
+                            }
+                            else if (call.Name == "read_passage" && root.TryGetProperty("passageId", out var pEl) && pEl.ValueKind == JsonValueKind.String)
+                            {
+                                string pid = pEl.GetString() ?? "";
+                                onToolStatus?.Invoke(L10n.Tr("正在翻阅对照原文…", "Reading comparative passage…"));
+                                var ev = await Task.Run(() => core.CompanionResearchReadPassage(plan.SessionId, pid), ct);
+                                if (collected.All(x => !string.Equals(x.EvidenceId, ev.EvidenceId, StringComparison.Ordinal)))
+                                    collected.Add(ev);
+                                resultJson = JsonSerializer.Serialize(new
+                                {
+                                    evidenceId = ev.EvidenceId,
+                                    bookTitle = ev.BookTitle,
+                                    sectionLabel = ev.SectionLabel,
+                                    text = ev.Text,
+                                });
+                            }
+                            else
+                            {
+                                resultJson = """{"error":"unknown_tool"}""";
+                            }
+                        }
+                        catch
+                        {
+                            resultJson = """{"error":"tool_failed"}""";
+                        }
+                        messages.Add(new("tool", resultJson, ToolCallId: call.CallId, ToolName: call.Name));
+                    }
+                    onToolStatus?.Invoke(null);
+                }
+            }
+            catch (ToolsUnsupportedException) when (!downgradedOnce && capability == CompanionCapability.ToolCalling)
+            {
+                onMarkToolsUnsupported?.Invoke();
+                capability = CompanionCapability.PlainText;
+                downgradedOnce = true;
+                didDowngrade = true;
+            }
+
+            if (!didDowngrade) break;
+        }
+
+        core.CompanionResearchPreflight(plan.SessionId);
+        var (cleaned, _) = StripThinking(finalRaw);
+        string rewritten = cleaned;
+        var citedSources = new List<CompanionSource>();
+        int nextIdx = 1;
+
+        foreach (var ev in collected)
+        {
+            string token = $"[{ev.EvidenceId}]";
+            if (!rewritten.Contains(token, StringComparison.Ordinal)) continue;
+            int idx = nextIdx++;
+            rewritten = rewritten.Replace(token, $"[{idx}]", StringComparison.Ordinal);
+            bool isCurrent = string.Equals(ev.BookId, currentBookId, StringComparison.Ordinal);
+            bool later = isCurrent && isWhole && (ev.Span.Section > here.Section || (ev.Span.Section == here.Section && ev.Span.Start.Sentence > here.Sentence));
+            citedSources.Add(new CompanionSource(
+                Index: idx,
+                Section: ev.Span.Section,
+                Sentence: ev.Span.Start.Sentence,
+                Snippet: ev.Text,
+                Later: later,
+                Chapter: isCurrent ? ev.SectionLabel : $"《{ev.BookTitle}》· {ev.SectionLabel}",
+                EvidenceId: ev.EvidenceId,
+                StartSentence: ev.Span.Start.Sentence,
+                StartOffset: ev.Span.Start.Offset,
+                EndSentence: ev.Span.End.Sentence,
+                EndOffset: ev.Span.End.Offset,
+                BookId: ev.BookId,
+                BookTitle: ev.BookTitle));
+        }
+
+        var allExcerpts = new List<CompanionSource>(collected.Count);
+        int excerptChars = 0;
+        for (int i = 0; i < collected.Count; i++)
+        {
+            var ev = collected[i];
+            excerptChars += ev.Text.Length;
+            bool isCurrent = string.Equals(ev.BookId, currentBookId, StringComparison.Ordinal);
+            bool later = isCurrent && isWhole && (ev.Span.Section > here.Section || (ev.Span.Section == here.Section && ev.Span.Start.Sentence > here.Sentence));
+            allExcerpts.Add(new CompanionSource(
+                Index: i + 1,
+                Section: ev.Span.Section,
+                Sentence: ev.Span.Start.Sentence,
+                Snippet: ev.Text,
+                Later: later,
+                Chapter: isCurrent ? ev.SectionLabel : $"《{ev.BookTitle}》· {ev.SectionLabel}",
+                EvidenceId: ev.EvidenceId,
+                StartSentence: ev.Span.Start.Sentence,
+                StartOffset: ev.Span.Start.Offset,
+                EndSentence: ev.Span.End.Sentence,
+                EndOffset: ev.Span.End.Offset,
+                BookId: ev.BookId,
+                BookTitle: ev.BookTitle));
+        }
+
+        string booksLabel = string.Join(" / ", plan.Books.Select(b => $"《{b.BookTitle}》"));
+        var ctxInfo = new CompanionContextInfo(
+            Scope: L10n.Tr($"多书对照（{plan.Books.Length} 本）", $"Multi-book ({plan.Books.Length} books)"),
+            ExcerptCount: allExcerpts.Count,
+            ExcerptChars: excerptChars,
+            QuoteChars: quote?.Length ?? 0,
+            HistoryTurns: 0,
+            HasGlobalPrompt: !string.IsNullOrWhiteSpace(globalPrompt),
+            InputTokens: totalIn,
+            CachedTokens: totalCached,
+            OutputTokens: totalOut,
+            Estimated: anyEst,
+            Excerpts: allExcerpts,
+            CoveredRanges: booksLabel,
+            ToolCallsUsed: toolCallsUsed,
+            CoverageNote: null,
+            StrictTextOnly: false);
+
+        return new CompanionAnswer(
+            Text: rewritten,
+            Sources: citedSources,
+            NextQuestions: null,
+            ProviderLabel: providerLabel,
+            Context: ctxInfo,
+            OfferWholeOnce: false,
+            CoverageNote: null,
+            StrictTextOnly: false);
+    }
+
+    public Task<CompanionAnswer> AskMultiBookTurnAsync(
+        string currentBookId,
+        IReadOnlyList<CompanionReferencedBook> referencedBooks,
+        string question,
+        string? quote,
+        CompanionUserScope effectiveScope,
+        Position here,
+        string uiLang,
+        CompanionChatTurnTransport? transport = null,
+        Action<string?>? onToolStatus = null,
+        Action<string, bool>? onStreamPreview = null,
+        CancellationToken ct = default)
+    {
+        string globalPrompt = CompanionPromptsHelper.GetGlobalPrompt(_library.Prefs);
+        Action<string>? streamAdapter = onStreamPreview is null
+            ? null
+            : raw =>
+            {
+                var (visible, thinking) = FormatStreamingPreview(raw);
+                onStreamPreview(visible, thinking);
+            };
+        return ExecuteMultiBookTurnAsync(
+            core: _library.Core,
+            currentBookId: currentBookId,
+            referencedBooks: referencedBooks,
+            question: question,
+            quote: quote,
+            effectiveScope: effectiveScope,
+            initialCapability: GetEndpointCapability(),
+            here: here,
+            uiLang: uiLang,
+            globalPrompt: string.IsNullOrWhiteSpace(globalPrompt) ? null : globalPrompt,
+            providerLabel: CurrentProviderLabel,
+            sendTurn: (msgs, tools, maxTok, onStr, token) => ChatTurnAsync(msgs, tools, maxTok, UsageSource.Companion, transport, onStr, token),
+            onMarkToolsUnsupported: MarkEndpointToolsUnsupported,
+            onToolStatus: onToolStatus,
+            onStream: streamAdapter,
+            ct: ct);
     }
 }

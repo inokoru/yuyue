@@ -12,6 +12,7 @@ import * as marks from './marks';
 import * as colors from './colors';
 import * as foreign from './foreign';
 import * as bubbles from './bubbles';
+import * as summary from './summary';
 import * as continuous from './continuous';
 import { computeVisibleSpans } from './visible';
 
@@ -24,6 +25,37 @@ const section = parseInt(content.getAttribute('data-section') || '0', 10) || 0;
 let ready = false;
 let lastGeometry = '';
 let layoutGeneration = 0;
+let lastVisibleKey = '';
+let lastConfirmedVisibleKey = '';
+let dwellTimer = 0;
+
+function dwellThresholdMs(): number {
+  const custom = (window as unknown as { __yyDwellMs?: number }).__yyDwellMs;
+  return typeof custom === 'number' && custom >= 0 ? custom : 1000;
+}
+
+function cancelDwellTimer(): void {
+  if (dwellTimer) {
+    clearTimeout(dwellTimer);
+    dwellTimer = 0;
+  }
+}
+
+function scheduleDwellConfirm(gen: number): void {
+  cancelDwellTimer();
+  if (!ready || continuous.isPreview || document.visibilityState === 'hidden') return;
+  dwellTimer = window.setTimeout(() => {
+    dwellTimer = 0;
+    if (!ready || continuous.isPreview || document.visibilityState === 'hidden') return;
+    if (gen !== layoutGeneration) return;
+    const spans = computeVisibleSpans(content);
+    if (!spans.length) return;
+    const key = layoutGeneration + '|' + JSON.stringify(spans);
+    if (key === lastConfirmedVisibleKey) return;
+    lastConfirmedVisibleKey = key;
+    post({ type: 'visibleTextRanges', section, layoutGeneration, spans, confirmed: true });
+  }, dwellThresholdMs());
+}
 
 // Reading position kept across relayouts. For programmatic page turns, keep the destination
 // offset and resolve its text anchor only when needed. Reuse the resolved anchor across
@@ -48,7 +80,18 @@ function geometry(): Geometry {
     pageHeight: s.H,
     sentencePages: s.sentencePages.slice(),
     pageFirstSentence: s.pageFirstSentence.slice(),
+    layoutGeneration,
   };
+}
+
+function postVisibleTextRanges(force = false): void {
+  if (!ready || continuous.isPreview) return;
+  const spans = computeVisibleSpans(content);
+  const key = layoutGeneration + '|' + JSON.stringify(spans);
+  if (!force && key === lastVisibleKey) return;
+  lastVisibleKey = key;
+  post({ type: 'visibleTextRanges', section, layoutGeneration, spans, confirmed: false });
+  scheduleDwellConfirm(layoutGeneration);
 }
 
 function anchorNow(): L.Anchor | null {
@@ -89,11 +132,14 @@ function relayout(anchor: L.Anchor | null, always: boolean, keepAtStart = false)
   if (ready && L.mode() === 'scrolled') postScroll(true);
   layoutGeneration += 1;
   const g = geometry();
-  const key = JSON.stringify(g);
+  const key = JSON.stringify({ ...g, layoutGeneration: 0 });
   const changed = key !== lastGeometry;
   lastGeometry = key;
   if (ready && (always || changed)) post({ type: 'layout', ...g });
-  if (ready) postPageIfChanged();
+  if (ready) {
+    postPageIfChanged();
+    postVisibleTextRanges(true);
+  }
   const ms = performance.now() - t0;
   if (ms > 100) log('debug', 'relayout took ' + Math.round(ms) + 'ms for ' + g.pageCount + ' pages');
 }
@@ -181,10 +227,12 @@ function onSettle(): void {
     postScroll(true);
   }
   else postPageIfChanged();
+  postVisibleTextRanges(false);
 }
 
 function onScroll(): void {
   if (!ready) return;
+  cancelDwellTimer();
   if (settleTimer) clearTimeout(settleTimer);
   settleTimer = window.setTimeout(onSettle, 120);
   if (L.mode() !== 'scrolled') return;
@@ -217,6 +265,11 @@ function navigated<T>(v: T): T {
     settled = { x: L.logicalPage() * L.state.W, y: 0 };
   }
   if (pendingTimer) pendingAnchor = undefined;
+  if (ready) {
+    cancelDwellTimer();
+    if (settleTimer) clearTimeout(settleTimer);
+    settleTimer = window.setTimeout(onSettle, 120);
+  }
   return v;
 }
 
@@ -361,6 +414,9 @@ const api = {
   setSource(s: number | null): void {
     marks.setSource(s);
   },
+  setSourceSpan(start: marks.Point | null, end: marks.Point | null): void {
+    marks.setSourceSpan(start, end);
+  },
   visibleTextRanges(): { section: number; layoutGeneration: number; spans: VisibleSpan[] } {
     return { section, layoutGeneration, spans: computeVisibleSpans(content) };
   },
@@ -368,6 +424,13 @@ const api = {
     const tag = ui === 'en' ? 'en' : ui === 'zh-Hant' ? 'zh-Hant' : 'zh';
     document.documentElement.setAttribute('data-yy-ui', tag);
     marks.placeSource();
+  },
+  setChapterSummary(state: summary.ChapterSummaryState | null): void {
+    const stayStart = pinnedToStart && isAtStart();
+    const changed = summary.setChapterSummary(state);
+    if (changed) {
+      relayout(stayStart ? null : anchorNow(), true, stayStart);
+    }
   },
   setLookup(on: boolean, translate?: boolean): void {
     foreign.setLookup(on, translate);
@@ -409,6 +472,7 @@ const api = {
     const at = L.firstVisibleSentence();
     const atTop = L.mode() === 'scrolled' && window.pageYOffset < 1;
     if (!bubbles.setBubbles(lines)) return;
+    summary.remountChapterSummary();
     L.reindex();
     lastAnchor = null;
     marks.redraw();
@@ -567,10 +631,15 @@ function boot(): void {
     ink.refresh();
     layoutGeneration += 1;
     const g = geometry();
-    lastGeometry = JSON.stringify(g);
+    lastGeometry = JSON.stringify({ ...g, layoutGeneration: 0 });
     ready = true;
     root.setAttribute('data-yy-ready', '');
     post({ type: 'ready', ...g });
+    postVisibleTextRanges(true);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') cancelDwellTimer();
+      else scheduleDwellConfirm(layoutGeneration);
+    });
     const fonts = (document as unknown as { fonts?: EventTarget }).fonts;
     if (fonts && fonts.addEventListener) fonts.addEventListener('loadingdone', () => requestRelayout(0, true));
   });

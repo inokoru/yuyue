@@ -1089,8 +1089,8 @@
         if (isPublisherInline(el2, tag)) styled.push(el2);
         continue;
       }
-      if (tag === "YY-PAGES" || el2.classList.contains("yy-meta")) continue;
-      if (el2.closest(".yy-meta, .yy-footnote, .yy-md-img-fallback, .yy-md-net-img, .yy-md-task")) continue;
+      if (tag === "YY-PAGES" || el2.classList.contains("yy-meta") || el2.classList.contains("yy-ch-summary")) continue;
+      if (el2.closest(".yy-meta, .yy-ch-summary, .yy-footnote, .yy-md-img-fallback, .yy-md-net-img, .yy-md-task")) continue;
       if (PARA.test(tag) && isStandalonePictureContainer(el2)) {
         el2.classList.add("yy-pic");
       }
@@ -1131,7 +1131,7 @@
     for (const b of blocks) blockOf3.set(b.el, b);
     const inlineRuns = [];
     for (const el2 of styled) {
-      if (el2.closest("pre, code, kbd, samp, tt, rt, rp, .yy-meta, .yy-footnote, a.yy-noteref")) continue;
+      if (el2.closest("pre, code, kbd, samp, tt, rt, rp, .yy-meta, .yy-ch-summary, .yy-footnote, a.yy-noteref")) continue;
       let p = el2.parentElement;
       while (p && p !== content5 && !blockOf3.has(p)) p = p.parentElement;
       const b = p && blockOf3.get(p);
@@ -1543,7 +1543,8 @@
       hits = null;
       setHits(query, current);
     }
-    if (source != null) setSource(source);
+    if (sourceSpan != null) setSourceSpan(sourceSpan.start, sourceSpan.end);
+    else if (source != null) setSource(source);
   }
   function setMarks(list) {
     marks = (list || []).filter((m) => m && m.start && m.end && STYLES.indexOf(m.style) >= 0);
@@ -1874,8 +1875,10 @@
     return hits.count;
   }
   var source = null;
+  var sourceSpan = null;
   var fromEl = null;
   function setSource(s) {
+    sourceSpan = null;
     source = s == null || s < 0 || s >= state.sentenceCount ? null : s;
     const reg = registry();
     if (reg && Highlight) {
@@ -1885,19 +1888,57 @@
     }
     placeSource();
   }
+  function setSourceSpan(start2, end2) {
+    var _a;
+    if (!start2 || !end2 || !before(start2, end2) || start2.s < 0 || start2.s >= state.sentenceCount) {
+      sourceSpan = null;
+      source = null;
+      (_a = registry()) == null ? void 0 : _a.delete("yy-source");
+      placeSource();
+      return;
+    }
+    source = start2.s;
+    sourceSpan = { start: { s: start2.s, o: start2.o }, end: { s: end2.s, o: end2.o } };
+    const reg = registry();
+    if (reg && Highlight) {
+      const r = rangeOf(sourceSpan.start, sourceSpan.end) || rangeOf({ s: start2.s, o: 0 }, { s: start2.s, o: sentenceText(start2.s).length });
+      if (r) reg.set("yy-source", new Highlight(r));
+      else reg.delete("yy-source");
+    }
+    placeSource();
+  }
   function placeSource() {
-    const box = source == null ? null : firstBox(source);
+    let box = null;
+    if (sourceSpan) {
+      const r = rangeOf(sourceSpan.start, sourceSpan.end);
+      if (r) {
+        const rs = r.getClientRects();
+        for (let k = 0; k < rs.length; k++) {
+          if (rs[k].width > 0) {
+            box = rs[k];
+            break;
+          }
+        }
+      }
+    }
+    if (!box && source != null) box = firstBox(source);
     if (!box) {
-      if (fromEl) fromEl.style.display = "none";
+      if (fromEl) {
+        fromEl.style.display = "none";
+        fromEl.setAttribute("aria-hidden", "true");
+      }
       return;
     }
     if (!fromEl) {
       fromEl = document.createElement("yy-from");
-      fromEl.setAttribute("aria-hidden", "true");
+      fromEl.setAttribute("role", "status");
       document.documentElement.appendChild(fromEl);
     }
     const ui = document.documentElement.getAttribute("data-yy-ui");
-    fromEl.textContent = ui === "en" ? "Source" : ui === "zh-Hant" ? "\u51FA\u8655" : "\u51FA\u5904";
+    const label = ui === "en" ? "Source" : ui === "zh-Hant" ? "\u51FA\u8655" : "\u51FA\u5904";
+    fromEl.textContent = label;
+    fromEl.setAttribute("aria-label", ui === "en" ? "Book Companion cited source" : "\u4E66\u4F34\u539F\u6587\u51FA\u5904");
+    fromEl.setAttribute("aria-hidden", "false");
     const root3 = getComputedStyle(document.documentElement);
     const m = parseFloat(root3.getPropertyValue("--yy-margin")) || 24;
     const x = box.left + window.pageXOffset;
@@ -3329,6 +3370,261 @@
     return true;
   }
 
+  // src/summary.ts
+  function copyForUi() {
+    const ui = document.documentElement.getAttribute("data-yy-ui") || "zh";
+    if (ui === "en") {
+      return {
+        title: "Chapter Summary",
+        subtitle: "Quick guide",
+        loadingSub: "Reading\u2026",
+        generate: "Summarize this chapter",
+        regen: "Redo",
+        remove: "Remove",
+        hideAll: "Hide all",
+        noShow: "Hide all",
+        collapse: "Collapse",
+        stop: "Stop",
+        retry: "Retry",
+        expand: "Chapter summary"
+      };
+    }
+    if (ui === "zh-Hant") {
+      return {
+        title: "\u672C\u7AE0\u6458\u8981",
+        subtitle: "\u66F8\u4F34\u901F\u89BD",
+        loadingSub: "\u6B63\u5728\u68B3\u7406\u2026",
+        generate: "\u751F\u6210\u672C\u7AE0\u6458\u8981",
+        regen: "\u91CD\u5BEB",
+        remove: "\u79FB\u9664",
+        hideAll: "\u5168\u90E8\u96B1\u85CF",
+        noShow: "\u5168\u90E8\u96B1\u85CF",
+        collapse: "\u6536\u8D77",
+        stop: "\u505C\u6B62",
+        retry: "\u91CD\u8A66",
+        expand: "\u5C55\u958B\u672C\u7AE0\u6458\u8981"
+      };
+    }
+    return {
+      title: "\u672C\u7AE0\u6458\u8981",
+      subtitle: "\u4E66\u4F34\u901F\u89C8",
+      loadingSub: "\u6B63\u5728\u68B3\u7406\u2026",
+      generate: "\u751F\u6210\u672C\u7AE0\u6458\u8981",
+      regen: "\u91CD\u5199",
+      remove: "\u79FB\u9664",
+      hideAll: "\u5168\u90E8\u9690\u85CF",
+      noShow: "\u5168\u90E8\u9690\u85CF",
+      collapse: "\u6536\u8D77",
+      stop: "\u505C\u6B62",
+      retry: "\u91CD\u8BD5",
+      expand: "\u5C55\u5F00\u672C\u7AE0\u6458\u8981"
+    };
+  }
+  var currentState = null;
+  var cardEl = null;
+  var lastMode = "none";
+  var lastRenderKey = "";
+  function contentEl() {
+    return document.getElementById("yy-content") || document.body;
+  }
+  function canMount(content5) {
+    if (content5.getAttribute("data-kind") === "image") return false;
+    return !!content5.querySelector(".s");
+  }
+  function mountAnchor(content5) {
+    const meta = content5.querySelector(".yy-meta");
+    if (meta && content5.contains(meta)) {
+      const parent = meta.parentElement;
+      if (parent && parent !== content5 && parent.nodeName === "HEADER") return parent;
+      return meta;
+    }
+    const title = content5.querySelector(".yy-t");
+    if (title && content5.contains(title)) {
+      const parent = title.parentElement;
+      if (parent && parent !== content5 && parent.nodeName === "HEADER") return parent;
+      return title;
+    }
+    const first = content5.firstElementChild;
+    if (first && (/^H[1-6]$/.test(first.nodeName) || first.nodeName === "HEADER")) {
+      return first;
+    }
+    return null;
+  }
+  function ensureMounted(content5) {
+    if (cardEl && content5.contains(cardEl)) return cardEl;
+    const existing = content5.querySelector("aside.yy-ch-summary");
+    if (existing) {
+      cardEl = existing;
+      return existing;
+    }
+    const el2 = document.createElement("aside");
+    el2.className = "yy-ch-summary";
+    el2.setAttribute("data-yy-summary", "1");
+    el2.setAttribute("contenteditable", "false");
+    const anchor = mountAnchor(content5);
+    if (anchor) anchor.insertAdjacentElement("afterend", el2);
+    else content5.insertBefore(el2, content5.firstChild);
+    cardEl = el2;
+    return el2;
+  }
+  function removeCard() {
+    const existing = cardEl || contentEl().querySelector("aside.yy-ch-summary");
+    cardEl = null;
+    lastMode = "none";
+    lastRenderKey = "";
+    if (existing && existing.parentNode) {
+      existing.parentNode.removeChild(existing);
+      return true;
+    }
+    return false;
+  }
+  function makeSummaryIcon(size, loading) {
+    const icon = document.createElement("span");
+    icon.className = (size === "sm" ? "yy-ch-sum-icon yy-ch-sum-icon-sm" : "yy-ch-sum-icon") + (loading ? " yy-ch-sum-icon-pulse" : "");
+    icon.setAttribute("aria-hidden", "true");
+    for (let i = 0; i < 3; i++) {
+      icon.appendChild(document.createElement("i"));
+    }
+    return icon;
+  }
+  function makeActionButton(label, action, extraClass = "") {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = extraClass ? "yy-ch-sum-btn ".concat(extraClass) : "yy-ch-sum-btn";
+    btn.setAttribute("data-yy-summary-action", action);
+    btn.textContent = label;
+    return btn;
+  }
+  function setChapterSummary(state2) {
+    currentState = state2;
+    return render();
+  }
+  function remountChapterSummary() {
+    if (!currentState || !currentState.enabled) return;
+    cardEl = null;
+    lastMode = "none";
+    lastRenderKey = "";
+    render();
+  }
+  function render() {
+    const content5 = contentEl();
+    if (!currentState || !currentState.enabled || !canMount(content5)) {
+      return removeCard();
+    }
+    const text = (currentState.text || "").trim();
+    const loading = !!currentState.loading;
+    const error = (currentState.error || "").trim();
+    const collapsed = !!currentState.collapsed && !loading && !error;
+    const copy = copyForUi();
+    const wantPill = !text && !loading && !error || !!text && collapsed;
+    const nextMode = wantPill ? "pill" : "card";
+    const el2 = ensureMounted(content5);
+    const prevHeight = el2.offsetHeight;
+    if (nextMode === "card" && lastMode === "card" && loading && text) {
+      const body = el2.querySelector(".yy-ch-sum-text");
+      if (body && el2.getAttribute("data-yy-sum-state") === "streaming") {
+        if (body.textContent !== text) body.textContent = text;
+        return Math.abs(el2.offsetHeight - prevHeight) > 1;
+      }
+    }
+    const renderKey = "".concat(nextMode, "|").concat(loading ? 1 : 0, "|").concat(collapsed ? 1 : 0, "|").concat(error, "|").concat(text, "|").concat(copy.title);
+    if (renderKey === lastRenderKey && el2.childNodes.length > 0) {
+      return false;
+    }
+    lastRenderKey = renderKey;
+    lastMode = nextMode;
+    el2.textContent = "";
+    if (nextMode === "pill") {
+      el2.className = "yy-ch-summary yy-ch-summary-pill-row";
+      el2.setAttribute("data-yy-sum-state", text ? "collapsed" : "empty");
+      const pill = document.createElement("button");
+      pill.type = "button";
+      pill.className = "yy-ch-sum-pill";
+      pill.setAttribute("data-yy-summary-action", text ? "expand" : "generate");
+      pill.appendChild(makeSummaryIcon("sm", false));
+      const lbl = document.createElement("span");
+      lbl.className = "yy-ch-sum-pill-lbl";
+      lbl.textContent = text ? copy.expand : copy.generate;
+      pill.appendChild(lbl);
+      el2.appendChild(pill);
+      el2.appendChild(makeActionButton(copy.noShow, "hideAll", "yy-ch-sum-pill-hide"));
+      return Math.abs(el2.offsetHeight - prevHeight) > 1 || prevHeight === 0;
+    }
+    el2.className = "yy-ch-summary yy-ch-summary-card";
+    el2.setAttribute("data-yy-sum-state", loading ? text ? "streaming" : "skeleton" : error ? "error" : "ready");
+    const wave = document.createElement("span");
+    wave.className = "yy-ch-sum-wave";
+    wave.setAttribute("aria-hidden", "true");
+    el2.appendChild(wave);
+    const head = document.createElement("div");
+    head.className = "yy-ch-sum-head";
+    const brand = document.createElement("div");
+    brand.className = "yy-ch-sum-brand";
+    brand.appendChild(makeSummaryIcon("md", loading));
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "yy-ch-sum-titles";
+    const title = document.createElement("span");
+    title.className = "yy-ch-sum-title";
+    title.textContent = copy.title;
+    titleWrap.appendChild(title);
+    const sub = document.createElement("span");
+    sub.className = "yy-ch-sum-sub";
+    sub.textContent = loading ? copy.loadingSub : copy.subtitle;
+    titleWrap.appendChild(sub);
+    brand.appendChild(titleWrap);
+    head.appendChild(brand);
+    const actions = document.createElement("div");
+    actions.className = loading || error ? "yy-ch-sum-actions yy-ch-sum-actions-always" : "yy-ch-sum-actions";
+    if (loading) {
+      actions.appendChild(makeActionButton(copy.stop, "cancel"));
+    } else if (error) {
+      actions.appendChild(makeActionButton(copy.retry, "generate"));
+      actions.appendChild(makeActionButton(copy.collapse, "collapse"));
+    } else {
+      actions.appendChild(makeActionButton(copy.regen, "regenerate"));
+      actions.appendChild(makeActionButton(copy.remove, "delete", "yy-ch-sum-btn-danger"));
+      actions.appendChild(makeActionButton(copy.hideAll, "hideAll"));
+      actions.appendChild(makeActionButton(copy.collapse, "collapse"));
+    }
+    head.appendChild(actions);
+    el2.appendChild(head);
+    if (loading && !text) {
+      const sk = document.createElement("div");
+      sk.className = "yy-ch-sum-skel";
+      sk.innerHTML = '<span style="width:100%"></span><span style="width:86%"></span><span style="width:60%"></span>';
+      el2.appendChild(sk);
+    } else if (error) {
+      const err = document.createElement("p");
+      err.className = "yy-ch-sum-error";
+      err.textContent = error;
+      el2.appendChild(err);
+    } else {
+      const p = document.createElement("p");
+      p.className = "yy-ch-sum-text";
+      p.textContent = text;
+      el2.appendChild(p);
+    }
+    return Math.abs(el2.offsetHeight - prevHeight) > 1 || prevHeight === 0;
+  }
+  var VALID_ACTIONS = /* @__PURE__ */ new Set([
+    "generate",
+    "regenerate",
+    "delete",
+    "collapse",
+    "expand",
+    "hideAll",
+    "cancel"
+  ]);
+  function summaryHit(el2) {
+    if (!el2 || !el2.closest) return { inside: false, action: null };
+    const box = el2.closest(".yy-ch-summary");
+    if (!box) return { inside: false, action: null };
+    const btn = el2.closest("[data-yy-summary-action]");
+    const raw = btn ? btn.getAttribute("data-yy-summary-action") : null;
+    const action = raw && VALID_ACTIONS.has(raw) ? raw : null;
+    return { inside: true, action };
+  }
+
   // src/taps.ts
   var LONG_PRESS_MS = 500;
   var DOUBLE_CLICK_MS = 280;
@@ -3459,6 +3755,7 @@
       clearTimeout(pending2);
       pending2 = null;
       const target = e.target;
+      if (summaryHit(target).inside) return;
       post({ type: "doubleTap", sentence: sentenceAt(target, e.clientX, e.clientY), x: Math.round(e.clientX), y: Math.round(e.clientY) });
       return;
     }
@@ -3503,6 +3800,14 @@
     const tableMoved = !!d.table && (Math.abs(d.table.scrollLeft - d.tsx) > 2 || Math.abs(d.table.scrollTop - d.tsy) > 2);
     if (tableMoved || (movedX || movedY) && !isScrollAnimating()) return;
     const target = e.target;
+    const sumHit = summaryHit(target);
+    if (sumHit.inside) {
+      if (sumHit.action) {
+        const sec = parseInt(content3.getAttribute("data-section") || "0", 10) || 0;
+        post({ type: "chapterSummary", section: sec, action: sumHit.action });
+      }
+      return;
+    }
     const hit = bubbleHit(target);
     if (hit) {
       post({ type: "bubble", line: hit.line, choice: hit.choice, x: Math.round(e.clientX), y: Math.round(e.clientY) });
@@ -3793,7 +4098,7 @@
   function isHiddenElement(el2, content5) {
     let cur = el2;
     while (cur && cur !== content5.parentElement) {
-      if (cur.nodeName === "RT" || cur.nodeName === "RP" || cur.nodeName === "YY-TR" || cur.classList && (cur.classList.contains("yy-noteref") || cur.classList.contains("yy-tr") || cur.classList.contains("yy-meta") || cur.classList.contains("yy-footnote") || cur.classList.contains("yy-md-task") || cur.classList.contains("yy-md-img-fallback") || cur.classList.contains("yy-md-net-img") || cur.classList.contains("yy-continuous-preview"))) {
+      if (cur.nodeName === "RT" || cur.nodeName === "RP" || cur.nodeName === "YY-TR" || cur.classList && (cur.classList.contains("yy-noteref") || cur.classList.contains("yy-tr") || cur.classList.contains("yy-meta") || cur.classList.contains("yy-ch-summary") || cur.classList.contains("yy-footnote") || cur.classList.contains("yy-md-task") || cur.classList.contains("yy-md-img-fallback") || cur.classList.contains("yy-md-net-img") || cur.classList.contains("yy-continuous-preview"))) {
         return true;
       }
       const cs = getComputedStyle(cur);
@@ -4020,6 +4325,34 @@
   var ready = false;
   var lastGeometry = "";
   var layoutGeneration = 0;
+  var lastVisibleKey = "";
+  var lastConfirmedVisibleKey = "";
+  var dwellTimer = 0;
+  function dwellThresholdMs() {
+    const custom = window.__yyDwellMs;
+    return typeof custom === "number" && custom >= 0 ? custom : 1e3;
+  }
+  function cancelDwellTimer() {
+    if (dwellTimer) {
+      clearTimeout(dwellTimer);
+      dwellTimer = 0;
+    }
+  }
+  function scheduleDwellConfirm(gen) {
+    cancelDwellTimer();
+    if (!ready || isPreview || document.visibilityState === "hidden") return;
+    dwellTimer = window.setTimeout(() => {
+      dwellTimer = 0;
+      if (!ready || isPreview || document.visibilityState === "hidden") return;
+      if (gen !== layoutGeneration) return;
+      const spans = computeVisibleSpans(content4);
+      if (!spans.length) return;
+      const key = layoutGeneration + "|" + JSON.stringify(spans);
+      if (key === lastConfirmedVisibleKey) return;
+      lastConfirmedVisibleKey = key;
+      post({ type: "visibleTextRanges", section, layoutGeneration, spans, confirmed: true });
+    }, dwellThresholdMs());
+  }
   var lastAnchor = null;
   var settled = { x: 0, y: 0 };
   var pinnedToStart = true;
@@ -4034,8 +4367,18 @@
       pageWidth: s.W,
       pageHeight: s.H,
       sentencePages: s.sentencePages.slice(),
-      pageFirstSentence: s.pageFirstSentence.slice()
+      pageFirstSentence: s.pageFirstSentence.slice(),
+      layoutGeneration
     };
+  }
+  function postVisibleTextRanges(force = false) {
+    if (!ready || isPreview) return;
+    const spans = computeVisibleSpans(content4);
+    const key = layoutGeneration + "|" + JSON.stringify(spans);
+    if (!force && key === lastVisibleKey) return;
+    lastVisibleKey = key;
+    post({ type: "visibleTextRanges", section, layoutGeneration, spans, confirmed: false });
+    scheduleDwellConfirm(layoutGeneration);
   }
   function anchorNow() {
     if (lastAnchor && document.contains(lastAnchor.node)) return lastAnchor;
@@ -4070,11 +4413,14 @@
     if (ready && mode() === "scrolled") postScroll(true);
     layoutGeneration += 1;
     const g = geometry();
-    const key = JSON.stringify(g);
+    const key = JSON.stringify(__spreadProps(__spreadValues({}, g), { layoutGeneration: 0 }));
     const changed = key !== lastGeometry;
     lastGeometry = key;
     if (ready && (always || changed)) post(__spreadValues({ type: "layout" }, g));
-    if (ready) postPageIfChanged();
+    if (ready) {
+      postPageIfChanged();
+      postVisibleTextRanges(true);
+    }
     const ms = performance.now() - t0;
     if (ms > 100) log("debug", "relayout took " + Math.round(ms) + "ms for " + g.pageCount + " pages");
   }
@@ -4148,9 +4494,11 @@
       onSettle();
       postScroll(true);
     } else postPageIfChanged();
+    postVisibleTextRanges(false);
   }
   function onScroll2() {
     if (!ready) return;
+    cancelDwellTimer();
     if (settleTimer) clearTimeout(settleTimer);
     settleTimer = window.setTimeout(onSettle2, 120);
     if (mode() !== "scrolled") return;
@@ -4175,6 +4523,11 @@
       settled = { x: logicalPage() * state.W, y: 0 };
     }
     if (pendingTimer) pendingAnchor = void 0;
+    if (ready) {
+      cancelDwellTimer();
+      if (settleTimer) clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(onSettle2, 120);
+    }
     return v;
   }
   var alignOf2 = (o) => o && o.align === "top" ? "top" : "third";
@@ -4299,6 +4652,9 @@
     setSource(s) {
       setSource(s);
     },
+    setSourceSpan(start2, end2) {
+      setSourceSpan(start2, end2);
+    },
     visibleTextRanges() {
       return { section, layoutGeneration, spans: computeVisibleSpans(content4) };
     },
@@ -4306,6 +4662,13 @@
       const tag = ui === "en" ? "en" : ui === "zh-Hant" ? "zh-Hant" : "zh";
       document.documentElement.setAttribute("data-yy-ui", tag);
       placeSource();
+    },
+    setChapterSummary(state2) {
+      const stayStart = pinnedToStart && isAtStart();
+      const changed = setChapterSummary(state2);
+      if (changed) {
+        relayout(stayStart ? null : anchorNow(), true, stayStart);
+      }
     },
     setLookup(on, translate) {
       setLookup(on, translate);
@@ -4347,6 +4710,7 @@
       const at2 = firstVisibleSentence();
       const atTop = mode() === "scrolled" && window.pageYOffset < 1;
       if (!setBubbles(lines)) return;
+      remountChapterSummary();
       reindex();
       lastAnchor = null;
       redraw();
@@ -4486,10 +4850,15 @@
       refresh();
       layoutGeneration += 1;
       const g = geometry();
-      lastGeometry = JSON.stringify(g);
+      lastGeometry = JSON.stringify(__spreadProps(__spreadValues({}, g), { layoutGeneration: 0 }));
       ready = true;
       root2.setAttribute("data-yy-ready", "");
       post(__spreadValues({ type: "ready" }, g));
+      postVisibleTextRanges(true);
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") cancelDwellTimer();
+        else scheduleDwellConfirm(layoutGeneration);
+      });
       const fonts2 = document.fonts;
       if (fonts2 && fonts2.addEventListener) fonts2.addEventListener("loadingdone", () => requestRelayout(0, true));
     });

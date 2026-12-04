@@ -6,6 +6,7 @@
   "x-message-types": [
     "activePage",
     "bubble",
+    "chapterSummary",
     "context",
     "continuousEdge",
     "doubleTap",
@@ -17,7 +18,8 @@
     "ready",
     "scroll",
     "selection",
-    "tap"
+    "tap",
+    "visibleTextRanges"
   ],
   "$defs": {
     "ReaderToNativeMessage": {
@@ -71,6 +73,35 @@
             "choice",
             "x",
             "y"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "chapterSummary"
+            },
+            "section": {
+              "type": "number"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "generate",
+                "regenerate",
+                "delete",
+                "collapse",
+                "expand",
+                "hideAll",
+                "cancel"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "section",
+            "action"
           ]
         },
         {
@@ -184,6 +215,9 @@
               "items": {
                 "type": "number"
               }
+            },
+            "layoutGeneration": {
+              "type": "number"
             }
           },
           "required": [
@@ -374,6 +408,9 @@
               "items": {
                 "type": "number"
               }
+            },
+            "layoutGeneration": {
+              "type": "number"
             }
           },
           "required": [
@@ -683,6 +720,75 @@
             "link",
             "mark",
             "word"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "visibleTextRanges"
+            },
+            "section": {
+              "type": "number"
+            },
+            "layoutGeneration": {
+              "type": "number"
+            },
+            "spans": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "start": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "s": {
+                        "type": "number"
+                      },
+                      "o": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "s",
+                      "o"
+                    ]
+                  },
+                  "end": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "s": {
+                        "type": "number"
+                      },
+                      "o": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "s",
+                      "o"
+                    ]
+                  }
+                },
+                "required": [
+                  "start",
+                  "end"
+                ]
+              }
+            },
+            "confirmed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "section",
+            "layoutGeneration",
+            "spans"
           ]
         }
       ]

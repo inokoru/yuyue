@@ -46,6 +46,9 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
     private bool _pendingAutoPlay;
     private bool _mediaReady;
     private double _lastKnownInFileSec;
+    private double _lastHeardGlobalSec = -1;
+    private AlignedPlaybackCoverage _heardCoverage = new(null);
+    private string? _heardBookId;
     private DateTime? _lastListenTickUtc;
     private double _accumulatedListenSec;
     private uint _accumulatedListenChapter;
@@ -89,6 +92,8 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         _detail = _library.GetBookDetail(bookId);
         try { _recording = _library.Core.AudioRecording(bookId); } catch { }
         try { _skipSettings = _library.Core.AudiobookSkipSettings(bookId); } catch { }
+        LoadHeardMap();
+        _library.AudiobookWork.StatusChanged += OnAudiobookWorkStatusChanged;
         _rate = Math.Clamp(_library.Prefs.AudiobookRate, 0.5, 3.0);
 
         InitializeComponent();
@@ -437,6 +442,8 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
     private void SeekGlobalSeconds(double globalSec, bool autoPlay)
     {
         if (_disposed || _recording is null || _recording.Files.Length == 0) return;
+        _heardCoverage.Reset();
+        _lastHeardGlobalSec = -1;
         double clamped = Math.Clamp(globalSec, 0, Math.Max(0, _recording.Seconds - 0.5));
         double acc = 0;
         int targetFile = 0;
@@ -497,17 +504,79 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         OnPositionTick();
     }
 
+    private void LoadHeardMap()
+    {
+        _heardCoverage = new AlignedPlaybackCoverage(null);
+        _heardBookId = null;
+        try
+        {
+            var map = _library.Core.AudiobookMap(_bookId);
+            if (map is not null && !string.IsNullOrEmpty(map.BookId) && map.Rows.Length > 0)
+            {
+                _heardBookId = map.BookId;
+                _heardCoverage = new AlignedPlaybackCoverage(map.Rows);
+            }
+        }
+        catch { }
+    }
+
+    private void OnAudiobookWorkStatusChanged(AudiobookWorkStatus status)
+    {
+        if (_disposed || !string.Equals(status.RecordingId, _bookId, StringComparison.Ordinal)) return;
+        if (status.Phase != AudiobookWorkPhase.Done) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_disposed) LoadHeardMap();
+        });
+    }
+
+    private void RecordPlayback(double previous, double current)
+    {
+        if (string.IsNullOrEmpty(_heardBookId)) return;
+        string bookId = _heardBookId;
+        double maxStep = Math.Max(1.5, _rate * 0.75 + 0.5);
+        var completed = _heardCoverage.Completed(previous, current, maxStep);
+        if (completed.Count == 0) return;
+        foreach (var row in completed)
+            RecordCompletedAlignedSentence(new BookSentence(bookId, row.Section, row.Sentence));
+    }
+
+    private void RecordCompletedAlignedSentence(BookSentence bs)
+    {
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                string rev = _library.Core.BookTextRevision(bs.Book).Digest;
+                if (string.IsNullOrEmpty(rev)) return;
+                var sents = _library.Core.Sentences(bs.Book, bs.Section);
+                int idx = (int)bs.Sentence;
+                if (idx < 0 || idx >= sents.Length) return;
+                string text = sents[idx];
+                if (string.IsNullOrEmpty(text)) return;
+                var span = new TextSpan(bs.Section, new TextPoint(bs.Sentence, 0), new TextPoint(bs.Sentence, (uint)text.Length));
+                _library.Core.RecordHeardSpans(bs.Book, rev, [span]);
+            }
+            catch { }
+        });
+    }
+
     private void OnTrackEnded()
     {
         if (_disposed || _recording is null) return;
+        double trackEnd = 0;
+        for (int i = 0; i <= _currentFileIdx && i < _recording.Files.Length; i++)
+            trackEnd += _recording.Files[i].Seconds;
+        if (_playing && _lastHeardGlobalSec >= 0)
+            RecordPlayback(_lastHeardGlobalSec, trackEnd);
         if (_currentFileIdx + 1 < _recording.Files.Length)
         {
-            double nextStart = 0;
-            for (int i = 0; i <= _currentFileIdx; i++) nextStart += _recording.Files[i].Seconds;
-            SeekGlobalSeconds(nextStart, autoPlay: true);
+            SeekGlobalSeconds(trackEnd, autoPlay: true);
         }
         else
         {
+            _heardCoverage.Reset();
+            _lastHeardGlobalSec = -1;
             FlushListeningTime();
             SaveProgress();
             _playing = false;
@@ -593,6 +662,17 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                 }
             }
             _lastListenTickUtc = now;
+
+            if (_mediaReady && _pendingSeekInFile is null)
+            {
+                if (_lastHeardGlobalSec >= 0)
+                    RecordPlayback(_lastHeardGlobalSec, globalSec);
+                _lastHeardGlobalSec = globalSec;
+            }
+        }
+        else
+        {
+            _lastHeardGlobalSec = -1;
         }
 
         var chap = _recording.Chapters.Length > 0 ? _recording.Chapters[chapIdx] : null;
@@ -1294,6 +1374,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         SaveProgress();
         try
         {
+            _library.AudiobookWork.StatusChanged -= OnAudiobookWorkStatusChanged;
             _player.MediaOpened -= OnMediaOpened;
             _player.MediaFailed -= OnMediaFailed;
             _player.MediaEnded -= OnMediaEnded;

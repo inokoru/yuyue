@@ -567,6 +567,121 @@ public sealed class ConformanceTests
                             Assert.True(purged >= mp.GetUInt32(), $"{ctx}: purged {purged}");
                         break;
                     }
+                    case "companion_coverage_lifecycle":
+                    {
+                        var core = cores[step.GetProperty("device").GetString()!];
+                        var peer = cores[step.GetProperty("peer").GetString()!];
+                        string book = vars[step.GetProperty("book").GetString()!];
+                        uint confirmSec = step.GetProperty("confirm_section").GetUInt32();
+                        uint confirmSent = step.GetProperty("confirm_sentence").GetUInt32();
+                        string canary = step.GetProperty("expect_canary_blocked").GetString()!;
+
+                        var rev = core.BookTextRevision(book);
+                        Assert.False(string.IsNullOrEmpty(rev.Digest), $"{ctx}: empty revision");
+
+                        var before = core.ReadCoverageSummary(book, "zh");
+                        Assert.True(before.NeedsLegacyConfirm, $"{ctx}: expected legacy confirm");
+                        Assert.Equal(0u, before.CoveredSections);
+
+                        var confirmed = core.ConfirmReadUpTo(book, new Position(confirmSec, confirmSent), "zh");
+                        Assert.False(confirmed.NeedsLegacyConfirm, $"{ctx}: legacy confirm cleared");
+                        Assert.True(confirmed.CoveredSections >= 1u, $"{ctx}: covered sections");
+                        Assert.DoesNotContain(canary, confirmed.ScopeLabel, StringComparison.Ordinal);
+
+                        var span0 = new TextSpan(0u, new TextPoint(0u, 0u), new TextPoint(0u, 4u));
+                        core.RecordHeardSpans(book, rev.Digest, [span0]);
+                        Assert.False(core.RecordReadSpans(book, "bad-rev", [span0]), $"{ctx}: stale revision rejected");
+
+                        string peerV = peer.SyncVersion();
+                        string batch = core.ExportChanges(peerV);
+                        peer.ImportChanges(batch);
+                        var peerSum = peer.ReadCoverageSummary(book, "zh");
+                        Assert.Equal(confirmed.CoveredSections, peerSum.CoveredSections);
+
+                        var cal = core.SetReadCoverage(book, [span0], "zh");
+                        Assert.Equal(1u, cal.CoveredSections);
+                        var cleared = core.ClearReadCoverage(book, "zh");
+                        Assert.Equal(0u, cleared.CoveredSections);
+                        core.ConfirmReadUpTo(book, new Position(confirmSec, confirmSent), "zh");
+
+                        Assert.False(core.CompanionWholeBook(book));
+                        core.SetCompanionWholeBook(book, true);
+                        Assert.True(core.CompanionWholeBook(book));
+                        core.SetCompanionWholeBook(book, false);
+                        Assert.False(core.CompanionWholeBook(book));
+                        break;
+                    }
+                    case "companion_scoped_turn":
+                    {
+                        var core = cores[step.GetProperty("device").GetString()!];
+                        string book = vars[step.GetProperty("book").GetString()!];
+                        string query = step.GetProperty("query").GetString()!;
+                        string canary = step.GetProperty("canary").GetString()!;
+
+                        var plan = core.CompanionBeginTurn(new CompanionTurnRequest(
+                            BookId: book,
+                            AttemptId: "conf-1",
+                            Question: $"书里关于{query}写了什么？",
+                            ActionKind: null,
+                            Scope: CompanionScope.ReadOnly,
+                            Capability: CompanionCapability.ToolCalling,
+                            SelectionSpan: null,
+                            SelectionText: null,
+                            Anchor: new Position(0u, 0u),
+                            StrictTextOnlyInherited: false,
+                            PriorTurns: [],
+                            UiLang: "zh",
+                            GlobalPrompt: null,
+                            ContextCharBudget: null,
+                            IsCloudModel: true,
+                            RetryOfTurnId: null));
+                        Assert.Equal(CompanionRoute.ToolLoop, plan.Route);
+                        Assert.DoesNotContain(canary, plan.SystemPrompt, StringComparison.Ordinal);
+                        Assert.DoesNotContain(canary, plan.UserPrompt, StringComparison.Ordinal);
+
+                        var srCanary = core.CompanionRunTool(plan.TurnId, "c-canary", "search_book", JsonSerializer.Serialize(new { query = canary }));
+                        Assert.Equal(CompanionToolStatus.NoHits, srCanary.Status);
+
+                        var sr = core.CompanionRunTool(plan.TurnId, "c-ok", "search_book", JsonSerializer.Serialize(new { query }));
+                        Assert.Equal(CompanionToolStatus.Ok, sr.Status);
+                        using var srDoc = JsonDocument.Parse(sr.ResultJson);
+                        string pid = srDoc.RootElement.GetProperty("hits")[0].GetProperty("passageId").GetString()!;
+
+                        var rr = core.CompanionRunTool(plan.TurnId, "c-read", "read_passage", JsonSerializer.Serialize(new { passageId = pid }));
+                        Assert.Equal(CompanionToolStatus.Ok, rr.Status);
+                        Assert.Single(rr.NewEvidence);
+                        string eid = rr.NewEvidence[0].EvidenceId;
+
+                        var validated = core.CompanionValidateAnswer(plan.TurnId, $"林岚把铜钥匙交给了林舟 [{eid}]，还有伪造引用 [e99]。");
+                        Assert.Single(validated.CitedEvidence);
+                        Assert.Equal(["e99"], validated.InvalidCitations);
+                        Assert.True(validated.NeedsRepair);
+
+                        var rep = core.CompanionFinishTurn(plan.TurnId);
+                        Assert.Equal(3u, rep.ToolCallsUsed);
+
+                        var plan2 = core.CompanionBeginTurn(new CompanionTurnRequest(
+                            BookId: book,
+                            AttemptId: "conf-2",
+                            Question: "测试取消",
+                            ActionKind: null,
+                            Scope: CompanionScope.ReadOnly,
+                            Capability: CompanionCapability.ToolCalling,
+                            SelectionSpan: null,
+                            SelectionText: null,
+                            Anchor: null,
+                            StrictTextOnlyInherited: false,
+                            PriorTurns: [],
+                            UiLang: "zh",
+                            GlobalPrompt: null,
+                            ContextCharBudget: null,
+                            IsCloudModel: false,
+                            RetryOfTurnId: null));
+                        core.CompanionCancelTurn(plan2.TurnId);
+                        var late = core.CompanionRunTool(plan2.TurnId, "late", "list_sections", "{}");
+                        Assert.Equal(CompanionToolStatus.Cancelled, late.Status);
+                        break;
+                    }
                     default:
                         throw new InvalidOperationException($"{ctx}: unsupported op '{op}'");
                 }

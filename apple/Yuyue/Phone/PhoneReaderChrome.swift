@@ -453,14 +453,10 @@ struct PhoneReaderChrome: View {
                 if let recap = model.recap {
                     HStack {
                         Spacer(minLength: 0)
-                        RecapTopPill(recap: recap, tint: .standard, paper: paper) { model.toggleRecap() }
+                        RecapTopPill(recap: recap, tint: .standard, paper: paper) { model.openRecap() }
                     }
                     .padding(.top, model.chromeShown ? 0 : 4)
                     .transition(Self.slide(.top))
-                    if recap.expanded == true, !recap.lines.isEmpty {
-                        RecapCard(recap: recap, tint: .standard) { model.recap = nil }
-                            .transition(Self.slide(.top))
-                    }
                 }
             }
         }

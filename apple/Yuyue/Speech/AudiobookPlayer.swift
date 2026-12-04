@@ -244,6 +244,8 @@ final class AudiobookPlayer {
     /// The map, the settings and what follows from them, again (after 合成, 微调 or a change on
     /// another device).
     private func loadMap() {
+        heardCoverage = AlignedPlaybackCoverage(rows: [])
+        heardBookID = nil
         settings = (try? core.audiobookSkipSettings(bookId: bookID)) ?? settings
         tap.clearer = settings.clearerVoice
         saved = (try? core.audiobookSaved(bookId: bookID)) ?? 0
@@ -255,6 +257,8 @@ final class AudiobookPlayer {
             return
         }
         hasMap = true
+        heardBookID = map.bookId
+        heardCoverage = AlignedPlaybackCoverage(rows: map.rows)
         unreadCount = map.rows.count { $0.by == .unread }
         if let detail = try? core.book(id: map.bookId) {
             var titles: [Int: String] = [:]
@@ -707,6 +711,7 @@ final class AudiobookPlayer {
     }
 
     private func load(file i: Int, into: Double) {
+        heardCoverage.reset()
         guard let recording, recording.files.indices.contains(i) else { return }
         queue.removeAllItems()
         let here = recording.files[i...].prefix { FileManager.default.fileExists(atPath: $0.path) }
@@ -753,6 +758,7 @@ final class AudiobookPlayer {
             }
         }
         // The last file heard to its end: the book is done.
+        if isPlaying { recordPlayback(from: time, to: total) }
         time = total
         isPlaying = false
         pausedAt = nil
@@ -763,9 +769,15 @@ final class AudiobookPlayer {
         updateNowPlaying()
     }
 
+    /// Tracks the aligned sentence currently being listened to continuously (cleared on seek/jump
+    /// so scrubbing never backfills skipped sentences into read coverage).
+    @ObservationIgnored private var heardCoverage = AlignedPlaybackCoverage(rows: [])
+    @ObservationIgnored private var heardBookID: String?
+
     /// To `t` within the file playing when it's there (a pause cut short, 片头 passed), else the
     /// queue from its file.
     private func jump(to t: Double) {
+        heardCoverage.reset()
         time = min(max(0, t), max(0, total - 0.1))
         let i = fileIndex(at: time)
         if let item = queue.currentItem, let k = items.firstIndex(where: { $0 === item }),
@@ -790,6 +802,7 @@ final class AudiobookPlayer {
         let was = time
         readTime()
         if follow(from: was) { return }
+        recordPlayback(from: was, to: time)
         if sleep == .chapter, chapter != before {
             // 本集完: stop at the start of the next one.
             seek(to: chapters[chapter].start)
@@ -800,6 +813,28 @@ final class AudiobookPlayer {
         if chapter != before { updateNowPlaying() }
         if Date().timeIntervalSince(savedAt) > 10 { save() }
         if let since = listenSince, Date().timeIntervalSince(since) > 60 { listened() }
+    }
+
+    private func recordPlayback(from previous: Double, to current: Double) {
+        guard let book = heardBookID else { return }
+        for row in heardCoverage.completed(from: previous, to: current) {
+            recordCompletedAlignedSentence(BookSentence(book: book, section: row.section, sentence: row.sentence))
+        }
+    }
+
+    private func recordCompletedAlignedSentence(_ bs: BookSentence) {
+        guard let rev = try? core.bookTextRevision(bookId: bs.book).digest else { return }
+        guard let sents = try? core.sentences(bookId: bs.book, section: bs.section),
+              Int(bs.sentence) < sents.count
+        else { return }
+        let u16Len = UInt32(sents[Int(bs.sentence)].utf16.count)
+        guard u16Len > 0 else { return }
+        let span = TextSpan(
+            section: bs.section,
+            start: TextPoint(sentence: bs.sentence, offset: 0),
+            end: TextPoint(sentence: bs.sentence, offset: u16Len)
+        )
+        _ = try? core.recordHeardSpans(bookId: bs.book, revision: rev, spans: [span])
     }
 
     /// `time` from the file playing and how far into it.
@@ -1126,5 +1161,32 @@ private final class SpokenDone: NSObject, AVSpeechSynthesizerDelegate, @unchecke
         Task { @MainActor in
             if let last = self.last, ObjectIdentifier(last) == id { self.done() }
         }
+    }
+}
+
+/// Confirms aligned sentences only after continuous playback crosses both time boundaries.
+nonisolated struct AlignedPlaybackCoverage {
+    private let rows: [SyncRow]
+    private var start: Double?
+    private var index = 0
+
+    init(rows: [SyncRow]) {
+        self.rows = rows.filter { ($0.by == .auto || $0.by == .user) && $0.t0Ms < $0.t1Ms }
+            .sorted { $0.t1Ms < $1.t1Ms }
+    }
+
+    mutating func reset() { start = nil }
+
+    mutating func completed(from previous: Double, to current: Double) -> [SyncRow] {
+        guard current != previous else { return [] }
+        guard current > previous, current - previous <= 1.2 else { reset(); return [] }
+        if start == nil {
+            start = previous
+            index = rows.firstIndex { Double($0.t1Ms) > previous * 1000 } ?? rows.count
+        }
+        let first = index
+        while index < rows.count, Double(rows[index].t1Ms) <= current * 1000 { index += 1 }
+        let startMs = (start ?? previous) * 1000
+        return rows[first..<index].filter { Double($0.t0Ms) >= startMs }
     }
 }

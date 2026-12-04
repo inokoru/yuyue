@@ -8,6 +8,11 @@ import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import uniffi.yuyue_core.BookFormat
+import uniffi.yuyue_core.CompanionCapability
+import uniffi.yuyue_core.CompanionRoute
+import uniffi.yuyue_core.CompanionScope
+import uniffi.yuyue_core.CompanionToolStatus
+import uniffi.yuyue_core.CompanionTurnRequest
 import uniffi.yuyue_core.ConflictChoice
 import uniffi.yuyue_core.CustomPaper
 import uniffi.yuyue_core.Font
@@ -27,6 +32,7 @@ import uniffi.yuyue_core.StepControlInput
 import uniffi.yuyue_core.StepEndOutcome
 import uniffi.yuyue_core.SyncPart
 import uniffi.yuyue_core.TextPoint
+import uniffi.yuyue_core.TextSpan
 import uniffi.yuyue_core.YuyueCore
 import uniffi.yuyue_core.capsuleIsDrag
 import uniffi.yuyue_core.capsulePositionAfterDrag
@@ -456,6 +462,124 @@ class ConformanceTest {
                     "purge_deleted" -> {
                         val purged = cores.getValue(step["device"] as String).purgeDeleted((step["older_than_ms"] as Number).toLong())
                         (step["min_purged"] as? Number)?.let { assertTrue(ctx, purged.toInt() >= it.toInt()) }
+                    }
+                    "companion_coverage_lifecycle" -> {
+                        val core = cores.getValue(step["device"] as String)
+                        val peer = cores.getValue(step["peer"] as String)
+                        val book = vars.getValue(step["book"] as String)
+                        val confirmSec = (step["confirm_section"] as Number).toInt().toUInt()
+                        val confirmSent = (step["confirm_sentence"] as Number).toInt().toUInt()
+                        val canary = step["expect_canary_blocked"] as String
+
+                        val rev = core.bookTextRevision(book)
+                        assertTrue(ctx, rev.digest.isNotEmpty())
+
+                        val before = core.readCoverageSummary(book, "zh")
+                        assertTrue(ctx, before.needsLegacyConfirm)
+                        assertEquals(ctx, 0u, before.coveredSections)
+
+                        val confirmed = core.confirmReadUpTo(book, Position(confirmSec, confirmSent), "zh")
+                        assertTrue(ctx, !confirmed.needsLegacyConfirm)
+                        assertTrue(ctx, confirmed.coveredSections >= 1u)
+                        assertTrue(ctx, !confirmed.scopeLabel.contains(canary))
+
+                        val span0 = TextSpan(0u, TextPoint(0u, 0u), TextPoint(0u, 4u))
+                        core.recordHeardSpans(book, rev.digest, listOf(span0))
+                        assertTrue(ctx, !core.recordReadSpans(book, "bad-rev", listOf(span0)))
+
+                        val peerV = peer.syncVersion()
+                        val batch = core.exportChanges(peerV)
+                        peer.importChanges(batch)
+                        val peerSum = peer.readCoverageSummary(book, "zh")
+                        assertEquals(ctx, confirmed.coveredSections, peerSum.coveredSections)
+
+                        val cal = core.setReadCoverage(book, listOf(span0), "zh")
+                        assertEquals(ctx, 1u, cal.coveredSections)
+                        val cleared = core.clearReadCoverage(book, "zh")
+                        assertEquals(ctx, 0u, cleared.coveredSections)
+                        core.confirmReadUpTo(book, Position(confirmSec, confirmSent), "zh")
+
+                        assertTrue(ctx, !core.companionWholeBook(book))
+                        core.setCompanionWholeBook(book, true)
+                        assertTrue(ctx, core.companionWholeBook(book))
+                        core.setCompanionWholeBook(book, false)
+                        assertTrue(ctx, !core.companionWholeBook(book))
+                    }
+                    "companion_scoped_turn" -> {
+                        val core = cores.getValue(step["device"] as String)
+                        val book = vars.getValue(step["book"] as String)
+                        val query = step["query"] as String
+                        val canary = step["canary"] as String
+
+                        val plan = core.companionBeginTurn(
+                            CompanionTurnRequest(
+                                bookId = book,
+                                attemptId = "conf-1",
+                                question = "书里关于${query}写了什么？",
+                                actionKind = null,
+                                scope = CompanionScope.READ_ONLY,
+                                capability = CompanionCapability.TOOL_CALLING,
+                                selectionSpan = null,
+                                selectionText = null,
+                                anchor = Position(0u, 0u),
+                                strictTextOnlyInherited = false,
+                                priorTurns = emptyList(),
+                                uiLang = "zh",
+                                globalPrompt = null,
+                                contextCharBudget = null,
+                                isCloudModel = true,
+                                retryOfTurnId = null,
+                            ),
+                        )
+                        assertEquals(ctx, CompanionRoute.TOOL_LOOP, plan.route)
+                        assertTrue(ctx, !plan.systemPrompt.contains(canary))
+                        assertTrue(ctx, !plan.userPrompt.contains(canary))
+
+                        val srCanary = core.companionRunTool(plan.turnId, "c-canary", "search_book", """{"query":"$canary"}""")
+                        assertEquals(ctx, CompanionToolStatus.NO_HITS, srCanary.status)
+
+                        val sr = core.companionRunTool(plan.turnId, "c-ok", "search_book", """{"query":"$query"}""")
+                        assertEquals(ctx, CompanionToolStatus.OK, sr.status)
+                        val sv = parseJson(sr.resultJson) as Map<String, Any?>
+                        val hits = sv["hits"] as List<Map<String, Any?>>
+                        val pid = hits.first()["passageId"] as String
+
+                        val rr = core.companionRunTool(plan.turnId, "c-read", "read_passage", """{"passageId":"$pid"}""")
+                        assertEquals(ctx, CompanionToolStatus.OK, rr.status)
+                        assertEquals(ctx, 1, rr.newEvidence.size)
+                        val eid = rr.newEvidence[0].evidenceId
+
+                        val validated = core.companionValidateAnswer(plan.turnId, "林岚把铜钥匙交给了林舟 [$eid]，还有伪造引用 [e99]。")
+                        assertEquals(ctx, 1, validated.citedEvidence.size)
+                        assertEquals(ctx, listOf("e99"), validated.invalidCitations)
+                        assertTrue(ctx, validated.needsRepair)
+
+                        val rep = core.companionFinishTurn(plan.turnId)
+                        assertEquals(ctx, 3u, rep.toolCallsUsed)
+
+                        val plan2 = core.companionBeginTurn(
+                            CompanionTurnRequest(
+                                bookId = book,
+                                attemptId = "conf-2",
+                                question = "测试取消",
+                                actionKind = null,
+                                scope = CompanionScope.READ_ONLY,
+                                capability = CompanionCapability.TOOL_CALLING,
+                                selectionSpan = null,
+                                selectionText = null,
+                                anchor = null,
+                                strictTextOnlyInherited = false,
+                                priorTurns = emptyList(),
+                                uiLang = "zh",
+                                globalPrompt = null,
+                                contextCharBudget = null,
+                                isCloudModel = false,
+                                retryOfTurnId = null,
+                            ),
+                        )
+                        core.companionCancelTurn(plan2.turnId)
+                        val late = core.companionRunTool(plan2.turnId, "late", "list_sections", "{}")
+                        assertEquals(ctx, CompanionToolStatus.CANCELLED, late.status)
                     }
                     else -> fail("$ctx: unsupported op $op")
                 }

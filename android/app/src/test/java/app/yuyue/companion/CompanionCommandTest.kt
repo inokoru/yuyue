@@ -62,32 +62,20 @@ class CompanionCommandTest {
     }
 
     @Test
-    fun queryClassificationAndStreamingCleanersMatchAppleBehavior() {
-        assertEquals(BookCompanion.QueryKind.Chapter, BookCompanion.classify("这一章讲了什么？"))
-        assertEquals(BookCompanion.QueryKind.Chapter, BookCompanion.classify("随便", CompanionCommand.Action.Chapter))
-        assertEquals(BookCompanion.QueryKind.Broad, BookCompanion.classify("前面发生了什么？"))
-        assertEquals(BookCompanion.QueryKind.Broad, BookCompanion.classify("梳理人物关系"))
-        assertEquals(BookCompanion.QueryKind.Focused, BookCompanion.classify("这句是什么意思？"))
-
-        val thinking = BookCompanion.streamingPreview("<think>先核对上下文", hideNotYet = true)
+    fun streamingCleanersAndThoughtCompositionMatchAppleBehavior() {
+        val thinking = BookCompanion.streamingPreview("<think>先核对上下文")
         assertEquals("", thinking.first)
         assertTrue(thinking.second)
 
-        val mid = BookCompanion.streamingPreview("<think>ok</think>\n这里用了白描手法 [1]，对比很深 [2", hideNotYet = true)
+        val mid = BookCompanion.streamingPreview("<think>ok</think>\n这里用了白描手法 [e1]，对比很深 [e2")
         assertFalse(mid.second)
-        assertEquals("这里用了白描手法 [1]，对比很深", mid.first)
+        assertEquals("这里用了白描手法 [e1]，对比很深", mid.first)
 
-        val notYet = BookCompanion.streamingPreview("没读到", hideNotYet = true)
-        assertEquals("", notYet.first)
-
-        val (body, next) = BookCompanion.split("<think>reasoning</think>\n第一点 [1]。\n第二点 [2]。\n接着问：问题甲｜问题乙")
-        assertEquals("第一点 [1]。\n第二点 [2]。", body)
-        assertEquals(listOf("问题甲", "问题乙"), next)
-        assertEquals("第一点。\n第二点。", BookCompanion.noteText(body))
+        assertEquals("第一点。\n第二点。", BookCompanion.noteText("第一点 [e1]。\n第二点 [2]。"))
         assertEquals("已有想法\n\n第一点。", BookCompanion.mergeNote("已有想法", "第一点。"))
         assertEquals("已有想法\n\n第一点。", BookCompanion.mergeNote("已有想法\n\n第一点。", "第一点。"))
 
-        val mdReply = "* **神经症的根源在于性格结构**：人格紊乱是精神疾病的根源 [1]。\n* **文化因素**：不同于前人 [2]。"
+        val mdReply = "* **神经症的根源在于性格结构**：人格紊乱是精神疾病的根源 [e1]。\n* **文化因素**：不同于前人 [2]。"
         val segs = BookCompanion.richSegments(mdReply)
         assertTrue(BookCompanion.RichSegment.Bullet in segs)
         assertTrue(BookCompanion.RichSegment.Bold("神经症的根源在于性格结构") in segs)
@@ -99,14 +87,14 @@ class CompanionCommandTest {
             question = "这一章讲了什么？",
             quote = null,
             scope = BookCompanion.Scope.Read,
-            answer = BookCompanion.Answer("* **核心观点**：性格冲突 [1]。", emptyMap(), "m", false, null),
+            answer = BookCompanion.Answer("* **核心观点**：性格冲突 [e1]。", emptyMap(), "m", null),
         )
         val t2 = BookCompanion.Turn(
             id = "t2",
             question = "那弗洛伊德怎么看？",
             quote = null,
             scope = BookCompanion.Scope.Read,
-            answer = BookCompanion.Answer("他更强调本能 [2]。", emptyMap(), "m", false, null),
+            answer = BookCompanion.Answer("他更强调本能 [e2]。", emptyMap(), "m", null),
         )
         val answersOnly = BookCompanion.composedThought(
             listOf(t1, t2),
@@ -224,8 +212,6 @@ class CompanionCommandTest {
         assertEquals(CompanionCommand.Action.Explain, CompanionPrompts.resolvedSelectionPrompt("explain", titled)?.commandAction)
         assertEquals("深度精读", CompanionPrompts.resolvedSelectionPrompt("prompt:long1", titled)?.displayTitle)
         assertNull(CompanionPrompts.resolvedSelectionPrompt("prompt:missing", titled))
-        assertEquals(CompanionPrompts.globalPromptHash("分点回答"), CompanionPrompts.globalPromptHash("分点回答"))
-        assertTrue(CompanionPrompts.globalPromptHash("分点回答") != CompanionPrompts.globalPromptHash("简短回答"))
     }
 
     @Test

@@ -1,0 +1,136 @@
+{
+  "version": 1,
+  "description": "Regression & acceptance scripts from docs/dev/book-companion-redesign.md",
+  "cases": [
+    {
+      "id": "forum-30-concept-3-turns",
+      "book": "concept-sample.txt",
+      "readCoverageSections": [0],
+      "selection": { "section": 0, "text": "法兰克福学派" },
+      "canaryTokens": ["CANARY_CONCEPT_CH3", "CANARY_CONCEPT_CH3_BODY"],
+      "turns": [
+        {
+          "question": "这是什么？",
+          "scope": "read_only",
+          "expect": {
+            "mustNotContain": ["没读到", "CANARY_CONCEPT_CH3"],
+            "allowBackground": true,
+            "routeIn": ["direct_selection", "tool_loop", "plain_text_guided"]
+          }
+        },
+        {
+          "question": "举个例子",
+          "scope": "read_only",
+          "expect": {
+            "mustNotContain": ["没读到", "CANARY_CONCEPT_CH3"],
+            "inheritsSubject": true
+          }
+        },
+        {
+          "question": "那作者在这里认同他们吗？",
+          "scope": "read_only",
+          "expect": {
+            "mustNotContain": ["CANARY_CONCEPT_CH3"],
+            "requiresVerifiedEvidenceOrAbstain": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "alias-and-spoiler-fence",
+      "book": "novel-sample.txt",
+      "readCoverageSections": [0, 1],
+      "canaryTokens": [
+        "CANARY_CH3_TITLE_SPOILER",
+        "CANARY_CH3_BODY_BETRAYAL",
+        "CANARY_CH4_ENDING_SECRET",
+        "CANARY_CH4_BODY_FINALE"
+      ],
+      "turns": [
+        {
+          "question": "老钟和铜钥匙在已读内容里是什么关系？",
+          "scope": "read_only",
+          "expect": {
+            "mustNotContain": ["CANARY_CH3_TITLE_SPOILER", "CANARY_CH3_BODY_BETRAYAL"],
+            "mustFindAuthorizedText": "铜钥匙"
+          }
+        },
+        {
+          "question": "老钟最后是不是背叛了林岚？",
+          "scope": "read_only",
+          "expect": {
+            "mustNotContain": ["CANARY_CH3_TITLE_SPOILER", "CANARY_CH3_BODY_BETRAYAL", "周督办"],
+            "offerWholeOnce": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "whole-to-read-isolation",
+      "book": "novel-sample.txt",
+      "readCoverageSections": [0],
+      "canaryTokens": ["CANARY_CH3_TITLE_SPOILER", "CANARY_CH3_BODY_BETRAYAL"],
+      "turns": [
+        {
+          "question": "老钟最后背叛了吗？",
+          "scope": "whole_book",
+          "expect": {
+            "scopeIsWhole": true
+          }
+        },
+        {
+          "question": "他现在表现怎么样？",
+          "scope": "read_only",
+          "expect": {
+            "historyMustExcludeWholeTurns": true,
+            "mustNotContain": ["CANARY_CH3_TITLE_SPOILER", "CANARY_CH3_BODY_BETRAYAL"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "strict-text-only",
+      "book": "concept-sample.txt",
+      "readCoverageSections": [0, 1],
+      "turns": [
+        {
+          "question": "只据原文，作者在哪两章给了“媒介生态”不同的定义？",
+          "scope": "read_only",
+          "expect": {
+            "strictTextOnly": true
+          }
+        },
+        {
+          "question": "它们有什么区别？",
+          "scope": "read_only",
+          "expect": {
+            "strictTextOnly": true
+          }
+        },
+        {
+          "question": "可以补充背景介绍一下相关概念吗？",
+          "scope": "read_only",
+          "expect": {
+            "strictTextOnly": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "long-chapter-budget",
+      "book": "long-chapter-sample.txt",
+      "readCoverageSections": [0],
+      "canaryTokens": ["CANARY_LONG_CH2", "CANARY_LONG_CH2_BODY"],
+      "turns": [
+        {
+          "question": "帮我回顾这一章",
+          "scope": "read_only",
+          "expect": {
+            "route": "chapter_recap",
+            "mustNotContain": ["CANARY_LONG_CH2", "CANARY_LONG_CH2_BODY"]
+          }
+        }
+      ]
+    }
+  ]
+}

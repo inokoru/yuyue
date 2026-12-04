@@ -28,6 +28,8 @@ data class TextPoint(val s: Int, val o: Int) {
 
 data class TextRect(val x: Double, val y: Double, val width: Double, val height: Double)
 
+data class VisibleSpanRange(val start: TextPoint, val end: TextPoint)
+
 /** A message from the reader script (docs/dev/reader-contract.md §5). */
 class ReaderMessage(val json: JSONObject) {
     val type: String = json.optString("type")
@@ -57,6 +59,16 @@ class ReaderMessage(val json: JSONObject) {
     val choice: String? = json.optStringOrNull("choice")
     val sentencePages: List<Int> = json.optJSONArray("sentencePages").ints()
     val pageFirstSentence: List<Int> = json.optJSONArray("pageFirstSentence").ints()
+    val layoutGeneration: Int? = json.optIntOrNull("layoutGeneration")
+    val confirmed: Boolean = if (json.has("confirmed") && !json.isNull("confirmed")) json.optBoolean("confirmed") else false
+    val spans: List<VisibleSpanRange> = json.optJSONArray("spans")?.let { arr ->
+        (0 until arr.length()).mapNotNull { i ->
+            val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+            val st = obj.optJSONObject("start") ?: return@mapNotNull null
+            val en = obj.optJSONObject("end") ?: return@mapNotNull null
+            VisibleSpanRange(TextPoint(st.optInt("s"), st.optInt("o")), TextPoint(en.optInt("s"), en.optInt("o")))
+        }
+    } ?: emptyList()
 
     companion object {
         fun JSONObject.optIntOrNull(k: String): Int? = if (has(k) && !isNull(k)) optInt(k) else null
@@ -119,6 +131,8 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
     private var settled = false
     var generation = 0
         private set
+    var layoutGeneration = 0
+        private set
     /** Called when a newly loaded section has been laid out and positioned. */
     var onReady: ((SectionPage) -> Unit)? = null
 
@@ -158,6 +172,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
 
     fun load(bookID: String, section: Int, target: Target, revealAfterReady: Boolean = true) {
         generation++
+        layoutGeneration = 0
         this.section = section
         this.target = target
         layout = null
@@ -184,6 +199,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
     fun take(m: ReaderMessage) {
         if (m.type != "ready" && m.type != "layout") return
         layout = SectionLayout.of(m) ?: return
+        m.layoutGeneration?.let { lg -> if (lg >= layoutGeneration) layoutGeneration = lg }
     }
 
     val isReady: Boolean get() = layout != null && target == null && settled

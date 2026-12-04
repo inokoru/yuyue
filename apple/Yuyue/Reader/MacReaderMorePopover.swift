@@ -27,6 +27,7 @@ struct MacReaderMorePopover: View {
     @AppStorage(PageTurnPrefs.soundKey) private var pageTurnSound = false
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(EInk.key) private var einkOn = false
+    @AppStorage(ChapterSummaryPrefs.showAtTopKey) private var showChapterSummaryAtTop = true
     @State private var activeRuleCount = 0
     @State private var activeColorRuleCount = 0
     @State private var highlightOpen = false
@@ -155,6 +156,23 @@ struct MacReaderMorePopover: View {
                     let next = !model.immersive
                     if next { dismiss() }
                     model.immersive = next
+                }
+                if model.chapterSummaries.isSupported {
+                    MacPopoverToggleRow(
+                        icon: "text.alignleft",
+                        title: String(localized: "章首显示摘要"),
+                        shortcut: nil,
+                        isOn: showChapterSummaryAtTop,
+                        ink: ink,
+                        ink2: ink2,
+                        ink3: ink3,
+                        hoverBg: rowHover,
+                        onTrack: switchOnTrack,
+                        onKnob: switchOnKnob,
+                        offTrack: switchOffTrack
+                    ) {
+                        ChapterSummaryPrefs.setShowAtTop(!showChapterSummaryAtTop)
+                    }
                 }
                 if model.hasDialogue {
                     MacPopoverToggleRow(

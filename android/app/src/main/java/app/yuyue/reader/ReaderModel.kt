@@ -140,7 +140,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     }
     /** 整理错字 done: the 文字版's words changed, the page loads them again. */
     private val polishWatch = library.scope.launch {
-        app.yuyue.speech.TextPolishRuns.finished.collect { if (it == bookID) pager.reload() }
+        app.yuyue.speech.TextPolishRuns.finished.collect { if (it == bookID) reloadBookText() }
     }
     /** While listening to this book as a play, keep nearby paired Macs updated every 60 s. */
     private val wantWatch = library.scope.launch {
@@ -197,6 +197,24 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         set(v) { immersiveState.value = v; barsAway = false; applyImmersive() }
     /** 与书对话. */
     val companion = app.yuyue.companion.BookCompanion(this)
+    var companionReturnSpot by mutableStateOf<Position?>(null)
+    private var lastHeardSpot: Position? = null
+    val companionListeningPosition: Position?
+        get() {
+            val current = player?.spot ?: return null
+            return lastHeardSpot?.takeIf { heard ->
+                player.state == app.yuyue.speech.Player.State.Playing && following && isOnScreen(current) &&
+                    current.section == heard.section.toInt() && kotlin.math.abs(current.sentence - heard.sentence.toInt()) <= 1
+            }
+        }
+    private var pendingCoverageReturn: Position? = null
+    private var pendingReadGeneration: String? = null
+    private val pendingReadSpans = ArrayList<uniffi.yuyue_core.TextSpan>()
+    private val deferredReadSpans = ArrayList<uniffi.yuyue_core.TextSpan>()
+    private var textRevisionDigest: String? = null
+    private val textRevisionEpoch = java.util.concurrent.atomic.AtomicInteger(0)
+    private var revisionWarmJob: Job? = null
+    private var pendingFlushJob: Job? = null
     var companionShown by mutableStateOf(false)
     /** Words handed to the companion (问), and where they sit on the page. */
     var companionQuote by mutableStateOf<String?>(null)
@@ -285,6 +303,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
         Prefs.string(STYLE_KEY).let { saved -> MarkStyle.entries.firstOrNull { it.name == saved }?.let { lastStyle = it } }
         reloadNotes()
+        companion.loadBookState()
         // 我的 › 沉浸阅读 on: every book opens with only its words.
         immersive = ImmersivePrefs.always
         setUpForeign()
@@ -296,6 +315,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
         player?.let { p ->
             p.onSentence = { spot, duration, elapsed, playing -> setListening(playing, spot.section); reading(spot, duration, elapsed, playing) }
+            p.onSentenceCompleted = { spot -> recordHeardSentence(spot) }
             p.onStop = { lastSpokenSpot = null; flush(); pager.clearInk(); setListening(false) }
             p.onSleep = { spot ->
                 rememberSleep(p.sleepFrom ?: spot)
@@ -418,6 +438,166 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             companion.ask(question, companionQuote, anchor = companionAnchor)
             clearCompanionQuote()
         }
+    }
+
+    fun flushReadCoverage() {
+        if (pendingReadSpans.isNotEmpty()) {
+            val rev = textRevisionDigest
+            val generation = pendingReadGeneration
+            val batch = pendingReadSpans.toList()
+            pendingReadSpans.clear()
+            if (rev != null && generation != null) {
+                enqueueFlush(rev, generation, batch)
+            }
+            return
+        }
+        if (deferredReadSpans.isNotEmpty()) {
+            val deferred = deferredReadSpans.toList()
+            deferredReadSpans.clear()
+            val expectedEpoch = textRevisionEpoch.get()
+            val prev = pendingFlushJob
+            pendingFlushJob = library.scope.launch {
+                prev?.join()
+                withContext(Dispatchers.IO) {
+                    if (textRevisionEpoch.get() != expectedEpoch) return@withContext
+                    val rev = runCatching { core.bookTextRevision(bookID).digest }.getOrNull() ?: return@withContext
+                    val gen = runCatching { core.readCoverageGeneration(bookID, rev) }.getOrNull() ?: return@withContext
+                    if (textRevisionEpoch.get() != expectedEpoch) return@withContext
+                    runCatching { core.recordBufferedReadSpans(bookID, rev, gen, deferred) }
+                }
+            }
+        }
+    }
+
+    fun discardPendingReadSpans() {
+        textRevisionEpoch.incrementAndGet()
+        revisionWarmJob?.cancel()
+        revisionWarmJob = null
+        deferredReadSpans.clear()
+        pendingReadSpans.clear()
+        pendingReadGeneration = null
+    }
+
+    suspend fun flushReadCoverageAsync() {
+        val epoch = textRevisionEpoch.get()
+        if (textRevisionDigest == null && deferredReadSpans.isNotEmpty()) {
+            warmTextRevisionIfNeeded()
+            revisionWarmJob?.join()
+            if (textRevisionEpoch.get() != epoch) return
+        }
+        if (pendingReadSpans.isNotEmpty()) {
+            val rev = textRevisionDigest
+            val generation = pendingReadGeneration
+            val batch = pendingReadSpans.toList()
+            pendingReadSpans.clear()
+            if (rev != null && generation != null) {
+                enqueueFlush(rev, generation, batch)
+            }
+        }
+        pendingFlushJob?.join()
+    }
+
+    private fun enqueueFlush(revision: String, generation: String, batch: List<uniffi.yuyue_core.TextSpan>) {
+        val prev = pendingFlushJob
+        pendingFlushJob = library.scope.launch {
+            prev?.join()
+            withContext(Dispatchers.IO) {
+                runCatching { core.recordBufferedReadSpans(bookID, revision, generation, batch) }
+            }
+        }
+    }
+
+    private fun enqueueReadSpans(spans: List<uniffi.yuyue_core.TextSpan>, generation: String) {
+        if (generation != pendingReadGeneration) {
+            flushReadCoverage()
+            pendingReadGeneration = generation
+        }
+        pendingReadSpans.addAll(spans)
+        if (pendingReadSpans.size >= 24) flushReadCoverage()
+    }
+
+    private fun warmTextRevisionIfNeeded() {
+        if (textRevisionDigest != null || revisionWarmJob != null) return
+        val epoch = textRevisionEpoch.get()
+        revisionWarmJob = library.scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                if (textRevisionEpoch.get() != epoch) return@withContext null
+                val rev = runCatching { core.bookTextRevision(bookID).digest }.getOrNull() ?: return@withContext null
+                val gen = runCatching { core.readCoverageGeneration(bookID, rev) }.getOrNull() ?: return@withContext null
+                if (textRevisionEpoch.get() != epoch) return@withContext null
+                rev to gen
+            }
+            if (textRevisionEpoch.get() == epoch) revisionWarmJob = null
+            if (textRevisionEpoch.get() != epoch || loaded == null) return@launch
+            textRevisionDigest = loaded.first
+            if (deferredReadSpans.isNotEmpty()) {
+                val queued = deferredReadSpans.toList()
+                deferredReadSpans.clear()
+                enqueueReadSpans(queued, loaded.second)
+            }
+        }
+    }
+
+    fun reloadBookText() {
+        textRevisionEpoch.incrementAndGet()
+        revisionWarmJob?.cancel()
+        revisionWarmJob = null
+        deferredReadSpans.clear()
+        pendingReadSpans.clear()
+        pendingReadGeneration = null
+        textRevisionDigest = null
+        lastHeardSpot = null
+        player?.textsChanged()
+        pager.reload()
+    }
+
+    private fun recordHeardSentence(spot: app.yuyue.speech.Player.Spot) {
+        if (companionReturnSpot != null || spot.sentence < 0) return
+        val pos = Position(spot.section.toUInt(), spot.sentence.toUInt())
+        lastHeardSpot = pos
+        val epoch = textRevisionEpoch.get()
+        val prev = pendingFlushJob
+        pendingFlushJob = library.scope.launch {
+            prev?.join()
+            val rev = withContext(Dispatchers.IO) {
+                if (textRevisionEpoch.get() != epoch) return@withContext null
+                val r = runCatching { core.bookTextRevision(bookID).digest }.getOrNull() ?: return@withContext null
+                val sents = runCatching { core.sentences(bookID, spot.section.toUInt()) }.getOrNull() ?: return@withContext r
+                val sent = sents.getOrNull(spot.sentence) ?: return@withContext r
+                if (sent.isEmpty() || textRevisionEpoch.get() != epoch) return@withContext r
+                val span = uniffi.yuyue_core.TextSpan(
+                    section = spot.section.toUInt(),
+                    start = CoreTextPoint(spot.sentence.toUInt(), 0u),
+                    end = CoreTextPoint(spot.sentence.toUInt(), sent.length.toUInt()),
+                )
+                runCatching { core.recordHeardSpans(bookID, r, listOf(span)) }
+                r
+            }
+            if (textRevisionEpoch.get() == epoch && textRevisionDigest == null && rev != null) {
+                textRevisionDigest = rev
+            }
+        }
+    }
+
+    fun jumpToCompanionSource(position: Position, span: uniffi.yuyue_core.TextSpan?) {
+        if (companionReturnSpot == null) {
+            companionReturnSpot = pager.here() ?: Position(section.coerceAtLeast(0).toUInt(), sentence.coerceAtLeast(0).toUInt())
+        }
+        jump(position.section.toInt(), position.sentence.toInt())
+        if (span != null) pager.setSourceSpan(span) else pager.setSource(position)
+    }
+
+    fun playFromCompanionSource(spot: Position) {
+        player?.play(spot)
+    }
+
+    fun returnFromCompanionSource() {
+        val spot = companionReturnSpot ?: return
+        pager.setSource(null)
+        companion.clearShown()
+        jump(spot.section.toInt(), spot.sentence.toInt())
+        pendingCoverageReturn = spot
+        companionReturnSpot = null
     }
 
     // MARK: Reading aloud
@@ -586,6 +766,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     /** About to jump: the place to come back to, unless one is kept already. */
     fun leaving() {
+        pendingCoverageReturn = null
         turnsSinceJump = 0
         if (returnTo != null || !opened) return
         val here = pager.here() ?: return
@@ -900,8 +1081,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         runCatching { core.setBookScript(bookID, to) }
         // The pages, the voice, the chapter titles and the search all go through it.
         detail = runCatching { core.book(bookID) }.getOrNull() ?: detail
-        player?.textsChanged()
-        pager.reload()
+        reloadBookText()
     }
 
     /** 只用于这本书: the book keeps its own settings from now on, or goes back to the shared ones. */
@@ -963,8 +1143,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         if (next == script) return
         script = next
         detail = runCatching { core.book(bookID) }.getOrNull() ?: detail
-        player?.textsChanged()
-        pager.reload()
+        reloadBookText()
         if (query.isNotEmpty()) search()
     }
 
@@ -1293,6 +1472,9 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         dramaWatch.cancel()
         wantWatch.cancel()
         if (ImmersivePrefs.quiet) DoNotDisturb.set(context, false)
+        flushReadCoverage()
+        revisionWarmJob?.cancel()
+        revisionWarmJob = null
         tick()
         flush(refreshShelf = true)
         player?.close()
@@ -1328,10 +1510,28 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     // MARK: ReaderPager.Listener
 
+    override fun visibleSpans(spans: List<uniffi.yuyue_core.TextSpan>, section: Int) {
+        if (companionReturnSpot != null || spans.isEmpty()) return
+        if (section != pager.current?.section) return
+        pendingCoverageReturn?.let { target ->
+            if (section.toUInt() != target.section || spans.none { target.sentence in it.start.sentence..it.end.sentence }) return
+            pendingCoverageReturn = null
+        }
+        val rev = textRevisionDigest
+        if (rev != null) {
+            val generation = runCatching { core.readCoverageGeneration(bookID, rev) }.getOrNull() ?: return
+            enqueueReadSpans(spans, generation)
+        } else {
+            if (deferredReadSpans.size < 128) deferredReadSpans.addAll(spans)
+            warmTextRevisionIfNeeded()
+        }
+    }
+
     override fun moved(pager: ReaderPager) {
         val cur = pager.current ?: return
         val layout = cur.layout ?: return
         if (section != cur.section) {
+            flushReadCoverage()
             tick()
             // A chapter too short to scroll could not bring the capsule back.
             barsAway(false)
@@ -1367,6 +1567,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     }
 
     override fun turnedByHand(pager: ReaderPager) {
+        pendingCoverageReturn = null
         lastTurn = android.os.SystemClock.elapsedRealtime()
         followFrom = System.currentTimeMillis() + 8000
         chromeShown = false

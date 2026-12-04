@@ -53,8 +53,8 @@ pub enum SyncPart {
 impl SyncPart {
     fn prefixes(self) -> &'static [&'static str] {
         match self {
-            SyncPart::Reading => &["progress/", "bookmark/", "time/", "days/", "listen/", "drama/", "pod_channel/", "pod_issue/"],
-            SyncPart::Notes => &["mark/", "word/", "pod_clip/", "pod_interrupt/"],
+            SyncPart::Reading => &["progress/", "bookmark/", "time/", "days/", "listen/", "drama/", "pod_channel/", "pod_issue/", "coverage/", "coverage_gen/", "coverage_node/"],
+            SyncPart::Notes => &["mark/", "word/", "pod_clip/", "pod_interrupt/", "chapter_summary/"],
             SyncPart::Settings => &["settings/", "rule/", "color_rule/", "clones"],
         }
     }
@@ -291,6 +291,8 @@ pub struct YuyueCore {
     pub(crate) drama: crate::drama::api::DramaState,
     /// 有声书: tasks out.
     pub(crate) audiobook: crate::audiobook::api::AudiobookState,
+    /// 书伴: cached text revisions, active frozen turns, and scoped search cache.
+    pub(crate) companion: crate::companion::session::CompanionState,
     /// One-shot user-facing notices produced during import (e.g. Markdown coexisting with legacy TXT).
     pub(crate) import_notices: Mutex<HashMap<String, String>>,
 }
@@ -328,7 +330,7 @@ impl YuyueCore {
         Ok(Arc::new(YuyueCore {
             books_dir, store: Mutex::new(store), manifests: Default::default(), word_index: Default::default(),
             casts: Default::default(), drama: Default::default(), audiobook: Default::default(),
-            import_notices: Default::default(),
+            companion: Default::default(), import_notices: Default::default(),
         }))
     }
 
@@ -484,8 +486,11 @@ impl YuyueCore {
 
     /// Removes a book from the library on every device. Its files stay on this one until
     /// `purge_deleted`, so the delete can be undone (`restore_book`).
+    /// Also revokes Book Companion authorizations, coverage heads, active turns, and local
+    /// derived indexes so re-importing the same file hash never resurrects old authorization.
     pub fn delete_book(&self, id: String) -> Result<()> {
         self.book_dir(&id)?;
+        crate::companion::coverage::invalidate_book_on_delete_internal(self, &id);
         lock(&self.store).set_fields(&format!("book/{id}"), &[("deleted", json!(true)), ("deletedAt", json!(now_ms()))])?;
         Ok(())
     }
@@ -669,10 +674,11 @@ impl YuyueCore {
 impl YuyueCore {
     fn finish_book_import(&self, manifest: book::Manifest, legacy_txt_id: Option<&str>) -> Result<BookSummary> {
         let id = manifest.id.clone();
-        let (was_absent_or_deleted, has_legacy_txt) = {
+        let (was_absent_or_deleted, was_deleted, has_legacy_txt) = {
             let store = lock(&self.store);
             let current = store.fields(&format!("book/{id}"))?;
-            let absent_or_deleted = current.is_empty() || current.get("deleted") == Some(&json!(true));
+            let deleted = current.get("deleted") == Some(&json!(true));
+            let absent_or_deleted = current.is_empty() || deleted;
             let legacy = legacy_txt_id.is_some_and(|raw_id| {
                 store
                     .fields(&format!("book/{raw_id}"))
@@ -683,11 +689,14 @@ impl YuyueCore {
                             && f.get("format").and_then(Value::as_str) == Some("txt")
                     })
             });
-            (absent_or_deleted, legacy)
+            (absent_or_deleted, deleted, legacy)
         };
         let epub = manifest.format == book::Format::Epub;
         let is_md = manifest.format == book::Format::Markdown;
         self.record_import(&manifest)?;
+        if was_deleted {
+            crate::companion::coverage::reset_local_scope_on_reimport(self, &id);
+        }
         if is_md && was_absent_or_deleted && has_legacy_txt {
             lock(&self.import_notices).insert(
                 id.clone(),
@@ -829,6 +838,10 @@ impl YuyueCore {
             lock(&self.manifests).clear();
             lock(&self.casts).clear();
             self.forget_all_drama();
+            self.companion.clear_caches();
+            // Spec §6: Immediately invalidate active companion turns narrowed or deleted remotely.
+            self.companion.revalidate_active_turns_after_sync(self);
+            self.refresh_research_scopes(None);
         }
         Ok(changed)
     }

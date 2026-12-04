@@ -2658,7 +2658,7 @@ struct CompanionUsageAndCostSection: View {
             }
             .settingsAnchor(.companionDailyLimit)
         }
-        SettingsNote(String(localized: "统计为本机估算值，以服务商实际账单为准。书伴问答与前情提要的纯文本缓存会随同步在你的设备间复用。"))
+        SettingsNote(String(localized: "统计为本机估算值，以服务商实际账单为准。"))
             .onChange(of: tierRouting) { CompanionUsage.tierRoutingEnabled = tierRouting }
             .onChange(of: dailyTokenLimit) { CompanionUsage.dailyTokenLimit = dailyTokenLimit }
             .onReceive(NotificationCenter.default.publisher(for: CompanionUsage.changed)) { _ in
@@ -2708,7 +2708,7 @@ struct CompanionUsageAndCostSection: View {
             }
             .padding(.vertical, 10)
         }
-        YYNote(String(localized: "统计为本机估算值，以服务商实际账单为准。书伴问答与前情提要的纯文本缓存会随同步在你的设备间复用。"))
+        YYNote(String(localized: "统计为本机估算值，以服务商实际账单为准。"))
             .onChange(of: tierRouting) { CompanionUsage.tierRoutingEnabled = tierRouting }
             .onChange(of: dailyTokenLimit) { CompanionUsage.dailyTokenLimit = dailyTokenLimit }
             .onReceive(NotificationCenter.default.publisher(for: CompanionUsage.changed)) { _ in
@@ -2734,6 +2734,8 @@ struct CompanionUsageAndCostSection: View {
 struct CompanionModelPill: View {
     @Binding var open: Bool
     let openSettings: () -> Void
+    /// Compact Dia-style flat pill used beside `@`, `/`, and scope pills in the composer bar.
+    var compact = false
 
     @AppStorage("companion.provider") private var activeProviderID = ""
     @State private var hover = false
@@ -2765,17 +2767,23 @@ struct CompanionModelPill: View {
             HStack(spacing: 5) {
                 if unconfigured {
                     Image(systemName: "plus.circle.fill")
-                        .font(.yy(size: 12, weight: .medium))
+                        .font(.yy(size: compact ? 11.5 : 12, weight: .medium))
                         .foregroundStyle(YYTint.standard.accent)
+                } else if compact {
+                    ServiceTile(mark: isApple ? .thisMac : .provider(config.provider), size: 14)
                 } else {
                     ServiceTile(mark: isApple ? .thisMac : .provider(config.provider), size: 16)
                 }
                 Text(title)
-                    .font(.yy(size: 11, weight: .semibold))
-                    .foregroundStyle(config.isReady ? YYColor.t1 : YYColor.t2)
+                    .font(.yy(size: compact ? 11.5 : 11, weight: compact ? .medium : .semibold))
+                    .foregroundStyle(
+                        compact
+                            ? (hover || open ? YYColor.t1 : YYColor.t2)
+                            : (config.isReady ? YYColor.t1 : YYColor.t2)
+                    )
                     .lineLimit(1)
                     .truncationMode(.tail)
-                if !isApple && !unconfigured {
+                if !compact && !isApple && !unconfigured {
                     Text(config.provider.title)
                         .font(.yy(size: 9.5, weight: .medium))
                         .foregroundStyle(YYColor.t2)
@@ -2785,23 +2793,36 @@ struct CompanionModelPill: View {
                         .background(YYColor.inset, in: .rect(cornerRadius: 4))
                         .fixedSize(horizontal: true, vertical: false)
                 }
-                Image(systemName: unconfigured ? "chevron.right" : "chevron.up.chevron.down")
-                    .font(.yy(size: 8.5, weight: .semibold))
-                    .foregroundStyle(YYColor.t3)
+                Image(systemName: unconfigured ? "chevron.right" : (compact ? "chevron.down" : "chevron.up.chevron.down"))
+                    .font(.yy(size: compact ? 8 : 8.5, weight: .semibold))
+                    .foregroundStyle(YYColor.t3.opacity(compact ? 0.7 : 1))
             }
-            .padding(.leading, unconfigured ? 7 : 5)
-            .padding(.trailing, 7)
+            .padding(.leading, compact ? 6.5 : (unconfigured ? 7 : 5))
+            .padding(.trailing, compact ? 6.5 : 7)
             .frame(height: 26)
-            .background(hover || open ? YYColor.inset : YYColor.card, in: .capsule)
-            .overlay(Capsule().strokeBorder(YYColor.line, lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.03), radius: 1, y: 1)
-            .contentShape(.capsule)
+            .background {
+                if compact {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(hover || open ? YYColor.inset : .clear)
+                } else {
+                    Capsule()
+                        .fill(hover || open ? YYColor.inset : YYColor.card)
+                }
+            }
+            .overlay {
+                if !compact {
+                    Capsule().strokeBorder(YYColor.line, lineWidth: 0.5)
+                }
+            }
+            .shadow(color: compact ? .clear : .black.opacity(0.03), radius: 1, y: 1)
+            .contentShape(compact ? AnyShape(.rect(cornerRadius: 7)) : AnyShape(.capsule))
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
+        .animation(YYMotion.quick, value: hover)
         .help(unconfigured ? String(localized: "添加 AI 服务商以使用书伴") : (config.isReady ? config.label : String(localized: "切换服务商与模型")))
         .accessibilityLabel(Text(unconfigured ? "配置模型" : "选择模型"))
-        .popover(isPresented: $open, arrowEdge: .bottom) {
+        .popover(isPresented: $open, arrowEdge: compact ? .top : .bottom) {
             CompanionModelPicker(
                 openSettings: {
                     open = false

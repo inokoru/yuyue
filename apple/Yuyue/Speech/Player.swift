@@ -168,6 +168,8 @@ final class Player {
     /// The ink line: the sentence, its length and how much of it has been read (both in ms at
     /// the current speed), and whether it is moving.
     @ObservationIgnored var onSentence: ((Spot, Double, Double, Bool) -> Void)?
+    /// Fires strictly when a sentence buffer finishes playing through (never on seek or pause).
+    @ObservationIgnored var onSentenceCompleted: ((Spot) -> Void)?
     @ObservationIgnored var onStop: (() -> Void)?
     /// The book was read to its last sentence (after `onStop`): 连着听 moves on to the next episode.
     @ObservationIgnored var onFinish: (() -> Void)?
@@ -1161,6 +1163,7 @@ final class Player {
         guard generation == self.generation, !queued.isEmpty else { return }
         let doneLine = queued[0]
         let done = doneLine.spot
+        onSentenceCompleted?(done)
         let finishedMs = (doneLine.spokenSeconds ?? doneLine.speech.seconds) / Double(max(rate, 0.5)) * 1000
         let next = queued.count > 1 ? queued[1].spot : (staged.first?.spot ?? nextToRender)
         switch Self.nextActionAfterPlayed(done: done, next: next, sleep: sleep, stepMode: stepMode) {

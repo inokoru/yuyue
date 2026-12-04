@@ -262,8 +262,8 @@ export function classify(content: HTMLElement): void {
       if (isPublisherInline(el, tag)) styled.push(el);
       continue;
     }
-    if (tag === 'YY-PAGES' || el.classList.contains('yy-meta')) continue;
-    if (el.closest('.yy-meta, .yy-footnote, .yy-md-img-fallback, .yy-md-net-img, .yy-md-task')) continue;
+    if (tag === 'YY-PAGES' || el.classList.contains('yy-meta') || el.classList.contains('yy-ch-summary')) continue;
+    if (el.closest('.yy-meta, .yy-ch-summary, .yy-footnote, .yy-md-img-fallback, .yy-md-net-img, .yy-md-task')) continue;
     if (PARA.test(tag) && isStandalonePictureContainer(el)) {
       el.classList.add('yy-pic');
     }
@@ -316,7 +316,7 @@ export function classify(content: HTMLElement): void {
   for (const b of blocks) blockOf.set(b.el, b);
   const inlineRuns: { el: HTMLElement; b: Block; family: string; weight: number }[] = [];
   for (const el of styled) {
-    if (el.closest('pre, code, kbd, samp, tt, rt, rp, .yy-meta, .yy-footnote, a.yy-noteref')) continue;
+    if (el.closest('pre, code, kbd, samp, tt, rt, rp, .yy-meta, .yy-ch-summary, .yy-footnote, a.yy-noteref')) continue;
     let p = el.parentElement;
     while (p && p !== content && !blockOf.has(p)) p = p.parentElement;
     const b = p && blockOf.get(p);

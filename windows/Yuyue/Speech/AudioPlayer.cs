@@ -135,6 +135,8 @@ public sealed class AudioPlayer : IDisposable
     private AudioPlayer? _pairedFillTtsPlayer;
     private int _pairedLastReportedSentence = -1;
     private uint _pairedLastReportedSection = uint.MaxValue;
+    private AlignedPlaybackCoverage _pairedHeardCoverage = new(null);
+    private double _pairedLastHeardGlobalSec = -1;
     private double _pairedSentenceEndStopSec = -1;
     private double _pairedBaseVolume = 1.0;
     private DateTime _pairedSkippedHeadUntilUtc = DateTime.MinValue;
@@ -155,6 +157,7 @@ public sealed class AudioPlayer : IDisposable
     public event Action? SectionFinished;
     public event Action? PreviousSectionRequested;
     public event Action? SentenceFinished;
+    public event Action<uint, int>? SentenceCompleted;
     public event Action<int>? MarkHeardRequested;
     public event Action<string>? SynthesisError;
     public event Action? SleepStateChanged;
@@ -703,6 +706,8 @@ public sealed class AudioPlayer : IDisposable
         _pairedFileIndex = -1;
         _pairedLastReportedSentence = -1;
         _pairedLastReportedSection = uint.MaxValue;
+        _pairedHeardCoverage = new AlignedPlaybackCoverage(map?.Rows);
+        _pairedLastHeardGlobalSec = -1;
         _pairedLastMomentSkipTarget = -1;
         _pairedIgnoreExtraUntilSec = -1;
         _pairedSkippedHeadUntilUtc = DateTime.MinValue;
@@ -758,6 +763,10 @@ public sealed class AudioPlayer : IDisposable
     {
         if (!IsUsingPairedRecording || _pairedRecording is null || _pairedFileOffsets.Length == 0) return;
         StopPairedFillTts();
+        _pairedHeardCoverage.Reset();
+        _pairedLastHeardGlobalSec = -1;
+        _pairedLastReportedSection = uint.MaxValue;
+        _pairedLastReportedSentence = -1;
         double total = _pairedRecording.Files.Sum(f => Math.Max(0.1, f.Seconds));
         double target = Math.Clamp(globalSeconds, 0, Math.Max(0, total - 0.1));
         _pairedGlobalPosSec = target;
@@ -1020,10 +1029,17 @@ public sealed class AudioPlayer : IDisposable
         if (_pairedFileIndex < 0 || _pairedFileIndex >= _pairedFileOffsets.Length) return;
 
         double localSec = _player.PlaybackSession.Position.TotalSeconds;
+        double prevHeardSec = _pairedLastHeardGlobalSec;
         _pairedGlobalPosSec = _pairedFileOffsets[_pairedFileIndex] + localSec;
 
         if (_pairedSentenceEndStopSec > 0 && _pairedGlobalPosSec >= _pairedSentenceEndStopSec)
         {
+            if (prevHeardSec >= 0)
+            {
+                foreach (var row in _pairedHeardCoverage.Completed(prevHeardSec, _pairedGlobalPosSec, Math.Max(1.2, _rate * 0.5 + 0.4)))
+                    SentenceCompleted?.Invoke(row.Section, (int)row.Sentence);
+            }
+            _pairedLastHeardGlobalSec = -1;
             _pairedSentenceEndStopSec = -1;
             _sleepMode = 0;
             Pause();
@@ -1084,6 +1100,13 @@ public sealed class AudioPlayer : IDisposable
                 _pairedHasActiveExtraNotice = false;
                 ExtraNoticeChanged?.Invoke(null, null, null);
             }
+
+            if (prevHeardSec >= 0)
+            {
+                foreach (var row in _pairedHeardCoverage.Completed(prevHeardSec, _pairedGlobalPosSec, Math.Max(1.2, _rate * 0.5 + 0.4)))
+                    SentenceCompleted?.Invoke(row.Section, (int)row.Sentence);
+            }
+            _pairedLastHeardGlobalSec = _pairedGlobalPosSec;
 
             if (moment.Hit is SyncHit.Sentence sh)
             {
@@ -1632,7 +1655,11 @@ public sealed class AudioPlayer : IDisposable
         if (_stepBySentence) PruneLookaheadForStepPause(_currentIndex + 1);
         else ClearLookahead();
         StopPairedFillTts();
-        if (IsUsingPairedRecording) _pairedPausedUtc = DateTime.UtcNow;
+        if (IsUsingPairedRecording)
+        {
+            _pairedPausedUtc = DateTime.UtcNow;
+            _pairedLastHeardGlobalSec = -1;
+        }
         _isSleepFading = false;
         RestoreVolume();
         try { _player.Pause(); } catch { }
@@ -2302,6 +2329,8 @@ public sealed class AudioPlayer : IDisposable
         _cts?.Cancel();
         _cts?.Dispose();
         _cts = null;
+        _pairedHeardCoverage.Reset();
+        _pairedLastHeardGlobalSec = -1;
         if (clearAudioCache) ClearPrefetch();
         else ClearLookahead();
         StopPairedFillTts();
@@ -2946,13 +2975,24 @@ public sealed class AudioPlayer : IDisposable
         {
             void NextTrack()
             {
+                double trackEnd = _pairedFileIndex >= 0 && _pairedFileIndex < _pairedFileOffsets.Length && _pairedFileIndex < _pairedRecording.Files.Length
+                    ? _pairedFileOffsets[_pairedFileIndex] + _pairedRecording.Files[_pairedFileIndex].Seconds
+                    : _pairedGlobalPosSec;
+                if (_pairedLastHeardGlobalSec >= 0)
+                {
+                    foreach (var row in _pairedHeardCoverage.Completed(_pairedLastHeardGlobalSec, trackEnd, Math.Max(1.2, _rate * 0.5 + 0.4)))
+                        SentenceCompleted?.Invoke(row.Section, (int)row.Sentence);
+                }
                 int nextFile = _pairedFileIndex + 1;
                 if (nextFile < _pairedRecording.Files.Length)
                 {
+                    _pairedLastHeardGlobalSec = trackEnd;
                     LoadAndPlayPairedFile(nextFile, 0, autoPlay: true);
                 }
                 else
                 {
+                    _pairedHeardCoverage.Reset();
+                    _pairedLastHeardGlobalSec = -1;
                     bool wasChapSleep = _sleepMode == 2;
                     _sleepMode = 0;
                     _sleepDeadlineUtc = null;
@@ -2974,6 +3014,11 @@ public sealed class AudioPlayer : IDisposable
         {
             SentenceFinished?.Invoke();
             return;
+        }
+
+        if (_sectionIndex is uint completedSec && _currentIndex >= 0)
+        {
+            SentenceCompleted?.Invoke(completedSec, _currentIndex);
         }
 
         int FindNextSpeakableIndex(int fromExclusive)

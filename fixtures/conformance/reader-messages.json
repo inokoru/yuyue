@@ -131,12 +131,27 @@
       "end": { "s": 1, "o": 14 },
       "text": "我与父亲不相见已二年余了",
       "rect": { "x": 24.0, "y": 120.0, "width": 220.0, "height": 24.0 }
+    },
+    {
+      "type": "visibleTextRanges",
+      "section": 1,
+      "layoutGeneration": 2,
+      "confirmed": true,
+      "spans": [
+        { "start": { "s": 0, "o": 0 }, "end": { "s": 2, "o": 14 } }
+      ]
+    },
+    {
+      "type": "chapterSummary",
+      "section": 1,
+      "action": "generate"
     }
   ],
   "invalid": [
     { "type": "unknownType", "foo": 1 },
     { "type": "ready", "section": 0 },
     { "type": "page", "page": "not-a-number" },
-    { "type": "log", "level": "fatal", "message": "bad level" }
+    { "type": "log", "level": "fatal", "message": "bad level" },
+    { "type": "visibleTextRanges", "section": 1, "spans": [] }
   ]
 }

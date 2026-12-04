@@ -47,6 +47,7 @@ struct MacReaderView: View {
     @State private var unpeek: Task<Void, Never>?
     @State private var pageHeight = 0.0
     @State private var windowWidth: CGFloat = 1040
+    @State private var companionLayout = CompanionPanelLayout()
     @AppStorage("reader.panelWidth") private var panelWidth = 320.0
     /// The window 沉浸阅读 put into full screen, to take it out again.
     @State private var fullScreened: NSWindow?
@@ -71,20 +72,39 @@ struct MacReaderView: View {
     var body: some View {
         let maxPanel = max(272.0, min(540.0, Double(windowWidth) * 0.50))
         let sideWidth = min(max(panelWidth, 272.0), maxPanel)
-        HStack(spacing: 0) {
-            page
-            if let panel {
-                YYResizeHandle(width: $panelWidth, minWidth: 272, maxWidth: maxPanel, defaultWidth: 320, chrome: .floatingCard)
-                    .padding(.top, 6)
-                    .padding(.bottom, 14)
-                side(panel)
-                    .frame(width: sideWidth)
-                    .padding(.trailing, 14)
-                    .padding(.bottom, 14)
-                    .padding(.top, 6)
+        let companionDockedInset = companionLayout.dockedPageInset
+        ZStack(alignment: .topLeading) {
+            HStack(spacing: 0) {
+                page
+                    .padding(.trailing, companionDockedInset)
+                    .animation(
+                        companionLayout.isResizing || YYMotion.reduce
+                            ? nil
+                            : .spring(duration: 0.36, bounce: 0.04),
+                        value: companionDockedInset
+                    )
+                if let panel, panel != .companion {
+                    YYResizeHandle(width: $panelWidth, minWidth: 272, maxWidth: maxPanel, defaultWidth: 320, chrome: .floatingCard)
+                        .padding(.top, 6)
+                        .padding(.bottom, 14)
+                    side(panel)
+                        .frame(width: sideWidth)
+                        .padding(.trailing, 14)
+                        .padding(.bottom, 14)
+                        .padding(.top, 6)
+                }
+            }
+
+            MacCompanionDeck(layout: companionLayout, paper: paper, tint: tint) {
+                CompanionPanel(model: model, layout: companionLayout) {
+                    panel = nil
+                }
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            windowWidth = size.width
+            companionLayout.updateContainerSize(size)
+        }
         .sheet(isPresented: $model.askingFinished) {
             if let library = model.library {
                 FinishedSheet(library: library, bookID: model.bookID) { model.askingFinished = false }
@@ -330,6 +350,7 @@ struct MacReaderView: View {
             model.pager.menuItems = { menuItems() }
             let box = model
             model.pager.keyHandler = { [weak box] event in box.map { Self.key(event, model: $0) } ?? false }
+            companionLayout.setOpen(panel == .companion)
         }
         .onChange(of: model.immersive) { _, on in immerse(on) }
         .onChange(of: model.isPlaying, initial: true) { _, playing in
@@ -367,6 +388,7 @@ struct MacReaderView: View {
         .onChange(of: panel) { _, new in
             if new != .search { savedPanel = new?.rawValue ?? "" }
             if new != .search, model.searchShown { model.endSearch() }
+            companionLayout.setOpen(new == .companion)
         }
         .task {
             // Time spent in each chapter, written every half minute.
@@ -577,20 +599,7 @@ struct MacReaderView: View {
         ToolbarItem(placement: .primaryAction) {
             HStack(spacing: 8) {
                 if let recap = model.recap {
-                    RecapTopPill(recap: recap, tint: tint, paper: paper) { model.toggleRecap() }
-                        .popover(
-                            isPresented: Binding(
-                                get: { model.recap?.expanded == true && !(model.recap?.lines.isEmpty ?? true) },
-                                set: { if !$0 { model.setRecapExpanded(false) } }
-                            ),
-                            arrowEdge: .bottom
-                        ) {
-                            if let r = model.recap {
-                                RecapCard(recap: r, tint: tint, embedded: true) { model.recap = nil }
-                                    .frame(width: 360)
-                                    .presentationBackground(YYColor.card)
-                            }
-                        }
+                    RecapTopPill(recap: recap, tint: tint, paper: paper) { model.openRecap() }
                 }
                 tools
             }
@@ -629,7 +638,7 @@ struct MacReaderView: View {
                         .presentationBackground(YYColor.card)
                 }
             }
-            tool(String(localized: "书伴"), "sparkle", help: String(localized: "书伴"), on: panel == .companion) { panel = panel == .companion ? nil : .companion }
+            tool(String(localized: "书伴"), "sparkle", help: String(localized: "书伴 ⌘J"), on: panel == .companion) { panel = panel == .companion ? nil : .companion }
             tool(String(localized: "笔记"), nil, asset: "tab-notes", help: String(localized: "笔记 ⌘⌥N"), on: panel == .notes) { panel = panel == .notes ? nil : .notes }
             tool(String(localized: "更多"), "ellipsis", help: String(localized: "更多控制"), on: moreShown) { moreShown.toggle() }
                 .popover(isPresented: $moreShown, arrowEdge: .bottom) {
@@ -1195,6 +1204,12 @@ struct MacReaderView: View {
         if model.detail?.summary.format != .pdf {
             extra.append(ActionMenuItem(model.translateShown ? String(localized: "收起译文") : String(localized: "译文对照"), symbol: "translate") {
                 model.setTranslateShown(!model.translateShown)
+            })
+        }
+        if model.chapterSummaries.isSupported, let sec = model.section {
+            let hasSummary = model.chapterSummaries.record(for: sec) != nil
+            extra.append(ActionMenuItem(hasSummary ? String(localized: "重写本章摘要") : String(localized: "生成本章摘要"), symbol: "text.alignleft") {
+                model.chapterSummaries.generate(section: sec)
             })
         }
         return who + readItems + [
@@ -1781,7 +1796,7 @@ private struct TocPanel: View {
     @State private var tab = Tab.toc
     private let tint = YYTint.standard
 
-    enum Tab { case toc, bookmarks }
+    enum Tab: String { case toc, summaries, bookmarks }
 
     private typealias Chapter = TocChapter
 
@@ -1789,17 +1804,39 @@ private struct TocPanel: View {
 
     private var currentID: Int? { model.currentChapter(in: chapters) }
 
+    private var tabItems: [(Tab, String)] {
+        if model.chapterSummaries.isSupported {
+            return [
+                (.toc, String(localized: "目录")),
+                (.summaries, String(localized: "摘要")),
+                (.bookmarks, String(localized: "书签 \(model.bookmarks.count)")),
+            ]
+        }
+        return [
+            (.toc, String(localized: "目录")),
+            (.bookmarks, String(localized: "书签 \(model.bookmarks.count)")),
+        ]
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
-            PanelTabs(items: [(Tab.toc, String(localized: "目录")), (.bookmarks, String(localized: "书签 \(model.bookmarks.count)"))], selection: $tab)
+            PanelTabs(items: tabItems, selection: $tab)
             switch tab {
             case .toc: list
+            case .summaries: ChapterSummaryTocView(model: model, isMobile: false)
             case .bookmarks: BookmarkList(model: model)
             }
         }
         .padding(.horizontal, 14)
         .padding(.top, 14)
+        #if DEBUG
+        .onAppear {
+            if let raw = UserDefaults.standard.string(forKey: "debugTocTab"), let target = Tab(rawValue: raw) {
+                tab = target
+            }
+        }
+        #endif
     }
 
     private var header: some View {

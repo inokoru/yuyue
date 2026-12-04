@@ -5,26 +5,35 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
+import app.yuyue.L10n
 import app.yuyue.design.Icons
+import app.yuyue.design.Prefs
 import app.yuyue.library.Library
 import app.yuyue.reader.ReaderModel
 import app.yuyue.t
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import uniffi.yuyue_core.BookDetail
+import uniffi.yuyue_core.CompanionCapability
+import uniffi.yuyue_core.CompanionPresentationMode
+import uniffi.yuyue_core.CompanionPriorTurn
+import uniffi.yuyue_core.CompanionRoute
+import uniffi.yuyue_core.CompanionScope
+import uniffi.yuyue_core.CompanionToolStatus
+import uniffi.yuyue_core.CompanionTurnPlan
+import uniffi.yuyue_core.CompanionTurnRequest
 import uniffi.yuyue_core.Position
+import uniffi.yuyue_core.ReadCoverageSummary
 import uniffi.yuyue_core.TextPoint
+import uniffi.yuyue_core.TextSpan
 import uniffi.yuyue_core.YuyueCore
-import java.io.File
-import java.text.BreakIterator
-import java.util.Locale
 import java.util.UUID
-import kotlin.math.abs
-import kotlin.math.roundToInt
+import kotlin.coroutines.coroutineContext
 
 /** Selection or existing highlight carried along when opening 书伴 via 问, so an answer can be
  *  saved straight back onto that exact span as a thought. */
@@ -40,18 +49,42 @@ data class CompanionAnchor(
  *  model, so it can't give away what comes later; 问全书 lifts that. The sentences it gets are
  *  numbered, and the answer points back at them: 出处. */
 class BookCompanion(private val model: ReaderModel) {
-    enum class Scope { Read, Whole }
+    enum class Scope {
+        /** 仅限已读（默认，防剧透）. */
+        Read,
+        /** 这次查全书（单次授权，问完或取消即失效）. */
+        WholeOnce,
+        /** 本书总是查全书（按书持久保存，随时可收回）. */
+        Whole;
 
-    enum class QueryKind {
-        /** 总结本章: feed the current chapter's text in full reading order. */
-        Chapter,
-        /** 前情回顾 / 人物关系 / 梳理大纲: broader book coverage and structured length. */
-        Broad,
-        /** Specific question on a line, character or detail. */
-        Focused,
+        val isWhole: Boolean get() = this == Whole || this == WholeOnce
     }
 
-    data class Source(val section: Int, val sentence: Int, val page: Int?, val later: Boolean = false)
+    data class Source(
+        val section: Int,
+        val sentence: Int,
+        val page: Int?,
+        val later: Boolean = false,
+        val evidenceId: String? = null,
+        val startSentence: Int? = null,
+        val startOffset: Int? = null,
+        val endSentence: Int? = null,
+        val endOffset: Int? = null,
+        val sectionLabel: String? = null,
+        val quoteText: String? = null,
+    ) {
+        fun toTextSpan(): TextSpan? {
+            val s0 = startSentence ?: return null
+            val o0 = startOffset ?: return null
+            val s1 = endSentence ?: return null
+            val o1 = endOffset ?: return null
+            return TextSpan(
+                section = section.coerceAtLeast(0).toUInt(),
+                start = TextPoint(s0.coerceAtLeast(0).toUInt(), o0.coerceAtLeast(0).toUInt()),
+                end = TextPoint(s1.coerceAtLeast(0).toUInt(), o1.coerceAtLeast(0).toUInt()),
+            )
+        }
+    }
 
     data class SentExcerpt(
         val index: Int,
@@ -76,7 +109,10 @@ class BookCompanion(private val model: ReaderModel) {
         val outputTokens: Int,
         val estimated: Boolean,
         val excerpts: List<SentExcerpt>,
-        val fromLocalCache: Boolean = false,
+        val coveredRanges: String? = null,
+        val toolCallsUsed: Int? = null,
+        val coverageNote: String? = null,
+        val strictTextOnly: Boolean = false,
     ) {
         val totalInputTokens: Int get() = inputTokens + cachedTokens
     }
@@ -85,9 +121,11 @@ class BookCompanion(private val model: ReaderModel) {
         val text: String,
         val sources: Map<Int, Source>,
         val label: String,
-        val notYet: Boolean,
         val next: List<String>?,
         val context: ContextInfo? = null,
+        val offerWholeOnce: Boolean = false,
+        val coverageNote: String? = null,
+        val strictTextOnly: Boolean = false,
     )
 
     data class Turn(
@@ -103,6 +141,13 @@ class BookCompanion(private val model: ReaderModel) {
         val savedMarkID: String? = null,
         val id: String = UUID.randomUUID().toString(),
         val displayQuestion: String? = null,
+        val action: CompanionCommand.Action? = null,
+        val turnId: String? = null,
+        val attemptId: String = UUID.randomUUID().toString(),
+        val toolStatus: String? = null,
+        val incomplete: Boolean = false,
+        val strictTextOnly: Boolean = false,
+        val collapsedWhole: Boolean = false,
     )
 
     var scope by mutableStateOf(Scope.Read)
@@ -110,15 +155,181 @@ class BookCompanion(private val model: ReaderModel) {
     /** The source being shown on the page. */
     var shown by mutableStateOf<Source?>(null)
         private set
-    private var asking: Job? = null
+    /** Verified evidence currently previewed in the sheet before tapping "到原文". */
+    var previewingSource by mutableStateOf<Source?>(null)
+    /** Live coverage summary from Rust core for scope display & legacy breakpoint confirmation. */
+    var coverageSummary by mutableStateOf<ReadCoverageSummary?>(null)
+        private set
+    /** Strict text-only mode ("只据原文"), independent of scope and inherited by follow-ups. */
+    var strictTextOnly by mutableStateOf(false)
+        private set
+    /** Optional transport injection for unit tests. */
+    var customTransport: CompanionChatTurnTransport? = null
 
-    val busy: Boolean get() = turns.lastOrNull()?.let { it.answer == null && it.failed == null } ?: false
+    private var asking: Job? = null
+    private var activeAttemptId: String? = null
+    private var activeTurnId: String? = null
+
+    val busy: Boolean get() = turns.lastOrNull()?.let { it.answer == null && it.failed == null && !it.incomplete } ?: false
+
+    val needsCloudDisclosure: Boolean
+        get() = CompanionConfig.current?.provider?.isPaidCloud == true &&
+            (!Prefs.isReady || !Prefs.bool(CLOUD_DISCLOSED_KEY, false))
+
+    fun markCloudDisclosed() {
+        if (Prefs.isReady) Prefs.set(CLOUD_DISCLOSED_KEY, true)
+    }
+
+    fun clearShown() {
+        shown = null
+    }
+
+    fun loadBookState() {
+        val whole = runCatching { model.core.companionWholeBook(model.bookID) }.getOrDefault(false)
+        scope = if (whole) Scope.Whole else Scope.Read
+    }
+
+    private var coverageRefreshEpoch = 0
+    private var coverageRefreshJob: Job? = null
+
+    fun refreshCoverageSummary() {
+        val epoch = ++coverageRefreshEpoch
+        coverageRefreshJob?.cancel()
+        val lang = currentUILang()
+        coverageRefreshJob = model.library.scope.launch {
+            val summary = withContext(Dispatchers.IO) {
+                runCatching { model.core.readCoverageSummary(model.bookID, lang) }.getOrNull()
+            }
+            if (coverageRefreshEpoch == epoch) {
+                coverageRefreshJob = null
+                coverageSummary = summary
+            }
+        }
+    }
+
+    private fun applyCoverageSummary(summary: ReadCoverageSummary) {
+        coverageRefreshEpoch++
+        coverageRefreshJob?.cancel()
+        coverageRefreshJob = null
+        coverageSummary = summary
+    }
+
+    /** Applies a user scope change from the scope menu or slash command (`/read`, `/whole`). */
+    fun selectScope(newScope: Scope) {
+        val wasWhole = scope.isWhole
+        scope = newScope
+        when (newScope) {
+            Scope.Whole -> {
+                runCatching { model.core.setCompanionWholeBook(model.bookID, true) }
+                refreshCoverageSummary()
+            }
+            Scope.Read -> {
+                runCatching { model.core.setCompanionWholeBook(model.bookID, false) }
+                if (wasWhole) {
+                    if (busy) stop()
+                    for (i in turns.indices) {
+                        if (turns[i].scope.isWhole) {
+                            turns[i] = turns[i].copy(collapsedWhole = true)
+                        }
+                    }
+                }
+                refreshCoverageSummary()
+            }
+            Scope.WholeOnce -> Unit
+        }
+    }
+
+    fun confirmLegacyReadUpTo() {
+        val bp = coverageSummary?.legacyBreakpoint ?: return
+        runCatching { model.core.confirmReadUpTo(model.bookID, bp, currentUILang()) }.getOrNull()?.let {
+            applyCoverageSummary(it)
+        }
+    }
+
+    fun setReadCoverage(spans: List<TextSpan>) {
+        if (busy) stop()
+        model.discardPendingReadSpans()
+        runCatching { model.core.setReadCoverage(model.bookID, spans, currentUILang()) }.getOrNull()?.let {
+            applyCoverageSummary(it)
+        }
+    }
+
+    fun clearReadCoverage() {
+        if (busy) stop()
+        model.discardPendingReadSpans()
+        runCatching { model.core.clearReadCoverage(model.bookID, currentUILang()) }.getOrNull()?.let {
+            applyCoverageSummary(it)
+        }
+    }
+
+    /** Explicitly resolves concurrent cross-device coverage calibration branches (spec §2). */
+    fun mergeCoverageBranches(mode: String, preferredGeneration: String? = null) {
+        if (busy) stop()
+        model.discardPendingReadSpans()
+        runCatching {
+            model.core.mergeReadCoverageBranches(model.bookID, mode, preferredGeneration, currentUILang())
+        }.getOrNull()?.let {
+            applyCoverageSummary(it)
+        }
+    }
+
+    /** Replays audio from a cited source sentence without widening read coverage ("回听这一句"). */
+    fun replaySourceAudio(source: Source) {
+        jumpToSource(source)
+        model.playFromCompanionSource(Position(source.section.toUInt(), source.sentence.toUInt()))
+    }
+
+    /** Cancels the active turn immediately, invalidates core cursors, and marks partial output incomplete. */
+    fun stop() {
+        asking?.cancel()
+        asking = null
+        activeAttemptId = null
+        activeTurnId?.let { tid ->
+            activeTurnId = null
+            runCatching { model.core.companionCancelTurn(tid) }
+        }
+        val idx = turns.lastIndex
+        if (idx >= 0) {
+            val cur = turns[idx]
+            if (cur.answer == null && cur.failed == null && !cur.incomplete) {
+                turns[idx] = cur.copy(
+                    incomplete = true,
+                    thinking = false,
+                    toolStatus = null,
+                    streaming = cur.streaming?.takeIf { it.isNotEmpty() },
+                )
+            }
+        }
+        if (scope == Scope.WholeOnce) {
+            val persistent = runCatching { model.core.companionWholeBook(model.bookID) }.getOrDefault(false)
+            scope = if (persistent) Scope.Whole else Scope.Read
+        }
+    }
 
     fun clear() {
-        asking?.cancel()
+        stop()
         turns.clear()
         shown = null
+        previewingSource = null
+        strictTextOnly = false
         model.pager.setSource(null)
+    }
+
+    /** Retries a failed or stopped turn under the intersection of current and original authorization. */
+    fun retry(turnId: String) {
+        if (busy) return
+        val turn = turns.firstOrNull { it.id == turnId } ?: return
+        val safeScope = if (this.scope.isWhole && turn.scope.isWhole) this.scope else Scope.Read
+        ask(
+            question = turn.question,
+            quote = turn.quote,
+            scope = safeScope,
+            anchor = turn.anchor,
+            action = turn.action,
+            displayQuestion = turn.displayQuestion,
+            retryOfTurnId = turn.turnId,
+            readingPosition = turn.askedAt.takeIf { turn.action == CompanionCommand.Action.Recap },
+        )
     }
 
     /** Asks, in `scope` (the current one when null). Words chosen on the page go along as `quote`. */
@@ -129,178 +340,193 @@ class BookCompanion(private val model: ReaderModel) {
         anchor: CompanionAnchor? = null,
         action: CompanionCommand.Action? = null,
         displayQuestion: String? = null,
+        retryOfTurnId: String? = null,
+        readingPosition: Position? = null,
     ) {
         val q = question.trim()
         if (q.isEmpty() || busy) return
-        val scope = scope ?: this.scope
+        val effectiveScope = if (action == CompanionCommand.Action.Recap && quote == null) Scope.Read else scope ?: this.scope
+        if (this.scope == Scope.WholeOnce) {
+            val persistent = runCatching { model.core.companionWholeBook(model.bookID) }.getOrDefault(false)
+            this.scope = if (persistent) Scope.Whole else Scope.Read
+        }
+
         val config = CompanionConfig.current
         val detail = model.detail
-        val here = model.pager.here() ?: Position((detail?.start ?: 0u), 0u)
+        val here = readingPosition ?: model.companionListeningPosition.takeIf { anchor == null && quote == null }
+            ?: model.pager.here()
+            ?: runCatching { model.core.progress(model.bookID)?.position }.getOrNull()
+            ?: Position(detail?.start ?: 0u, 0u)
         val resolvedAnchor = if (quote != null) (anchor ?: model.companionAnchor) else null
         val cleanDisplay = displayQuestion?.trim()?.takeIf { it.isNotEmpty() && it != q }
-        turns += Turn(q, quote, scope, anchor = resolvedAnchor, askedAt = here, displayQuestion = cleanDisplay)
-        val index = turns.lastIndex
-        if (config == null || !config.isReady) {
-            turns[index] = turns[index].copy(failed = t("书伴还没接上：在设置 · 书伴里添加一个服务商"))
+        val attemptId = UUID.randomUUID().toString()
+        val turnEntry = Turn(
+            question = q,
+            quote = quote,
+            scope = effectiveScope,
+            anchor = resolvedAnchor,
+            askedAt = here,
+            displayQuestion = cleanDisplay,
+            action = action,
+            turnId = retryOfTurnId,
+            attemptId = attemptId,
+        )
+        turns += turnEntry
+        val turnIdKey = turnEntry.id
+
+        if ((config == null || !config.isReady) && customTransport == null) {
+            val idx = turns.indexOfFirst { it.id == turnIdKey }
+            if (idx >= 0) {
+                turns[idx] = turns[idx].copy(failed = t("书伴还没接上：在设置 · 书伴里添加一个服务商"))
+            }
             return
         }
+        val activeConfig = config ?: CompanionConfig(
+            provider = CompanionProvider.catalog.first(),
+            key = "",
+            model = "test-model",
+            fastModel = "",
+            url = "",
+        )
+        if (activeConfig.provider.isPaidCloud) markCloudDisclosed()
+
+        activeAttemptId = attemptId
         val core = model.core
         val book = model.bookID
-        val kind = classify(q, action)
-        val structured = kind != QueryKind.Focused
-        val earlier = turns.take(index).takeLast(2).mapNotNull { turn -> turn.answer?.let { turn.question to it.text } }
+        val uiLang = currentUILang()
         val globalPrompt = CompanionPrompts.globalPrompt.trim()
-        val placeTag = if (kind == QueryKind.Chapter) "${here.section}:${here.sentence / 15u}" else if (scope == Scope.Read) "${here.section}" else ""
-        val baseCacheKey = listOf(scope.name.lowercase(), placeTag, quote ?: "", q).joinToString("|")
-        val cacheKey = if (globalPrompt.isEmpty()) baseCacheKey else "$baseCacheKey|gp:${CompanionPrompts.globalPromptHash(globalPrompt)}"
-        cache()[cacheKey]?.let { hit ->
-            val hitCtx = hit.context?.copy(fromLocalCache = true) ?: return@let
-            turns[index] = turns[index].copy(answer = hit.copy(context = hitCtx))
-            return
-        }
-        val chapRange = chapterSections(detail, here.section.toInt())
-        val bookStart = (detail?.start ?: 0u).toInt()
+        val priorSummaries = buildPriorSummaries(turns.dropLast(1))
+        val inheritedStrict = strictTextOnly
+        val transport = customTransport
+
         asking = model.library.scope.launch {
-            val excerpts = withContext(Dispatchers.IO) {
-                excerpts(
-                    core = core,
-                    book = book,
-                    question = q + " " + (quote ?: ""),
-                    here = here,
-                    upTo = if (scope == Scope.Read) here else null,
-                    kind = kind,
-                    chapterSections = chapRange,
-                    bookStart = bookStart,
+            model.flushReadCoverageAsync()
+            if (activeAttemptId != attemptId) return@launch
+
+            val selectionSpan = resolvedAnchor?.let { TextSpan(it.section, it.start, it.end) }
+            val actionTag = action?.let(::actionTag)
+            val initialCap = CompanionToolCapabilityStore.capability(activeConfig)
+
+            val makeRequest: (CompanionCapability) -> CompanionTurnRequest = { cap ->
+                CompanionTurnRequest(
+                    bookId = book,
+                    attemptId = attemptId,
+                    question = q,
+                    actionKind = actionTag,
+                    scope = coreScope(effectiveScope),
+                    capability = cap,
+                    selectionSpan = selectionSpan,
+                    selectionText = quote,
+                    anchor = here,
+                    strictTextOnlyInherited = inheritedStrict,
+                    priorTurns = priorSummaries,
+                    uiLang = uiLang,
+                    globalPrompt = globalPrompt.ifEmpty { null },
+                    contextCharBudget = if (activeConfig.provider.group == CompanionProvider.Group.Local) 1600u else null,
+                    isCloudModel = activeConfig.provider.isPaidCloud,
+                    retryOfTurnId = retryOfTurnId,
                 )
             }
-            val title = detail?.summary?.title ?: ""
-            val percent = (model.fraction(here.section.toInt(), here.sentence.toInt()) * 100).roundToInt()
-            val styleRule = if (structured) {
-                "用${app.yuyue.companion.Companion.replyLanguage}，条理清晰，可用简短分段或要点梳理关键脉络，紧扣原文，不说空话。"
-            } else {
-                "用${app.yuyue.companion.Companion.replyLanguage}，口语，简短，一般三到五句话。"
-            }
-            var system = "你是「语阅」里的书伴，陪读者读《$title》${detail?.summary?.authors?.firstOrNull()?.let { "（$it）" } ?: ""}。\n"
-            system += when (scope) {
-                Scope.Read -> """
-                    读者现在读到全书的 $percent%。
-                    规则：
-                    1. 只根据下面给出的原文片段回答。不要用你知道的、这本书后面的情节，不要剧透。
-                    2. $styleRule
-                    3. 说到原文里的内容时，在那句话后面写上片段编号，比如 [2]。只用给出的编号。
-                    4. 如果这些片段不够回答，或者答案在读者还没读到的地方，只回答三个字：没读到
-                    5. 能回答的话，最后另起一行，写"接着问："，后面是读者可能想接着问的两个短问题，用"｜"隔开。
-                    """.trimIndent()
-                Scope.Whole -> """
-                    读者想用整本书来回答，不介意提前知道后面的情节。
-                    规则：
-                    1. 可以用整本书的内容，也可以结合你对这本书的了解。
-                    2. $styleRule
-                    3. 说到下面原文片段里的内容时，在那句话后面写上片段编号，比如 [2]。只用给出的编号。
-                    4. 最后另起一行，写"接着问："，后面是读者可能想接着问的两个短问题，用"｜"隔开。
-                    """.trimIndent()
-            }
-            if (globalPrompt.isNotEmpty()) {
-                system += "\n\n读者自定义的全局回答要求（在不违反上述防剧透与 [n] 出处格式的前提下尽量遵循）：\n$globalPrompt"
-            }
-            val sentExcerpts = ArrayList<SentExcerpt>(excerpts.size)
-            var excerptChars = 0
-            val prompt = buildString {
-                if (earlier.isNotEmpty()) append("之前的对话：\n" + earlier.joinToString("\n") { "读者：${it.first}\n书伴：${it.second}" } + "\n\n")
-                append(if (kind == QueryKind.Chapter) "当前章节原文片段（按阅读顺序）：\n" else "原文片段：\n")
-                excerpts.forEachIndexed { n, e ->
-                    val rawChap = detail?.let { ReaderModel.chapterTitle(it, e.section) }
-                    val chapter = rawChap?.let { "（$it）" } ?: ""
-                    append("[${n + 1}]$chapter${e.text}\n")
-                    excerptChars += e.text.length
-                    val later = scope == Scope.Whole && (e.section > here.section.toInt() || (e.section == here.section.toInt() && e.sentence > here.sentence.toInt() + 8))
-                    sentExcerpts += SentExcerpt(
-                        index = n + 1,
-                        section = e.section,
-                        sentence = e.sentence,
-                        page = model.estimatedPage(e.section, e.sentence),
-                        chapter = rawChap,
-                        text = e.text,
-                        later = later,
-                    )
-                }
-                quote?.let { append("\n读者选中的句子：「$it」\n") }
-                append("\n读者问：$q")
-            }
-            val turnId = turns.getOrNull(index)?.id
-            var capturedIn = 0
-            var capturedOut = 0
-            var capturedCached = 0
-            var capturedEstimated = true
-            var hasUsage = false
+
             try {
-                val rawReply = app.yuyue.companion.Companion.answer(
-                    config = config,
-                    system = system,
-                    prompt = prompt,
-                    maxTokens = if (structured) 2048 else 1024,
-                    source = CompanionUsage.Source.Chat,
-                    onStream = { raw: String ->
-                        val (preview, isThinking) = streamingPreview(raw, hideNotYet = scope == Scope.Read)
+                val outcome = executeTurn(
+                    core = core,
+                    config = activeConfig,
+                    makeRequest = makeRequest,
+                    initialCapability = initialCap,
+                    estimatePage = { sec, sent -> model.estimatedPage(sec, sent) },
+                    here = here,
+                    transport = transport,
+                    onPlan = { plan ->
                         model.library.scope.launch {
-                            val idx = turns.indexOfFirst { it.id == turnId }
-                            if (idx >= 0 && turns[idx].answer == null) {
+                            if (activeAttemptId != attemptId) return@launch
+                            activeTurnId = plan.turnId
+                            val idx = turns.indexOfFirst { it.id == turnIdKey }
+                            if (idx >= 0) {
+                                turns[idx] = turns[idx].copy(turnId = plan.turnId, strictTextOnly = plan.strictTextOnly)
+                            }
+                            strictTextOnly = plan.strictTextOnly
+                            refreshCoverageSummary()
+                        }
+                    },
+                    onToolStatus = { label ->
+                        model.library.scope.launch {
+                            if (activeAttemptId != attemptId) return@launch
+                            val idx = turns.indexOfFirst { it.id == turnIdKey }
+                            if (idx >= 0) {
+                                turns[idx] = turns[idx].copy(toolStatus = label)
+                            }
+                        }
+                    },
+                    onStream = { raw ->
+                        val (preview, isThinking) = streamingPreview(raw)
+                        model.library.scope.launch {
+                            if (activeAttemptId != attemptId) return@launch
+                            val idx = turns.indexOfFirst { it.id == turnIdKey }
+                            if (idx >= 0 && turns[idx].answer == null && !turns[idx].incomplete) {
                                 val cur = turns[idx]
                                 val nextStreaming = if (preview.isNotEmpty()) preview else cur.streaming
-                                if (cur.thinking != isThinking || cur.streaming != nextStreaming) {
-                                    turns[idx] = cur.copy(thinking = isThinking, streaming = nextStreaming)
+                                val nextTool = if (preview.isNotEmpty()) null else cur.toolStatus
+                                if (cur.thinking != isThinking || cur.streaming != nextStreaming || cur.toolStatus != nextTool) {
+                                    turns[idx] = cur.copy(thinking = isThinking, streaming = nextStreaming, toolStatus = nextTool)
                                 }
                             }
                         }
                     },
-                    onUsage = { inTok, outTok, cachedTok, est ->
-                        capturedIn = inTok
-                        capturedOut = outTok
-                        capturedCached = cachedTok
-                        capturedEstimated = est
-                        hasUsage = true
-                    },
                 )
-                val (text, next) = split(rawReply)
-                val notYet = scope == Scope.Read && text.startsWith("没读到")
-                val used = citations(text).toSet()
-                val sources = excerpts.withIndex().filter { (it.index + 1) in used }.associate { (n, e) ->
-                    val later = scope == Scope.Whole && (e.section > here.section.toInt() || (e.section == here.section.toInt() && e.sentence > here.sentence.toInt() + 8))
-                    (n + 1) to Source(e.section, e.sentence, model.estimatedPage(e.section, e.sentence), later)
+                if (activeAttemptId != attemptId) return@launch
+                activeTurnId = null
+                activeAttemptId = null
+                val idx = turns.indexOfFirst { it.id == turnIdKey }
+                if (idx >= 0) {
+                    turns[idx] = turns[idx].copy(streaming = null, thinking = false, toolStatus = null, answer = outcome)
                 }
-                val ctxInfo = ContextInfo(
-                    scope = scope.name.lowercase(),
-                    queryKind = kind.name.lowercase(),
-                    excerptCount = sentExcerpts.size,
-                    excerptChars = excerptChars,
-                    quoteChars = quote?.length ?: 0,
-                    historyTurns = earlier.size,
-                    hasGlobalPrompt = globalPrompt.isNotEmpty(),
-                    inputTokens = if (hasUsage) capturedIn else app.yuyue.companion.Companion.estimateTokens(system + prompt),
-                    cachedTokens = if (hasUsage) capturedCached else 0,
-                    outputTokens = if (hasUsage) capturedOut else app.yuyue.companion.Companion.estimateTokens(rawReply),
-                    estimated = if (hasUsage) capturedEstimated else true,
-                    excerpts = sentExcerpts,
-                    fromLocalCache = false,
-                )
-                val answer = Answer(text, sources, config.label, notYet, if (notYet || next.isEmpty()) null else next, ctxInfo)
-                val idx = turns.indexOfFirst { it.id == turnId }
-                if (idx >= 0) turns[idx] = turns[idx].copy(streaming = null, thinking = false, answer = answer)
-                store(cacheKey, answer)
-            } catch (e: kotlinx.coroutines.CancellationException) {
+                refreshCoverageSummary()
+            } catch (e: CancellationException) {
+                val idx = turns.indexOfFirst { it.id == turnIdKey }
+                if (activeAttemptId == attemptId && idx >= 0) {
+                    activeAttemptId = null
+                    activeTurnId = null
+                    turns[idx] = turns[idx].copy(incomplete = true, streaming = null, thinking = false, toolStatus = null)
+                }
                 throw e
             } catch (e: Exception) {
-                val idx = turns.indexOfFirst { it.id == turnId }
-                if (idx >= 0) turns[idx] = turns[idx].copy(streaming = null, thinking = false, failed = app.yuyue.companion.Companion.message(e))
+                if (activeAttemptId != attemptId) return@launch
+                activeTurnId?.let { tid -> runCatching { core.companionCancelTurn(tid) } }
+                activeTurnId = null
+                activeAttemptId = null
+                val idx = turns.indexOfFirst { it.id == turnIdKey }
+                if (idx >= 0) {
+                    turns[idx] = turns[idx].copy(
+                        streaming = null,
+                        thinking = false,
+                        toolStatus = null,
+                        failed = app.yuyue.companion.Companion.message(e),
+                    )
+                }
             }
         }
     }
 
-    /** 出处: the page goes there and the sentence is washed in the accent. */
-    fun show(s: Source) {
+    /** Preview verified evidence first; user taps "到原文" (`jumpToSource`) to jump without advancing coverage. */
+    fun preview(s: Source) {
+        previewingSource = s
+    }
+
+    /** Jumps to a verified source span without advancing coverage and saves a return spot. */
+    fun jumpToSource(s: Source) {
         shown = s
-        model.jump(s.section, s.sentence)
-        model.pager.setSource(Position(s.section.toUInt(), s.sentence.toUInt()))
+        val position = Position(s.section.coerceAtLeast(0).toUInt(), s.sentence.coerceAtLeast(0).toUInt())
+        model.jumpToCompanionSource(position, s.toTextSpan())
+    }
+
+    /** 出处: opens preview if full quote text is available, otherwise jumps directly. */
+    fun show(s: Source) {
+        if (!s.quoteText.isNullOrEmpty()) {
+            previewingSource = s
+        } else {
+            jumpToSource(s)
+        }
     }
 
     data class MessagePick(val turnID: String, val role: Role) {
@@ -326,7 +552,6 @@ class BookCompanion(private val model: ReaderModel) {
         if (index < 0) return
         val turn = turns[index]
         val answer = turn.answer ?: return
-        if (answer.notYet) return
         turn.savedMarkID?.let { savedId ->
             model.marks.firstOrNull { it.id == savedId }?.let { existing ->
                 model.jump(existing.section.toInt(), existing.start.sentence.toInt())
@@ -357,7 +582,7 @@ class BookCompanion(private val model: ReaderModel) {
         val anchor = pickedTurns.mapNotNull { it.anchor }.firstOrNull { it.markID != null }
             ?: pickedTurns.mapNotNull { it.anchor }.firstOrNull()
         val firstCited = pickedTurns.firstNotNullOfOrNull { t ->
-            val a = t.answer?.takeIf { !it.notYet } ?: return@firstNotNullOfOrNull null
+            val a = t.answer ?: return@firstNotNullOfOrNull null
             a.sources.keys.minOrNull()?.let { a.sources[it] }
         }
         val answerTurnIDs = pickedTurns.mapNotNull { t ->
@@ -489,255 +714,375 @@ class BookCompanion(private val model: ReaderModel) {
         }.onFailure { model.failure = Library.message(it) }.getOrDefault(false)
     }
 
-    // MARK: Finding the sentences
+    companion object {
+        const val CLOUD_DISCLOSED_KEY = "companion.cloudDisclosed.v1"
 
-    class Excerpt(val section: Int, val sentence: Int, val text: String)
-
-    /** Builds numbered passages `[1]…[K]` grounded in the book:
-     *  - `Chapter`: chunks the entire current chapter (within `upTo` when spoiler-free) sequentially.
-     *  - `Broad`: combines keyword hits with milestone passages across read sections and recent prose.
-     *  - `Focused`: top keyword matches plus the sentences around the current reading spot. */
-    private fun excerpts(
-        core: YuyueCore,
-        book: String,
-        question: String,
-        here: Position,
-        upTo: Position?,
-        kind: QueryKind,
-        chapterSections: IntRange,
-        bookStart: Int,
-    ): List<Excerpt> {
-        val words = mutableSetOf<String>()
-        val it = BreakIterator.getWordInstance(Locale.getDefault()).apply { setText(question) }
-        var start = it.first()
-        var end = it.next()
-        while (end != BreakIterator.DONE) {
-            val w = question.substring(start, end).lowercase()
-            val latin = w.all { c -> c.code < 128 }
-            if ((if (latin) w.length >= 3 else w.length >= 2) && w.any { c -> c.isLetterOrDigit() } && w !in stopWords) words += w
-            start = end
-            end = it.next()
-        }
-        val cache = mutableMapOf<Int, List<String>>()
-        fun text(section: Int) = cache.getOrPut(section) { runCatching { core.sentences(book, section.toUInt()) }.getOrDefault(emptyList()) }
-        fun allowed(section: Int, sentence: Int): Boolean {
-            val u = upTo ?: return true
-            return section < u.section.toInt() || (section == u.section.toInt() && sentence <= u.sentence.toInt() + 8)
+        fun currentUILang(): String = when (L10n.kind) {
+            L10n.Kind.En -> "en"
+            L10n.Kind.Hant -> "zh-Hant"
+            L10n.Kind.Hans -> "zh"
         }
 
-        // 1. Chapter-level context: sequential ~480-char passages across the current chapter.
-        if (kind == QueryKind.Chapter) {
-            val chapterChunks = ArrayList<Excerpt>()
-            for (sec in chapterSections) {
-                if (sec < 0) continue
-                if (upTo != null && sec > upTo.section.toInt()) break
-                val all = text(sec)
-                if (all.isEmpty()) continue
-                val limit = if (upTo != null && sec == upTo.section.toInt()) minOf(all.size, upTo.sentence.toInt() + 9) else all.size
-                var idx = 0
-                while (idx < limit) {
-                    val startSent = idx
-                    val parts = ArrayList<String>()
-                    var chars = 0
-                    while (idx < limit && (chars < 480 || parts.isEmpty())) {
-                        val s = all[idx].trim().replace("\n", " ")
-                        if (s.isNotEmpty()) {
-                            parts += s
-                            chars += s.length
+        /** Reusable, deterministic turn execution loop shared by runtime UI and fake-provider tests. */
+        suspend fun executeTurn(
+            core: YuyueCore,
+            config: CompanionConfig,
+            makeRequest: (CompanionCapability) -> CompanionTurnRequest,
+            initialCapability: CompanionCapability,
+            estimatePage: (Int, Int) -> Int?,
+            here: Position,
+            transport: CompanionChatTurnTransport? = null,
+            onPlan: ((CompanionTurnPlan) -> Unit)? = null,
+            onToolStatus: ((String?) -> Unit)? = null,
+            onStream: ((String) -> Unit)? = null,
+        ): Answer {
+            var capability = initialCapability
+            var downgradedOnce = false
+
+            while (true) {
+                val request = makeRequest(capability)
+                val usageSource = if (request.actionKind == "recap") CompanionUsage.Source.Recap else CompanionUsage.Source.Chat
+                val plan = withContext(Dispatchers.IO) { core.companionBeginTurn(request) }
+                onPlan?.invoke(plan)
+
+                if (plan.route == CompanionRoute.NEED_CLARIFICATION) {
+                    val text = plan.clarificationPrompt ?: t("请先划选想问的句子，或直接说出词句、人名。")
+                    withContext(Dispatchers.IO) { runCatching { core.companionFinishTurn(plan.turnId) } }
+                    return Answer(
+                        text = text,
+                        sources = emptyMap(),
+                        label = config.label,
+                        next = null,
+                        context = ContextInfo(
+                            scope = plan.scopeLabel,
+                            queryKind = "clarify",
+                            excerptCount = 0,
+                            excerptChars = 0,
+                            quoteChars = 0,
+                            historyTurns = plan.historyMessages.size / 2,
+                            hasGlobalPrompt = false,
+                            inputTokens = 0,
+                            cachedTokens = 0,
+                            outputTokens = 0,
+                            estimated = false,
+                            excerpts = emptyList(),
+                            coveredRanges = plan.coveredRangesSummary,
+                            toolCallsUsed = 0,
+                            coverageNote = plan.coverageNote,
+                            strictTextOnly = plan.strictTextOnly,
+                        ),
+                        offerWholeOnce = false,
+                        coverageNote = plan.coverageNote,
+                        strictTextOnly = plan.strictTextOnly,
+                    )
+                }
+
+                val messages = ArrayList<CompanionChatMessage>()
+                messages += CompanionChatMessage(CompanionChatMessage.Role.System, plan.systemPrompt)
+                for (h in plan.historyMessages) {
+                    val role = if (h.role == "assistant") CompanionChatMessage.Role.Assistant else CompanionChatMessage.Role.User
+                    messages += CompanionChatMessage(role, h.content)
+                }
+                messages += CompanionChatMessage(CompanionChatMessage.Role.User, plan.userPrompt)
+
+                var totalIn = 0
+                var totalOut = 0
+                var totalCached = 0
+                var anyEstimated = false
+                var finalRawText = ""
+                var didDowngrade = false
+
+                try {
+                    val maxRounds = if (plan.tools.isEmpty()) 1 else maxOf(1, plan.maxToolRounds.toInt()) + 1
+                    val filteredStream: ((String) -> Unit)? = when {
+                        onStream == null -> null
+                        plan.presentationMode == CompanionPresentationMode.STREAM_DIRECT -> { partial ->
+                            if (runCatching { core.companionPreflightTurn(plan.turnId, false).allowed }.getOrDefault(false)) {
+                                onStream.invoke(partial)
+                            }
                         }
-                        idx++
-                    }
-                    if (parts.isNotEmpty()) {
-                        chapterChunks += Excerpt(sec, startSent, parts.joinToString(" ").take(540))
-                    }
-                }
-            }
-            if (chapterChunks.isNotEmpty()) {
-                val maxChunks = 24
-                if (chapterChunks.size <= maxChunks) return chapterChunks
-                val chosen = sortedSetOf(0, chapterChunks.lastIndex)
-                val hereSec = here.section.toInt()
-                val hereSent = here.sentence.toInt()
-                val nearIdx = chapterChunks.indexOfLast { it.section < hereSec || (it.section == hereSec && it.sentence <= hereSent) }
-                if (nearIdx >= 0) chosen += nearIdx
-                if (words.isNotEmpty()) {
-                    for ((ci, chunk) in chapterChunks.withIndex()) {
-                        if (chosen.size >= maxChunks / 2) break
-                        val lower = chunk.text.lowercase()
-                        if (words.any { lower.contains(it) }) chosen += ci
-                    }
-                }
-                val step = (chapterChunks.size - 1).toDouble() / (maxChunks - 1).toDouble()
-                for (k in 0 until maxChunks) {
-                    if (chosen.size >= maxChunks) break
-                    chosen += minOf(chapterChunks.lastIndex, (k * step).roundToInt())
-                }
-                return chosen.take(maxChunks).map { chapterChunks[it] }
-            }
-        }
-
-        // 2. Keyword search + broad/focused context.
-        val score = mutableMapOf<String, Triple<Int, Int, Int>>()
-        for (w in words) {
-            for (h in runCatching { core.searchBook(book, w) }.getOrDefault(emptyList())) {
-                val s = h.section.toInt()
-                val n = h.sentence.toInt()
-                if (!allowed(s, n)) continue
-                val key = "$s/$n"
-                score[key] = Triple((score[key]?.first ?: 0) + 1, s, n)
-            }
-        }
-        val picked = mutableListOf<Pair<Int, Int>>()
-        for ((_, s, n) in score.values.sortedWith(compareByDescending<Triple<Int, Int, Int>> { it.first }.thenByDescending { it.second }.thenByDescending { it.third })) {
-            if (picked.size >= 10) break
-            if (picked.any { it.first == s && abs(it.second - n) <= 2 }) continue
-            picked += s to n
-        }
-
-        val anchorPos = upTo ?: here
-        val anchorSec = anchorPos.section.toInt()
-        val recentSpan = if (kind == QueryKind.Broad) 20 else 12
-        val last = anchorPos.sentence.toInt() + 3
-        var s = last
-        while (s >= maxOf(0, last - recentSpan)) {
-            if (s < text(anchorSec).size && picked.none { it.first == anchorSec && abs(it.second - s) <= 2 }) picked += anchorSec to s
-            s -= 4
-        }
-
-        if (kind == QueryKind.Broad && picked.size < 16) {
-            val maxSec = anchorSec
-            val minSec = maxOf(0, minOf(bookStart, maxSec))
-            if (maxSec >= minSec) {
-                val totalSecs = maxSec - minSec + 1
-                val strideSec = maxOf(1, totalSecs / 8)
-                var sec = minSec
-                while (sec <= maxSec && picked.size < 16) {
-                    val all = text(sec)
-                    if (all.isNotEmpty()) {
-                        val cap = if (upTo != null && sec == anchorSec) minOf(all.size, anchorPos.sentence.toInt() + 1) else all.size
-                        for (probe in listOf(0, cap / 2)) {
-                            if (probe in 0 until cap && picked.size < 16 && picked.none { it.first == sec && abs(it.second - probe) <= 3 }) {
-                                picked += sec to probe
+                        plan.presentationMode == CompanionPresentationMode.CONSERVATIVE_SPOILER_GUARD -> null
+                        else -> { partial ->
+                            val cut = partial.lastIndexOf("\n\n")
+                            if (cut > 0) {
+                                val completed = partial.substring(0, cut + 2)
+                                val check = runCatching { core.companionValidateSegment(plan.turnId, completed) }.getOrNull()
+                                if (check != null && !check.hasInvalidCitation) {
+                                    onStream.invoke(check.safeText)
+                                }
                             }
                         }
                     }
-                    sec += strideSec
-                }
-            }
-        }
 
-        val charLimit = if (kind == QueryKind.Broad) 360 else 280
-        val tailOffset = if (kind == QueryKind.Broad) 3 else 2
-        return picked.sortedWith(compareBy({ it.first }, { it.second })).mapNotNull { (section, sentence) ->
-            val all = text(section)
-            if (sentence !in all.indices) return@mapNotNull null
-            val joined = all.subList(maxOf(0, sentence - 1), minOf(all.size, sentence + tailOffset)).joinToString(" ") { it.trim() }.replace("\n", " ")
-            Excerpt(section, sentence, joined.take(charLimit))
-        }
-    }
+                    for (round in 0 until maxRounds) {
+                        coroutineContext.ensureActive()
+                        val preflight = withContext(Dispatchers.IO) {
+                            core.companionPreflightTurn(plan.turnId, consumeGeneration = true)
+                        }
+                        if (!preflight.allowed) {
+                            if (preflight.reason == "generation_limit_reached") break
+                            throw CancellationException("Turn preflight rejected: ${preflight.reason}")
+                        }
+                        val isFinalForcedRound = plan.tools.isNotEmpty() && round == maxRounds - 1
+                        val roundTools = if (isFinalForcedRound) emptyList() else plan.tools
+                        val streamHandler: ((String) -> Unit)? = if (roundTools.isEmpty()) {
+                            filteredStream
+                        } else {
+                            { partial -> if (partial.isNotEmpty()) filteredStream?.invoke(partial) }
+                        }
 
-    // MARK: Kept answers
-
-    /** 按"书 + 章节"缓存: the same question at the same place costs nothing the second time. */
-    private val file: File get() = File(model.library.dataDir, "companion/${model.bookID}.json")
-
-    private fun cache(): Map<String, Answer> = runCatching {
-        val j = JSONObject(file.readText())
-        j.keys().asSequence().associateWith { k ->
-            val a = j.getJSONObject(k)
-            val src = a.optJSONObject("sources") ?: JSONObject()
-            val ctxObj = a.optJSONObject("context")
-            val ctx = ctxObj?.let { c ->
-                val exArr = c.optJSONArray("excerpts")
-                val exList = if (exArr != null) {
-                    (0 until exArr.length()).mapNotNull { i ->
-                        val o = exArr.optJSONObject(i) ?: return@mapNotNull null
-                        SentExcerpt(
-                            index = o.optInt("index", i + 1),
-                            section = o.optInt("section", 0),
-                            sentence = o.optInt("sentence", 0),
-                            page = if (o.has("page") && !o.isNull("page")) o.optInt("page") else null,
-                            chapter = o.optString("chapter", "").takeIf { it.isNotEmpty() },
-                            text = o.optString("text", ""),
-                            later = o.optBoolean("later", false),
+                        val step = app.yuyue.companion.Companion.chatTurn(
+                            config = config,
+                            messages = messages,
+                            tools = roundTools,
+                            maxTokens = plan.maxOutputTokens.toInt(),
+                            source = usageSource,
+                            idleTimeoutMs = plan.idleTimeoutMs.toLong(),
+                            totalTimeoutMs = plan.totalTimeoutMs.toLong(),
+                            transport = transport,
+                            onStream = streamHandler,
                         )
+                        totalIn += step.inputTokens
+                        totalOut += step.outputTokens
+                        totalCached += step.cachedTokens
+                        if (step.estimated) anyEstimated = true
+
+                        if (step.toolCalls.isEmpty() || isFinalForcedRound) {
+                            finalRawText = step.text
+                            break
+                        }
+
+                        messages += CompanionChatMessage(
+                            role = CompanionChatMessage.Role.Assistant,
+                            content = step.text,
+                            toolCalls = step.toolCalls,
+                        )
+                        var budgetExhausted = false
+                        var protocolError = false
+                        for (call in step.toolCalls) {
+                            coroutineContext.ensureActive()
+                            val toolRes = withContext(Dispatchers.IO) {
+                                core.companionRunTool(plan.turnId, call.callId, call.name, call.argumentsJson)
+                            }
+                            if (toolRes.statusLabel.isNotEmpty()) {
+                                onToolStatus?.invoke(toolRes.statusLabel)
+                            }
+                            if (toolRes.status == CompanionToolStatus.CANCELLED) {
+                                throw CancellationException("Turn cancelled")
+                            }
+                            if (toolRes.status == CompanionToolStatus.PROTOCOL_ERROR) {
+                                protocolError = true
+                                break
+                            }
+                            if (toolRes.budgetExhausted) budgetExhausted = true
+                            messages += CompanionChatMessage(
+                                role = CompanionChatMessage.Role.Tool,
+                                content = toolRes.resultJson,
+                                toolCallId = call.callId,
+                                toolName = call.name,
+                            )
+                        }
+                        onToolStatus?.invoke(null)
+                        if (protocolError || budgetExhausted) {
+                            val finalPf = withContext(Dispatchers.IO) {
+                                core.companionPreflightTurn(plan.turnId, consumeGeneration = true)
+                            }
+                            if (!finalPf.allowed) break
+                            val finalStep = app.yuyue.companion.Companion.chatTurn(
+                                config = config,
+                                messages = messages,
+                                tools = emptyList(),
+                                maxTokens = plan.maxOutputTokens.toInt(),
+                                source = usageSource,
+                                idleTimeoutMs = plan.idleTimeoutMs.toLong(),
+                                totalTimeoutMs = plan.totalTimeoutMs.toLong(),
+                                transport = transport,
+                                onStream = filteredStream,
+                            )
+                            totalIn += finalStep.inputTokens
+                            totalOut += finalStep.outputTokens
+                            totalCached += finalStep.cachedTokens
+                            if (finalStep.estimated) anyEstimated = true
+                            finalRawText = finalStep.text
+                            break
+                        }
                     }
-                } else emptyList()
-                ContextInfo(
-                    scope = c.optString("scope", "read"),
-                    queryKind = c.optString("queryKind", "focused"),
-                    excerptCount = c.optInt("excerptCount", exList.size),
-                    excerptChars = c.optInt("excerptChars", 0),
-                    quoteChars = c.optInt("quoteChars", 0),
-                    historyTurns = c.optInt("historyTurns", 0),
-                    hasGlobalPrompt = c.optBoolean("hasGlobalPrompt", false),
-                    inputTokens = c.optInt("inputTokens", 0),
-                    cachedTokens = c.optInt("cachedTokens", 0),
-                    outputTokens = c.optInt("outputTokens", 0),
-                    estimated = c.optBoolean("estimated", false),
-                    excerpts = exList,
-                    fromLocalCache = false,
+                } catch (_: ToolsUnsupportedException) {
+                    if (!downgradedOnce && capability == CompanionCapability.TOOL_CALLING) {
+                        CompanionToolCapabilityStore.markUnsupported(config)
+                        withContext(Dispatchers.IO) { runCatching { core.companionCancelTurn(plan.turnId) } }
+                        capability = CompanionCapability.PLAIN_TEXT
+                        downgradedOnce = true
+                        didDowngrade = true
+                    } else {
+                        withContext(Dispatchers.IO) { runCatching { core.companionCancelTurn(plan.turnId) } }
+                        throw CompanionError(t("当前模型不支持工具调用"))
+                    }
+                } catch (e: CancellationException) {
+                    withContext(Dispatchers.IO) { runCatching { core.companionCancelTurn(plan.turnId) } }
+                    throw e
+                } catch (e: Exception) {
+                    withContext(Dispatchers.IO) { runCatching { core.companionCancelTurn(plan.turnId) } }
+                    throw e
+                }
+
+                if (didDowngrade) continue
+
+                var validated = withContext(Dispatchers.IO) { core.companionValidateAnswer(plan.turnId, finalRawText) }
+                val repairPrompt = validated.repairPrompt
+                if (validated.needsRepair && repairPrompt != null) {
+                    coroutineContext.ensureActive()
+                    val repairPf = withContext(Dispatchers.IO) {
+                        core.companionPreflightTurn(plan.turnId, consumeGeneration = true)
+                    }
+                    if (repairPf.allowed) {
+                        messages += CompanionChatMessage(CompanionChatMessage.Role.Assistant, finalRawText)
+                        messages += CompanionChatMessage(CompanionChatMessage.Role.User, repairPrompt)
+                        val repaired = runCatching {
+                            app.yuyue.companion.Companion.chatTurn(
+                                config = config,
+                                messages = messages,
+                                tools = emptyList(),
+                                maxTokens = plan.maxOutputTokens.toInt(),
+                                source = usageSource,
+                                idleTimeoutMs = plan.idleTimeoutMs.toLong(),
+                                totalTimeoutMs = plan.totalTimeoutMs.toLong(),
+                                transport = transport,
+                                onStream = null,
+                            )
+                        }.getOrNull()
+                        if (repaired != null) {
+                            totalIn += repaired.inputTokens
+                            totalOut += repaired.outputTokens
+                            totalCached += repaired.cachedTokens
+                            if (repaired.estimated) anyEstimated = true
+                            validated = withContext(Dispatchers.IO) { core.companionValidateAnswer(plan.turnId, repaired.text) }
+                        }
+                    }
+                }
+
+                val report = withContext(Dispatchers.IO) { core.companionFinishTurn(plan.turnId) }
+                val isWhole = plan.effectiveScope != CompanionScope.READ_ONLY
+
+                val sourcesMap = LinkedHashMap<Int, Source>()
+                for (ev in validated.citedEvidence) {
+                    val idx = evidenceNumber(ev.evidenceId) ?: continue
+                    val sec = ev.span.section.toInt()
+                    val sent = ev.span.start.sentence.toInt()
+                    val later = isWhole && (ev.span.section > here.section || (ev.span.section == here.section && ev.span.start.sentence > here.sentence))
+                    sourcesMap[idx] = Source(
+                        section = sec,
+                        sentence = sent,
+                        page = estimatePage(sec, sent),
+                        later = later,
+                        evidenceId = ev.evidenceId,
+                        startSentence = ev.span.start.sentence.toInt(),
+                        startOffset = ev.span.start.offset.toInt(),
+                        endSentence = ev.span.end.sentence.toInt(),
+                        endOffset = ev.span.end.offset.toInt(),
+                        sectionLabel = ev.sectionLabel,
+                        quoteText = ev.text,
+                    )
+                }
+
+                val sentExcerpts = report.evidence.mapIndexed { idx, ev ->
+                    val sec = ev.span.section.toInt()
+                    val sent = ev.span.start.sentence.toInt()
+                    val later = isWhole && (ev.span.section > here.section || (ev.span.section == here.section && ev.span.start.sentence > here.sentence))
+                    SentExcerpt(
+                        index = idx + 1,
+                        section = sec,
+                        sentence = sent,
+                        page = estimatePage(sec, sent),
+                        chapter = ev.sectionLabel,
+                        text = ev.text,
+                        later = later,
+                    )
+                }
+
+                val ctx = ContextInfo(
+                    scope = plan.scopeLabel,
+                    queryKind = routeTag(plan.route),
+                    excerptCount = sentExcerpts.size,
+                    excerptChars = report.charsRead.toInt(),
+                    quoteChars = 0,
+                    historyTurns = plan.historyMessages.size / 2,
+                    hasGlobalPrompt = CompanionPrompts.globalPrompt.trim().isNotEmpty(),
+                    inputTokens = totalIn,
+                    cachedTokens = totalCached,
+                    outputTokens = totalOut,
+                    estimated = anyEstimated,
+                    excerpts = sentExcerpts,
+                    coveredRanges = plan.coveredRangesSummary,
+                    toolCallsUsed = report.toolCallsUsed.toInt(),
+                    coverageNote = report.coverageNote,
+                    strictTextOnly = plan.strictTextOnly,
+                )
+
+                return Answer(
+                    text = validated.cleanText,
+                    sources = sourcesMap,
+                    label = config.label,
+                    next = validated.followUps.ifEmpty { null },
+                    context = ctx,
+                    offerWholeOnce = validated.offerWholeOnce,
+                    coverageNote = report.coverageNote,
+                    strictTextOnly = plan.strictTextOnly,
                 )
             }
-            Answer(
-                a.getString("text"),
-                src.keys().asSequence().associate { n ->
-                    val s = src.getJSONObject(n)
-                    n.toInt() to Source(s.getInt("section"), s.getInt("sentence"), if (s.has("page")) s.getInt("page") else null, s.optBoolean("later"))
-                },
-                a.optString("label"), a.optBoolean("notYet"),
-                a.optJSONArray("next")?.let { arr -> (0 until arr.length()).map { arr.getString(it) } },
-                ctx,
-            )
         }
-    }.getOrDefault(emptyMap())
 
-    private fun store(key: String, a: Answer) {
-        val all = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
-        val src = JSONObject()
-        for ((n, s) in a.sources) src.put("$n", JSONObject().put("section", s.section).put("sentence", s.sentence).put("later", s.later).apply { s.page?.let { put("page", it) } })
-        val entry = JSONObject().put("text", a.text).put("sources", src).put("label", a.label).put("notYet", a.notYet).apply {
-            a.next?.let { put("next", JSONArray(it)) }
-            a.context?.let { c ->
-                val exArr = JSONArray()
-                for (ex in c.excerpts) {
-                    exArr.put(JSONObject()
-                        .put("index", ex.index)
-                        .put("section", ex.section)
-                        .put("sentence", ex.sentence)
-                        .put("text", ex.text)
-                        .put("later", ex.later)
-                        .apply {
-                            ex.page?.let { put("page", it) }
-                            ex.chapter?.let { put("chapter", it) }
-                        })
-                }
-                put("context", JSONObject()
-                    .put("scope", c.scope)
-                    .put("queryKind", c.queryKind)
-                    .put("excerptCount", c.excerptCount)
-                    .put("excerptChars", c.excerptChars)
-                    .put("quoteChars", c.quoteChars)
-                    .put("historyTurns", c.historyTurns)
-                    .put("hasGlobalPrompt", c.hasGlobalPrompt)
-                    .put("inputTokens", c.inputTokens)
-                    .put("cachedTokens", c.cachedTokens)
-                    .put("outputTokens", c.outputTokens)
-                    .put("estimated", c.estimated)
-                    .put("excerpts", exArr))
+        private fun coreScope(scope: Scope): CompanionScope = when (scope) {
+            Scope.Read -> CompanionScope.READ_ONLY
+            Scope.WholeOnce -> CompanionScope.WHOLE_ONCE
+            Scope.Whole -> CompanionScope.WHOLE_BOOK
+        }
+
+        private fun actionTag(action: CompanionCommand.Action): String? = when (action) {
+            CompanionCommand.Action.Recap -> "recap"
+            CompanionCommand.Action.Chapter -> "chapter"
+            CompanionCommand.Action.Characters -> "characters"
+            CompanionCommand.Action.Explain -> "explain"
+            CompanionCommand.Action.Quote -> "quote"
+            CompanionCommand.Action.Quiz -> "quiz"
+            is CompanionCommand.Action.Custom -> "custom"
+            else -> null
+        }
+
+        private fun routeTag(route: CompanionRoute): String = when (route) {
+            CompanionRoute.DIRECT_SELECTION -> "direct"
+            CompanionRoute.CHAPTER_RECAP -> "chapter"
+            CompanionRoute.TOOL_LOOP -> "tool"
+            CompanionRoute.PLAIN_TEXT_GUIDED -> "plain"
+            CompanionRoute.NEED_CLARIFICATION -> "clarify"
+        }
+
+        private fun evidenceNumber(id: String): Int? =
+            if (id.startsWith("e", ignoreCase = true)) id.drop(1).toIntOrNull() else id.toIntOrNull()
+
+        private fun buildPriorSummaries(turns: List<Turn>): List<CompanionPriorTurn> =
+            turns.map { t ->
+                val completed = t.answer != null && !t.incomplete && t.failed == null
+                val citedSpans = t.answer?.sources?.values?.mapNotNull { it.toTextSpan() }.orEmpty()
+                val selSpan = t.anchor?.let { TextSpan(it.section, it.start, it.end) }
+                CompanionPriorTurn(
+                    turnId = t.turnId ?: t.id,
+                    scopeIsWhole = t.scope.isWhole,
+                    completed = completed,
+                    strictTextOnly = t.strictTextOnly,
+                    question = t.question,
+                    answer = t.answer?.text ?: "",
+                    selectionText = t.quote,
+                    selectionSpan = selSpan,
+                    citedSpans = citedSpans,
+                )
             }
-        }
-        all.put(key, entry)
-        file.parentFile?.mkdirs()
-        file.writeText(all.toString())
-    }
 
-    companion object {
         private val closedThinkRegex = Regex("""(?is)<think>.*?</think>""")
         private val openThinkRegex = Regex("""(?i)<think>""")
-        private val trailingBracketRegex = Regex("""\s*\[\d*$""")
-        private val citationStripRegex = Regex("""[ \t\u00A0]*\[\d+]""")
-        private val citationFindRegex = Regex("""\[(\d+)]""")
+        private val trailingBracketRegex = Regex("""\s*\[e?\d*$""", RegexOption.IGNORE_CASE)
+        private val citationStripRegex = Regex("""[ \t\u00A0]*\[e?\d+]""", RegexOption.IGNORE_CASE)
+        private val citationFindRegex = Regex("""\[e?(\d+)]""", RegexOption.IGNORE_CASE)
 
         /** Removes `<think>…</think>` blocks from reasoning models, reporting whether an unclosed `<think>` is still streaming. */
         fun stripThinking(raw: String): Pair<String, Boolean> {
@@ -750,18 +1095,16 @@ class BookCompanion(private val model: ReaderModel) {
         }
 
         /** Live preview string during SSE streaming: hides `<think>`, hides the trailing `接着问` line,
-         *  and trims an incomplete `[1` bracket at the very tail. */
-        fun streamingPreview(raw: String, hideNotYet: Boolean): Pair<String, Boolean> {
+         *  and trims an incomplete `[e1` or `[1` bracket at the very tail. */
+        fun streamingPreview(raw: String): Pair<String, Boolean> {
             val (cleaned, thinking) = stripThinking(raw)
             if (cleaned.isEmpty()) return "" to thinking
-            if (hideNotYet && cleaned.startsWith("没读到")) return "" to thinking
             val lines = cleaned.split("\n").toMutableList()
             val askIdx = lines.indexOfLast { "接着问" in it }
             if (askIdx >= 0) {
                 while (lines.size > askIdx) lines.removeAt(lines.lastIndex)
             }
-            var body = trailingBracketRegex.replace(lines.joinToString("\n"), "").trim()
-            if (hideNotYet && "没读到".startsWith(body)) body = ""
+            val body = trailingBracketRegex.replace(lines.joinToString("\n"), "").trim()
             return body to thinking
         }
 
@@ -776,7 +1119,7 @@ class BookCompanion(private val model: ReaderModel) {
         private val inlineCodeRegex = Regex("""`([^`\n]+)`""")
         private val strikeRegex = Regex("""~~(.+?)~~""")
         private val italicRegex = Regex("""(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)""")
-        private val prefixCiteRegex = Regex("""^\s?\[(\d+)]""")
+        private val prefixCiteRegex = Regex("""^\s?\[e?(\d+)]""", RegexOption.IGNORE_CASE)
 
         /** Strips `[n]` citation markers and raw Markdown syntax so an answer saved into 想法 or copied
          *  reads cleanly in notes & exports. */
@@ -925,7 +1268,7 @@ class BookCompanion(private val model: ReaderModel) {
             val hasQuestions = turns.any { MessagePick(it.id, MessagePick.Role.Question) in picks && it.question.trim().isNotEmpty() }
             val hasAnswers = turns.any { turn ->
                 MessagePick(turn.id, MessagePick.Role.Answer) in picks &&
-                    turn.answer?.takeIf { !it.notYet }?.let { noteText(it.text).isNotEmpty() } == true
+                    turn.answer?.let { noteText(it.text).isNotEmpty() } == true
             }
             val labelBoth = hasQuestions && hasAnswers
             val blocks = ArrayList<String>()
@@ -936,71 +1279,13 @@ class BookCompanion(private val model: ReaderModel) {
                     if (q.isNotEmpty()) lines += if (labelBoth) t("问：%@", q) else q
                 }
                 if (MessagePick(turn.id, MessagePick.Role.Answer) in picks) {
-                    val a = turn.answer?.takeIf { !it.notYet }?.let { noteText(it.text) }.orEmpty()
+                    val a = turn.answer?.let { noteText(it.text) }.orEmpty()
                     if (a.isNotEmpty()) lines += if (labelBoth) t("答：%@", a) else a
                 }
                 if (lines.isNotEmpty()) blocks += lines.joinToString("\n")
             }
             return blocks.joinToString("\n\n")
         }
-
-        /** The answer (with `<think>` blocks removed), and the 接着问 line taken off its end. */
-        fun split(reply: String): Pair<String, List<String>> {
-            val cleaned = stripThinking(reply).first
-            val lines = cleaned.split("\n").toMutableList()
-            val i = lines.indexOfLast { "接着问" in it }
-            if (i < 0) return cleaned to emptyList()
-            val line = lines.removeAt(i)
-            val asks = line.substringAfterLast("接着问").trim('：', ':', ' ', '*').split('｜', '|').map { it.trim() }.filter { it.isNotEmpty() }
-            return lines.joinToString("\n").trim() to asks.take(2)
-        }
-
-        fun citations(text: String): List<Int> = citationFindRegex.findAll(text).mapNotNull { it.groupValues[1].toIntOrNull() }.toList()
-
-        fun classify(question: String, action: CompanionCommand.Action? = null): QueryKind {
-            when (action) {
-                is CompanionCommand.Action.Chapter -> return QueryKind.Chapter
-                is CompanionCommand.Action.Recap,
-                is CompanionCommand.Action.Characters,
-                is CompanionCommand.Action.Quote,
-                is CompanionCommand.Action.Quiz -> return QueryKind.Broad
-                else -> {}
-            }
-            val lower = question.lowercase()
-            val chapterMarkers = listOf("这一章", "本章", "这章", "当前章", "这回", "本回", "这一回", "这一节", "本节", "this chapter", "current chapter")
-            if (chapterMarkers.any { it in lower }) return QueryKind.Chapter
-            val broadMarkers = listOf(
-                "前面发生", "前情", "目前为止", "主要人物", "人物关系", "出场人物",
-                "总结", "概括", "梳理", "大纲", "脉络", "主旨", "分析", "思考题", "考考我", "挑几句", "挑两三句",
-                "what happened", "so far", "main characters", "summarize", "summary", "outline", "analyze",
-            )
-            if (broadMarkers.any { it in lower }) return QueryKind.Broad
-            return QueryKind.Focused
-        }
-
-        fun chapterSections(detail: BookDetail?, section: Int): IntRange {
-            if (detail == null) return section..section
-            val total = maxOf(1, detail.sections.size)
-            val secU = section.coerceAtLeast(0).toUInt()
-            val toc = detail.toc
-            val entry = toc.lastOrNull { it.section <= secU } ?: toc.firstOrNull { it.section == secU }
-            if (entry != null) {
-                val start = entry.section.toInt()
-                val end = toc.firstOrNull { it.section > entry.section }?.section?.toInt() ?: total
-                return start until maxOf(start + 1, end)
-            }
-            val cur = section.coerceIn(0, total - 1)
-            return cur..cur
-        }
-
-        private val stopWords = setOf(
-            "什么", "为什么", "怎么", "怎么样", "怎样", "如何", "哪里", "哪儿", "哪个", "谁", "是不是", "有没有",
-            "这个", "那个", "这些", "那些", "这里", "那里", "这本书", "本书", "这本", "这章", "这一章", "一章",
-            "意思", "后来", "之后", "以后", "现在", "时候", "为何", "是否", "可以", "能不能", "一个", "一下",
-            "他们", "她们", "我们", "你们", "自己", "就是", "还是", "但是", "因为", "所以", "然后", "发生",
-            "总结", "概括", "梳理", "讲了", "主要", "内容", "目前", "为止", "前面", "人物", "关系", "出场",
-            "the", "and", "what", "why", "how", "who", "does", "did", "this", "that", "with", "about",
-        )
     }
 }
 
@@ -1087,16 +1372,6 @@ object CompanionPrompts {
             app.yuyue.design.Prefs.set(GLOBAL_PROMPT_KEY, value.trim().take(MAX_LENGTH))
             version++
         }
-
-    /** Deterministic FNV-1a 64-bit hex digest matching Apple & Windows cache keys. */
-    fun globalPromptHash(text: String): String {
-        var hash = 0xcbf29ce484222325uL
-        for (b in text.toByteArray(Charsets.UTF_8)) {
-            hash = hash xor (b.toUByte().toULong())
-            hash *= 0x100000001b3uL
-        }
-        return hash.toString(16).padStart(16, '0')
-    }
 
     var selectionAction: String
         get() = if (!app.yuyue.design.Prefs.isReady) "" else app.yuyue.design.Prefs.string(SELECTION_ACTION_KEY, "")

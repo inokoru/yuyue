@@ -110,6 +110,18 @@ public sealed class ReaderMessage
     [JsonPropertyName("dragging")]
     public bool? Dragging { get; set; }
 
+    [JsonPropertyName("layoutGeneration")]
+    public int? LayoutGeneration { get; set; }
+
+    [JsonPropertyName("confirmed")]
+    public bool? Confirmed { get; set; }
+
+    [JsonPropertyName("spans")]
+    public ReaderVisibleSpan[]? Spans { get; set; }
+
+    [JsonPropertyName("action")]
+    public string? Action { get; set; }
+
     public static ReaderMessage? Parse(string json)
     {
         try
@@ -144,6 +156,15 @@ public sealed class ReaderPoint
 
     [JsonPropertyName("o")]
     public int O { get; set; }
+}
+
+public sealed class ReaderVisibleSpan
+{
+    [JsonPropertyName("start")]
+    public ReaderPoint Start { get; set; } = new();
+
+    [JsonPropertyName("end")]
+    public ReaderPoint End { get; set; } = new();
 }
 
 public sealed class ReaderRect

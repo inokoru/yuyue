@@ -17,6 +17,8 @@ struct PhoneCompanion: View {
     @State private var previewMerged = false
     @State private var expandedPrompts: Set<UUID> = []
     @State private var expandedContexts: Set<UUID> = []
+    @State private var expandedWholeTurns: Set<UUID> = []
+    @State private var scopeDetailOpen = false
     /// Measured height of the bottom composer block (including its vertical padding)
     /// so the slash menu floats just above it without competing
     /// with `chat` for VStack height when the keyboard is open.
@@ -46,7 +48,7 @@ struct PhoneCompanion: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                mode.padding(.horizontal, 16).padding(.top, 4)
+                mode.padding(.horizontal, 16).padding(.top, 8)
                 chat
                 if pickingThought {
                     pickBar
@@ -99,7 +101,10 @@ struct PhoneCompanion: View {
                         }
                     } else {
                         Menu {
-                            Button("多选存为想法", systemImage: "checklist") { enterPicking() }.disabled(companion.turns.isEmpty)
+                            Button("多选存为想法", systemImage: "checklist") {
+                                enterPicking()
+                            }
+                            .disabled(companion.turns.isEmpty)
                             Divider()
                             Button("清空对话", systemImage: "trash") { companion.clear() }.disabled(companion.turns.isEmpty)
                             Button("书伴设置", systemImage: "gearshape") { settings = true }
@@ -150,27 +155,208 @@ struct PhoneCompanion: View {
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
             focus.tick &+= 1
         }
+        .onAppear {
+            companion.refreshCoverageSummary()
+        }
         .onDisappear { model.pager.setSource(nil) }
     }
 
     private var mode: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Picker("", selection: Bindable(companion).scope) {
-                Text("仅限已读").tag(BookCompanion.Scope.read)
-                Text("全书范围").tag(BookCompanion.Scope.whole)
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            Text(companion.scope == .read
-                 ? readUpTo + String(localized: "，按关键词抽少量片段，不涉及后续情节")
-                 : String(localized: "全书检索最相关片段（不发整本书），可能含后续剧透"))
-                .font(.yy(size: 12)).foregroundStyle(YYColor.t3).padding(.horizontal, 2)
+        let summary = companion.coverageSummary
+        let scopeTitle: String = switch companion.scope {
+        case .read:
+            summary?.scopeLabel ?? String(localized: "仅限已读")
+        case .wholeOnce:
+            String(localized: "这次查全书 · 可能剧透")
+        case .whole:
+            String(localized: "全书 · 本书总是查全书")
         }
-    }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Menu {
+                    Button {
+                        companion.selectScope(.read)
+                    } label: {
+                        Label(String(localized: "仅限已读"), systemImage: companion.scope == .read ? "checkmark" : "book.closed")
+                    }
+                    Button {
+                        companion.selectScope(.wholeOnce)
+                    } label: {
+                        Label(String(localized: "这次查全书（可能剧透）"), systemImage: companion.scope == .wholeOnce ? "checkmark" : "sparkles")
+                    }
+                    Button {
+                        companion.selectScope(.whole)
+                    } label: {
+                        Label(String(localized: "本书总是查全书（可能剧透）"), systemImage: companion.scope == .whole ? "checkmark" : "book")
+                    }
+                    if companion.scope == .read, let sum = summary, sum.coveredSections > 0 {
+                        Divider()
+                        Button(role: .destructive) {
+                            companion.clearReadCoverage()
+                        } label: {
+                            Label(String(localized: "清除已读范围"), systemImage: "arrow.counterclockwise")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: companion.scope.isWhole ? "book" : "shield.lefthalf.filled")
+                            .font(.yy(size: 12, weight: .semibold))
+                            .foregroundStyle(companion.scope.isWhole ? YYColor.warn : tint.accent)
+                        Text(scopeTitle)
+                            .font(.yy(size: 12.5, weight: .semibold))
+                            .foregroundStyle(YYColor.t1)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Image(systemName: "chevron.down")
+                            .font(.yy(size: 10, weight: .semibold))
+                            .foregroundStyle(YYColor.t3)
+                    }
+                    .padding(.horizontal, 11)
+                    .frame(height: 32)
+                    .background(companion.scope.isWhole ? YYColor.warn.opacity(0.12) : YYColor.inset, in: .capsule)
+                    .overlay(Capsule().strokeBorder(companion.scope.isWhole ? YYColor.warn.opacity(0.35) : YYColor.line, lineWidth: 0.5))
+                }
 
-    private var readUpTo: String {
-        if let page = model.bookPage { return String(localized: "截至第 \(page) 页") }
-        return String(localized: "截至当前位置")
+                if companion.strictTextOnly {
+                    Text("只据原文")
+                        .font(.yy(size: 11, weight: .semibold))
+                        .foregroundStyle(tint.accent)
+                        .padding(.horizontal, 8)
+                        .frame(height: 26)
+                        .background(tint.accentSoft, in: .capsule)
+                }
+
+                Spacer(minLength: 4)
+
+                if let sum = summary, !sum.sections.isEmpty, !companion.scope.isWhole {
+                    Button {
+                        withAnimation(YYMotion.quick) { scopeDetailOpen.toggle() }
+                    } label: {
+                        Text(scopeDetailOpen ? String(localized: "收起") : String(localized: "范围详情"))
+                            .font(.yy(size: 12))
+                            .foregroundStyle(YYColor.t3)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if model.companionReturnSpot != nil {
+                    Button {
+                        model.returnFromCompanionSource()
+                    } label: {
+                        Label(String(localized: "返回提问处"), systemImage: "arrow.uturn.backward")
+                            .font(.yy(size: 12, weight: .medium))
+                            .foregroundStyle(tint.accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if scopeDetailOpen, let sum = summary, !sum.sections.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(String(localized: "本机已确认可读区间（共 \(sum.coveredSections)/\(max(1, sum.totalSections)) 节）："))
+                        .font(.yy(size: 11.5, weight: .medium))
+                        .foregroundStyle(YYColor.t2)
+                    Text(sum.sections.prefix(6).map { $0.full ? $0.label : "\($0.label)（部分）" }.joined(separator: "、"))
+                        .font(.yy(size: 11.5))
+                        .foregroundStyle(YYColor.t3)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(YYColor.inset, in: .rect(cornerRadius: 10))
+            }
+
+            if let sum = summary, sum.hasConflict, !companion.scope.isWhole {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.yy(size: 12.5))
+                        .foregroundStyle(YYColor.warn)
+                    Text(String(localized: "设备间的阅读范围不同（当前仅开放交集）"))
+                        .font(.yy(size: 12))
+                        .foregroundStyle(YYColor.t2)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button(String(localized: "合并范围")) {
+                        companion.mergeCoverageBranches(mode: "union")
+                    }
+                    .font(.yy(size: 12, weight: .semibold))
+                    .foregroundStyle(tint.accent)
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(YYColor.warn.opacity(0.12), in: .rect(cornerRadius: 10))
+            }
+
+            if let sum = summary, sum.needsLegacyConfirm, !companion.scope.isWhole {
+                HStack(spacing: 8) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.yy(size: 12.5))
+                        .foregroundStyle(tint.accent)
+                    Text(String(localized: "检测到旧版阅读断点，尚未计入已读范围"))
+                        .font(.yy(size: 12))
+                        .foregroundStyle(YYColor.t2)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button(String(localized: "把开头到这里计入已读")) {
+                        companion.confirmLegacyReadUpTo()
+                    }
+                    .font(.yy(size: 12, weight: .semibold))
+                    .foregroundStyle(tint.accent)
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(tint.accentSoft.opacity(0.45), in: .rect(cornerRadius: 10))
+            }
+
+            if let preview = companion.previewingSource {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Label(preview.sectionLabel ?? (preview.page.map { String(localized: "第 \($0) 页") } ?? String(localized: "原文出处")),
+                              systemImage: "quote.opening")
+                            .font(.yy(size: 12, weight: .semibold))
+                            .foregroundStyle(tint.accent)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Button(String(localized: "回听这一句")) {
+                            companion.replaySourceAudio(preview)
+                        }
+                        .font(.yy(size: 12, weight: .medium))
+                        .foregroundStyle(tint.accent)
+                        .buttonStyle(.plain)
+                        Button(String(localized: "到原文")) {
+                            companion.jumpToSource(preview)
+                        }
+                        .font(.yy(size: 12, weight: .semibold))
+                        .foregroundStyle(tint.onBlack)
+                        .padding(.horizontal, 11)
+                        .frame(height: 26)
+                        .background(tint.black, in: .capsule)
+                        .buttonStyle(.plain)
+                        Button {
+                            companion.previewingSource = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.yy(size: 11, weight: .bold))
+                                .foregroundStyle(YYColor.t3)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if let q = preview.quoteText, !q.isEmpty {
+                        Text(q)
+                            .font(YYUI.serif(13))
+                            .foregroundStyle(YYColor.t1)
+                            .lineSpacing(4)
+                            .lineLimit(5)
+                    }
+                }
+                .padding(10)
+                .background(YYColor.card, in: .rect(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(tint.accent.opacity(0.3), lineWidth: 0.7))
+            }
+        }
     }
 
     private var allSelectablePicks: Set<BookCompanion.MessagePick> {
@@ -179,7 +365,7 @@ struct PhoneCompanion: View {
             if !turn.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 out.insert(.init(turnID: turn.id, role: .question))
             }
-            if let a = turn.answer, !a.notYet {
+            if turn.answer != nil {
                 out.insert(.init(turnID: turn.id, role: .answer))
             }
         }
@@ -280,7 +466,7 @@ struct PhoneCompanion: View {
                             }
                             selectableMessage(
                                 pick: .init(turnID: turn.id, role: .answer),
-                                enabled: pickingThought && (turn.answer.map { !$0.notYet } ?? false)
+                                enabled: pickingThought && turn.answer != nil
                             ) {
                                 reply(turn).transition(.opacity)
                             }
@@ -469,81 +655,145 @@ struct PhoneCompanion: View {
     }
 
     @ViewBuilder private func reply(_ turn: BookCompanion.Turn) -> some View {
-        if let answer = turn.answer {
+        if turn.collapsedWhole && !expandedWholeTurns.contains(turn.id), turn.answer != nil {
+            Button {
+                withAnimation(YYMotion.quick) { _ = expandedWholeTurns.insert(turn.id) }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "eye.slash")
+                        .font(.yy(size: 12))
+                    Text(String(localized: "含全书内容 · 已在仅限已读模式折叠（点按查看）"))
+                        .font(.yy(size: 12.5))
+                }
+                .foregroundStyle(YYColor.t3)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(YYColor.inset, in: .rect(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+        } else if let answer = turn.answer {
             VStack(alignment: .leading, spacing: 8) {
-                if answer.notYet {
-                    Text("\(readUpTo)，这件事可能要到后面才写。切换至「全书范围」即可作答，但可能包含后续剧透。")
-                        .font(.yy(size: 15)).lineSpacing(8).foregroundStyle(YYColor.t1)
-                    Button { companion.ask(turn.question, quote: turn.quote, scope: .whole, anchor: turn.anchor, displayQuestion: turn.displayQuestion) } label: {
-                        HStack(spacing: 8) {
-                            Text("用全书回答").font(.yy(size: 13, weight: .semibold)).foregroundStyle(YYColor.t1)
-                            Label("可能剧透", systemImage: "exclamationmark.triangle")
-                                .font(.yy(size: 11, weight: .semibold)).foregroundStyle(YYColor.warn)
+                Text(cited(answer.text, sources: answer.sources))
+                    .font(.yy(size: 15))
+                    .lineSpacing(8)
+                    .foregroundStyle(YYColor.t1)
+                    .textSelection(.enabled)
+                    .environment(\.openURL, OpenURLAction { url in
+                        if let n = Int(url.host() ?? ""), let source = answer.sources[n] { companion.show(source) }
+                        return .handled
+                    })
+                if let note = answer.coverageNote, !note.isEmpty {
+                    Text(note)
+                        .font(.yy(size: 12))
+                        .foregroundStyle(YYColor.t3)
+                }
+                if answer.offerWholeOnce == true, !pickingThought {
+                    Button {
+                        companion.ask(turn.question, quote: turn.quote, scope: .wholeOnce, anchor: turn.anchor, displayQuestion: turn.displayQuestion)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(String(localized: "这次查全书 · 可能剧透"))
+                                .font(.yy(size: 12.5, weight: .semibold))
+                                .foregroundStyle(YYColor.t1)
+                            Image(systemName: "exclamationmark.triangle")
+                                .font(.yy(size: 11))
+                                .foregroundStyle(YYColor.warn)
                         }
-                        .padding(.horizontal, 14).frame(height: 34)
+                        .padding(.horizontal, 12).frame(height: 32)
                         .background(YYColor.card, in: .capsule)
                         .overlay(Capsule().strokeBorder(YYColor.line))
                     }
                     .buttonStyle(.plain)
                     .disabled(companion.busy)
-                } else {
-                    Text(cited(answer.text, sources: answer.sources))
+                }
+                if !pickingThought {
+                    HStack(spacing: 8) {
+                        saveThoughtButton(turn)
+                        copyAnswerButton(answer)
+                        multiPickButton(turn)
+                        Spacer(minLength: 4)
+                    }
+                }
+                HStack(spacing: 4) {
+                    Image(systemName: turn.scope.isWhole ? "book" : "sparkle").font(.yy(size: 10))
+                    Text(turn.scope.isWhole ? answer.label + String(localized: " · 用了全书") : answer.label)
+                        .truncationMode(.middle)
+                }
+                .font(.yy(size: 11)).foregroundStyle(YYColor.t3)
+                .lineLimit(1)
+                if let ctx = answer.context, !pickingThought {
+                    contextDisclosure(turnID: turn.id, context: ctx)
+                }
+            }
+        } else if turn.incomplete {
+            VStack(alignment: .leading, spacing: 6) {
+                if let partial = turn.streaming, !partial.isEmpty {
+                    Text(cited(partial, sources: [:], streaming: true))
                         .font(.yy(size: 15))
                         .lineSpacing(8)
-                        .foregroundStyle(YYColor.t1)
-                        .textSelection(.enabled)
-                        .environment(\.openURL, OpenURLAction { url in
-                            if let n = Int(url.host() ?? ""), let source = answer.sources[n] { companion.show(source) }
-                            return .handled
-                        })
-                    if !pickingThought {
-                        HStack(spacing: 8) {
-                            saveThoughtButton(turn)
-                            copyAnswerButton(answer)
-                            multiPickButton(turn)
-                            Spacer(minLength: 4)
-                        }
+                        .foregroundStyle(YYColor.t2)
+                }
+                HStack(spacing: 10) {
+                    Label(String(localized: "已停止 · 未完成"), systemImage: "stop.circle")
+                        .font(.yy(size: 12.5))
+                        .foregroundStyle(YYColor.t3)
+                    Button(String(localized: "重试")) {
+                        companion.retry(turnID: turn.id)
                     }
-                    HStack(spacing: 4) {
-                        Image(systemName: turn.scope == .whole ? "book" : "sparkle").font(.yy(size: 10))
-                        Text(turn.scope == .whole ? answer.label + String(localized: " · 用了全书") : answer.label)
-                            .truncationMode(.middle)
-                    }
-                    .font(.yy(size: 11)).foregroundStyle(YYColor.t3)
-                    .lineLimit(1)
-                    if let ctx = answer.context, !pickingThought {
-                        contextDisclosure(turnID: turn.id, context: ctx)
-                    }
+                    .font(.yy(size: 12.5, weight: .semibold))
+                    .foregroundStyle(tint.accent)
+                    .buttonStyle(.plain)
+                    .disabled(companion.busy)
                 }
             }
         } else if let failed = turn.failed {
             VStack(alignment: .leading, spacing: 8) {
                 Label(failed, systemImage: "exclamationmark.circle")
                     .font(.yy(size: 13)).foregroundStyle(YYColor.danger)
-                // Only the last one: the way out once, not under every failed question.
-                if turn.id == companion.turns.last?.id, needsSetup(failed) {
-                    Button { settings = true } label: {
-                        HStack(spacing: 6) {
-                            Text("去设置 · 书伴")
-                            Image(systemName: "chevron.right").font(.yy(size: 11, weight: .semibold))
-                        }
-                        .font(.yy(size: 13, weight: .medium)).foregroundStyle(YYColor.t1)
-                        .padding(.horizontal, 12).frame(height: 32)
-                        .background(YYColor.inset, in: .rect(cornerRadius: 9))
+                HStack(spacing: 8) {
+                    Button(String(localized: "重试")) {
+                        companion.retry(turnID: turn.id)
                     }
+                    .font(.yy(size: 13, weight: .medium)).foregroundStyle(tint.accent)
+                    .padding(.horizontal, 12).frame(height: 32)
+                    .background(YYColor.inset, in: .rect(cornerRadius: 9))
                     .buttonStyle(.plain)
+                    .disabled(companion.busy)
+
+                    // Only the last one: the way out once, not under every failed question.
+                    if turn.id == companion.turns.last?.id, needsSetup(failed) {
+                        Button { settings = true } label: {
+                            HStack(spacing: 6) {
+                                Text("去设置 · 书伴")
+                                Image(systemName: "chevron.right").font(.yy(size: 11, weight: .semibold))
+                            }
+                            .font(.yy(size: 13, weight: .medium)).foregroundStyle(YYColor.t1)
+                            .padding(.horizontal, 12).frame(height: 32)
+                            .background(YYColor.inset, in: .rect(cornerRadius: 9))
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
         } else if let streaming = turn.streaming, !streaming.isEmpty {
-            Text(cited(streaming, sources: [:], streaming: true))
-                .font(.yy(size: 15))
-                .lineSpacing(8)
-                .foregroundStyle(YYColor.t1)
-                .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(cited(streaming, sources: [:], streaming: true))
+                    .font(.yy(size: 15))
+                    .lineSpacing(8)
+                    .foregroundStyle(YYColor.t1)
+                    .textSelection(.enabled)
+                if let status = turn.toolStatus, !status.isEmpty {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                        Text(status).font(.yy(size: 12)).foregroundStyle(YYColor.t3)
+                    }
+                }
+            }
         } else {
             HStack(spacing: 8) {
                 ProgressView()
-                Text(turn.thinking ? String(localized: "正在思考…") : String(localized: "正在翻阅原文…"))
+                Text(turn.toolStatus ?? (turn.thinking ? String(localized: "正在思考…") : String(localized: "正在生成回答…")))
                     .font(.yy(size: 13)).foregroundStyle(YYColor.t3)
             }
         }
@@ -700,21 +950,16 @@ struct PhoneCompanion: View {
 
     private func contextDisclosure(turnID: UUID, context: BookCompanion.ContextInfo) -> some View {
         let open = expandedContexts.contains(turnID)
-        let isCache = context.fromLocalCache == true
-        let summaryText: String = if isCache {
-            context.excerptCount > 0
-                ? String(localized: "本地缓存 · 0 token（原参考 \(context.excerptCount) 段）")
-                : String(localized: "本地缓存 · 0 token")
-        } else {
-            String(localized: "参考 \(context.excerptCount) 段（\(context.excerptChars) 字）· \(CompanionUsage.formatCount(context.totalInputTokens))↑ \(CompanionUsage.formatCount(context.outputTokens))↓\(context.estimated ? " 估" : "")")
-        }
-        let scopeLabel = context.scope == "whole" ? String(localized: "全书范围") : String(localized: "仅限已读（防剧透）")
+        let summaryText = String(localized: "参考 \(context.excerptCount) 段（\(context.excerptChars) 字）· \(CompanionUsage.formatCount(context.totalInputTokens))↑ \(CompanionUsage.formatCount(context.outputTokens))↓\(context.estimated ? " 估" : "")")
+        let scopeLabel = context.scope
         var detailParts: [String] = [scopeLabel]
+        if let ranges = context.coveredRanges, !ranges.isEmpty { detailParts.append(ranges) }
+        if let calls = context.toolCallsUsed, calls > 0 { detailParts.append(String(localized: "翻书 \(calls) 次")) }
         if context.excerptCount > 0 { detailParts.append(String(localized: "原文 \(context.excerptCount) 段 / \(context.excerptChars) 字")) }
         if context.quoteChars > 0 { detailParts.append(String(localized: "选文 \(context.quoteChars) 字")) }
         if context.historyTurns > 0 { detailParts.append(String(localized: "对话历史 \(context.historyTurns) 轮")) }
         if context.hasGlobalPrompt { detailParts.append(String(localized: "已附全局 Prompt")) }
-        if !isCache && context.cachedTokens > 0 { detailParts.append(String(localized: "提示词缓存命中 \(CompanionUsage.formatCount(context.cachedTokens))")) }
+        if context.cachedTokens > 0 { detailParts.append(String(localized: "提示词缓存命中 \(CompanionUsage.formatCount(context.cachedTokens))")) }
         let detailSummary = detailParts.joined(separator: " · ")
 
         return VStack(alignment: .leading, spacing: 8) {
@@ -724,7 +969,7 @@ struct PhoneCompanion: View {
                 }
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: isCache ? "bolt.fill" : "doc.text.magnifyingglass")
+                    Image(systemName: "doc.text.magnifyingglass")
                         .font(.yy(size: 10))
                     Text(summaryText)
                         .lineLimit(1)
@@ -733,7 +978,7 @@ struct PhoneCompanion: View {
                 }
                 .font(.yy(size: 11.5, weight: .medium))
                 .monospacedDigit()
-                .foregroundStyle(isCache ? YYColor.ok : YYColor.t3)
+                .foregroundStyle(YYColor.t3)
                 .padding(.horizontal, 10)
                 .frame(height: 26)
                 .background(YYColor.inset, in: .capsule)
@@ -991,17 +1236,36 @@ struct PhoneCompanion: View {
 
                 Spacer(minLength: 4)
 
-                Button { submitDraft() } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.yy(size: 13.5, weight: .bold))
-                        .foregroundStyle(empty ? YYColor.t3 : tint.onBlack)
-                        .frame(width: 30, height: 30)
-                        .background(empty ? YYColor.inset : tint.black, in: .circle)
-                        .animation(YYMotion.quick, value: empty)
+                if companion.busy {
+                    Button { companion.stop() } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.yy(size: 11, weight: .bold))
+                            .foregroundStyle(tint.onBlack)
+                            .frame(width: 30, height: 30)
+                            .background(YYColor.danger, in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("停止"))
+                } else {
+                    Button { submitDraft() } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.yy(size: 13.5, weight: .bold))
+                            .foregroundStyle(empty ? YYColor.t3 : tint.onBlack)
+                            .frame(width: 30, height: 30)
+                            .background(empty ? YYColor.inset : tint.black, in: .circle)
+                            .animation(YYMotion.quick, value: empty)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("发送"))
+                    .allowsHitTesting(!empty)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("发送"))
-                .allowsHitTesting(!empty)
+            }
+            if companion.needsCloudDisclosure {
+                Text(String(localized: "首次使用云端模型说明：发送时会将问题、合规对话和本轮用到的书中段落发给所选服务商。"))
+                    .font(.yy(size: 11))
+                    .foregroundStyle(YYColor.t3)
+                    .padding(.horizontal, 4)
+                    .padding(.top, 2)
             }
         }
         .padding(.horizontal, 12)
@@ -1059,7 +1323,7 @@ struct PhoneCompanion: View {
         case .scope(let target):
             slashManualOpen = false
             slashDismissedForDraft = nil
-            companion.scope = target
+            companion.selectScope(target)
             draft = ""
             if !arg.isEmpty, !companion.busy {
                 companion.ask(arg, quote: model.companionQuote, scope: target, anchor: model.companionAnchor)

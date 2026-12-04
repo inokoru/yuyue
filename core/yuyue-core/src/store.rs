@@ -69,6 +69,9 @@ CREATE TABLE IF NOT EXISTS conflicts (
     entity TEXT NOT NULL, field TEXT NOT NULL,
     a_value TEXT NOT NULL, a_hlc TEXT NOT NULL, b_value TEXT NOT NULL, b_hlc TEXT NOT NULL,
     PRIMARY KEY (entity, field));
+CREATE TABLE IF NOT EXISTS local_kv (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL);
 ";
 
 /// Two values of one register written on two devices, neither knowing of the other. The newer
@@ -186,6 +189,55 @@ impl Store {
             .query_row("SELECT value FROM registers WHERE entity = ?1 AND field = ?2", [entity, field], |r| r.get(0))
             .optional()?;
         Ok(text.map(|t| serde_json::from_str(&t)).transpose()?)
+    }
+
+    /// Reads a strictly device-local JSON value (never participates in CRDT sync).
+    pub fn local_get(&self, key: &str) -> Result<Option<Value>> {
+        let text: Option<String> = self
+            .conn
+            .query_row("SELECT value FROM local_kv WHERE key = ?1", [key], |r| r.get(0))
+            .optional()?;
+        Ok(text.map(|t| serde_json::from_str(&t)).transpose()?)
+    }
+
+    /// Writes a strictly device-local JSON value (never participates in CRDT sync).
+    pub fn local_set(&mut self, key: &str, value: &Value) -> Result<()> {
+        let json_str = serde_json::to_string(value)?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO local_kv (key, value) VALUES (?1, ?2)",
+            params![key, json_str],
+        )?;
+        Ok(())
+    }
+
+    /// Deletes a single strictly device-local key.
+    pub fn local_delete(&mut self, key: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM local_kv WHERE key = ?1", [key])?;
+        Ok(())
+    }
+
+    /// Deletes all strictly device-local keys starting with `prefix`.
+    pub fn local_delete_prefix(&mut self, prefix: &str) -> Result<()> {
+        let upper = format!("{prefix}\u{FFFF}");
+        self.conn.execute("DELETE FROM local_kv WHERE key >= ?1 AND key < ?2", params![prefix, upper])?;
+        Ok(())
+    }
+
+    /// Reads all strictly device-local key/value entries starting with `prefix`.
+    pub fn local_prefix(&self, prefix: &str) -> Result<BTreeMap<String, Value>> {
+        let upper = format!("{prefix}\u{FFFF}");
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT key, value FROM local_kv WHERE key >= ?1 AND key < ?2 ORDER BY key",
+        )?;
+        let rows = stmt.query_map(params![prefix, upper], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = BTreeMap::new();
+        for row in rows {
+            let (k, v) = row?;
+            if let Ok(parsed) = serde_json::from_str(&v) {
+                out.insert(k, parsed);
+            }
+        }
+        Ok(out)
     }
 
     /// The stamp of a register's current value.

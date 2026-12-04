@@ -177,18 +177,6 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         Assert.DoesNotContain('\uFFFD', split.Value.Prefix);
         Assert.DoesNotContain('\uFFFD', split.Value.Suffix);
 
-        // Follow-up & citation extraction
-        var (ans, next) = CompanionClient.SplitFollowUpQuestions("他其实早就知道了 [1][3]。\n接着问：他为什么隐瞒？｜后来怎么样了？");
-        Assert.Equal("他其实早就知道了 [1][3]。", ans);
-        Assert.Equal(2, next.Count);
-        Assert.Equal("他为什么隐瞒？", next[0]);
-        Assert.Equal("后来怎么样了？", next[1]);
-
-        var cites = CompanionClient.ExtractCitations(ans);
-        Assert.Contains(1, cites);
-        Assert.Contains(3, cites);
-        Assert.DoesNotContain(2, cites);
-
         // OpenAI / DeepSeek / OpenRouter usage parser
         using var uDoc = JsonDocument.Parse("""{"prompt_tokens":1000,"completion_tokens":200,"prompt_tokens_details":{"cached_tokens":600}}""");
         var u = CompanionClient.ParseOpenAiUsage(uDoc.RootElement);
@@ -216,64 +204,8 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
     }
 
     [Fact]
-    public void CompanionClient_QaCacheSerializesAppleCamelCaseSchema()
+    public void CompanionPromptsHelper_PreservesLongBodiesTitlesAndSelectionActions()
     {
-        var sample = new CompanionClient.CompanionAnswer(
-            Text: "宝玉初见黛玉便觉得眼熟 [1]。",
-            Sources: [new CompanionClient.CompanionSource(1, 2, 8, "这个妹妹我曾见过的", Later: false, Chapter: "第三回")],
-            NotInRead: false,
-            NextQuestions: ["为什么觉得眼熟？"],
-            ProviderLabel: "OpenRouter · gpt-5-mini");
-
-        string json = CompanionClient.SerializeUpdatedQaCacheJson(null, "q1", sample);
-        using (var doc = JsonDocument.Parse(json))
-        {
-            var q1 = doc.RootElement.GetProperty("q1");
-            Assert.Equal("宝玉初见黛玉便觉得眼熟 [1]。", q1.GetProperty("text").GetString());
-            Assert.False(q1.GetProperty("notYet").GetBoolean());
-            Assert.Equal("OpenRouter · gpt-5-mini", q1.GetProperty("label").GetString());
-            var s1 = q1.GetProperty("sources").GetProperty("1");
-            Assert.Equal(2u, s1.GetProperty("section").GetUInt32());
-            Assert.Equal(8u, s1.GetProperty("sentence").GetUInt32());
-            Assert.Equal("第三回", s1.GetProperty("chapter").GetString());
-            Assert.Equal("这个妹妹我曾见过的", s1.GetProperty("quote").GetString());
-        }
-
-        var roundTrip = CompanionClient.ParseCachedQaJson(json, "q1");
-        Assert.NotNull(roundTrip);
-        Assert.Equal(sample.Text, roundTrip!.Text);
-        Assert.Single(roundTrip.Sources);
-        Assert.Equal("第三回", roundTrip.Sources[0].Chapter);
-
-        // Context transparency metadata round-trips cleanly in cache JSON
-        var ctxSample = sample with
-        {
-            Context = new CompanionClient.CompanionContextInfo(
-                Scope: "read",
-                ExcerptCount: 3,
-                ExcerptChars: 640,
-                QuoteChars: 24,
-                HistoryTurns: 1,
-                HasGlobalPrompt: true,
-                InputTokens: 920,
-                CachedTokens: 120,
-                OutputTokens: 180,
-                Estimated: false,
-                Excerpts: [new CompanionClient.CompanionSource(1, 2, 8, "这个妹妹我曾见过的", Later: false, Chapter: "第三回")],
-                FromLocalCache: false),
-        };
-        string ctxJson = CompanionClient.SerializeUpdatedQaCacheJson(null, "q_ctx", ctxSample);
-        var ctxRoundTrip = CompanionClient.ParseCachedQaJson(ctxJson, "q_ctx");
-        Assert.NotNull(ctxRoundTrip?.Context);
-        Assert.Equal(3, ctxRoundTrip!.Context!.ExcerptCount);
-        Assert.Equal(640, ctxRoundTrip.Context.ExcerptChars);
-        Assert.Equal(920, ctxRoundTrip.Context.InputTokens);
-        Assert.Equal(120, ctxRoundTrip.Context.CachedTokens);
-        Assert.Equal(180, ctxRoundTrip.Context.OutputTokens);
-        Assert.True(ctxRoundTrip.Context.HasGlobalPrompt);
-        Assert.Single(ctxRoundTrip.Context.Excerpts);
-
-        // Quick prompts preserve long bodies (> 160 chars), short titles, selection action, and global prompt hash
         var prefs = new DevicePrefs();
         string longBody = string.Concat(Enumerable.Repeat("请逐句分析逻辑结构并结合上下文给出例证。", 20));
         Assert.True(longBody.Length > 300);
@@ -297,9 +229,6 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         CompanionPromptsHelper.Remove(prefs, "long1");
         Assert.Equal("", prefs.CompanionSelectionAction);
         Assert.Null(CompanionPromptsHelper.ResolvedSelectionPrompt(prefs));
-
-        Assert.Equal(CompanionPromptsHelper.GlobalPromptHash("分点回答"), CompanionPromptsHelper.GlobalPromptHash("分点回答"));
-        Assert.NotEqual(CompanionPromptsHelper.GlobalPromptHash("分点回答"), CompanionPromptsHelper.GlobalPromptHash("简短回答"));
     }
 
     [Fact]
@@ -340,18 +269,10 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         Assert.Equal("", visOpen);
         Assert.True(thinkOpen);
 
-        // FormatStreamingPreview hides trailing 接着问, partial [1, and partial 没读到
-        var (s1, t1) = CompanionClient.FormatStreamingPreview("<think>ok</think>这一回主要写庆寿 [1\n接着问：下一步？", hideNotYet: true);
+        // FormatStreamingPreview hides trailing 接着问 and partial [e1 / [1 tail
+        var (s1, t1) = CompanionClient.FormatStreamingPreview("<think>ok</think>这一回主要写庆寿 [1\n接着问：下一步？");
         Assert.Equal("这一回主要写庆寿", s1);
         Assert.False(t1);
-
-        var (s2, _) = CompanionClient.FormatStreamingPreview("没读", hideNotYet: true);
-        Assert.Equal("", s2);
-
-        // SplitFollowUpQuestions also strips <think> blocks
-        var (cleanAns, followUps) = CompanionClient.SplitFollowUpQuestions("<think>plan</think>\n核心内容 [2]。\n接着问：为何如此？｜结局如何？");
-        Assert.Equal("核心内容 [2]。", cleanAns);
-        Assert.Equal(["为何如此？", "结局如何？"], followUps);
 
         // ParseRichSegments handles headings, bullets, quote bars, CJK-adjacent bold with inline citations, code, italic, strike
         const string md = """
@@ -378,5 +299,438 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         var streamSegs = CompanionClient.ParseRichSegments("正在分析**", streaming: true);
         Assert.Single(streamSegs);
         Assert.Equal("正在分析", streamSegs[0].Text);
+    }
+
+    [Fact]
+    public void CompanionClient_SseAccumulatorsReassembleOpenAiAndAnthropicToolCalls()
+    {
+        var openAi = new CompanionClient.CompanionOpenAISSEAccumulator();
+        string[] openAiChunks =
+        [
+            """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"search_","arguments":"{\"qu"}}]}}]}""",
+            """{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"book","arguments":"ery\":\"铜钥匙\"}"}}]}}]}""",
+            """{"choices":[{"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":120,"completion_tokens":30,"prompt_tokens_details":{"cached_tokens":20}}}""",
+        ];
+        foreach (string c in openAiChunks)
+        {
+            using var doc = JsonDocument.Parse(c);
+            openAi.Ingest(doc.RootElement);
+        }
+        var openAiStep = openAi.FinalizeStep();
+        Assert.Single(openAiStep.ToolCalls);
+        Assert.Equal("call_1", openAiStep.ToolCalls[0].CallId);
+        Assert.Equal("search_book", openAiStep.ToolCalls[0].Name);
+        Assert.Equal("""{"query":"铜钥匙"}""", openAiStep.ToolCalls[0].ArgumentsJson);
+        Assert.Equal(100, openAiStep.InputTokens);
+        Assert.Equal(30, openAiStep.OutputTokens);
+        Assert.Equal(20, openAiStep.CachedTokens);
+
+        var anthropic = new CompanionClient.CompanionAnthropicSSEAccumulator();
+        string[] anthropicEvents =
+        [
+            """{"type":"message_start","message":{"usage":{"input_tokens":80,"cache_read_input_tokens":40}}}""",
+            """{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"read_passage","input":{}}}""",
+            """{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"passageId\":"}}""",
+            """{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\"p1\"}"}}""",
+            """{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":18}}""",
+        ];
+        foreach (string e in anthropicEvents)
+        {
+            using var doc = JsonDocument.Parse(e);
+            anthropic.Ingest(doc.RootElement);
+        }
+        var anthropicStep = anthropic.FinalizeStep();
+        Assert.Single(anthropicStep.ToolCalls);
+        Assert.Equal("toolu_1", anthropicStep.ToolCalls[0].CallId);
+        Assert.Equal("read_passage", anthropicStep.ToolCalls[0].Name);
+        Assert.Equal("""{"passageId":"p1"}""", anthropicStep.ToolCalls[0].ArgumentsJson);
+        Assert.Equal(80, anthropicStep.InputTokens);
+        Assert.Equal(40, anthropicStep.CachedTokens);
+        Assert.Equal(18, anthropicStep.OutputTokens);
+
+        // Evidence citation parsing supports both [e1] and legacy [2]
+        var segs = CompanionClient.ParseRichSegments("林岚留下铜钥匙 [e1]，后文再次印证 [2]。");
+        Assert.Contains(segs, s => s.Kind == CompanionClient.CompanionRichKind.Citation && s.CitationIndex == 1);
+        Assert.Contains(segs, s => s.Kind == CompanionClient.CompanionRichKind.Citation && s.CitationIndex == 2);
+        var (preview, _) = CompanionClient.FormatStreamingPreview("这里有一句 [e1");
+        Assert.Equal("这里有一句", preview);
+    }
+
+    [Fact]
+    public async Task CompanionClient_ExecuteTurnEnforcesCanaryGuardRepairAndSingleDowngrade()
+    {
+        string coreDir = Path.Combine(_tempDir, "core-turn");
+        Directory.CreateDirectory(coreDir);
+        using var core = YuyueCore.Open(coreDir, "TestWin", "windows");
+        var book = core.ImportBook(TestPaths.Fixture("companion", "novel-sample.txt"));
+        core.ConfirmReadUpTo(book.Id, new Position(1u, 2u), "zh");
+
+        int round = 0;
+        var ans = await CompanionClient.ExecuteTurnAsync(
+            core: core,
+            makeRequest: cap => new CompanionTurnRequest(
+                BookId: book.Id,
+                AttemptId: "w1",
+                Question: "铜钥匙是谁给的？",
+                ActionKind: null,
+                Scope: CompanionScope.ReadOnly,
+                Capability: cap,
+                SelectionSpan: null,
+                SelectionText: null,
+                Anchor: new Position(1u, 2u),
+                StrictTextOnlyInherited: false,
+                PriorTurns: [],
+                UiLang: "zh",
+                GlobalPrompt: null,
+                ContextCharBudget: null,
+                IsCloudModel: true,
+                RetryOfTurnId: null),
+            initialCapability: CompanionCapability.ToolCalling,
+            here: new Position(1u, 2u),
+            providerLabel: "Test · model",
+            hasGlobalPrompt: false,
+            sendTurn: (msgs, tools, _, _, _) =>
+            {
+                foreach (var m in msgs)
+                {
+                    Assert.DoesNotContain("CANARY_CH3_BODY_BETRAYAL", m.Content, StringComparison.Ordinal);
+                    Assert.DoesNotContain("CANARY_CH3_TITLE_SPOILER", m.Content, StringComparison.Ordinal);
+                }
+                round++;
+                if (round == 1)
+                {
+                    Assert.NotEmpty(tools);
+                    return Task.FromResult(new CompanionClient.CompanionTurnStepResult(
+                        "", [new CompanionClient.CompanionToolCall("c1", "search_book", """{"query":"铜钥匙"}""")],
+                        "tool_calls", 100, 20, 0, false));
+                }
+                if (round == 2)
+                {
+                    var toolMsg = msgs.Last(m => m.Role == "tool");
+                    using var td = JsonDocument.Parse(toolMsg.Content);
+                    string pid = td.RootElement.GetProperty("hits")[0].GetProperty("passageId").GetString()!;
+                    return Task.FromResult(new CompanionClient.CompanionTurnStepResult(
+                        "", [new CompanionClient.CompanionToolCall("c2", "read_passage", JsonSerializer.Serialize(new { passageId = pid }))],
+                        "tool_calls", 120, 20, 0, false));
+                }
+                if (round == 3)
+                {
+                    var toolMsg = msgs.Last(m => m.Role == "tool");
+                    using var td = JsonDocument.Parse(toolMsg.Content);
+                    string eid = td.RootElement.GetProperty("evidenceId").GetString()!;
+                    return Task.FromResult(new CompanionClient.CompanionTurnStepResult(
+                        $"林岚把铜钥匙交给了林舟 [{eid}]，还有虚构编号 [e99]。", [],
+                        "stop", 150, 40, 0, false));
+                }
+                return Task.FromResult(new CompanionClient.CompanionTurnStepResult(
+                    "林岚把铜钥匙交给了林舟 [e1]。\n接着问：他为何带着钥匙？｜书房里还有什么？", [],
+                    "stop", 160, 30, 0, false));
+            });
+
+        Assert.Equal(4, round);
+        Assert.Contains("[e1]", ans.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("[e99]", ans.Text, StringComparison.Ordinal);
+        Assert.Single(ans.Sources);
+        Assert.Equal(2, ans.NextQuestions?.Count);
+
+        int downgradeCalls = 0;
+        var ans2 = await CompanionClient.ExecuteTurnAsync(
+            core: core,
+            makeRequest: cap => new CompanionTurnRequest(
+                BookId: book.Id,
+                AttemptId: "w2",
+                Question: "前两章氛围如何？",
+                ActionKind: null,
+                Scope: CompanionScope.ReadOnly,
+                Capability: cap,
+                SelectionSpan: null,
+                SelectionText: null,
+                Anchor: new Position(1u, 2u),
+                StrictTextOnlyInherited: false,
+                PriorTurns: [],
+                UiLang: "zh",
+                GlobalPrompt: null,
+                ContextCharBudget: null,
+                IsCloudModel: true,
+                RetryOfTurnId: null),
+            initialCapability: CompanionCapability.ToolCalling,
+            here: new Position(1u, 2u),
+            providerLabel: "Test · model",
+            hasGlobalPrompt: false,
+            sendTurn: (_, tools, _, _, _) =>
+            {
+                downgradeCalls++;
+                if (downgradeCalls == 1)
+                {
+                    Assert.NotEmpty(tools);
+                    throw new CompanionClient.ToolsUnsupportedException("tools are not supported");
+                }
+                Assert.Empty(tools);
+                return Task.FromResult(new CompanionClient.CompanionTurnStepResult(
+                    "这是降级为纯文本后的回答。", [], "stop", 50, 20, 0, false));
+            });
+
+        Assert.Equal(2, downgradeCalls);
+        Assert.Equal("这是降级为纯文本后的回答。", ans2.Text);
+    }
+
+    [Fact]
+    public void CompanionStudioService_DrivesMultiBookResearchRevocationAndNotes()
+    {
+        string coreDir = Path.Combine(_tempDir, "core-studio");
+        Directory.CreateDirectory(coreDir);
+        using var core = YuyueCore.Open(coreDir, "TestWinStudio", "windows");
+        var book1 = core.ImportBook(TestPaths.Fixture("companion", "novel-sample.txt"));
+        var book2 = core.ImportBook(TestPaths.Fixture("companion", "concept-sample.txt"));
+        core.ConfirmReadUpTo(book1.Id, new Position(1u, 2u), "zh");
+        core.ConfirmReadUpTo(book2.Id, new Position(0u, 2u), "zh");
+
+        var studio = new CompanionStudioService(core, book1.Id, "zh");
+        var plan = studio.BeginResearch(
+            [new ResearchBookSpec(book1.Id, CompanionScope.ReadOnly), new ResearchBookSpec(book2.Id, CompanionScope.ReadOnly)],
+            "比较两本书");
+        var search = studio.SearchResearch(plan.SessionId, "铜钥匙");
+        Assert.Equal(2, search.Groups.Length);
+
+        var firstHit = search.Groups.First(g => g.BookId == book1.Id).Hits[0];
+        var ev = studio.ReadResearchPassage(plan.SessionId, firstHit.PassageId);
+        var saved = studio.SaveResearchNote(
+            null,
+            "对照笔记",
+            "对比结论",
+            [new ResearchNoteCitation(ev.BookId, ev.BookTitle, ev.SectionLabel, ev.Span, ev.Text, false)]);
+        Assert.Contains("对照笔记", studio.ExportResearchNoteMarkdown(saved.Id));
+        Assert.NotEmpty(studio.ListResearchNotes());
+
+        var revokedStatuses = studio.RevokeResearchBook(plan.SessionId, book1.Id);
+        Assert.True(revokedStatuses.First(s => s.BookId == book1.Id).Revoked);
+    }
+
+    [Fact]
+    public void CompanionDeckGeometry_ClampsSidebarFloating8WayResizeAndDockThresholds()
+    {
+        Assert.Equal(CompanionDisplayMode.Sidebar, CompanionDeckGeometry.ParseMode(null));
+        Assert.Equal(CompanionDisplayMode.Sidebar, CompanionDeckGeometry.ParseMode("sidebar"));
+        Assert.Equal(CompanionDisplayMode.Floating, CompanionDeckGeometry.ParseMode("FLOATING"));
+        Assert.Equal("floating", CompanionDeckGeometry.ModeKey(CompanionDisplayMode.Floating));
+        Assert.Equal("sidebar", CompanionDeckGeometry.ModeKey(CompanionDisplayMode.Sidebar));
+
+        Assert.Equal(260, CompanionDeckGeometry.ClampSidebarWidth(120, 1200));
+        Assert.Equal(520, CompanionDeckGeometry.ClampSidebarWidth(900, 1000)); // 52% cap
+
+        var defRect = CompanionDeckGeometry.DefaultFloatingRect(1280, 800);
+        Assert.InRange(defRect.Width, CompanionDeckGeometry.MinWidth, CompanionDeckGeometry.MaxWidth);
+        Assert.InRange(defRect.Height, CompanionDeckGeometry.MinHeight, 800 - CompanionDeckGeometry.EdgeMargin * 2);
+        Assert.True(defRect.X >= CompanionDeckGeometry.EdgeMargin);
+        Assert.True(defRect.Right <= 1280 - CompanionDeckGeometry.EdgeMargin);
+
+        var start = new CompanionRect(400, 100, 400, 500);
+
+        // West resize keeps right edge anchored
+        var west = CompanionDeckGeometry.ApplyResize(start, CompanionResizeEdge.West, -60, 0, 1280, 800);
+        Assert.Equal(start.Right, west.Right);
+        Assert.Equal(460, west.Width);
+
+        // East resize keeps left edge anchored
+        var east = CompanionDeckGeometry.ApplyResize(start, CompanionResizeEdge.East, 50, 0, 1280, 800);
+        Assert.Equal(start.X, east.X);
+        Assert.Equal(450, east.Width);
+
+        // NorthWest resize keeps bottom-right anchored
+        var nw = CompanionDeckGeometry.ApplyResize(start, CompanionResizeEdge.NorthWest, 40, 30, 1280, 800);
+        Assert.Equal(start.Right, nw.Right);
+        Assert.Equal(start.Bottom, nw.Bottom);
+        Assert.Equal(360, nw.Width);
+        Assert.Equal(470, nw.Height);
+
+        // SouthEast resize clamps to min dimensions when dragged far negative
+        var seMin = CompanionDeckGeometry.ApplyResize(start, CompanionResizeEdge.SouthEast, -500, -500, 1280, 800);
+        Assert.Equal(start.X, seMin.X);
+        Assert.Equal(start.Y, seMin.Y);
+        Assert.Equal(CompanionDeckGeometry.MinWidth, seMin.Width);
+        Assert.Equal(CompanionDeckGeometry.MinHeight, seMin.Height);
+
+        // Right-edge magnetic dock & sidebar undock thresholds
+        Assert.False(CompanionDeckGeometry.ShouldArmRightEdgeDock(1100, 1280));
+        Assert.True(CompanionDeckGeometry.ShouldArmRightEdgeDock(1250, 1280));
+        Assert.False(CompanionDeckGeometry.ShouldUndockOnDrag(3, 3));
+        Assert.True(CompanionDeckGeometry.ShouldUndockOnDrag(6, 0));
+    }
+
+    [Fact]
+    public void CompanionMention_FindsRemovesAndFiltersShelfBooks()
+    {
+        var mStart = CompanionMention.FindActiveMatch("@红楼", 3);
+        Assert.NotNull(mStart);
+        Assert.Equal(0, mStart!.Value.TokenStart);
+        Assert.Equal(3, mStart.Value.TokenLength);
+        Assert.Equal("红楼", mStart.Value.Query);
+
+        // After CJK comma with fullwidth ＠
+        string cjkInput = "对比一下，＠三体";
+        var mCjk = CompanionMention.FindActiveMatch(cjkInput, cjkInput.Length);
+        Assert.NotNull(mCjk);
+        Assert.Equal("三体", mCjk!.Value.Query);
+
+        // Email address must NOT trigger a mention
+        Assert.Null(CompanionMention.FindActiveMatch("user@example.com", 10));
+
+        // Space after @token cancels active match
+        Assert.Null(CompanionMention.FindActiveMatch("对比 @红楼 人物", "对比 @红楼 人物".Length));
+
+        // RemoveMatch collapses double spaces cleanly
+        string withToken = "对比 @novel 的结构";
+        var mMid = CompanionMention.FindActiveMatch(withToken, 9);
+        Assert.NotNull(mMid);
+        var (cleaned, caret) = CompanionMention.RemoveMatch(withToken, mMid!.Value);
+        Assert.Equal("对比 的结构", cleaned);
+        Assert.Equal(3, caret);
+
+        // FilterBooks prioritizes current book first and filters by title
+        string coreDir = Path.Combine(_tempDir, "core-mention");
+        Directory.CreateDirectory(coreDir);
+        using var core = YuyueCore.Open(coreDir, "TestWinMention", "windows");
+        var b1 = core.ImportBook(TestPaths.Fixture("companion", "novel-sample.txt"));
+        var b2 = core.ImportBook(TestPaths.Fixture("companion", "concept-sample.txt"));
+        var shelf = core.Books();
+
+        var ordered = CompanionMention.FilterBooks(shelf, b1.Id, "");
+        Assert.True(ordered.Count >= 2);
+        Assert.Equal(b1.Id, ordered[0].Id);
+
+        var narrowed = CompanionMention.FilterBooks(shelf, b1.Id, b2.Title);
+        Assert.Single(narrowed);
+        Assert.Equal(b2.Id, narrowed[0].Id);
+    }
+
+    [Fact]
+    public async Task CompanionClient_ExecuteMultiBookTurnSearchesRewritesCitationsAndDowngrades()
+    {
+        string coreDir = Path.Combine(_tempDir, "core-multibook");
+        Directory.CreateDirectory(coreDir);
+        using var core = YuyueCore.Open(coreDir, "TestWinMulti", "windows");
+        var book1 = core.ImportBook(TestPaths.Fixture("companion", "novel-sample.txt"));
+        var book2 = core.ImportBook(TestPaths.Fixture("companion", "concept-sample.txt"));
+        core.ConfirmReadUpTo(book1.Id, new Position(1u, 2u), "zh");
+        core.ConfirmReadUpTo(book2.Id, new Position(0u, 2u), "zh");
+
+        var refs = new[]
+        {
+            new CompanionClient.CompanionReferencedBook(book1.Id, book1.Title),
+            new CompanionClient.CompanionReferencedBook(book2.Id, book2.Title),
+        };
+
+        int round = 0;
+        var ans = await CompanionClient.ExecuteMultiBookTurnAsync(
+            core: core,
+            currentBookId: book1.Id,
+            referencedBooks: refs,
+            question: "比较两本书里的关键线索",
+            quote: null,
+            effectiveScope: CompanionClient.CompanionUserScope.Read,
+            initialCapability: CompanionCapability.ToolCalling,
+            here: new Position(1u, 2u),
+            uiLang: "zh",
+            globalPrompt: null,
+            providerLabel: "Test · model",
+            sendTurn: (msgs, tools, _, _, _) =>
+            {
+                round++;
+                if (round == 1)
+                {
+                    Assert.Equal(2, tools.Count);
+                    return Task.FromResult(new CompanionClient.CompanionTurnStepResult(
+                        "",
+                        [new CompanionClient.CompanionToolCall("mc1", "search_books", """{"query":"铜钥匙"}""")],
+                        "tool_calls", 100, 20, 0, false));
+                }
+                if (round == 2)
+                {
+                    var toolMsg = msgs.Last(m => m.Role == "tool");
+                    using var td = JsonDocument.Parse(toolMsg.Content);
+                    string? pid1 = null;
+                    foreach (var grp in td.RootElement.GetProperty("groups").EnumerateArray())
+                    {
+                        var hits = grp.GetProperty("hits");
+                        if (hits.GetArrayLength() > 0 && pid1 is null)
+                            pid1 = hits[0].GetProperty("passageId").GetString();
+                    }
+                    Assert.False(string.IsNullOrEmpty(pid1));
+                    return Task.FromResult(new CompanionClient.CompanionTurnStepResult(
+                        "",
+                        [new CompanionClient.CompanionToolCall("mc2", "read_passage", JsonSerializer.Serialize(new { passageId = pid1 }))],
+                        "tool_calls", 110, 20, 0, false));
+                }
+                var readMsg = msgs.Last(m => m.Role == "tool");
+                using var rd = JsonDocument.Parse(readMsg.Content);
+                string eid = rd.RootElement.GetProperty("evidenceId").GetString()!;
+                return Task.FromResult(new CompanionClient.CompanionTurnStepResult(
+                    $"两本书的线索呼应如下 [{eid}]。", [], "stop", 140, 35, 0, false));
+            });
+
+        Assert.Equal(3, round);
+        Assert.Contains("[1]", ans.Text, StringComparison.Ordinal);
+        Assert.Single(ans.Sources);
+        Assert.Equal(book1.Id, ans.Sources[0].BookId);
+        Assert.NotNull(ans.Context);
+        Assert.Equal(2, ans.Context!.ToolCallsUsed);
+
+        // PlainText downgrade path when tools are unsupported
+        int dgCalls = 0;
+        var ansFallback = await CompanionClient.ExecuteMultiBookTurnAsync(
+            core: core,
+            currentBookId: book1.Id,
+            referencedBooks: refs,
+            question: "铜钥匙",
+            quote: null,
+            effectiveScope: CompanionClient.CompanionUserScope.Read,
+            initialCapability: CompanionCapability.ToolCalling,
+            here: new Position(1u, 2u),
+            uiLang: "zh",
+            globalPrompt: null,
+            providerLabel: "Test · model",
+            sendTurn: (_, tools, _, _, _) =>
+            {
+                dgCalls++;
+                if (dgCalls == 1)
+                {
+                    Assert.NotEmpty(tools);
+                    throw new CompanionClient.ToolsUnsupportedException("no tools");
+                }
+                Assert.Empty(tools);
+                return Task.FromResult(new CompanionClient.CompanionTurnStepResult(
+                    "降级纯文本多书对照结论。", [], "stop", 60, 20, 0, false));
+            });
+
+        Assert.Equal(2, dgCalls);
+        Assert.Equal("降级纯文本多书对照结论。", ansFallback.Text);
+    }
+
+    [Fact]
+    public void AlignedPlaybackCoverage_SeekingIntoAlignedSentenceDoesNotConfirmIt()
+    {
+        static SyncRow Row(uint sentence, uint start, uint end, SyncBy by = SyncBy.Auto) =>
+            new(0u, sentence, start, end, by, 255, false);
+
+        var playback = new AlignedPlaybackCoverage([
+            Row(0u, 0u, 800u),
+            Row(1u, 2000u, 2500u),
+            Row(2u, 2500u, 2600u),
+            Row(3u, 2600u, 2700u, SyncBy.Spread),
+        ]);
+
+        Assert.Empty(playback.Completed(0.0, 0.2));
+        playback.Reset();
+        // Seeking into sentence 1 (at 2.2s) and crossing into sentence 2 only confirms sentence 2 (not 1 or Spread 3).
+        Assert.Equal([2u], playback.Completed(2.2, 2.8).Select(r => r.Sentence).ToArray());
+        Assert.Empty(playback.Completed(2.8, 3.0));
+
+        // Large forward jump resets continuity without confirming skipped sentences.
+        playback.Reset();
+        Assert.Empty(playback.Completed(0.0, 2.7, maxStepSeconds: 1.5));
+
+        // Playing continuously across both boundaries confirms sentence 0.
+        playback.Reset();
+        Assert.Equal([0u], playback.Completed(0.0, 0.8).Select(r => r.Sentence).ToArray());
     }
 }

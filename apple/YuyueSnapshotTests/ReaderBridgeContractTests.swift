@@ -56,6 +56,10 @@ struct ReaderBridgeContractTests {
                 #expect(decoded.progress != nil)
             case .continuousEdge:
                 #expect(decoded.deltaY != nil && decoded.offset != nil)
+            case .visibleTextRanges:
+                #expect(decoded.section != nil && decoded.layoutGeneration != nil && decoded.spans != nil)
+            case .chapterSummary:
+                #expect(decoded.section != nil && decoded.action != nil)
             case .log:
                 #expect(decoded.level != nil && decoded.message != nil)
             case .markDrag:

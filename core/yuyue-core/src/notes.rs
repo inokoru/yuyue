@@ -51,7 +51,7 @@ impl MarkStyle {
 }
 
 /// A place inside a section: a sentence and a character offset into it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, uniffi::Record)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct TextPoint {
     pub sentence: u32,
     pub offset: u32,

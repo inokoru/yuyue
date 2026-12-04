@@ -94,6 +94,20 @@ public sealed partial class ReaderPaneView
 
     private void LoadSection(uint section, bool forceReload = false, int? continuousCarry = null, bool syncAudio = false, bool keepPageTurnOverlay = false)
     {
+        if (forceReload)
+        {
+            Interlocked.Increment(ref _textRevisionEpoch);
+            _revisionWarmTask = null;
+            _deferredReadSpans.Clear();
+            FlushReadCoverage();
+            _textRevisionDigest = null;
+            _pendingReadGeneration = null;
+            _lastHeardSpot = null;
+        }
+        else if (section != _currentSection)
+        {
+            FlushReadCoverage();
+        }
         ++_sectionNavigation;
         if (!keepPageTurnOverlay)
         {
@@ -583,6 +597,13 @@ public sealed partial class ReaderPaneView
                             if (_disposed || _currentSection != sectionAtStart) return;
                         }
 
+                        if (_pendingSourceSpan is { } srcSpan && srcSpan.Section == sectionAtStart)
+                        {
+                            _pendingSourceSpan = null;
+                            await _pager.Current.SetSourceSpanAsync(srcSpan);
+                            if (_disposed || _currentSection != sectionAtStart) return;
+                        }
+
                         if (_pendingPairedActive is { } paired && paired.Section == _currentSection)
                         {
                             _pendingPairedActive = null;
@@ -695,6 +716,48 @@ public sealed partial class ReaderPaneView
                     if (!string.IsNullOrEmpty(msg.Id) && msg.Start is not null && msg.End is not null && !string.IsNullOrWhiteSpace(msg.Text))
                     {
                         ApplyMarkRangeFromReader(msg.Id, msg.Start, msg.End, msg.Text.Trim(), msg.Rect);
+                    }
+                    break;
+
+                case "visibleTextRanges":
+                    // Spec §2: Record read coverage ONLY after 1-second foreground dwell confirmation.
+                    if (_companionReturnSpot is null
+                        && msg.Confirmed == true
+                        && msg.Section is uint visSec
+                        && visSec == _currentSection
+                        && _pager.IsInitialized
+                        && _pager.CurrentSection == visSec
+                        && (msg.LayoutGeneration is not int lg || _pager.Current.LayoutGeneration == 0 || lg == _pager.Current.LayoutGeneration)
+                        && msg.Spans is { Length: > 0 } visSpans)
+                    {
+                        if (_pendingCoverageReturn is { } target)
+                        {
+                            if (visSec != target.Section || !visSpans.Any(sp => sp.Start.S <= target.Sentence && target.Sentence <= sp.End.S)) break;
+                            _pendingCoverageReturn = null;
+                        }
+                        var spansToAdd = new List<TextSpan>(visSpans.Length);
+                        foreach (var sp in visSpans)
+                        {
+                            if (sp.Start.S < 0 || sp.Start.O < 0 || sp.End.S < 0 || sp.End.O < 0) continue;
+                            spansToAdd.Add(new TextSpan(
+                                visSec,
+                                new TextPoint((uint)sp.Start.S, (uint)sp.Start.O),
+                                new TextPoint((uint)sp.End.S, (uint)sp.End.O)));
+                        }
+                        if (spansToAdd.Count == 0) break;
+                        if (!string.IsNullOrEmpty(_textRevisionDigest))
+                        {
+                            string generation;
+                            try { generation = _library.Core.ReadCoverageGeneration(_bookId, _textRevisionDigest); }
+                            catch { break; }
+                            EnqueueReadSpans(spansToAdd, generation);
+                        }
+                        else
+                        {
+                            if (_deferredReadSpans.Count < 128)
+                                _deferredReadSpans.AddRange(spansToAdd);
+                            WarmTextRevisionIfNeeded();
+                        }
                     }
                     break;
 
@@ -915,6 +978,7 @@ public sealed partial class ReaderPaneView
         if (ctrl && !alt && (k == "d" || k == "D")) { ToggleBookmarkAtCurrentPosition(); return; }
         if (ctrl && !alt && (k == "g" || k == "G")) { StatusProgress_Click(StatusProgressBtn, new RoutedEventArgs()); return; }
         if (ctrl && !alt && !shift && (k == "i" || k == "I")) { OpenBookInfo(); return; }
+        if (ctrl && !alt && !shift && (k == "j" || k == "J")) { ToggleRightPaneTab("companion"); return; }
         if (ctrl && !alt && (k == "[" || c == "BracketLeft"))
         {
             if (_audio.IsPlaying || TtsBarHost.Visibility == Visibility.Visible) _audio.Previous();
@@ -949,6 +1013,7 @@ public sealed partial class ReaderPaneView
 
     private Task ScrollLinesAsync(bool down)
     {
+        _pendingCoverageReturn = null;
         if (!_pager.IsInitialized) return Task.CompletedTask;
         string behavior = IsPageTurnReducedMotion ? "auto" : "smooth";
         int delta = down ? 120 : -120;
@@ -957,6 +1022,7 @@ public sealed partial class ReaderPaneView
 
     private async Task JumpToPageAsync(int page)
     {
+        _pendingCoverageReturn = null;
         if (!_pager.IsInitialized || _disposed) return;
         ++_pageTurnToken;
         _pageTurnOverlay.Cancel();
@@ -977,6 +1043,7 @@ public sealed partial class ReaderPaneView
 
     private async Task TurnPageOrSectionAsync(bool forward)
     {
+        _pendingCoverageReturn = null;
         if (_disposed || !_pager.CurrentIsReady || _pager.CurrentSection != _currentSection) return;
         long navigation = _sectionNavigation;
         var host = _pager.Current;
@@ -1491,6 +1558,163 @@ public sealed partial class ReaderPaneView
             _library.SaveProgress(_bookId, _currentSection, (uint)Math.Max(0, sent));
         }
         catch { }
+    }
+
+    private void EnqueueReadSpans(IEnumerable<TextSpan> spans, string generation)
+    {
+        if (generation != _pendingReadGeneration)
+        {
+            FlushReadCoverage();
+            _pendingReadGeneration = generation;
+        }
+        _pendingReadSpans.AddRange(spans);
+        if (_pendingReadSpans.Count >= 24)
+            FlushReadCoverage();
+    }
+
+    private void WarmTextRevisionIfNeeded()
+    {
+        if (_disposed || !string.IsNullOrEmpty(_textRevisionDigest) || _revisionWarmTask is not null) return;
+        int epoch = Volatile.Read(ref _textRevisionEpoch);
+        string bookId = _bookId;
+        var uiQueue = DispatcherQueue;
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _revisionWarmTask = tcs.Task;
+        _ = Task.Run(() =>
+        {
+            string? rev = null;
+            string? gen = null;
+            try
+            {
+                if (Volatile.Read(ref _textRevisionEpoch) == epoch)
+                {
+                    rev = _library.Core.BookTextRevision(bookId).Digest;
+                    if (!string.IsNullOrEmpty(rev))
+                        gen = _library.Core.ReadCoverageGeneration(bookId, rev);
+                }
+            }
+            catch { }
+            bool queued = uiQueue.TryEnqueue(() =>
+            {
+                try
+                {
+                    if (Volatile.Read(ref _textRevisionEpoch) == epoch)
+                        _revisionWarmTask = null;
+                    if (_disposed || Volatile.Read(ref _textRevisionEpoch) != epoch || string.IsNullOrEmpty(rev) || gen is null)
+                        return;
+                    _textRevisionDigest = rev;
+                    if (_deferredReadSpans.Count > 0)
+                    {
+                        var deferred = _deferredReadSpans.ToArray();
+                        _deferredReadSpans.Clear();
+                        EnqueueReadSpans(deferred, gen);
+                    }
+                }
+                finally
+                {
+                    tcs.TrySetResult();
+                }
+            });
+            if (!queued) tcs.TrySetResult();
+        });
+    }
+
+    private void DiscardPendingReadSpans()
+    {
+        Interlocked.Increment(ref _textRevisionEpoch);
+        _revisionWarmTask = null;
+        _deferredReadSpans.Clear();
+        _pendingReadSpans.Clear();
+        _pendingReadGeneration = null;
+    }
+
+    private void ChainFlushWork(Action work)
+    {
+        var prev = _pendingFlushTask;
+        _pendingFlushTask = Task.Run(async () =>
+        {
+            try { await prev.ConfigureAwait(false); } catch { }
+            try { work(); } catch { }
+        });
+    }
+
+    private void FlushReadCoverage()
+    {
+        if (_pendingReadSpans.Count > 0)
+        {
+            var batch = _pendingReadSpans.ToArray();
+            _pendingReadSpans.Clear();
+            string? rev = _textRevisionDigest;
+            string? gen = _pendingReadGeneration;
+            if (rev is null || gen is null) return;
+            string bookId = _bookId;
+            ChainFlushWork(() => _library.Core.RecordBufferedReadSpans(bookId, rev, gen, batch));
+            return;
+        }
+        if (_deferredReadSpans.Count > 0)
+        {
+            var deferred = _deferredReadSpans.ToArray();
+            _deferredReadSpans.Clear();
+            int expectedEpoch = Volatile.Read(ref _textRevisionEpoch);
+            string bookId = _bookId;
+            ChainFlushWork(() =>
+            {
+                if (Volatile.Read(ref _textRevisionEpoch) != expectedEpoch) return;
+                string rev = _library.Core.BookTextRevision(bookId).Digest;
+                if (string.IsNullOrEmpty(rev)) return;
+                string gen = _library.Core.ReadCoverageGeneration(bookId, rev);
+                if (Volatile.Read(ref _textRevisionEpoch) != expectedEpoch) return;
+                _library.Core.RecordBufferedReadSpans(bookId, rev, gen, deferred);
+            });
+        }
+    }
+
+    private async Task FlushReadCoverageAsync()
+    {
+        if (_disposed) return;
+        int epoch = Volatile.Read(ref _textRevisionEpoch);
+        if (string.IsNullOrEmpty(_textRevisionDigest) && _deferredReadSpans.Count > 0)
+        {
+            WarmTextRevisionIfNeeded();
+            if (_revisionWarmTask is { } warm)
+                await warm;
+            if (_disposed || Volatile.Read(ref _textRevisionEpoch) != epoch) return;
+        }
+        if (_pendingReadSpans.Count > 0)
+            FlushReadCoverage();
+        await _pendingFlushTask;
+    }
+
+    private void JumpToCompanionSource(uint section, uint sentence, TextSpan? span)
+    {
+        _companionReturnSpot ??= new Position(_currentSection, (uint)Math.Max(0, CurrentReadingSentence()));
+        if (span is null)
+        {
+            _pendingSourceSpan = null;
+            JumpTo(section, (int)sentence, recordHistory: false);
+        }
+        else if (span.Section == _currentSection && _pager.IsInitialized)
+        {
+            JumpTo(span.Section, (int)span.Start.Sentence, recordHistory: false);
+            _ = _pager.Current.SetSourceSpanAsync(span);
+        }
+        else
+        {
+            _pendingSourceSpan = span;
+            JumpTo(span.Section, (int)span.Start.Sentence, recordHistory: false);
+        }
+        if (_rightPaneOpen && _rightPaneTab == "companion") RenderRightPane();
+    }
+
+    private void ReturnFromCompanionSource()
+    {
+        if (_companionReturnSpot is not { } spot) return;
+        _companionReturnSpot = null;
+        _pendingSourceSpan = null;
+        if (_pager.IsInitialized) _ = _pager.Current.SetSourceSpanAsync(null);
+        JumpTo(spot.Section, (int)spot.Sentence, recordHistory: false);
+        _pendingCoverageReturn = spot;
+        if (_rightPaneOpen && _rightPaneTab == "companion") RenderRightPane();
     }
 
     // ---------- Overlays: Selection / Word / Sentence / Footnote / Translation ----------

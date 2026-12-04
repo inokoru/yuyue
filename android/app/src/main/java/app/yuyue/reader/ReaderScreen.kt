@@ -434,7 +434,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
         if (model.listenShown) ListenSheet(model) { model.listenShown = false }
         if (model.castShown) CastSheet(model) { model.castShown = false }
         if (model.immersiveShown) ImmersiveSheet(model) { model.immersiveShown = false }
-        if (model.rulesShown) ReplaceRulesSheet(library.core, bookID, changed = { model.player?.textsChanged(); model.pager.reload() }) { model.rulesShown = false }
+        if (model.rulesShown) ReplaceRulesSheet(library.core, bookID, changed = model::reloadBookText) { model.rulesShown = false }
         if (model.colorRulesShown) ColorRulesSheet(library.core, bookID, changed = { model.pager.refreshColorLayers() }) { model.colorRulesShown = false }
         if (model.txtShown) TxtLayoutSheet(library, bookID, model.detail?.summary?.title ?: "", rebuilt = {
             // The book was built again: closed and opened afresh, at the place the core carried over.

@@ -5,6 +5,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -17,6 +18,7 @@ using Yuyue.Core;
 using Yuyue.Design;
 using Yuyue.Reader;
 using Yuyue.Speech;
+using Yuyue.UI.Controls;
 
 namespace Yuyue.UI.Reader;
 
@@ -57,16 +59,42 @@ public sealed partial class ReaderPaneView
         public int AskedSentence { get; init; }
         public string? SavedMarkId { get; set; }
         public bool IsError { get; init; }
+        public bool IsIncomplete { get; init; }
+        public CompanionClient.CompanionUserScope Scope { get; init; } = CompanionClient.CompanionUserScope.Read;
+        public string? TurnId { get; init; }
+        public string? ActionKind { get; init; }
+        public bool OfferWholeOnce { get; init; }
+        public string? CoverageNote { get; init; }
+        public bool StrictTextOnly { get; init; }
+        public bool CollapsedWhole { get; set; }
+        public string? OriginalQuestion { get; init; }
+        public string? OriginalDisplayQuestion { get; init; }
+        public string? OriginalQuote { get; init; }
+        public IReadOnlyList<CompanionClient.CompanionReferencedBook>? ReferencedBooks { get; init; }
     }
 
     // Companion chat state
     private readonly List<CompanionChatMsg> _companionMessages = [];
+    private readonly List<string> _companionContextBookIds = [];
+    private List<CompanionChatMsg>? _companionUndoSnapshot;
+    private int _companionUndoRemovedTurns;
+    private DispatcherTimer? _companionUndoTimer;
     private string? _companionQuote;
     private CompanionAnchor? _companionQuoteAnchor;
     private readonly HashSet<string> _companionExpandedPrompts = new(StringComparer.Ordinal);
     private readonly HashSet<string> _companionExpandedContexts = new(StringComparer.Ordinal);
-    private bool _companionNoSpoiler = true;
+    private readonly HashSet<string> _companionExpandedWholeIds = new(StringComparer.Ordinal);
+    private CompanionClient.CompanionUserScope _companionScope = CompanionClient.CompanionUserScope.Read;
+    private ReadCoverageSummary? _companionCoverageSummary;
+    private int _coverageRefreshEpoch;
+    private bool _coverageRefreshInFlight;
+    private CompanionClient.CompanionSource? _companionPreviewSource;
+    private bool _companionStrictTextOnly;
     private bool _companionBusy;
+    private CancellationTokenSource? _companionTurnCts;
+    private string? _companionActiveAttemptId;
+    private string? _companionActiveTurnId;
+    private string? _companionToolStatus;
     private bool _companionPicking;
     private readonly HashSet<string> _companionPickedIds = new(StringComparer.Ordinal);
     private bool _companionPreviewMerged;
@@ -76,6 +104,253 @@ public sealed partial class ReaderPaneView
     private bool _companionStreamThinking;
     private string _companionDraft = "";
     private int _castRenderGen;
+
+    private static Color CompanionAmberColor(bool dark) =>
+        dark ? Color.FromArgb(255, 229, 142, 73) : Color.FromArgb(255, 200, 100, 40);
+
+    private static string CompanionUiLang() =>
+        L10n.IsEnglish ? "en" : L10n.IsTraditional ? "zh-Hant" : "zh";
+
+    private static bool IsWholeScope(CompanionClient.CompanionUserScope s) =>
+        s is CompanionClient.CompanionUserScope.Whole or CompanionClient.CompanionUserScope.WholeOnce;
+
+    private static CompanionScope ToCoreScope(CompanionClient.CompanionUserScope s) => s switch
+    {
+        CompanionClient.CompanionUserScope.WholeOnce => CompanionScope.WholeOnce,
+        CompanionClient.CompanionUserScope.Whole => CompanionScope.WholeBook,
+        _ => CompanionScope.ReadOnly,
+    };
+
+    private void LoadCompanionBookState()
+    {
+        if (_companionContextBookIds.Count == 0 && !string.IsNullOrWhiteSpace(_bookId))
+            _companionContextBookIds.Add(_bookId);
+        try
+        {
+            bool whole = _library.Core.CompanionWholeBook(_bookId);
+            _companionScope = whole ? CompanionClient.CompanionUserScope.Whole : CompanionClient.CompanionUserScope.Read;
+        }
+        catch
+        {
+            _companionScope = CompanionClient.CompanionUserScope.Read;
+        }
+    }
+
+    private List<BookSummary> ResolveCompanionContextBooks()
+    {
+        var byId = new Dictionary<string, BookSummary>(StringComparer.Ordinal);
+        try
+        {
+            foreach (var b in _library.GetShelfBooks())
+                byId[b.Id] = b;
+        }
+        catch { }
+        if (_detail?.Summary is { } cur)
+            byId[cur.Id] = cur;
+
+        var list = new List<BookSummary>(_companionContextBookIds.Count);
+        foreach (var id in _companionContextBookIds)
+        {
+            if (byId.TryGetValue(id, out var b))
+                list.Add(b);
+        }
+        return list;
+    }
+
+    private void ClearCompanionWithUndo()
+    {
+        CancelCompanionTurn();
+        if (_companionMessages.Count > 0)
+        {
+            _companionUndoSnapshot = [.. _companionMessages];
+            _companionUndoRemovedTurns = Math.Max(1, _companionMessages.Count(m => m.IsUser));
+            _companionUndoTimer?.Stop();
+            _companionUndoTimer = new DispatcherTimer { Interval = System.TimeSpan.FromSeconds(5) };
+            _companionUndoTimer.Tick += (_, _) =>
+            {
+                _companionUndoTimer?.Stop();
+                _companionUndoSnapshot = null;
+                _companionUndoRemovedTurns = 0;
+                if (!_disposed && _rightPaneOpen && _rightPaneTab == "companion")
+                    RenderRightPane();
+            };
+            _companionUndoTimer.Start();
+        }
+        _companionMessages.Clear();
+        _companionQuote = null;
+        _companionQuoteAnchor = null;
+        _companionPreviewSource = null;
+        _companionStrictTextOnly = false;
+        _companionPicking = false;
+        _companionPickedIds.Clear();
+        _companionPreviewMerged = false;
+        if (_pager.IsInitialized) _ = _pager.Current.SetSourceSpanAsync(null);
+        if (_rightPaneOpen && _rightPaneTab == "companion") RenderRightPane();
+    }
+
+    private void RestoreCompanionClearedChat()
+    {
+        _companionUndoTimer?.Stop();
+        if (_companionUndoSnapshot is { Count: > 0 } snap)
+        {
+            _companionMessages.Clear();
+            _companionMessages.AddRange(snap);
+        }
+        _companionUndoSnapshot = null;
+        _companionUndoRemovedTurns = 0;
+        if (_rightPaneOpen && _rightPaneTab == "companion") RenderRightPane();
+    }
+
+    private bool IsExternalCompanionSource(CompanionClient.CompanionSource src) =>
+        !string.IsNullOrWhiteSpace(src.BookId) && !string.Equals(src.BookId, _bookId, StringComparison.Ordinal);
+
+    private void RefreshCompanionCoverageSummary()
+    {
+        if (_disposed) return;
+        int epoch = ++_coverageRefreshEpoch;
+        _coverageRefreshInFlight = true;
+        string bookId = _bookId;
+        string uiLang = CompanionUiLang();
+        var uiQueue = DispatcherQueue;
+        _ = Task.Run(() =>
+        {
+            ReadCoverageSummary? loaded = null;
+            try { loaded = _library.Core.ReadCoverageSummary(bookId, uiLang); }
+            catch { }
+            uiQueue.TryEnqueue(() =>
+            {
+                if (_disposed || _coverageRefreshEpoch != epoch) return;
+                _coverageRefreshInFlight = false;
+                bool changed = !Equals(_companionCoverageSummary, loaded);
+                _companionCoverageSummary = loaded;
+                if (changed && _rightPaneOpen && _rightPaneTab == "companion")
+                    RenderRightPane();
+            });
+        });
+    }
+
+    private void ApplyCompanionCoverageSummary(ReadCoverageSummary summary)
+    {
+        ++_coverageRefreshEpoch;
+        _coverageRefreshInFlight = false;
+        _companionCoverageSummary = summary;
+    }
+
+    private void SelectCompanionScope(CompanionClient.CompanionUserScope nextScope)
+    {
+        bool wasWhole = IsWholeScope(_companionScope);
+        _companionScope = nextScope;
+        if (nextScope == CompanionClient.CompanionUserScope.Whole)
+        {
+            try { _library.Core.SetCompanionWholeBook(_bookId, true); } catch { }
+            RefreshCompanionCoverageSummary();
+        }
+        else if (nextScope == CompanionClient.CompanionUserScope.Read)
+        {
+            try { _library.Core.SetCompanionWholeBook(_bookId, false); } catch { }
+            if (wasWhole)
+            {
+                if (_companionBusy) CancelCompanionTurn();
+                foreach (var m in _companionMessages)
+                {
+                    if (!m.IsUser && !m.IsError && !m.IsIncomplete && IsWholeScope(m.Scope))
+                        m.CollapsedWhole = true;
+                }
+            }
+            RefreshCompanionCoverageSummary();
+        }
+        if (_rightPaneOpen && _rightPaneTab == "companion") RenderRightPane();
+    }
+
+    private void ConfirmCompanionLegacyReadUpTo()
+    {
+        if (_companionCoverageSummary?.LegacyBreakpoint is not { } bp) return;
+        try
+        {
+            ApplyCompanionCoverageSummary(_library.Core.ConfirmReadUpTo(_bookId, bp, CompanionUiLang()));
+        }
+        catch { }
+        if (_rightPaneOpen && _rightPaneTab == "companion") RenderRightPane();
+    }
+
+    private void SetCompanionReadCoverage(TextSpan[] spans)
+    {
+        if (_companionBusy) CancelCompanionTurn();
+        DiscardPendingReadSpans();
+        try
+        {
+            ApplyCompanionCoverageSummary(_library.Core.SetReadCoverage(_bookId, spans, CompanionUiLang()));
+        }
+        catch { }
+        if (_rightPaneOpen && _rightPaneTab == "companion") RenderRightPane();
+    }
+
+    private void ClearCompanionReadCoverage()
+    {
+        if (_companionBusy) CancelCompanionTurn();
+        DiscardPendingReadSpans();
+        try
+        {
+            ApplyCompanionCoverageSummary(_library.Core.ClearReadCoverage(_bookId, CompanionUiLang()));
+        }
+        catch { }
+        if (_rightPaneOpen && _rightPaneTab == "companion") RenderRightPane();
+    }
+
+    private void MergeCompanionCoverageBranches(string mode, string? preferredGeneration = null)
+    {
+        if (_companionBusy) CancelCompanionTurn();
+        DiscardPendingReadSpans();
+        try
+        {
+            ApplyCompanionCoverageSummary(_library.Core.MergeReadCoverageBranches(_bookId, mode, preferredGeneration, CompanionUiLang()));
+        }
+        catch { }
+        if (_rightPaneOpen && _rightPaneTab == "companion") RenderRightPane();
+    }
+
+    private void ReplayCompanionSourceAudio(CompanionClient.CompanionSource src)
+    {
+        if (IsExternalCompanionSource(src)) return;
+        JumpToCompanionSourceItem(src);
+        StartListenFromSentence((int)src.Sentence);
+    }
+
+    private void CancelCompanionTurn()
+    {
+        _companionActiveAttemptId = null;
+        if (_companionActiveTurnId is string tid)
+        {
+            _companionActiveTurnId = null;
+            try { _library.Core.CompanionCancelTurn(tid); } catch { }
+        }
+        try { _companionTurnCts?.Cancel(); } catch { }
+        if (_companionScope == CompanionClient.CompanionUserScope.WholeOnce)
+        {
+            bool persistent = false;
+            try { persistent = _library.Core.CompanionWholeBook(_bookId); } catch { }
+            _companionScope = persistent ? CompanionClient.CompanionUserScope.Whole : CompanionClient.CompanionUserScope.Read;
+        }
+    }
+
+    private void PreviewOrJumpCompanionSource(CompanionClient.CompanionSource src)
+    {
+        if (IsExternalCompanionSource(src) || !string.IsNullOrWhiteSpace(src.Snippet))
+        {
+            _companionPreviewSource = src;
+            if (_rightPaneOpen && _rightPaneTab == "companion") RenderRightPane();
+        }
+        else
+        {
+            JumpToCompanionSourceItem(src);
+        }
+    }
+
+    private void JumpToCompanionSourceItem(CompanionClient.CompanionSource src)
+    {
+        if (IsExternalCompanionSource(src)) return;
+        JumpToCompanionSource(src.Section, src.Sentence, src.ToTextSpan());
+    }
 
     private sealed record CompanionSlashCmd(
         string Name,
@@ -772,6 +1047,15 @@ public sealed partial class ReaderPaneView
     {
         bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
 
+        if (IsCompanionFloatingActive)
+        {
+            RightPaneBody.Children.Clear();
+            CompanionFloatBody.Children.Clear();
+            CompanionFloatBody.Children.Add(BuildCompanionPane(dark));
+            return;
+        }
+
+        CompanionFloatBody.Children.Clear();
         RightPaneBody.Children.Clear();
         switch (_rightPaneTab)
         {
@@ -1078,17 +1362,13 @@ public sealed partial class ReaderPaneView
     {
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        Action? openMentionPickerAction = null;
 
         var g = new Grid();
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-        // Top scope bar: picking header OR Fluent 2 segmented scope bar (仅限已读 | 全书范围) + native "…" menu
-        var scopeBar = new Grid { Padding = new Thickness(12, 10, 12, 8), ColumnSpacing = 6 };
-        scopeBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        scopeBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         void ExitCompanionPicking()
         {
@@ -1098,17 +1378,26 @@ public sealed partial class ReaderPaneView
             RenderRightPane();
         }
 
+        if (_companionCoverageSummary is null && !_coverageRefreshInFlight)
+            RefreshCompanionCoverageSummary();
+        var summary = _companionCoverageSummary;
+        bool isWholeNow = IsWholeScope(_companionScope);
+
         if (_companionPicking)
         {
-            var selectableIds = _companionMessages.Where(m => !m.IsError).Select(m => m.Id).ToList();
+            var selectableIds = _companionMessages.Where(m => !m.IsError && !m.IsIncomplete).Select(m => m.Id).ToList();
             bool allChosen = selectableIds.Count > 0 && selectableIds.All(id => _companionPickedIds.Contains(id));
+
+            var pickHeader = new Grid { Height = 46, Padding = new Thickness(12, 0, 10, 0), ColumnSpacing = 6 };
+            pickHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            pickHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var pickCountTb = new TextBlock
             {
                 Text = _companionPickedIds.Count > 0
                     ? L10n.T($"已选 {_companionPickedIds.Count} 条")
                     : L10n.T("多选存为想法"),
-                FontSize = 12,
+                FontSize = 12.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeHelper.Brush(tc.Accent),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -1118,10 +1407,10 @@ public sealed partial class ReaderPaneView
             {
                 Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
                 Content = L10n.T(allChosen ? "取消全选" : "全选"),
-                FontSize = 11,
+                FontSize = 11.5,
                 Foreground = ThemeHelper.Brush(tc.Accent),
-                Padding = new Thickness(5, 2, 5, 2),
-                MinHeight = 24,
+                Padding = new Thickness(6, 2, 6, 2),
+                MinHeight = 26,
             };
             selAllBtn.Click += (_, _) =>
             {
@@ -1140,68 +1429,123 @@ public sealed partial class ReaderPaneView
             {
                 Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
                 Content = L10n.T("取消"),
-                FontSize = 11,
+                FontSize = 11.5,
                 Foreground = ThemeHelper.Brush(p.T2),
-                Padding = new Thickness(5, 2, 5, 2),
-                MinHeight = 24,
+                Padding = new Thickness(6, 2, 6, 2),
+                MinHeight = 26,
             };
             cancelPickTopBtn.Click += (_, _) => ExitCompanionPicking();
             pickRight.Children.Add(selAllBtn);
             pickRight.Children.Add(cancelPickTopBtn);
             Grid.SetColumn(pickCountTb, 0);
             Grid.SetColumn(pickRight, 1);
-            scopeBar.Children.Add(pickCountTb);
-            scopeBar.Children.Add(pickRight);
+            pickHeader.Children.Add(pickCountTb);
+            pickHeader.Children.Add(pickRight);
+
+            var pickHeaderWrap = new StackPanel { Spacing = 0 };
+            pickHeaderWrap.Children.Add(pickHeader);
+            pickHeaderWrap.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line), Opacity = 0.65 });
+            Grid.SetRow(pickHeaderWrap, 0);
+            g.Children.Add(pickHeaderWrap);
         }
         else
         {
-            var scopeSeg = YYChrome.MakeSegmentedBar(
-                [("read", "仅限已读"), ("whole", "全书范围")],
-                _companionNoSpoiler ? "read" : "whole",
-                id =>
+            // Windows 11 Fluent 2 draggable Companion header: drag to dock/float, double-click to switch mode
+            var headerBar = new Grid { Height = 46, Padding = new Thickness(12, 0, 8, 0), ColumnSpacing = 6 };
+            headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var headerDrag = new CompanionHeaderDragStrip { VerticalAlignment = VerticalAlignment.Stretch };
+            headerDrag.DragInitiated += e => BeginCompanionHeaderDrag(headerDrag, e);
+            if (_companionDragging && _companionDragMoved)
+            {
+                headerDrag.SetDraggingCursor(true);
+                _companionActiveDragStrip = headerDrag;
+            }
+            ToolTipService.SetToolTip(headerDrag, L10n.Tr("拖动可切换停靠/悬浮 · 双击标题栏切换显示方式", "Drag to dock/float · Double-click header to switch mode"));
+
+            var titleGrid = new Grid { ColumnSpacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            titleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            titleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            titleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var sparkIc = YYIcons.Make("sparkle", 13.5, ThemeHelper.Brush(tc.Accent));
+            sparkIc.VerticalAlignment = VerticalAlignment.Center;
+            titleGrid.Children.Add(sparkIc);
+
+            var titleTb = new TextBlock
+            {
+                Text = L10n.T("书伴"),
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeHelper.Brush(p.T1),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(titleTb, 1);
+            titleGrid.Children.Add(titleTb);
+
+            string chapterSub = ResolveCurrentChapterTitle();
+            if (!string.IsNullOrWhiteSpace(chapterSub))
+            {
+                var subTb = L10n.Skip(new TextBlock
                 {
-                    _companionNoSpoiler = id == "read";
-                },
-                dark,
-                fontSize: 11.5,
-                height: 28,
-                stretch: true);
-            ToolTipService.SetToolTip(scopeSeg, L10n.T("仅限已读防剧透；全书范围按关键词检索最相关片段（不发整本书）"));
+                    Text = chapterSub,
+                    FontSize = 11,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(2, 0, 4, 0),
+                });
+                Grid.SetColumn(subTb, 2);
+                titleGrid.Children.Add(subTb);
+            }
+            headerDrag.Children.Add(titleGrid);
 
-            var moreMenu = new MenuFlyout();
-            var pickMi = new MenuFlyoutItem
+            var headerActions = new StackPanel
             {
-                Text = L10n.T("多选存为想法"),
-                IsEnabled = _companionMessages.Any(m => !m.IsError),
+                Orientation = Orientation.Horizontal,
+                Spacing = 2,
+                VerticalAlignment = VerticalAlignment.Center,
             };
-            pickMi.Click += (_, _) =>
-            {
-                _companionPicking = true;
-                _companionPickedIds.Clear();
-                _companionPreviewMerged = false;
-                RenderRightPane();
-            };
-            moreMenu.Items.Add(pickMi);
 
-            var clearMi = new MenuFlyoutItem
+            bool canClear = _companionMessages.Count > 0 || _companionBusy;
+            var clearBtn = new Button
             {
-                Text = L10n.T("清空对话"),
-                IsEnabled = _companionMessages.Count > 0,
+                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                Width = 28,
+                Height = 28,
+                MinWidth = 28,
+                MinHeight = 28,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(6),
+                IsEnabled = canClear,
+                Content = YYIcons.Make("trash", 13, ThemeHelper.Brush(p.T2)),
             };
-            clearMi.Click += (_, _) =>
-            {
-                _companionMessages.Clear();
-                _companionPicking = false;
-                _companionPickedIds.Clear();
-                _companionPreviewMerged = false;
-                RenderRightPane();
-            };
-            moreMenu.Items.Add(clearMi);
+            ToolTipService.SetToolTip(clearBtn, L10n.Tr("清空对话（可撤销）", "Clear chat (undoable)"));
+            AutomationProperties.SetName(clearBtn, L10n.T("清空对话"));
+            clearBtn.Click += (_, _) => ClearCompanionWithUndo();
 
-            moreMenu.Items.Add(new MenuFlyoutSeparator());
-            var settingsMi = new MenuFlyoutItem { Text = L10n.T("书伴设置…") };
-            settingsMi.Click += (_, _) => _ownerWindow.ShowSettings("companion");
-            moreMenu.Items.Add(settingsMi);
+            var modeInner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+            modeInner.Children.Add(YYIcons.Make(
+                _companionMode == CompanionDisplayMode.Floating ? "panel-float" : "panel-right",
+                13.5,
+                ThemeHelper.Brush(p.T2)));
+            modeInner.Children.Add(YYIcons.Make("chevron-down", 8.5, ThemeHelper.Brush(p.T3)));
+            var modeBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                Height = 28,
+                MinWidth = 34,
+                MinHeight = 28,
+                Padding = new Thickness(6, 0, 5, 0),
+                CornerRadius = new CornerRadius(6),
+                VerticalAlignment = VerticalAlignment.Center,
+                Content = modeInner,
+            };
+            ToolTipService.SetToolTip(modeBtn, L10n.Tr("显示方式（双击标题栏可切换）", "Display mode (double-click header to toggle)"));
+            AutomationProperties.SetName(modeBtn, L10n.Tr("显示方式", "Display mode"));
+            modeBtn.Click += (_, _) => ShowCompanionDisplayModeFlyout(modeBtn, dark);
 
             var moreMenuBtn = new Button
             {
@@ -1214,26 +1558,284 @@ public sealed partial class ReaderPaneView
                 CornerRadius = new CornerRadius(6),
                 VerticalAlignment = VerticalAlignment.Center,
                 Content = YYIcons.Make("more", 13.5, ThemeHelper.Brush(p.T2)),
-                Flyout = moreMenu,
             };
             ToolTipService.SetToolTip(moreMenuBtn, L10n.T("更多"));
             AutomationProperties.SetName(moreMenuBtn, L10n.T("更多"));
+            moreMenuBtn.Click += (_, _) => ShowCompanionMoreFlyout(moreMenuBtn, dark);
 
-            Grid.SetColumn(scopeSeg, 0);
-            Grid.SetColumn(moreMenuBtn, 1);
-            scopeBar.Children.Add(scopeSeg);
-            scopeBar.Children.Add(moreMenuBtn);
+            var closeCompanionBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                Width = 28,
+                Height = 28,
+                MinWidth = 28,
+                MinHeight = 28,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(6),
+                VerticalAlignment = VerticalAlignment.Center,
+                Content = YYIcons.Make("xmark", 11.5, ThemeHelper.Brush(p.T2)),
+            };
+            ToolTipService.SetToolTip(closeCompanionBtn, L10n.Tr("收起书伴 (Ctrl+J)", "Close Companion (Ctrl+J)"));
+            AutomationProperties.SetName(closeCompanionBtn, L10n.T("收起"));
+            closeCompanionBtn.Click += (_, _) =>
+            {
+                _rightPaneOpen = false;
+                ApplyDockedPanesLayout();
+            };
+
+            headerActions.Children.Add(clearBtn);
+            headerActions.Children.Add(modeBtn);
+            headerActions.Children.Add(moreMenuBtn);
+            headerActions.Children.Add(closeCompanionBtn);
+
+            Grid.SetColumn(headerDrag, 0);
+            Grid.SetColumn(headerActions, 1);
+            headerBar.Children.Add(headerDrag);
+            headerBar.Children.Add(headerActions);
+
+            var topHeaderStack = new StackPanel { Spacing = 6 };
+            var headerShell = new StackPanel { Spacing = 0 };
+            headerShell.Children.Add(headerBar);
+            headerShell.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line), Opacity = 0.65 });
+            topHeaderStack.Children.Add(headerShell);
+
+            // Secondary row: 只据原文 pill & 返回提问处 button (coverage details now live cleanly inside the access-permission flyout)
+            bool showMetaRow = _companionStrictTextOnly || _companionReturnSpot is not null;
+            if (showMetaRow)
+            {
+                var metaRow = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    Padding = new Thickness(12, 0, 12, 2),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                if (_companionStrictTextOnly)
+                {
+                    metaRow.Children.Add(new Border
+                    {
+                        CornerRadius = new CornerRadius(10),
+                        Background = ThemeHelper.Brush(tc.Soft),
+                        Padding = new Thickness(7, 2, 7, 2),
+                        Child = new TextBlock
+                        {
+                            Text = L10n.Tr("只据原文", "Text only"),
+                            FontSize = 10.5,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = ThemeHelper.Brush(tc.Accent),
+                        },
+                    });
+                }
+                if (_companionReturnSpot is not null)
+                {
+                    var retBtn = new Button
+                    {
+                        Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                        Content = L10n.Tr("↩ 返回提问处", "↩ Return to question"),
+                        FontSize = 11,
+                        Foreground = ThemeHelper.Brush(tc.Accent),
+                        Padding = new Thickness(5, 1, 5, 1),
+                        MinHeight = 20,
+                    };
+                    retBtn.Click += (_, _) => ReturnFromCompanionSource();
+                    metaRow.Children.Add(retBtn);
+                }
+                topHeaderStack.Children.Add(metaRow);
+            }
+
+            if (summary is { HasConflict: true } && !isWholeNow)
+            {
+                var confStack = new StackPanel { Spacing = 6 };
+                confStack.Children.Add(new TextBlock
+                {
+                    Text = L10n.Tr(
+                        "检测到多设备并发校准阅读范围，当前已保守收窄为共同已读交集以防剧透。",
+                        "Concurrent coverage branches detected; conservatively narrowed to shared intersection."),
+                    FontSize = 11,
+                    Foreground = ThemeHelper.Brush(p.T2),
+                    TextWrapping = TextWrapping.Wrap,
+                });
+                var confBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                var unionBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                    Content = L10n.Tr("合并全部已读", "Merge all read"),
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeHelper.Brush(tc.Accent),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    MinHeight = 22,
+                };
+                unionBtn.Click += (_, _) => MergeCompanionCoverageBranches("union");
+                var keepBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                    Content = L10n.Tr("保留当前本机", "Keep this device"),
+                    FontSize = 11,
+                    Foreground = ThemeHelper.Brush(p.T2),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    MinHeight = 22,
+                };
+                string? prefGen = summary.ConflictBranches.FirstOrDefault()?.Generation;
+                keepBtn.Click += (_, _) => MergeCompanionCoverageBranches("prefer_branch", prefGen);
+                confBtns.Children.Add(unionBtn);
+                confBtns.Children.Add(keepBtn);
+                confStack.Children.Add(confBtns);
+
+                topHeaderStack.Children.Add(new Border
+                {
+                    Margin = new Thickness(12, 0, 12, 2),
+                    Padding = new Thickness(9, 7, 9, 7),
+                    CornerRadius = new CornerRadius(8),
+                    Background = ThemeHelper.Brush(Color.FromArgb(26, p.Danger.R, p.Danger.G, p.Danger.B)),
+                    Child = confStack,
+                });
+            }
+
+            if (summary is { NeedsLegacyConfirm: true } && !isWholeNow)
+            {
+                var legGrid = new Grid { ColumnSpacing = 8 };
+                legGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                legGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                legGrid.Children.Add(new TextBlock
+                {
+                    Text = L10n.Tr("检测到旧版阅读断点，尚未计入已读范围", "Legacy reading progress found; not yet included in read coverage"),
+                    FontSize = 11,
+                    Foreground = ThemeHelper.Brush(p.T2),
+                    TextWrapping = TextWrapping.Wrap,
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+                var confirmBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                    Content = L10n.Tr("把开头到这里计入已读", "Mark up to here as read"),
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeHelper.Brush(tc.Accent),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    MinHeight = 22,
+                };
+                confirmBtn.Click += (_, _) => ConfirmCompanionLegacyReadUpTo();
+                Grid.SetColumn(confirmBtn, 1);
+                legGrid.Children.Add(confirmBtn);
+
+                topHeaderStack.Children.Add(new Border
+                {
+                    Margin = new Thickness(12, 0, 12, 2),
+                    Padding = new Thickness(9, 7, 9, 7),
+                    CornerRadius = new CornerRadius(8),
+                    Background = ThemeHelper.Brush(tc.Soft),
+                    Child = legGrid,
+                });
+            }
+
+            if (_companionPreviewSource is { } prevSrc)
+            {
+                var prevCap = prevSrc;
+                bool isExternalSrc = IsExternalCompanionSource(prevSrc);
+                var prevHead = new Grid { ColumnSpacing = 6 };
+                prevHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                prevHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                prevHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                prevHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                string prevTitle = !string.IsNullOrWhiteSpace(prevSrc.Chapter)
+                    ? prevSrc.Chapter!
+                    : (!string.IsNullOrWhiteSpace(prevSrc.BookTitle) ? $"《{prevSrc.BookTitle}》" : L10n.Tr("原文出处", "Source passage"));
+                prevHead.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = prevTitle,
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeHelper.Brush(tc.Accent),
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center,
+                }));
+                if (!isExternalSrc)
+                {
+                    var replayBtn = new Button
+                    {
+                        Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                        Content = L10n.Tr("回听这一句", "Replay audio"),
+                        FontSize = 11,
+                        Height = 24,
+                        MinHeight = 24,
+                        Padding = new Thickness(8, 0, 8, 0),
+                    };
+                    replayBtn.Click += (_, _) => ReplayCompanionSourceAudio(prevCap);
+                    Grid.SetColumn(replayBtn, 1);
+                    prevHead.Children.Add(replayBtn);
+
+                    var goSrcBtn = new Button
+                    {
+                        Style = (Style)Application.Current.Resources["YYFluentAccentButtonStyle"],
+                        Content = L10n.Tr("到原文", "Go to text"),
+                        FontSize = 11,
+                        Height = 24,
+                        MinHeight = 24,
+                        Padding = new Thickness(9, 0, 9, 0),
+                    };
+                    goSrcBtn.Click += (_, _) => JumpToCompanionSourceItem(prevCap);
+                    Grid.SetColumn(goSrcBtn, 2);
+                    prevHead.Children.Add(goSrcBtn);
+                }
+
+                var closePrevBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                    Content = YYIcons.Make("xmark", 9.5, ThemeHelper.Brush(p.T3)),
+                    Width = 22,
+                    Height = 22,
+                    MinWidth = 22,
+                    MinHeight = 22,
+                    Padding = new Thickness(0),
+                };
+                closePrevBtn.Click += (_, _) => { _companionPreviewSource = null; RenderRightPane(); };
+                Grid.SetColumn(closePrevBtn, 3);
+                prevHead.Children.Add(closePrevBtn);
+
+                var prevStack = new StackPanel { Spacing = 5 };
+                prevStack.Children.Add(prevHead);
+                if (!string.IsNullOrWhiteSpace(prevSrc.Snippet))
+                {
+                    prevStack.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = prevSrc.Snippet,
+                        FontFamily = new FontFamily(YYFontFamily.Serif.WindowsFamily()),
+                        FontSize = 11.5,
+                        LineHeight = 18,
+                        Foreground = ThemeHelper.Brush(p.T1),
+                        MaxLines = 5,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        TextWrapping = TextWrapping.Wrap,
+                    }));
+                }
+
+                topHeaderStack.Children.Add(new Border
+                {
+                    Margin = new Thickness(12, 0, 12, 4),
+                    Padding = new Thickness(9, 7, 9, 7),
+                    CornerRadius = new CornerRadius(8),
+                    Background = ThemeHelper.Brush(p.Card),
+                    BorderBrush = ThemeHelper.Brush(tc.Accent),
+                    BorderThickness = new Thickness(1),
+                    Child = prevStack,
+                });
+            }
+
+            Grid.SetRow(topHeaderStack, 0);
+            g.Children.Add(topHeaderStack);
         }
-        Grid.SetRow(scopeBar, 0);
-        g.Children.Add(scopeBar);
 
         // Chat transcript
-        var chatStack = new StackPanel { Spacing = 10, Padding = new Thickness(12, 4, 12, 12) };
+        var chatStack = new StackPanel { Spacing = 10, Padding = new Thickness(12, 8, 12, 12) };
         if (_companionMessages.Count == 0)
         {
             chatStack.Children.Add(new TextBlock
             {
-                Text = L10n.T("读到哪儿问到哪儿。每次按关键词只抽少量相关片段（不发整本书），回答标着出处并展示实际发送明细。"),
+                Text = L10n.Tr(
+                    "读到哪儿问到哪儿。支持 / 快捷指令与 @ 多书对照，只发送授权范围内的相关原文片段。",
+                    "Ask as you read. Use / for commands or @ to compare across books — only authorized passages are sent."),
                 FontSize = 12,
                 LineHeight = 19,
                 Foreground = ThemeHelper.Brush(p.T3),
@@ -1283,6 +1885,52 @@ public sealed partial class ReaderPaneView
                 qBtn.Click += (_, _) => _ = SendCompanionQuestionAsync(qpCap.Prompt, ConsumePendingQuoteAnchor(), displayQuestion: qpCap.DisplayTitle);
                 quickRow.Children.Add(qBtn);
             }
+
+            // Starter card for @ multi-book comparison
+            var cmpGrid = new Grid { ColumnSpacing = 8 };
+            cmpGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            cmpGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            cmpGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var cmpIc = YYIcons.Make("book-open", 13, ThemeHelper.Brush(tc.Accent));
+            cmpIc.VerticalAlignment = VerticalAlignment.Center;
+            cmpGrid.Children.Add(cmpIc);
+            var cmpTxt = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            cmpTxt.Children.Add(new TextBlock
+            {
+                Text = L10n.Tr("多书对照提问 (@)", "Compare with another book (@)"),
+                FontSize = 12,
+                FontWeight = FontWeights.Medium,
+                Foreground = ThemeHelper.Brush(tc.Accent),
+            });
+            cmpTxt.Children.Add(new TextBlock
+            {
+                Text = L10n.Tr("拉入书架里的其他书，一起对照主题与细节", "Mention books from your shelf to compare passages"),
+                FontSize = 11,
+                Foreground = ThemeHelper.Brush(p.T3),
+                TextWrapping = TextWrapping.Wrap,
+            });
+            Grid.SetColumn(cmpTxt, 1);
+            cmpGrid.Children.Add(cmpTxt);
+            var cmpChev = YYIcons.Make("chevron-right", 10.5, ThemeHelper.Brush(tc.Accent));
+            cmpChev.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(cmpChev, 2);
+            cmpGrid.Children.Add(cmpChev);
+
+            var cmpBtn = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(12, 9, 10, 9),
+                CornerRadius = new CornerRadius(7),
+                Background = ThemeHelper.Brush(tc.Soft),
+                BorderBrush = ThemeHelper.Brush(tc.Edge),
+                BorderThickness = new Thickness(1),
+                UseSystemFocusVisuals = false,
+                Content = cmpGrid,
+            };
+            cmpBtn.Click += (_, _) => openMentionPickerAction?.Invoke();
+            quickRow.Children.Add(cmpBtn);
+
             chatStack.Children.Add(quickRow);
         }
         else
@@ -1291,7 +1939,31 @@ public sealed partial class ReaderPaneView
             {
                 var msg = _companionMessages[mi];
                 var msgCap = msg;
-                bool pickable = _companionPicking && !msg.IsError;
+                if (!msg.IsUser && msg.CollapsedWhole && !_companionExpandedWholeIds.Contains(msg.Id))
+                {
+                    var collapsedBtn = new Button
+                    {
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        HorizontalContentAlignment = HorizontalAlignment.Left,
+                        Padding = new Thickness(10, 8, 10, 8),
+                        CornerRadius = new CornerRadius(8),
+                        Background = ThemeHelper.Brush(p.Inset),
+                        BorderThickness = new Thickness(0),
+                        UseSystemFocusVisuals = false,
+                        Content = new TextBlock
+                        {
+                            Text = L10n.Tr("含全书内容 · 已在仅限已读模式折叠（点击查看）", "Contains whole-book content · Collapsed in read-only mode (click to view)"),
+                            FontSize = 11.5,
+                            Foreground = ThemeHelper.Brush(p.T3),
+                            TextWrapping = TextWrapping.Wrap,
+                        },
+                    };
+                    collapsedBtn.Click += (_, _) => { _companionExpandedWholeIds.Add(msgCap.Id); RenderRightPane(); };
+                    chatStack.Children.Add(collapsedBtn);
+                    continue;
+                }
+
+                bool pickable = _companionPicking && !msg.IsError && !msg.IsIncomplete;
                 bool isPicked = pickable && _companionPickedIds.Contains(msg.Id);
 
                 var bubble = new Border
@@ -1303,8 +1975,45 @@ public sealed partial class ReaderPaneView
                     BorderThickness = new Thickness(isPicked ? 1.5 : 1),
                 };
                 var bStack = new StackPanel { Spacing = 6 };
-                if (msg.IsUser || msg.IsError)
+                if (msg.IsUser || msg.IsError || msg.IsIncomplete)
                 {
+                    if (msg.IsUser && msg.ReferencedBooks is { Count: > 0 } refBooks
+                        && (refBooks.Count > 1 || !string.Equals(refBooks[0].Id, _bookId, StringComparison.Ordinal)))
+                    {
+                        var refScroll = new ScrollViewer
+                        {
+                            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                        };
+                        var refRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+                        foreach (var rb in refBooks)
+                        {
+                            var tagRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+                            tagRow.Children.Add(YYIcons.Make("book-open", 10, ThemeHelper.Brush(tc.Accent)));
+                            tagRow.Children.Add(L10n.Skip(new TextBlock
+                            {
+                                Text = $"《{rb.Title}》",
+                                FontSize = 10.5,
+                                FontWeight = FontWeights.Medium,
+                                Foreground = ThemeHelper.Brush(p.T2),
+                                MaxWidth = 140,
+                                MaxLines = 1,
+                                TextTrimming = TextTrimming.CharacterEllipsis,
+                            }));
+                            refRow.Children.Add(new Border
+                            {
+                                CornerRadius = new CornerRadius(5),
+                                Background = ThemeHelper.Brush(p.Card),
+                                BorderBrush = ThemeHelper.Brush(p.Line),
+                                BorderThickness = new Thickness(1),
+                                Padding = new Thickness(6, 2, 6, 2),
+                                Child = tagRow,
+                            });
+                        }
+                        refScroll.Content = refRow;
+                        bStack.Children.Add(refScroll);
+                    }
+
                     if (msg.IsUser && !string.IsNullOrWhiteSpace(msg.Quote))
                     {
                         var qWrap = new Border
@@ -1331,15 +2040,64 @@ public sealed partial class ReaderPaneView
                         ? msg.Text
                         : (!string.IsNullOrWhiteSpace(msg.DisplayQuestion) ? msg.DisplayQuestion : msg.Text[..140] + "…");
 
-                    bStack.Children.Add(L10n.Skip(new TextBlock
+                    if (!string.IsNullOrWhiteSpace(shownUserText))
                     {
-                        Text = shownUserText,
-                        FontSize = 12.5,
-                        LineHeight = 20,
-                        Foreground = ThemeHelper.Brush(msg.IsError ? p.Danger : p.T1),
-                        TextWrapping = TextWrapping.Wrap,
-                        IsTextSelectionEnabled = !pickable,
-                    }));
+                        bStack.Children.Add(L10n.Skip(new TextBlock
+                        {
+                            Text = shownUserText,
+                            FontSize = 12.5,
+                            LineHeight = 20,
+                            Foreground = ThemeHelper.Brush(msg.IsError ? p.Danger : (msg.IsIncomplete ? p.T2 : p.T1)),
+                            TextWrapping = TextWrapping.Wrap,
+                            IsTextSelectionEnabled = !pickable,
+                        }));
+                    }
+
+                    if (msg.IsIncomplete || msg.IsError)
+                    {
+                        var retryRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                        if (msg.IsIncomplete)
+                        {
+                            retryRow.Children.Add(new TextBlock
+                            {
+                                Text = L10n.Tr("已停止 · 未完成", "Stopped · Incomplete"),
+                                FontSize = 11,
+                                Foreground = ThemeHelper.Brush(p.T3),
+                                VerticalAlignment = VerticalAlignment.Center,
+                            });
+                        }
+                        if (!string.IsNullOrWhiteSpace(msg.OriginalQuestion))
+                        {
+                            var retryBtn = new Button
+                            {
+                                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                                Content = L10n.T("重试"),
+                                FontSize = 11,
+                                FontWeight = FontWeights.SemiBold,
+                                Foreground = ThemeHelper.Brush(tc.Accent),
+                                Padding = new Thickness(6, 2, 6, 2),
+                                MinHeight = 22,
+                                IsEnabled = !_companionBusy,
+                            };
+                            retryBtn.Click += (_, _) =>
+                            {
+                                var safeScope = IsWholeScope(_companionScope) && IsWholeScope(msgCap.Scope)
+                                    ? _companionScope
+                                    : CompanionClient.CompanionUserScope.Read;
+                                _ = SendCompanionQuestionAsync(
+                                    msgCap.OriginalQuestion!,
+                                    msgCap.Anchor,
+                                    displayQuestion: msgCap.OriginalDisplayQuestion,
+                                    scopeOverride: safeScope,
+                                    actionKind: msgCap.ActionKind,
+                                    retryOfTurnId: msgCap.TurnId,
+                                    referencedBooksOverride: msgCap.ReferencedBooks ?? (msgCap.ActionKind == "recap" ? [] : null),
+                                    readingPosition: msgCap.ActionKind == "recap" ? new Position(msgCap.AskedSection, (uint)Math.Max(0, msgCap.AskedSentence)) : null);
+                            };
+                            retryRow.Children.Add(retryBtn);
+                        }
+                        bStack.Children.Add(retryRow);
+                    }
 
                     if (hasLongPrompt && !pickable)
                     {
@@ -1365,6 +2123,37 @@ public sealed partial class ReaderPaneView
                 else
                 {
                     bStack.Children.Add(BuildCompanionRichContent(msg.Text, msg.Sources, p, tc, selectable: !pickable));
+                    if (!string.IsNullOrWhiteSpace(msg.CoverageNote))
+                    {
+                        bStack.Children.Add(L10n.Skip(new TextBlock
+                        {
+                            Text = msg.CoverageNote,
+                            FontSize = 11,
+                            Foreground = ThemeHelper.Brush(p.T3),
+                            TextWrapping = TextWrapping.Wrap,
+                        }));
+                    }
+                    if (msg.OfferWholeOnce && !_companionPicking && !string.IsNullOrWhiteSpace(msg.OriginalQuestion))
+                    {
+                        var wholeOnceBtn = new Button
+                        {
+                            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                            Height = 26,
+                            MinHeight = 26,
+                            Padding = new Thickness(10, 0, 10, 0),
+                            HorizontalAlignment = HorizontalAlignment.Left,
+                            IsEnabled = !_companionBusy,
+                            Content = L10n.Tr("这次查全书 · 可能剧透", "Search whole book once · May spoil"),
+                            FontSize = 11,
+                        };
+                        wholeOnceBtn.Click += (_, _) => _ = SendCompanionQuestionAsync(
+                            msgCap.OriginalQuestion!,
+                            msgCap.Anchor,
+                            displayQuestion: msgCap.OriginalDisplayQuestion,
+                            scopeOverride: CompanionClient.CompanionUserScope.WholeOnce,
+                            actionKind: msgCap.ActionKind);
+                        bStack.Children.Add(wholeOnceBtn);
+                    }
                 }
 
                 if (msg.Sources is { Count: > 0 })
@@ -1373,6 +2162,9 @@ public sealed partial class ReaderPaneView
                     foreach (var src in msg.Sources.Take(4))
                     {
                         var sCap = src;
+                        string citeLabel = IsExternalCompanionSource(src) && !string.IsNullOrWhiteSpace(src.BookTitle)
+                            ? $"[e{src.Index}] 《{src.BookTitle}》 {src.Snippet}"
+                            : $"[e{src.Index}] {src.Snippet}";
                         var cBtn = new Button
                         {
                             Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
@@ -1382,21 +2174,21 @@ public sealed partial class ReaderPaneView
                             IsHitTestVisible = !pickable,
                             Content = L10n.Skip(new TextBlock
                             {
-                                Text = $"[{src.Index}] {src.Snippet}",
+                                Text = citeLabel,
                                 FontSize = 11,
                                 Foreground = ThemeHelper.Brush(tc.Accent),
                                 MaxLines = 1,
                                 TextTrimming = TextTrimming.CharacterEllipsis,
                             }),
                         };
-                        cBtn.Click += (_, _) => JumpTo(sCap.Section, (int)sCap.Sentence);
+                        cBtn.Click += (_, _) => PreviewOrJumpCompanionSource(sCap);
                         cites.Children.Add(cBtn);
                     }
                     bStack.Children.Add(cites);
                 }
 
                 // Assistant answer action row: 存为想法 / 复制 / 多选 (1:1 macOS MacReaderCards.swift:1537)
-                if (!msg.IsUser && !msg.IsError && !_companionPicking)
+                if (!msg.IsUser && !msg.IsError && !msg.IsIncomplete && !_companionPicking)
                 {
                     var actRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 2, 0, 0) };
                     bool isSaved = !string.IsNullOrEmpty(msg.SavedMarkId);
@@ -1495,12 +2287,7 @@ public sealed partial class ReaderPaneView
                     if (msg.Context is { } ctx)
                     {
                         bool ctxOpen = _companionExpandedContexts.Contains(msg.Id);
-                        bool isCache = ctx.FromLocalCache;
-                        string ctxLabel = isCache
-                            ? (ctx.ExcerptCount > 0
-                                ? L10n.T($"本地缓存 · 0 token（原参考 {ctx.ExcerptCount} 段）")
-                                : L10n.T("本地缓存 · 0 token"))
-                            : L10n.T($"参考 {ctx.ExcerptCount} 段（{ctx.ExcerptChars} 字）· {CompanionUsageLedger.FormatCount(ctx.TotalInputTokens)}↑ {CompanionUsageLedger.FormatCount(ctx.OutputTokens)}↓{(ctx.Estimated ? " 估" : "")}");
+                        string ctxLabel = L10n.T($"参考 {ctx.ExcerptCount} 段（{ctx.ExcerptChars} 字）· {CompanionUsageLedger.FormatCount(ctx.TotalInputTokens)}↑ {CompanionUsageLedger.FormatCount(ctx.OutputTokens)}↓{(ctx.Estimated ? " 估" : "")}");
 
                         var ctxToggleBtn = new Button
                         {
@@ -1514,7 +2301,7 @@ public sealed partial class ReaderPaneView
                             {
                                 Text = $"{ctxLabel} {(ctxOpen ? "▴" : "▾")}",
                                 FontSize = 10.5,
-                                Foreground = ThemeHelper.Brush(isCache ? p.Ok : p.T3),
+                                Foreground = ThemeHelper.Brush(p.T3),
                             }),
                         };
                         ctxToggleBtn.Click += (_, _) =>
@@ -1529,13 +2316,16 @@ public sealed partial class ReaderPaneView
                         {
                             var detailParts = new List<string>
                             {
-                                L10n.T(ctx.Scope == "whole" ? "全书范围" : "仅限已读（防剧透）")
+                                ctx.Scope is "whole" ? L10n.T("全书范围") : ctx.Scope is "read" ? L10n.T("仅限已读（防剧透）") : ctx.Scope
                             };
+                            if (!string.IsNullOrWhiteSpace(ctx.CoveredRanges)) detailParts.Add(ctx.CoveredRanges!);
+                            if (ctx.ToolCallsUsed is > 0) detailParts.Add(L10n.Tr($"调用工具 {ctx.ToolCallsUsed} 次", $"{ctx.ToolCallsUsed} tool calls"));
+                            if (ctx.StrictTextOnly) detailParts.Add(L10n.Tr("只据原文", "Text only"));
                             if (ctx.ExcerptCount > 0) detailParts.Add(L10n.T($"原文 {ctx.ExcerptCount} 段 / {ctx.ExcerptChars} 字"));
                             if (ctx.QuoteChars > 0) detailParts.Add(L10n.T($"选文 {ctx.QuoteChars} 字"));
                             if (ctx.HistoryTurns > 0) detailParts.Add(L10n.T($"对话历史 {ctx.HistoryTurns} 轮"));
                             if (ctx.HasGlobalPrompt) detailParts.Add(L10n.T("已附全局 Prompt"));
-                            if (!isCache && ctx.CachedTokens > 0) detailParts.Add(L10n.T($"提示词缓存命中 {CompanionUsageLedger.FormatCount(ctx.CachedTokens)}"));
+                            if (ctx.CachedTokens > 0) detailParts.Add(L10n.T($"提示词缓存命中 {CompanionUsageLedger.FormatCount(ctx.CachedTokens)}"));
 
                             var detailStack = new StackPanel { Spacing = 5 };
                             detailStack.Children.Add(L10n.Skip(new TextBlock
@@ -1581,7 +2371,7 @@ public sealed partial class ReaderPaneView
                                         UseSystemFocusVisuals = false,
                                         Content = exStack,
                                     };
-                                    exBtn.Click += (_, _) => JumpTo(exCap.Section, (int)exCap.Sentence);
+                                    exBtn.Click += (_, _) => PreviewOrJumpCompanionSource(exCap);
                                     detailStack.Children.Add(exBtn);
                                 }
                             }
@@ -1808,12 +2598,129 @@ public sealed partial class ReaderPaneView
             return g;
         }
 
-        // Slash Command popup card (floats cleanly right above the unified Fluent 2 composer card)
+        // Row 2: Undo toast (5s after clearing) + @ Book Mention Picker + / Slash Command Picker
+        var row2Stack = new StackPanel { Spacing = 4 };
+
+        if (_companionUndoSnapshot is { Count: > 0 })
+        {
+            var undoGrid = new Grid { ColumnSpacing = 8 };
+            undoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            undoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            undoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            undoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var undoIc = YYIcons.Make("arrow-undo", 12, ThemeHelper.Brush(tc.Accent));
+            undoIc.VerticalAlignment = VerticalAlignment.Center;
+            undoGrid.Children.Add(undoIc);
+
+            var undoText = new TextBlock
+            {
+                Text = L10n.Tr($"已清空 {_companionUndoRemovedTurns} 轮对话", $"Cleared {_companionUndoRemovedTurns} turns"),
+                FontSize = 11.5,
+                Foreground = ThemeHelper.Brush(p.T1),
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+            Grid.SetColumn(undoText, 1);
+            undoGrid.Children.Add(undoText);
+
+            var undoActBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                Content = L10n.T("撤销"),
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeHelper.Brush(tc.Accent),
+                MinHeight = 24,
+                Padding = new Thickness(7, 0, 7, 0),
+                CornerRadius = new CornerRadius(5),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            undoActBtn.Click += (_, _) => RestoreCompanionClearedChat();
+            Grid.SetColumn(undoActBtn, 2);
+            undoGrid.Children.Add(undoActBtn);
+
+            var dismissUndoBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                Content = YYIcons.Make("xmark", 9.5, ThemeHelper.Brush(p.T3)),
+                Width = 22,
+                Height = 22,
+                MinWidth = 22,
+                MinHeight = 22,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(4),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            dismissUndoBtn.Click += (_, _) =>
+            {
+                _companionUndoTimer?.Stop();
+                _companionUndoSnapshot = null;
+                _companionUndoRemovedTurns = 0;
+                RenderRightPane();
+            };
+            Grid.SetColumn(dismissUndoBtn, 3);
+            undoGrid.Children.Add(dismissUndoBtn);
+
+            row2Stack.Children.Add(new Border
+            {
+                Margin = new Thickness(12, 0, 12, 2),
+                Padding = new Thickness(10, 6, 8, 6),
+                CornerRadius = new CornerRadius(8),
+                Background = ThemeHelper.Brush(p.Card),
+                BorderBrush = ThemeHelper.Brush(tc.Edge),
+                BorderThickness = new Thickness(1),
+                Child = undoGrid,
+            });
+        }
+
+        // @ Book Mention Picker popup card
+        var mentionListStack = new StackPanel { Spacing = 2 };
+        var mentionOuter = new StackPanel { Spacing = 4 };
+        var mentionHeader = new Grid { Padding = new Thickness(6, 3, 6, 2) };
+        mentionHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        mentionHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        mentionHeader.Children.Add(new TextBlock
+        {
+            Text = L10n.Tr("添加对照书籍", "Add books to compare"),
+            FontSize = 10.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T3),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var mentionHintTb = new TextBlock
+        {
+            Text = L10n.Tr("↑↓ 选择 · Enter 添加", "↑↓ Select · Enter"),
+            FontSize = 10,
+            Foreground = ThemeHelper.Brush(p.T3),
+            Opacity = 0.78,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(mentionHintTb, 1);
+        mentionHeader.Children.Add(mentionHintTb);
+        mentionOuter.Children.Add(mentionHeader);
+        mentionOuter.Children.Add(new ScrollViewer { MaxHeight = 236, Content = mentionListStack });
+
+        var mentionPopup = new Border
+        {
+            Visibility = Visibility.Collapsed,
+            Margin = new Thickness(12, 0, 12, 2),
+            Padding = new Thickness(5),
+            CornerRadius = new CornerRadius(8),
+            Background = ThemeHelper.Brush(p.Card),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(1),
+            Child = mentionOuter,
+        };
+        row2Stack.Children.Add(mentionPopup);
+
+        // / Slash Command popup card
         var slashListStack = new StackPanel { Spacing = 2 };
         var slashPopup = new Border
         {
             Visibility = Visibility.Collapsed,
-            Margin = new Thickness(12, 0, 12, 4),
+            Margin = new Thickness(12, 0, 12, 2),
             Padding = new Thickness(5),
             CornerRadius = new CornerRadius(8),
             Background = ThemeHelper.Brush(p.Card),
@@ -1821,10 +2728,12 @@ public sealed partial class ReaderPaneView
             BorderThickness = new Thickness(1),
             Child = new ScrollViewer { MaxHeight = 230, Content = slashListStack },
         };
-        Grid.SetRow(slashPopup, 2);
-        g.Children.Add(slashPopup);
+        row2Stack.Children.Add(slashPopup);
 
-        // Unified Windows 11 Fluent 2 Composer Card (optional quote strip + borderless multiline input + inline toolbar)
+        Grid.SetRow(row2Stack, 2);
+        g.Children.Add(row2Stack);
+
+        // Unified Windows 11 Fluent 2 Composer Card (book chips + quote + borderless input + Nanobot-style inline toolbar)
         var composerCard = new Border
         {
             Margin = new Thickness(12, 4, 12, 12),
@@ -1834,6 +2743,32 @@ public sealed partial class ReaderPaneView
             BorderThickness = new Thickness(1),
         };
         var composerStack = new StackPanel { Spacing = 0 };
+
+        // Top Book Context Chips Strip (updated live without losing TextBox focus)
+        var bookChipsPanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var bookChipsScroller = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(8, 8, 8, 6),
+            Content = bookChipsPanel,
+        };
+        var bookChipsDivider = new Border
+        {
+            Height = 1,
+            Background = ThemeHelper.Brush(p.Line),
+            Opacity = 0.48,
+            Margin = new Thickness(10, 0, 10, 0),
+        };
+        var bookChipsOuter = new StackPanel { Spacing = 0 };
+        bookChipsOuter.Children.Add(bookChipsScroller);
+        bookChipsOuter.Children.Add(bookChipsDivider);
+        composerStack.Children.Add(bookChipsOuter);
 
         if (!string.IsNullOrWhiteSpace(_companionQuote))
         {
@@ -1895,20 +2830,27 @@ public sealed partial class ReaderPaneView
             });
         }
 
+        string ComputeInputPlaceholder()
+        {
+            if (_companionContextBookIds.Count > 1)
+                return L10n.Tr($"对照这 {_companionContextBookIds.Count} 本书提问，或输入 / …", $"Compare these {_companionContextBookIds.Count} books, or type / …");
+            return _companionMessages.Count == 0
+                ? L10n.Tr("问问这本书… / 指令  @ 加书对照", "Ask about this book… / commands  @ compare")
+                : L10n.Tr("继续问… / 指令  @ 加书对照", "Ask a follow-up… / commands  @ compare");
+        }
+
         var inputBox = new TextBox
         {
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
             Text = YYChrome.NormalizeNewlines(_companionDraft),
-            PlaceholderText = _companionMessages.Count == 0
-                ? L10n.T("问这本书，或输入 / …")
-                : L10n.T("继续问，或输入 / …"),
+            PlaceholderText = ComputeInputPlaceholder(),
             PlaceholderForeground = ThemeHelper.Brush(p.T3),
             Foreground = ThemeHelper.Brush(p.T1),
             MinHeight = 38,
             MaxHeight = 120,
             FontSize = 12.5,
-            Padding = new Thickness(11, 9, 11, 4),
+            Padding = new Thickness(11, 8, 11, 4),
             VerticalAlignment = VerticalAlignment.Stretch,
             UseSystemFocusVisuals = false,
         };
@@ -1920,15 +2862,148 @@ public sealed partial class ReaderPaneView
         inputBox.LostFocus += (_, _) => composerCard.BorderBrush = ThemeHelper.Brush(p.Line);
         composerStack.Children.Add(inputBox);
 
-        // Inline bottom toolbar inside the same card: [/] + [provider/model ▾] + [↑ Send]
+        void RefreshBookChips()
+        {
+            bookChipsPanel.Children.Clear();
+            var attached = ResolveCompanionContextBooks();
+            bookChipsOuter.Visibility = attached.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            inputBox.PlaceholderText = ComputeInputPlaceholder();
+            if (attached.Count == 0) return;
+
+            if (attached.Count > 1)
+            {
+                bookChipsPanel.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(5),
+                    Background = ThemeHelper.Brush(tc.Soft),
+                    BorderBrush = ThemeHelper.Brush(tc.Edge),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(7, 3, 7, 3),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = L10n.Tr($"{attached.Count} 本对照", $"{attached.Count} books"),
+                        FontSize = 10.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeHelper.Brush(tc.Accent),
+                    },
+                });
+            }
+
+            foreach (var bk in attached)
+            {
+                var bkCap = bk;
+                bool isCurrent = string.Equals(bk.Id, _bookId, StringComparison.Ordinal);
+                int pct = (int)Math.Round(Math.Clamp(bk.Progress, 0f, 1f) * 100);
+                string subLine = isCurrent
+                    ? L10n.Tr($"本书 · {ResolveCurrentChapterTitle()}", $"Current · {ResolveCurrentChapterTitle()}")
+                    : string.Join(" · ", new[]
+                    {
+                        bk.Authors.FirstOrDefault(),
+                        pct >= 99 ? L10n.Tr("已读完", "Finished") : (pct > 0 ? L10n.Tr($"已读 {pct}%", $"{pct}% read") : L10n.Tr("未开始", "Unread")),
+                    }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
+                var chipGrid = new Grid { ColumnSpacing = 6, VerticalAlignment = VerticalAlignment.Center };
+                chipGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                chipGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                chipGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var cover = BookVisuals.CreateCoverView(bk, 20, 28, dark);
+                cover.VerticalAlignment = VerticalAlignment.Center;
+                chipGrid.Children.Add(cover);
+
+                var metaStack = new StackPanel { Spacing = 0, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 148 };
+                metaStack.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = bk.Title,
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = ThemeHelper.Brush(p.T1),
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                }));
+                metaStack.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = subLine,
+                    FontSize = 10,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                }));
+                Grid.SetColumn(metaStack, 1);
+                chipGrid.Children.Add(metaStack);
+
+                var removeChipBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                    Content = YYIcons.Make("xmark", 8.5, ThemeHelper.Brush(p.T3)),
+                    Width = 20,
+                    Height = 20,
+                    MinWidth = 20,
+                    MinHeight = 20,
+                    Padding = new Thickness(0),
+                    CornerRadius = new CornerRadius(4),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                ToolTipService.SetToolTip(removeChipBtn, L10n.Tr("移除这本书", "Remove book"));
+                removeChipBtn.Click += (_, _) =>
+                {
+                    _companionContextBookIds.Remove(bkCap.Id);
+                    RefreshBookChips();
+                };
+                Grid.SetColumn(removeChipBtn, 2);
+                chipGrid.Children.Add(removeChipBtn);
+
+                bookChipsPanel.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    Background = ThemeHelper.Brush(p.Inset),
+                    BorderBrush = ThemeHelper.Brush(p.Line),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(5, 4, 4, 4),
+                    Child = chipGrid,
+                });
+            }
+        }
+        RefreshBookChips();
+
+        // Inline bottom toolbar inside the composer card:
+        // [@] [/] | [flat Nanobot access-permission trigger ▾] [provider/model ▾] [↑ Send]
         var toolRow = new Grid
         {
             Padding = new Thickness(7, 2, 7, 7),
-            ColumnSpacing = 4,
+            ColumnSpacing = 3,
         };
-        toolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        toolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        toolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        toolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // 0: @
+        toolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // 1: /
+        toolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // 2: hairline
+        toolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // 3: access permission
+        toolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // 4: model
+        toolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // 5: send
+
+        var mentionGlyph = new TextBlock
+        {
+            Text = "@",
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T2),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        var mentionBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Width = 26,
+            MinWidth = 26,
+            Height = 26,
+            MinHeight = 26,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = mentionGlyph,
+        };
+        ToolTipService.SetToolTip(mentionBtn, L10n.Tr("拉入其他书对照 (@)", "Compare with another book (@)"));
+        AutomationProperties.SetName(mentionBtn, L10n.Tr("添加对照书籍", "Add book to compare"));
 
         var slashGlyph = new TextBlock
         {
@@ -1948,12 +3023,77 @@ public sealed partial class ReaderPaneView
             MinHeight = 26,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
-            Background = ThemeHelper.Brush(p.Inset),
             VerticalAlignment = VerticalAlignment.Center,
             Content = slashGlyph,
         };
         ToolTipService.SetToolTip(slashBtn, L10n.T("快捷指令 (/)"));
         AutomationProperties.SetName(slashBtn, L10n.T("快捷指令 (/)"));
+
+        var toolDivider = new Border
+        {
+            Width = 1,
+            Height = 13,
+            Margin = new Thickness(2, 0, 2, 0),
+            Background = ThemeHelper.Brush(p.Line),
+            Opacity = 0.85,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        // Nanobot-style flat, borderless access-permission trigger (semantic amber-rust when elevated, no filled pill blob)
+        Color amberColor = CompanionAmberColor(dark);
+        bool isScopeElevated = IsWholeScope(_companionScope);
+        Color scopeFgColor = isScopeElevated ? amberColor : p.T2;
+        Color scopeChevColor = isScopeElevated
+            ? Color.FromArgb(215, amberColor.R, amberColor.G, amberColor.B)
+            : p.T3;
+        string scopeIconKey = _companionScope switch
+        {
+            CompanionClient.CompanionUserScope.WholeOnce => "lock-open",
+            CompanionClient.CompanionUserScope.Whole => "alert-triangle",
+            _ => "shield",
+        };
+        string scopeTriggerLabel = _companionScope switch
+        {
+            CompanionClient.CompanionUserScope.WholeOnce => L10n.Tr("仅本次查全书", "Whole once"),
+            CompanionClient.CompanionUserScope.Whole => L10n.Tr("本书查全书", "Whole book"),
+            _ => summary is { CoveredSections: > 0 }
+                ? L10n.Tr($"仅限已读 · {summary.CoveredSections} 节", $"Read only · {summary.CoveredSections} ch")
+                : L10n.Tr("仅限已读", "Read only"),
+        };
+
+        var scopeTriggerInner = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        scopeTriggerInner.Children.Add(YYIcons.Make(scopeIconKey, 12, ThemeHelper.Brush(scopeFgColor)));
+        scopeTriggerInner.Children.Add(L10n.Skip(new TextBlock
+        {
+            Text = scopeTriggerLabel,
+            FontSize = 11.5,
+            FontWeight = isScopeElevated ? FontWeights.SemiBold : FontWeights.Medium,
+            Foreground = ThemeHelper.Brush(scopeFgColor),
+            MaxWidth = 128,
+            MaxLines = 1,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+        }));
+        scopeTriggerInner.Children.Add(YYIcons.Make("chevron-down", 8.5, ThemeHelper.Brush(scopeChevColor)));
+
+        var scopeBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Height = 26,
+            MinHeight = 26,
+            Padding = new Thickness(6, 0, 5, 0),
+            CornerRadius = new CornerRadius(6),
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = scopeTriggerInner,
+        };
+        ToolTipService.SetToolTip(scopeBtn, L10n.Tr("选择正文访问权限（防剧透 / 全书）", "Text access scope (spoiler guard / whole book)"));
+        AutomationProperties.SetName(scopeBtn, scopeTriggerLabel);
+        scopeBtn.Click += (_, _) => ShowCompanionScopeFlyout(scopeBtn, dark);
 
         string provName = CompanionClient.FindPreset(_library.Prefs.AiProvider)?.Name
             ?? (_library.Prefs.AiCustomProviderNames.TryGetValue(_library.Prefs.AiProvider, out var cn) && !string.IsNullOrWhiteSpace(cn) ? cn : _library.Prefs.AiProvider);
@@ -1983,7 +3123,7 @@ public sealed partial class ReaderPaneView
         Grid.SetColumn(modelLabelTb, 1);
         modelInner.Children.Add(modelLabelTb);
 
-        var modelChev = YYIcons.Make("chevron-down", 9, ThemeHelper.Brush(p.T3));
+        var modelChev = YYIcons.Make("chevron-down", 8.5, ThemeHelper.Brush(p.T3));
         modelChev.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(modelChev, 2);
         modelInner.Children.Add(modelChev);
@@ -1995,7 +3135,7 @@ public sealed partial class ReaderPaneView
             VerticalAlignment = VerticalAlignment.Center,
             Height = 26,
             MinHeight = 26,
-            Padding = new Thickness(7, 0, 7, 0),
+            Padding = new Thickness(6, 0, 5, 0),
             CornerRadius = new CornerRadius(6),
             Content = modelInner,
         };
@@ -2003,7 +3143,9 @@ public sealed partial class ReaderPaneView
         AutomationProperties.SetName(modelBtn, L10n.T("切换服务商与模型"));
         modelBtn.Click += (_, _) => ShowCompanionModelSwitcherFlyout(modelBtn, dark);
 
-        var sendIcon = YYIcons.Make("arrow-up", 13, ThemeHelper.Brush(Colors.White));
+        var sendIcon = _companionBusy
+            ? (FrameworkElement)new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(2), Background = ThemeHelper.Brush(Colors.White) }
+            : YYIcons.Make("arrow-up", 13, ThemeHelper.Brush(Colors.White));
         sendIcon.VerticalAlignment = VerticalAlignment.Center;
         var sendBtn = new Button
         {
@@ -2014,16 +3156,22 @@ public sealed partial class ReaderPaneView
             MinHeight = 28,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
-            Background = ThemeHelper.Brush(tc.Fill),
+            Background = ThemeHelper.Brush(_companionBusy ? p.Danger : tc.Fill),
             VerticalAlignment = VerticalAlignment.Center,
             Content = sendIcon,
         };
-        ToolTipService.SetToolTip(sendBtn, L10n.T("Enter 发送 · Shift+Enter 换行"));
-        AutomationProperties.SetName(sendBtn, L10n.T("发送"));
+        ToolTipService.SetToolTip(sendBtn, _companionBusy ? L10n.Tr("停止生成", "Stop generating") : L10n.T("Enter 发送 · Shift+Enter 换行"));
+        AutomationProperties.SetName(sendBtn, _companionBusy ? L10n.Tr("停止生成", "Stop generating") : L10n.T("发送"));
 
         var matchedSlashCmds = new List<CompanionSlashCmd>();
         var slashItemButtons = new List<Button>();
         int slashSelectedIdx = 0;
+
+        var matchedMentionBooks = new List<BookSummary>();
+        var mentionItemButtons = new List<Button>();
+        int mentionSelectedIdx = 0;
+        CompanionMentionMatch? activeMentionMatch = null;
+        bool suppressingInputChanged = false;
 
         static bool IsImmediateControlSlash(string raw)
         {
@@ -2035,17 +3183,26 @@ public sealed partial class ReaderPaneView
             return token is "clear" or "settings" or "model" or "read" or "whole";
         }
 
-        void SyncSlashButtonVisual()
+        void SyncPopupButtonVisuals()
         {
-            bool open = slashPopup.Visibility == Visibility.Visible;
-            slashBtn.Background = ThemeHelper.Brush(open ? tc.Soft : p.Inset);
-            slashGlyph.Foreground = ThemeHelper.Brush(open ? tc.Accent : p.T2);
+            bool slashOpen = slashPopup.Visibility == Visibility.Visible;
+            slashBtn.Background = slashOpen ? ThemeHelper.Brush(tc.Soft) : new SolidColorBrush(Colors.Transparent);
+            slashGlyph.Foreground = ThemeHelper.Brush(slashOpen ? tc.Accent : p.T2);
+
+            bool mentionOpen = mentionPopup.Visibility == Visibility.Visible;
+            mentionBtn.Background = mentionOpen ? ThemeHelper.Brush(tc.Soft) : new SolidColorBrush(Colors.Transparent);
+            mentionGlyph.Foreground = ThemeHelper.Brush(mentionOpen ? tc.Accent : p.T2);
         }
 
         void UpdateSendEnabled()
         {
+            if (_companionBusy)
+            {
+                sendBtn.IsEnabled = true;
+                return;
+            }
             string q = (inputBox.Text ?? "").Trim();
-            sendBtn.IsEnabled = !string.IsNullOrEmpty(q) && (!_companionBusy || IsImmediateControlSlash(q));
+            sendBtn.IsEnabled = !string.IsNullOrEmpty(q);
         }
 
         void RefreshSlashHighlight()
@@ -2057,13 +3214,197 @@ public sealed partial class ReaderPaneView
             }
         }
 
+        void RefreshMentionHighlight()
+        {
+            for (int i = 0; i < mentionItemButtons.Count; i++)
+            {
+                bool active = i == mentionSelectedIdx;
+                mentionItemButtons[i].Background = active ? ThemeHelper.Brush(tc.Soft) : new SolidColorBrush(Colors.Transparent);
+            }
+        }
+
         void HideSlashPopup()
         {
             slashPopup.Visibility = Visibility.Collapsed;
             matchedSlashCmds.Clear();
             slashItemButtons.Clear();
             slashSelectedIdx = 0;
-            SyncSlashButtonVisual();
+            SyncPopupButtonVisuals();
+        }
+
+        void HideMentionPopup()
+        {
+            mentionPopup.Visibility = Visibility.Collapsed;
+            matchedMentionBooks.Clear();
+            mentionItemButtons.Clear();
+            mentionSelectedIdx = 0;
+            activeMentionMatch = null;
+            SyncPopupButtonVisuals();
+        }
+
+        void PickMentionBook(BookSummary book)
+        {
+            var matchToRemove = activeMentionMatch;
+            HideMentionPopup();
+            if (!_companionContextBookIds.Contains(book.Id, StringComparer.Ordinal))
+                _companionContextBookIds.Add(book.Id);
+            RefreshBookChips();
+
+            if (matchToRemove is { } m)
+            {
+                string raw = inputBox.Text ?? "";
+                var (nextText, nextCaret) = CompanionMention.RemoveMatch(raw, m);
+                suppressingInputChanged = true;
+                inputBox.Text = nextText;
+                inputBox.SelectionStart = Math.Clamp(nextCaret, 0, nextText.Length);
+                suppressingInputChanged = false;
+                _companionDraft = YYChrome.GetNormalizedText(inputBox);
+                UpdateSendEnabled();
+            }
+            inputBox.Focus(FocusState.Programmatic);
+        }
+
+        void PopulateMentionPopup(string query, CompanionMentionMatch? match)
+        {
+            HideSlashPopup();
+            mentionListStack.Children.Clear();
+            matchedMentionBooks.Clear();
+            mentionItemButtons.Clear();
+            mentionSelectedIdx = 0;
+            activeMentionMatch = match;
+
+            var shelf = _library.GetShelfBooks().ToList();
+            if (_detail?.Summary is { } curSummary && shelf.All(b => !string.Equals(b.Id, curSummary.Id, StringComparison.Ordinal)))
+                shelf.Insert(0, curSummary);
+
+            var filtered = CompanionMention.FilterBooks(shelf, _bookId, query, limit: 16);
+            if (filtered.Count == 0)
+            {
+                mentionListStack.Children.Add(new TextBlock
+                {
+                    Text = string.IsNullOrWhiteSpace(query)
+                        ? L10n.Tr("书架中暂无其他可对照的电子书", "No other readable books on your shelf")
+                        : L10n.Tr($"未找到匹配「{query}」的书", $"No books matching \"{query}\""),
+                    FontSize = 11.5,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    Margin = new Thickness(8, 8, 8, 8),
+                });
+                mentionPopup.Visibility = Visibility.Visible;
+                SyncPopupButtonVisuals();
+                return;
+            }
+
+            bool addedShelfHeader = false;
+            for (int bi = 0; bi < filtered.Count; bi++)
+            {
+                var bookCap = filtered[bi];
+                int idxCap = bi;
+                bool isCurrent = string.Equals(bookCap.Id, _bookId, StringComparison.Ordinal);
+
+                if (bi == 0 && isCurrent)
+                {
+                    mentionListStack.Children.Add(new TextBlock
+                    {
+                        Text = L10n.Tr("当前阅读", "Current book"),
+                        FontSize = 10,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeHelper.Brush(p.T3),
+                        Margin = new Thickness(8, 2, 8, 2),
+                    });
+                }
+                else if (!isCurrent && !addedShelfHeader)
+                {
+                    addedShelfHeader = true;
+                    mentionListStack.Children.Add(new TextBlock
+                    {
+                        Text = L10n.Tr("书架", "Library"),
+                        FontSize = 10,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeHelper.Brush(p.T3),
+                        Margin = new Thickness(8, bi > 0 ? 5 : 2, 8, 2),
+                    });
+                }
+
+                matchedMentionBooks.Add(bookCap);
+                bool alreadyAdded = _companionContextBookIds.Contains(bookCap.Id, StringComparison.Ordinal);
+                int pct = (int)Math.Round(Math.Clamp(bookCap.Progress, 0f, 1f) * 100);
+                string metaLine = string.Join(" · ", new[]
+                {
+                    bookCap.Authors.FirstOrDefault(),
+                    pct >= 99 ? L10n.Tr("已读完", "Finished") : (pct > 0 ? L10n.Tr($"已读 {pct}%", $"{pct}% read") : L10n.Tr("未开始", "Unread")),
+                }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
+                var row = new Grid { ColumnSpacing = 8 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var cov = BookVisuals.CreateCoverView(bookCap, 22, 30, dark);
+                cov.VerticalAlignment = VerticalAlignment.Center;
+                row.Children.Add(cov);
+
+                var meta = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+                meta.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = bookCap.Title,
+                    FontSize = 12,
+                    FontWeight = alreadyAdded ? FontWeights.SemiBold : FontWeights.Medium,
+                    Foreground = ThemeHelper.Brush(p.T1),
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                }));
+                if (!string.IsNullOrWhiteSpace(metaLine))
+                {
+                    meta.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = metaLine,
+                        FontSize = 10.5,
+                        Foreground = ThemeHelper.Brush(p.T3),
+                        MaxLines = 1,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                    }));
+                }
+                Grid.SetColumn(meta, 1);
+                row.Children.Add(meta);
+
+                if (alreadyAdded)
+                {
+                    var badge = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+                    badge.Children.Add(YYIcons.Make("checkmark", 10.5, ThemeHelper.Brush(tc.Accent)));
+                    badge.Children.Add(new TextBlock
+                    {
+                        Text = L10n.Tr("已加入", "Added"),
+                        FontSize = 10.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeHelper.Brush(tc.Accent),
+                    });
+                    Grid.SetColumn(badge, 2);
+                    row.Children.Add(badge);
+                }
+
+                var itemBtn = new Button
+                {
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Background = idxCap == 0 ? ThemeHelper.Brush(tc.Soft) : new SolidColorBrush(Colors.Transparent),
+                    BorderThickness = new Thickness(0),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(7, 5, 8, 5),
+                    UseSystemFocusVisuals = false,
+                    Content = row,
+                };
+                itemBtn.PointerEntered += (_, _) =>
+                {
+                    mentionSelectedIdx = idxCap;
+                    RefreshMentionHighlight();
+                };
+                itemBtn.Click += (_, _) => PickMentionBook(bookCap);
+                mentionItemButtons.Add(itemBtn);
+                mentionListStack.Children.Add(itemBtn);
+            }
+
+            mentionPopup.Visibility = Visibility.Visible;
+            SyncPopupButtonVisuals();
         }
 
         void ExecuteSlashItem(CompanionSlashCmd cmd)
@@ -2077,6 +3418,7 @@ public sealed partial class ReaderPaneView
 
         void PopulateSlashPopup(string filterText)
         {
+            HideMentionPopup();
             slashListStack.Children.Clear();
             matchedSlashCmds.Clear();
             slashItemButtons.Clear();
@@ -2161,8 +3503,25 @@ public sealed partial class ReaderPaneView
                 slashListStack.Children.Add(itemBtn);
             }
             slashPopup.Visibility = Visibility.Visible;
-            SyncSlashButtonVisual();
+            SyncPopupButtonVisuals();
         }
+
+        openMentionPickerAction = () =>
+        {
+            PopulateMentionPopup("", null);
+            inputBox.Focus(FocusState.Programmatic);
+        };
+
+        mentionBtn.Click += (_, _) =>
+        {
+            if (mentionPopup.Visibility == Visibility.Visible)
+            {
+                HideMentionPopup();
+                return;
+            }
+            PopulateMentionPopup("", null);
+            inputBox.Focus(FocusState.Programmatic);
+        };
 
         slashBtn.Click += (_, _) =>
         {
@@ -2177,8 +3536,20 @@ public sealed partial class ReaderPaneView
 
         inputBox.TextChanged += (_, _) =>
         {
+            if (suppressingInputChanged) return;
             _companionDraft = YYChrome.GetNormalizedText(inputBox);
             UpdateSendEnabled();
+
+            string rawText = inputBox.Text ?? "";
+            int caret = inputBox.SelectionStart;
+            if (CompanionMention.FindActiveMatch(rawText, caret) is { } mentionMatch)
+            {
+                PopulateMentionPopup(mentionMatch.Query, mentionMatch);
+                return;
+            }
+            if (mentionPopup.Visibility == Visibility.Visible)
+                HideMentionPopup();
+
             string t = _companionDraft.TrimStart();
             if (t.StartsWith('/') || t.StartsWith('／'))
             {
@@ -2198,6 +3569,7 @@ public sealed partial class ReaderPaneView
             string q = YYChrome.GetNormalizedText(inputBox).Trim();
             if (string.IsNullOrEmpty(q)) return;
             if (_companionBusy && !IsImmediateControlSlash(q)) return;
+            HideMentionPopup();
             HideSlashPopup();
             _companionDraft = "";
             inputBox.Text = "";
@@ -2205,10 +3577,56 @@ public sealed partial class ReaderPaneView
             _ = ExecuteCompanionInputAsync(q, modelBtn, dark);
         }
 
-        sendBtn.Click += (_, _) => Submit();
+        sendBtn.Click += (_, _) =>
+        {
+            if (_companionBusy) CancelCompanionTurn();
+            else Submit();
+        };
         inputBox.PreviewKeyDown += (_, e) =>
         {
-            if (slashPopup.Visibility == Visibility.Visible && matchedSlashCmds.Count > 0)
+            if (mentionPopup.Visibility == Visibility.Visible)
+            {
+                if (e.Key == VirtualKey.Escape)
+                {
+                    HideMentionPopup();
+                    e.Handled = true;
+                    return;
+                }
+                if (matchedMentionBooks.Count > 0)
+                {
+                    if (e.Key == VirtualKey.Down)
+                    {
+                        mentionSelectedIdx = (mentionSelectedIdx + 1) % matchedMentionBooks.Count;
+                        RefreshMentionHighlight();
+                        e.Handled = true;
+                        return;
+                    }
+                    if (e.Key == VirtualKey.Up)
+                    {
+                        mentionSelectedIdx = (mentionSelectedIdx - 1 + matchedMentionBooks.Count) % matchedMentionBooks.Count;
+                        RefreshMentionHighlight();
+                        e.Handled = true;
+                        return;
+                    }
+                    if (e.Key == VirtualKey.Tab)
+                    {
+                        PickMentionBook(matchedMentionBooks[Math.Clamp(mentionSelectedIdx, 0, matchedMentionBooks.Count - 1)]);
+                        e.Handled = true;
+                        return;
+                    }
+                    if (e.Key == VirtualKey.Enter)
+                    {
+                        bool shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+                        if (!shift)
+                        {
+                            PickMentionBook(matchedMentionBooks[Math.Clamp(mentionSelectedIdx, 0, matchedMentionBooks.Count - 1)]);
+                            e.Handled = true;
+                            return;
+                        }
+                    }
+                }
+            }
+            else if (slashPopup.Visibility == Visibility.Visible && matchedSlashCmds.Count > 0)
             {
                 if (e.Key == VirtualKey.Down)
                 {
@@ -2251,6 +3669,16 @@ public sealed partial class ReaderPaneView
                     }
                 }
             }
+            else if (e.Key == VirtualKey.Back
+                && inputBox.SelectionStart == 0
+                && inputBox.SelectionLength == 0
+                && string.IsNullOrEmpty(inputBox.Text)
+                && _companionContextBookIds.Count > 1)
+            {
+                _companionContextBookIds.RemoveAt(_companionContextBookIds.Count - 1);
+                RefreshBookChips();
+                e.Handled = true;
+            }
             else if (e.Key == VirtualKey.Enter)
             {
                 bool shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
@@ -2264,19 +3692,501 @@ public sealed partial class ReaderPaneView
 
         UpdateSendEnabled();
 
-        Grid.SetColumn(slashBtn, 0);
-        Grid.SetColumn(modelBtn, 1);
-        Grid.SetColumn(sendBtn, 2);
+        Grid.SetColumn(mentionBtn, 0);
+        Grid.SetColumn(slashBtn, 1);
+        Grid.SetColumn(toolDivider, 2);
+        Grid.SetColumn(scopeBtn, 3);
+        Grid.SetColumn(modelBtn, 4);
+        Grid.SetColumn(sendBtn, 5);
+        toolRow.Children.Add(mentionBtn);
         toolRow.Children.Add(slashBtn);
+        toolRow.Children.Add(toolDivider);
+        toolRow.Children.Add(scopeBtn);
         toolRow.Children.Add(modelBtn);
         toolRow.Children.Add(sendBtn);
         composerStack.Children.Add(toolRow);
 
         composerCard.Child = composerStack;
-        Grid.SetRow(composerCard, 3);
-        g.Children.Add(composerCard);
+        if (_library.Companion.IsCurrentProviderPaidCloud && !_library.Prefs.CompanionCloudDisclosed)
+        {
+            var bottomWrap = new StackPanel { Spacing = 4 };
+            bottomWrap.Children.Add(composerCard);
+            bottomWrap.Children.Add(new TextBlock
+            {
+                Text = L10n.Tr("首次使用云端模型提示：发送提问时仅会把本次授权范围内检索到的原文片段发往你所选服务商。", "First-time cloud notice: only passages retrieved within your authorized scope are sent to your chosen provider."),
+                FontSize = 10.5,
+                Foreground = ThemeHelper.Brush(p.T3),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(14, 0, 14, 10),
+            });
+            composerCard.Margin = new Thickness(12, 4, 12, 2);
+            Grid.SetRow(bottomWrap, 3);
+            g.Children.Add(bottomWrap);
+        }
+        else
+        {
+            Grid.SetRow(composerCard, 3);
+            g.Children.Add(composerCard);
+        }
 
         return g;
+    }
+
+    private void ShowCompanionDisplayModeFlyout(FrameworkElement anchor, bool dark)
+    {
+        var p = ThemeHelper.Palette(dark);
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        Flyout? flyoutRef = null;
+
+        var host = new StackPanel
+        {
+            Spacing = 2,
+            Width = 236,
+            Padding = new Thickness(6),
+            RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light,
+        };
+        ThemeHelper.ApplyControlThemeResources(host.Resources, dark, _library.Prefs.Tint);
+
+        var head = new Grid { Padding = new Thickness(8, 5, 8, 6) };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.Children.Add(new TextBlock
+        {
+            Text = L10n.Tr("显示方式", "Display mode"),
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T3),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var dblHint = new TextBlock
+        {
+            Text = L10n.Tr("双击标题栏", "Double-click header"),
+            FontSize = 10.5,
+            Foreground = ThemeHelper.Brush(p.T3),
+            Opacity = 0.78,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(dblHint, 1);
+        head.Children.Add(dblHint);
+        host.Children.Add(head);
+
+        Button BuildModeRow(string iconKey, string title, string desc, bool selected, CompanionDisplayMode targetMode)
+        {
+            var rowGrid = new Grid { ColumnSpacing = 10 };
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var ic = YYIcons.Make(iconKey, 14, ThemeHelper.Brush(selected ? tc.Accent : p.T2));
+            ic.HorizontalAlignment = HorizontalAlignment.Center;
+            ic.VerticalAlignment = VerticalAlignment.Center;
+            rowGrid.Children.Add(ic);
+
+            var txt = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            txt.Children.Add(new TextBlock
+            {
+                Text = L10n.T(title),
+                FontSize = 12.5,
+                FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = ThemeHelper.Brush(p.T1),
+            });
+            txt.Children.Add(new TextBlock
+            {
+                Text = L10n.T(desc),
+                FontSize = 11,
+                Foreground = ThemeHelper.Brush(p.T3),
+                TextWrapping = TextWrapping.Wrap,
+            });
+            Grid.SetColumn(txt, 1);
+            rowGrid.Children.Add(txt);
+
+            if (selected)
+            {
+                var chk = YYIcons.Make("checkmark", 12, ThemeHelper.Brush(tc.Accent));
+                chk.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(chk, 2);
+                rowGrid.Children.Add(chk);
+            }
+
+            Color restBg = selected
+                ? Color.FromArgb(dark ? (byte)26 : (byte)18, tc.Accent.R, tc.Accent.G, tc.Accent.B)
+                : Colors.Transparent;
+            var btn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(9, 7, 9, 7),
+                CornerRadius = new CornerRadius(6),
+                Background = ThemeHelper.Brush(restBg),
+                Content = rowGrid,
+            };
+            btn.Click += (_, _) =>
+            {
+                flyoutRef?.Hide();
+                SetCompanionDisplayMode(targetMode);
+            };
+            return btn;
+        }
+
+        host.Children.Add(BuildModeRow(
+            "panel-right",
+            "侧边栏",
+            "贴右停靠，正文自动让位",
+            _companionMode == CompanionDisplayMode.Sidebar,
+            CompanionDisplayMode.Sidebar));
+        host.Children.Add(BuildModeRow(
+            "panel-float",
+            "悬浮窗口",
+            "自由拖动，支持八向缩放",
+            _companionMode == CompanionDisplayMode.Floating,
+            CompanionDisplayMode.Floating));
+
+        flyoutRef = new Flyout
+        {
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
+            ShouldConstrainToRootBounds = true,
+            FlyoutPresenterStyle = (Style)Application.Current.Resources["YYFloatFlyoutPresenterStyle"],
+            Content = host,
+        };
+        flyoutRef.ShowAt(anchor);
+    }
+
+    private void ShowCompanionMoreFlyout(FrameworkElement anchor, bool dark)
+    {
+        var p = ThemeHelper.Palette(dark);
+        Flyout? flyoutRef = null;
+
+        var host = new StackPanel
+        {
+            Spacing = 2,
+            Width = 188,
+            Padding = new Thickness(5),
+            RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light,
+        };
+        ThemeHelper.ApplyControlThemeResources(host.Resources, dark, _library.Prefs.Tint);
+
+        Button BuildActionItem(string iconKey, string label, bool enabled, Action onClick)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(YYIcons.Make(iconKey, 13, ThemeHelper.Brush(enabled ? p.T2 : p.T3)));
+            row.Children.Add(new TextBlock
+            {
+                Text = L10n.T(label),
+                FontSize = 12.5,
+                Foreground = ThemeHelper.Brush(enabled ? p.T1 : p.T3),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            var btn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(9, 7, 9, 7),
+                CornerRadius = new CornerRadius(6),
+                IsEnabled = enabled,
+                Content = row,
+            };
+            btn.Click += (_, _) =>
+            {
+                flyoutRef?.Hide();
+                onClick();
+            };
+            return btn;
+        }
+
+        bool canPick = _companionMessages.Any(m => !m.IsError && !m.IsIncomplete);
+        host.Children.Add(BuildActionItem("checklist", "多选存为想法", canPick, () =>
+        {
+            _companionPicking = true;
+            _companionPickedIds.Clear();
+            _companionPreviewMerged = false;
+            RenderRightPane();
+        }));
+        host.Children.Add(new Border
+        {
+            Height = 1,
+            Background = ThemeHelper.Brush(p.Line),
+            Opacity = 0.65,
+            Margin = new Thickness(6, 3, 6, 3),
+        });
+        host.Children.Add(BuildActionItem("gear", "书伴设置…", true, () => _ownerWindow.ShowSettings("companion")));
+
+        flyoutRef = new Flyout
+        {
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
+            ShouldConstrainToRootBounds = true,
+            FlyoutPresenterStyle = (Style)Application.Current.Resources["YYFloatFlyoutPresenterStyle"],
+            Content = host,
+        };
+        flyoutRef.ShowAt(anchor);
+    }
+
+    private void ShowCompanionScopeFlyout(FrameworkElement anchor, bool dark)
+    {
+        var p = ThemeHelper.Palette(dark);
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        Color amber = CompanionAmberColor(dark);
+        RefreshCompanionCoverageSummary();
+        var summary = _companionCoverageSummary;
+        Flyout? flyoutRef = null;
+
+        var host = new StackPanel
+        {
+            Spacing = 2,
+            Width = 276,
+            Padding = new Thickness(6),
+            RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light,
+        };
+        ThemeHelper.ApplyControlThemeResources(host.Resources, dark, _library.Prefs.Tint);
+
+        var head = new Grid { Padding = new Thickness(8, 5, 8, 6) };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.Children.Add(new TextBlock
+        {
+            Text = L10n.Tr("正文访问权限", "Text access scope"),
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T3),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        if (summary is { TotalSections: > 0 })
+        {
+            var covCountTb = L10n.Skip(new TextBlock
+            {
+                Text = L10n.Tr($"{summary.CoveredSections}/{summary.TotalSections} 节已读", $"{summary.CoveredSections}/{summary.TotalSections} read"),
+                FontSize = 10.5,
+                Foreground = ThemeHelper.Brush(p.T3),
+                Opacity = 0.82,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            Grid.SetColumn(covCountTb, 1);
+            head.Children.Add(covCountTb);
+        }
+        host.Children.Add(head);
+
+        Button BuildScopeRow(
+            string iconKey,
+            string title,
+            string desc,
+            bool selected,
+            bool elevated,
+            CompanionClient.CompanionUserScope targetScope)
+        {
+            Color accentForRow = elevated ? amber : tc.Accent;
+            var rowGrid = new Grid { ColumnSpacing = 10 };
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var ic = YYIcons.Make(iconKey, 14, ThemeHelper.Brush(selected ? accentForRow : (elevated ? amber : p.T2)));
+            ic.HorizontalAlignment = HorizontalAlignment.Center;
+            ic.VerticalAlignment = VerticalAlignment.Center;
+            rowGrid.Children.Add(ic);
+
+            var txt = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            txt.Children.Add(new TextBlock
+            {
+                Text = L10n.T(title),
+                FontSize = 12.5,
+                FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = ThemeHelper.Brush(selected && elevated ? amber : p.T1),
+            });
+            txt.Children.Add(new TextBlock
+            {
+                Text = L10n.T(desc),
+                FontSize = 11,
+                Foreground = ThemeHelper.Brush(p.T3),
+                TextWrapping = TextWrapping.Wrap,
+            });
+            Grid.SetColumn(txt, 1);
+            rowGrid.Children.Add(txt);
+
+            if (selected)
+            {
+                var chk = YYIcons.Make("checkmark", 12, ThemeHelper.Brush(accentForRow));
+                chk.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(chk, 2);
+                rowGrid.Children.Add(chk);
+            }
+
+            Color restBg = selected
+                ? Color.FromArgb(dark ? (byte)26 : (byte)16, accentForRow.R, accentForRow.G, accentForRow.B)
+                : Colors.Transparent;
+            var btn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(9, 7, 9, 7),
+                CornerRadius = new CornerRadius(6),
+                Background = ThemeHelper.Brush(restBg),
+                Content = rowGrid,
+            };
+            btn.Click += (_, _) =>
+            {
+                flyoutRef?.Hide();
+                SelectCompanionScope(targetScope);
+            };
+            return btn;
+        }
+
+        host.Children.Add(BuildScopeRow(
+            "shield",
+            "仅限已读",
+            "不剧透，只引用你读过的部分",
+            _companionScope == CompanionClient.CompanionUserScope.Read,
+            elevated: false,
+            CompanionClient.CompanionUserScope.Read));
+        host.Children.Add(BuildScopeRow(
+            "lock-open",
+            "仅本次查全书",
+            "可能剧透，本轮回答后自动恢复",
+            _companionScope == CompanionClient.CompanionUserScope.WholeOnce,
+            elevated: true,
+            CompanionClient.CompanionUserScope.WholeOnce));
+        host.Children.Add(BuildScopeRow(
+            "alert-triangle",
+            "本书查全书",
+            "可能剧透，之后在本书始终查全书",
+            _companionScope == CompanionClient.CompanionUserScope.Whole,
+            elevated: true,
+            CompanionClient.CompanionUserScope.Whole));
+
+        if (_companionScope == CompanionClient.CompanionUserScope.Read && summary is { CoveredSections: > 0 })
+        {
+            host.Children.Add(new Border
+            {
+                Height = 1,
+                Background = ThemeHelper.Brush(p.Line),
+                Opacity = 0.65,
+                Margin = new Thickness(6, 4, 6, 4),
+            });
+
+            if (summary.Sections is { Length: > 0 })
+            {
+                bool detailExpanded = false;
+                var detailChevronHost = new ContentPresenter
+                {
+                    Content = YYIcons.Make("chevron-down", 10, ThemeHelper.Brush(p.T3)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                var secLabels = string.Join("、", summary.Sections.Take(8).Select(s => s.Full ? s.Label : $"{s.Label}（部分）"));
+                if (summary.Sections.Length > 8)
+                    secLabels += L10n.Tr($" 等 {summary.Sections.Length} 节", $" +{summary.Sections.Length - 8} more");
+
+                var detailBox = new Border
+                {
+                    Visibility = Visibility.Collapsed,
+                    Margin = new Thickness(9, 2, 9, 4),
+                    Padding = new Thickness(9, 6, 9, 6),
+                    CornerRadius = new CornerRadius(6),
+                    Background = ThemeHelper.Brush(p.Inset),
+                    Child = L10n.Skip(new TextBlock
+                    {
+                        Text = secLabels,
+                        FontSize = 11,
+                        LineHeight = 17,
+                        Foreground = ThemeHelper.Brush(p.T2),
+                        TextWrapping = TextWrapping.Wrap,
+                    }),
+                };
+
+                var detGrid = new Grid { ColumnSpacing = 10 };
+                detGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+                detGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                detGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                detGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var detIc = YYIcons.Make("doc-lines", 13, ThemeHelper.Brush(p.T2));
+                detIc.HorizontalAlignment = HorizontalAlignment.Center;
+                detIc.VerticalAlignment = VerticalAlignment.Center;
+                detGrid.Children.Add(detIc);
+
+                var detLbl = new TextBlock
+                {
+                    Text = L10n.Tr("查看已读范围", "View read coverage"),
+                    FontSize = 12,
+                    Foreground = ThemeHelper.Brush(p.T1),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                Grid.SetColumn(detLbl, 1);
+                detGrid.Children.Add(detLbl);
+
+                var detCount = L10n.Skip(new TextBlock
+                {
+                    Text = $"{summary.CoveredSections}/{Math.Max(1u, summary.TotalSections)}",
+                    FontSize = 11,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+                Grid.SetColumn(detCount, 2);
+                detGrid.Children.Add(detCount);
+
+                Grid.SetColumn(detailChevronHost, 3);
+                detGrid.Children.Add(detailChevronHost);
+
+                var detBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Padding = new Thickness(9, 6, 9, 6),
+                    CornerRadius = new CornerRadius(6),
+                    Content = detGrid,
+                };
+                detBtn.Click += (_, _) =>
+                {
+                    detailExpanded = !detailExpanded;
+                    detailBox.Visibility = detailExpanded ? Visibility.Visible : Visibility.Collapsed;
+                    detailChevronHost.Content = YYIcons.Make(detailExpanded ? "chevron-up" : "chevron-down", 10, ThemeHelper.Brush(p.T3));
+                };
+                host.Children.Add(detBtn);
+                host.Children.Add(detailBox);
+            }
+
+            var clearCovGrid = new Grid { ColumnSpacing = 10 };
+            clearCovGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+            clearCovGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var clearCovIc = YYIcons.Make("trash", 13, ThemeHelper.Brush(p.Danger));
+            clearCovIc.HorizontalAlignment = HorizontalAlignment.Center;
+            clearCovIc.VerticalAlignment = VerticalAlignment.Center;
+            clearCovGrid.Children.Add(clearCovIc);
+            var clearCovLbl = new TextBlock
+            {
+                Text = L10n.Tr("清除已读范围", "Clear read coverage"),
+                FontSize = 12,
+                Foreground = ThemeHelper.Brush(p.Danger),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(clearCovLbl, 1);
+            clearCovGrid.Children.Add(clearCovLbl);
+            var clearCovBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(9, 6, 9, 6),
+                CornerRadius = new CornerRadius(6),
+                Content = clearCovGrid,
+            };
+            clearCovBtn.Click += (_, _) =>
+            {
+                flyoutRef?.Hide();
+                ClearCompanionReadCoverage();
+            };
+            host.Children.Add(clearCovBtn);
+        }
+
+        flyoutRef = new Flyout
+        {
+            Placement = FlyoutPlacementMode.TopEdgeAlignedLeft,
+            ShouldConstrainToRootBounds = true,
+            FlyoutPresenterStyle = (Style)Application.Current.Resources["YYFloatFlyoutPresenterStyle"],
+            Content = host,
+        };
+        flyoutRef.ShowAt(anchor);
     }
 
     private CompanionAnchor? ConsumePendingQuoteAnchor()
@@ -2513,7 +4423,8 @@ public sealed partial class ReaderPaneView
                 await SendCompanionQuestionAsync(
                     string.IsNullOrWhiteSpace(arg) ? customPrompt : $"{customPrompt}\n{arg}",
                     ConsumePendingQuoteAnchor(),
-                    displayQuestion: disp);
+                    displayQuestion: disp,
+                    actionKind: "custom");
                 return;
             }
             string cmdName = matched?.Name ?? cmdToken;
@@ -2521,13 +4432,7 @@ public sealed partial class ReaderPaneView
             switch (cmdName)
             {
                 case "clear":
-                    _companionMessages.Clear();
-                    _companionQuote = null;
-                    _companionQuoteAnchor = null;
-                    _companionPicking = false;
-                    _companionPickedIds.Clear();
-                    _companionPreviewMerged = false;
-                    RenderRightPane();
+                    ClearCompanionWithUndo();
                     return;
 
                 case "settings":
@@ -2535,19 +4440,17 @@ public sealed partial class ReaderPaneView
                     return;
 
                 case "read":
-                    _companionNoSpoiler = true;
-                    RenderRightPane();
+                    SelectCompanionScope(CompanionClient.CompanionUserScope.Read);
                     if (!string.IsNullOrWhiteSpace(arg))
-                        await SendCompanionQuestionAsync(arg, ConsumePendingQuoteAnchor());
+                        await SendCompanionQuestionAsync(arg, ConsumePendingQuoteAnchor(), scopeOverride: CompanionClient.CompanionUserScope.Read);
                     else
                         ShowReaderAlert("书伴范围已切换为：仅限已读（防剧透）");
                     return;
 
                 case "whole":
-                    _companionNoSpoiler = false;
-                    RenderRightPane();
+                    SelectCompanionScope(CompanionClient.CompanionUserScope.Whole);
                     if (!string.IsNullOrWhiteSpace(arg))
-                        await SendCompanionQuestionAsync(arg, ConsumePendingQuoteAnchor());
+                        await SendCompanionQuestionAsync(arg, ConsumePendingQuoteAnchor(), scopeOverride: CompanionClient.CompanionUserScope.Whole);
                     else
                         ShowReaderAlert("书伴范围已切换为：全书范围");
                     return;
@@ -2577,7 +4480,7 @@ public sealed partial class ReaderPaneView
                 case "recap":
                     await SendCompanionQuestionAsync(!string.IsNullOrWhiteSpace(arg)
                         ? $"帮我回顾一下目前为止关于「{arg}」的情节。"
-                        : "帮我回顾一下目前为止发生了什么？", ConsumePendingQuoteAnchor());
+                        : "帮我回顾一下目前为止发生了什么？", ConsumePendingQuoteAnchor(), actionKind: "recap");
                     return;
 
                 case "chapter":
@@ -2585,32 +4488,32 @@ public sealed partial class ReaderPaneView
                     string chap = ResolveCurrentChapterTitle();
                     await SendCompanionQuestionAsync(!string.IsNullOrWhiteSpace(arg)
                         ? $"结合「{arg}」，总结一下这一章讲了什么？"
-                        : $"总结一下「{chap}」这一章讲了什么？", ConsumePendingQuoteAnchor());
+                        : $"总结一下「{chap}」这一章讲了什么？", ConsumePendingQuoteAnchor(), actionKind: "chapter");
                     return;
                 }
 
                 case "characters":
                     await SendCompanionQuestionAsync(!string.IsNullOrWhiteSpace(arg)
                         ? $"介绍一下「{arg}」是谁，以及和其他人物的关系。"
-                        : "梳理一下目前出场的主要人物和他们之间的关系。", ConsumePendingQuoteAnchor());
+                        : "梳理一下目前出场的主要人物和他们之间的关系。", ConsumePendingQuoteAnchor(), actionKind: "characters");
                     return;
 
                 case "explain":
                     await SendCompanionQuestionAsync(!string.IsNullOrWhiteSpace(arg)
                         ? $"解释一下「{arg}」在书里的意思和作用。"
-                        : (_companionQuote is not null ? "这句是什么意思？结合上下文解释一下。" : "结合上下文，解释一下当前这一段的意思和用意。"), ConsumePendingQuoteAnchor());
+                        : (_companionQuote is not null ? "这句是什么意思？结合上下文解释一下。" : "结合上下文，解释一下当前这一段的意思和用意。"), ConsumePendingQuoteAnchor(), actionKind: "explain");
                     return;
 
                 case "quote":
                     await SendCompanionQuestionAsync(!string.IsNullOrWhiteSpace(arg)
                         ? $"从已读内容里挑几句和「{arg}」相关的精彩句子，并标出出处。"
-                        : "从目前读过的内容里，挑两三句值得回味的句子并简短点评。", ConsumePendingQuoteAnchor());
+                        : "从目前读过的内容里，挑两三句值得回味的句子并简短点评。", ConsumePendingQuoteAnchor(), actionKind: "quote");
                     return;
 
                 case "quiz":
                     await SendCompanionQuestionAsync(!string.IsNullOrWhiteSpace(arg)
                         ? $"围绕「{arg}」，根据我已读的内容出两道思考题考考我。"
-                        : "根据我目前读过的内容，出两道有意思的思考题考考我。", ConsumePendingQuoteAnchor());
+                        : "根据我目前读过的内容，出两道有意思的思考题考考我。", ConsumePendingQuoteAnchor(), actionKind: "quiz");
                     return;
             }
         }
@@ -2633,22 +4536,28 @@ public sealed partial class ReaderPaneView
     {
         if (string.IsNullOrWhiteSpace(visibleText))
         {
-            return new TextBlock
+            string statusText = !string.IsNullOrWhiteSpace(_companionToolStatus)
+                ? _companionToolStatus!
+                : L10n.T(thinking ? "正在思考…" : "正在整理回答…");
+            return L10n.Skip(new TextBlock
             {
-                Text = L10n.T(thinking ? "正在思考…" : "正在整理回答…"),
+                Text = statusText,
                 FontSize = 12,
                 Foreground = ThemeHelper.Brush(tc.Accent),
-            };
+            });
         }
 
         var stack = new StackPanel { Spacing = 4 };
         stack.Children.Add(BuildCompanionRichContent(visibleText, null, p, tc, selectable: false, streaming: true));
-        stack.Children.Add(new TextBlock
+        string subStatus = !string.IsNullOrWhiteSpace(_companionToolStatus)
+            ? _companionToolStatus!
+            : L10n.T(thinking ? "正在思考…" : "生成中…");
+        stack.Children.Add(L10n.Skip(new TextBlock
         {
-            Text = L10n.T(thinking ? "正在思考…" : "生成中…"),
+            Text = subStatus,
             FontSize = 10.5,
             Foreground = ThemeHelper.Brush(tc.Accent),
-        });
+        }));
         return stack;
     }
 
@@ -2753,19 +4662,19 @@ public sealed partial class ReaderPaneView
                             };
                             hl.Inlines.Add(new Run
                             {
-                                Text = $" [{seg.CitationIndex}]",
+                                Text = $" [e{seg.CitationIndex}]",
                                 FontSize = 11,
                                 FontWeight = FontWeights.SemiBold,
                             });
                             var jumpTarget = srcCap;
-                            hl.Click += (_, _) => JumpTo(jumpTarget.Section, (int)jumpTarget.Sentence);
+                            hl.Click += (_, _) => PreviewOrJumpCompanionSource(jumpTarget);
                             para.Inlines.Add(hl);
                         }
                         else
                         {
                             para.Inlines.Add(new Run
                             {
-                                Text = $" [{seg.CitationIndex}]",
+                                Text = $" [e{seg.CitationIndex}]",
                                 FontSize = 11,
                                 FontWeight = FontWeights.SemiBold,
                                 Foreground = ThemeHelper.Brush(tc.Accent),
@@ -2846,48 +4755,144 @@ public sealed partial class ReaderPaneView
         return container;
     }
 
-    private async Task SendCompanionQuestionAsync(string question, CompanionAnchor? anchor = null, string? displayQuestion = null)
+    private CompanionPriorTurn[] BuildCompanionPriorTurns()
+    {
+        var list = new List<CompanionPriorTurn>();
+        for (int i = 0; i < _companionMessages.Count; i++)
+        {
+            var m = _companionMessages[i];
+            if (!m.IsUser) continue;
+            CompanionChatMsg? reply = (i + 1 < _companionMessages.Count && !_companionMessages[i + 1].IsUser)
+                ? _companionMessages[i + 1]
+                : null;
+            bool completed = reply is not null && !reply.IsError && !reply.IsIncomplete;
+            var citedSpans = reply?.Sources?
+                .Select(s => s.ToTextSpan())
+                .Where(sp => sp is not null)
+                .Select(sp => sp!)
+                .ToArray() ?? [];
+            TextSpan? selSpan = m.Anchor is { } a ? new TextSpan(a.Section, a.Start, a.End) : null;
+            list.Add(new CompanionPriorTurn(
+                TurnId: reply?.TurnId ?? m.Id,
+                ScopeIsWhole: IsWholeScope(reply?.Scope ?? m.Scope),
+                Completed: completed,
+                StrictTextOnly: reply?.StrictTextOnly ?? false,
+                Question: m.Text,
+                Answer: completed ? reply!.Text : "",
+                SelectionText: m.Quote,
+                SelectionSpan: selSpan,
+                CitedSpans: citedSpans));
+        }
+        return list.ToArray();
+    }
+
+    private async Task SendCompanionQuestionAsync(
+        string question,
+        CompanionAnchor? anchor = null,
+        string? displayQuestion = null,
+        CompanionClient.CompanionUserScope? scopeOverride = null,
+        string? actionKind = null,
+        string? retryOfTurnId = null,
+        IReadOnlyList<CompanionClient.CompanionReferencedBook>? referencedBooksOverride = null,
+        Position? readingPosition = null)
     {
         if (_companionBusy) return;
+        string cleanQ = question.Trim();
+        if (string.IsNullOrEmpty(cleanQ)) return;
+
+        // Clear any pending undo banner once the user starts a new turn
+        if (_companionUndoSnapshot is not null)
+        {
+            _companionUndoTimer?.Stop();
+            _companionUndoSnapshot = null;
+            _companionUndoRemovedTurns = 0;
+        }
+
+        IReadOnlyList<CompanionClient.CompanionReferencedBook>? refBookRecords = referencedBooksOverride;
+        if (refBookRecords is null)
+        {
+            var attachedBooks = ResolveCompanionContextBooks();
+            bool multiAttached = attachedBooks.Count > 1
+                || (attachedBooks.Count == 1 && !string.Equals(attachedBooks[0].Id, _bookId, StringComparison.Ordinal));
+            if (multiAttached)
+            {
+                refBookRecords = attachedBooks
+                    .Select(b => new CompanionClient.CompanionReferencedBook(b.Id, b.Title, b.Authors.FirstOrDefault()))
+                    .ToList();
+            }
+        }
+        bool useMultiBook = refBookRecords is { Count: > 0 }
+            && (refBookRecords.Count > 1 || !string.Equals(refBookRecords[0].Id, _bookId, StringComparison.Ordinal));
+
+        if (useMultiBook && referencedBooksOverride is null)
+        {
+            _companionContextBookIds.Clear();
+            if (!string.IsNullOrWhiteSpace(_bookId))
+                _companionContextBookIds.Add(_bookId);
+        }
+
+        var effectiveScope = actionKind == "recap" && anchor is null && !useMultiBook
+            ? CompanionClient.CompanionUserScope.Read : scopeOverride ?? _companionScope;
+        if (_companionScope == CompanionClient.CompanionUserScope.WholeOnce)
+        {
+            bool persistent = false;
+            try { persistent = _library.Core.CompanionWholeBook(_bookId); } catch { }
+            _companionScope = persistent ? CompanionClient.CompanionUserScope.Whole : CompanionClient.CompanionUserScope.Read;
+        }
+
+        if (_library.Companion.IsCurrentProviderPaidCloud && !_library.Prefs.CompanionCloudDisclosed)
+        {
+            _library.Prefs.CompanionCloudDisclosed = true;
+            _library.SavePrefs();
+        }
+
         var uiQueue = DispatcherQueue;
+        var priorTurns = BuildCompanionPriorTurns();
+        string attemptId = Guid.NewGuid().ToString("N");
+        _companionActiveAttemptId = attemptId;
+        _companionActiveTurnId = null;
+        _companionTurnCts?.Dispose();
+        _companionTurnCts = new CancellationTokenSource();
+        var ct = _companionTurnCts.Token;
+
         _companionBusy = true;
         _companionStreamText = "";
-        _companionStreamThinking = true;
-
-        var priorHistory = _companionMessages
-            .Where(m => !m.IsError && !string.IsNullOrWhiteSpace(m.Text))
-            .TakeLast(4)
-            .Select(m => (Role: m.IsUser ? "user" : "assistant", Content: m.Text))
-            .ToList();
+        _companionStreamThinking = false;
+        _companionToolStatus = null;
 
         uint askedSec = _currentSection;
         int askedSent = CurrentReadingSentence();
+        var here = readingPosition ?? (anchor is null && _audio?.IsPlaying == true && _ttsFollowPage &&
+            _lastHeardSpot is { } heard && heard.Section == askedSec && Math.Abs(_speakingSentence - (int)heard.Sentence) <= 1
+            ? heard : new Position(askedSec, (uint)Math.Max(0, askedSent)));
+        if (readingPosition is not null)
+        {
+            askedSec = here.Section;
+            askedSent = (int)here.Sentence;
+        }
         string? cleanDisplay = string.IsNullOrWhiteSpace(displayQuestion) ? null : displayQuestion.Trim();
-        if (string.Equals(cleanDisplay, question.Trim(), StringComparison.Ordinal)) cleanDisplay = null;
+        if (string.Equals(cleanDisplay, cleanQ, StringComparison.Ordinal)) cleanDisplay = null;
         _companionMessages.Add(new CompanionChatMsg
         {
             IsUser = true,
-            Text = question,
+            Text = cleanQ,
             DisplayQuestion = cleanDisplay,
             Quote = anchor?.Text,
             Anchor = anchor,
             AskedSection = askedSec,
             AskedSentence = askedSent,
+            Scope = effectiveScope,
+            ActionKind = actionKind,
+            ReferencedBooks = useMultiBook ? refBookRecords : null,
         });
         if (_rightPaneOpen && _rightPaneTab == "companion") RenderRightPane();
 
         long lastUiTick = 0;
-        void OnStreamPreview(string visibleText, bool thinking)
+        void RefreshStreamBubble()
         {
-            _companionStreamText = visibleText;
-            _companionStreamThinking = thinking;
-            long now = Environment.TickCount64;
-            if (now - lastUiTick < 55) return;
-            lastUiTick = now;
-
             uiQueue.TryEnqueue(() =>
             {
-                if (_disposed || !_companionBusy || _companionStreamBubble is null) return;
+                if (_disposed || !_companionBusy || _companionActiveAttemptId != attemptId || _companionStreamBubble is null) return;
                 bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
                 var p = ThemeHelper.Palette(dark);
                 var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
@@ -2896,21 +4901,99 @@ public sealed partial class ReaderPaneView
             });
         }
 
+        void OnStreamPreview(string visibleText, bool thinking)
+        {
+            if (_companionActiveAttemptId != attemptId) return;
+            _companionStreamText = visibleText;
+            _companionStreamThinking = thinking;
+            if (!string.IsNullOrEmpty(visibleText)) _companionToolStatus = null;
+            long now = Environment.TickCount64;
+            if (now - lastUiTick < 55) return;
+            lastUiTick = now;
+            RefreshStreamBubble();
+        }
+
+        string? capturedTurnId = retryOfTurnId;
+        bool capturedStrict = _companionStrictTextOnly;
+
         try
         {
-            double frac = CalculateBookFraction(askedSec, askedSent);
-            var ans = await _library.Companion.AskBookStructuredAsync(
-                _bookId,
-                _detail.Summary.Title,
-                askedSec,
-                askedSent,
-                question,
-                selectedQuote: anchor?.Text,
-                wholeBook: !_companionNoSpoiler,
-                history: priorHistory.Count > 0 ? priorHistory : null,
-                detail: _detail,
-                readingFraction: frac,
-                onStreamPreview: OnStreamPreview);
+            await FlushReadCoverageAsync();
+            if (_disposed || _companionActiveAttemptId != attemptId) return;
+
+            string globalPrompt = CompanionPromptsHelper.GetGlobalPrompt(_library.Prefs);
+            TextSpan? selSpan = anchor is not null ? new TextSpan(anchor.Section, anchor.Start, anchor.End) : null;
+            bool isCloud = _library.Companion.IsCurrentProviderPaidCloud;
+            uint? charBudget = isCloud ? null : 1600u;
+            string uiLang = CompanionUiLang();
+            bool inheritedStrict = _companionStrictTextOnly;
+
+            CompanionClient.CompanionAnswer ans;
+            if (useMultiBook && refBookRecords is { Count: > 0 })
+            {
+                ans = await _library.Companion.AskMultiBookTurnAsync(
+                    currentBookId: _bookId,
+                    referencedBooks: refBookRecords,
+                    question: cleanQ,
+                    quote: anchor?.Text,
+                    effectiveScope: effectiveScope,
+                    here: here,
+                    uiLang: uiLang,
+                    onToolStatus: status =>
+                    {
+                        if (_companionActiveAttemptId != attemptId) return;
+                        _companionToolStatus = status;
+                        RefreshStreamBubble();
+                    },
+                    onStreamPreview: OnStreamPreview,
+                    ct: ct);
+            }
+            else
+            {
+                ans = await _library.Companion.AskBookTurnAsync(
+                    makeRequest: cap => new CompanionTurnRequest(
+                        BookId: _bookId,
+                        AttemptId: attemptId,
+                        Question: cleanQ,
+                        ActionKind: actionKind,
+                        Scope: ToCoreScope(effectiveScope),
+                        Capability: cap,
+                        SelectionSpan: selSpan,
+                        SelectionText: anchor?.Text,
+                        Anchor: here,
+                        StrictTextOnlyInherited: inheritedStrict,
+                        PriorTurns: priorTurns,
+                        UiLang: uiLang,
+                        GlobalPrompt: string.IsNullOrWhiteSpace(globalPrompt) ? null : globalPrompt,
+                        ContextCharBudget: charBudget,
+                        IsCloudModel: isCloud,
+                        RetryOfTurnId: retryOfTurnId),
+                    here: here,
+                    onPlan: plan =>
+                    {
+                        if (_companionActiveAttemptId != attemptId) return;
+                        capturedTurnId = plan.TurnId;
+                        capturedStrict = plan.StrictTextOnly;
+                        uiQueue.TryEnqueue(() =>
+                        {
+                            if (_disposed || _companionActiveAttemptId != attemptId) return;
+                            _companionActiveTurnId = plan.TurnId;
+                            _companionStrictTextOnly = plan.StrictTextOnly;
+                            RefreshCompanionCoverageSummary();
+                        });
+                    },
+                    onToolStatus: status =>
+                    {
+                        if (_companionActiveAttemptId != attemptId) return;
+                        _companionToolStatus = status;
+                        RefreshStreamBubble();
+                    },
+                    onStreamPreview: OnStreamPreview,
+                    ct: ct,
+                    usageSource: actionKind == "recap" ? UsageSource.Recap : UsageSource.Companion);
+            }
+
+            if (_disposed || _companionActiveAttemptId != attemptId) return;
             _companionMessages.Add(new CompanionChatMsg
             {
                 IsUser = false,
@@ -2921,24 +5004,73 @@ public sealed partial class ReaderPaneView
                 Anchor = anchor,
                 AskedSection = askedSec,
                 AskedSentence = askedSent,
+                Scope = effectiveScope,
+                TurnId = capturedTurnId,
+                ActionKind = actionKind,
+                OfferWholeOnce = ans.OfferWholeOnce,
+                CoverageNote = ans.CoverageNote,
+                StrictTextOnly = ans.StrictTextOnly,
+                OriginalQuestion = cleanQ,
+                OriginalDisplayQuestion = cleanDisplay,
+                OriginalQuote = anchor?.Text,
+                ReferencedBooks = useMultiBook ? refBookRecords : null,
             });
+            RefreshCompanionCoverageSummary();
+        }
+        catch (OperationCanceledException)
+        {
+            if (!_disposed)
+            {
+                _companionMessages.Add(new CompanionChatMsg
+                {
+                    IsUser = false,
+                    Text = ct.IsCancellationRequested ? _companionStreamText : "",
+                    Anchor = anchor,
+                    AskedSection = askedSec,
+                    AskedSentence = askedSent,
+                    Scope = effectiveScope,
+                    TurnId = capturedTurnId,
+                    ActionKind = actionKind,
+                    IsIncomplete = true,
+                    StrictTextOnly = capturedStrict,
+                    OriginalQuestion = cleanQ,
+                    OriginalDisplayQuestion = cleanDisplay,
+                    OriginalQuote = anchor?.Text,
+                    ReferencedBooks = useMultiBook ? refBookRecords : null,
+                });
+            }
         }
         catch (Exception ex)
         {
-            _companionMessages.Add(new CompanionChatMsg
+            if (!_disposed && _companionActiveAttemptId == attemptId)
             {
-                IsUser = false,
-                Text = $"书伴暂时无法回答：{CompanionClient.FormatErrorMessage(ex)}\n可在「设置 → 书伴」检查模型与密钥。",
-                AskedSection = askedSec,
-                AskedSentence = askedSent,
-                IsError = true,
-            });
+                _companionMessages.Add(new CompanionChatMsg
+                {
+                    IsUser = false,
+                    Text = $"书伴暂时无法回答：{CompanionClient.FormatErrorMessage(ex)}\n可在「设置 → 书伴」检查模型与密钥。",
+                    Anchor = anchor,
+                    AskedSection = askedSec,
+                    AskedSentence = askedSent,
+                    Scope = effectiveScope,
+                    TurnId = capturedTurnId,
+                    ActionKind = actionKind,
+                    IsError = true,
+                    OriginalQuestion = cleanQ,
+                    OriginalDisplayQuestion = cleanDisplay,
+                    OriginalQuote = anchor?.Text,
+                    ReferencedBooks = useMultiBook ? refBookRecords : null,
+                });
+            }
         }
         finally
         {
+            if (_companionActiveAttemptId == attemptId)
+                _companionActiveAttemptId = null;
+            _companionActiveTurnId = null;
             _companionBusy = false;
             _companionStreamText = "";
             _companionStreamThinking = false;
+            _companionToolStatus = null;
             _companionStreamBubble = null;
             if (!_disposed && _rightPaneOpen && _rightPaneTab == "companion") RenderRightPane();
         }
@@ -2947,7 +5079,7 @@ public sealed partial class ReaderPaneView
     private static string StripCompanionMarkdownForNote(string raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return "";
-        string noCites = Regex.Replace(raw, @"[ \t\u00A0]*\[\d+\]", "");
+        string noCites = Regex.Replace(raw, @"[ \t\u00A0]*\[e?\d+\]", "", RegexOptions.IgnoreCase);
         var lines = noCites.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
         var cleaned = new List<string>(lines.Length);
         foreach (var rawLine in lines)

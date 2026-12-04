@@ -18,6 +18,7 @@ export interface Geometry {
   pageHeight: number;
   sentencePages: number[];
   pageFirstSentence: number[];
+  layoutGeneration?: number;
 }
 
 /** A link in the book. A note marker (`.yy-noteref`) also says what it shows ("1") and the
@@ -68,6 +69,16 @@ export type Message =
   | { type: 'scroll'; sentence: number | null; progress: number }
   /** Continuous vertical scroll crossed into the previous (-1) or next (+1) chapter seam. */
   | { type: 'continuousEdge'; deltaY: number; offset: number }
+  /** Conservative visible text spans in the active viewport for read-coverage tracking.
+   *  `confirmed` is `true` only after the spans stayed stably visible in the foreground for the
+   *  dwell threshold (default 1000ms), preventing rapid flipping from marking unread pages read. */
+  | { type: 'visibleTextRanges'; section: number; layoutGeneration: number; spans: VisibleSpan[]; confirmed?: boolean }
+  /** Quiet chapter-top headnote summary action tapped inside the section page. */
+  | {
+      type: 'chapterSummary';
+      section: number;
+      action: 'generate' | 'regenerate' | 'delete' | 'collapse' | 'expand' | 'hideAll' | 'cancel';
+    }
   | { type: 'log'; level: 'debug' | 'info' | 'warn' | 'error'; message: string };
 
 interface BridgeWindow {

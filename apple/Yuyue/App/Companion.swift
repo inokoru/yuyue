@@ -1,4 +1,6 @@
 import Foundation
+import os
+import YuyueCore
 #if canImport(FoundationModels)
 import FoundationModels
 #endif
@@ -311,6 +313,8 @@ enum CompanionError: LocalizedError {
     case empty
     /// Reached, but no model to ask: the service listed none and none was typed.
     case noModel
+    /// Endpoint/model explicitly rejected tool definitions; caller may downgrade once to plain text on the same endpoint.
+    case toolsUnsupported(String?)
 
     var errorDescription: String? {
         switch self {
@@ -323,6 +327,7 @@ enum CompanionError: LocalizedError {
         case .status(let code, let message): message.map { String(localized: "服务器回了 \(code)：\($0)") } ?? String(localized: "服务器回了 \(code)")
         case .empty: String(localized: "没有回答，换个问法试试")
         case .noModel: String(localized: "未选择模型")
+        case .toolsUnsupported(let detail): detail ?? String(localized: "当前模型不支持工具调用，已切换为纯文本方式")
         }
     }
 }
@@ -1062,5 +1067,667 @@ enum Companion {
         case let e as URLError where e.code == .cannotFindHost || e.code == .cannotConnectToHost: String(localized: "连不上服务器，看看接口地址")
         default: error.localizedDescription
         }
+    }
+
+    // MARK: - Message-list & Tool-Calling Adapter (Book Companion)
+
+    /// Records tool-calling capability per (provider, endpoint URL, model) so compatible endpoints
+    /// are never judged blindly by brand and tool-unsupported models degrade cleanly to plain text
+    /// on the exact same endpoint.
+    enum CapabilityStore {
+        private static let key = "companion.endpointToolCaps.v1"
+
+        static func endpointKey(for config: CompanionConfig) -> String {
+            let url = config.url.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let base = url.isEmpty ? (config.provider.defaultURL?.absoluteString.lowercased() ?? "") : url
+            return "\(config.provider.id)|\(base)|\(config.model.lowercased())"
+        }
+
+        static func capability(for config: CompanionConfig) -> CompanionCapability {
+            // Apple Foundation Models & local gateways start on verified plain-text path unless known capable.
+            if config.provider.kind == .apple { return .plainText }
+            let k = endpointKey(for: config)
+            if let dict = UserDefaults.standard.dictionary(forKey: key) as? [String: String],
+               let stored = dict[k] {
+                return stored == "tool" ? .toolCalling : .plainText
+            }
+            if config.provider.group == .local { return .plainText }
+            // Verified tool-calling cloud protocols (Anthropic + OpenAI-compatible).
+            return .toolCalling
+        }
+
+        static func markUnsupported(for config: CompanionConfig) {
+            let k = endpointKey(for: config)
+            var dict = (UserDefaults.standard.dictionary(forKey: key) as? [String: String]) ?? [:]
+            dict[k] = "plain"
+            UserDefaults.standard.set(dict, forKey: key)
+        }
+
+        static func markSupported(for config: CompanionConfig) {
+            let k = endpointKey(for: config)
+            var dict = (UserDefaults.standard.dictionary(forKey: key) as? [String: String]) ?? [:]
+            dict[k] = "tool"
+            UserDefaults.standard.set(dict, forKey: key)
+        }
+    }
+
+    /// Injectable chat-turn transport for deterministic fake-provider tests.
+    typealias ChatTurnTransport = @Sendable (
+        _ config: CompanionConfig,
+        _ messages: [CompanionChatMessage],
+        _ tools: [CompanionToolSpec],
+        _ maxTokens: Int,
+        _ onStream: (@Sendable (String) -> Void)?
+    ) async throws -> CompanionTurnStepResult
+
+    static func chatTurn(
+        _ config: CompanionConfig,
+        messages: [CompanionChatMessage],
+        tools: [CompanionToolSpec],
+        maxTokens: Int = 1024,
+        source: CompanionUsage.Source = .companion,
+        idleTimeoutMs: UInt32? = nil,
+        totalTimeoutMs: UInt32? = nil,
+        transport: ChatTurnTransport? = nil,
+        onStream: (@Sendable (String) -> Void)? = nil
+    ) async throws -> CompanionTurnStepResult {
+        try CompanionUsage.checkLlmBudget(paid: config.provider.isPaidCloud)
+        if let transport {
+            let step = try await transport(config, messages, tools, maxTokens, onStream)
+            CompanionUsage.recordLlm(
+                input: step.inputTokens,
+                output: step.outputTokens,
+                cached: step.cachedTokens,
+                paid: config.provider.isPaidCloud,
+                source: source
+            )
+            return step
+        }
+
+        let totalMs = UInt64(totalTimeoutMs ?? (config.provider.isPaidCloud ? 120_000 : 240_000))
+        let idleMs = UInt64(idleTimeoutMs ?? (config.provider.isPaidCloud ? 30_000 : 90_000))
+        let lastProgress = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
+        let trackedStream: (@Sendable (String) -> Void)? = {
+            guard onStream != nil || idleMs > 0 else { return nil }
+            return { @Sendable chunk in
+                if !chunk.isEmpty {
+                    lastProgress.withLock { $0 = ContinuousClock.now }
+                }
+                onStream?(chunk)
+            }
+        }()
+
+        return try await withThrowingTaskGroup(of: CompanionTurnStepResult.self) { group in
+            group.addTask {
+                switch config.provider.kind {
+                case .apple:
+                    let sys = messages.first(where: { $0.role == .system })?.content ?? ""
+                    let combined = messages.filter { $0.role != .system }.map { msg -> String in
+                        switch msg.role {
+                        case .user: return msg.content
+                        case .assistant: return "Assistant: \(msg.content)"
+                        case .tool: return "[Tool \(msg.toolName ?? "")]: \(msg.content)"
+                        case .system: return ""
+                        }
+                    }.joined(separator: "\n\n")
+                    let reply = try await apple(system: sys, prompt: combined, onStream: trackedStream, onUsage: nil)
+                    let inTok = estimateTokens(sys + combined)
+                    let outTok = estimateTokens(reply)
+                    return CompanionTurnStepResult(
+                        text: reply, toolCalls: [], finishReason: "stop",
+                        inputTokens: inTok, outputTokens: outTok, cachedTokens: 0, estimated: true
+                    )
+                case .anthropic:
+                    return try await claudeChatTurn(config, messages: messages, tools: tools, maxTokens: maxTokens, source: source, onStream: trackedStream)
+                case .openAI:
+                    return try await openAIChatTurn(config, messages: messages, tools: tools, maxTokens: maxTokens, source: source, onStream: trackedStream)
+                }
+            }
+            group.addTask {
+                let start = ContinuousClock.now
+                let totalDur = Duration.milliseconds(Int64(totalMs))
+                let idleDur = Duration.milliseconds(Int64(idleMs))
+                while !Task.isCancelled {
+                    try await Task.sleep(for: .milliseconds(500))
+                    let now = ContinuousClock.now
+                    if now - start >= totalDur {
+                        throw URLError(.timedOut)
+                    }
+                    let last = lastProgress.withLock { $0 }
+                    if now - last >= idleDur {
+                        throw URLError(.timedOut)
+                    }
+                }
+                throw CancellationError()
+            }
+            let first = try await group.next()!
+            group.cancelAll()
+            return first
+        }
+    }
+
+    nonisolated static func isToolProtocolRejection(code: Int, message: String?) -> Bool {
+        guard code == 400 || code == 422 || code == 501 else { return false }
+        let m = (message ?? "").lowercased()
+        let signals = ["tool", "function", "tool_choice", "unsupported", "not support", "does not support", "unknown field"]
+        return signals.contains { m.contains($0) }
+    }
+
+    private static func openAIChatTurn(
+        _ config: CompanionConfig,
+        messages: [CompanionChatMessage],
+        tools: [CompanionToolSpec],
+        maxTokens: Int,
+        source: CompanionUsage.Source,
+        onStream: (@Sendable (String) -> Void)?
+    ) async throws -> CompanionTurnStepResult {
+        var r = URLRequest(url: try base(config).appending(path: "chat/completions"), timeoutInterval: 180)
+        r.httpMethod = "POST"
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !config.sentKey.isEmpty { r.setValue("Bearer \(config.sentKey)", forHTTPHeaderField: "Authorization") }
+
+        let encodedMessages: [[String: Any]] = messages.map { msg in
+            switch msg.role {
+            case .system:
+                return ["role": "system", "content": msg.content]
+            case .user:
+                return ["role": "user", "content": msg.content]
+            case .assistant:
+                var obj: [String: Any] = ["role": "assistant"]
+                if !msg.content.isEmpty { obj["content"] = msg.content }
+                else if !msg.toolCalls.isEmpty { obj["content"] = NSNull() }
+                if !msg.toolCalls.isEmpty {
+                    obj["tool_calls"] = msg.toolCalls.map { tc in
+                        [
+                            "id": tc.callID,
+                            "type": "function",
+                            "function": ["name": tc.name, "arguments": tc.argumentsJSON],
+                        ] as [String: Any]
+                    }
+                }
+                return obj
+            case .tool:
+                var obj: [String: Any] = ["role": "tool", "content": msg.content]
+                if let cid = msg.toolCallID { obj["tool_call_id"] = cid }
+                if let name = msg.toolName { obj["name"] = name }
+                return obj
+            }
+        }
+
+        let streaming = onStream != nil
+        var payload: [String: Any] = [
+            "model": config.model,
+            "temperature": 0.3,
+            "max_tokens": maxTokens,
+            "stream": streaming,
+            "messages": encodedMessages,
+        ]
+        if !tools.isEmpty {
+            payload["tools"] = tools.map { spec -> [String: Any] in
+                let params = (try? JSONSerialization.jsonObject(with: Data(spec.parametersJson.utf8))) ?? ["type": "object", "properties": [:]]
+                return [
+                    "type": "function",
+                    "function": [
+                        "name": spec.name,
+                        "description": spec.description,
+                        "parameters": params,
+                    ] as [String: Any],
+                ]
+            }
+            payload["tool_choice"] = "auto"
+        }
+        if streaming && ["openai", "deepseek", "openrouter", "dashscope", "moonshot"].contains(config.provider.id) {
+            payload["stream_options"] = ["include_usage": true]
+        }
+        r.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+        let promptTextForEstimate = messages.map(\.content).joined(separator: "\n")
+        do {
+            let acc = try await runStreamingOrJSON(r, expectOpenAI: true, onStream: onStream)
+            var inTok = acc.inputTokens
+            var outTok = acc.outputTokens
+            let cachedTok = acc.cachedTokens
+            var estimated = false
+            if inTok == 0 && outTok == 0 {
+                inTok = estimateTokens(promptTextForEstimate)
+                outTok = estimateTokens(acc.text + acc.toolCalls.map(\.argumentsJSON).joined())
+                estimated = true
+            }
+            CompanionUsage.recordLlm(input: inTok, output: outTok, cached: cachedTok, paid: config.provider.isPaidCloud, source: source)
+            return CompanionTurnStepResult(
+                text: acc.text,
+                toolCalls: acc.toolCalls,
+                finishReason: acc.finishReason,
+                inputTokens: inTok,
+                outputTokens: outTok,
+                cachedTokens: cachedTok,
+                estimated: estimated
+            )
+        } catch CompanionError.status(let code, let msg) where !tools.isEmpty && isToolProtocolRejection(code: code, message: msg) {
+            throw CompanionError.toolsUnsupported(msg)
+        }
+    }
+
+    private static func claudeChatTurn(
+        _ config: CompanionConfig,
+        messages: [CompanionChatMessage],
+        tools: [CompanionToolSpec],
+        maxTokens: Int,
+        source: CompanionUsage.Source,
+        onStream: (@Sendable (String) -> Void)?
+    ) async throws -> CompanionTurnStepResult {
+        var r = URLRequest(url: try base(config).appending(path: "messages"), timeoutInterval: 180)
+        r.httpMethod = "POST"
+        r.setValue("application/json", forHTTPHeaderField: "content-type")
+        r.setValue(config.sentKey, forHTTPHeaderField: "x-api-key")
+        r.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+
+        let sysText = messages.filter { $0.role == .system }.map(\.content).joined(separator: "\n\n")
+        var anthropicMessages: [[String: Any]] = []
+        var pendingToolResults: [[String: Any]] = []
+
+        func flushToolResults() {
+            if !pendingToolResults.isEmpty {
+                anthropicMessages.append(["role": "user", "content": pendingToolResults])
+                pendingToolResults = []
+            }
+        }
+
+        for msg in messages where msg.role != .system {
+            switch msg.role {
+            case .tool:
+                pendingToolResults.append([
+                    "type": "tool_result",
+                    "tool_use_id": msg.toolCallID ?? "",
+                    "content": msg.content,
+                ])
+            case .user:
+                flushToolResults()
+                anthropicMessages.append(["role": "user", "content": msg.content])
+            case .assistant:
+                flushToolResults()
+                if msg.toolCalls.isEmpty {
+                    anthropicMessages.append(["role": "assistant", "content": msg.content])
+                } else {
+                    var blocks: [[String: Any]] = []
+                    if !msg.content.isEmpty {
+                        blocks.append(["type": "text", "text": msg.content])
+                    }
+                    for tc in msg.toolCalls {
+                        let inputObj = (try? JSONSerialization.jsonObject(with: Data(tc.argumentsJSON.utf8))) ?? [:]
+                        blocks.append([
+                            "type": "tool_use",
+                            "id": tc.callID,
+                            "name": tc.name,
+                            "input": inputObj,
+                        ])
+                    }
+                    anthropicMessages.append(["role": "assistant", "content": blocks])
+                }
+            case .system:
+                break
+            }
+        }
+        flushToolResults()
+
+        let streaming = onStream != nil
+        let systemPayload: Any = sysText.utf8.count >= 1024
+            ? [["type": "text", "text": sysText, "cache_control": ["type": "ephemeral"]]]
+            : sysText
+        var payload: [String: Any] = [
+            "model": config.model,
+            "max_tokens": maxTokens,
+            "system": systemPayload,
+            "messages": anthropicMessages,
+            "stream": streaming,
+        ]
+        if !tools.isEmpty {
+            payload["tools"] = tools.map { spec -> [String: Any] in
+                let schema = (try? JSONSerialization.jsonObject(with: Data(spec.parametersJson.utf8))) ?? ["type": "object", "properties": [:]]
+                return [
+                    "name": spec.name,
+                    "description": spec.description,
+                    "input_schema": schema,
+                ]
+            }
+        }
+        r.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+        let promptTextForEstimate = messages.map(\.content).joined(separator: "\n")
+        do {
+            let acc = try await runStreamingOrJSON(r, expectOpenAI: false, onStream: onStream)
+            var inTok = acc.inputTokens
+            var outTok = acc.outputTokens
+            let cachedTok = acc.cachedTokens
+            var estimated = false
+            if inTok == 0 && outTok == 0 {
+                inTok = estimateTokens(promptTextForEstimate)
+                outTok = estimateTokens(acc.text + acc.toolCalls.map(\.argumentsJSON).joined())
+                estimated = true
+            }
+            CompanionUsage.recordLlm(input: inTok, output: outTok, cached: cachedTok, paid: config.provider.isPaidCloud, source: source)
+            return CompanionTurnStepResult(
+                text: acc.text,
+                toolCalls: acc.toolCalls,
+                finishReason: acc.finishReason,
+                inputTokens: inTok,
+                outputTokens: outTok,
+                cachedTokens: cachedTok,
+                estimated: estimated
+            )
+        } catch CompanionError.status(let code, let msg) where !tools.isEmpty && isToolProtocolRejection(code: code, message: msg) {
+            throw CompanionError.toolsUnsupported(msg)
+        }
+    }
+
+    private static func runStreamingOrJSON(
+        _ request: URLRequest,
+        expectOpenAI: Bool,
+        onStream: (@Sendable (String) -> Void)?
+    ) async throws -> CompanionTurnStepResult {
+        if onStream == nil {
+            let json = try await send(request)
+            if expectOpenAI {
+                var acc = CompanionOpenAISSEAccumulator()
+                acc.ingestNonStreamingJSON(json)
+                return acc.finalize()
+            } else {
+                var acc = CompanionAnthropicSSEAccumulator()
+                acc.ingestNonStreamingJSON(json)
+                return acc.finalize()
+            }
+        }
+        var r = request
+        r.timeoutInterval = 180
+        let (bytes, response) = try await URLSession.shared.bytes(for: r)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200 ..< 300).contains(code) else {
+            var body = Data()
+            for try await b in bytes { body.append(b) }
+            try check(code, body)
+            throw CompanionError.status(code, nil)
+        }
+
+        var openAI = CompanionOpenAISSEAccumulator()
+        var anthropic = CompanionAnthropicSSEAccumulator()
+        var sawSSE = false
+        var rawLines: [String] = []
+        var lastEmit = ContinuousClock.now - .seconds(1)
+        var emittedLen = 0
+
+        for try await line in bytes.lines {
+            try Task.checkCancellation()
+            guard line.hasPrefix("data:") else {
+                if !sawSSE, rawLines.count < 512 { rawLines.append(line) }
+                continue
+            }
+            sawSSE = true
+            let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+            if payload == "[DONE]" { break }
+            guard let event = (try? JSONSerialization.jsonObject(with: Data(payload.utf8))) as? [String: Any] else { continue }
+            let deltaText: String? = expectOpenAI ? openAI.ingest(event: event) : anthropic.ingest(event: event)
+            if let deltaText, !deltaText.isEmpty, let onStream {
+                let currentText = expectOpenAI ? openAI.text : anthropic.text
+                let now = ContinuousClock.now
+                if emittedLen == 0 || now - lastEmit >= .milliseconds(35) {
+                    lastEmit = now
+                    emittedLen = currentText.count
+                    onStream(currentText)
+                }
+            }
+        }
+
+        if !sawSSE, !rawLines.isEmpty,
+           let json = (try? JSONSerialization.jsonObject(with: Data(rawLines.joined(separator: "\n").utf8))) as? [String: Any] {
+            if expectOpenAI { openAI.ingestNonStreamingJSON(json) }
+            else { anthropic.ingestNonStreamingJSON(json) }
+        }
+
+        let result = expectOpenAI ? openAI.finalize() : anthropic.finalize()
+        if let onStream, result.text.count > emittedLen {
+            onStream(result.text)
+        }
+        return result
+    }
+}
+
+/// A completed tool call assembled from streaming or non-streaming model output.
+nonisolated struct CompanionToolCall: Equatable, Sendable {
+    let callID: String
+    let name: String
+    let argumentsJSON: String
+}
+
+/// Message in a Book Companion multi-turn/tool conversation.
+nonisolated struct CompanionChatMessage: Equatable, Sendable {
+    enum Role: String, Sendable { case system, user, assistant, tool }
+    let role: Role
+    var content: String
+    var toolCalls: [CompanionToolCall] = []
+    var toolCallID: String? = nil
+    var toolName: String? = nil
+}
+
+/// Unified output of one model call (either final text, tool calls, or both).
+nonisolated struct CompanionTurnStepResult: Equatable, Sendable {
+    let text: String
+    let toolCalls: [CompanionToolCall]
+    let finishReason: String?
+    let inputTokens: Int
+    let outputTokens: Int
+    let cachedTokens: Int
+    let estimated: Bool
+}
+
+/// Stateful OpenAI-compatible SSE accumulator supporting chunked partial JSON tool arguments.
+nonisolated struct CompanionOpenAISSEAccumulator: Sendable {
+    private struct PartialCall: Sendable {
+        var id: String = ""
+        var name: String = ""
+        var arguments: String = ""
+    }
+
+    private(set) var text: String = ""
+    private var callsByIndex: [Int: PartialCall] = [:]
+    private(set) var finishReason: String?
+    private(set) var inputTokens: Int = 0
+    private(set) var outputTokens: Int = 0
+    private(set) var cachedTokens: Int = 0
+
+    @discardableResult
+    mutating func ingest(event: [String: Any]) -> String? {
+        if let u = event["usage"] as? [String: Any] {
+            let prompt = u["prompt_tokens"] as? Int ?? u["input_tokens"] as? Int ?? 0
+            let completion = u["completion_tokens"] as? Int ?? u["output_tokens"] as? Int ?? 0
+            let details = u["prompt_tokens_details"] as? [String: Any]
+            let cached = details?["cached_tokens"] as? Int
+                ?? u["prompt_cache_hit_tokens"] as? Int
+                ?? u["cache_read_input_tokens"] as? Int
+                ?? 0
+            if prompt > 0 { inputTokens = max(0, prompt - cached) }
+            if completion > 0 { outputTokens = completion }
+            if cached > 0 { cachedTokens = cached }
+        }
+        guard let choice = (event["choices"] as? [[String: Any]])?.first else { return nil }
+        if let fr = choice["finish_reason"] as? String { finishReason = fr }
+        guard let delta = choice["delta"] as? [String: Any] else { return nil }
+
+        if let toolDeltas = delta["tool_calls"] as? [[String: Any]] {
+            for td in toolDeltas {
+                let idx = td["index"] as? Int ?? 0
+                var partial = callsByIndex[idx] ?? PartialCall()
+                if let id = td["id"] as? String, !id.isEmpty { partial.id = id }
+                if let fn = td["function"] as? [String: Any] {
+                    if let name = fn["name"] as? String, !name.isEmpty { partial.name += name }
+                    if let args = fn["arguments"] as? String { partial.arguments += args }
+                }
+                callsByIndex[idx] = partial
+            }
+        }
+        if let piece = delta["content"] as? String, !piece.isEmpty {
+            text += piece
+            return piece
+        }
+        return nil
+    }
+
+    mutating func ingestNonStreamingJSON(_ json: [String: Any]) {
+        if let u = json["usage"] as? [String: Any] {
+            let prompt = u["prompt_tokens"] as? Int ?? u["input_tokens"] as? Int ?? 0
+            let completion = u["completion_tokens"] as? Int ?? u["output_tokens"] as? Int ?? 0
+            let details = u["prompt_tokens_details"] as? [String: Any]
+            let cached = details?["cached_tokens"] as? Int
+                ?? u["prompt_cache_hit_tokens"] as? Int
+                ?? u["cache_read_input_tokens"] as? Int
+                ?? 0
+            inputTokens = max(0, prompt - cached)
+            outputTokens = completion
+            cachedTokens = cached
+        }
+        guard let choice = (json["choices"] as? [[String: Any]])?.first else { return }
+        finishReason = choice["finish_reason"] as? String
+        if let msg = choice["message"] as? [String: Any] {
+            if let c = msg["content"] as? String { text = c }
+            if let tcs = msg["tool_calls"] as? [[String: Any]] {
+                for (idx, tc) in tcs.enumerated() {
+                    let id = tc["id"] as? String ?? "call_\(idx)"
+                    let fn = tc["function"] as? [String: Any]
+                    let name = fn?["name"] as? String ?? ""
+                    let args = fn?["arguments"] as? String ?? "{}"
+                    callsByIndex[idx] = PartialCall(id: id, name: name, arguments: args)
+                }
+            }
+        }
+    }
+
+    func finalize() -> CompanionTurnStepResult {
+        let calls: [CompanionToolCall] = callsByIndex.keys.sorted().compactMap { idx in
+            guard let p = callsByIndex[idx], !p.name.isEmpty else { return nil }
+            let id = p.id.isEmpty ? "call_\(idx)" : p.id
+            let args = p.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+            return CompanionToolCall(callID: id, name: p.name, argumentsJSON: args.isEmpty ? "{}" : args)
+        }
+        return CompanionTurnStepResult(
+            text: text,
+            toolCalls: calls,
+            finishReason: finishReason,
+            inputTokens: inputTokens,
+            outputTokens: outputTokens,
+            cachedTokens: cachedTokens,
+            estimated: false
+        )
+    }
+}
+
+/// Stateful Anthropic Messages SSE accumulator supporting chunked `input_json_delta` tool calls.
+nonisolated struct CompanionAnthropicSSEAccumulator: Sendable {
+    private struct ToolBlock: Sendable {
+        var id: String
+        var name: String
+        var json: String
+    }
+
+    private(set) var text: String = ""
+    private var toolBlocks: [Int: ToolBlock] = [:]
+    private(set) var finishReason: String?
+    private(set) var inputTokens: Int = 0
+    private(set) var outputTokens: Int = 0
+    private(set) var cachedTokens: Int = 0
+
+    @discardableResult
+    mutating func ingest(event: [String: Any]) -> String? {
+        let kind = event["type"] as? String
+        switch kind {
+        case "message_start":
+            if let msg = event["message"] as? [String: Any], let u = msg["usage"] as? [String: Any] {
+                inputTokens = (u["input_tokens"] as? Int ?? 0) + (u["cache_creation_input_tokens"] as? Int ?? 0)
+                cachedTokens = u["cache_read_input_tokens"] as? Int ?? 0
+            }
+        case "content_block_start":
+            if let idx = event["index"] as? Int,
+               let block = event["content_block"] as? [String: Any],
+               block["type"] as? String == "tool_use" {
+                let id = block["id"] as? String ?? "tool_\(idx)"
+                let name = block["name"] as? String ?? ""
+                var initial = ""
+                if let inp = block["input"] as? [String: Any], !inp.isEmpty,
+                   let data = try? JSONSerialization.data(withJSONObject: inp),
+                   let str = String(data: data, encoding: .utf8) {
+                    initial = str
+                }
+                toolBlocks[idx] = ToolBlock(id: id, name: name, json: initial)
+            }
+        case "content_block_delta":
+            if let delta = event["delta"] as? [String: Any] {
+                let dtype = delta["type"] as? String
+                if dtype == "text_delta", let piece = delta["text"] as? String, !piece.isEmpty {
+                    text += piece
+                    return piece
+                }
+                if dtype == "input_json_delta",
+                   let idx = event["index"] as? Int,
+                   let partial = delta["partial_json"] as? String,
+                   var tb = toolBlocks[idx] {
+                    tb.json += partial
+                    toolBlocks[idx] = tb
+                }
+            }
+        case "message_delta":
+            if let delta = event["delta"] as? [String: Any], let sr = delta["stop_reason"] as? String {
+                finishReason = sr
+            }
+            if let u = event["usage"] as? [String: Any], let o = u["output_tokens"] as? Int {
+                outputTokens = o
+            }
+        default:
+            break
+        }
+        return nil
+    }
+
+    mutating func ingestNonStreamingJSON(_ json: [String: Any]) {
+        if let u = json["usage"] as? [String: Any] {
+            inputTokens = (u["input_tokens"] as? Int ?? 0) + (u["cache_creation_input_tokens"] as? Int ?? 0)
+            outputTokens = u["output_tokens"] as? Int ?? 0
+            cachedTokens = u["cache_read_input_tokens"] as? Int ?? 0
+        }
+        finishReason = json["stop_reason"] as? String
+        if let blocks = json["content"] as? [[String: Any]] {
+            for (idx, block) in blocks.enumerated() {
+                let btype = block["type"] as? String
+                if btype == "text", let t = block["text"] as? String {
+                    text += t
+                } else if btype == "tool_use" {
+                    let id = block["id"] as? String ?? "tool_\(idx)"
+                    let name = block["name"] as? String ?? ""
+                    let argsStr: String
+                    if let inp = block["input"], JSONSerialization.isValidJSONObject(inp),
+                       let data = try? JSONSerialization.data(withJSONObject: inp),
+                       let str = String(data: data, encoding: .utf8) {
+                        argsStr = str
+                    } else {
+                        argsStr = "{}"
+                    }
+                    toolBlocks[idx] = ToolBlock(id: id, name: name, json: argsStr)
+                }
+            }
+        }
+    }
+
+    func finalize() -> CompanionTurnStepResult {
+        let calls: [CompanionToolCall] = toolBlocks.keys.sorted().compactMap { idx in
+            guard let tb = toolBlocks[idx], !tb.name.isEmpty else { return nil }
+            let args = tb.json.trimmingCharacters(in: .whitespacesAndNewlines)
+            return CompanionToolCall(callID: tb.id, name: tb.name, argumentsJSON: args.isEmpty ? "{}" : args)
+        }
+        return CompanionTurnStepResult(
+            text: text,
+            toolCalls: calls,
+            finishReason: finishReason,
+            inputTokens: inputTokens,
+            outputTokens: outputTokens,
+            cachedTokens: cachedTokens,
+            estimated: false
+        )
     }
 }

@@ -282,6 +282,7 @@ extension ReaderModel {
     }
 
     func jump(section: UInt32, sentence: Int) {
+        pendingCoverageReturn = nil
         leaving()
         clock.lastTurn = Date()
         pager.show(section: section, target: .sentence(sentence, align: .third), animated: false)

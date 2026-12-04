@@ -340,7 +340,8 @@ export function redraw(): void {
     hits = null;
     setHits(query, current);
   }
-  if (source != null) setSource(source);
+  if (sourceSpan != null) setSourceSpan(sourceSpan.start, sourceSpan.end);
+  else if (source != null) setSource(source);
 }
 
 export function setMarks(list: MarkSpec[] | null): void {
@@ -745,12 +746,14 @@ export function setHits(query: string | null, current: HitPosition | null = null
   return hits.count;
 }
 
-/** 书伴's 出处: the whole sentence `s` washed in the accent and "出处" in the margin beside its
- *  first line, or nothing. */
+/** 书伴's 出处: the cited sentence or exact span washed in the accent and "出处" in the margin
+ *  beside its first line, or nothing. */
 let source: number | null = null;
+let sourceSpan: { start: Point; end: Point } | null = null;
 let fromEl: HTMLElement | null = null;
 
 export function setSource(s: number | null): void {
+  sourceSpan = null;
   source = s == null || s < 0 || s >= state.sentenceCount ? null : s;
   const reg = registry();
   if (reg && Highlight) {
@@ -761,20 +764,58 @@ export function setSource(s: number | null): void {
   placeSource();
 }
 
-/** Puts the margin label back beside the sentence; called again after every relayout. */
+export function setSourceSpan(start: Point | null, end: Point | null): void {
+  if (!start || !end || !before(start, end) || start.s < 0 || start.s >= state.sentenceCount) {
+    sourceSpan = null;
+    source = null;
+    registry()?.delete('yy-source');
+    placeSource();
+    return;
+  }
+  source = start.s;
+  sourceSpan = { start: { s: start.s, o: start.o }, end: { s: end.s, o: end.o } };
+  const reg = registry();
+  if (reg && Highlight) {
+    const r = rangeOf(sourceSpan.start, sourceSpan.end) || rangeOf({ s: start.s, o: 0 }, { s: start.s, o: sentenceText(start.s).length });
+    if (r) reg.set('yy-source', new Highlight(r));
+    else reg.delete('yy-source');
+  }
+  placeSource();
+}
+
+/** Puts the margin label back beside the sentence or exact span; called again after every relayout. */
 export function placeSource(): void {
-  const box = source == null ? null : firstBox(source);
+  let box: DOMRect | null = null;
+  if (sourceSpan) {
+    const r = rangeOf(sourceSpan.start, sourceSpan.end);
+    if (r) {
+      const rs = r.getClientRects();
+      for (let k = 0; k < rs.length; k++) {
+        if (rs[k].width > 0) {
+          box = rs[k];
+          break;
+        }
+      }
+    }
+  }
+  if (!box && source != null) box = firstBox(source);
   if (!box) {
-    if (fromEl) fromEl.style.display = 'none';
+    if (fromEl) {
+      fromEl.style.display = 'none';
+      fromEl.setAttribute('aria-hidden', 'true');
+    }
     return;
   }
   if (!fromEl) {
     fromEl = document.createElement('yy-from');
-    fromEl.setAttribute('aria-hidden', 'true');
+    fromEl.setAttribute('role', 'status');
     document.documentElement.appendChild(fromEl);
   }
   const ui = document.documentElement.getAttribute('data-yy-ui');
-  fromEl.textContent = ui === 'en' ? 'Source' : ui === 'zh-Hant' ? '出處' : '出处';
+  const label = ui === 'en' ? 'Source' : ui === 'zh-Hant' ? '出處' : '出处';
+  fromEl.textContent = label;
+  fromEl.setAttribute('aria-label', ui === 'en' ? 'Book Companion cited source' : '书伴原文出处');
+  fromEl.setAttribute('aria-hidden', 'false');
   const root = getComputedStyle(document.documentElement);
   const m = parseFloat(root.getPropertyValue('--yy-margin')) || 24;
   const x = box.left + window.pageXOffset;

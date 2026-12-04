@@ -6,6 +6,7 @@ import app.yuyue.design.Prefs
 import app.yuyue.library.Keys
 import app.yuyue.t
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -823,5 +824,707 @@ object Companion {
         is UnknownHostException, is ConnectException -> t("连不上服务器，看看接口地址")
         is SocketTimeoutException -> t("等太久没回答，再问一次")
         else -> e.localizedMessage ?: e.toString()
+    }
+
+    // MARK: - Tool-calling message-list adapter for Book Companion
+
+    fun isToolProtocolRejection(code: Int, message: String?): Boolean {
+        if (code != 400 && code != 422 && code != 501) return false
+        val m = (message ?: "").lowercase()
+        return listOf("tool", "function", "tool_choice", "unsupported", "not support", "does not support", "unknown field").any { it in m }
+    }
+
+    suspend fun chatTurn(
+        config: CompanionConfig,
+        messages: List<CompanionChatMessage>,
+        tools: List<uniffi.yuyue_core.CompanionToolSpec>,
+        maxTokens: Int = 1024,
+        source: CompanionUsage.Source = CompanionUsage.Source.Chat,
+        idleTimeoutMs: Long? = null,
+        totalTimeoutMs: Long? = null,
+        transport: CompanionChatTurnTransport? = null,
+        onStream: ((String) -> Unit)? = null,
+    ): CompanionTurnStepResult = withContext(Dispatchers.IO) {
+        if (Prefs.isReady) CompanionUsage.checkLlmBudget(config)
+        if (transport != null) {
+            val step = transport.invoke(config, messages, tools, maxTokens, onStream)
+            if (Prefs.isReady) CompanionUsage.recordLlm(step.inputTokens, step.outputTokens, step.cachedTokens, config.provider.isPaidCloud, source)
+            return@withContext step
+        }
+        val totalMs = totalTimeoutMs ?: if (config.provider.isPaidCloud) 120_000L else 240_000L
+        val idleMs = idleTimeoutMs ?: if (config.provider.isPaidCloud) 30_000L else 90_000L
+        val lastProgress = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+        val trackedStream: ((String) -> Unit)? = if (onStream != null || idleMs > 0L) {
+            { chunk ->
+                if (chunk.isNotEmpty()) lastProgress.set(System.currentTimeMillis())
+                onStream?.invoke(chunk)
+            }
+        } else null
+
+        kotlinx.coroutines.withTimeout(totalMs) {
+            kotlinx.coroutines.coroutineScope {
+                val watchdog = launch {
+                    while (true) {
+                        kotlinx.coroutines.delay(500)
+                        if (System.currentTimeMillis() - lastProgress.get() >= idleMs) {
+                            throw java.net.SocketTimeoutException("Companion idle timeout")
+                        }
+                    }
+                }
+                try {
+                    val job = coroutineContext[kotlinx.coroutines.Job]
+                    if (config.provider.anthropic) {
+                        claudeChatTurn(config, messages, tools, maxTokens, source, job, trackedStream)
+                    } else {
+                        openAIChatTurn(config, messages, tools, maxTokens, source, job, trackedStream)
+                    }
+                } finally {
+                    watchdog.cancel()
+                }
+            }
+        }
+    }
+
+    private fun openAIChatTurn(
+        config: CompanionConfig,
+        messages: List<CompanionChatMessage>,
+        tools: List<uniffi.yuyue_core.CompanionToolSpec>,
+        maxTokens: Int,
+        source: CompanionUsage.Source,
+        job: kotlinx.coroutines.Job?,
+        onStream: ((String) -> Unit)?,
+    ): CompanionTurnStepResult {
+        val encoded = JSONArray()
+        for (m in messages) {
+            when (m.role) {
+                CompanionChatMessage.Role.System -> encoded.put(JSONObject().put("role", "system").put("content", m.content))
+                CompanionChatMessage.Role.User -> encoded.put(JSONObject().put("role", "user").put("content", m.content))
+                CompanionChatMessage.Role.Assistant -> {
+                    val obj = JSONObject().put("role", "assistant")
+                    if (m.content.isNotEmpty()) obj.put("content", m.content)
+                    else if (m.toolCalls.isNotEmpty()) obj.put("content", JSONObject.NULL)
+                    if (m.toolCalls.isNotEmpty()) {
+                        val arr = JSONArray()
+                        for (tc in m.toolCalls) {
+                            arr.put(JSONObject()
+                                .put("id", tc.callId)
+                                .put("type", "function")
+                                .put("function", JSONObject().put("name", tc.name).put("arguments", tc.argumentsJson)))
+                        }
+                        obj.put("tool_calls", arr)
+                    }
+                    encoded.put(obj)
+                }
+                CompanionChatMessage.Role.Tool -> {
+                    val obj = JSONObject().put("role", "tool").put("content", m.content)
+                    m.toolCallId?.let { obj.put("tool_call_id", it) }
+                    m.toolName?.let { obj.put("name", it) }
+                    encoded.put(obj)
+                }
+            }
+        }
+        val streaming = onStream != null
+        val payload = JSONObject()
+            .put("model", config.model)
+            .put("temperature", 0.3)
+            .put("max_tokens", maxTokens)
+            .put("stream", streaming)
+            .put("messages", encoded)
+        if (tools.isNotEmpty()) {
+            val tArr = JSONArray()
+            for (spec in tools) {
+                val params = runCatching { JSONObject(spec.parametersJson) }.getOrDefault(JSONObject().put("type", "object").put("properties", JSONObject()))
+                tArr.put(JSONObject()
+                    .put("type", "function")
+                    .put("function", JSONObject()
+                        .put("name", spec.name)
+                        .put("description", spec.description)
+                        .put("parameters", params)))
+            }
+            payload.put("tools", tArr)
+            payload.put("tool_choice", "auto")
+        }
+        if (streaming && config.provider.id in setOf("openai", "deepseek", "openrouter", "dashscope", "moonshot")) {
+            payload.put("stream_options", JSONObject().put("include_usage", true))
+        }
+        val req = Request.Builder()
+            .url(base(config) + "chat/completions")
+            .apply { if (config.sentKey.isNotEmpty()) header("Authorization", "Bearer ${config.sentKey}") }
+            .post(payload.toString().toRequestBody(json))
+            .build()
+        val promptEstText = messages.joinToString("\n") { it.content }
+        return try {
+            val res = runChatTurnRequest(req, expectOpenAI = true, job = job, onStream = onStream)
+            finalizeUsage(res, promptEstText, config, source)
+        } catch (e: CompanionError) {
+            val code = e.httpCode
+            if (tools.isNotEmpty() && isToolProtocolRejection(code, e.message)) {
+                throw ToolsUnsupportedException(e.message)
+            }
+            throw e
+        }
+    }
+
+    private fun claudeChatTurn(
+        config: CompanionConfig,
+        messages: List<CompanionChatMessage>,
+        tools: List<uniffi.yuyue_core.CompanionToolSpec>,
+        maxTokens: Int,
+        source: CompanionUsage.Source,
+        job: kotlinx.coroutines.Job?,
+        onStream: ((String) -> Unit)?,
+    ): CompanionTurnStepResult {
+        val sysText = messages.filter { it.role == CompanionChatMessage.Role.System }.joinToString("\n\n") { it.content }
+        val encoded = JSONArray()
+        val pendingToolResults = ArrayList<JSONObject>()
+        fun flushToolResults() {
+            if (pendingToolResults.isNotEmpty()) {
+                val arr = JSONArray()
+                pendingToolResults.forEach { arr.put(it) }
+                encoded.put(JSONObject().put("role", "user").put("content", arr))
+                pendingToolResults.clear()
+            }
+        }
+        for (m in messages) {
+            when (m.role) {
+                CompanionChatMessage.Role.System -> Unit
+                CompanionChatMessage.Role.Tool -> {
+                    pendingToolResults.add(JSONObject()
+                        .put("type", "tool_result")
+                        .put("tool_use_id", m.toolCallId ?: "")
+                        .put("content", m.content))
+                }
+                CompanionChatMessage.Role.User -> {
+                    flushToolResults()
+                    encoded.put(JSONObject().put("role", "user").put("content", m.content))
+                }
+                CompanionChatMessage.Role.Assistant -> {
+                    flushToolResults()
+                    if (m.toolCalls.isEmpty()) {
+                        encoded.put(JSONObject().put("role", "assistant").put("content", m.content))
+                    } else {
+                        val blocks = JSONArray()
+                        if (m.content.isNotEmpty()) blocks.put(JSONObject().put("type", "text").put("text", m.content))
+                        for (tc in m.toolCalls) {
+                            val inputObj = runCatching { JSONObject(tc.argumentsJson) }.getOrDefault(JSONObject())
+                            blocks.put(JSONObject()
+                                .put("type", "tool_use")
+                                .put("id", tc.callId)
+                                .put("name", tc.name)
+                                .put("input", inputObj))
+                        }
+                        encoded.put(JSONObject().put("role", "assistant").put("content", blocks))
+                    }
+                }
+            }
+        }
+        flushToolResults()
+
+        val streaming = onStream != null
+        val sysPayload: Any = if (sysText.toByteArray(Charsets.UTF_8).size >= 1024) {
+            JSONArray().put(JSONObject().put("type", "text").put("text", sysText).put("cache_control", JSONObject().put("type", "ephemeral")))
+        } else sysText
+        val payload = JSONObject()
+            .put("model", config.model)
+            .put("max_tokens", maxTokens)
+            .put("system", sysPayload)
+            .put("messages", encoded)
+            .put("stream", streaming)
+        if (tools.isNotEmpty()) {
+            val tArr = JSONArray()
+            for (spec in tools) {
+                val schema = runCatching { JSONObject(spec.parametersJson) }.getOrDefault(JSONObject().put("type", "object").put("properties", JSONObject()))
+                tArr.put(JSONObject()
+                    .put("name", spec.name)
+                    .put("description", spec.description)
+                    .put("input_schema", schema))
+            }
+            payload.put("tools", tArr)
+        }
+        val req = Request.Builder()
+            .url(base(config) + "messages")
+            .header("x-api-key", config.sentKey)
+            .header("anthropic-version", "2023-06-01")
+            .post(payload.toString().toRequestBody(json))
+            .build()
+        val promptEstText = messages.joinToString("\n") { it.content }
+        return try {
+            val res = runChatTurnRequest(req, expectOpenAI = false, job = job, onStream = onStream)
+            finalizeUsage(res, promptEstText, config, source)
+        } catch (e: CompanionError) {
+            val code = e.httpCode
+            if (tools.isNotEmpty() && isToolProtocolRejection(code, e.message)) {
+                throw ToolsUnsupportedException(e.message)
+            }
+            throw e
+        }
+    }
+
+    private fun finalizeUsage(
+        step: CompanionTurnStepResult,
+        promptText: String,
+        config: CompanionConfig,
+        source: CompanionUsage.Source,
+    ): CompanionTurnStepResult {
+        val outStep = if (step.inputTokens == 0 && step.outputTokens == 0) {
+            val inEst = estimateTokens(promptText)
+            val outEst = estimateTokens(step.text + step.toolCalls.joinToString("") { it.argumentsJson })
+            step.copy(inputTokens = inEst, outputTokens = outEst, estimated = true)
+        } else step
+        if (Prefs.isReady) CompanionUsage.recordLlm(outStep.inputTokens, outStep.outputTokens, outStep.cachedTokens, config.provider.isPaidCloud, source)
+        return outStep
+    }
+
+    private fun runChatTurnRequest(
+        r: Request,
+        expectOpenAI: Boolean,
+        job: kotlinx.coroutines.Job?,
+        onStream: ((String) -> Unit)?,
+    ): CompanionTurnStepResult {
+        val call = slow.newCall(r)
+        val handle = job?.invokeOnCompletion { cause -> if (cause != null) call.cancel() }
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    val raw = response.body?.string() ?: ""
+                    throwHttpError(response.code, raw)
+                }
+                if (onStream == null) {
+                    val raw = response.body?.string() ?: "{}"
+                    return if (expectOpenAI) {
+                        CompanionOpenAISSEAccumulator().apply { ingestNonStreamingJson(raw) }.finalize()
+                    } else {
+                        CompanionAnthropicSSEAccumulator().apply { ingestNonStreamingJson(raw) }.finalize()
+                    }
+                }
+                val openAI = CompanionOpenAISSEAccumulator()
+                val anthropic = CompanionAnthropicSSEAccumulator()
+                val rawLines = ArrayList<String>()
+                var sawSSE = false
+                var lastEmitMs = 0L
+                var emittedLen = 0
+                response.body?.charStream()?.buffered()?.useLines { lines ->
+                    for (line in lines) {
+                        if (job?.isCancelled == true) throw kotlinx.coroutines.CancellationException()
+                        if (!line.startsWith("data:")) {
+                            if (!sawSSE && rawLines.size < 512) rawLines.add(line)
+                            continue
+                        }
+                        sawSSE = true
+                        val payload = line.substring(5).trim()
+                        if (payload == "[DONE]") break
+                        val delta = if (expectOpenAI) openAI.ingest(payload) else anthropic.ingest(payload)
+                        if (!delta.isNullOrEmpty()) {
+                            val currentText = if (expectOpenAI) openAI.text else anthropic.text
+                            val now = System.currentTimeMillis()
+                            if (emittedLen == 0 || now - lastEmitMs >= 35L) {
+                                lastEmitMs = now
+                                emittedLen = currentText.length
+                                onStream(currentText)
+                            }
+                        }
+                    }
+                }
+                if (!sawSSE && rawLines.isNotEmpty()) {
+                    val joined = rawLines.joinToString("\n")
+                    if (expectOpenAI) openAI.ingestNonStreamingJson(joined) else anthropic.ingestNonStreamingJson(joined)
+                }
+                val res = if (expectOpenAI) openAI.finalize() else anthropic.finalize()
+                if (res.text.length > emittedLen) onStream(res.text)
+                return res
+            }
+        } catch (e: java.io.IOException) {
+            if (job?.isCancelled == true) throw kotlinx.coroutines.CancellationException()
+            throw e
+        } finally {
+            handle?.dispose()
+        }
+    }
+}
+
+class ToolsUnsupportedException(detail: String?) : Exception(detail ?: "tools unsupported")
+
+data class CompanionToolCall(
+    val callId: String,
+    val name: String,
+    val argumentsJson: String,
+)
+
+data class CompanionChatMessage(
+    val role: Role,
+    val content: String,
+    val toolCalls: List<CompanionToolCall> = emptyList(),
+    val toolCallId: String? = null,
+    val toolName: String? = null,
+) {
+    enum class Role { System, User, Assistant, Tool }
+}
+
+data class CompanionTurnStepResult(
+    val text: String,
+    val toolCalls: List<CompanionToolCall>,
+    val finishReason: String?,
+    val inputTokens: Int,
+    val outputTokens: Int,
+    val cachedTokens: Int,
+    val estimated: Boolean,
+)
+
+fun interface CompanionChatTurnTransport {
+    suspend operator fun invoke(
+        config: CompanionConfig,
+        messages: List<CompanionChatMessage>,
+        tools: List<uniffi.yuyue_core.CompanionToolSpec>,
+        maxTokens: Int,
+        onStream: ((String) -> Unit)?,
+    ): CompanionTurnStepResult
+}
+
+object CompanionToolCapabilityStore {
+    private const val PREF_KEY = "companion.endpointToolCaps.v1"
+
+    fun endpointKey(config: CompanionConfig): String {
+        val url = config.url.trim().lowercase().ifEmpty { (config.provider.defaultURL ?: "").lowercase() }
+        return "${config.provider.id}|$url|${config.model.lowercase()}"
+    }
+
+    fun capability(config: CompanionConfig): uniffi.yuyue_core.CompanionCapability {
+        val raw = runCatching { Prefs.string(PREF_KEY, "") }.getOrDefault("")
+        if (raw.isNotEmpty()) {
+            val map = runCatching { JSONObject(raw) }.getOrNull()
+            when (map?.optString(endpointKey(config), "")) {
+                "tool" -> return uniffi.yuyue_core.CompanionCapability.TOOL_CALLING
+                "plain" -> return uniffi.yuyue_core.CompanionCapability.PLAIN_TEXT
+            }
+        }
+        return if (config.provider.group == CompanionProvider.Group.Local) {
+            uniffi.yuyue_core.CompanionCapability.PLAIN_TEXT
+        } else {
+            uniffi.yuyue_core.CompanionCapability.TOOL_CALLING
+        }
+    }
+
+    fun markUnsupported(config: CompanionConfig) {
+        runCatching {
+            val obj = runCatching { JSONObject(Prefs.string(PREF_KEY, "{}")) }.getOrDefault(JSONObject())
+            obj.put(endpointKey(config), "plain")
+            Prefs.set(PREF_KEY, obj.toString())
+        }
+    }
+}
+
+internal object CompanionJson {
+    fun parseObject(raw: String): Map<String, Any?>? = runCatching {
+        val p = Parser(raw)
+        val v = p.readValue()
+        @Suppress("UNCHECKED_CAST")
+        v as? Map<String, Any?>
+    }.getOrNull()
+
+    fun encodeValue(v: Any?): String = when (v) {
+        null -> "null"
+        is Boolean -> if (v) "true" else "false"
+        is Number -> v.toString()
+        is String -> buildString(v.length + 2) {
+            append('"')
+            for (c in v) {
+                when (c) {
+                    '"' -> append("\\\"")
+                    '\\' -> append("\\\\")
+                    '\b' -> append("\\b")
+                    '\u000C' -> append("\\f")
+                    '\n' -> append("\\n")
+                    '\r' -> append("\\r")
+                    '\t' -> append("\\t")
+                    else -> if (c.code < 0x20) append("\\u%04x".format(c.code)) else append(c)
+                }
+            }
+            append('"')
+        }
+        is List<*> -> v.joinToString(",", "[", "]") { encodeValue(it) }
+        is Map<*, *> -> v.entries.joinToString(",", "{", "}") { (k, valItem) ->
+            "${encodeValue(k.toString())}:${encodeValue(valItem)}"
+        }
+        else -> encodeValue(v.toString())
+    }
+
+    private class Parser(private val s: String) {
+        private var i = 0
+        private fun ws() { while (i < s.length && s[i] in " \t\r\n") i++ }
+        fun readValue(): Any? {
+            ws()
+            if (i >= s.length) return null
+            return when (s[i]) {
+                '{' -> readObj()
+                '[' -> readArr()
+                '"' -> readStr()
+                't' -> { i += 4; true }
+                'f' -> { i += 5; false }
+                'n' -> { i += 4; null }
+                else -> readNum()
+            }
+        }
+        private fun readObj(): Map<String, Any?> {
+            i++
+            val m = LinkedHashMap<String, Any?>()
+            ws()
+            if (i < s.length && s[i] == '}') { i++; return m }
+            while (i < s.length) {
+                ws()
+                val k = readStr()
+                ws()
+                if (i < s.length && s[i] == ':') i++
+                m[k] = readValue()
+                ws()
+                if (i < s.length && s[i] == ',') { i++; continue }
+                if (i < s.length && s[i] == '}') { i++; break }
+                break
+            }
+            return m
+        }
+        private fun readArr(): List<Any?> {
+            i++
+            val a = ArrayList<Any?>()
+            ws()
+            if (i < s.length && s[i] == ']') { i++; return a }
+            while (i < s.length) {
+                a += readValue()
+                ws()
+                if (i < s.length && s[i] == ',') { i++; continue }
+                if (i < s.length && s[i] == ']') { i++; break }
+                break
+            }
+            return a
+        }
+        private fun readStr(): String {
+            i++
+            val sb = StringBuilder()
+            while (i < s.length && s[i] != '"') {
+                val c = s[i++]
+                if (c == '\\' && i < s.length) {
+                    when (val e = s[i++]) {
+                        '"', '\\', '/' -> sb.append(e)
+                        'b' -> sb.append('\b')
+                        'f' -> sb.append('\u000C')
+                        'n' -> sb.append('\n')
+                        'r' -> sb.append('\r')
+                        't' -> sb.append('\t')
+                        'u' -> {
+                            val hex = s.substring(i, minOf(s.length, i + 4))
+                            sb.append(hex.toInt(16).toChar())
+                            i += 4
+                        }
+                        else -> sb.append(e)
+                    }
+                } else {
+                    sb.append(c)
+                }
+            }
+            if (i < s.length && s[i] == '"') i++
+            return sb.toString()
+        }
+        private fun readNum(): Number {
+            val start = i
+            while (i < s.length && s[i] in "-+0123456789.eE") i++
+            val sub = s.substring(start, i)
+            return if ('.' in sub || 'e' in sub || 'E' in sub) sub.toDouble() else sub.toLong()
+        }
+    }
+}
+
+@Suppress("UNCHECKED_CAST")
+private fun Map<String, Any?>.obj(key: String): Map<String, Any?>? = this[key] as? Map<String, Any?>
+@Suppress("UNCHECKED_CAST")
+private fun Map<String, Any?>.arr(key: String): List<Any?>? = this[key] as? List<Any?>
+private fun Map<String, Any?>.str(key: String): String = (this[key] as? String) ?: ""
+private fun Map<String, Any?>.intVal(key: String, default: Int = 0): Int = (this[key] as? Number)?.toInt() ?: default
+
+class CompanionOpenAISSEAccumulator {
+    private data class Partial(var id: String = "", var name: String = "", val args: StringBuilder = StringBuilder())
+    private val textBuf = StringBuilder()
+    private val calls = LinkedHashMap<Int, Partial>()
+    var finishReason: String? = null
+        private set
+    var inputTokens: Int = 0
+        private set
+    var outputTokens: Int = 0
+        private set
+    var cachedTokens: Int = 0
+        private set
+
+    val text: String get() = textBuf.toString()
+
+    fun ingest(rawJson: String): String? {
+        val event = CompanionJson.parseObject(rawJson) ?: return null
+        return ingestMap(event)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun ingestMap(event: Map<String, Any?>): String? {
+        event.obj("usage")?.let { parseUsage(it) }
+        val choice = event.arr("choices")?.firstOrNull() as? Map<String, Any?> ?: return null
+        choice.str("finish_reason").takeIf { it.isNotEmpty() }?.let { finishReason = it }
+        val delta = choice.obj("delta") ?: return null
+        delta.arr("tool_calls")?.forEach { item ->
+            val td = item as? Map<String, Any?> ?: return@forEach
+            val idx = td.intVal("index", 0)
+            val p = calls.getOrPut(idx) { Partial() }
+            td.str("id").takeIf { it.isNotEmpty() }?.let { p.id = it }
+            td.obj("function")?.let { fn ->
+                fn.str("name").takeIf { it.isNotEmpty() }?.let { p.name += it }
+                val argsPart = fn["arguments"] as? String
+                if (argsPart != null) p.args.append(argsPart)
+            }
+        }
+        val piece = delta.str("content")
+        if (piece.isNotEmpty()) {
+            textBuf.append(piece)
+            return piece
+        }
+        return null
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    fun ingestNonStreamingJson(rawJson: String) {
+        val json = CompanionJson.parseObject(rawJson) ?: return
+        json.obj("usage")?.let { parseUsage(it) }
+        val choice = json.arr("choices")?.firstOrNull() as? Map<String, Any?> ?: return
+        finishReason = choice.str("finish_reason").ifEmpty { null }
+        val msg = choice.obj("message") ?: return
+        val content = msg.str("content")
+        if (content.isNotEmpty()) {
+            textBuf.clear()
+            textBuf.append(content)
+        }
+        msg.arr("tool_calls")?.forEachIndexed { i, item ->
+            val tc = item as? Map<String, Any?> ?: return@forEachIndexed
+            val fn = tc.obj("function") ?: return@forEachIndexed
+            calls[i] = Partial(
+                id = tc.str("id").ifEmpty { "call_$i" },
+                name = fn.str("name"),
+                args = StringBuilder(fn.str("arguments").ifEmpty { "{}" }),
+            )
+        }
+    }
+
+    private fun parseUsage(u: Map<String, Any?>) {
+        val prompt = if (u.containsKey("prompt_tokens")) u.intVal("prompt_tokens") else u.intVal("input_tokens")
+        val completion = if (u.containsKey("completion_tokens")) u.intVal("completion_tokens") else u.intVal("output_tokens")
+        val cached = u.obj("prompt_tokens_details")?.intVal("cached_tokens")
+            ?: u.intVal("prompt_cache_hit_tokens", u.intVal("cache_read_input_tokens"))
+        if (prompt > 0) inputTokens = (prompt - cached).coerceAtLeast(0)
+        if (completion > 0) outputTokens = completion
+        if (cached > 0) cachedTokens = cached
+    }
+
+    fun finalize(): CompanionTurnStepResult {
+        val built = calls.entries.sortedBy { it.key }.mapNotNull { (idx, p) ->
+            if (p.name.isEmpty()) null
+            else CompanionToolCall(
+                callId = p.id.ifEmpty { "call_$idx" },
+                name = p.name,
+                argumentsJson = p.args.toString().trim().ifEmpty { "{}" },
+            )
+        }
+        return CompanionTurnStepResult(text, built, finishReason, inputTokens, outputTokens, cachedTokens, estimated = false)
+    }
+}
+
+class CompanionAnthropicSSEAccumulator {
+    private data class Block(val id: String, val name: String, val json: StringBuilder)
+    private val textBuf = StringBuilder()
+    private val blocks = LinkedHashMap<Int, Block>()
+    var finishReason: String? = null
+        private set
+    var inputTokens: Int = 0
+        private set
+    var outputTokens: Int = 0
+        private set
+    var cachedTokens: Int = 0
+        private set
+
+    val text: String get() = textBuf.toString()
+
+    fun ingest(rawJson: String): String? {
+        val event = CompanionJson.parseObject(rawJson) ?: return null
+        return ingestMap(event)
+    }
+
+    private fun ingestMap(event: Map<String, Any?>): String? {
+        when (event.str("type")) {
+            "message_start" -> {
+                event.obj("message")?.obj("usage")?.let { u ->
+                    inputTokens = u.intVal("input_tokens") + u.intVal("cache_creation_input_tokens")
+                    cachedTokens = u.intVal("cache_read_input_tokens")
+                }
+            }
+            "content_block_start" -> {
+                val idx = event.intVal("index", -1)
+                val b = event.obj("content_block")
+                if (idx >= 0 && b?.str("type") == "tool_use") {
+                    val initMap = b.obj("input")
+                    val init = if (initMap != null && initMap.isNotEmpty()) CompanionJson.encodeValue(initMap) else ""
+                    blocks[idx] = Block(
+                        id = b.str("id").ifEmpty { "tool_$idx" },
+                        name = b.str("name"),
+                        json = StringBuilder(init),
+                    )
+                }
+            }
+            "content_block_delta" -> {
+                val delta = event.obj("delta") ?: return null
+                when (delta.str("type")) {
+                    "text_delta" -> {
+                        val piece = delta.str("text")
+                        if (piece.isNotEmpty()) {
+                            textBuf.append(piece)
+                            return piece
+                        }
+                    }
+                    "input_json_delta" -> {
+                        val idx = event.intVal("index", -1)
+                        val partial = delta.str("partial_json")
+                        blocks[idx]?.json?.append(partial)
+                    }
+                }
+            }
+            "message_delta" -> {
+                event.obj("delta")?.str("stop_reason")?.takeIf { it.isNotEmpty() }?.let { finishReason = it }
+                event.obj("usage")?.let { u ->
+                    val o = u.intVal("output_tokens")
+                    if (o > 0) outputTokens = o
+                }
+            }
+        }
+        return null
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    fun ingestNonStreamingJson(rawJson: String) {
+        val json = CompanionJson.parseObject(rawJson) ?: return
+        json.obj("usage")?.let { u ->
+            inputTokens = u.intVal("input_tokens") + u.intVal("cache_creation_input_tokens")
+            outputTokens = u.intVal("output_tokens")
+            cachedTokens = u.intVal("cache_read_input_tokens")
+        }
+        finishReason = json.str("stop_reason").ifEmpty { null }
+        json.arr("content")?.forEachIndexed { i, item ->
+            val b = item as? Map<String, Any?> ?: return@forEachIndexed
+            when (b.str("type")) {
+                "text" -> textBuf.append(b.str("text"))
+                "tool_use" -> {
+                    val inputStr = b.obj("input")?.let { CompanionJson.encodeValue(it) } ?: "{}"
+                    blocks[i] = Block(b.str("id").ifEmpty { "tool_$i" }, b.str("name"), StringBuilder(inputStr))
+                }
+            }
+        }
+    }
+
+    fun finalize(): CompanionTurnStepResult {
+        val built = blocks.entries.sortedBy { it.key }.mapNotNull { (_, b) ->
+            if (b.name.isEmpty()) null
+            else CompanionToolCall(b.id, b.name, b.json.toString().trim().ifEmpty { "{}" })
+        }
+        return CompanionTurnStepResult(text, built, finishReason, inputTokens, outputTokens, cachedTokens, estimated = false)
     }
 }

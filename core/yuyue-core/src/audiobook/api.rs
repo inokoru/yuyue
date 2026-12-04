@@ -1052,6 +1052,8 @@ impl YuyueCore {
             self.invalidate_word_index(&book);
             written?;
             std::fs::write(dir.join("s").join(format!("{section}.html")), html)?;
+            crate::companion::coverage::cancel_book_turns(self, &book, false);
+            self.companion.clear_book_caches(&book);
         }
         Ok(made)
     }

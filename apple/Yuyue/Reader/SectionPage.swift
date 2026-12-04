@@ -5,7 +5,7 @@ import YuyueCore
 /// A message from the reader script (docs/dev/reader-contract.md §5).
 struct ReaderMessage: Decodable {
     enum Kind: String, Decodable {
-        case ready, layout, tap, doubleTap, activePage, page, scroll, continuousEdge, log, selection, bubble, context, markDrag, markRange
+        case ready, layout, tap, doubleTap, activePage, page, scroll, continuousEdge, visibleTextRanges, chapterSummary, log, selection, bubble, context, markDrag, markRange
     }
 
     struct Link: Decodable {
@@ -23,6 +23,11 @@ struct ReaderMessage: Decodable {
     struct Point: Codable, Equatable {
         let s: Int
         let o: Int
+    }
+
+    struct VisibleSpan: Codable, Equatable {
+        let start: Point
+        let end: Point
     }
 
     struct Rect: Decodable {
@@ -71,6 +76,10 @@ struct ReaderMessage: Decodable {
     /// `markDrag` / `markRange`: which highlight's handles are being dragged.
     let id: String?
     let dragging: Bool?
+    let layoutGeneration: Int?
+    let spans: [VisibleSpan]?
+    let confirmed: Bool?
+    let action: String?
 
     init?(body: Any) {
         guard JSONSerialization.isValidJSONObject(body),
@@ -218,6 +227,8 @@ final class SectionPage {
     /// from a document this view has since replaced can be told apart, and work that awaited
     /// the WebView can tell whether the page still shows what it started on.
     private(set) var generation = 0
+    /// Monotonic layout generation reported by `reader.js` for the current document.
+    private(set) var layoutGeneration = 0
     /// Called when a newly loaded section has been laid out and positioned.
     var onReady: ((SectionPage) -> Void)?
 
@@ -252,6 +263,7 @@ final class SectionPage {
 
     func load(bookID: String, section: UInt32, target: Target, revealAfterReady: Bool = true) {
         generation += 1
+        layoutGeneration = 0
         self.section = section
         self.target = target
         layout = nil
@@ -293,6 +305,9 @@ final class SectionPage {
     func take(_ m: ReaderMessage) {
         guard m.type == .ready || m.type == .layout, let layout = SectionLayout(m) else { return }
         self.layout = layout
+        if let lg = m.layoutGeneration, lg >= layoutGeneration {
+            layoutGeneration = lg
+        }
         settling = true
     }
 

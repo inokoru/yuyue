@@ -167,6 +167,8 @@ impl YuyueCore {
         self.book_dir(&book)?;
         lock(&self.store).set_fields(&format!("book/{book}"), &[("record", json!(true)), ("recordAt", json!(now_ms()))])?;
         lock(&self.manifests).remove(&book);
+        crate::companion::coverage::cancel_book_turns(self, &book, false);
+        self.companion.clear_book_caches(&book);
         self.summary(&book)
     }
 

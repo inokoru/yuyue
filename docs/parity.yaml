@@ -619,29 +619,50 @@ features:
           - manual:testing.md#一.9a
 
   - id: companion.qa_and_commands
-    title: 书伴不剧透问答、斜杠指令与原文引用回跳
-    owner_layer: native
+    title: 书伴保守已读范围（含停留确认与多端冲突合并）、流式核验回跳与多书对照阅读
+    owner_layer: core+reader+native
     testing_ref: 六.7
     platforms:
       mac:
         status: done
         tests:
+          - conformance:09-book-companion
+          - rust:yuyue-core/tests/companion_properties.rs::prop_every_returned_char_lies_strictly_inside_authorized_spans
+          - rust:yuyue-core/tests/companion_full_suite.rs::multi_book_research_isolation_revocation_and_delete_note_preservation
+          - reader:visible-ranges.spec.ts
+          - apple:YuyueSnapshotTests/BookCompanionRedesignTests.swift::BookCompanionRedesignTests
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::companion slash parsing extracts command
-          - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::companion chapter excerpts cover the whole read chapter
           - midscene:07-companion-voices-and-about.yaml
       ios:
         status: done
         tests:
+          - conformance:09-book-companion
+          - rust:yuyue-core/tests/companion_properties.rs::prop_every_returned_char_lies_strictly_inside_authorized_spans
+          - rust:yuyue-core/tests/companion_full_suite.rs::multi_book_research_isolation_revocation_and_delete_note_preservation
+          - reader:visible-ranges.spec.ts
+          - apple:YuyueSnapshotTests/BookCompanionRedesignTests.swift::BookCompanionRedesignTests
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::companion slash parsing extracts command
           - midscene:07-companion-voices-and-about.yaml
       android:
-        status: done
+        status: partial
+        note: 单书问答可用。旧版手动对照页已移除，聊天中选择多书并提问的入口待接入。
         tests:
+          - conformance:09-book-companion
+          - rust:yuyue-core/tests/companion_properties.rs::prop_every_returned_char_lies_strictly_inside_authorized_spans
+          - rust:yuyue-core/tests/companion_full_suite.rs::multi_book_research_isolation_revocation_and_delete_note_preservation
+          - reader:visible-ranges.spec.ts
+          - android:app/src/test/java/app/yuyue/companion/BookCompanionRedesignTest.kt::BookCompanionRedesignTest
           - android:app/src/test/java/app/yuyue/companion/CompanionCommandTest.kt::CompanionCommandTest
           - midscene:07-companion-voices-and-about.yaml
       windows:
         status: done
         tests:
+          - conformance:09-book-companion
+          - rust:yuyue-core/tests/companion_properties.rs::prop_every_returned_char_lies_strictly_inside_authorized_spans
+          - rust:yuyue-core/tests/companion_full_suite.rs::multi_book_research_isolation_revocation_and_delete_note_preservation
+          - reader:visible-ranges.spec.ts
+          - windows:Yuyue.Tests/CompanionAndCloudVoiceTests.cs::CompanionClient_ExecuteTurnEnforcesCanaryGuardRepairAndSingleDowngrade
+          - windows:Yuyue.Tests/CompanionAndCloudVoiceTests.cs::CompanionStudioService_DrivesMultiBookResearchRevocationAndNotes
           - windows:Yuyue.Tests/UpstreamParityTests.cs::CompanionClient_PersistsCachedModelsStarsRecentsAndInfersMakers
           - windows:Yuyue.Tests/CompanionAndCloudVoiceTests.cs::CompanionAndCloudVoiceTests
           - midscene:07-companion-voices-and-about.yaml

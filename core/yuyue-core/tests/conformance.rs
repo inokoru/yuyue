@@ -25,7 +25,10 @@ use yuyue_core::rules::ReplaceRule;
 use yuyue_core::segment::page_sentences;
 use yuyue_core::shelf::ReadingStatus;
 use yuyue_core::snapshot::SnapshotParts;
-use yuyue_core::{BookFormat, PageGeometry, Position, SyncPart, YuyueCore};
+use yuyue_core::{
+    BookFormat, CompanionCapability, CompanionRoute, CompanionScope, CompanionToolStatus,
+    CompanionTurnRequest, PageGeometry, Position, SyncPart, TextSpan, YuyueCore,
+};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -683,6 +686,163 @@ fn run_scenario(path: &Path) {
                 if let Some(min_p) = step["min_purged"].as_u64() {
                     assert!(purged as u64 >= min_p, "{ctx}: purged {purged} < {min_p}");
                 }
+            }
+            "companion_coverage_lifecycle" => {
+                let core = &cores[step["device"].as_str().unwrap()];
+                let peer = &cores[step["peer"].as_str().unwrap()];
+                let book = vars[step["book"].as_str().unwrap()].clone();
+                let confirm_sec = step["confirm_section"].as_u64().unwrap() as u32;
+                let confirm_sent = step["confirm_sentence"].as_u64().unwrap() as u32;
+                let canary = step["expect_canary_blocked"].as_str().unwrap();
+
+                let rev = core.book_text_revision(book.clone()).unwrap();
+                assert!(!rev.digest.is_empty(), "{ctx}: revision digest must be non-empty");
+
+                let before = core.read_coverage_summary(book.clone(), "zh".into()).unwrap();
+                assert!(before.needs_legacy_confirm, "{ctx}: expected legacy confirm before confirmation");
+                assert_eq!(before.covered_sections, 0, "{ctx}: unconfirmed legacy book must not grant coverage");
+
+                let confirmed = core
+                    .confirm_read_up_to(book.clone(), Position { section: confirm_sec, sentence: confirm_sent }, "zh".into())
+                    .unwrap();
+                assert!(!confirmed.needs_legacy_confirm, "{ctx}: legacy confirm should clear after confirm");
+                assert!(confirmed.covered_sections >= 1, "{ctx}: expected covered sections");
+                assert!(!confirmed.scope_label.contains(canary), "{ctx}: canary leaked in scope_label");
+
+                // Record heard span & read span idempotently, then sync to peer.
+                let span0 = TextSpan {
+                    section: 0,
+                    start: TextPoint { sentence: 0, offset: 0 },
+                    end: TextPoint { sentence: 0, offset: 4 },
+                };
+                let _ = core.record_heard_spans(book.clone(), rev.digest.clone(), vec![span0]).unwrap();
+                assert!(!core.record_read_spans(book.clone(), "bad-rev".into(), vec![span0]).unwrap());
+
+                let peer_v = peer.sync_version().unwrap();
+                let batch = core.export_changes(peer_v).unwrap();
+                peer.import_changes(batch).unwrap();
+                let peer_sum = peer.read_coverage_summary(book.clone(), "zh".into()).unwrap();
+                assert_eq!(peer_sum.covered_sections, confirmed.covered_sections, "{ctx}: peer coverage mismatch");
+
+                // Calibrate via set_read_coverage and clear_read_coverage, then restore confirm for next step.
+                let cal = core.set_read_coverage(book.clone(), vec![span0], "zh".into()).unwrap();
+                assert_eq!(cal.covered_sections, 1, "{ctx}: calibrated coverage should have 1 section");
+                let cleared = core.clear_read_coverage(book.clone(), "zh".into()).unwrap();
+                assert_eq!(cleared.covered_sections, 0, "{ctx}: cleared coverage should be empty");
+                let _ = core
+                    .confirm_read_up_to(book.clone(), Position { section: confirm_sec, sentence: confirm_sent }, "zh".into())
+                    .unwrap();
+
+                // Persistent whole-book toggle.
+                assert!(!core.companion_whole_book(book.clone()).unwrap());
+                core.set_companion_whole_book(book.clone(), true).unwrap();
+                assert!(core.companion_whole_book(book.clone()).unwrap());
+                core.set_companion_whole_book(book.clone(), false).unwrap();
+                assert!(!core.companion_whole_book(book.clone()).unwrap());
+            }
+            "companion_scoped_turn" => {
+                let core = &cores[step["device"].as_str().unwrap()];
+                let book = vars[step["book"].as_str().unwrap()].clone();
+                let query = step["query"].as_str().unwrap();
+                let canary = step["canary"].as_str().unwrap();
+
+                let plan = core
+                    .companion_begin_turn(CompanionTurnRequest {
+                        book_id: book.clone(),
+                        attempt_id: "conf-1".into(),
+                        question: format!("书里关于{query}写了什么？"),
+                        action_kind: None,
+                        scope: CompanionScope::ReadOnly,
+                        capability: CompanionCapability::ToolCalling,
+                        selection_span: None,
+                        selection_text: None,
+                        anchor: Some(Position { section: 0, sentence: 0 }),
+                        strict_text_only_inherited: false,
+                        prior_turns: Vec::new(),
+                        ui_lang: "zh".into(),
+                        global_prompt: None,
+                        context_char_budget: None,
+                        is_cloud_model: true,
+                        retry_of_turn_id: None,
+                    })
+                    .unwrap();
+                assert_eq!(plan.route, CompanionRoute::ToolLoop, "{ctx}: expected ToolLoop route");
+                assert!(!plan.system_prompt.contains(canary), "{ctx}: canary in system_prompt");
+                assert!(!plan.user_prompt.contains(canary), "{ctx}: canary in user_prompt");
+
+                let sr_canary = core
+                    .companion_run_tool(
+                        plan.turn_id.clone(),
+                        "c-canary".into(),
+                        "search_book".into(),
+                        format!(r#"{{"query":"{canary}"}}"#),
+                    )
+                    .unwrap();
+                assert_eq!(sr_canary.status, CompanionToolStatus::NoHits, "{ctx}: canary must return NoHits");
+
+                let sr = core
+                    .companion_run_tool(
+                        plan.turn_id.clone(),
+                        "c-ok".into(),
+                        "search_book".into(),
+                        format!(r#"{{"query":"{query}"}}"#),
+                    )
+                    .unwrap();
+                assert_eq!(sr.status, CompanionToolStatus::Ok, "{ctx}: expected search hit for {query}");
+                let sv: Value = serde_json::from_str(&sr.result_json).unwrap();
+                let pid = sv["hits"][0]["passageId"].as_str().unwrap();
+
+                let rr = core
+                    .companion_run_tool(
+                        plan.turn_id.clone(),
+                        "c-read".into(),
+                        "read_passage".into(),
+                        format!(r#"{{"passageId":"{pid}"}}"#),
+                    )
+                    .unwrap();
+                assert_eq!(rr.status, CompanionToolStatus::Ok, "{ctx}: expected read_passage Ok");
+                assert_eq!(rr.new_evidence.len(), 1, "{ctx}: expected 1 evidence");
+                let eid = &rr.new_evidence[0].evidence_id;
+
+                let val = core
+                    .companion_validate_answer(
+                        plan.turn_id.clone(),
+                        format!("林岚把铜钥匙交给了林舟 [{eid}]，还有伪造引用 [e99]。"),
+                    )
+                    .unwrap();
+                assert_eq!(val.cited_evidence.len(), 1, "{ctx}: expected 1 valid cited evidence");
+                assert_eq!(val.invalid_citations, vec!["e99".to_string()], "{ctx}: expected invalid e99");
+                assert!(val.needs_repair, "{ctx}: expected needs_repair");
+
+                let rep = core.companion_finish_turn(plan.turn_id.clone()).unwrap();
+                assert_eq!(rep.tool_calls_used, 3, "{ctx}: expected 3 tool calls used");
+
+                // Cancelled turn blocks late tool calls.
+                let plan2 = core
+                    .companion_begin_turn(CompanionTurnRequest {
+                        book_id: book,
+                        attempt_id: "conf-2".into(),
+                        question: "测试取消".into(),
+                        action_kind: None,
+                        scope: CompanionScope::ReadOnly,
+                        capability: CompanionCapability::ToolCalling,
+                        selection_span: None,
+                        selection_text: None,
+                        anchor: None,
+                        strict_text_only_inherited: false,
+                        prior_turns: Vec::new(),
+                        ui_lang: "zh".into(),
+                        global_prompt: None,
+                        context_char_budget: None,
+                        is_cloud_model: false,
+                        retry_of_turn_id: None,
+                    })
+                    .unwrap();
+                core.companion_cancel_turn(plan2.turn_id.clone()).unwrap();
+                let late = core
+                    .companion_run_tool(plan2.turn_id, "late".into(), "list_sections".into(), "{}".into())
+                    .unwrap();
+                assert_eq!(late.status, CompanionToolStatus::Cancelled, "{ctx}: cancelled turn must reject tool calls");
             }
             other => panic!("{ctx}: unsupported op '{other}'"),
         }

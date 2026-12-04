@@ -31,6 +31,10 @@ protocol ReaderPagerDelegate: AnyObject {
     func pager(_ pager: ReaderPager, bubble line: BubbleLine, section: UInt32, choice: String?, at point: CGPoint)
     /// Scrolled past the end of the book's last chapter.
     func pagerReachedBookEnd(_ pager: ReaderPager)
+    /// Conservative visible text ranges reported by the active reading viewport after settling.
+    func pager(_ pager: ReaderPager, visibleSpans spans: [TextSpan], section: UInt32)
+    /// Quiet chapter-top headnote summary action tapped inside the WebView.
+    func pager(_ pager: ReaderPager, chapterSummaryAction action: String, section: UInt32)
     #if os(iOS)
     /// Scrolling: the reader moved on down the page (controls away), back up it, or reached an end of it.
     func pager(_ pager: ReaderPager, barsAway away: Bool)
@@ -84,6 +88,8 @@ final class ReaderPager: PlatformView {
     }
     /// Optional chapter title lookup for the pull-to-cross cue.
     var chapterTitle: ((UInt32) -> String?)?
+    /// Supplies the quiet chapter-top headnote summary state for each loaded section.
+    var chapterSummaryState: ((UInt32) -> ChapterSummaryHeadnoteState)?
 
     enum PullEdge: Equatable, Sendable { case previous, next }
     nonisolated static let pullThreshold: CGFloat = 64
@@ -520,6 +526,7 @@ final class ReaderPager: PlatformView {
                 sendHits(to: page)
                 sendSource(to: page)
                 sendForeign(to: page)
+                sendChapterSummary(to: page)
             }
             page.take(m)
             Task {
@@ -582,6 +589,26 @@ final class ReaderPager: PlatformView {
             if page === current, mode == .scrolled, let dy = m.deltaY {
                 handleContinuousEdge(forward: dy > 0, carry: Double(m.offset ?? 0))
             }
+        case .visibleTextRanges:
+            // Spec §2: Record read coverage ONLY after 1-second foreground dwell confirmation (`confirmed == true`),
+            // discarding stale layout generations and rapid page skims.
+            if page === current,
+               m.confirmed == true,
+               let sec = m.section, sec == page.section,
+               let lg = m.layoutGeneration, lg >= page.layoutGeneration,
+               let rawSpans = m.spans, !rawSpans.isEmpty {
+                let converted: [TextSpan] = rawSpans.compactMap { sp in
+                    guard sp.start.s >= 0, sp.start.o >= 0, sp.end.s >= 0, sp.end.o >= 0 else { return nil }
+                    return TextSpan(
+                        section: sec,
+                        start: TextPoint(sentence: UInt32(sp.start.s), offset: UInt32(sp.start.o)),
+                        end: TextPoint(sentence: UInt32(sp.end.s), offset: UInt32(sp.end.o))
+                    )
+                }
+                if !converted.isEmpty {
+                    delegate?.pager(self, visibleSpans: converted, section: sec)
+                }
+            }
         case .selection:
             if page === current {
                 #if os(iOS)
@@ -603,6 +630,10 @@ final class ReaderPager: PlatformView {
         case .bubble:
             if page === current, let section = page.section, let i = m.line, let lines = bubbleLines[section], lines.indices.contains(i) {
                 delegate?.pager(self, bubble: lines[i], section: section, choice: m.choice, at: CGPoint(x: m.x ?? 0, y: m.y ?? 0))
+            }
+        case .chapterSummary:
+            if let section = m.section ?? page.section, let action = m.action {
+                delegate?.pager(self, chapterSummaryAction: action, section: section)
             }
         case .log:
             break
@@ -998,6 +1029,27 @@ final class ReaderPager: PlatformView {
         page.call("yy.setBubbles(l)", ["l": lines])
     }
 
+    // MARK: 每章摘要
+
+    func refreshChapterSummaries() {
+        invalidateCurlSnapshots()
+        slots.forEach(sendChapterSummary)
+    }
+
+    func refreshChapterSummary(section: UInt32) {
+        invalidateCurlSnapshots()
+        for page in slots where page.section == section {
+            sendChapterSummary(to: page)
+        }
+    }
+
+    private func sendChapterSummary(to page: SectionPage) {
+        guard let section = page.section else { return }
+        let state = chapterSummaryState?(section)
+            ?? ChapterSummaryHeadnoteState(enabled: false, text: nil, loading: false, collapsed: false, error: nil)
+        page.call("yy.setChapterSummary(s)", ["s": state.jsPayload])
+    }
+
     // MARK: Highlights, search hits, selection
 
     private var marks: [Mark] = []
@@ -1082,16 +1134,35 @@ final class ReaderPager: PlatformView {
         slots.forEach(sendHits)
     }
 
-    /// 书伴's 出处: one sentence washed in the accent until something else is pointed at.
+    /// 书伴's 出处: exact span or fallback sentence washed in the accent until cleared.
     private var source: Position?
+    private var sourceSpan: TextSpan?
 
     func setSource(_ position: Position?) {
+        sourceSpan = nil
         source = position
         invalidateCurlSnapshots()
         slots.forEach(sendSource)
     }
 
+    func setSourceSpan(_ span: TextSpan?) {
+        sourceSpan = span
+        source = span.map { Position(section: $0.section, sentence: $0.start.sentence) }
+        invalidateCurlSnapshots()
+        slots.forEach(sendSource)
+    }
+
     private func sendSource(to page: SectionPage) {
+        if let span = sourceSpan, page.section == span.section {
+            page.call(
+                "yy.setSourceSpan(a, b)",
+                [
+                    "a": ["s": Int(span.start.sentence), "o": Int(span.start.offset)],
+                    "b": ["s": Int(span.end.sentence), "o": Int(span.end.offset)],
+                ]
+            )
+            return
+        }
         guard let source, page.section == source.section else { return page.call("yy.setSource(null)") }
         page.call("yy.setSource(s)", ["s": Int(source.sentence)])
     }

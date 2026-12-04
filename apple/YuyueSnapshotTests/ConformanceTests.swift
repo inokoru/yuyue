@@ -413,6 +413,118 @@ struct ConformanceTests {
                 let core = try #require(cores[step["device"] as? String ?? ""])
                 let purged = try core.purgeDeleted(olderThanMs: Int64(try #require(step["older_than_ms"] as? Int)))
                 if let mp = step["min_purged"] as? Int { #expect(Int(purged) >= mp) }
+            case "companion_coverage_lifecycle":
+                let core = try #require(cores[step["device"] as? String ?? ""])
+                let peer = try #require(cores[step["peer"] as? String ?? ""])
+                let book = try #require(vars[step["book"] as? String ?? ""])
+                let confirmSec = UInt32(try #require(step["confirm_section"] as? Int))
+                let confirmSent = UInt32(try #require(step["confirm_sentence"] as? Int))
+                let canary = try #require(step["expect_canary_blocked"] as? String)
+
+                let rev = try core.bookTextRevision(bookId: book)
+                #expect(!rev.digest.isEmpty)
+
+                let before = try core.readCoverageSummary(bookId: book, uiLang: "zh")
+                #expect(before.needsLegacyConfirm)
+                #expect(before.coveredSections == 0)
+
+                let confirmed = try core.confirmReadUpTo(bookId: book, position: Position(section: confirmSec, sentence: confirmSent), uiLang: "zh")
+                #expect(!confirmed.needsLegacyConfirm)
+                #expect(confirmed.coveredSections >= 1)
+                #expect(!confirmed.scopeLabel.contains(canary))
+
+                let span0 = TextSpan(section: 0, start: TextPoint(sentence: 0, offset: 0), end: TextPoint(sentence: 0, offset: 4))
+                _ = try core.recordHeardSpans(bookId: book, revision: rev.digest, spans: [span0])
+                #expect(try !core.recordReadSpans(bookId: book, revision: "bad-rev", spans: [span0]))
+
+                let peerV = try peer.syncVersion()
+                let batch = try core.exportChanges(version: peerV)
+                _ = try peer.importChanges(batch: batch)
+                let peerSum = try peer.readCoverageSummary(bookId: book, uiLang: "zh")
+                #expect(peerSum.coveredSections == confirmed.coveredSections)
+
+                let cal = try core.setReadCoverage(bookId: book, spans: [span0], uiLang: "zh")
+                #expect(cal.coveredSections == 1)
+                let cleared = try core.clearReadCoverage(bookId: book, uiLang: "zh")
+                #expect(cleared.coveredSections == 0)
+                _ = try core.confirmReadUpTo(bookId: book, position: Position(section: confirmSec, sentence: confirmSent), uiLang: "zh")
+
+                #expect(try !core.companionWholeBook(bookId: book))
+                try core.setCompanionWholeBook(bookId: book, whole: true)
+                #expect(try core.companionWholeBook(bookId: book))
+                try core.setCompanionWholeBook(bookId: book, whole: false)
+                #expect(try !core.companionWholeBook(bookId: book))
+            case "companion_scoped_turn":
+                let core = try #require(cores[step["device"] as? String ?? ""])
+                let book = try #require(vars[step["book"] as? String ?? ""])
+                let query = try #require(step["query"] as? String)
+                let canary = try #require(step["canary"] as? String)
+
+                let plan = try core.companionBeginTurn(request: CompanionTurnRequest(
+                    bookId: book,
+                    attemptId: "conf-1",
+                    question: "书里关于\(query)写了什么？",
+                    actionKind: nil,
+                    scope: .readOnly,
+                    capability: .toolCalling,
+                    selectionSpan: nil,
+                    selectionText: nil,
+                    anchor: Position(section: 0, sentence: 0),
+                    strictTextOnlyInherited: false,
+                    priorTurns: [],
+                    uiLang: "zh",
+                    globalPrompt: nil,
+                    contextCharBudget: nil,
+                    isCloudModel: true,
+                    retryOfTurnId: nil
+                ))
+                #expect(plan.route == .toolLoop)
+                #expect(!plan.systemPrompt.contains(canary))
+                #expect(!plan.userPrompt.contains(canary))
+
+                let srCanary = try core.companionRunTool(turnId: plan.turnId, callId: "c-canary", toolName: "search_book", argsJson: "{\"query\":\"\(canary)\"}")
+                #expect(srCanary.status == .noHits)
+
+                let sr = try core.companionRunTool(turnId: plan.turnId, callId: "c-ok", toolName: "search_book", argsJson: "{\"query\":\"\(query)\"}")
+                #expect(sr.status == .ok)
+                let sv = try #require(JSONSerialization.jsonObject(with: Data(sr.resultJson.utf8)) as? [String: Any])
+                let hits = try #require(sv["hits"] as? [[String: Any]])
+                let pid = try #require(hits.first?["passageId"] as? String)
+
+                let rr = try core.companionRunTool(turnId: plan.turnId, callId: "c-read", toolName: "read_passage", argsJson: "{\"passageId\":\"\(pid)\"}")
+                #expect(rr.status == .ok)
+                #expect(rr.newEvidence.count == 1)
+                let eid = rr.newEvidence[0].evidenceId
+
+                let val = try core.companionValidateAnswer(turnId: plan.turnId, rawAnswer: "林岚把铜钥匙交给了林舟 [\(eid)]，还有伪造引用 [e99]。")
+                #expect(val.citedEvidence.count == 1)
+                #expect(val.invalidCitations == ["e99"])
+                #expect(val.needsRepair)
+
+                let rep = try core.companionFinishTurn(turnId: plan.turnId)
+                #expect(rep.toolCallsUsed == 3)
+
+                let plan2 = try core.companionBeginTurn(request: CompanionTurnRequest(
+                    bookId: book,
+                    attemptId: "conf-2",
+                    question: "测试取消",
+                    actionKind: nil,
+                    scope: .readOnly,
+                    capability: .toolCalling,
+                    selectionSpan: nil,
+                    selectionText: nil,
+                    anchor: nil,
+                    strictTextOnlyInherited: false,
+                    priorTurns: [],
+                    uiLang: "zh",
+                    globalPrompt: nil,
+                    contextCharBudget: nil,
+                    isCloudModel: false,
+                    retryOfTurnId: nil
+                ))
+                try core.companionCancelTurn(turnId: plan2.turnId)
+                let late = try core.companionRunTool(turnId: plan2.turnId, callId: "late", toolName: "list_sections", argsJson: "{}")
+                #expect(late.status == .cancelled)
             default:
                 Issue.record("\(id)[\(idx)]: unsupported op \(op)")
             }

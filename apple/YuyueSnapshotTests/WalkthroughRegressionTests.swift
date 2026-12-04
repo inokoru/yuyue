@@ -252,47 +252,26 @@ struct WalkthroughRegressionTests {
         #expect(chapterPrompt.contains("孔乙己"))
     }
 
-    @Test func `companion query classification distinguishes chapter, broad narrative, and focused questions`() {
-        #expect(BookCompanion.classify(question: "这一章讲了什么？") == .chapter)
-        #expect(BookCompanion.classify(question: "帮我概括本章核心内容") == .chapter)
-        #expect(BookCompanion.classify(question: "随便问问", action: .chapter) == .chapter)
-
-        #expect(BookCompanion.classify(question: "前面发生了什么？") == .broad)
-        #expect(BookCompanion.classify(question: "梳理一下人物关系") == .broad)
-        #expect(BookCompanion.classify(question: "考考我", action: .quiz) == .broad)
-
-        #expect(BookCompanion.classify(question: "这句是什么意思？") == .focused)
-        #expect(BookCompanion.classify(question: "这里为什么写橘子？") == .focused)
-    }
-
     @MainActor @Test func `companion streaming strips reasoning blocks, trailing follow-ups, and clean note citations`() {
-        let thinkingOnly = BookCompanion.streamingPreview(from: "<think>正在推理人物动机", hideNotYet: true)
+        let thinkingOnly = BookCompanion.streamingPreview(from: "<think>正在推理人物动机")
         #expect(thinkingOnly.visible.isEmpty)
         #expect(thinkingOnly.thinking == true)
 
         let midStream = BookCompanion.streamingPreview(
-            from: "<think>先核对原文</think>\n父亲买橘子这一幕写得很克制 [1]，但细节极重 [2",
-            hideNotYet: true
+            from: "<think>先核对原文</think>\n父亲买橘子这一幕写得很克制 [e1]，但细节极重 [e2"
         )
         #expect(midStream.thinking == false)
-        #expect(midStream.visible == "父亲买橘子这一幕写得很克制 [1]，但细节极重")
+        #expect(midStream.visible == "父亲买橘子这一幕写得很克制 [e1]，但细节极重")
 
         let withFollowUp = BookCompanion.streamingPreview(
-            from: "<think>ok</think>这是回答正文 [1]。\n接着问：后来呢｜父亲说了什么",
-            hideNotYet: true
+            from: "<think>ok</think>这是回答正文 [e1]。\n接着问：后来呢｜父亲说了什么"
         )
-        #expect(withFollowUp.visible == "这是回答正文 [1]。")
+        #expect(withFollowUp.visible == "这是回答正文 [e1]。")
 
-        let notYetStream = BookCompanion.streamingPreview(from: "没读到", hideNotYet: true)
-        #expect(notYetStream.visible.isEmpty)
-
-        let (finalBody, asks) = BookCompanion.split("<think>reasoning</think>\n第一段分析 [1]。\n第二段补充 [3]。\n接着问：为什么买橘子？｜两次流泪有什么不同？")
-        #expect(finalBody == "第一段分析 [1]。\n第二段补充 [3]。")
-        #expect(asks == ["为什么买橘子？", "两次流泪有什么不同？"])
-        #expect(BookCompanion.noteText(from: finalBody) == "第一段分析。\n第二段补充。")
+        #expect(BookCompanion.noteText(from: "第一段分析 [e1]。\n第二段补充 [3]。") == "第一段分析。\n第二段补充。")
 
         // Markdown rendering next to CJK punctuation & bullet list cleanup
-        let mdReply = "* **神经症的根源在于性格结构**：人格紊乱是精神疾病的根源 [1]。\n* **文化因素**：不同于前人 [2]。"
+        let mdReply = "* **神经症的根源在于性格结构**：人格紊乱是精神疾病的根源 [e1]。\n* **文化因素**：不同于前人 [2]。"
         let segs = BookCompanion.richSegments(from: mdReply)
         #expect(segs.contains(.bullet))
         #expect(segs.contains(.bold("神经症的根源在于性格结构")))
@@ -306,7 +285,7 @@ struct WalkthroughRegressionTests {
             scope: .read,
             anchor: nil,
             askedAt: Position(section: 0, sentence: 0),
-            answer: BookCompanion.Answer(text: "* **核心观点**：性格冲突 [1]。", sources: [:], label: "m", notYet: false)
+            answer: BookCompanion.Answer(text: "* **核心观点**：性格冲突 [e1]。", sources: [:], label: "m")
         )
         let t2 = BookCompanion.Turn(
             question: "那弗洛伊德怎么看？",
@@ -314,7 +293,7 @@ struct WalkthroughRegressionTests {
             scope: .read,
             anchor: nil,
             askedAt: Position(section: 0, sentence: 1),
-            answer: BookCompanion.Answer(text: "他更强调本能 [2]。", sources: [:], label: "m", notYet: false)
+            answer: BookCompanion.Answer(text: "他更强调本能 [e2]。", sources: [:], label: "m")
         )
         let answersOnly = BookCompanion.composedThought(from: [t1, t2], picks: [
             .init(turnID: t1.id, role: .answer),
@@ -496,13 +475,11 @@ struct WalkthroughRegressionTests {
         #expect(decodedLegacy.first?.title == "")
         #expect(decodedLegacy.first?.displayTitle == "老提问")
 
-        // Selection action resolution and deterministic global prompt hashing.
+        // Selection action resolution.
         #expect(CompanionPrompts.resolvedSelectionPrompt(action: "", items: titled) == nil)
         #expect(CompanionPrompts.resolvedSelectionPrompt(action: "explain", items: titled)?.commandAction == .explain)
         #expect(CompanionPrompts.resolvedSelectionPrompt(action: "prompt:long1", items: titled)?.displayTitle == "深度精读")
         #expect(CompanionPrompts.resolvedSelectionPrompt(action: "prompt:missing", items: titled) == nil)
-        #expect(CompanionPrompts.globalPromptHash("分点回答") == CompanionPrompts.globalPromptHash("分点回答"))
-        #expect(CompanionPrompts.globalPromptHash("分点回答") != CompanionPrompts.globalPromptHash("简短回答"))
     }
 
     @Test func `annual reading heatmap aligns weeks to Monday and computes active days and longest streak`() {
@@ -533,39 +510,6 @@ struct WalkthroughRegressionTests {
         #expect(ReadingHeatmap.level(for: 1500) == 2)
         #expect(ReadingHeatmap.level(for: 2400) == 3)
         #expect(ReadingHeatmap.level(for: 4000) == 4)
-    }
-
-    @Test func `companion chapter excerpts cover the whole read chapter instead of only tail snippets`() async throws {
-        let repoRoot = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let epubPath = repoRoot.appending(path: "fixtures/books/hongloumeng.epub").path
-        let tempDir = FileManager.default.temporaryDirectory.appending(path: "yuyue-companion-test-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let core = try YuyueCore.open(dataDir: tempDir.path, deviceName: "test", platform: "macos")
-        let summary = try core.importBook(path: epubPath)
-        let detail = try core.book(id: summary.id)
-        let targetSection = detail.toc.first(where: { Int($0.section) < detail.sections.count && detail.sections[Int($0.section)].sentences > 40 })?.section ?? detail.start
-        let allSentences = try core.sentences(bookId: summary.id, section: targetSection)
-        #expect(allSentences.count > 40)
-
-        let here = Position(section: targetSection, sentence: UInt32(min(50, allSentences.count - 1)))
-        let span = BookCompanion.chapterSections(detail: detail, section: targetSection)
-        let chapterPassages = await BookCompanion.excerpts(
-            core: core,
-            book: summary.id,
-            question: "这一章讲了什么？",
-            here: here,
-            upTo: here,
-            kind: .chapter,
-            chapterSections: span,
-            bookStart: Int(detail.start)
-        )
-        #expect(!chapterPassages.isEmpty)
-        // Starts from sentence 0 of the chapter and never leaks past `here.sentence + 8`.
-        #expect(chapterPassages.first?.sentence == 0)
-        #expect(chapterPassages.allSatisfy { $0.section < here.section || $0.sentence <= here.sentence + 8 })
-        let totalChars = chapterPassages.reduce(0) { $0 + $1.text.count }
-        #expect(totalChars > 800)
     }
 
     @Test func `paper appearance pairs day and night presets keeping typography`() {
@@ -991,7 +935,6 @@ struct WalkthroughRegressionTests {
         let fileDrama = voice.cacheFile("测试文本", ext: "mp3")
         #expect(fileS3 != fileDrama)
     }
-
 
     // MARK: - #66 ModelDownload corrupt .part retry from byte 0 on last healthy fallback
 

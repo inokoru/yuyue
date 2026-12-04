@@ -2267,3 +2267,385 @@ html[data-yy-eink="1"] body.yy-md #yy-content .yy-md-task[data-checked="1"] {
 html[data-yy-eink="1"] body.yy-md #yy-content .yy-md-task[data-checked="1"]::after {
   border-color: #FFFFFF !important;
 }
+html {
+  --yy-sum-bg: #FAFBFD;
+  --yy-sum-blue: #2B6CC4;
+  --yy-sum-wash: rgba(52, 128, 216, 0.048);
+  --yy-sum-blue-line: rgba(52, 128, 216, 0.15);
+  --yy-sum-border: color-mix(in srgb, var(--yy-p-line) 72%, var(--yy-sum-blue-line));
+  --yy-sum-halo: rgba(255, 255, 255, 0.96);
+  --yy-sum-shadow: 0 3px 14px rgba(24, 34, 52, 0.045), 0 1px 2px rgba(24, 34, 52, 0.028);
+}
+html[data-yy-paper=kami] {
+  --yy-sum-bg: #FAF9F3;
+  --yy-sum-blue: #2F76C8;
+  --yy-sum-wash: rgba(56, 134, 214, 0.055);
+  --yy-sum-blue-line: rgba(56, 134, 214, 0.16);
+  --yy-sum-border: color-mix(in srgb, var(--yy-p-line) 72%, var(--yy-sum-blue-line));
+  --yy-sum-halo: rgba(255, 255, 255, 0.78);
+  --yy-sum-shadow: 0 3px 14px rgba(42, 37, 28, 0.045), 0 1px 2px rgba(42, 37, 28, 0.03);
+}
+html[data-yy-paper=sage] {
+  --yy-sum-bg: #EEF0E6;
+  --yy-sum-blue: #3C7A96;
+  --yy-sum-wash: rgba(60, 122, 150, 0.06);
+  --yy-sum-blue-line: rgba(60, 122, 150, 0.18);
+  --yy-sum-border: color-mix(in srgb, var(--yy-p-line) 72%, var(--yy-sum-blue-line));
+  --yy-sum-halo: rgba(244, 246, 238, 0.72);
+  --yy-sum-shadow: 0 3px 14px rgba(34, 44, 34, 0.05), 0 1px 2px rgba(34, 44, 34, 0.03);
+}
+html[data-yy-paper=kaminight] {
+  --yy-sum-bg: #23221E;
+  --yy-sum-blue: #7CB4EC;
+  --yy-sum-wash: rgba(124, 180, 236, 0.075);
+  --yy-sum-blue-line: rgba(124, 180, 236, 0.19);
+  --yy-sum-border: color-mix(in srgb, var(--yy-p-line) 72%, var(--yy-sum-blue-line));
+  --yy-sum-halo: rgba(124, 180, 236, 0.14);
+  --yy-sum-shadow: 0 6px 18px rgba(0, 0, 0, 0.34), 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+html[data-yy-paper=dark] {
+  --yy-sum-bg: #1A1B1E;
+  --yy-sum-blue: #7CB4EC;
+  --yy-sum-wash: rgba(124, 180, 236, 0.072);
+  --yy-sum-blue-line: rgba(124, 180, 236, 0.18);
+  --yy-sum-border: color-mix(in srgb, var(--yy-p-line) 72%, var(--yy-sum-blue-line));
+  --yy-sum-halo: rgba(124, 180, 236, 0.13);
+  --yy-sum-shadow: 0 6px 18px rgba(0, 0, 0, 0.42), 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+html[style*=--yy-p-bg] {
+  --yy-sum-bg: color-mix(in srgb, var(--yy-p-ink) 3.5%, var(--yy-p-bg));
+  --yy-sum-wash: rgba(56, 134, 214, 0.055);
+  --yy-sum-blue-line: rgba(56, 134, 214, 0.18);
+  --yy-sum-border: color-mix(in srgb, var(--yy-p-line) 72%, var(--yy-sum-blue-line));
+  --yy-sum-halo: color-mix(in srgb, var(--yy-p-bg) 82%, #FFFFFF);
+}
+html #yy-content aside.yy-ch-summary {
+  display: block !important;
+  text-indent: 0 !important;
+  text-align: start !important;
+  word-spacing: normal !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-column-break-inside: avoid;
+  break-inside: avoid;
+  margin: 0.55em 0 1.35em 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background-color: transparent !important;
+}
+html #yy-content aside.yy-ch-summary * {
+  box-sizing: border-box !important;
+  text-indent: 0 !important;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-icon {
+  display: inline-flex !important;
+  flex-direction: column !important;
+  justify-content: space-between !important;
+  align-items: flex-start !important;
+  width: 14px !important;
+  height: 10.5px !important;
+  flex-shrink: 0 !important;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-icon.yy-ch-sum-icon-sm {
+  width: 12.5px !important;
+  height: 9.5px !important;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-icon > i {
+  display: block !important;
+  height: 1.6px !important;
+  border-radius: 999px !important;
+  background-color: var(--yy-sum-blue) !important;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-icon > i:nth-child(1) {
+  width: 100% !important;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-icon > i:nth-child(2) {
+  width: 68% !important;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-icon > i:nth-child(3) {
+  width: 42% !important;
+}
+@keyframes yy-icon-pulse {
+  0%, 100% {
+    opacity: 0.38;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-icon-pulse > i {
+  animation: yy-icon-pulse 1.2s ease-in-out infinite;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-icon-pulse > i:nth-child(2) {
+  animation-delay: 0.16s;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-icon-pulse > i:nth-child(3) {
+  animation-delay: 0.32s;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-wave {
+  position: absolute !important;
+  right: -8px !important;
+  bottom: -8px !important;
+  width: 96px !important;
+  height: 40px !important;
+  background-color: var(--yy-sum-blue) !important;
+  opacity: 0.085 !important;
+  pointer-events: none !important;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 48' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M6 34c14-10 28-10 42 0s28 10 42 0 18-8 26-3'/%3E%3Cpath d='M20 43c14-9 28-9 42 0s28 9 42 0' opacity='.65'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 48' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M6 34c14-10 28-10 42 0s28 10 42 0 18-8 26-3'/%3E%3Cpath d='M20 43c14-9 28-9 42 0s28 9 42 0' opacity='.65'/%3E%3C/svg%3E");
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+html #yy-content aside.yy-ch-summary.yy-ch-summary-pill-row {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  flex-wrap: wrap !important;
+  margin: 0.45em 0 1.15em 0 !important;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-pill {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 7px !important;
+  height: 30px !important;
+  padding: 0 13px 0 11px !important;
+  border-radius: 999px !important;
+  border: 1px solid color-mix(in srgb, var(--yy-p-line) 68%, var(--yy-sum-blue-line)) !important;
+  background-color: var(--yy-sum-bg) !important;
+  background-image:
+    linear-gradient(
+      135deg,
+      var(--yy-sum-wash),
+      var(--yy-sum-bg)) !important;
+  box-shadow: var(--yy-sum-shadow) !important;
+  color: var(--yy-p-ink) !important;
+  font-family: var(--yy-sans) !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  letter-spacing: 0 !important;
+  line-height: 1 !important;
+  cursor: pointer !important;
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  transition: transform 130ms cubic-bezier(0.23, 1, 0.32, 1), border-color 150ms ease;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-pill:hover {
+  border-color: var(--yy-sum-blue-line) !important;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-pill:active {
+  transform: scale(0.97);
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-pill-hide {
+  opacity: 0;
+  transition:
+    opacity 150ms ease,
+    color 140ms ease,
+    background-color 140ms ease;
+}
+html #yy-content aside.yy-ch-summary.yy-ch-summary-pill-row:hover .yy-ch-sum-pill-hide {
+  opacity: 0.85;
+}
+html #yy-content aside.yy-ch-summary.yy-ch-summary-card {
+  position: relative !important;
+  overflow: hidden !important;
+  border-radius: 14px !important;
+  border: 1px solid var(--yy-sum-border) !important;
+  background-color: var(--yy-sum-bg) !important;
+  background-image:
+    linear-gradient(
+      135deg,
+      var(--yy-sum-wash),
+      var(--yy-sum-bg) 60%) !important;
+  box-shadow: var(--yy-sum-shadow), inset 0 1px 0 var(--yy-sum-halo) !important;
+  padding: 14px 16px 15px !important;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-head {
+  position: relative !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  margin: 0 0 10px 0 !important;
+  padding: 0 !important;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-brand {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  min-width: 0 !important;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-titles {
+  display: inline-flex !important;
+  align-items: baseline !important;
+  gap: 6px !important;
+  flex-wrap: wrap !important;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-title {
+  font-family: var(--yy-sans) !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0 !important;
+  line-height: 1.3 !important;
+  color: var(--yy-p-ink) !important;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-sub {
+  font-family: var(--yy-sans) !important;
+  font-size: 12px !important;
+  font-weight: 400 !important;
+  line-height: 1.3 !important;
+  color: var(--yy-p-ink-2) !important;
+  opacity: 0.75 !important;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-actions {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 2px !important;
+  opacity: 0;
+  transition: opacity 160ms ease;
+  font-family: var(--yy-sans) !important;
+}
+html #yy-content aside.yy-ch-summary.yy-ch-summary-card:hover .yy-ch-sum-actions,
+html #yy-content aside.yy-ch-summary.yy-ch-summary-card:focus-within .yy-ch-sum-actions,
+html #yy-content aside.yy-ch-summary .yy-ch-sum-actions.yy-ch-sum-actions-always {
+  opacity: 1;
+}
+@media (hover: none) {
+  html #yy-content aside.yy-ch-summary .yy-ch-sum-actions {
+    opacity: 1 !important;
+  }
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-btn {
+  border: 0 !important;
+  background-color: transparent !important;
+  color: var(--yy-p-ink-2) !important;
+  font-family: var(--yy-sans) !important;
+  font-size: 12px !important;
+  font-weight: 400 !important;
+  line-height: 1.2 !important;
+  padding: 2px 6px !important;
+  border-radius: 6px !important;
+  cursor: pointer !important;
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-btn:hover {
+  background-color: color-mix(in srgb, var(--yy-p-ink) 7%, transparent) !important;
+  color: var(--yy-p-ink) !important;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-btn-danger:hover {
+  color: #C4473A !important;
+}
+html[data-yy-paper=dark] #yy-content aside.yy-ch-summary .yy-ch-sum-btn-danger:hover,
+html[data-yy-paper=kaminight] #yy-content aside.yy-ch-summary .yy-ch-sum-btn-danger:hover {
+  color: #E5786C !important;
+}
+html #yy-content aside.yy-ch-summary p.yy-ch-sum-text {
+  position: relative !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  font-family: var(--yy-font-eff) !important;
+  font-size: calc(var(--yy-base) * 0.87) !important;
+  font-weight: 400 !important;
+  line-height: 1.86 !important;
+  letter-spacing: var(--yy-p-ls) !important;
+  color: color-mix(in srgb, var(--yy-p-ink) 86%, var(--yy-p-ink-2)) !important;
+  text-align: start !important;
+  white-space: pre-wrap !important;
+}
+html #yy-content aside.yy-ch-summary p.yy-ch-sum-error {
+  position: relative !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  font-family: var(--yy-sans) !important;
+  font-size: 12.5px !important;
+  line-height: 1.65 !important;
+  color: var(--yy-p-ink-2) !important;
+  text-align: start !important;
+}
+@keyframes yy-sum-breathe {
+  0%, 100% {
+    opacity: 0.26;
+  }
+  50% {
+    opacity: 0.62;
+  }
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-skel {
+  position: relative !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+  padding: 2px 0 !important;
+}
+html #yy-content aside.yy-ch-summary .yy-ch-sum-skel span {
+  display: block !important;
+  height: 8.5px !important;
+  border-radius: 999px !important;
+  background-color: color-mix(in srgb, var(--yy-sum-blue) 22%, var(--yy-p-line)) !important;
+  animation: yy-sum-breathe 1.5s ease-in-out infinite;
+}
+html[data-yy-paper=dark] #yy-content aside.yy-ch-summary.yy-ch-summary-card,
+html[data-yy-paper=kaminight] #yy-content aside.yy-ch-summary.yy-ch-summary-card {
+  background-color: var(--yy-sum-bg) !important;
+  background-image:
+    linear-gradient(
+      135deg,
+      var(--yy-sum-wash),
+      var(--yy-sum-bg) 60%) !important;
+  border-color: var(--yy-sum-border) !important;
+}
+html[data-yy-paper=dark] #yy-content aside.yy-ch-summary .yy-ch-sum-pill,
+html[data-yy-paper=kaminight] #yy-content aside.yy-ch-summary .yy-ch-sum-pill {
+  background-color: var(--yy-sum-bg) !important;
+  background-image:
+    linear-gradient(
+      135deg,
+      var(--yy-sum-wash),
+      var(--yy-sum-bg)) !important;
+  border-color: color-mix(in srgb, var(--yy-p-line) 68%, var(--yy-sum-blue-line)) !important;
+}
+html[data-yy-paper=dark] #yy-content aside.yy-ch-summary .yy-ch-sum-wave,
+html[data-yy-paper=kaminight] #yy-content aside.yy-ch-summary .yy-ch-sum-wave,
+html[data-yy-paper=dark] #yy-content aside.yy-ch-summary .yy-ch-sum-icon > i,
+html[data-yy-paper=kaminight] #yy-content aside.yy-ch-summary .yy-ch-sum-icon > i {
+  background-color: var(--yy-sum-blue) !important;
+}
+html[data-yy-paper=dark] #yy-content aside.yy-ch-summary .yy-ch-sum-title,
+html[data-yy-paper=kaminight] #yy-content aside.yy-ch-summary .yy-ch-sum-title,
+html[data-yy-paper=dark] #yy-content aside.yy-ch-summary .yy-ch-sum-pill,
+html[data-yy-paper=kaminight] #yy-content aside.yy-ch-summary .yy-ch-sum-pill,
+html[data-yy-paper=dark] #yy-content aside.yy-ch-summary p.yy-ch-sum-text,
+html[data-yy-paper=kaminight] #yy-content aside.yy-ch-summary p.yy-ch-sum-text {
+  color: var(--yy-p-ink) !important;
+}
+html[data-yy-paper=dark] #yy-content aside.yy-ch-summary .yy-ch-sum-sub,
+html[data-yy-paper=kaminight] #yy-content aside.yy-ch-summary .yy-ch-sum-sub,
+html[data-yy-paper=dark] #yy-content aside.yy-ch-summary .yy-ch-sum-btn,
+html[data-yy-paper=kaminight] #yy-content aside.yy-ch-summary .yy-ch-sum-btn,
+html[data-yy-paper=dark] #yy-content aside.yy-ch-summary p.yy-ch-sum-error,
+html[data-yy-paper=kaminight] #yy-content aside.yy-ch-summary p.yy-ch-sum-error {
+  color: var(--yy-p-ink-2) !important;
+}
+html[data-yy-eink="1"] #yy-content aside.yy-ch-summary.yy-ch-summary-card,
+html[data-yy-eink="1"] #yy-content aside.yy-ch-summary .yy-ch-sum-pill {
+  background-color: #FFFFFF !important;
+  background-image: none !important;
+  border-color: #000000 !important;
+  box-shadow: none !important;
+}
+html[data-yy-eink="1"] #yy-content aside.yy-ch-summary .yy-ch-sum-wave {
+  display: none !important;
+}
+html[data-yy-eink="1"] #yy-content aside.yy-ch-summary .yy-ch-sum-icon > i {
+  background-color: #000000 !important;
+  animation: none !important;
+}
+html[data-yy-eink="1"] #yy-content aside.yy-ch-summary .yy-ch-sum-skel span {
+  animation: none !important;
+  background-color: #CCCCCC !important;
+}

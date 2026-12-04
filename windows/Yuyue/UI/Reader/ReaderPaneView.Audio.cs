@@ -44,6 +44,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         App.CurrentApp.BindAudioClaimOwner(_audio, this);
 
         _audio.SentenceStarted += OnAudioSentenceStarted;
+        _audio.SentenceCompleted += OnAudioSentenceCompleted;
         _audio.SentenceProgressSynced += OnAudioSentenceProgressSynced;
         _audio.PlayStateChanged += OnAudioPlayStateChanged;
         _audio.SectionFinished += OnAudioSectionFinished;
@@ -104,6 +105,32 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 TtsLiveSentenceText.Text = _currentSentences[idx];
             RefreshSleepCountdown();
             StateChanged?.Invoke();
+        });
+    }
+
+    private void OnAudioSentenceCompleted(uint sec, int idx)
+    {
+        if (_disposed || _companionReturnSpot is not null || idx < 0) return;
+        _lastHeardSpot = new Position(sec, (uint)idx);
+        int epoch = Volatile.Read(ref _textRevisionEpoch);
+        string bookId = _bookId;
+        var uiQueue = DispatcherQueue;
+        ChainFlushWork(() =>
+        {
+            if (Volatile.Read(ref _textRevisionEpoch) != epoch) return;
+            string rev = _library.Core.BookTextRevision(bookId).Digest;
+            if (string.IsNullOrEmpty(rev)) return;
+            var sents = _library.Core.Sentences(bookId, sec);
+            if (idx >= sents.Length) return;
+            string text = sents[idx];
+            if (string.IsNullOrEmpty(text) || Volatile.Read(ref _textRevisionEpoch) != epoch) return;
+            var span = new TextSpan(sec, new TextPoint((uint)idx, 0), new TextPoint((uint)idx, (uint)text.Length));
+            _library.Core.RecordHeardSpans(bookId, rev, [span]);
+            uiQueue.TryEnqueue(() =>
+            {
+                if (!_disposed && Volatile.Read(ref _textRevisionEpoch) == epoch && string.IsNullOrEmpty(_textRevisionDigest))
+                    _textRevisionDigest = rev;
+            });
         });
     }
 

@@ -668,7 +668,23 @@ private struct TocList: View {
     @State private var expandedNotes: Set<String> = []
     private let tint = YYTint.standard
 
-    private enum Tab { case toc, bookmarks, notes }
+    private enum Tab { case toc, summaries, bookmarks, notes }
+
+    private var segmentItems: [(Tab, String)] {
+        if model.chapterSummaries.isSupported {
+            return [
+                (.toc, String(localized: "目录")),
+                (.summaries, String(localized: "摘要")),
+                (.bookmarks, String(localized: "书签")),
+                (.notes, String(localized: "笔记")),
+            ]
+        }
+        return [
+            (.toc, String(localized: "目录")),
+            (.bookmarks, String(localized: "书签")),
+            (.notes, String(localized: "笔记")),
+        ]
+    }
 
     init(model: ReaderModel, initialTab: Int = 0) {
         self.model = model
@@ -686,13 +702,14 @@ private struct TocList: View {
         VStack(alignment: .leading, spacing: YYUI.s(12)) {
             header(chapters, current)
                 .padding(.horizontal, YYUI.s(16))
-            YYSegments(items: [(Tab.toc, String(localized: "目录")), (.bookmarks, String(localized: "书签")), (.notes, String(localized: "笔记"))], selection: $tab,
+            YYSegments(items: segmentItems, selection: $tab,
                        counts: [.bookmarks: model.bookmarks.count, .notes: model.marks.count].filter { $0.value > 0 })
                 .padding(.horizontal, YYUI.s(14))
             ZStack(alignment: .top) {
                 Group {
                     switch tab {
                     case .toc: toc(chapters, current)
+                    case .summaries: ChapterSummaryTocView(model: model, isMobile: true, onJump: { dismiss() })
                     case .bookmarks: bookmarks
                     case .notes: notes
                     }

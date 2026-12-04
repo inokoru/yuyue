@@ -152,6 +152,8 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
 
     /** The ink line: the sentence, its length and how much has been read (ms at the current speed), and whether it moves. */
     var onSentence: ((Spot, Double, Double, Boolean) -> Unit)? = null
+    /** Fires strictly when a sentence completes playback (never on seek/pause). */
+    var onSentenceCompleted: ((Spot) -> Unit)? = null
     /** 听读书: the narrator's recording of the book, read instead of a voice where it has the
      *  sentence; the voice reads the rest. */
     var narrator: NarratorVoice? = null
@@ -1437,6 +1439,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     private fun played() {
         val doneLine = queued.firstOrNull() ?: return
         val done = doneLine.spot
+        onSentenceCompleted?.invoke(done)
         val finishedMs = if (doneLine.speech.rate > 0) {
             doneLine.spokenFrames * (1000.0 / doneLine.speech.rate / maxOf(0.5f, rate))
         } else 1.0

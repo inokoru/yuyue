@@ -195,6 +195,13 @@ public sealed class DevicePrefs
     public List<CompanionPromptItem>? CompanionQuickPrompts { get; set; }
     public string CompanionGlobalPrompt { get; set; } = "";
     public string CompanionSelectionAction { get; set; } = "";
+    public bool CompanionCloudDisclosed { get; set; } = false;
+    public Dictionary<string, string> CompanionEndpointToolCaps { get; set; } = new();
+    public string CompanionDisplayMode { get; set; } = "sidebar"; // sidebar | floating
+    public double CompanionFloatWidth { get; set; } = 404.0;
+    public double CompanionFloatHeight { get; set; } = 590.0;
+    public double? CompanionFloatX { get; set; }
+    public double? CompanionFloatY { get; set; }
 
     // 背景白噪音偏好（对齐 SoundLibrary）
     public string AmbientSoundId { get; set; } = ""; // "" | rain | fire | stream | night | cafe | wind
@@ -302,18 +309,6 @@ public static class CompanionPromptsHelper
         string clean = (value ?? "").Trim();
         if (clean.Length > MaxLength) clean = clean[..MaxLength];
         prefs.CompanionGlobalPrompt = clean;
-    }
-
-    /// <summary>Deterministic FNV-1a 64-bit hex digest matching Apple &amp; Android cache keys.</summary>
-    public static string GlobalPromptHash(string text)
-    {
-        ulong hash = 14695981039346656037UL;
-        foreach (byte b in Encoding.UTF8.GetBytes(text))
-        {
-            hash ^= b;
-            hash *= 1099511628211UL;
-        }
-        return hash.ToString("x16");
     }
 
     public static string SanitizeTitle(string? raw)

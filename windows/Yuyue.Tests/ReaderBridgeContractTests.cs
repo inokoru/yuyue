@@ -111,6 +111,15 @@ public sealed class ReaderBridgeContractTests
                     Assert.NotNull(parsed.End);
                     Assert.False(string.IsNullOrWhiteSpace(parsed.Text));
                     break;
+                case "visibleTextRanges":
+                    Assert.NotNull(parsed.Section);
+                    Assert.NotNull(parsed.LayoutGeneration);
+                    Assert.NotNull(parsed.Spans);
+                    break;
+                case "chapterSummary":
+                    Assert.NotNull(parsed.Section);
+                    Assert.False(string.IsNullOrWhiteSpace(parsed.Action));
+                    break;
                 default:
                     Assert.Fail($"Unexpected reader bridge message type '{parsed.Type}'");
                     break;

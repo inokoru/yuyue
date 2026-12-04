@@ -30,6 +30,7 @@ struct PhoneReaderMoreSheet: View {
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(PageTurnPrefs.hapticKey) private var pageTurnHaptic = false
     @AppStorage(EInk.key) private var einkOn = false
+    @AppStorage(ChapterSummaryPrefs.showAtTopKey) private var showChapterSummaryAtTop = true
     @AppStorage(ReaderToolbarPrefs.topKey) private var toolbarTopRaw = ReaderToolbarPrefs.defaultTopRaw
     @AppStorage(ReaderToolbarPrefs.thumbKey) private var toolbarThumbRaw = ReaderToolbarPrefs.defaultThumbRaw
     @AppStorage(ReaderToolbarPrefs.thumbSideKey) private var toolbarThumbSideRaw = ReaderToolbarPrefs.defaultThumbSideRaw
@@ -53,10 +54,11 @@ struct PhoneReaderMoreSheet: View {
     private var estimatedHeight: CGFloat {
         let foldedExtra: CGFloat = foldedDefaults.isEmpty ? 0 : 48
         let customRowExtra: CGFloat = 54
+        let summaryExtra: CGFloat = model.chapterSummaries.isSupported ? 52 : 0
         if einkOn {
-            return 350 + foldedExtra + customRowExtra + (showTranslate ? 54 : 0)
+            return 350 + foldedExtra + customRowExtra + summaryExtra + (showTranslate ? 54 : 0)
         }
-        return 456 + foldedExtra + customRowExtra + (showTranslate ? 54 : 0) + (showTurn ? (pageTurnSound ? 210 : 56) : 0)
+        return 456 + foldedExtra + customRowExtra + summaryExtra + (showTranslate ? 54 : 0) + (showTurn ? (pageTurnSound ? 210 : 56) : 0)
     }
     private var sheetHeight: CGFloat {
         measuredHeight > 0 ? measuredHeight : estimatedHeight
@@ -100,6 +102,10 @@ struct PhoneReaderMoreSheet: View {
 
                 // 2. Core switches (Focus Reading + Dialogue Bubbles) & Action entries (AI Companion + Book Notes)
                 coreStage
+
+                if model.chapterSummaries.isSupported {
+                    chapterSummaryTopRow
+                }
 
                 // 3. Translation 3-mode strip (原文 / 对照 / 仅译文) + Page Turn strip
                 if showTranslate {
@@ -359,6 +365,40 @@ struct PhoneReaderMoreSheet: View {
                 Spacer(minLength: 8)
                 MoreMiniSwitch(
                     isOn: eyeCare,
+                    onTrack: switchOnTrack,
+                    onKnob: switchOnKnob,
+                    offTrack: switchOffTrack
+                )
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 44)
+            .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(borderColor, lineWidth: strokeWidth))
+            .contentShape(.rect)
+        }
+        .buttonStyle(YYPressStyle(scale: 0.98))
+    }
+
+    private var chapterSummaryTopRow: some View {
+        Button {
+            ChapterSummaryPrefs.setShowAtTop(!showChapterSummaryAtTop)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "text.alignleft")
+                    .font(.yy(size: 14, weight: .medium))
+                    .foregroundStyle(showChapterSummaryAtTop ? ink : ink2)
+                    .frame(width: 20)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("章首显示摘要")
+                        .font(.yy(size: 12.5, weight: .semibold))
+                        .foregroundStyle(ink)
+                    Text("关闭后所有章节开头均不显示")
+                        .font(.yy(size: 10.5))
+                        .foregroundStyle(ink2)
+                }
+                Spacer(minLength: 8)
+                MoreMiniSwitch(
+                    isOn: showChapterSummaryAtTop,
                     onTrack: switchOnTrack,
                     onKnob: switchOnKnob,
                     offTrack: switchOffTrack

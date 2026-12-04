@@ -33,6 +33,7 @@ function isHiddenElement(el: Element | null, content: HTMLElement): boolean {
         (cur.classList.contains('yy-noteref') ||
           cur.classList.contains('yy-tr') ||
           cur.classList.contains('yy-meta') ||
+          cur.classList.contains('yy-ch-summary') ||
           cur.classList.contains('yy-footnote') ||
           cur.classList.contains('yy-md-task') ||
           cur.classList.contains('yy-md-img-fallback') ||

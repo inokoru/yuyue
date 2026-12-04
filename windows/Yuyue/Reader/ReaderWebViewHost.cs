@@ -500,7 +500,7 @@ public sealed class ReaderWebViewHost : IDisposable
                     const c = e.code || '';
                     if (ctrl && (k === 'c' || k === 'C' || k === 'a' || k === 'A')) return;
                     const isCtrlShortcut = ctrl && (
-                        ['f','F','k','K','g','G','d','D','b','B','i','I','z','Z','w','W','0','1','2','3','4','5','6','7','8','9','[',']','=','+','-','_',',','Tab'].includes(k) ||
+                        ['f','F','k','K','g','G','d','D','b','B','i','I','j','J','z','Z','w','W','0','1','2','3','4','5','6','7','8','9','[',']','=','+','-','_',',','Tab'].includes(k) ||
                         (shift && (k === 't' || k === 'T')) ||
                         c === 'BracketLeft' || c === 'BracketRight' || /^Digit[0-9]$/.test(c) || /^Numpad[0-9]$/.test(c) ||
                         (alt && (['t','T','n','N','ArrowUp','ArrowDown'].includes(k) || c === 'KeyT' || c === 'KeyN'))
@@ -522,10 +522,13 @@ public sealed class ReaderWebViewHost : IDisposable
         _initialized = true;
     }
 
+    public int LayoutGeneration { get; private set; }
+
     public void LoadSection(string bookId, uint section)
     {
         if (!_initialized || _webView.CoreWebView2 is null) return;
         _generation++;
+        LayoutGeneration = 0;
         CompleteAllPaintWaiters();
         ResetNavTrace();
         TraceNav($"navigate book/{bookId}/s/{section}");
@@ -685,6 +688,12 @@ public sealed class ReaderWebViewHost : IDisposable
     {
         if (sentence is null) return CallAsync("window.yy && window.yy.setSource(null);");
         return CallAsync($"window.yy && window.yy.setSource({sentence.Value});");
+    }
+
+    public Task SetSourceSpanAsync(TextSpan? span)
+    {
+        if (span is null) return CallAsync("window.yy && window.yy.setSourceSpan(null, null);");
+        return CallAsync($"window.yy && window.yy.setSourceSpan({{ s: {span.Start.Sentence}, o: {span.Start.Offset} }}, {{ s: {span.End.Sentence}, o: {span.End.Offset} }});");
     }
 
     public Task SetFlagAsync(int? first, int? last = null)
@@ -1120,6 +1129,8 @@ public sealed class ReaderWebViewHost : IDisposable
 
         var msg = ReaderMessage.Parse(args.WebMessageAsJson);
         if (msg is null) return;
+        if (msg.Type is "ready" or "layout" && msg.LayoutGeneration is int lg)
+            LayoutGeneration = lg;
         if (msg.Type == "log")
         {
             System.Diagnostics.Debug.WriteLine($"[ReaderJS/{msg.Level}] {msg.Message}");

@@ -121,9 +121,13 @@ const KINDS: &[(&str, Part)] = &[
     ("drama/", Part::Progress),
     ("pod_channel/", Part::Progress),
     ("pod_issue/", Part::Progress),
+    ("coverage/", Part::Progress),
+    ("coverage_gen/", Part::Progress),
+    ("coverage_node/", Part::Progress),
     ("mark/", Part::Notes),
     ("pod_clip/", Part::Notes),
     ("pod_interrupt/", Part::Notes),
+    ("chapter_summary/", Part::Notes),
     ("word/", Part::Words),
     ("settings/", Part::Settings),
     ("rule/", Part::Settings),
@@ -155,7 +159,7 @@ fn included(part: Part, parts: &SnapshotParts) -> bool {
 }
 
 /// Things 覆盖 removes when the snapshot doesn't have them.
-const REMOVABLE: &[&str] = &["bookmark/", "mark/", "pod_clip/", "pod_interrupt/", "word/", "rule/", "color_rule/", "collection/", "member/"];
+const REMOVABLE: &[&str] = &["bookmark/", "mark/", "pod_clip/", "pod_interrupt/", "chapter_summary/", "word/", "rule/", "color_rule/", "collection/", "member/"];
 
 /// The registers as entity → field → value.
 type State = BTreeMap<String, BTreeMap<String, Value>>;
@@ -571,6 +575,8 @@ impl YuyueCore {
             lock(&self.store).set_many(&borrowed)?;
         }
         lock(&self.manifests).clear();
+        self.companion.clear_caches();
+        self.companion.revalidate_active_turns_after_sync(self);
         Ok(writes.len() as u32)
     }
 }

@@ -27,7 +27,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -94,18 +97,25 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
     var previewMerged by remember { mutableStateOf(false) }
     var expandedPrompts by remember { mutableStateOf<Set<String>>(emptySet()) }
     var expandedContexts by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var expandedWholeTurns by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var scopeMenuOpen by remember { mutableStateOf(false) }
+    var scopeDetailOpen by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val activeProviderPref by rememberPref("companion.provider", "")
     val addedProvidersPref by rememberPref("companion.added", "")
     val currentConfig = remember(activeProviderPref, addedProvidersPref, modelTick) { CompanionConfig.current }
-    val readUpTo = model.bookPage?.let { t("截至第 %lld 页", it) } ?: t("截至当前位置")
+
+    LaunchedEffect(Unit) {
+        companion.refreshCoverageSummary()
+    }
 
     fun allSelectablePicks(): Set<BookCompanion.MessagePick> {
         val out = LinkedHashSet<BookCompanion.MessagePick>()
         for (turn in companion.turns) {
             if (turn.question.trim().isNotEmpty()) out += BookCompanion.MessagePick(turn.id, BookCompanion.MessagePick.Role.Question)
-            if (turn.answer?.notYet == false) out += BookCompanion.MessagePick(turn.id, BookCompanion.MessagePick.Role.Answer)
+            if (turn.answer != null) out += BookCompanion.MessagePick(turn.id, BookCompanion.MessagePick.Role.Answer)
         }
         return out
     }
@@ -174,7 +184,7 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
             is CompanionCommand.Action.Scope -> {
                 slashManualOpen = false
                 slashDismissedFor = null
-                companion.scope = act.scope
+                companion.selectScope(act.scope)
                 draft = TextFieldValue("")
                 if (arg.isNotEmpty() && !companion.busy) {
                     companion.ask(arg, model.companionQuote, scope = act.scope, anchor = model.companionAnchor)
@@ -268,15 +278,277 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                     }
                 }
             }
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                YYSegments(listOf(BookCompanion.Scope.Read to t("仅限已读"), BookCompanion.Scope.Whole to t("全书范围")), companion.scope, { companion.scope = it }, modifier = Modifier.fillMaxWidth())
-                Text(
-                    if (companion.scope == BookCompanion.Scope.Read) readUpTo + t("，按关键词抽少量片段，不涉及后续情节")
-                    else t("全书检索最相关片段（不发整本书），可能含后续剧透"),
-                    fontSize = 12.sp,
-                    color = YY.c.t3,
-                    style = YY.tnum,
-                )
+            val summary = companion.coverageSummary
+            val scopeTitle = when (companion.scope) {
+                BookCompanion.Scope.Read -> summary?.scopeLabel ?: t("仅限已读")
+                BookCompanion.Scope.WholeOnce -> t("这次查全书 · 可能剧透")
+                BookCompanion.Scope.Whole -> t("全书 · 本书总是查全书")
+            }
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box {
+                        Row(
+                            Modifier.height(32.dp)
+                                .background(if (companion.scope.isWhole) YY.c.warn.copy(alpha = 0.12f) else YY.c.inset, CircleShape)
+                                .border(0.5.dp, if (companion.scope.isWhole) YY.c.warn.copy(alpha = 0.35f) else YY.c.line, CircleShape)
+                                .clip(CircleShape)
+                                .clickable { scopeMenuOpen = true }
+                                .padding(horizontal = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                if (companion.scope.isWhole) Icons.book else Icons.bookClosed,
+                                null,
+                                tint = if (companion.scope.isWhole) YY.c.warn else YY.tint.accent,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                scopeTitle,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = YY.c.t1,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(Icons.chevronDown, null, tint = YY.c.t3, modifier = Modifier.size(11.dp))
+                        }
+                        DropdownMenu(expanded = scopeMenuOpen, onDismissRequest = { scopeMenuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(t("仅限已读"), color = YY.c.t1, fontSize = 13.5.sp) },
+                                leadingIcon = {
+                                    Icon(
+                                        if (companion.scope == BookCompanion.Scope.Read) Icons.check else Icons.bookClosed,
+                                        null,
+                                        tint = if (companion.scope == BookCompanion.Scope.Read) YY.tint.accent else YY.c.t2,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                },
+                                onClick = {
+                                    scopeMenuOpen = false
+                                    companion.selectScope(BookCompanion.Scope.Read)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(t("这次查全书（可能剧透）"), color = YY.c.t1, fontSize = 13.5.sp) },
+                                leadingIcon = {
+                                    Icon(
+                                        if (companion.scope == BookCompanion.Scope.WholeOnce) Icons.check else Icons.sparkles,
+                                        null,
+                                        tint = if (companion.scope == BookCompanion.Scope.WholeOnce) YY.c.warn else YY.c.t2,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                },
+                                onClick = {
+                                    scopeMenuOpen = false
+                                    companion.selectScope(BookCompanion.Scope.WholeOnce)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(t("本书总是查全书（可能剧透）"), color = YY.c.t1, fontSize = 13.5.sp) },
+                                leadingIcon = {
+                                    Icon(
+                                        if (companion.scope == BookCompanion.Scope.Whole) Icons.check else Icons.book,
+                                        null,
+                                        tint = if (companion.scope == BookCompanion.Scope.Whole) YY.c.warn else YY.c.t2,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                },
+                                onClick = {
+                                    scopeMenuOpen = false
+                                    companion.selectScope(BookCompanion.Scope.Whole)
+                                },
+                            )
+                            if (companion.scope == BookCompanion.Scope.Read && summary != null && summary.coveredSections > 0u) {
+                                HorizontalDivider(color = YY.c.line)
+                                DropdownMenuItem(
+                                    text = { Text(t("清除已读范围"), color = YY.c.danger, fontSize = 13.5.sp) },
+                                    leadingIcon = {
+                                        Icon(Icons.clockwise, null, tint = YY.c.danger, modifier = Modifier.size(15.dp))
+                                    },
+                                    onClick = {
+                                        scopeMenuOpen = false
+                                        companion.clearReadCoverage()
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    if (companion.strictTextOnly) {
+                        Box(
+                            Modifier.height(26.dp)
+                                .background(YY.tint.accentSoft, CircleShape)
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(t("只据原文"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = YY.tint.accent)
+                        }
+                    }
+
+                    Spacer(Modifier.weight(1f))
+
+                    if (summary != null && summary.sections.isNotEmpty() && !companion.scope.isWhole) {
+                        Text(
+                            if (scopeDetailOpen) t("收起") else t("范围详情"),
+                            fontSize = 12.sp,
+                            color = YY.c.t3,
+                            modifier = Modifier.clickable { scopeDetailOpen = !scopeDetailOpen }.padding(horizontal = 4.dp, vertical = 4.dp),
+                        )
+                    }
+
+                    if (model.companionReturnSpot != null) {
+                        Row(
+                            Modifier.clip(CircleShape)
+                                .clickable { model.returnFromCompanionSource() }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(Icons.undo, null, tint = YY.tint.accent, modifier = Modifier.size(12.dp))
+                            Text(t("返回提问处"), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = YY.tint.accent)
+                        }
+                    }
+                }
+
+                if (scopeDetailOpen && summary != null && summary.sections.isNotEmpty()) {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .background(YY.c.inset, RoundedCornerShape(10.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            t("本机已确认可读区间（共 %lld/%lld 节）：", summary.coveredSections.toLong(), maxOf(1, summary.totalSections.toInt())),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = YY.c.t2,
+                        )
+                        Text(
+                            summary.sections.take(6).joinToString("、") { if (it.full) it.label else "${it.label}（部分）" },
+                            fontSize = 11.5.sp,
+                            color = YY.c.t3,
+                        )
+                    }
+                }
+
+                if (summary != null && summary.hasConflict && !companion.scope.isWhole) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(YY.c.warn.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            t("设备间的阅读范围不同（当前仅开放交集）"),
+                            fontSize = 12.sp,
+                            color = YY.c.t2,
+                            maxLines = 2,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            t("合并范围"),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = YY.tint.accent,
+                            modifier = Modifier.clickable { companion.mergeCoverageBranches("union") }.padding(vertical = 2.dp),
+                        )
+                    }
+                }
+
+                if (summary != null && summary.needsLegacyConfirm && !companion.scope.isWhole) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(YY.tint.accentSoft.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.clockwise, null, tint = YY.tint.accent, modifier = Modifier.size(14.dp))
+                        Text(
+                            t("检测到旧版阅读断点，尚未计入已读范围"),
+                            fontSize = 12.sp,
+                            color = YY.c.t2,
+                            maxLines = 2,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            t("把开头到这里计入已读"),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = YY.tint.accent,
+                            modifier = Modifier.clickable { companion.confirmLegacyReadUpTo() }.padding(vertical = 2.dp),
+                        )
+                    }
+                }
+
+                val preview = companion.previewingSource
+                if (preview != null) {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .background(YY.c.card, RoundedCornerShape(12.dp))
+                            .border(0.7.dp, YY.tint.accent.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.quote, null, tint = YY.tint.accent, modifier = Modifier.size(13.dp))
+                            Text(
+                                preview.sectionLabel ?: preview.page?.let { t("第 %lld 页", it) } ?: t("原文出处"),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = YY.tint.accent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                t("回听这一句"),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = YY.tint.accent,
+                                modifier = Modifier.clickable { companion.replaySourceAudio(preview) }.padding(horizontal = 4.dp),
+                            )
+                            Box(
+                                Modifier.height(26.dp)
+                                    .background(YY.tint.black, CircleShape)
+                                    .clip(CircleShape)
+                                    .clickable { companion.jumpToSource(preview) }
+                                    .padding(horizontal = 11.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(t("到原文"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = YY.tint.onBlack)
+                            }
+                            Box(
+                                Modifier.size(24.dp).clip(CircleShape).clickable { companion.previewingSource = null },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.close, t("关闭"), tint = YY.c.t3, modifier = Modifier.size(13.dp))
+                            }
+                        }
+                        val quoteText = preview.quoteText
+                        if (!quoteText.isNullOrEmpty()) {
+                            Text(
+                                quoteText,
+                                fontFamily = YY.serif,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                                color = YY.c.t1,
+                                maxLines = 5,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
             val list = rememberLazyListState()
             val reduce = YYMotion.isReduceMotion()
@@ -305,10 +577,11 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                             }
                         }
                         val aPick = BookCompanion.MessagePick(turn.id, BookCompanion.MessagePick.Role.Answer)
-                        SelectableMessage(enabled = pickingThought && turn.answer?.notYet == false, selected = aPick in pickedMessages, onToggle = { togglePick(aPick) }) {
+                        SelectableMessage(enabled = pickingThought && turn.answer != null, selected = aPick in pickedMessages, onToggle = { togglePick(aPick) }) {
                             androidx.compose.animation.AnimatedContent(
                                 targetState = when {
                                     turn.answer != null -> 2
+                                    turn.incomplete -> 4
                                     turn.failed != null -> 3
                                     !turn.streaming.isNullOrEmpty() -> 1
                                     else -> 0
@@ -319,9 +592,10 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                                 Reply(
                                     model = model,
                                     turn = turn,
-                                    readUpTo = readUpTo,
                                     pickingThought = pickingThought,
                                     contextExpanded = turn.id in expandedContexts,
+                                    wholeExpanded = turn.id in expandedWholeTurns,
+                                    onExpandWhole = { expandedWholeTurns = expandedWholeTurns + turn.id },
                                     onToggleContext = {
                                         expandedContexts = if (turn.id in expandedContexts) expandedContexts - turn.id else expandedContexts + turn.id
                                     },
@@ -517,18 +791,39 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
 
                         Spacer(Modifier.weight(1f))
 
-                        val ground by androidx.compose.animation.animateColorAsState(if (canSubmit) YY.tint.black else YY.c.inset, YYMotion.quick(), label = "send")
-                        val ink by androidx.compose.animation.animateColorAsState(if (canSubmit) YY.tint.onBlack else YY.c.t3, YYMotion.quick(), label = "sendInk")
-                        Box(
-                            Modifier.size(32.dp)
-                                .clip(CircleShape)
-                                .background(ground, CircleShape)
-                                .clickable(enabled = canSubmit, onClickLabel = t("发送")) { submitDraft() },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.send, t("发送"), tint = ink, modifier = Modifier.size(15.dp))
+                        if (companion.busy) {
+                            Box(
+                                Modifier.size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(YY.c.danger, CircleShape)
+                                    .clickable(onClickLabel = t("停止生成")) { companion.stop() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(Modifier.size(10.dp).background(Color.White, RoundedCornerShape(2.dp)))
+                            }
+                        } else {
+                            val ground by androidx.compose.animation.animateColorAsState(if (canSubmit) YY.tint.black else YY.c.inset, YYMotion.quick(), label = "send")
+                            val ink by androidx.compose.animation.animateColorAsState(if (canSubmit) YY.tint.onBlack else YY.c.t3, YYMotion.quick(), label = "sendInk")
+                            Box(
+                                Modifier.size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(ground, CircleShape)
+                                    .clickable(enabled = canSubmit, onClickLabel = t("发送")) { submitDraft() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.send, t("发送"), tint = ink, modifier = Modifier.size(15.dp))
+                            }
                         }
                     }
+                }
+                if (companion.needsCloudDisclosure) {
+                    Text(
+                        t("首次使用云端模型提示：发送提问时仅会把本次授权范围内检索到的原文片段发往你所选服务商。"),
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = YY.c.t3,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
                 }
             }
         }
@@ -1193,25 +1488,28 @@ private fun SelectableMessage(
 private fun Reply(
     model: ReaderModel,
     turn: BookCompanion.Turn,
-    readUpTo: String,
     pickingThought: Boolean,
     contextExpanded: Boolean,
+    wholeExpanded: Boolean,
+    onExpandWhole: () -> Unit,
     onToggleContext: () -> Unit,
     onStartPicking: () -> Unit,
 ) {
     val companion = model.companion
     val answer = turn.answer
     when {
-        answer != null && answer.notYet -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(t("%@，这件事可能要到后面才写。切换至「全书范围」即可作答，但可能包含后续剧透。", readUpTo), fontSize = 15.sp, lineHeight = 23.sp, color = YY.c.t1)
+        turn.collapsedWhole && !wholeExpanded && answer != null -> {
             Row(
-                Modifier.heightIn(min = 34.dp).background(YY.c.card, CircleShape).border(0.5.dp, YY.c.line, CircleShape).clip(CircleShape).clickable(enabled = !companion.busy) {
-                    companion.ask(turn.question, turn.quote, BookCompanion.Scope.Whole, anchor = turn.anchor, displayQuestion = turn.displayQuestion)
-                }.padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(YY.c.inset, RoundedCornerShape(12.dp))
+                    .clickable(onClick = onExpandWhole)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(t("用全书回答"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
-                Text(t("可能剧透"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = YY.c.warn)
+                Icon(Icons.eyeSlash, null, tint = YY.c.t3, modifier = Modifier.size(13.dp))
+                Text(t("含全书内容 · 已在仅限已读模式折叠（点按查看）"), fontSize = 12.5.sp, color = YY.c.t3)
             }
         }
         answer != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1222,6 +1520,25 @@ private fun Reply(
                 @Suppress("DEPRECATION")
                 ClickableText(text, style = TextStyle(fontSize = 15.sp, lineHeight = 23.sp, color = YY.c.t1)) { offset ->
                     text.getStringAnnotations("cite", offset, offset).firstOrNull()?.item?.toIntOrNull()?.let { n -> answer.sources[n]?.let(companion::show) }
+                }
+            }
+            if (!answer.coverageNote.isNullOrEmpty()) {
+                Text(answer.coverageNote, fontSize = 12.sp, lineHeight = 18.sp, color = YY.c.t3)
+            }
+            if (answer.offerWholeOnce && !pickingThought) {
+                Row(
+                    Modifier.heightIn(min = 32.dp)
+                        .background(YY.c.card, CircleShape)
+                        .border(0.5.dp, YY.c.line, CircleShape)
+                        .clip(CircleShape)
+                        .clickable(enabled = !companion.busy) {
+                            companion.ask(turn.question, turn.quote, BookCompanion.Scope.WholeOnce, anchor = turn.anchor, displayQuestion = turn.displayQuestion)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(t("这次查全书 · 可能剧透"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
                 }
             }
             if (!pickingThought) {
@@ -1236,7 +1553,7 @@ private fun Reply(
                 }
             }
             Text(
-                if (turn.scope == BookCompanion.Scope.Whole) answer.label + t(" · 用了全书") else answer.label,
+                if (turn.scope.isWhole) answer.label + t(" · 用了全书") else answer.label,
                 fontSize = 11.sp,
                 color = YY.c.t3,
                 maxLines = 1,
@@ -1249,19 +1566,62 @@ private fun Reply(
                     expanded = contextExpanded,
                     onToggle = onToggleContext,
                     onJump = { ex ->
-                        companion.show(BookCompanion.Source(ex.section, ex.sentence, ex.page, ex.later))
+                        companion.show(
+                            BookCompanion.Source(
+                                section = ex.section,
+                                sentence = ex.sentence,
+                                page = ex.page,
+                                later = ex.later,
+                                sectionLabel = ex.chapter,
+                                quoteText = ex.text,
+                            ),
+                        )
                     },
                 )
             }
         }
-        turn.failed != null -> Text(turn.failed, fontSize = 13.sp, color = YY.c.danger)
-        !turn.streaming.isNullOrEmpty() -> {
+        turn.incomplete -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!turn.streaming.isNullOrEmpty()) {
+                val preview = cited(turn.streaming, emptyMap(), null, streaming = true)
+                Text(preview, style = TextStyle(fontSize = 15.sp, lineHeight = 23.sp, color = YY.c.t2))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(t("已停止 · 未完成"), fontSize = 12.5.sp, color = YY.c.t3)
+                Text(
+                    t("重试"),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = YY.tint.accent,
+                    modifier = Modifier.clickable(enabled = !companion.busy) { companion.retry(turn.id) }.padding(vertical = 2.dp),
+                )
+            }
+        }
+        turn.failed != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(turn.failed, fontSize = 13.sp, color = YY.c.danger)
+            Box(
+                Modifier.height(30.dp)
+                    .background(YY.c.inset, RoundedCornerShape(9.dp))
+                    .clip(RoundedCornerShape(9.dp))
+                    .clickable(enabled = !companion.busy) { companion.retry(turn.id) }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(t("重试"), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = YY.tint.accent)
+            }
+        }
+        !turn.streaming.isNullOrEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val preview = cited(turn.streaming, emptyMap(), null, streaming = true)
             Text(preview, style = TextStyle(fontSize = 15.sp, lineHeight = 23.sp, color = YY.c.t1))
+            if (!turn.toolStatus.isNullOrEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.5.dp, color = YY.c.t3)
+                    Text(turn.toolStatus, fontSize = 12.sp, color = YY.c.t3)
+                }
+            }
         }
         else -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = YY.c.t3)
-            Text(if (turn.thinking) t("正在思考…") else t("正在翻阅原文…"), fontSize = 13.sp, color = YY.c.t3)
+            Text(turn.toolStatus ?: if (turn.thinking) t("正在思考…") else t("正在生成回答…"), fontSize = 13.sp, color = YY.c.t3)
         }
     }
 }
@@ -1273,21 +1633,15 @@ private fun ContextDisclosure(
     onToggle: () -> Unit,
     onJump: (BookCompanion.SentExcerpt) -> Unit,
 ) {
-    val isCache = context.fromLocalCache
-    val summary = if (isCache) {
-        if (context.excerptCount > 0) t("本地缓存 · 0 token（原参考 %lld 段）", context.excerptCount)
-        else t("本地缓存 · 0 token")
-    } else {
-        val estSuffix = if (context.estimated) t(" 估") else ""
-        t(
-            "参考 %lld 段（%lld 字）· %@↑ %@↓%@",
-            context.excerptCount,
-            context.excerptChars,
-            CompanionUsage.formatCount(context.totalInputTokens),
-            CompanionUsage.formatCount(context.outputTokens),
-            estSuffix,
-        )
-    }
+    val estSuffix = if (context.estimated) t(" 估") else ""
+    val summary = t(
+        "参考 %lld 段（%lld 字）· %@↑ %@↓%@",
+        context.excerptCount,
+        context.excerptChars,
+        CompanionUsage.formatCount(context.totalInputTokens),
+        CompanionUsage.formatCount(context.outputTokens),
+        estSuffix,
+    )
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             Modifier.height(26.dp)
@@ -1299,30 +1653,33 @@ private fun ContextDisclosure(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Icon(
-                if (isCache) Icons.sparkle else Icons.docSearch,
+                Icons.docSearch,
                 null,
-                tint = if (isCache) YY.c.ok else YY.c.t3,
+                tint = YY.c.t3,
                 modifier = Modifier.size(11.dp),
             )
             Text(
                 summary,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
-                color = if (isCache) YY.c.ok else YY.c.t3,
+                color = YY.c.t3,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = YY.tnum,
             )
-            Text(if (expanded) "▴" else "▾", fontSize = 10.sp, color = if (isCache) YY.c.ok else YY.c.t3)
+            Text(if (expanded) "▴" else "▾", fontSize = 10.sp, color = YY.c.t3)
         }
         if (expanded) {
             val parts = buildList {
-                add(if (context.scope == "whole") t("全书范围") else t("仅限已读（防剧透）"))
+                add(if (context.scope == "whole") t("全书范围") else if (context.scope == "read") t("仅限已读（防剧透）") else context.scope)
+                if (!context.coveredRanges.isNullOrEmpty()) add(context.coveredRanges)
+                if ((context.toolCallsUsed ?: 0) > 0) add(t("调用工具 %lld 次", context.toolCallsUsed ?: 0))
+                if (context.strictTextOnly) add(t("只据原文"))
                 if (context.excerptCount > 0) add(t("原文 %lld 段 / %lld 字", context.excerptCount, context.excerptChars))
                 if (context.quoteChars > 0) add(t("选文 %lld 字", context.quoteChars))
                 if (context.historyTurns > 0) add(t("对话历史 %lld 轮", context.historyTurns))
                 if (context.hasGlobalPrompt) add(t("已附全局 Prompt"))
-                if (!isCache && context.cachedTokens > 0) add(t("提示词缓存命中 %@", CompanionUsage.formatCount(context.cachedTokens)))
+                if (context.cachedTokens > 0) add(t("提示词缓存命中 %@", CompanionUsage.formatCount(context.cachedTokens)))
             }
             Column(
                 Modifier.fillMaxWidth()

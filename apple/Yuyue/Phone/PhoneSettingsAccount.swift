@@ -639,7 +639,7 @@ struct PhoneStorage: View {
                     Spacer(minLength: 0)
                     Button("清理") {
                         confirming = YYConfirm(title: String(localized: "清理书伴问答缓存？"),
-                                               message: String(localized: "清理后，相同问题或前情回顾将重新请求模型。"),
+                                               message: String(localized: "将清理此设备保存的书伴问答缓存。"),
                                                button: String(localized: "清理")) {
                             try? FileManager.default.removeItem(at: companionDir)
                             measureCompanion()

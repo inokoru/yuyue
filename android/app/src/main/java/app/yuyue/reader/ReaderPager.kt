@@ -70,6 +70,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         fun markDragging(dragging: Boolean, id: String) {}
         /** Active highlight boundary was dragged or expanded to sentence. */
         fun markRange(m: ReaderMessage) {}
+        /** Conservative visible text ranges reported by the active reading viewport after settling. */
+        fun visibleSpans(spans: List<uniffi.yuyue_core.TextSpan>, section: Int) {}
     }
 
     var listener: Listener? = null
@@ -1757,6 +1759,21 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 val dy = m.deltaY ?: return
                 handleContinuousEdge(forward = dy > 0, carry = m.offset ?: 0)
             }
+            "visibleTextRanges" -> if (page === current && m.confirmed) {
+                val sec = m.section ?: return
+                val lg = m.layoutGeneration ?: return
+                if (sec == page.section && lg >= page.layoutGeneration && m.spans.isNotEmpty()) {
+                    val converted = m.spans.mapNotNull { sp ->
+                        if (sp.start.s < 0 || sp.start.o < 0 || sp.end.s < 0 || sp.end.o < 0) null
+                        else uniffi.yuyue_core.TextSpan(
+                            section = sec.toUInt(),
+                            start = uniffi.yuyue_core.TextPoint(sp.start.s.toUInt(), sp.start.o.toUInt()),
+                            end = uniffi.yuyue_core.TextPoint(sp.end.s.toUInt(), sp.end.o.toUInt()),
+                        )
+                    }
+                    if (converted.isNotEmpty()) listener?.visibleSpans(converted, sec)
+                }
+            }
         }
     }
 
@@ -1885,16 +1902,32 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         page.call("yy.setMarks($list)")
     }
 
-    /** 书伴's 出处: one sentence washed in the accent until something else is pointed at. */
+    /** 书伴's 出处: exact span or fallback sentence washed in the accent until cleared. */
     private var source: Position? = null
+    private var sourceSpan: uniffi.yuyue_core.TextSpan? = null
 
     fun setSource(p: Position?) {
+        sourceSpan = null
         source = p
         invalidateCurlCache()
         slots.forEach(::sendSource)
     }
 
+    fun setSourceSpan(span: uniffi.yuyue_core.TextSpan?) {
+        sourceSpan = span
+        source = span?.let { Position(it.section, it.start.sentence) }
+        invalidateCurlCache()
+        slots.forEach(::sendSource)
+    }
+
     private fun sendSource(page: SectionPage) {
+        val sp = sourceSpan
+        if (sp != null && page.section == sp.section.toInt()) {
+            val a = "{s:${sp.start.sentence},o:${sp.start.offset}}"
+            val b = "{s:${sp.end.sentence},o:${sp.end.offset}}"
+            page.call("yy.setSourceSpan($a, $b)")
+            return
+        }
         val s = source
         if (s == null || page.section != s.section.toInt()) return page.call("yy.setSource(null)")
         page.call("yy.setSource(${s.sentence})")

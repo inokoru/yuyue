@@ -3,6 +3,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.System;
 using Windows.UI;
@@ -10,6 +11,7 @@ using Yuyue.Core;
 using Yuyue.Design;
 using Yuyue.Reader;
 using Yuyue.Speech;
+using Yuyue.UI.Controls;
 using Yuyue.UI.Shell;
 
 namespace Yuyue.UI.Reader;
@@ -49,6 +51,17 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private int? _pendingContinuousCarry;
     private long _sectionNavigation;
     private string? _pendingSearchHighlight;
+    private TextSpan? _pendingSourceSpan;
+    private readonly List<TextSpan> _pendingReadSpans = [];
+    private readonly List<TextSpan> _deferredReadSpans = [];
+    private string? _textRevisionDigest;
+    private int _textRevisionEpoch;
+    private Task? _revisionWarmTask;
+    private Task _pendingFlushTask = Task.CompletedTask;
+    private Position? _pendingCoverageReturn;
+    private string? _pendingReadGeneration;
+    private Position? _companionReturnSpot;
+    private Position? _lastHeardSpot;
     private bool _autoListenOnReady;
     private bool _isFullScreen;
     private bool _disposed;
@@ -65,6 +78,25 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private double _rightPaneWidth = 328;
     private readonly HashSet<string> _expandedNoteIds = new();
 
+    // Book Companion Floating / Sidebar display mode, drag-dock, and 8-direction resize state
+    private CompanionDisplayMode _companionMode = CompanionDisplayMode.Sidebar;
+    private CompanionRect _companionFloatRect = new(0, 0, CompanionDeckGeometry.DefaultFloatWidth, CompanionDeckGeometry.DefaultFloatHeight);
+    private bool _companionFloatRectInitialized;
+    private bool _companionDragging;
+    private bool _companionDragMoved;
+    private bool _companionDragFromSidebar;
+    private bool _companionLeftDockZone;
+    private bool _companionDockArmed;
+    private uint _companionDragPointerId;
+    private double _companionDragStartX;
+    private double _companionDragStartY;
+    private CompanionRect _companionDragStartRect;
+    private CompanionHeaderDragStrip? _companionActiveDragStrip;
+    private long _lastCompanionHeaderClickTick;
+    private double _lastCompanionHeaderClickX;
+    private double _lastCompanionHeaderClickY;
+    private CompanionRect _companionResizeStartRect;
+
     // Navigation history stack (Alt+←/→ & mouse XButton1/XButton2) + macOS ReturnPill
     private readonly Stack<(uint Section, int Sentence)> _backStack = new();
     private readonly Stack<(uint Section, int Sentence)> _forwardStack = new();
@@ -80,8 +112,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private BubbleLine[] _sectionBubbles = [];
     private long? _previousOpenedAtMs;
     private bool _finishedPrompted;
-    private (uint Section, int Sentence, int DaysAway, long LastReadMs)? _pendingRecapOffer;
-    private RecapDto? _readyRecap;
+    private Position? _recapPosition;
     private CancellationTokenSource? _translateCts;
     private CancellationTokenSource? _sentenceTransCts;
     private bool _dictFullExpanded;
@@ -159,6 +190,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         L10n.Skip(InfoPopupBody);
         L10n.Skip(ListenOnlyTitle);
         L10n.Skip(TtsLiveSentenceText);
+        L10n.Skip(CompanionSizeBadgeText);
 
         _detail = _library.GetBookDetail(bookId);
         _previousOpenedAtMs = _detail.Summary.OpenedAt;
@@ -166,6 +198,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         try { _bubblesOn = _library.Core.BookBubbles(_bookId); } catch { _bubblesOn = false; }
         try { _dramaModeOn = _library.Core.DramaEnabled(_bookId); } catch { _dramaModeOn = false; }
         try { _isTextVersion = _library.Core.AudiobookIsTextVersion(_bookId); } catch { _isTextVersion = false; }
+        LoadCompanionBookState();
         if (_library.Prefs.BookTranslateModes.TryGetValue(_bookId, out var savedMode) && savedMode is "bilingual" or "only")
         {
             _translationsActive = true;
@@ -177,7 +210,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         _settings = perBook ?? _library.GetReaderSettings();
 
         _leftPaneWidth = Math.Clamp(_library.Prefs.ReaderLeftPaneWidth, 210, 400);
-        _rightPaneWidth = Math.Clamp(_library.Prefs.ReaderPanelWidth, 260, 480);
+        _rightPaneWidth = Math.Clamp(_library.Prefs.ReaderPanelWidth, CompanionDeckGeometry.MinSidebarWidth, CompanionDeckGeometry.MaxSidebarWidth);
+        _companionMode = CompanionDeckGeometry.ParseMode(_library.Prefs.CompanionDisplayMode);
 
         if (_isSecondarySplitPane)
         {
@@ -236,7 +270,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         };
         RightSplitter.DragDelta += dx =>
         {
-            _rightPaneWidth = Math.Clamp(_rightPaneWidth - dx, 250, 500);
+            _rightPaneWidth = CompanionDeckGeometry.ClampSidebarWidth(_rightPaneWidth - dx, WorkspaceGrid.ActualWidth);
             RightPaneCol.Width = new GridLength(_rightPaneWidth);
         };
         RightSplitter.DragCompleted += () =>
@@ -245,6 +279,14 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             _library.SavePrefs();
             PushGeometryToReader();
         };
+
+        WorkspaceGrid.SizeChanged += WorkspaceGrid_SizeChanged;
+        WorkspaceGrid.PointerMoved += WorkspaceGrid_PointerMoved;
+        WorkspaceGrid.PointerReleased += WorkspaceGrid_PointerReleased;
+        WorkspaceGrid.PointerCanceled += WorkspaceGrid_PointerReleased;
+        WorkspaceGrid.PointerCaptureLost += WorkspaceGrid_PointerCaptureLost;
+        ThemeHelper.ApplyElevation(CompanionFloatCard, BookStage, 28f);
+        InitCompanionResizeHandles();
 
         BuildSleepTimerFlyout();
 
@@ -391,6 +433,13 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private void ApplyOpenBookScript(Script? nowScript)
     {
         _appliedScript = nowScript;
+        Interlocked.Increment(ref _textRevisionEpoch);
+        _revisionWarmTask = null;
+        _deferredReadSpans.Clear();
+        _pendingReadSpans.Clear();
+        _pendingReadGeneration = null;
+        _textRevisionDigest = null;
+        _lastHeardSpot = null;
         try { _detail = _library.GetBookDetail(_bookId); } catch { }
         DramaSynthService.InvalidateCast(_bookId);
         _audio.SetMetadata(_detail.Summary.Title, ResolveCurrentChapterTitle(), _detail.Summary.CoverPath);
@@ -503,6 +552,18 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         LeftPaneHost.Background = new SolidColorBrush(Colors.Transparent);
         RightPaneHost.Background = ThemeHelper.Brush(sidePaneBg);
         RightPaneHost.BorderBrush = ThemeHelper.Brush(line);
+        var compPal = ThemeHelper.Palette(pDark);
+        var compTint = ThemeHelper.TintColors(_library.Prefs.Tint, pDark);
+        CompanionFloatCard.Background = ThemeHelper.Brush(sidePaneBg);
+        CompanionFloatCard.BorderBrush = ThemeHelper.Brush(pDark ? Color.FromArgb(255, 68, 64, 59) : line);
+        CompanionDockGhost.Background = ThemeHelper.Brush(Color.FromArgb(pDark ? (byte)42 : (byte)32, compTint.Accent.R, compTint.Accent.G, compTint.Accent.B));
+        CompanionDockGhost.BorderBrush = ThemeHelper.Brush(compTint.Accent);
+        CompanionDockGhostPill.Background = ThemeHelper.Brush(compPal.Card);
+        CompanionDockGhostPill.BorderBrush = ThemeHelper.Brush(compTint.Edge);
+        CompanionDockGhostLabel.Foreground = ThemeHelper.Brush(compTint.Accent);
+        CompanionSizeBadge.Background = ThemeHelper.Brush(compPal.Card);
+        CompanionSizeBadge.BorderBrush = ThemeHelper.Brush(compPal.Line);
+        CompanionSizeBadgeText.Foreground = ThemeHelper.Brush(compPal.T2);
         ListenOnlyCover.Background = ThemeHelper.Brush(bg);
         UpdateWorkspaceFrame();
 
@@ -598,20 +659,308 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         return stageW >= 820 ? (byte)2 : (byte)1;
     }
 
+    private bool IsCompanionFloatingActive =>
+        _rightPaneOpen && _rightPaneTab == "companion" && _companionMode == CompanionDisplayMode.Floating;
+
+    private void InitCompanionResizeHandles()
+    {
+        (CompanionResizeHandle Handle, CompanionResizeEdge Edge)[] handles =
+        [
+            (CompanionResizeN, CompanionResizeEdge.North),
+            (CompanionResizeS, CompanionResizeEdge.South),
+            (CompanionResizeW, CompanionResizeEdge.West),
+            (CompanionResizeE, CompanionResizeEdge.East),
+            (CompanionResizeNW, CompanionResizeEdge.NorthWest),
+            (CompanionResizeNE, CompanionResizeEdge.NorthEast),
+            (CompanionResizeSW, CompanionResizeEdge.SouthWest),
+            (CompanionResizeSE, CompanionResizeEdge.SouthEast),
+        ];
+
+        foreach (var (handle, edge) in handles)
+        {
+            handle.Edge = edge;
+            handle.ResizeStarted += _ =>
+            {
+                EnsureCompanionFloatRect();
+                _companionResizeStartRect = _companionFloatRect;
+                CompanionSizeBadgeText.Text = $"{(int)_companionFloatRect.Width} × {(int)_companionFloatRect.Height}";
+                CompanionSizeBadge.Visibility = Visibility.Visible;
+            };
+            handle.ResizeDelta += (resizeEdge, dx, dy) =>
+            {
+                double stageW = WorkspaceGrid.ActualWidth;
+                double stageH = WorkspaceGrid.ActualHeight;
+                _companionFloatRect = CompanionDeckGeometry.ApplyResize(_companionResizeStartRect, resizeEdge, dx, dy, stageW, stageH);
+                ApplyCompanionFloatGeometry();
+                CompanionSizeBadgeText.Text = $"{(int)_companionFloatRect.Width} × {(int)_companionFloatRect.Height}";
+            };
+            handle.ResizeCompleted += _ =>
+            {
+                CompanionSizeBadge.Visibility = Visibility.Collapsed;
+                SaveCompanionFloatPrefs();
+            };
+            handle.ResetDoubleTapped += () =>
+            {
+                double stageW = WorkspaceGrid.ActualWidth;
+                double stageH = WorkspaceGrid.ActualHeight;
+                _companionFloatRect = CompanionDeckGeometry.DefaultFloatingRect(stageW, stageH);
+                _companionFloatRectInitialized = true;
+                ApplyCompanionFloatGeometry();
+                SaveCompanionFloatPrefs();
+            };
+        }
+    }
+
+    private void EnsureCompanionFloatRect()
+    {
+        double stageW = WorkspaceGrid.ActualWidth;
+        double stageH = WorkspaceGrid.ActualHeight;
+        if (stageW <= 1 || stageH <= 1)
+        {
+            double w = _library.Prefs.CompanionFloatWidth is > 0 ? _library.Prefs.CompanionFloatWidth : CompanionDeckGeometry.DefaultFloatWidth;
+            double h = _library.Prefs.CompanionFloatHeight is > 0 ? _library.Prefs.CompanionFloatHeight : CompanionDeckGeometry.DefaultFloatHeight;
+            _companionFloatRect = new CompanionRect(
+                _library.Prefs.CompanionFloatX ?? CompanionDeckGeometry.EdgeMargin,
+                _library.Prefs.CompanionFloatY ?? CompanionDeckGeometry.EdgeMargin,
+                w,
+                h);
+            return;
+        }
+
+        if (!_companionFloatRectInitialized)
+        {
+            _companionFloatRect = CompanionDeckGeometry.DefaultFloatingRect(
+                stageW,
+                stageH,
+                _library.Prefs.CompanionFloatWidth,
+                _library.Prefs.CompanionFloatHeight,
+                _library.Prefs.CompanionFloatX,
+                _library.Prefs.CompanionFloatY);
+            _companionFloatRectInitialized = true;
+        }
+        else
+        {
+            _companionFloatRect = CompanionDeckGeometry.ClampFloatingRect(_companionFloatRect, stageW, stageH);
+        }
+    }
+
+    private void ApplyCompanionFloatGeometry()
+    {
+        CompanionFloatHost.Width = _companionFloatRect.Width;
+        CompanionFloatHost.Height = _companionFloatRect.Height;
+        CompanionFloatHost.Margin = new Thickness(_companionFloatRect.X, _companionFloatRect.Y, 0, 0);
+    }
+
+    private void SaveCompanionFloatPrefs()
+    {
+        _library.Prefs.CompanionFloatWidth = _companionFloatRect.Width;
+        _library.Prefs.CompanionFloatHeight = _companionFloatRect.Height;
+        _library.Prefs.CompanionFloatX = _companionFloatRect.X;
+        _library.Prefs.CompanionFloatY = _companionFloatRect.Y;
+        _library.SavePrefs();
+    }
+
+    private void SetCompanionDisplayMode(CompanionDisplayMode mode, bool save = true)
+    {
+        if (_companionMode == mode && _rightPaneOpen && _rightPaneTab == "companion") return;
+        _companionMode = mode;
+        if (save)
+        {
+            _library.Prefs.CompanionDisplayMode = CompanionDeckGeometry.ModeKey(mode);
+            _library.SavePrefs();
+        }
+        ApplyDockedPanesLayout();
+    }
+
+    private void ToggleCompanionDisplayMode()
+    {
+        SetCompanionDisplayMode(_companionMode == CompanionDisplayMode.Floating
+            ? CompanionDisplayMode.Sidebar
+            : CompanionDisplayMode.Floating);
+    }
+
+    private void BeginCompanionHeaderDrag(CompanionHeaderDragStrip strip, PointerRoutedEventArgs e)
+    {
+        if (!_rightPaneOpen || _rightPaneTab != "companion") return;
+        var pt = e.GetCurrentPoint(WorkspaceGrid).Position;
+        long now = Environment.TickCount64;
+        double clickDx = pt.X - _lastCompanionHeaderClickX;
+        double clickDy = pt.Y - _lastCompanionHeaderClickY;
+        if (now - _lastCompanionHeaderClickTick <= 400
+            && Math.Sqrt(clickDx * clickDx + clickDy * clickDy) <= 6)
+        {
+            _lastCompanionHeaderClickTick = 0;
+            e.Handled = true;
+            ToggleCompanionDisplayMode();
+            return;
+        }
+
+        _lastCompanionHeaderClickTick = now;
+        _lastCompanionHeaderClickX = pt.X;
+        _lastCompanionHeaderClickY = pt.Y;
+
+        _companionDragging = true;
+        _companionDragMoved = false;
+        _companionDragFromSidebar = _companionMode == CompanionDisplayMode.Sidebar;
+        _companionLeftDockZone = !_companionDragFromSidebar;
+        _companionDockArmed = false;
+        _companionDragPointerId = e.Pointer.PointerId;
+        _companionDragStartX = pt.X;
+        _companionDragStartY = pt.Y;
+        EnsureCompanionFloatRect();
+        _companionDragStartRect = _companionFloatRect;
+        _companionActiveDragStrip = strip;
+        WorkspaceGrid.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void WorkspaceGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (IsCompanionFloatingActive)
+        {
+            EnsureCompanionFloatRect();
+            ApplyCompanionFloatGeometry();
+        }
+    }
+
+    private void WorkspaceGrid_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_companionDragging || e.Pointer.PointerId != _companionDragPointerId) return;
+        var pt = e.GetCurrentPoint(WorkspaceGrid).Position;
+        double stageW = WorkspaceGrid.ActualWidth;
+        double stageH = WorkspaceGrid.ActualHeight;
+
+        if (_companionDragFromSidebar)
+        {
+            if (!CompanionDeckGeometry.ShouldUndockOnDrag(pt.X - _companionDragStartX, pt.Y - _companionDragStartY))
+                return;
+
+            _companionDragFromSidebar = false;
+            _companionDragMoved = true;
+            _lastCompanionHeaderClickTick = 0;
+            EnsureCompanionFloatRect();
+            double w = _companionFloatRect.Width;
+            double h = _companionFloatRect.Height;
+            _companionFloatRect = CompanionDeckGeometry.ClampFloatingRect(
+                new CompanionRect(pt.X - w * 0.5, pt.Y - 22, w, h),
+                stageW,
+                stageH);
+            _companionFloatRectInitialized = true;
+            _companionDragStartRect = _companionFloatRect;
+            _companionDragStartX = pt.X;
+            _companionDragStartY = pt.Y;
+            _companionMode = CompanionDisplayMode.Floating;
+            _library.Prefs.CompanionDisplayMode = CompanionDeckGeometry.ModeKey(_companionMode);
+            _library.SavePrefs();
+            ApplyDockedPanesLayout();
+            e.Handled = true;
+            return;
+        }
+
+        double dx = pt.X - _companionDragStartX;
+        double dy = pt.Y - _companionDragStartY;
+        if (!_companionDragMoved && Math.Sqrt(dx * dx + dy * dy) < 2) return;
+        if (!_companionDragMoved)
+        {
+            _companionDragMoved = true;
+            _lastCompanionHeaderClickTick = 0;
+            _companionActiveDragStrip?.SetDraggingCursor(true);
+        }
+
+        _companionFloatRect = CompanionDeckGeometry.ClampFloatingRect(
+            new CompanionRect(_companionDragStartRect.X + dx, _companionDragStartRect.Y + dy, _companionDragStartRect.Width, _companionDragStartRect.Height),
+            stageW,
+            stageH);
+        ApplyCompanionFloatGeometry();
+
+        if (!_companionLeftDockZone && pt.X < stageW - CompanionDeckGeometry.DockThreshold - 16)
+            _companionLeftDockZone = true;
+
+        bool armDock = _companionLeftDockZone && CompanionDeckGeometry.ShouldArmRightEdgeDock(pt.X, stageW);
+        if (armDock != _companionDockArmed)
+        {
+            _companionDockArmed = armDock;
+            CompanionDockGhost.Width = CompanionDeckGeometry.ClampSidebarWidth(_rightPaneWidth, stageW);
+            CompanionDockGhost.Visibility = armDock ? Visibility.Visible : Visibility.Collapsed;
+        }
+        e.Handled = true;
+    }
+
+    private void FinishCompanionHeaderDrag(Pointer? pointer)
+    {
+        if (!_companionDragging) return;
+        _companionDragging = false;
+        _companionActiveDragStrip?.SetDraggingCursor(false);
+        _companionActiveDragStrip = null;
+        if (pointer is not null)
+        {
+            try { WorkspaceGrid.ReleasePointerCapture(pointer); } catch { }
+        }
+        bool shouldDock = _companionDockArmed;
+        _companionDockArmed = false;
+        CompanionDockGhost.Visibility = Visibility.Collapsed;
+
+        if (shouldDock)
+        {
+            SetCompanionDisplayMode(CompanionDisplayMode.Sidebar);
+        }
+        else if (_companionDragMoved && _companionMode == CompanionDisplayMode.Floating)
+        {
+            SaveCompanionFloatPrefs();
+        }
+        _companionDragMoved = false;
+        _companionDragFromSidebar = false;
+    }
+
+    private void WorkspaceGrid_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_companionDragging || e.Pointer.PointerId != _companionDragPointerId) return;
+        FinishCompanionHeaderDrag(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void WorkspaceGrid_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        FinishCompanionHeaderDrag(null);
+    }
+
     private void ApplyDockedPanesLayout()
     {
         LeftPaneHost.Visibility = _leftPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         LeftSplitter.Visibility = _leftPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         LeftPaneCol.Width = _leftPaneOpen ? new GridLength(_leftPaneWidth) : new GridLength(0);
 
-        RightPaneHost.Visibility = _rightPaneOpen ? Visibility.Visible : Visibility.Collapsed;
-        RightSplitter.Visibility = _rightPaneOpen ? Visibility.Visible : Visibility.Collapsed;
-        RightPaneCol.Width = _rightPaneOpen ? new GridLength(_rightPaneWidth) : new GridLength(0);
-        RightSplitterCol.Width = _rightPaneOpen ? new GridLength(6) : new GridLength(0);
+        bool companionFloating = IsCompanionFloatingActive;
+        bool rightDockedVisible = _rightPaneOpen && !companionFloating;
+
+        RightPaneHost.Visibility = rightDockedVisible ? Visibility.Visible : Visibility.Collapsed;
+        RightSplitter.Visibility = rightDockedVisible ? Visibility.Visible : Visibility.Collapsed;
+        RightPaneCol.Width = rightDockedVisible ? new GridLength(_rightPaneWidth) : new GridLength(0);
+        RightSplitterCol.Width = rightDockedVisible ? new GridLength(6) : new GridLength(0);
+
+        CompanionFloatHost.Visibility = companionFloating ? Visibility.Visible : Visibility.Collapsed;
+        if (companionFloating)
+        {
+            EnsureCompanionFloatRect();
+            ApplyCompanionFloatGeometry();
+        }
+        else
+        {
+            CompanionDockGhost.Visibility = Visibility.Collapsed;
+            CompanionSizeBadge.Visibility = Visibility.Collapsed;
+        }
 
         UpdateWorkspaceFrame();
         if (_leftPaneOpen) RenderLeftPane();
-        if (_rightPaneOpen) RenderRightPane();
+        if (_rightPaneOpen)
+        {
+            RenderRightPane();
+        }
+        else
+        {
+            RightPaneBody.Children.Clear();
+            CompanionFloatBody.Children.Clear();
+        }
         ApplyPaperAndChrome();
         PushGeometryToReader();
     }
@@ -644,6 +993,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     {
         _rightPaneTab = tab;
         _rightPaneOpen = true;
+        if (tab == "companion") RefreshCompanionCoverageSummary();
         ApplyDockedPanesLayout();
     }
 
@@ -729,6 +1079,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     public void JumpTo(uint section, int sentence, bool recordHistory = true)
     {
+        _pendingCoverageReturn = null;
         if (recordHistory)
         {
             PushHistoryPoint();
@@ -918,6 +1269,11 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             if (key == VirtualKey.I && !shift)
             {
                 OpenBookInfo();
+                return true;
+            }
+            if (key == VirtualKey.J && !shift)
+            {
+                ToggleRightPaneTab("companion");
                 return true;
             }
             if (key == (VirtualKey)219) // Ctrl+[
@@ -1179,7 +1535,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                 {
                     _ = global::Yuyue.Audiobook.AlignCheckAndPolishService.ShowTextPolishDialogAsync(xr, _library, _bookId, () =>
                     {
-                        if (!_disposed) LoadSection(_currentSection);
+                        if (!_disposed) LoadSection(_currentSection, forceReload: true, syncAudio: true);
                     });
                 }
             }, seconds: 7);
@@ -1252,29 +1608,10 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             int curSent = CurrentReadingSentence();
             if (daysAway >= 1 && (_currentSection > _detail.Start || curSent > 20))
             {
-                uint snapSec = _currentSection;
-                int snapSent = curSent;
-                _pendingRecapOffer = (snapSec, snapSent, daysAway, lms);
-                _readyRecap = ReaderRecapAndSleepHelper.TryGetCachedRecap(_library, _bookId, snapSec, snapSent, daysAway);
+                _recapPosition = new Position(_currentSection, (uint)Math.Max(0, curSent));
                 RecapTopPillLabel.Text = L10n.T($"前情提要 · {daysAway}天前");
                 RecapTopPillBtn.Visibility = Visibility.Visible;
                 ApplyPaperAndChrome();
-
-                if (_readyRecap is null && !_library.Companion.IsCurrentProviderPaidCloud)
-                {
-                    _ = Task.Run(async () =>
-                    {
-                        var pre = await ReaderRecapAndSleepHelper.TryLoadOrGenerateRecapAsync(
-                            _library, _bookId, _detail, lms, snapSec, snapSent, manual: false);
-                        if (pre is not null && !_disposed)
-                        {
-                            DispatcherQueue.TryEnqueue(() =>
-                            {
-                                if (!_disposed) _readyRecap = pre;
-                            });
-                        }
-                    });
-                }
             }
         }
     }
@@ -1343,52 +1680,18 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     private async void RecapTopPill_Click(object sender, RoutedEventArgs e)
     {
-        if (_readyRecap is { } ready)
-        {
-            PresentRecapFlyout(RecapTopPillBtn, ready, manualOpened: false);
-            return;
-        }
-        await ShowRecapDialogAsync(anchor: RecapTopPillBtn);
+        await ShowRecapDialogAsync(_recapPosition);
     }
 
-    private void PresentRecapFlyout(FrameworkElement anchor, RecapDto recap, bool manualOpened)
+    private async Task ShowRecapDialogAsync(Position? position = null)
     {
-        bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
-        var p = ThemeHelper.Palette(dark);
-        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
-        Flyout? flyRef = null;
-        var card = ReaderRecapAndSleepHelper.BuildRecapCard(recap, p, tc, manualOpened, onDone: () => flyRef?.Hide());
-        card.Width = 390;
-        card.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
-        ThemeHelper.ApplyControlThemeResources(card.Resources, dark, _library.Prefs.Tint);
-        flyRef = new Flyout
-        {
-            FlyoutPresenterStyle = (Style)Application.Current.Resources["YYFloatFlyoutPresenterStyle"],
-            Content = new ScrollViewer { MaxHeight = 520, Content = card },
-        };
-        flyRef.ShowAt(anchor);
-    }
-
-    private async Task ShowRecapDialogAsync(FrameworkElement? anchor = null)
-    {
-        if (!_library.Companion.IsConfigured)
-        {
-            ShowReaderAlert("前情提要需要先在「设置 · 书伴」里配好模型", "去设置", () => _ownerWindow.ShowSettings("companion"), seconds: 6);
-            return;
-        }
-        ShowReaderAlert("正在为你整理截至当前页的不剧透前情提要…", seconds: 8);
-        int curSent = CurrentReadingSentence();
-        long? lastMs = _pendingRecapOffer?.LastReadMs ?? _previousOpenedAtMs;
-        var recap = await ReaderRecapAndSleepHelper.TryLoadOrGenerateRecapAsync(_library, _bookId, _detail, lastMs, _currentSection, curSent, manual: true);
-        if (_disposed) return;
-        if (recap is null)
-        {
-            ShowReaderAlert("暂时无法生成前情提要，请稍后重试");
-            return;
-        }
-        _readyRecap = recap;
-        var target = anchor ?? (RecapTopPillBtn.Visibility == Visibility.Visible ? (FrameworkElement)RecapTopPillBtn : MoreBtn);
-        PresentRecapFlyout(target, recap, manualOpened: true);
+        OpenRightPane("companion");
+        if (_companionBusy) return;
+        RecapTopPillBtn.Visibility = Visibility.Collapsed;
+        await SendCompanionQuestionAsync(
+            L10n.Tr("帮我回顾一下目前为止发生了什么？", "Catch me up on what I read before this point."), displayQuestion: L10n.Tr("前情提要", "Reading recap"),
+            scopeOverride: CompanionClient.CompanionUserScope.Read, actionKind: "recap",
+            referencedBooksOverride: [], readingPosition: position);
     }
 
     // Complete Fluent 2 Typography & Paper Flyout (stays open while tweaking paper/font/layout, 1:1 macOS)
@@ -2191,8 +2494,11 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         if (_disposed) return;
         _timeTracker.Stop();
         _alertTimer?.Stop();
+        _companionUndoTimer?.Stop();
         try { _translateCts?.Cancel(); _translateCts?.Dispose(); } catch { }
         try { _sentenceTransCts?.Cancel(); _sentenceTransCts?.Dispose(); } catch { }
+        CancelCompanionTurn();
+        FlushReadCoverage();
         FlushReadingTime(includePartial: true);
         SaveCurrentProgress();
         _disposed = true;

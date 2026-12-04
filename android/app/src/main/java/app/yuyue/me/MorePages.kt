@@ -334,7 +334,7 @@ fun StoragePage(library: Library) {
                 File(f.parentFile, ".${f.name}.part").delete()
                 version++
             }) { asking = null }
-            "companion" -> ConfirmDialog(t("清理书伴问答缓存？"), t("清理后，相同问题或前情回顾将重新请求模型。"), t("清理"),
+            "companion" -> ConfirmDialog(t("清理书伴问答缓存？"), t("将清理此设备保存的书伴问答缓存。"), t("清理"),
                 { File(library.dataDir, "companion").deleteRecursively(); version++ }) { asking = null }
         }
         if (u != null && u.books.isNotEmpty()) {

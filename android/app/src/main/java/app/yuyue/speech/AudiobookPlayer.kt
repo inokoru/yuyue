@@ -26,6 +26,7 @@ import uniffi.yuyue_core.Position
 import uniffi.yuyue_core.ExtraPlace
 import uniffi.yuyue_core.ExtraSpan
 import uniffi.yuyue_core.SkipSettings
+import uniffi.yuyue_core.SyncRow
 import uniffi.yuyue_core.SyncBy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -137,6 +138,8 @@ class AudiobookPlayer(private val context: Context, private val library: Library
     private var eq: android.media.audiofx.Equalizer? = null
     private var boost: android.media.audiofx.LoudnessEnhancer? = null
     private var dynamics: android.media.audiofx.DynamicsProcessing? = null
+    private var heardCoverage = AlignedPlaybackCoverage(emptyList())
+    private var heardBookID: String? = null
 
     private val exo: ExoPlayer = ExoPlayer.Builder(context)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
@@ -164,6 +167,17 @@ class AudiobookPlayer(private val context: Context, private val library: Library
     }
 
     private val listener = object : androidx.media3.common.Player.Listener {
+        override fun onPositionDiscontinuity(
+            oldPosition: androidx.media3.common.Player.PositionInfo,
+            newPosition: androidx.media3.common.Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason != androidx.media3.common.Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
+                heardCoverage.reset()
+                readTime()
+            }
+        }
+
         override fun onIsPlayingChanged(playing: Boolean) {
             if (closed) return
             readTime()
@@ -365,6 +379,8 @@ class AudiobookPlayer(private val context: Context, private val library: Library
 
     /** The map, the settings and what follows from them, again. */
     fun loadMap() {
+        heardCoverage = AlignedPlaybackCoverage(emptyList())
+        heardBookID = null
         settings = runCatching { core.audiobookSkipSettings(bookID) }.getOrNull() ?: settings
         saved = runCatching { core.audiobookSaved(bookID) }.getOrDefault(0.0)
         effects()
@@ -377,6 +393,8 @@ class AudiobookPlayer(private val context: Context, private val library: Library
             return
         }
         hasMap = true
+        heardBookID = map.bookId
+        heardCoverage = AlignedPlaybackCoverage(map.rows)
         unreadCount = map.rows.count { it.by == SyncBy.UNREAD }
         runCatching { core.book(map.bookId) }.getOrNull()?.let { detail ->
             val titles = HashMap<Int, String>()
@@ -856,6 +874,7 @@ class AudiobookPlayer(private val context: Context, private val library: Library
     // MARK: The files
 
     private fun seekExo(t: Double) {
+        heardCoverage.reset()
         if (starts.isEmpty()) return
         val i = maxOf(0, starts.indexOfLast { it <= t })
         exo.seekTo(i, ((t - starts[i]) * 1000).roundToLong())
@@ -873,6 +892,7 @@ class AudiobookPlayer(private val context: Context, private val library: Library
         val was = time
         readTime()
         if (follow(was)) return
+        recordPlayback(was, time)
         if (sleep == Player.Sleep.Chapter && chapter != before) {
             // 本集完: stop at the start of the next one.
             sleep = Player.Sleep.Off
@@ -885,8 +905,29 @@ class AudiobookPlayer(private val context: Context, private val library: Library
         if (listenSince > 0 && now - listenSince > 60_000) listened()
     }
 
+    private fun recordPlayback(previous: Double, current: Double) {
+        val book = heardBookID ?: return
+        for (row in heardCoverage.completed(previous, current)) {
+            recordCompletedAlignedSentence(uniffi.yuyue_core.BookSentence(book, row.section, row.sentence))
+        }
+    }
+
+    private fun recordCompletedAlignedSentence(bs: uniffi.yuyue_core.BookSentence) {
+        val rev = runCatching { core.bookTextRevision(bs.book).digest }.getOrNull() ?: return
+        val sents = runCatching { core.sentences(bs.book, bs.section) }.getOrNull() ?: return
+        val sent = sents.getOrNull(bs.sentence.toInt()) ?: return
+        if (sent.isEmpty()) return
+        val span = uniffi.yuyue_core.TextSpan(
+            section = bs.section,
+            start = uniffi.yuyue_core.TextPoint(bs.sentence, 0u),
+            end = uniffi.yuyue_core.TextPoint(bs.sentence, sent.length.toUInt()),
+        )
+        runCatching { core.recordHeardSpans(bs.book, rev, listOf(span)) }
+    }
+
     private fun finished() {
         if (!isPlaying) return
+        recordPlayback(time, total)
         time = total
         isPlaying = false
         pausedAt = 0
@@ -978,5 +1019,32 @@ class AudiobookPlayer(private val context: Context, private val library: Library
     fun share(file: java.io.File) {
         val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", file)
         context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("application/epub+zip").putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION), null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
+internal class AlignedPlaybackCoverage(rows: List<SyncRow>) {
+    private val rows = rows.filter { (it.by == SyncBy.AUTO || it.by == SyncBy.USER) && it.t0Ms < it.t1Ms }
+        .sortedBy { it.t1Ms }
+    private var start: Double? = null
+    private var index = 0
+
+    fun reset() { start = null }
+
+    fun completed(previous: Double, current: Double): List<SyncRow> {
+        if (current == previous) return emptyList()
+        if (current < previous || current - previous > 1.2) {
+            reset()
+            return emptyList()
+        }
+        if (start == null) {
+            start = previous
+            index = rows.indexOfFirst { it.t1Ms.toDouble() > previous * 1000 }
+            if (index < 0) index = rows.size
+        }
+        val first = index
+        while (index < rows.size && rows[index].t1Ms.toDouble() <= current * 1000) index++
+        if (index == first) return emptyList()
+        val startMs = (start ?: previous) * 1000
+        return rows.subList(first, index).filter { it.t0Ms.toDouble() >= startMs }
     }
 }

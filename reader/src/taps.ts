@@ -4,6 +4,7 @@
 // the engines' own selection gestures keep working.
 
 import { bubbleHit } from './bubbles';
+import { summaryHit } from './summary';
 import { post, Link } from './bridge';
 import { sentenceOf } from './layout';
 import { markAt, pointOf, isHandleEvent, hasTouchSelection } from './marks';
@@ -182,6 +183,7 @@ function onDown(e: PointerEvent): void {
     clearTimeout(pending);
     pending = null;
     const target = e.target as Element | null;
+    if (summaryHit(target).inside) return;
     post({ type: 'doubleTap', sentence: sentenceAt(target, e.clientX, e.clientY), x: Math.round(e.clientX), y: Math.round(e.clientY) });
     return;
   }
@@ -234,6 +236,14 @@ function onUp(e: PointerEvent): void {
   if (tableMoved || ((movedX || movedY) && !isScrollAnimating())) return;
 
   const target = e.target as Element | null;
+  const sumHit = summaryHit(target);
+  if (sumHit.inside) {
+    if (sumHit.action) {
+      const sec = parseInt(content.getAttribute('data-section') || '0', 10) || 0;
+      post({ type: 'chapterSummary', section: sec, action: sumHit.action });
+    }
+    return;
+  }
   const hit = bubbleHit(target);
   if (hit) {
     post({ type: 'bubble', line: hit.line, choice: hit.choice, x: Math.round(e.clientX), y: Math.round(e.clientY) });

@@ -777,7 +777,7 @@ private fun CompanionCostSection(current: CompanionConfig?) {
             }
         }
     }
-    YYNote(t("统计为本机估算值，以服务商实际账单为准。书伴问答与前情提要的纯文本缓存会随同步在你的设备间复用。"))
+    YYNote(t("统计为本机估算值，以服务商实际账单为准。"))
 }
 
 /** 当前使用, in green. */

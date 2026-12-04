@@ -371,7 +371,7 @@ public sealed partial class ReaderPaneView
             root.Children.Add(ActionRow("highlighter", "整理错字…", null, async () =>
             {
                 if (RootGrid.XamlRoot is { } xr)
-                    await global::Yuyue.Audiobook.AlignCheckAndPolishService.ShowTextPolishDialogAsync(xr, _library, _bookId, () => { if (!_disposed) LoadSection(_currentSection); });
+                    await global::Yuyue.Audiobook.AlignCheckAndPolishService.ShowTextPolishDialogAsync(xr, _library, _bookId, () => { if (!_disposed) LoadSection(_currentSection, forceReload: true, syncAudio: true); });
             }));
         }
         root.Children.Add(ActionRow("share-up", "导出笔记 Markdown…", null, () => _ = ExportBookMarkdownAsync()));

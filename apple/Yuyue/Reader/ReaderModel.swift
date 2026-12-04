@@ -1,4 +1,5 @@
 import AVFoundation
+import os
 import SwiftUI
 import YuyueCore
 #if os(iOS)
@@ -28,8 +29,31 @@ final class ReaderModel {
     /// Words handed to the companion (问), and where they sit on the page.
     var companionQuote: String?
     var companionAnchor: CompanionAnchor?
+    /// Return spot saved before jumping to a Book Companion citation so the reader can return cleanly.
+    var companionReturnSpot: Position?
+    /// Returning can load another WebView asynchronously. Ignore confirmations from the outgoing page.
+    @ObservationIgnored var pendingCoverageReturn: Position?
+    /// Last sentence actually finished playing aloud (used as companion anchor when listening).
+    private var lastHeardSpot: Position?
+    var companionListeningPosition: Position? {
+        guard let player, let current = player.spot, let heard = lastHeardSpot,
+              current.section == heard.section,
+              abs(current.sentence - Int(heard.sentence)) <= 1 else { return nil }
+        if listenOnly && player.state == .paused { return heard }
+        return player.state == .playing && (listenOnly || (following && isOnScreen(current))) ? heard : nil
+    }
+    /// Calibration generation shared by the confirmed viewport events in this batch.
+    @ObservationIgnored private var pendingReadGeneration: String?
+    @ObservationIgnored private var pendingReadSpans: [TextSpan] = []
+    @ObservationIgnored private var deferredReadSpans: [TextSpan] = []
+    @ObservationIgnored private var textRevisionDigest: String?
+    @ObservationIgnored private let textRevisionEpoch = OSAllocatedUnfairLock(initialState: 0)
+    @ObservationIgnored private var revisionWarmTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingFlushTask: Task<Void, Never>?
     /// 与书对话.
     let companion = BookCompanion()
+    /// 每章摘要: CRDT-synced per-chapter AI summaries + chapter-top headnote controller.
+    let chapterSummaries = ChapterSummaryController()
     /// 搜索 · 问 ⌘K over this window.
     var quickSearchShown = false
     /// 外文原著: the word clicked, and its card.
@@ -313,6 +337,13 @@ final class ReaderModel {
         player = detail.map { Player(core: core, detail: $0) }
         self.failure = failure
         companion.model = self
+        companion.loadBookState()
+        chapterSummaries.model = self
+        pager.chapterSummaryState = { [weak self] section in
+            self?.chapterSummaries.state(for: section)
+                ?? ChapterSummaryHeadnoteState(enabled: false, text: nil, loading: false, collapsed: false, error: nil)
+        }
+        chapterSummaries.load()
         pager.fontSize = settings.fontSize
         pager.bodyWidth = settings.bodyWidth
         pager.pageTurn = PageTurnPrefs.current
@@ -335,6 +366,9 @@ final class ReaderModel {
                 self?.pager.isReadingAloud = playing
                 self?.reading(spot, durationMs: duration, elapsedMs: elapsed, playing: playing)
                 self?.setListening(playing)
+            }
+            player.onSentenceCompleted = { [weak self] spot in
+                self?.recordHeardSentence(spot)
             }
             player.onStop = { [weak self] in
                 self?.pager.isReadingAloud = false
@@ -437,8 +471,7 @@ final class ReaderModel {
                     guard let self, n.object == nil || n.object as? String == self.bookID else { continue }
                     self.scriptValue = (try? self.core.bookScript(bookId: self.bookID)) ?? nil
                     self.detail = (try? self.core.book(id: self.bookID)) ?? self.detail
-                    self.player?.textsChanged()
-                    self.pager.reload()
+                    self.reloadBookText()
                     if !self.query.isEmpty { self.search() }
                 }
             },
@@ -452,8 +485,7 @@ final class ReaderModel {
                 // 整理错字 done: the 文字版's words changed.
                 for await n in NotificationCenter.default.notifications(named: TextPolish.Run.finished) {
                     guard let self, n.object as? String == self.bookID else { continue }
-                    self.player?.textsChanged()
-                    self.pager.reload()
+                    self.reloadBookText()
                 }
             },
             Task { [weak self] in
@@ -470,6 +502,17 @@ final class ReaderModel {
             },
             Task { [weak self] in
                 for await _ in NotificationCenter.default.notifications(named: .vocabChanged) { self?.loadVocab() }
+            },
+            Task { [weak self] in
+                for await _ in NotificationCenter.default.notifications(named: ChapterSummaryPrefs.showAtTopChanged) {
+                    self?.chapterSummaries.syncPager()
+                }
+            },
+            Task { [weak self] in
+                for await n in NotificationCenter.default.notifications(named: .notesChanged) {
+                    guard n.object == nil else { continue }
+                    self?.chapterSummaries.load()
+                }
             },
         ]
         if let detail {
@@ -566,10 +609,234 @@ final class ReaderModel {
         }
     }
 
+    /// Flushes buffered visual read spans into core's conservative read-coverage store off the main actor.
+    func flushReadCoverage() {
+        guard !retired else { return }
+        if !pendingReadSpans.isEmpty, let generation = pendingReadGeneration, let rev = textRevisionDigest {
+            let batch = pendingReadSpans
+            pendingReadSpans.removeAll(keepingCapacity: true)
+            enqueueFlush(revision: rev, generation: generation, spans: batch)
+            return
+        }
+        if !deferredReadSpans.isEmpty {
+            let deferred = deferredReadSpans
+            deferredReadSpans.removeAll(keepingCapacity: true)
+            let prev = pendingFlushTask
+            let core = core, bookID = bookID
+            let epochLock = textRevisionEpoch
+            let expectedEpoch = epochLock.withLock { $0 }
+            pendingFlushTask = Task {
+                await prev?.value
+                await Self.writeDeferredReadSpans(
+                    core, bookID: bookID, spans: deferred, epochLock: epochLock, expectedEpoch: expectedEpoch
+                )
+            }
+        }
+    }
+
+    /// Discards unpersisted visual read spans buffered before a manual coverage calibration/clear.
+    func discardPendingReadSpans() {
+        _ = textRevisionEpoch.withLock { $0 &+= 1 }
+        revisionWarmTask?.cancel()
+        revisionWarmTask = nil
+        deferredReadSpans.removeAll()
+        pendingReadSpans.removeAll()
+        pendingReadGeneration = nil
+    }
+
+    /// Awaits any in-flight text revision warmup and coverage writes so a companion turn freezes the latest reads.
+    func flushReadCoverageAsync() async {
+        guard !retired else { return }
+        let epoch = textRevisionEpoch.withLock { $0 }
+        if textRevisionDigest == nil, !deferredReadSpans.isEmpty {
+            warmTextRevisionIfNeeded()
+            if let task = revisionWarmTask {
+                await task.value
+            }
+            guard !retired, textRevisionEpoch.withLock({ $0 }) == epoch else { return }
+        }
+        if !pendingReadSpans.isEmpty, let generation = pendingReadGeneration, let rev = textRevisionDigest {
+            let batch = pendingReadSpans
+            pendingReadSpans.removeAll(keepingCapacity: true)
+            enqueueFlush(revision: rev, generation: generation, spans: batch)
+        }
+        if let flushTask = pendingFlushTask {
+            await flushTask.value
+        }
+    }
+
+    private func enqueueFlush(revision: String, generation: String, spans: [TextSpan]) {
+        let prev = pendingFlushTask
+        let core = core, bookID = bookID
+        pendingFlushTask = Task {
+            await prev?.value
+            await Self.writeBufferedReadSpans(core, bookID: bookID, revision: revision, generation: generation, spans: spans)
+        }
+    }
+
+    private func enqueueReadSpans(_ spans: [TextSpan], revision: String, generation: String) {
+        if pendingReadGeneration != generation {
+            flushReadCoverage()
+            pendingReadGeneration = generation
+        }
+        pendingReadSpans.append(contentsOf: spans)
+        if pendingReadSpans.count >= 24 {
+            flushReadCoverage()
+        }
+    }
+
+    private func warmTextRevisionIfNeeded() {
+        guard !retired, textRevisionDigest == nil, revisionWarmTask == nil else { return }
+        let core = core, bookID = bookID
+        let epoch = textRevisionEpoch.withLock { $0 }
+        revisionWarmTask = Task { [weak self] in
+            let loaded = await Self.loadRevisionAndGeneration(core, bookID: bookID)
+            guard let self else { return }
+            if self.textRevisionEpoch.withLock({ $0 }) == epoch {
+                self.revisionWarmTask = nil
+            }
+            guard !self.retired, !Task.isCancelled, self.textRevisionEpoch.withLock({ $0 }) == epoch, let loaded else { return }
+            self.textRevisionDigest = loaded.revision
+            if !self.deferredReadSpans.isEmpty {
+                let queued = self.deferredReadSpans
+                self.deferredReadSpans.removeAll(keepingCapacity: true)
+                self.enqueueReadSpans(queued, revision: loaded.revision, generation: loaded.generation)
+            }
+        }
+    }
+
+    @concurrent nonisolated private static func loadRevisionAndGeneration(
+        _ core: YuyueCore,
+        bookID: String
+    ) async -> (revision: String, generation: String)? {
+        guard let rev = try? core.bookTextRevision(bookId: bookID).digest,
+              let gen = try? core.readCoverageGeneration(bookId: bookID, revision: rev)
+        else { return nil }
+        return (rev, gen)
+    }
+
+    @concurrent nonisolated private static func writeDeferredReadSpans(
+        _ core: YuyueCore,
+        bookID: String,
+        spans: [TextSpan],
+        epochLock: OSAllocatedUnfairLock<Int>,
+        expectedEpoch: Int
+    ) async {
+        guard epochLock.withLock({ $0 }) == expectedEpoch,
+              let rev = try? core.bookTextRevision(bookId: bookID).digest,
+              let gen = try? core.readCoverageGeneration(bookId: bookID, revision: rev),
+              epochLock.withLock({ $0 }) == expectedEpoch
+        else { return }
+        _ = try? core.recordBufferedReadSpans(bookId: bookID, revision: rev, generation: gen, spans: spans)
+    }
+
+    @concurrent nonisolated private static func writeBufferedReadSpans(
+        _ core: YuyueCore,
+        bookID: String,
+        revision: String,
+        generation: String,
+        spans: [TextSpan]
+    ) async {
+        _ = try? core.recordBufferedReadSpans(bookId: bookID, revision: revision, generation: generation, spans: spans)
+    }
+
+    @concurrent nonisolated private static func writeHeardSentence(
+        _ core: YuyueCore,
+        bookID: String,
+        section: UInt32,
+        sentence: Int,
+        epochLock: OSAllocatedUnfairLock<Int>,
+        expectedEpoch: Int
+    ) async -> String? {
+        guard epochLock.withLock({ $0 }) == expectedEpoch,
+              let rev = try? core.bookTextRevision(bookId: bookID).digest,
+              let sents = try? core.sentences(bookId: bookID, section: section),
+              sentence >= 0, sentence < sents.count,
+              epochLock.withLock({ $0 }) == expectedEpoch
+        else { return nil }
+        let u16Len = UInt32(sents[sentence].utf16.count)
+        guard u16Len > 0 else { return rev }
+        let span = TextSpan(
+            section: section,
+            start: TextPoint(sentence: UInt32(sentence), offset: 0),
+            end: TextPoint(sentence: UInt32(sentence), offset: u16Len)
+        )
+        _ = try? core.recordHeardSpans(bookId: bookID, revision: rev, spans: [span])
+        return rev
+    }
+
+    private func invalidateTextRevision() {
+        _ = textRevisionEpoch.withLock { $0 &+= 1 }
+        revisionWarmTask?.cancel()
+        revisionWarmTask = nil
+        deferredReadSpans.removeAll()
+        pendingReadSpans.removeAll()
+        pendingReadGeneration = nil
+        textRevisionDigest = nil
+        lastHeardSpot = nil
+    }
+
+    private func reloadBookText() {
+        invalidateTextRevision()
+        chapterSummaries.cancelAll()
+        player?.textsChanged()
+        pager.reload()
+        chapterSummaries.load()
+    }
+
+    /// Records a sentence that actually finished playing aloud via TTS or paired audiobook.
+    private func recordHeardSentence(_ spot: Player.Spot) {
+        guard !retired, companionReturnSpot == nil, spot.sentence >= 0 else { return }
+        let pos = Position(section: spot.section, sentence: UInt32(spot.sentence))
+        lastHeardSpot = pos
+        let core = core, bookID = bookID
+        let epochLock = textRevisionEpoch
+        let expectedEpoch = epochLock.withLock { $0 }
+        let prev = pendingFlushTask
+        pendingFlushTask = Task { [weak self] in
+            await prev?.value
+            guard let rev = await Self.writeHeardSentence(
+                core, bookID: bookID, section: spot.section, sentence: spot.sentence,
+                epochLock: epochLock, expectedEpoch: expectedEpoch
+            ) else { return }
+            guard let self, !self.retired, self.textRevisionEpoch.withLock({ $0 }) == expectedEpoch else { return }
+            if self.textRevisionDigest == nil {
+                self.textRevisionDigest = rev
+            }
+        }
+    }
+
+    /// Jumps to a verified companion evidence span without advancing read coverage, saving a return spot.
+    func jumpToCompanionSource(_ position: Position, span: TextSpan?) {
+        if companionReturnSpot == nil {
+            guard let origin = pager.position ?? section.map({ Position(section: $0, sentence: UInt32(max(0, sentence))) }) else { return }
+            companionReturnSpot = origin
+        }
+        jump(section: position.section, sentence: Int(position.sentence))
+        if let span { pager.setSourceSpan(span) } else { pager.setSource(position) }
+    }
+
+    func playFromCompanionSource(_ spot: Position) {
+        player?.play(from: spot)
+    }
+
+    func returnFromCompanionSource() {
+        guard let spot = companionReturnSpot else { return }
+        pager.setSource(nil)
+        companion.shown = nil
+        jump(section: spot.section, sentence: Int(spot.sentence))
+        pendingCoverageReturn = spot
+        companionReturnSpot = nil
+    }
+
     /// Writes the position, stops reading aloud. The window is going away.
     func close() {
+        flushReadCoverage()
+        revisionWarmTask?.cancel()
+        revisionWarmTask = nil
         tick(closing: true)
         flush()
+        chapterSummaries.close()
         player?.close()
         setListening(false)
         searching?.cancel()
@@ -590,11 +857,19 @@ final class ReaderModel {
     func abandon() {
         guard !retired else { return }
         retired = true
+        _ = textRevisionEpoch.withLock { $0 &+= 1 }
+        revisionWarmTask?.cancel()
+        revisionWarmTask = nil
+        pendingFlushTask?.cancel()
+        pendingFlushTask = nil
+        deferredReadSpans.removeAll()
+        pendingReadSpans.removeAll()
         saving?.cancel()
         saving = nil
         saved = nil
         searching?.cancel()
         searching = nil
+        chapterSummaries.close()
         player?.close()
         setListening(false)
         watching.forEach { $0.cancel() }
@@ -712,6 +987,7 @@ final class ReaderModel {
     }
 
     private func turnedByHand() {
+        pendingCoverageReturn = nil
         followFrom = Date().addingTimeInterval(8)
         if player?.state == .paused { pausedOffSpot = true }
         clock.lastTurn = Date()
@@ -945,6 +1221,7 @@ final class ReaderModel {
         set {
             guard newValue != scriptValue else { return }
             scriptValue = newValue
+            invalidateTextRevision()
             do {
                 try core.setBookScript(bookId: bookID, script: newValue)
             } catch {
@@ -1081,6 +1358,7 @@ extension ReaderModel: ReaderPagerDelegate {
     func pagerMoved(_ pager: ReaderPager) {
         guard let current = pager.current, let layout = current.layout else { return }
         if section != current.section {
+            flushReadCoverage()
             tick()
             // A chapter too short to scroll could not bring the capsule back.
             #if os(iOS)
@@ -1107,6 +1385,30 @@ extension ReaderModel: ReaderPagerDelegate {
                 sentence = Int(position.sentence)
             }
         }
+    }
+
+    func pager(_ pager: ReaderPager, visibleSpans spans: [TextSpan], section: UInt32) {
+        guard !retired, companionReturnSpot == nil, !spans.isEmpty else { return }
+        // Only record spans belonging to the currently active section; flush in batches on turn/ask/close.
+        guard section == pager.current?.section else { return }
+        if let target = pendingCoverageReturn {
+            guard section == target.section,
+                  spans.contains(where: { $0.start.sentence <= target.sentence && target.sentence <= $0.end.sentence }) else { return }
+            pendingCoverageReturn = nil
+        }
+        if let revision = textRevisionDigest {
+            guard let generation = try? core.readCoverageGeneration(bookId: bookID, revision: revision) else { return }
+            enqueueReadSpans(spans, revision: revision, generation: generation)
+        } else {
+            if deferredReadSpans.count < 128 {
+                deferredReadSpans.append(contentsOf: spans)
+            }
+            warmTextRevisionIfNeeded()
+        }
+    }
+
+    func pager(_ pager: ReaderPager, chapterSummaryAction action: String, section: UInt32) {
+        chapterSummaries.handleWebAction(action, section: section)
     }
 
     func pager(_ pager: ReaderPager, contextAt m: ReaderMessage) {

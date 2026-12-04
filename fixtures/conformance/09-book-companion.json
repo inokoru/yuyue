@@ -1,0 +1,28 @@
+{
+  "id": "09-book-companion",
+  "description": "Verify Book Companion text revision, conservative read coverage, legacy confirmation, scoped search/read tools, citation validation, cancellation, and whole-book preference across Rust, Swift, Kotlin, and C#.",
+  "steps": [
+    { "op": "open", "device": "a", "name": "Mac", "platform": "macos" },
+    { "op": "open", "device": "b", "name": "Android", "platform": "android" },
+    { "op": "import_book", "device": "a", "fixture": "companion/novel-sample.txt", "save_as": "book" },
+    { "op": "import_book", "device": "b", "fixture": "companion/novel-sample.txt", "save_as": "book_b" },
+    { "op": "save_progress", "device": "a", "book": "book", "section": 1, "sentence": 2 },
+    {
+      "op": "companion_coverage_lifecycle",
+      "device": "a",
+      "peer": "b",
+      "book": "book",
+      "confirm_section": 1,
+      "confirm_sentence": 2,
+      "expect_canary_blocked": "CANARY_CH3_TITLE_SPOILER"
+    },
+    {
+      "op": "companion_scoped_turn",
+      "device": "a",
+      "book": "book",
+      "query": "铜钥匙",
+      "canary": "CANARY_CH3_BODY_BETRAYAL",
+      "expect_route": "tool_loop"
+    }
+  ]
+}
