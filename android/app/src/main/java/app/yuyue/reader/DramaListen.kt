@@ -79,10 +79,23 @@ fun DramaListenGroup(library: Library, bookID: String, section: UInt, language: 
             horizontalArrangement = Arrangement.spacedBy(YY.s(10)),
         ) {
             Column(Modifier.weight(1f)) {
-                Text(t("广播剧模式"), style = YY.font(12f, FontWeight.Bold), color = YY.c.t1)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(YY.s(6)),
+                ) {
+                    Text(t("广播剧模式"), style = YY.font(12f, FontWeight.Bold), color = YY.c.t1)
+                    Text(
+                        t("实验性"),
+                        style = YY.font(9.5f, FontWeight.SemiBold),
+                        color = YY.c.t2,
+                        modifier = Modifier
+                            .background(YY.c.inset, androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                            .padding(horizontal = YY.s(5), vertical = 1.5.dp),
+                    )
+                }
                 Text(
-                    if (dramaEnabled) t("按人物自动分声，带语气与场景音效，点了就听")
-                    else t("开启后自动为人物配声并加入场景音效"),
+                    if (dramaEnabled) t("实验性功能 · 按人物自动分声，带语气与场景音效")
+                    else t("实验性功能 · 开启后自动为人物配声并加入场景音效"),
                     style = YY.font(10f),
                     color = YY.c.t3,
                     maxLines = 2,

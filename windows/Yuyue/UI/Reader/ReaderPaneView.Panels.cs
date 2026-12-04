@@ -5379,13 +5379,30 @@ public sealed partial class ReaderPaneView
         // 1. Drama Mode + Dialogue Bubbles + Narrator Voice Card
         var topCardStack = new StackPanel { Spacing = 8 };
 
-        Grid MakeToggleRow(string title, string sub, bool value, Action<bool> onChanged, bool enabled = true)
+        Grid MakeToggleRow(string title, string sub, bool value, Action<bool> onChanged, bool enabled = true, string? badge = null)
         {
             var g = new Grid { ColumnSpacing = 8 };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var left = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-            left.Children.Add(new TextBlock { Text = L10n.T(title), FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(enabled ? p.T1 : p.T3) });
+            if (!string.IsNullOrEmpty(badge))
+            {
+                var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+                titleRow.Children.Add(new TextBlock { Text = L10n.T(title), FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(enabled ? p.T1 : p.T3), VerticalAlignment = VerticalAlignment.Center });
+                titleRow.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(9),
+                    Background = ThemeHelper.Brush(p.Inset),
+                    Padding = new Thickness(5, 1, 5, 1),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock { Text = L10n.T(badge), FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T2) },
+                });
+                left.Children.Add(titleRow);
+            }
+            else
+            {
+                left.Children.Add(new TextBlock { Text = L10n.T(title), FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(enabled ? p.T1 : p.T3) });
+            }
             left.Children.Add(new TextBlock { Text = L10n.T(sub), FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), TextWrapping = TextWrapping.Wrap });
             var sw = new ToggleSwitch { IsOn = value, IsEnabled = enabled, VerticalAlignment = VerticalAlignment.Center };
             sw.Toggled += (_, _) => onChanged(sw.IsOn);
@@ -5398,7 +5415,7 @@ public sealed partial class ReaderPaneView
 
         topCardStack.Children.Add(MakeToggleRow(
             "广播剧模式",
-            "按人物自动分声，带语气与场景音效，点了就听",
+            "实验性功能 · 按人物自动分声，带语气与场景音效",
             _dramaModeOn,
             on =>
             {
@@ -5407,7 +5424,8 @@ public sealed partial class ReaderPaneView
                 DramaSynthService.SetDramaMode(_library, _bookId, on);
                 _audio.SetSectionContext(_currentSection, dramaMode: _dramaModeOn);
                 RefreshCastAndAudio();
-            }));
+            },
+            badge: "实验性"));
 
         topCardStack.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line) });
 

@@ -677,8 +677,16 @@ struct DramaListenGroup: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("广播剧模式").font(.yy(size: 12, weight: .bold))
-                    Text(dramaEnabled ? String(localized: "按人物自动分声，带语气与场景音效，点了就听") : String(localized: "开启后自动为人物配声并加入场景音效"))
+                    HStack(spacing: 6) {
+                        Text("广播剧模式").font(.yy(size: 12, weight: .bold))
+                        Text("实验性")
+                            .font(.yy(size: 9.5, weight: .semibold))
+                            .foregroundStyle(YYColor.t2)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(YYColor.inset, in: Capsule())
+                    }
+                    Text(dramaEnabled ? String(localized: "实验性功能 · 按人物自动分声，带语气与场景音效") : String(localized: "实验性功能 · 开启后自动为人物配声并加入场景音效"))
                         .font(.yy(size: 10)).foregroundStyle(YYColor.t3).lineLimit(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

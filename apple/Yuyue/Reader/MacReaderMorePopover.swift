@@ -387,6 +387,12 @@ struct MacReaderMorePopover: View {
                     hoverBg: rowHover
                 ) {
                     HStack(spacing: 4) {
+                        Text("实验性")
+                            .font(.yy(size: 9.5, weight: .semibold))
+                            .foregroundStyle(ink2)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(ink.opacity(0.08), in: Capsule())
                         Text("人物 · 配音")
                             .font(.yy(size: 11))
                             .foregroundStyle(ink3)
