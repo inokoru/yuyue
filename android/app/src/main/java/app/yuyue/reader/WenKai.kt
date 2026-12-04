@@ -65,7 +65,7 @@ object WenKai {
                 withContext(Dispatchers.IO) {
                     dir.mkdirs()
                     // Said before the first byte, not after 20 MB of it.
-                    if (dir.usableSpace in 1 until 40_000_000L) throw java.io.IOException("ENOSPC")
+                    if (dir.usableSpace in 1 until 40_000_000L) throw Library.OutOfSpaceException()
                     files.forEachIndexed { i, name ->
                         val target = File(dir, name)
                         if (target.isFile) return@forEachIndexed

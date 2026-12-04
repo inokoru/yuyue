@@ -70,6 +70,7 @@ final class PdfModel {
         didSet { UserDefaults.standard.set(night, forKey: "pdf.night.\(bookID)") }
     }
     var failure: String?
+    let openBlocked: BlockedBook?
     var query = ""
     private(set) var hits: [Hit] = []
     private(set) var searching = false
@@ -138,10 +139,30 @@ final class PdfModel {
         language = summary?.language ?? ""
         if url == nil {
             failure = String(localized: "找不到这本书的文件，可能被移走或删掉了。从书架上删掉，再导入一次就好")
+            openBlocked = BlockedBook(
+                bookID: bookID,
+                title: String(localized: "找不到这本书的文件"),
+                message: String(localized: "可能被移走或删掉了。从书架上删掉，再导入一次就好。"),
+                reimport: true
+            )
         } else if document == nil {
             failure = String(localized: "这个 PDF 读不出来，文件可能坏了")
+            openBlocked = BlockedBook(
+                bookID: bookID,
+                title: String(localized: "这本书打不开"),
+                message: String(localized: "这个 PDF 读不出来，文件可能坏了。"),
+                reimport: false
+            )
         } else if document?.isLocked == true {
             failure = String(localized: "这个 PDF 设了密码，打不开")
+            openBlocked = BlockedBook(
+                bookID: bookID,
+                title: String(localized: "这本书打不开"),
+                message: String(localized: "这个 PDF 设了密码。解开之后再导入一次。"),
+                reimport: false
+            )
+        } else {
+            openBlocked = nil
         }
 
         let intent = library.takeIntent(for: bookID)

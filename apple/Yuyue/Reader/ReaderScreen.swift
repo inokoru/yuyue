@@ -19,7 +19,15 @@ struct ReaderScreen: View {
             if let model {
                 if model.detail == nil {
                     // Nothing to read: don't keep a window whose title bar only says 读书.
-                    UnopenedBook(library: library, message: model.failure ?? String(localized: "这本书读不出来，文件可能坏了"))
+                    UnopenedBook(
+                        library: library,
+                        blocked: model.openBlocked ?? BlockedBook(
+                            bookID: bookID,
+                            title: String(localized: "这本书打不开"),
+                            message: model.failure ?? String(localized: "这本书读不出来，文件可能坏了"),
+                            reimport: false
+                        )
+                    )
                 } else {
                     ReaderContent(model: model)
                         // A book built again comes with a new model; the pages go with it.
@@ -30,7 +38,15 @@ struct ReaderScreen: View {
                 }
             } else if let pdf {
                 if !pdf.opened {
-                    UnopenedBook(library: library, message: pdf.failure ?? String(localized: "这本书读不出来，文件可能坏了"))
+                    UnopenedBook(
+                        library: library,
+                        blocked: pdf.openBlocked ?? BlockedBook(
+                            bookID: bookID,
+                            title: String(localized: "这本书打不开"),
+                            message: pdf.failure ?? String(localized: "这本书读不出来，文件可能坏了"),
+                            reimport: false
+                        )
+                    )
                 } else {
                     #if os(macOS)
                     MacPdfView(model: pdf)

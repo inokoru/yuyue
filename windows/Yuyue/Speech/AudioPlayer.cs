@@ -2045,7 +2045,9 @@ public sealed class AudioPlayer : IDisposable
         const int secs = 8;
         int n = sr * secs;
         var samples = new float[n];
-        var rng = new Random(kind.GetHashCode());
+        uint seed = 2_166_136_261u;
+        foreach (char ch in kind) seed = (seed ^ ch) * 16_777_619u;
+        var rng = new Random((int)(seed & 0x7FFF_FFFFu));
         double lp1 = 0, lp2 = 0;
 
         for (int i = 0; i < n; i++)
@@ -2391,7 +2393,22 @@ public sealed class AudioPlayer : IDisposable
         bool anyCustomOrDrama = _dramaMode || segs.Any(s => s.Role is not null && roleMap.ContainsKey(s.Role));
         if (!anyCustomOrDrama) return null;
 
-        var langVoices = GetSystemVoicesForLanguage(_language);
+        CastingPlan? castPlan = null;
+        Dictionary<string, string>? castRoleMap = null;
+        if (_dramaMode)
+        {
+            string? narrator = _selectedCloudId ?? _selectedKokoroId ?? _selectedCardId ?? _library.Prefs.GetVoiceForLanguage(_language);
+            castPlan = DramaSynthService.EnsureCastPlan(_library, _bookId, _language, narrator);
+            try
+            {
+                castRoleMap = _library.Core.DramaRoleVoices(_bookId)
+                    .Where(v => !string.IsNullOrEmpty(v.Name) && !string.IsNullOrEmpty(v.Voice))
+                    .GroupBy(v => v.Name, StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => DramaSynthService.NormalizeVoiceId(g.First().Voice) ?? "", StringComparer.Ordinal);
+            }
+            catch { }
+        }
+
         var pcmParts = new List<short[]>();
         uint targetRate = 24_000;
 
@@ -2414,18 +2431,10 @@ public sealed class AudioPlayer : IDisposable
                 }
                 else if (_dramaMode)
                 {
-                    int hash = Math.Abs(seg.Role.GetHashCode());
-                    if (_library.LiveVoice.IsReady)
-                    {
-                        var cards = _library.LiveVoice.GetBuiltinCards().Where(c => !c.Narrator).ToArray();
-                        if (cards.Length > 0) voiceOverride = cards[hash % cards.Length].Id;
-                    }
-                    else if (langVoices.Count > 1)
-                    {
-                        voiceOverride = "sys:" + langVoices[hash % langVoices.Count].Id;
-                    }
-                    if (langVoices.Count <= 1 && !_library.LiveVoice.IsReady)
-                        semitones = ((hash % 5) - 2) * 1.1f;
+                    if (castRoleMap is not null && castRoleMap.TryGetValue(seg.Role, out var castVoice) && !string.IsNullOrEmpty(castVoice))
+                        voiceOverride = castVoice;
+                    else if (castPlan is not null && !string.IsNullOrEmpty(castPlan.Dialogue))
+                        voiceOverride = DramaSynthService.NormalizeVoiceId(castPlan.Dialogue);
                 }
             }
 

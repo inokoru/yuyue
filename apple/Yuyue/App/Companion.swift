@@ -1047,13 +1047,12 @@ enum Companion {
         guard (200 ..< 300).contains(code) else {
             let error = json["error"] as? [String: Any]
             let message = error?["message"] as? String ?? json["message"] as? String
-            let kind = "\(error?["type"] ?? "") \(error?["code"] ?? "") \(message ?? "")".lowercased()
+            let errorCode = (error?["code"] as? String)?.lowercased()
             switch code {
             case 401, 403: throw CompanionError.badKey
             case 402: throw CompanionError.noCredit
-            case 429 where kind.contains("quota") || kind.contains("credit") || kind.contains("balance"): throw CompanionError.noCredit
+            case 429 where errorCode == "insufficient_quota": throw CompanionError.noCredit
             case 429, 529: throw CompanionError.busy
-            case 400 where kind.contains("credit") || kind.contains("balance"): throw CompanionError.noCredit
             default: throw CompanionError.status(code, message)
             }
         }
@@ -1207,10 +1206,10 @@ enum Companion {
     }
 
     nonisolated static func isToolProtocolRejection(code: Int, message: String?) -> Bool {
-        guard code == 400 || code == 422 || code == 501 else { return false }
+        if code == 501 { return true }
+        guard code == 400 || code == 422 else { return false }
         let m = (message ?? "").lowercased()
-        let signals = ["tool", "function", "tool_choice", "unsupported", "not support", "does not support", "unknown field"]
-        return signals.contains { m.contains($0) }
+        return m.contains("tool") || m.contains("function")
     }
 
     private static func openAIChatTurn(

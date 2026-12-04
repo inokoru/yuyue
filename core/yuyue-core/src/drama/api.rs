@@ -556,6 +556,18 @@ impl YuyueCore {
                 c.shown = c.short_name().to_string();
             }
         }
+        for (i, sents) in sentences.iter().enumerate() {
+            if cast.chars.is_empty() {
+                break;
+            }
+            for s in sents {
+                for h in cast.find(s) {
+                    if let Some(c) = cast.get_mut(h.id) {
+                        c.first_section = Some(c.first_section.map_or(i as u32, |f| f.min(i as u32)));
+                    }
+                }
+            }
+        }
         for (i, r) in rules.iter().enumerate() {
             for a in r {
                 if let DramaSpeaker::Char { id } = a.speaker
@@ -1044,20 +1056,7 @@ impl YuyueCore {
         };
         let order: Vec<u32> = std::iter::once(focus_section.min(n.saturating_sub(1))).chain(focus_section + 1..n).chain(0..focus_section.min(n)).collect();
         if caps.llm {
-            // 1. The section being read, all the way: its lines (无引号体), who, a second look, how it's played.
-            if let Some(t) = self.unquoted_task(&book_id, &b, order[0], &claim) {
-                return Ok(Some(t));
-            }
-            if let Some(t) = self.attr_task(&book_id, &b, order[0], &claim)? {
-                return Ok(Some(t));
-            }
-            if let Some(t) = self.verify_task(&book_id, &b, order[0], &caps, &claim)? {
-                return Ok(Some(t));
-            }
-            if let Some(t) = self.direct_task(&book_id, &b, order[0], &claim)? {
-                return Ok(Some(t));
-            }
-            // 2. The whole book's cast.
+            // 1. Build the verified cast via LLM first so scene attribution has real candidates.
             if !b.cast_from_model {
                 let vols = Self::volumes(&b, caps.context_tokens.max(32_000));
                 let parts: Vec<Option<Value>> = (0..vols.len()).map(|i| lock(&self.store).get(&entity(&book_id), &format!("cast_part{i}")).ok().flatten()).collect();
@@ -1070,6 +1069,19 @@ impl YuyueCore {
                         }
                     }
                 }
+            }
+            // 2. The section being read, all the way: its lines (无引号体), who, a second look, how it's played.
+            if let Some(t) = self.unquoted_task(&book_id, &b, order[0], &claim) {
+                return Ok(Some(t));
+            }
+            if let Some(t) = self.attr_task(&book_id, &b, order[0], &claim)? {
+                return Ok(Some(t));
+            }
+            if let Some(t) = self.verify_task(&book_id, &b, order[0], &caps, &claim)? {
+                return Ok(Some(t));
+            }
+            if let Some(t) = self.direct_task(&book_id, &b, order[0], &claim)? {
+                return Ok(Some(t));
             }
             // 3. The rest in reading order, each section whole; acting only near where one is.
             for (k, &s) in order.iter().enumerate().skip(1) {
@@ -1558,7 +1570,7 @@ fn remap(answers: Vec<Vec<RuleAnswer>>, from: &CastTable, to: &mut CastTable, re
                             if c.narrator {
                                 return Some(to.narrator());
                             }
-                            if c.names.iter().any(|n| removed.contains(n)) || super::cast::pronoun_led(c.key()) {
+                            if c.names.iter().any(|n| removed.contains(n)) {
                                 return None;
                             }
                             to.resolve(c.key()).or_else(|| c.names.iter().find_map(|n| to.resolve(n))).or_else(|| Some(to.add_name(c.key(), false)))

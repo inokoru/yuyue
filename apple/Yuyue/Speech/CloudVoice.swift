@@ -305,9 +305,15 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         var tail: String
         var style: String?
         var degree: Double
+        var emotion: String? = nil
 
-        var isFlat: Bool { instruction.isEmpty && head.isEmpty && tail.isEmpty && style == nil }
-        var key: String { "\(instruction)|\(head)|\(tail)|\(style ?? "")|\(degree)" }
+        var isFlat: Bool { instruction.isEmpty && head.isEmpty && tail.isEmpty && style == nil && emotion == nil }
+        var key: String {
+            if let emotion, !emotion.isEmpty {
+                return "\(instruction)|\(head)|\(tail)|\(style ?? "")|\(degree)|\(emotion)"
+            }
+            return "\(instruction)|\(head)|\(tail)|\(style ?? "")|\(degree)"
+        }
     }
 
     /// Coalesces concurrent fetches for the same `(voiceID, cacheKey)` across `CloudVoice`
@@ -783,7 +789,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             var voiceSetting: [String: Any] = ["voice_id": voiceID, "speed": 1.0, "vol": 1.0, "pitch": 0]
-            if let emo = Self.miniMaxEmotion(acting) { voiceSetting["emotion"] = emo }
+            if let emo = acting?.emotion, !emo.isEmpty { voiceSetting["emotion"] = emo }
             let body: [String: Any] = [
                 "model": "speech-02-hd",
                 "text": text,
@@ -1128,22 +1134,9 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                 continue
             }
             let title = owned && !rawTitle.contains("我的音色") ? "\(rawTitle) · 我的音色" : rawTitle
-            let tags = (item["tags"] as? [String] ?? []).joined(separator: " ")
-            let gender = inferFishVoiceGender("\(rawTitle) \(tags)")
-            out.append([id, title, "", gender, ""])
+            out.append([id, title, "", "", ""])
         }
         return out
-    }
-
-    private static func inferFishVoiceGender(_ text: String) -> String {
-        let l = text.lowercased()
-        if l.contains("female") || l.contains("woman") || l.contains("girl") || l.contains("女") || l.contains("御姐") || l.contains("少女") {
-            return "female"
-        }
-        if l.contains("male") || l.contains("man") || l.contains("boy") || l.contains("男") || l.contains("大叔") || l.contains("少年") {
-            return "male"
-        }
-        return ""
     }
 
     private static func fetchFishCatalog(
@@ -1290,17 +1283,6 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         return ("FunAudioLLM/CosyVoice2-0.5B", id)
     }
 
-    private static func miniMaxEmotion(_ acting: Acting?) -> String? {
-        guard let a = acting else { return nil }
-        let s = (a.instruction + " " + (a.style ?? "")).lowercased()
-        if s.contains("happy") || s.contains("cheer") || s.contains("欢") || s.contains("喜") || s.contains("笑") { return "happy" }
-        if s.contains("sad") || s.contains("悲") || s.contains("伤") || s.contains("哭") || s.contains("哽咽") { return "sad" }
-        if s.contains("angry") || s.contains("怒") || s.contains("气") || s.contains("吼") { return "angry" }
-        if s.contains("fear") || s.contains("恐") || s.contains("怕") || s.contains("颤") { return "fearful" }
-        if s.contains("calm") || s.contains("gentle") || s.contains("平") || s.contains("柔") { return "calm" }
-        return nil
-    }
-
     private static func decodeHex(_ hex: String) -> Data? {
         let chars = Array(hex.utf8)
         guard chars.count >= 4, chars.count % 2 == 0 else { return nil }
@@ -1363,10 +1345,11 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         let message = (json?["error"] as? [String: Any])?["message"] as? String
             ?? detail?["message"] as? String
             ?? json?["message"] as? String
+        let errorCode = ((json?["error"] as? [String: Any])?["code"] as? String)?.lowercased()
         switch code {
         case 401, 403: return (detail?["status"] as? String) == "quota_exceeded" ? .noCredit(p) : .badKey(p)
         case 402: return .noCredit(p)
-        case 429: return message?.contains("quota") == true ? .noCredit(p) : .busy(p)
+        case 429: return errorCode == "insufficient_quota" ? .noCredit(p) : .busy(p)
         default: return .server(p, code, message)
         }
     }
@@ -2401,8 +2384,8 @@ nonisolated final class LocalVoiceProbe: Sendable {
 
     private static func guessGender(_ text: String) -> String {
         let l = text.lowercased()
-        if l.hasPrefix("af_") || l.hasPrefix("bf_") || l.hasPrefix("zf_") || l.contains("female") || l.contains("女") { return "female" }
-        if l.hasPrefix("am_") || l.hasPrefix("bm_") || l.hasPrefix("zm_") || l.contains("male") || l.contains("男") { return "male" }
+        if l.hasPrefix("af_") || l.hasPrefix("bf_") || l.hasPrefix("zf_") { return "female" }
+        if l.hasPrefix("am_") || l.hasPrefix("bm_") || l.hasPrefix("zm_") { return "male" }
         return ""
     }
 }

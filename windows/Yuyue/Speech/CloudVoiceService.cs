@@ -116,10 +116,13 @@ public sealed record CloudVoiceActing(
     string Head = "",
     string Tail = "",
     string? Style = null,
-    double Degree = 1.0)
+    double Degree = 1.0,
+    string? Emotion = null)
 {
-    public bool IsFlat => string.IsNullOrEmpty(Instruction) && string.IsNullOrEmpty(Head) && string.IsNullOrEmpty(Tail) && string.IsNullOrEmpty(Style);
-    public string CacheKeyPart => $"{Instruction}|{Head}|{Tail}|{Style ?? ""}|{Degree:0.0}";
+    public bool IsFlat => string.IsNullOrEmpty(Instruction) && string.IsNullOrEmpty(Head) && string.IsNullOrEmpty(Tail) && string.IsNullOrEmpty(Style) && string.IsNullOrEmpty(Emotion);
+    public string CacheKeyPart => string.IsNullOrEmpty(Emotion)
+        ? $"{Instruction}|{Head}|{Tail}|{Style ?? ""}|{Degree:0.0}"
+        : $"{Instruction}|{Head}|{Tail}|{Style ?? ""}|{Degree:0.0}|{Emotion}";
 }
 
 /// <summary>
@@ -425,9 +428,9 @@ public sealed class LocalVoiceProbe
     private static string GuessGender(string text)
     {
         string l = text.ToLowerInvariant();
-        if (l.StartsWith("af_") || l.StartsWith("bf_") || l.StartsWith("zf_") || l.Contains("female") || l.Contains('女'))
+        if (l.StartsWith("af_", StringComparison.Ordinal) || l.StartsWith("bf_", StringComparison.Ordinal) || l.StartsWith("zf_", StringComparison.Ordinal))
             return "female";
-        if (l.StartsWith("am_") || l.StartsWith("bm_") || l.StartsWith("zm_") || l.Contains("male") || l.Contains('男'))
+        if (l.StartsWith("am_", StringComparison.Ordinal) || l.StartsWith("bm_", StringComparison.Ordinal) || l.StartsWith("zm_", StringComparison.Ordinal))
             return "male";
         return "";
     }
@@ -830,31 +833,11 @@ public sealed class CloudVoiceService
                 string title = owned && !rawTitle.Contains("我的音色", StringComparison.Ordinal)
                     ? $"{rawTitle} · 我的音色"
                     : rawTitle;
-                var sb = new StringBuilder(rawTitle);
-                if (el.TryGetProperty("tags", out var tagsProp) && tagsProp.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var tag in tagsProp.EnumerateArray())
-                    {
-                        if (tag.ValueKind == JsonValueKind.String)
-                            sb.Append(' ').Append(tag.GetString());
-                    }
-                }
-                string gender = InferFishVoiceGender(sb.ToString());
-                rows.Add([id, title, "", gender, ""]);
+                rows.Add([id, title, "", "", ""]);
             }
         }
         catch { }
         return rows;
-    }
-
-    private static string InferFishVoiceGender(string text)
-    {
-        string l = text.ToLowerInvariant();
-        if (l.Contains("female") || l.Contains("woman") || l.Contains("girl") || l.Contains('女') || l.Contains("御姐") || l.Contains("少女"))
-            return "female";
-        if (l.Contains("male") || l.Contains("man") || l.Contains("boy") || l.Contains('男') || l.Contains("大叔") || l.Contains("少年"))
-            return "male";
-        return "";
     }
 
     public static string DefaultLocalModel(CloudTtsProvider p) => p switch
@@ -1647,9 +1630,10 @@ public sealed class CloudVoiceService
             },
             _ => null,
         };
+        string? miniMaxEmotion = MapMiniMaxEmotion(act.Emotion, (int)act.Level);
         double[] degrees = [0.8, 0.8, 1.2, 1.6];
         double degree = degrees[Math.Min((int)act.Level, 3)];
-        return new CloudVoiceActing(instruction, head, tail, azureStyle, degree);
+        return new CloudVoiceActing(instruction, head, tail, azureStyle, degree, miniMaxEmotion);
     }
 
     public async Task<byte[]?> SynthesizeWavAsync(
@@ -2544,17 +2528,20 @@ public sealed class CloudVoiceService
         return ("FunAudioLLM/CosyVoice2-0.5B", id);
     }
 
-    internal static string? MiniMaxEmotion(CloudVoiceActing? act)
+    internal static string? MapMiniMaxEmotion(ActEmotion emotion, int level) => level <= 0 ? null : emotion switch
     {
-        if (act is null) return null;
-        string s = $"{act.Instruction} {act.Style ?? ""}".ToLowerInvariant();
-        if (s.Contains("happy") || s.Contains("cheer") || s.Contains('欢') || s.Contains('喜') || s.Contains('笑')) return "happy";
-        if (s.Contains("sad") || s.Contains("depressed") || s.Contains('悲') || s.Contains('伤') || s.Contains('哭') || s.Contains("哽咽")) return "sad";
-        if (s.Contains("angry") || s.Contains('怒') || s.Contains('气') || s.Contains('吼')) return "angry";
-        if (s.Contains("fear") || s.Contains('恐') || s.Contains('怕') || s.Contains('颤')) return "fearful";
-        if (s.Contains("calm") || s.Contains("gentle") || s.Contains('平') || s.Contains('柔')) return "calm";
-        return null;
-    }
+        ActEmotion.Joy => "happy",
+        ActEmotion.Anger => "angry",
+        ActEmotion.Sadness or ActEmotion.Weary => "sad",
+        ActEmotion.Fear or ActEmotion.Anxious => "fearful",
+        ActEmotion.Disgust => "disgusted",
+        ActEmotion.Surprise => "surprised",
+        ActEmotion.Tender => "calm",
+        _ => null,
+    };
+
+    internal static string? MiniMaxEmotion(CloudVoiceActing? act) =>
+        string.IsNullOrEmpty(act?.Emotion) ? null : act.Emotion;
 
     private static void ValidateMiniMaxBaseResp(string json, string providerName)
     {
@@ -2697,15 +2684,29 @@ public sealed class CloudVoiceService
         string body = "";
         try { body = await resp.Content.ReadAsStringAsync(); } catch { }
         int code = (int)resp.StatusCode;
+        string? errorCode = null;
+        string? detailStatus = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.Object &&
+                err.TryGetProperty("code", out var ec) && ec.ValueKind == JsonValueKind.String)
+                errorCode = ec.GetString();
+            if (doc.RootElement.TryGetProperty("detail", out var det) && det.ValueKind == JsonValueKind.Object &&
+                det.TryGetProperty("status", out var ds) && ds.ValueKind == JsonValueKind.String)
+                detailStatus = ds.GetString();
+        }
+        catch { }
+
         if (code is 401 or 403)
         {
-            if (body.Contains("quota_exceeded", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(detailStatus, "quota_exceeded", StringComparison.OrdinalIgnoreCase))
                 return $"{provider} 账户额度已用尽";
             return $"{provider} API Key 无效或无权限 ({code})";
         }
         if (code == 402) return $"{provider} 账户余额不足 (402)";
         if (code == 429)
-            return body.Contains("quota", StringComparison.OrdinalIgnoreCase)
+            return string.Equals(errorCode, "insufficient_quota", StringComparison.OrdinalIgnoreCase)
                 ? $"{provider} 额度已用尽 (429)"
                 : $"{provider} 请求过于频繁，请稍后再试 (429)";
         string shortBody = body.Length > 140 ? body[..140] + "…" : body;

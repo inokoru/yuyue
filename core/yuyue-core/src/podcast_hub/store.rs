@@ -855,7 +855,7 @@ impl YuyueCore {
 mod tests {
     use crate::podcast_hub::clip::resolve_clip_window;
     use crate::podcast_hub::parse::{parse_podcast_opml, parse_podcast_rss, parse_podcast_transcript};
-    use crate::podcast_hub::studio::{is_within_progress, strip_slop};
+    use crate::podcast_hub::studio::is_within_progress;
 
     #[test]
     fn parses_podcasting_2_rss_and_shownote_chapters() {
@@ -904,26 +904,35 @@ mod tests {
     }
 
     #[test]
-    fn folds_ads_and_snaps_blind_clip_backtrack() {
+    fn parses_vtt_bridges_structured_ads_and_snaps_blind_clip_backtrack() {
         let vtt = "WEBVTT\n\n00:00:02.000 --> 00:00:08.000\n<v Host>This episode is brought to you by Acme VPN, use promo code TABLE.\n\n00:00:10.000 --> 00:00:18.000\n<v Whitlock>Nobody was being irrational; they were rewarded for the exact rule they got.\n";
         let sents = parse_podcast_transcript(vtt.to_string(), "text/vtt".to_string());
         assert_eq!(sents.len(), 2);
-        assert_eq!(sents[0].skip_reason.as_deref(), Some("ad"));
+        // Raw transcript text is never guessed as an ad by hardcoded keyword lists.
+        assert_eq!(sents[0].skip_reason, None);
         assert_eq!(sents[1].skip_reason, None);
-        let clip = resolve_clip_window(sents, 19.5, 600.0);
+        let clip = resolve_clip_window(sents.clone(), 19.5, 600.0);
         assert_eq!(clip.t0, 10.0);
         assert_eq!(clip.t1, 18.0);
         assert!(clip.quote_text.contains("Nobody was being irrational"));
+
+        // Structured ad labels bridge a single unmarked sentence sandwiched between them.
+        let mut bridged = vec![
+            crate::podcast_hub::parse::MagazineSentence { skip_reason: Some("ad".into()), ..sents[0].clone() },
+            crate::podcast_hub::parse::MagazineSentence { skip_reason: None, ..sents[1].clone() },
+            crate::podcast_hub::parse::MagazineSentence { skip_reason: Some("ad".into()), ..sents[0].clone() },
+        ];
+        crate::podcast_hub::adfold::mark_skippable_sentences(&mut bridged);
+        assert_eq!(bridged[1].skip_reason.as_deref(), Some("ad"));
     }
 
     #[test]
-    fn non_spoiler_guard_and_slop_filter_work() {
+    fn non_spoiler_guard_works() {
         let limit = Some(crate::api::Position { section: 3, sentence: 12 });
         assert!(is_within_progress(2, 99, limit, 0.3, 10));
         assert!(is_within_progress(3, 12, limit, 0.3, 10));
         assert!(!is_within_progress(3, 13, limit, 0.3, 10));
         assert!(!is_within_progress(4, 0, limit, 0.3, 10));
-        assert_eq!(strip_slop("大家好，欢迎来到今天的节目！今天直接看土地财政。"), "今天直接看土地财政。");
     }
 
     fn test_episode(idx: usize, published_at: i64) -> crate::podcast_hub::parse::ParsedPodcastEpisode {

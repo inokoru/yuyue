@@ -122,7 +122,11 @@ pub fn bed_keys(scene: &DramaScene) -> Vec<String> {
         SceneWeather::Wind => "wind",
         _ => "clear",
     };
-    let side = if OUTSIDE.contains(&p) || scene.indoor == Some(false) { "outdoor" } else { "indoor" };
+    let side = match scene.indoor {
+        Some(true) => "indoor",
+        Some(false) => "outdoor",
+        None => if OUTSIDE.contains(&p) { "outdoor" } else { "indoor" },
+    };
     let mut keys = vec![format!("{p}/{t}/{w}"), format!("{p}/{t}"), p.to_string()];
     if w != "clear" {
         keys.push(format!("{side}/{w}"));

@@ -1689,14 +1689,19 @@ final class BookCompanion {
         return (completed.trimmingCharacters(in: .whitespacesAndNewlines), false)
     }
 
+    nonisolated private static func isFollowUpLine(_ line: String) -> Bool {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        return t.hasPrefix("接着问：") || t.lowercased().hasPrefix("follow-up:")
+    }
+
     /// Live preview string during SSE streaming: hides `<think>`, hides the trailing `接着问` line,
     /// and trims an incomplete `[e1` / `[1` bracket at the very tail.
     nonisolated static func streamingPreview(from raw: String) -> (visible: String, thinking: Bool) {
         let (cleaned, thinking) = stripThinking(raw)
         guard !cleaned.isEmpty else { return ("", thinking) }
         var lines = cleaned.components(separatedBy: "\n")
-        if let i = lines.lastIndex(where: { $0.contains("接着问") }) {
-            lines.removeSubrange(i...)
+        if let last = lines.last, isFollowUpLine(last) {
+            lines.removeLast()
         }
         let body = lines.joined(separator: "\n")
             .replacingOccurrences(of: #"\s*\[[eE]?\d*$"#, with: "", options: .regularExpression)

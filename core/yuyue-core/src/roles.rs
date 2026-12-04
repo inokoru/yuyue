@@ -196,9 +196,19 @@ mod tests {
         assert_eq!(core.book_roles(book.id.clone()).unwrap(), vec![Role { name: "黛玉".into(), voice: v }]);
         core.set_book_role(book.id.clone(), "黛玉".into(), RoleVoice { rate: 1.0, ..Default::default() }).unwrap();
         assert!(core.book_roles(book.id.clone()).unwrap().is_empty());
-        // The cast up to 第八回 has 宝玉 and 黛玉, and nobody only later in the book.
+        // Dialogue quotes extract cleanly; assigning a speaker populates book_cast, section_roles, and bubbles.
         let detail = core.book(book.id.clone()).unwrap();
         let eight = (0..detail.sections.len() as u32).find(|&i| core.sentences(book.id.clone(), i).unwrap_or_default().iter().any(|s| s.contains("比通灵金莺微露意"))).unwrap_or(8);
+        let initial_bubbles = core.section_bubbles(book.id.clone(), eight).unwrap();
+        assert!(!initial_bubbles.is_empty());
+        let first_line = &initial_bubbles[0];
+        core.drama_set_speaker(
+            book.id.clone(),
+            eight,
+            first_line.first,
+            first_line.line_start,
+            crate::drama::attribute::UserChoice::Person { name: "寶玉".into() },
+        ).unwrap();
         let cast = core.book_cast(book.id.clone(), eight).unwrap();
         assert!(cast.iter().any(|m| m.name.ends_with("宝玉") || m.name.ends_with("寶玉")), "{cast:?}");
         let roles = core.section_roles(book.id.clone(), eight).unwrap();

@@ -1453,15 +1453,19 @@ class BookCompanion(private val model: ReaderModel) {
             return completed.trim() to false
         }
 
+        private fun isFollowUpLine(line: String): Boolean {
+            val t = line.trim()
+            return t.startsWith("接着问：") || t.lowercase().startsWith("follow-up:")
+        }
+
         /** Live preview string during SSE streaming: hides `<think>`, hides the trailing `接着问` line,
          *  and trims an incomplete `[e1` or `[1` bracket at the very tail. */
         fun streamingPreview(raw: String): Pair<String, Boolean> {
             val (cleaned, thinking) = stripThinking(raw)
             if (cleaned.isEmpty()) return "" to thinking
             val lines = cleaned.split("\n").toMutableList()
-            val askIdx = lines.indexOfLast { "接着问" in it }
-            if (askIdx >= 0) {
-                while (lines.size > askIdx) lines.removeAt(lines.lastIndex)
+            if (lines.isNotEmpty() && isFollowUpLine(lines.last())) {
+                lines.removeAt(lines.lastIndex)
             }
             val body = trailingBracketRegex.replace(lines.joinToString("\n"), "").trim()
             return body to thinking

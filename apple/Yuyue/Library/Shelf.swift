@@ -149,7 +149,7 @@ enum CollectionIcon {
         (["top", "榜", "最爱", "喜欢", "favorite", "love"], "heart"),
         (["历史", "史", "history"], "clock"),
         (["科普", "科学", "science"], "eye"),
-        (["写", "作家", "鲁迅", "writer", "writing"], "pencil"),
+        (["写", "作家", "writer", "writing"], "pencil"),
     ]
 
     static func guess(for name: String) -> String? {

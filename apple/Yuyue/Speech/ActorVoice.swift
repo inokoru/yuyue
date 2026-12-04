@@ -64,7 +64,7 @@ nonisolated struct ActorVoice: Voice {
     /// 造声音: a voice made from a description (the cast's: sex, age, how they speak), tried on
     /// `sample`; kept with the server's voices. The server answers `POST voices/design` with
     /// `{"voice": id}`. nil when it can't.
-    static func design(description: String, sample: String, language: String) async throws -> ActorVoice? {
+    static func design(description: String, sample: String, language: String, gender: String? = nil) async throws -> ActorVoice? {
         guard let server, canDesign else { return nil }
         var request = URLRequest(url: server.url.appending(path: "voices/design"), timeoutInterval: 600)
         request.httpMethod = "POST"
@@ -73,8 +73,6 @@ nonisolated struct ActorVoice: Voice {
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               let o = try JSONSerialization.jsonObject(with: data) as? [String: Any], let id = o["voice"] as? String, !id.contains(",") else { return nil }
-        let lower = description.lowercased()
-        let gender: String? = lower.contains("female") || description.contains("女") ? "female" : lower.contains("male") || description.contains("男") ? "male" : nil
         let entry = [id, gender ?? ""].joined(separator: ":")
         let d = UserDefaults.standard
         let kept = d.string(forKey: designedKey) ?? ""

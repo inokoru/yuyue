@@ -5,7 +5,7 @@ import SwiftUI
 /// but “这本书打不开” under it is not a place to read.
 struct UnopenedBook: View {
     let library: Library
-    let message: String
+    let blocked: BlockedBook
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -15,7 +15,7 @@ struct UnopenedBook: View {
             .background(WindowCloser())
             #endif
             .onAppear {
-                library.noteUnopened(message)
+                library.noteUnopened(blocked)
                 dismiss()
             }
     }

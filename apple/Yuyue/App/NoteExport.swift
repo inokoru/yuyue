@@ -286,8 +286,8 @@ enum NoteExport {
                 let ok = (body?["code"] as? Int) == 0
                 if !ok {
                     let message = body?["message"] as? String
-                    if code == 401 || code == 403 || (message?.contains("token") ?? false) { throw Failure.badToken(.flomo) }
-                    if code == 429 || (message?.contains("次") ?? false) { throw Failure.limited(.flomo) }
+                    if code == 401 || code == 403 { throw Failure.badToken(.flomo) }
+                    if code == 429 { throw Failure.limited(.flomo) }
                     throw Failure.server(.flomo, code, message)
                 }
                 sent.add(m)
@@ -342,13 +342,8 @@ enum NoteExport {
         if (200 ..< 300).contains(code), (json["success"] as? Bool) == true {
             return json["data"] as? [String: Any] ?? [:]
         }
-        if code == 401 || code == 403 || message?.localizedCaseInsensitiveContains("token") == true
-            || message?.contains("令牌") == true || message?.contains("登录") == true {
-            throw Failure.badToken(.xinzhi)
-        }
-        if code == 429 || message?.contains("太多") == true || message?.contains("频繁") == true {
-            throw Failure.limited(.xinzhi)
-        }
+        if code == 401 || code == 403 { throw Failure.badToken(.xinzhi) }
+        if code == 429 { throw Failure.limited(.xinzhi) }
         throw Failure.server(.xinzhi, code, message)
     }
 

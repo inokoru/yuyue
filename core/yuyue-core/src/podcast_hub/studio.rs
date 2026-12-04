@@ -101,41 +101,6 @@ pub struct ParsedStudioDraft {
     pub anchor_count: u32,
 }
 
-const SLOP_PHRASES: &[&str] = &[
-    "大家好，欢迎来到今天的节目",
-    "各位听众朋友们大家好",
-    "今天我们要聊一个非常有意思的话题",
-    "让我们拭目以待",
-    "希望本期节目能给大家带来启发",
-    "欢迎在评论区告诉我们你的想法",
-    "感谢您的收听，我们下期再见",
-    "welcome to today's deep dive",
-    "let's unpack this fascinating topic",
-    "without further ado, let's dive right in",
-];
-
-/// Strips generic AI podcast opener/closer clichés ("反 AI 味").
-pub fn strip_slop(text: &str) -> String {
-    let mut out = text.trim().to_string();
-    let lower = out.to_ascii_lowercase();
-    for bad in SLOP_PHRASES {
-        let bad_l = bad.to_ascii_lowercase();
-        if lower.contains(&bad_l) {
-            // Remove case-insensitively when ASCII, or exact match for CJK.
-            if bad.is_ascii() {
-                if let Some(pos) = out.to_ascii_lowercase().find(&bad_l) {
-                    out.replace_range(pos..pos + bad.len(), "");
-                }
-            } else {
-                out = out.replace(bad, "");
-            }
-        }
-    }
-    out.trim_start_matches(|c: char| c.is_whitespace() || c == '，' || c == ',' || c == '。' || c == '！' || c == '!')
-        .trim()
-        .to_string()
-}
-
 /// Checks whether a `(section, sentence)` lies strictly within the user's current read progress.
 pub fn is_within_progress(section: u32, sentence: u32, limit: Option<Position>, book_progress: f64, total_sections: u32) -> bool {
     if book_progress >= 0.98 {
@@ -386,7 +351,7 @@ fn parse_llm_studio_json(brief: &StudioBrief, raw: &str) -> Option<ParsedStudioD
 
     for (idx, item) in turns.iter().enumerate() {
         let raw_text = item.get("text").and_then(Value::as_str).unwrap_or("");
-        let text = strip_slop(raw_text);
+        let text = raw_text.trim().to_string();
         if text.is_empty() {
             continue;
         }

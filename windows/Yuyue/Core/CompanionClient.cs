@@ -347,6 +347,13 @@ public sealed class CompanionClient
         return (completed.Trim(), false);
     }
 
+    private static bool IsFollowUpLine(string line)
+    {
+        string t = line.Trim();
+        return t.StartsWith("接着问：", StringComparison.Ordinal)
+            || t.StartsWith("Follow-up:", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Live preview string during SSE streaming: hides <c>&lt;think&gt;</c>, trailing <c>接着问</c> line, and partial <c>[e1</c> / <c>[n</c> tail.</summary>
     public static (string Visible, bool Thinking) FormatStreamingPreview(string raw)
     {
@@ -354,9 +361,8 @@ public sealed class CompanionClient
         if (string.IsNullOrEmpty(cleaned)) return ("", thinking);
 
         var lines = cleaned.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').ToList();
-        int followIdx = lines.FindLastIndex(l => l.Contains("接着问", StringComparison.Ordinal));
-        if (followIdx >= 0)
-            lines.RemoveRange(followIdx, lines.Count - followIdx);
+        if (lines.Count > 0 && IsFollowUpLine(lines[^1]))
+            lines.RemoveAt(lines.Count - 1);
 
         string body = TrailingCiteOpenRx.Replace(string.Join("\n", lines), "").Trim();
         return (body, thinking);
@@ -1172,18 +1178,38 @@ public sealed class CompanionClient
         return key;
     }
 
-    private sealed class HttpStatusException : InvalidOperationException
+    public enum CompanionErrorKind
+    {
+        Other,
+        BadKey,
+        NoCredit,
+        RateLimited,
+    }
+
+    public sealed class HttpStatusException : InvalidOperationException
     {
         public int StatusCode { get; }
-        public HttpStatusException(int statusCode, string message) : base(message) => StatusCode = statusCode;
+        public CompanionErrorKind Kind { get; }
+        public HttpStatusException(int statusCode, string message, CompanionErrorKind kind = CompanionErrorKind.Other) : base(message)
+        {
+            StatusCode = statusCode;
+            Kind = kind;
+        }
     }
+
+    public static bool IsFatalModelError(Exception? ex) => ex switch
+    {
+        BudgetExceededException => true,
+        HttpStatusException http => http.Kind is CompanionErrorKind.BadKey or CompanionErrorKind.NoCredit,
+        _ => false,
+    };
 
     private static void EnsureSuccessOrThrow(int code, string raw)
     {
         if (code is >= 200 and < 300) return;
 
         string? msg = null;
-        string kind = "";
+        string? errorCode = null;
         try
         {
             using var doc = JsonDocument.Parse(raw);
@@ -1192,33 +1218,29 @@ public sealed class CompanionClient
                 if (err.ValueKind == JsonValueKind.Object)
                 {
                     msg = err.TryGetProperty("message", out var mp) ? mp.GetString() : null;
-                    string tp = err.TryGetProperty("type", out var t) ? t.ToString() : "";
-                    string cd = err.TryGetProperty("code", out var c) ? c.ToString() : "";
-                    kind = $"{tp} {cd} {msg}".ToLowerInvariant();
+                    errorCode = err.TryGetProperty("code", out var cp) && cp.ValueKind == JsonValueKind.String
+                        ? cp.GetString()
+                        : null;
                 }
                 else if (err.ValueKind == JsonValueKind.String)
                 {
                     msg = err.GetString();
-                    kind = msg?.ToLowerInvariant() ?? "";
                 }
             }
             else if (doc.RootElement.TryGetProperty("message", out var topMsg))
             {
                 msg = topMsg.GetString();
-                kind = msg?.ToLowerInvariant() ?? "";
             }
         }
         catch { }
 
         throw code switch
         {
-            401 or 403 => new HttpStatusException(code, "Key 不对，去设置 · 书伴里重新填"),
-            402 => new HttpStatusException(code, "账号余额不够了"),
-            429 when kind.Contains("quota") || kind.Contains("credit") || kind.Contains("balance") =>
-                new HttpStatusException(code, "账号余额不够了"),
-            429 or 529 => new HttpStatusException(code, "问得太快了，等一会儿再问"),
-            400 when kind.Contains("credit") || kind.Contains("balance") =>
-                new HttpStatusException(code, "账号余额不够了"),
+            401 or 403 => new HttpStatusException(code, "Key 不对，去设置 · 书伴里重新填", CompanionErrorKind.BadKey),
+            402 => new HttpStatusException(code, "账号余额不够了", CompanionErrorKind.NoCredit),
+            429 when string.Equals(errorCode, "insufficient_quota", StringComparison.OrdinalIgnoreCase) =>
+                new HttpStatusException(code, "账号余额不够了", CompanionErrorKind.NoCredit),
+            429 or 529 => new HttpStatusException(code, "问得太快了，等一会儿再问", CompanionErrorKind.RateLimited),
             _ => new HttpStatusException(
                 code,
                 string.IsNullOrWhiteSpace(msg)
@@ -1285,15 +1307,10 @@ public sealed class CompanionClient
 
     public static bool IsToolProtocolRejection(int code, string? message)
     {
-        if (code is not (400 or 422 or 501)) return false;
+        if (code == 501) return true;
+        if (code is not (400 or 422)) return false;
         string m = (message ?? "").ToLowerInvariant();
-        return m.Contains("tool")
-            || m.Contains("function")
-            || m.Contains("tool_choice")
-            || m.Contains("unsupported")
-            || m.Contains("not support")
-            || m.Contains("does not support")
-            || m.Contains("unknown field");
+        return m.Contains("tool") || m.Contains("function");
     }
 
     private string CurrentEndpointCapabilityKey()

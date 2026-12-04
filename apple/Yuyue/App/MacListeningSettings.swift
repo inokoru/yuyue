@@ -196,7 +196,7 @@ final class DailyQuote {
             return nil
         }
         let text = (payload.hitokoto ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.count >= 4, text.count <= 80, !text.contains("我冒了严寒") else { return nil }
+        guard text.count >= 4, text.count <= 80 else { return nil }
         if let avoid, text == avoid { return nil }
         return Entry(text: text, source: formatSource(rawWho: payload.from_who, rawFrom: payload.from))
     }

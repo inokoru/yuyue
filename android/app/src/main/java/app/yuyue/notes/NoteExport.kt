@@ -90,7 +90,7 @@ object NoteExport {
         val title: String get() = if (this == Xinzhi) t("新枝") else rawTitle
     }
 
-    class Failure(message: String) : Exception(message)
+    class Failure(message: String, val httpCode: Int = 0) : Exception(message)
 
     const val FLOMO = "export.flomo.url"
     const val XINZHI = "export.xinzhi.token"
@@ -226,11 +226,13 @@ object NoteExport {
                         if (body?.optInt("code", -1) != 0) {
                             val message = body?.optString("message")?.ifEmpty { null }
                             throw Failure(when {
-                                r.code == 401 || r.code == 403 || message?.contains("token") == true -> t("%@ 的令牌不对，去设置 · 数据 · 笔记导出里重新填", "flomo")
-                                r.code == 429 || message?.contains("次") == true -> t("%@ 说今天发得太多了，明天再发剩下的", "flomo")
+                                r.code == 401 || r.code == 403 ->
+                                    t("%@ 的令牌不对，去设置 · 数据 · 笔记导出里重新填", "flomo")
+                                r.code == 429 ->
+                                    t("%@ 说今天发得太多了，明天再发剩下的", "flomo")
                                 message != null -> t("%@ 回了 %lld：%@", "flomo", r.code, message)
                                 else -> t("%@ 回了 %lld", "flomo", r.code)
-                            })
+                            }, httpCode = r.code)
                         }
                     }
                     sent.add(m)
@@ -294,13 +296,13 @@ object NoteExport {
             if (r.isSuccessful && parsed?.optBoolean("success") == true) return parsed.optJSONObject("data")
             val message = parsed?.optString("msg")?.trim()?.ifEmpty { null }
             throw Failure(when {
-                r.code == 401 || r.code == 403 || message?.contains("token", ignoreCase = true) == true || message?.contains("令牌") == true || message?.contains("登录") == true ->
+                r.code == 401 || r.code == 403 ->
                     t("%@ 的令牌不对，去设置 · 数据 · 笔记导出里重新填", "新枝")
-                r.code == 429 || message?.contains("太多") == true || message?.contains("频繁") == true ->
+                r.code == 429 ->
                     t("%@ 说今天发得太多了，明天再发剩下的", "新枝")
                 message != null -> t("%@ 回了 %lld：%@", "新枝", r.code, message)
                 else -> t("%@ 回了 %lld", "新枝", r.code)
-            })
+            }, httpCode = r.code)
         }
     }
 
@@ -340,10 +342,10 @@ object NoteExport {
                     try {
                         call("blocks/$page/children", "PATCH", token, JSONObject().put("children", JSONArray(chunk)))
                     } catch (e: Failure) {
-                        if (e.message?.contains("404") == true) {
+                        if (e.httpCode == 404) {
                             // The page was deleted in Notion: start a new one next time.
                             pages.remove(b.id)
-                            throw Failure(t("《%@》的页面在 Notion 里删掉了，再发一次会新建", b.book.title))
+                            throw Failure(t("《%@》的页面在 Notion 里删掉了，再发一次会新建", b.book.title), httpCode = 404)
                         }
                         throw e
                     }
@@ -372,10 +374,10 @@ object NoteExport {
             val out = runCatching { JSONObject(response.body?.string() ?: "") }.getOrDefault(JSONObject())
             return when (response.code) {
                 in 200..299 -> out
-                401 -> throw Failure(t("%@ 的令牌不对，去设置 · 数据 · 笔记导出里重新填", "Notion"))
-                404 -> if (first) throw Failure(t("Notion 页面还没共享给语阅：在那个页面右上角 ⋯ › 连接，选你建的集成")) else throw Failure(t("%@ 回了 %lld", "Notion", 404))
-                429 -> throw Failure(t("%@ 说今天发得太多了，明天再发剩下的", "Notion"))
-                else -> throw Failure(out.optString("message").ifEmpty { null }?.let { t("%@ 回了 %lld：%@", "Notion", response.code, it) } ?: t("%@ 回了 %lld", "Notion", response.code))
+                401 -> throw Failure(t("%@ 的令牌不对，去设置 · 数据 · 笔记导出里重新填", "Notion"), httpCode = 401)
+                404 -> if (first) throw Failure(t("Notion 页面还没共享给语阅：在那个页面右上角 ⋯ › 连接，选你建的集成"), httpCode = 404) else throw Failure(t("%@ 回了 %lld", "Notion", 404), httpCode = 404)
+                429 -> throw Failure(t("%@ 说今天发得太多了，明天再发剩下的", "Notion"), httpCode = 429)
+                else -> throw Failure(out.optString("message").ifEmpty { null }?.let { t("%@ 回了 %lld：%@", "Notion", response.code, it) } ?: t("%@ 回了 %lld", "Notion", response.code), httpCode = response.code)
             }
         }
     }

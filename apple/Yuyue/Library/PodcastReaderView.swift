@@ -871,7 +871,6 @@ struct PodcastReaderView: View {
             let rawWord = String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines)
             let key = rawWord.lowercased()
             guard !key.isEmpty,
-                  Self.builtinLexicon[key] == nil,
                   lookedUpPhonetics[key] == nil,
                   seen.insert(key).inserted else { continue }
             missing.append((key, rawWord))
@@ -932,78 +931,13 @@ struct PodcastReaderView: View {
 
     // MARK: - Dotted Vocabulary Underlines (`.vocab-w`) & Book Source Pills (`.src-link`)
 
-    private static let builtinLexicon: [String: (phonetic: String, meaning: String, zhTerm: String)] = [
-        "generalization": (
-            "/ˌdʒen.rəl.əˈzeɪ.ʃən/",
-            "泛化能力：把已有经验迁移到全新未见过问题的能力",
-            "泛化能力"
-        ),
-        "fluid intelligence": (
-            "/ˈfluː.ɪd ɪnˈtel.ɪ.dʒəns/",
-            "流体智力：不依赖既有知识储备、现场推理解决陌生问题的能力",
-            "流体智力"
-        ),
-        "heuristics": (
-            "/hjʊəˈrɪs.tɪks/",
-            "启发式方法：凭经验快速判断的捷径规则",
-            "启发式套路"
-        ),
-        "saturation": (
-            "/ˌsætʃ.əˈreɪ.ʃən/",
-            "饱和度：指基准测试分数很快刷满却不代表能力真正突破",
-            "跑分饱和"
-        ),
-        "primitives": (
-            "/ˈprɪm.ɪ.tɪvz/",
-            "基本原语：可组合的最小操作单元",
-            "基本原语"
-        ),
-        "test-time adaptation": (
-            "/ˈtest.taɪm ˌæd.æpˈteɪ.ʃən/",
-            "测试时适应：面对新题实时搜索与修正推理路径",
-            "测试时现场适应"
-        ),
-        "source of truth": (
-            "/sɔːs əv truːθ/",
-            "唯一真实数据源：系统中的基准事实来源",
-            "唯一真实数据源"
-        ),
-        "agency": (
-            "/ˈeɪ.dʒən.si/",
-            "能动性：自主决定与掌控行动的能力",
-            "掌控"
-        ),
-        "oases": (
-            "/əʊˈeɪ.siːz/",
-            "绿洲（oasis 复数）：沙漠贸易路线中的水源与停驻点",
-            "绿洲"
-        ),
-        "prosody": (
-            "/ˈprɒz.ə.di/",
-            "韵律：语音中的语调、停顿与轻重节奏",
-            "韵律"
-        ),
-        "fastidious": (
-            "/fæsˈtɪd.i.əs/",
-            "挑剔的：对细节一丝不苟的（摘自 Pride and Prejudice）",
-            "fastidious"
-        ),
-        "zero-copy": (
-            "/ˈzɪə.rəʊ ˈkɒp.i/",
-            "零拷贝：直接切片读取而不重复分配内存的流式解析方式",
-            "零拷贝"
-        ),
-        "latency": (
-            "/ˈleɪ.tən.si/",
-            "延迟：从输入触发到响应输出之间的等待周期",
-            "延迟"
-        ),
-        "moat": (
-            "/məʊt/",
-            "护城河：难以被竞争对手复制的长期结构性壁垒",
-            "护城河"
-        ),
-    ]
+    private static func firstTermRange(of term: String, in text: String) -> Range<String.Index>? {
+        if term.unicodeScalars.allSatisfy(\.isASCII) {
+            let pattern = #"\b"# + NSRegularExpression.escapedPattern(for: term) + #"\b"#
+            return text.range(of: pattern, options: [.regularExpression, .caseInsensitive])
+        }
+        return text.range(of: term, options: [.caseInsensitive])
+    }
 
     private func vocabEntries(for sent: MagazineSentence) -> [VocabEntry] {
         var entries: [VocabEntry] = []
@@ -1020,42 +954,25 @@ struct PodcastReaderView: View {
                 if !meaning.contains("："), let commaIdx = meaning.firstIndex(of: "，") {
                     meaning.replaceSubrange(commaIdx...commaIdx, with: "：")
                 }
-                let builtin = Self.builtinLexicon[key]
-                let ph = builtin?.phonetic ?? lookedUpPhonetics[key] ?? "/\(key)/"
+                let ph = lookedUpPhonetics[key] ?? "/\(key)/"
                 let zhPrefix = meaning.split(separator: "：").first.map(String.init)
                 if seen.insert(key).inserted {
                     entries.append(
                         VocabEntry(
                             word: rawWord,
                             phonetic: ph,
-                            meaning: builtin?.meaning ?? meaning,
-                            zhTerm: builtin?.zhTerm ?? zhPrefix
+                            meaning: meaning,
+                            zhTerm: zhPrefix
                         )
                     )
                 }
             }
         }
 
-        // 2. Built-in lexicon matches in `sent.textOrig`
-        let lowerOrig = sent.textOrig.lowercased()
-        for (wordKey, info) in Self.builtinLexicon where !seen.contains(wordKey) {
-            if lowerOrig.contains(wordKey) {
-                seen.insert(wordKey)
-                entries.append(
-                    VocabEntry(
-                        word: wordKey,
-                        phonetic: info.phonetic,
-                        meaning: info.meaning,
-                        zhTerm: info.zhTerm
-                    )
-                )
-            }
-        }
-
-        // 3. User's own 生词本 words appearing in this sentence
+        // 2. User's own 生词本 words appearing in this sentence
         for w in savedVocabWords where !w.known {
             let key = w.word.lowercased()
-            guard !seen.contains(key), key.count >= 3, lowerOrig.contains(key) else { continue }
+            guard !seen.contains(key), key.count >= 3, Self.firstTermRange(of: w.word, in: sent.textOrig) != nil else { continue }
             seen.insert(key)
             entries.append(
                 VocabEntry(
@@ -1085,7 +1002,7 @@ struct PodcastReaderView: View {
         for entry in entries {
             let candidates = [entry.word, entry.zhTerm].compactMap { $0 }.filter { !$0.isEmpty }
             for term in candidates {
-                if let r = text.range(of: term, options: [.caseInsensitive]) {
+                if let r = Self.firstTermRange(of: term, in: text) {
                     let overlaps = matches.contains { $0.range.overlaps(r) }
                     if !overlaps {
                         matches.append(SpanMatch(range: r, entry: entry))
@@ -1585,7 +1502,6 @@ struct PodcastReaderView: View {
 
     private func playerSegments(for issue: PodcastIssue) -> [PlayerSegment] {
         let total = max(1, totalDuration)
-        let adKeywords = ["寒暄", "赞助", "广告", "片头", "片尾", "sponsor", "intro", "outro", "ad"]
         let sortedChapters = issue.chapters.sorted { $0.startSec < $1.startSec }
 
         if !sortedChapters.isEmpty {
@@ -1601,10 +1517,8 @@ struct PodcastReaderView: View {
             }
             var topicCounter = 0
             return raw.enumerated().map { idx, item in
-                let lower = item.title.lowercased()
                 let spanSents = allSentences.filter { $0.t0 >= item.start - 1 && $0.t0 < item.end }
-                let onlySkipped = !spanSents.isEmpty && spanSents.allSatisfy { $0.skipReason != nil }
-                let isAd = onlySkipped || adKeywords.contains { lower.contains($0) }
+                let isAd = !spanSents.isEmpty && spanSents.allSatisfy { $0.skipReason != nil }
                 let hasBook = spanSents.contains { $0.bookId != nil }
                 let clipsInSpan = issueClips.filter { $0.t0 >= item.start && $0.t0 <= item.end }.map(\.t0)
                 let tIdx: Int? = isAd ? nil : { topicCounter += 1; return topicCounter }()

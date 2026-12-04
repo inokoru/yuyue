@@ -704,6 +704,9 @@ class Library(private val context: Context) {
     fun originalFile(book: BookSummary): File? =
         File(dataDir, "books/${book.id}").listFiles()?.firstOrNull { it.name.startsWith("original.") }
 
+    /** Typed local disk-full signal so callers don't throw/match magic strings like `"ENOSPC"`. */
+    class OutOfSpaceException : java.io.IOException()
+
     companion object {
         /** How long a plain note stays. */
         const val TOAST_MS = 3000L
@@ -743,7 +746,10 @@ class Library(private val context: Context) {
 
         /** The disk is full, whichever layer said so. */
         fun outOfSpace(e: Throwable): Boolean =
-            generateSequence(e) { it.cause }.any { it.message?.contains("ENOSPC") == true || it.message?.contains("No space") == true }
+            generateSequence(e) { it.cause }.any {
+                it is OutOfSpaceException ||
+                    (it is android.system.ErrnoException && it.errno == android.system.OsConstants.ENOSPC)
+            }
 
         fun deviceName(context: Context): String {
             fun isGeneric(s: String) = s.isEmpty() ||

@@ -280,8 +280,14 @@ impl YuyueCore {
             })
             .collect();
         let mut together = Together::new();
+        let mut total_lines: HashMap<u32, u32> = HashMap::new();
         for section in 0..b.sentences.len() as u32 {
             let (d, scenes, _) = self.decided(&book_id, &b, section);
+            for x in &d {
+                if let DramaSpeaker::Char { id } = x.speaker && !x.not_speech {
+                    *total_lines.entry(id).or_default() += 1;
+                }
+            }
             let all = lines_of(&b.sentences[section as usize], &b.segs[section as usize]);
             for sc in &scenes {
                 let mut count: HashMap<u32, u32> = HashMap::new();
@@ -323,8 +329,15 @@ impl YuyueCore {
             }
         }
         let lang = lang_of(&b.sentences);
-        // Sex where the model hasn't said: from titles and pronouns, when it's clear.
-        let chars: Vec<DramaCharacter> = b.cast.chars.iter().map(|c| DramaCharacter { gender: super::casting::guess_gender(c, &b.sentences), ..c.clone() }).collect();
+        let chars: Vec<DramaCharacter> = b
+            .cast
+            .chars
+            .iter()
+            .map(|c| DramaCharacter {
+                lines: c.lines.max(total_lines.get(&c.id).copied().unwrap_or(0)),
+                ..c.clone()
+            })
+            .collect();
         let mut plan = cast_voices(&chars, &voices, &together, &fixed, &narrator, lang);
         // This device makes the play itself now: clips taken from another are asked for no more.
         let mut cs = self.clip_store(&book_id)?;
@@ -780,16 +793,33 @@ mod window_tests {
             .unwrap();
 
         // 2. role_sentence_segments splits narration tag from character speech inside one sentence.
-        let ds = core.drama_section(book.id.clone(), sec).unwrap();
-        let mixed_sentence = ds
+        let ds_initial = core.drama_section(book.id.clone(), sec).unwrap();
+        let (mixed_sentence, speech_start) = ds_initial
             .segments
             .iter()
-            .filter(|s| s.kind == SegKind::Speech && matches!(s.speaker, DramaSpeaker::Char { .. }))
-            .map(|s| s.sentence)
-            .find(|&sent| {
-                ds.segments.iter().any(|x| x.sentence == sent && x.kind == SegKind::Narration && x.text.chars().any(char::is_alphanumeric))
+            .filter(|s| s.kind == SegKind::Speech)
+            .find_map(|s| {
+                ds_initial
+                    .segments
+                    .iter()
+                    .any(|x| x.sentence == s.sentence && x.kind == SegKind::Narration && x.text.chars().any(char::is_alphanumeric))
+                    .then_some((s.sentence, s.start))
             })
             .expect("expected a sentence with both narration tag and character speech");
+        core.drama_set_speaker(
+            book.id.clone(),
+            sec,
+            mixed_sentence,
+            speech_start,
+            crate::drama::attribute::UserChoice::Person { name: "寶玉".into() },
+        )
+        .unwrap();
+        core.drama_edit_cast(
+            book.id.clone(),
+            crate::drama::api::CastEdit::SetGender { name: "寶玉".into(), gender: CharacterGender::M },
+        )
+        .unwrap();
+        let ds = core.drama_section(book.id.clone(), sec).unwrap();
         let rsegs = core.role_sentence_segments(book.id.clone(), sec, mixed_sentence).unwrap();
         assert!(rsegs.len() >= 2, "{rsegs:?}");
         assert!(rsegs.iter().any(|s| s.role.is_none()), "narration tag should keep role=None: {rsegs:?}");

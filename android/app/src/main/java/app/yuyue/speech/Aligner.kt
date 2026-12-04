@@ -45,7 +45,7 @@ object Aligner {
         val dir = File(dataDir, "models").apply { mkdirs() }
         val temp = File(dir, ".$FILE.part")
         val existing = if (temp.isFile) temp.length() else 0L
-        if (dir.usableSpace + existing < BYTES * 2) throw java.io.IOException("ENOSPC")
+        if (dir.usableSpace + existing < BYTES * 2) throw app.yuyue.library.Library.OutOfSpaceException()
         val urls = ModelDownload.candidateUrls(asset = FILE, officialUrl = URL)
         ModelDownload.downloadWithResume(
             urls = urls,

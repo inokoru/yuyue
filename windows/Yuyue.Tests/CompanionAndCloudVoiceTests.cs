@@ -81,7 +81,12 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         Assert.Equal("FunAudioLLM/CosyVoice2-0.5B", sf1.Model);
         Assert.Equal("speech:myclone", sf1.Voice);
 
-        Assert.Equal("sad", CloudVoiceService.MiniMaxEmotion(new CloudVoiceActing("悲伤低沉")));
+        Assert.Equal("sad", CloudVoiceService.MiniMaxEmotion(new CloudVoiceActing("悲伤低沉", Emotion: "sad")));
+        Assert.Null(CloudVoiceService.MiniMaxEmotion(new CloudVoiceActing("带点冷笑、叹气")));
+        Assert.Equal("sad", CloudVoiceService.MapMiniMaxEmotion(ActEmotion.Sadness, 2));
+        Assert.Equal("sad", CloudVoiceService.MapMiniMaxEmotion(ActEmotion.Weary, 1));
+        Assert.Null(CloudVoiceService.MapMiniMaxEmotion(ActEmotion.Mocking, 2));
+        Assert.Null(CloudVoiceService.MapMiniMaxEmotion(ActEmotion.Joy, 0));
         Assert.Equal("wav", CloudVoiceService.SniffExt([(byte)'R', (byte)'I', (byte)'F', (byte)'F'], "mp3"));
         Assert.Equal("mp3", CloudVoiceService.SniffExt([(byte)'I', (byte)'D', (byte)'3', 0x03], "wav"));
 
@@ -787,5 +792,24 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         // Playing continuously across both boundaries confirms sentence 0.
         playback.Reset();
         Assert.Equal([0u], playback.Completed(0.0, 0.8).Select(r => r.Sentence).ToArray());
+    }
+
+    [Fact]
+    public void TypedModelErrorsAndPodcastChapterAdHeuristics_AvoidSubstringFalsePositives()
+    {
+        Assert.True(CompanionClient.IsFatalModelError(new BudgetExceededException("cap reached", isTts: false)));
+        Assert.True(CompanionClient.IsFatalModelError(new CompanionClient.HttpStatusException(401, "invalid key", CompanionClient.CompanionErrorKind.BadKey)));
+        Assert.True(CompanionClient.IsFatalModelError(new CompanionClient.HttpStatusException(402, "insufficient credit", CompanionClient.CompanionErrorKind.NoCredit)));
+        Assert.False(CompanionClient.IsFatalModelError(new CompanionClient.HttpStatusException(429, "rate limited", CompanionClient.CompanionErrorKind.RateLimited)));
+        Assert.False(CompanionClient.IsFatalModelError(new InvalidOperationException("余额不足（非类型化普通异常不猜文案）")));
+
+        Assert.Equal("他在文中接着问了一句为什么。\n第二段依然保留。", CompanionClient.FormatStreamingPreview("他在文中接着问了一句为什么。\n第二段依然保留。\n接着问：后续如何？").Visible);
+        Assert.Equal("正文内容。", CompanionClient.FormatStreamingPreview("正文内容。\nFollow-up: What happened next?").Visible);
+        Assert.Equal("Step 1.\nNext: he leaves the city.", CompanionClient.FormatStreamingPreview("Step 1.\nNext: he leaves the city.").Visible);
+
+        Assert.True(CompanionClient.IsToolProtocolRejection(400, "model does not support tools"));
+        Assert.True(CompanionClient.IsToolProtocolRejection(501, "not implemented"));
+        Assert.False(CompanionClient.IsToolProtocolRejection(400, "unsupported parameter: max_tokens"));
+        Assert.False(CompanionClient.IsToolProtocolRejection(422, "unknown field: stream_options"));
     }
 }

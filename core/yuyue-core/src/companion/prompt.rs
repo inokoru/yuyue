@@ -10,167 +10,28 @@ use crate::companion::session::{
     CompanionScope, CompanionSegmentCheck, CompanionToolSpec, CompanionValidatedAnswer,
 };
 
-/// Detects whether a user question explicitly requests strict text-only answering or lifts it.
-pub(crate) fn resolve_strict_text_only(question: &str, inherited: bool) -> bool {
-    let q = question.to_lowercase();
-    let lift_markers = [
-        "补充背景", "可以补充背景", "加点背景", "允许背景", "解除只据原文",
-        "補充背景", "可以補充背景", "add background", "include background", "background ok",
-    ];
-    if lift_markers.iter().any(|m| q.contains(m)) {
-        return false;
-    }
-    let strict_markers = [
-        "只据原文", "只按这本书", "只按书里", "只看原文", "严格按原文", "仅据原文", "只根据原文",
-        "只據原文", "只按這本書", "只看原文", "嚴格按原文", "僅據原文",
-        "only from the book", "strictly from the text", "only according to the book", "strictly text only",
-    ];
-    if strict_markers.iter().any(|m| q.contains(m)) {
-        return true;
-    }
-    inherited
-}
-
-/// Returns true if the question asks for a chapter recap/summary.
-pub(crate) fn is_chapter_recap_query(question: &str, action_kind: Option<&str>) -> bool {
-    if matches!(action_kind, Some("chapter")) {
-        return true;
-    }
-    let q = question.trim().to_lowercase();
-    let markers = [
-        "回顾这一章", "回顾本章", "总结这一章", "总结本章", "这一章讲了什么", "本章讲了什么", "梳理这一章",
-        "回顧這一章", "回顧本章", "總結這一章", "總結本章", "這一章講了什麼",
-        "summarize this chapter", "recap this chapter", "summary of this chapter", "review this chapter",
-    ];
-    markers.iter().any(|m| q.contains(m))
-}
-
-/// Returns true if the question refers deictically to "here / this passage" without naming a topic.
-pub(crate) fn is_ambiguous_deictic_query(question: &str) -> bool {
-    let q = question.trim().to_lowercase();
-    if q.chars().count() > 26 {
-        return false;
-    }
-    let markers = [
-        "这里", "这段", "这句", "上面", "刚才那段", "這裡", "這段", "這句",
-        "what does this mean", "explain this", "this passage", "this sentence", "right here",
-    ];
-    markers.iter().any(|m| q.contains(m))
-}
-
-/// Returns true if a selection question can be answered directly in a single model generation
-/// without extra cross-section search (e.g., explain, translate, give an example).
-pub(crate) fn is_direct_selection_query(question: &str, action_kind: Option<&str>) -> bool {
-    let q = question.trim().to_lowercase();
-    // Cross-section / stance / plot lookup signals MUST NOT short-circuit to direct-only without tools.
-    let cross_book_signals = [
-        "作者认同", "作者同意", "作者赞同", "作者立场", "作者观点", "作者怎么看", "作者怎麼看",
-        "哪两章", "哪兩章", "前面", "之前", "上次", "后来", "最後", "最后", "结局", "結局",
-        "对比", "對比", "比较", "比較", "全书", "全書", "背叛", "伏笔", "伏筆",
-        "agree", "author's stance", "earlier", "previous", "compare", "which chapter", "ending", "betray",
-    ];
-    if cross_book_signals.iter().any(|s| q.contains(s)) {
-        return false;
-    }
-    if matches!(action_kind, Some("explain")) {
-        return true;
-    }
-    let direct_signals = [
-        "是什么", "是什麼", "什么意思", "什麼意思", "解释", "解釋", "怎么译", "怎麼譯", "翻译", "翻譯",
-        "举例", "舉例", "例子", "通俗", "白话", "白話", "词义", "詞義", "背景",
-        "what is", "what does", "explain", "translate", "example", "define", "meaning",
-    ];
-    direct_signals.iter().any(|s| q.contains(s))
-}
-
-/// Returns true if the question looks like it is asking about future plot / ending spoilers.
-pub(crate) fn looks_like_spoiler_probe(question: &str) -> bool {
-    let q = question.to_lowercase();
-    let markers = [
-        "结局", "結局", "最后", "最後", "大结局", "后面会", "後面會", "后来会", "後來會",
-        "是不是背叛", "最后是不是", "最後是不是", "凶手是谁", "兇手是誰", "幕后", "幕後",
-        "ending", "spoiler", "betray", "who is the killer", "what happens next", "in the end",
-    ];
-    markers.iter().any(|m| q.contains(m))
-}
-
-/// Returns true if the question likely needs in-book passages rather than pure general knowledge.
-pub(crate) fn question_needs_book_lookup(
-    question: &str,
-    action_kind: Option<&str>,
-    has_selection: bool,
-    strict_text_only: bool,
-) -> bool {
-    if strict_text_only || has_selection {
-        return true;
-    }
-    if matches!(action_kind, Some("recap" | "chapter" | "characters" | "quote" | "quiz")) {
-        return true;
-    }
-    let q = question.to_lowercase();
-    let book_markers = [
-        "作者", "书中", "書中", "本书", "本書", "原文", "这段", "這段", "这一章", "這一章", "这章", "這章",
-        "上一章", "前面", "之前", "上次", "人物", "角色", "主角", "情节", "情節", "剧情", "劇情",
-        "关系", "關係", "说了什么", "說了什麼", "发生", "發生", "背叛", "结局", "結局", "回顾", "回顧",
-        "哪两章", "哪兩章", "定义", "定義", "提到", "对比", "對比", "线索", "線索",
-        "author", "book", "chapter", "character", "plot", "passage", "quote", "earlier", "ending",
-    ];
-    book_markers.iter().any(|m| q.contains(m))
-}
-
-/// Chooses the execution route for this turn (shared across Apple, Android, Windows).
+/// Chooses the execution route purely by model capability and readable book text:
+/// tool-calling models always enter `ToolLoop` so the model itself decides whether to answer
+/// directly or invoke read-only book tools.
 pub(crate) fn choose_route(
-    question: &str,
-    action_kind: Option<&str>,
     capability: CompanionCapability,
     has_selection: bool,
     has_readable_text: bool,
     has_authorized_coverage: bool,
-    has_valid_anchor: bool,
-    has_prior_context: bool,
-    strict_text_only: bool,
 ) -> CompanionRoute {
-    // 1. Ambiguous "here/this passage" without selection or readable anchor -> short clarification.
-    if !has_selection && !has_valid_anchor && !has_prior_context && is_ambiguous_deictic_query(question) {
-        return CompanionRoute::NeedClarification;
-    }
-
-    // 2. Chapter recap -> ordered client/core sweep over current chapter's authorized spans.
-    if has_readable_text && has_authorized_coverage && is_chapter_recap_query(question, action_kind) {
-        return CompanionRoute::ChapterRecap;
-    }
-
-    // 3. Direct selection explain/translate/example -> 1 model call with selection + local authorized context.
-    if has_selection && !strict_text_only && is_direct_selection_query(question, action_kind) {
-        return CompanionRoute::DirectSelection;
-    }
-
-    // 4. Tool-calling models get read-only book tools when authorized text exists.
     if capability == CompanionCapability::ToolCalling && has_readable_text && (has_authorized_coverage || has_selection) {
         return CompanionRoute::ToolLoop;
     }
-
-    // 5. Plain-text models (or books without readable text / confirmed spans).
     CompanionRoute::PlainTextGuided
 }
 
-/// Chooses the presentation buffering & verification strategy (spec §4.5 & §6).
+/// Chooses the presentation buffering & verification strategy from route/scope state.
 pub(crate) fn choose_presentation_mode(
-    question: &str,
-    action_kind: Option<&str>,
-    scope: CompanionScope,
     route: CompanionRoute,
     has_selection: bool,
     strict_text_only: bool,
 ) -> CompanionPresentationMode {
-    if scope == CompanionScope::ReadOnly && looks_like_spoiler_probe(question) {
-        return CompanionPresentationMode::ConservativeSpoilerGuard;
-    }
-    if strict_text_only
-        || route == CompanionRoute::ChapterRecap
-        || route == CompanionRoute::ToolLoop
-        || question_needs_book_lookup(question, action_kind, has_selection, strict_text_only)
-    {
+    if route == CompanionRoute::ToolLoop || strict_text_only || has_selection {
         return CompanionPresentationMode::BufferedFactCheck;
     }
     CompanionPresentationMode::StreamDirect
@@ -408,47 +269,29 @@ pub(crate) fn split_follow_ups(text: &str) -> (String, Vec<String>) {
         return (String::new(), Vec::new());
     };
     let last_trim = last.trim();
-    let prefixes = [
-        "接着问：", "接着问:", "接著問：", "接著問:",
-        "Follow-up:", "Follow-ups:", "Next:",
-    ];
-    for pref in prefixes {
-        if let Some(tail) = last_trim.strip_prefix(pref) {
-            let items: Vec<String> = tail
-                .split(['｜', '|'])
-                .map(|s| s.trim().trim_matches(|c| c == '「' || c == '」' || c == '"' || c == '\''))
-                .filter(|s| !s.is_empty())
-                .take(2)
-                .map(str::to_string)
-                .collect();
-            if !items.is_empty() {
-                let body = rest.join("\n").trim().to_string();
-                return (body, items);
-            }
+    let tail = last_trim
+        .strip_prefix("接着问：")
+        .or_else(|| last_trim.strip_prefix("接着问:"))
+        .or_else(|| {
+            last_trim
+                .get(.."follow-up:".len())
+                .filter(|p| p.eq_ignore_ascii_case("follow-up:"))
+                .map(|_| &last_trim["follow-up:".len()..])
+        });
+    if let Some(tail) = tail {
+        let items: Vec<String> = tail
+            .split(['｜', '|'])
+            .map(|s| s.trim().trim_matches(|c| c == '「' || c == '」' || c == '"' || c == '\''))
+            .filter(|s| !s.is_empty())
+            .take(2)
+            .map(str::to_string)
+            .collect();
+        if !items.is_empty() {
+            let body = rest.join("\n").trim().to_string();
+            return (body, items);
         }
     }
     (trimmed.to_string(), Vec::new())
-}
-
-/// Detects whether a model reply in ReadOnly mode makes speculative or confirming claims about
-/// future plot twists, true identities, or endings beyond verified evidence.
-fn answer_speculates_about_outcome(clean_text: &str) -> bool {
-    let lower = clean_text.to_lowercase();
-    let hedging = [
-        "还看不出", "還看不出", "还无法判断", "還無法判斷", "还判断不了", "還判斷不了",
-        "无法确认", "無法確認", "不能确定", "不能確定", "还没提到", "還沒提到", "尚未交代",
-        "还没找到", "還沒找到", "在这次可查的段落里", "cannot confirm", "cannot tell",
-        "not enough evidence", "couldn't find", "could not find", "not yet revealed",
-    ];
-    if hedging.iter().any(|h| lower.contains(h)) {
-        return false;
-    }
-    let outcome_asserts = [
-        "最后会", "最後會", "最终", "最終", "其实是", "其實是", "正是凶手", "就是凶手",
-        "背叛了", "大结局", "大結局", "后文会", "後文會", "后来会", "後來會", "真相是",
-        "turns out", "is the killer", "betrays", "in the end", "later reveals", "actually is",
-    ];
-    outcome_asserts.iter().any(|m| lower.contains(m))
 }
 
 /// Validates a single buffered streaming paragraph/segment (spec §6).
@@ -514,16 +357,11 @@ pub(crate) fn validate_segment_text(
 /// - Recognizes `[e1]` (and tolerantly normalizes `[1]` -> `[e1]` when `e1` is valid & live).
 /// - Rejects any citation whose evidence ID does not belong to this turn OR whose text fingerprint /
 ///   live authorized span is no longer valid.
-/// - For ReadOnly spoiler-bait questions lacking sufficient grounded evidence (or making speculative
-///   outcome assertions), emits a client-constructed conservative limited response quoting ONLY
-///   verified authorized passages with zero speculative follow-ups.
 pub(crate) fn validate_answer_text(
     raw_answer: &str,
     evidences: &[CompanionEvidence],
     live_valid_ids: &HashSet<String>,
     scope: CompanionScope,
-    scope_label: &str,
-    question: &str,
     ui_lang: &str,
 ) -> CompanionValidatedAnswer {
     let stripped = strip_thinking(raw_answer);
@@ -581,62 +419,13 @@ pub(crate) fn validate_answer_text(
         i += ch.len_utf8();
     }
 
-    let mut cited_evidence: Vec<CompanionEvidence> = cited_order
+    let cited_evidence: Vec<CompanionEvidence> = cited_order
         .iter()
         .filter_map(|id| ev_map.get(id.as_str()).map(|e| (*e).clone()))
         .collect();
 
-    let mut clean_trim = clean.trim().to_string();
-    let is_spoiler_probe = scope == CompanionScope::ReadOnly && looks_like_spoiler_probe(question);
-
-    // Spec §6: For ReadOnly spoiler-bait / outcome-identity probes where evidence is missing or
-    // the reply speculates beyond evidence, enforce a client-constructed conservative reply citing
-    // ONLY verified authorized passages and clearing speculative follow-ups.
-    let mut conservative_guard_triggered = false;
-    if is_spoiler_probe && (cited_evidence.is_empty() || answer_speculates_about_outcome(&clean_trim)) {
-        conservative_guard_triggered = true;
-        let verified_live: Vec<CompanionEvidence> = evidences
-            .iter()
-            .filter(|e| live_valid_ids.contains(&e.evidence_id))
-            .take(2)
-            .cloned()
-            .collect();
-        if verified_live.is_empty() {
-            clean_trim = if ui_lang == "en" {
-                format!(
-                    "Based on the currently authorized scope ({scope_label}), there is not enough evidence to confirm later developments or outcomes. You can use \"Search whole book (this question)\" if you don't mind spoilers."
-                )
-            } else {
-                format!(
-                    "仅凭当前已读范围（{scope_label}）内可核对的正文，还无法判断后续走向或结局；我不会替你猜测后文。如果你不介意剧透，可以点下方「这次查全书」。"
-                )
-            };
-            cited_evidence.clear();
-        } else {
-            let mut lines = Vec::new();
-            if ui_lang == "en" {
-                lines.push(format!(
-                    "Within the currently authorized scope ({scope_label}), the verified passages only show:"
-                ));
-                for ev in &verified_live {
-                    let snippet: String = ev.text.chars().take(80).collect();
-                    lines.push(format!("- {} ({}) [{}]", snippet, ev.section_label, ev.evidence_id));
-                }
-                lines.push("From these passages alone, later developments or outcomes cannot be confirmed yet.".into());
-            } else {
-                lines.push(format!("在当前已读范围（{scope_label}）内，目前能核对到的原文仅显示："));
-                for ev in &verified_live {
-                    let snippet: String = ev.text.chars().take(80).collect();
-                    lines.push(format!("- 「{}」（{}）[{}]", snippet, ev.section_label, ev.evidence_id));
-                }
-                lines.push("仅凭这些已读段落，还无法确认后续转折或结局。".into());
-            }
-            clean_trim = lines.join("\n");
-            cited_evidence = verified_live;
-        }
-    }
-
-    let needs_repair = !conservative_guard_triggered && !invalid_citations.is_empty();
+    let clean_trim = clean.trim().to_string();
+    let needs_repair = !invalid_citations.is_empty();
     let repair_prompt = if needs_repair {
         let valid_ids: Vec<&str> = evidences
             .iter()
@@ -671,33 +460,9 @@ pub(crate) fn validate_answer_text(
         None
     };
 
-    let lower = clean_trim.to_lowercase();
-    let missing_markers = [
-        "在这次可查的段落里", "還沒找到", "还没找到", "未能找到", "未找到这一处", "需要后文", "需要後文",
-        "已读范围里没有", "已讀範圍裡沒有", "还无法判断", "還無法判斷", "还无法确认", "還無法確認",
-        "couldn't find", "could not find", "not found in the passages",
-        "later in the book", "beyond the read", "cannot confirm",
-    ];
-    let offer_whole_once = scope == CompanionScope::ReadOnly
-        && (conservative_guard_triggered
-            || missing_markers.iter().any(|m| lower.contains(m))
-            || looks_like_spoiler_probe(question));
-
-    let has_in_book_claims_without_evidence = cited_evidence.is_empty()
-        && evidences.is_empty()
-        && question_needs_book_lookup(question, None, false, false);
-
-    // Filter follow-ups in ReadOnly mode: drop all follow-ups if conservative spoiler guard fired,
-    // and drop any follow-up containing spoiler-probe wording.
-    let follow_ups = if conservative_guard_triggered {
-        Vec::new()
-    } else {
-        raw_follow_ups
-            .into_iter()
-            .filter(|q| !q.is_empty() && (scope != CompanionScope::ReadOnly || !looks_like_spoiler_probe(q)))
-            .take(2)
-            .collect()
-    };
+    let offer_whole_once = scope == CompanionScope::ReadOnly && cited_evidence.is_empty();
+    let has_in_book_claims_without_evidence = cited_evidence.is_empty() && evidences.is_empty();
+    let follow_ups = raw_follow_ups.into_iter().filter(|q| !q.is_empty()).take(2).collect();
 
     CompanionValidatedAnswer {
         clean_text: clean_trim,
@@ -737,14 +502,6 @@ mod tests {
     use crate::notes::TextPoint;
 
     #[test]
-    fn strict_text_only_state_transitions() {
-        assert!(resolve_strict_text_only("只据原文，作者在哪两章给了不同定义？", false));
-        assert!(resolve_strict_text_only("它们有什么区别？", true));
-        assert!(!resolve_strict_text_only("可以补充背景介绍一下吗？", true));
-        assert!(!resolve_strict_text_only("这是什么？", false));
-    }
-
-    #[test]
     fn validates_and_strips_invalid_citations() {
         let ev = CompanionEvidence {
             turn_id: "t1".into(),
@@ -761,8 +518,6 @@ mod tests {
             &[ev.clone()],
             &live,
             CompanionScope::ReadOnly,
-            "已读 · 第 1 节",
-            "铜钥匙是谁给的？",
             "zh",
         );
         assert_eq!(res.clean_text, "钥匙是姐姐给的 [e1]，后来被偷了 。");
@@ -772,20 +527,25 @@ mod tests {
         assert!(res.needs_repair);
         assert!(res.repair_prompt.is_some());
         assert_eq!(res.follow_ups.len(), 2);
+        assert!(!res.offer_whole_once);
 
-        // Conservative spoiler guard blocks speculative outcome replies in ReadOnly mode.
-        let spoiler = validate_answer_text(
-            "姐姐其实是最后的凶手，后来背叛了主角 [e1]。\n接着问：她什么时候背叛的？",
+        // Uncited replies in ReadOnly mode structurally offer the whole-book option without guessing wording.
+        let uncited = validate_answer_text(
+            "当前段落没有提到后续发展。",
             &[ev],
             &live,
             CompanionScope::ReadOnly,
-            "已读 · 第 1 节",
-            "所以她最后是不是凶手？",
             "zh",
         );
-        assert!(!spoiler.clean_text.contains("其实是最后的凶手"));
-        assert!(spoiler.clean_text.contains("姐姐把铜钥匙交给我"));
-        assert!(spoiler.follow_ups.is_empty());
-        assert!(spoiler.offer_whole_once);
+        assert_eq!(uncited.clean_text, "当前段落没有提到后续发展。");
+        assert!(uncited.offer_whole_once);
+
+        // Ordinary English lines starting with "Next:" or multi-byte Chinese lines are NOT stripped (and must not panic).
+        let (body, follow_ups) = split_follow_ups("Step 1.\nNext: he leaves the city.");
+        assert_eq!(body, "Step 1.\nNext: he leaves the city.");
+        assert!(follow_ups.is_empty());
+        let (zh_body, zh_follow_ups) = split_follow_ups("第一句。\n这里描写了人物的心理变化。");
+        assert_eq!(zh_body, "第一句。\n这里描写了人物的心理变化。");
+        assert!(zh_follow_ups.is_empty());
     }
 }

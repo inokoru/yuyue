@@ -52,7 +52,7 @@ object Listener {
         if (installed(dataDir)) return@withContext
         val dir = File(dataDir, "models").apply { mkdirs() }
         val existingModelPart = File(dir, ".$MODEL.part").takeIf { it.isFile }?.length() ?: 0L
-        if (dir.usableSpace + existingModelPart < BYTES * 2) throw java.io.IOException("ENOSPC")
+        if (dir.usableSpace + existingModelPart < BYTES * 2) throw app.yuyue.library.Library.OutOfSpaceException()
         for (name in listOf(TOKENS, MODEL)) {
             val target = path(dataDir, name)
             if (target.isFile) continue

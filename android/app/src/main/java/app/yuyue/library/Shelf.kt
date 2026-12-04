@@ -112,7 +112,7 @@ object CollectionIcon {
         listOf("top", "榜", "最爱", "喜欢", "favorite", "love") to "heart",
         listOf("历史", "史", "history") to "clock",
         listOf("科普", "科学", "science") to "eye",
-        listOf("写", "作家", "鲁迅", "writer", "writing") to "pencil",
+        listOf("写", "作家", "writer", "writing") to "pencil",
     )
 
     fun guess(name: String): String? {

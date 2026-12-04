@@ -2148,16 +2148,6 @@ public static class VoiceCloneAndDramaDialogs
             int inFlight = 0;
             const int Parallelism = 2;
 
-            static bool IsFatalModelError(string? msg) =>
-                !string.IsNullOrEmpty(msg) && (
-                    msg.Contains("401", StringComparison.Ordinal) ||
-                    msg.Contains("402", StringComparison.Ordinal) ||
-                    msg.Contains("403", StringComparison.Ordinal) ||
-                    msg.Contains("密钥", StringComparison.Ordinal) ||
-                    msg.Contains("余额", StringComparison.Ordinal) ||
-                    msg.Contains("额度", StringComparison.Ordinal) ||
-                    msg.Contains("上限", StringComparison.Ordinal));
-
             async Task RunSlotAsync()
             {
                 while (!ct.IsCancellationRequested)
@@ -2222,6 +2212,7 @@ public static class VoiceCloneAndDramaDialogs
 
                             string? answer = null;
                             string? lastErr = null;
+                            Exception? lastException = null;
                             int[] backoffs = [4, 12, 36];
                             for (int attempt = 0; attempt <= backoffs.Length; attempt++)
                             {
@@ -2237,17 +2228,20 @@ public static class VoiceCloneAndDramaDialogs
                                         source: UsageSource.Drama,
                                         ct: ct);
                                     lastErr = null;
+                                    lastException = null;
                                     break;
                                 }
                                 catch (OperationCanceledException) { throw; }
-                                catch (Exception ex) when (attempt < backoffs.Length && !IsFatalModelError(ex.Message))
+                                catch (Exception ex) when (attempt < backoffs.Length && !CompanionClient.IsFatalModelError(ex))
                                 {
                                     lastErr = ex.Message;
+                                    lastException = ex;
                                     await Task.Delay(System.TimeSpan.FromSeconds(backoffs[attempt]), ct);
                                 }
                                 catch (Exception ex)
                                 {
                                     lastErr = ex.Message;
+                                    lastException = ex;
                                     answer = null;
                                     break;
                                 }
@@ -2267,7 +2261,7 @@ public static class VoiceCloneAndDramaDialogs
                                 state.LastError = reason;
                                 LastWorkerErrors[bookId] = reason;
                                 bool isCast = llm.Id.StartsWith("cast:", StringComparison.Ordinal);
-                                if (ct.IsCancellationRequested || IsFatalModelError(lastErr) || isCast)
+                                if (ct.IsCancellationRequested || CompanionClient.IsFatalModelError(lastException) || isCast)
                                 {
                                     try { library.Core.DramaSubmit(bookId, llm.Id, new DramaResult.Returned()); } catch { }
                                     try { state.Cts.Cancel(); } catch { }

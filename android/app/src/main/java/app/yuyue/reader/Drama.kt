@@ -240,7 +240,14 @@ object DramaWork {
             } catch (e: CompanionError) {
                 val m = e.message ?: ""
                 // The key, account credit, or user budget cap: given out again once resolved.
-                if ("Key" in m || "余额" in m || "上限" in m) { stop(id, m); DramaResult.Returned } else DramaResult.Failed(m)
+                if (e.kind == CompanionError.Kind.BadKey ||
+                    e.kind == CompanionError.Kind.NoCredit ||
+                    e.kind == CompanionError.Kind.BudgetExceeded
+                ) {
+                    stop(id, m); DramaResult.Returned
+                } else {
+                    DramaResult.Failed(m)
+                }
             } catch (e: Exception) {
                 DramaResult.Failed(e.message ?: "")
             } finally {
@@ -260,7 +267,7 @@ object DramaWork {
             try {
                 return Companion.answer(c, system, prompt, maxTokens, cachePrefixLen, fast, app.yuyue.companion.CompanionUsage.Source.Drama)
             } catch (e: CompanionError) {
-                if (e.message?.contains("太快") != true) throw e
+                if (e.kind != CompanionError.Kind.RateLimited) throw e
             } catch (e: java.io.IOException) {
                 // the line dropped: try again
             }

@@ -17,12 +17,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{CharacterAge, DramaCharacter, CharacterGender};
 
-/// Titles and kin words: who they mean depends on who says them, so they're never a name.
-const KIN: &[&str] = &[
-    "母亲", "母親", "父亲", "父親", "老爷", "老爺", "太太", "奶奶", "爷爷", "爺爺", "师父", "師父", "师傅", "師傅", "姐姐", "哥哥", "妹妹", "弟弟", "嫂子", "姑娘", "公子", "夫人",
-    "娘", "爹", "妈", "媽", "老祖宗", "二爷", "二爺", "大爷", "大爺", "小姐", "相公", "先生", "Mother", "Father", "Sir", "Madam", "Mama", "Papa",
-];
-
 /// The cast of a book with the index that finds its names in text.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CastTable {
@@ -95,18 +89,10 @@ impl CastTable {
     }
 
     /// The character a name means: an exact name, or the one whose name it ends, when only one.
-    /// A verb stuck to its end (寶玉勸) is let go.
     pub fn resolve(&self, name: &str) -> Option<u32> {
         if self.ambiguous.iter().any(|a| a == name) {
             return None;
         }
-        if let Some(last) = name.chars().last()
-            && STUCK_AFTER.contains(last) && !GROUP_AFTER.contains(last) && name.chars().count() >= 3 {
-                let head: String = name.chars().take(name.chars().count() - 1).collect();
-                if let Some(id) = self.chars.iter().find(|c| c.names.contains(&head)).map(|c| c.id) {
-                    return Some(id);
-                }
-            }
         if let Some(c) = self.chars.iter().find(|c| c.names.iter().any(|n| n == name)) {
             return Some(c.id);
         }
@@ -160,7 +146,7 @@ impl DramaCharacter {
         DramaCharacter {
             id,
             names: vec![name.to_string()],
-            gender: guess_gender(name),
+            gender: CharacterGender::Unknown,
             age: CharacterAge::Unknown,
             traits: String::new(),
             lines: 0,
@@ -175,9 +161,6 @@ impl DramaCharacter {
 
     /// The name to show when the user hasn't picked one.
     pub fn short_name(&self) -> &str {
-        if let Some(jia) = self.names.iter().filter(|n| n.ends_with("家的")).max_by_key(|n| (n.chars().count(), std::cmp::Reverse(n.as_str()))) {
-            return jia.as_str();
-        }
         let chars = |n: &&String| n.chars().count();
         self.names.iter().filter(|n| chars(n) >= 2).min_by_key(|n| (chars(n), n.as_str())).or(self.names.first()).map(String::as_str).unwrap_or("")
     }
@@ -188,61 +171,9 @@ impl DramaCharacter {
     }
 }
 
-/// Mr. / Mrs. / Miss and the like; 太太, 姑娘 when they end a name. Unknown otherwise.
-fn guess_gender(name: &str) -> CharacterGender {
-    let n = name.trim();
-    if ["Mr.", "Mr ", "Sir ", "Lord ", "Colonel ", "Captain ", "Father "].iter().any(|p| n.starts_with(p)) {
-        return CharacterGender::M;
-    }
-    if ["Mrs.", "Mrs ", "Miss ", "Lady ", "Madam ", "Mother "].iter().any(|p| n.starts_with(p)) {
-        return CharacterGender::F;
-    }
-    if ["太太", "姑娘", "奶奶", "夫人", "小姐", "姐姐", "妹妹", "丫头", "丫頭", "嬷嬷", "嬤嬤", "婆子", "姨妈", "姨媽", "嫂子"].iter().any(|s| n.ends_with(s)) {
-        return CharacterGender::F;
-    }
-    if ["老爷", "老爺", "公子", "先生", "大爷", "大爺", "二爷", "二爺", "哥哥", "相公"].iter().any(|s| n.ends_with(s)) {
-        return CharacterGender::M;
-    }
-    CharacterGender::Unknown
-}
-
-/// Common surnames, simplified and traditional: what a full name's extra first character must be.
-/// Ones that are mostly little words in a novel (向, 和, 与) are left out on purpose.
-const SURNAMES: &str = "王李张張刘劉陈陳杨楊黄黃赵趙吴吳周徐孙孫马馬朱胡郭何林罗羅高郑鄭梁谢謝宋唐许許韩韓冯馮邓鄧曹彭曾肖萧蕭田董袁潘于蒋蔣蔡余杜叶葉程苏蘇魏吕呂丁任沈姚卢盧姜崔钟鍾谭譚陆陸汪范金石廖贾賈夏韦韋付方白邹鄒孟熊秦邱江尹薛闫閆段雷侯龙龍史陶黎贺賀顾顧毛郝龚龔邵万萬钱錢严嚴覃武戴莫孔汤湯甄邢尤史薛柳岳";
-
-/// Characters that stick to the end of a name in a speech tag without being part of it:
-/// 寶玉勸道, 襲人等道.
-const STUCK_AFTER: &str = "劝勸问問说說笑叹嘆歎骂罵哭喝叫答回道忙又便也等们們众眾";
-/// The ones that make it a group: 襲人等, 丫头们.
-pub const GROUP_AFTER: &str = "等们們众眾";
-
-/// A rules name that's a word stuck to a real name: one character more than another name, that
-/// character before it and no surname (指寶玉, 向黛玉), or after it and a verb or plural mark
-/// (寶玉勸, 襲人等).
-fn stuck_to_a_name(long: &str, names: &[&String]) -> bool {
-    let n = long.chars().count();
-    let han = |c: char| ('\u{4e00}'..='\u{9fff}').contains(&c);
-    names.iter().any(|s| {
-        let k = s.chars().count();
-        if k < 2 || n != k + 1 {
-            return false;
-        }
-        let first = long.chars().next().unwrap();
-        let last = long.chars().last().unwrap();
-        (long.ends_with(s.as_str()) && han(first) && !SURNAMES.contains(first)) || (long.starts_with(s.as_str()) && STUCK_AFTER.contains(last))
-    })
-}
-
-/// The cast from the rules' names alone: a short name joins the one full name it ends, when no
-/// other full name ends with it too.
-/// 他女儿, 她母亲, 他乃: a pronoun and what follows it isn't anyone's name.
-pub fn pronoun_led(n: &str) -> bool {
-    n.chars().count() >= 2 && n.starts_with(['他', '她', '我', '你', '它'])
-}
-
+/// Builds a `CastTable` from known names, joining a short name onto its unique full-name suffix.
 pub fn from_rules(names: &[String]) -> CastTable {
-    let all: Vec<&String> = names.iter().collect();
-    let mut sorted: Vec<&String> = names.iter().filter(|n| !KIN.contains(&n.as_str()) && !stuck_to_a_name(n, &all) && !pronoun_led(n)).collect();
+    let mut sorted: Vec<&String> = names.iter().filter(|n| !n.trim().is_empty()).collect();
     sorted.sort_by(|a, b| b.chars().count().cmp(&a.chars().count()).then(a.cmp(b)));
     sorted.dedup();
     let mut chars: Vec<DramaCharacter> = Vec::new();
@@ -398,7 +329,7 @@ pub fn from_model(m: &ModelCast, bare_sections: &[String], rule_names: &[String]
             .names
             .iter()
             .map(|n| n.text.trim().to_string())
-            .filter(|n| !n.is_empty() && !KIN.contains(&n.as_str()))
+            .filter(|n| !n.is_empty())
             .filter(|n| {
                 let ok = in_book(n);
                 if !ok {
@@ -421,7 +352,7 @@ pub fn from_model(m: &ModelCast, bare_sections: &[String], rule_names: &[String]
         c.gender = match mc.gender.as_deref() {
             Some("m" | "M" | "male") => CharacterGender::M,
             Some("f" | "F" | "female") => CharacterGender::F,
-            _ => guess_gender(&names[0]),
+            _ => CharacterGender::Unknown,
         };
         c.age = match mc.age.as_deref() {
             Some("child") => CharacterAge::Child,
@@ -474,8 +405,7 @@ pub fn from_model(m: &ModelCast, bare_sections: &[String], rule_names: &[String]
     chars.retain(|c| !merged_into.contains_key(&c.id));
     // The rules' names nobody claimed: through the same sure merges as without a model — a short
     // name joins the one full name it ends — else a row of their own.
-    let all: Vec<&String> = rule_names.iter().collect();
-    let mut left: Vec<&String> = rule_names.iter().filter(|n| !KIN.contains(&n.as_str()) && !stuck_to_a_name(n, &all) && !chars.iter().any(|c| c.names.iter().any(|x| x == *n))).collect();
+    let mut left: Vec<&String> = rule_names.iter().filter(|n| !n.trim().is_empty() && !chars.iter().any(|c| c.names.iter().any(|x| x == *n))).collect();
     left.sort_by(|a, b| b.chars().count().cmp(&a.chars().count()).then(a.cmp(b)));
     left.dedup();
     for n in left {
@@ -546,25 +476,6 @@ mod tests {
     }
 
     #[test]
-    fn a_word_stuck_to_a_name_isnt_a_full_name() {
-        let t = from_rules(&names(&["寶玉勸", "襲人等", "寶玉", "襲人"]));
-        assert_eq!(t.chars.len(), 2, "{:?}", t.chars);
-        assert_eq!(t.resolve("寶玉勸"), t.resolve("寶玉"));
-        let t = from_rules(&names(&["向黛玉", "黛玉", "林黛玉"]));
-        assert_eq!(t.chars.len(), 1, "{:?}", t.chars);
-        let t = from_rules(&names(&["指寶玉", "寶玉", "賈寶玉"]));
-        assert_eq!(t.chars.len(), 1);
-        assert_eq!(t.chars[0].key(), "賈寶玉");
-        assert!(t.resolve("指寶玉").is_none() || t.resolve("指寶玉") == t.resolve("寶玉"));
-    }
-
-    #[test]
-    fn kin_words_are_never_names() {
-        let t = from_rules(&names(&["母亲", "宝玉"]));
-        assert_eq!(t.chars.len(), 1);
-    }
-
-    #[test]
     fn the_index_finds_names_longest_first() {
         let t = from_rules(&names(&["林黛玉", "黛玉", "宝玉"]));
         let h = t.find("林黛玉看宝玉");
@@ -595,14 +506,5 @@ mod tests {
         assert_eq!(r.maybe_same.len(), 1, "a quote without both names proves nothing");
         assert_eq!(t.resolve("凤姐"), t.resolve("王熙凤"));
         assert_eq!(t.get(t.resolve("凤姐").unwrap()).unwrap().gender, CharacterGender::F);
-    }
-
-    #[test]
-    fn jia_de_is_shown_with_its_surname() {
-        let t = from_rules(&names(&["周瑞家的", "瑞家的", "贾宝玉", "宝玉"]));
-        let zhou = t.get(t.resolve("周瑞家的").unwrap()).unwrap();
-        assert_eq!(zhou.short_name(), "周瑞家的");
-        let baoyu = t.get(t.resolve("宝玉").unwrap()).unwrap();
-        assert_eq!(baoyu.short_name(), "宝玉");
     }
 }

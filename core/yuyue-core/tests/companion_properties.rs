@@ -448,13 +448,14 @@ fn forum_30_sequence_branch_isolation_duplicate_callid_and_long_chapter_budget()
         end: TextPoint { sentence: frankfurt_sent, offset: frankfurt_off + utf16_len("法兰克福学派") },
     };
 
-    // Turn 1: "这是什么？" -> DirectSelection (1 call, background allowed, no hardcoded "没读到").
+    // Turn 1: selection query goes uniformly through ToolLoop so the model may answer directly or look up context.
     let mut req1 = default_request(&concept.id, "这是什么？");
+    req1.action_kind = Some("explain".into());
     req1.selection_span = Some(sel_span);
     req1.selection_text = Some("法兰克福学派".into());
     let plan1 = core.companion_begin_turn(req1).unwrap();
-    assert_eq!(plan1.route, CompanionRoute::DirectSelection);
-    assert!(plan1.tools.is_empty());
+    assert_eq!(plan1.route, CompanionRoute::ToolLoop);
+    assert!(!plan1.tools.is_empty());
     assert!(plan1.system_prompt.contains("背景知识与原文分工"));
     assert!(!plan1.user_prompt.contains("CANARY_CONCEPT_CH3"));
     let _ = core.companion_finish_turn(plan1.turn_id.clone()).unwrap();
@@ -521,12 +522,17 @@ fn forum_30_sequence_branch_isolation_duplicate_callid_and_long_chapter_budget()
     core.record_read_spans(long_book.id.clone(), rev_l.digest.clone(), vec![full_section_span(0, &long_s0).unwrap()]).unwrap();
 
     let mut recap_req = default_request(&long_book.id, "帮我回顾这一章");
+    recap_req.action_kind = Some("chapter".into());
     recap_req.anchor = Some(Position { section: 0, sentence: 0 });
-    recap_req.context_char_budget = Some(1200); // tighter budget forces partial coverage note!
+    recap_req.context_char_budget = Some(1200);
     let recap_plan = core.companion_begin_turn(recap_req).unwrap();
-    assert_eq!(recap_plan.route, CompanionRoute::ChapterRecap);
-    assert!(recap_plan.coverage_note.is_some());
+    assert_eq!(recap_plan.route, CompanionRoute::ToolLoop);
+    assert!(!recap_plan.tools.is_empty());
     assert!(!recap_plan.user_prompt.contains("CANARY_LONG_CH2"));
+    let read_res = core
+        .companion_run_tool(recap_plan.turn_id.clone(), "read-ch0".into(), "read_passage".into(), r#"{"section":0}"#.into())
+        .unwrap();
+    assert!(!read_res.result_json.contains("CANARY_LONG_CH2"));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

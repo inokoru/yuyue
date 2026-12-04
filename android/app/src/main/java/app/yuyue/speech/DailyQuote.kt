@@ -177,7 +177,7 @@ object DailyQuote {
             val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val json = JSONObject(body)
             val text = json.optString("hitokoto").trim()
-            if (text.length !in 4..80 || text.contains("我冒了严寒")) return null
+            if (text.length !in 4..80) return null
             if (avoid != null && text == avoid) return null
             val who = if (json.isNull("from_who")) null else json.optString("from_who")
             val from = if (json.isNull("from")) null else json.optString("from")

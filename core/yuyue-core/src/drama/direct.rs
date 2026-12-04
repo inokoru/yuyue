@@ -8,49 +8,9 @@ use super::{DramaAct, ActDistance, ActEmotion, ActNonverbal, ActPace, ActVolume}
 
 pub const DIRECT_PROMPT: &str = include_str!("prompts/direct.v1.txt");
 
-/// Speech-tag words and what they ask for: (word, emotion, level, volume, pace, nonverbal).
-/// Longest first where one holds another.
-const TAGS: &[(&str, ActEmotion, u8, ActVolume, ActPace, Option<ActNonverbal>)] = &[
-    ("冷笑道", ActEmotion::Mocking, 2, ActVolume::Normal, ActPace::Normal, None),
-    ("冷笑", ActEmotion::Mocking, 2, ActVolume::Normal, ActPace::Normal, None),
-    ("哭道", ActEmotion::Sadness, 3, ActVolume::Normal, ActPace::Slow, Some(ActNonverbal::Sob)),
-    ("哭着", ActEmotion::Sadness, 3, ActVolume::Normal, ActPace::Slow, Some(ActNonverbal::Sob)),
-    ("泣道", ActEmotion::Sadness, 2, ActVolume::Low, ActPace::Slow, Some(ActNonverbal::Sob)),
-    ("喝道", ActEmotion::Anger, 3, ActVolume::Shout, ActPace::Normal, None),
-    ("骂道", ActEmotion::Anger, 3, ActVolume::Loud, ActPace::Fast, None),
-    ("怒道", ActEmotion::Anger, 2, ActVolume::Loud, ActPace::Normal, None),
-    ("嚷道", ActEmotion::Anger, 1, ActVolume::Loud, ActPace::Fast, None),
-    ("喊道", ActEmotion::Neutral, 1, ActVolume::Shout, ActPace::Normal, None),
-    ("叫道", ActEmotion::Neutral, 1, ActVolume::Loud, ActPace::Normal, None),
-    ("悄声道", ActEmotion::Neutral, 1, ActVolume::Whisper, ActPace::Normal, None),
-    ("悄悄的道", ActEmotion::Neutral, 1, ActVolume::Whisper, ActPace::Normal, None),
-    ("低声道", ActEmotion::Neutral, 1, ActVolume::Low, ActPace::Normal, None),
-    ("忙道", ActEmotion::Anxious, 1, ActVolume::Normal, ActPace::Fast, None),
-    ("急道", ActEmotion::Anxious, 2, ActVolume::Normal, ActPace::Fast, None),
-    ("叹道", ActEmotion::Weary, 1, ActVolume::Normal, ActPace::Slow, Some(ActNonverbal::Sigh)),
-    ("嘆道", ActEmotion::Weary, 1, ActVolume::Normal, ActPace::Slow, Some(ActNonverbal::Sigh)),
-    ("歎道", ActEmotion::Weary, 1, ActVolume::Normal, ActPace::Slow, Some(ActNonverbal::Sigh)),
-    ("笑道", ActEmotion::Joy, 1, ActVolume::Normal, ActPace::Normal, None),
-    ("笑着", ActEmotion::Joy, 1, ActVolume::Normal, ActPace::Normal, None),
-    ("惊道", ActEmotion::Surprise, 2, ActVolume::Normal, ActPace::Fast, Some(ActNonverbal::Gasp)),
-    ("whispered", ActEmotion::Neutral, 1, ActVolume::Whisper, ActPace::Normal, None),
-    ("shouted", ActEmotion::Neutral, 1, ActVolume::Shout, ActPace::Normal, None),
-    ("cried", ActEmotion::Neutral, 1, ActVolume::Loud, ActPace::Normal, None),
-    ("sobbed", ActEmotion::Sadness, 3, ActVolume::Normal, ActPace::Slow, Some(ActNonverbal::Sob)),
-    ("laughed", ActEmotion::Joy, 2, ActVolume::Normal, ActPace::Normal, Some(ActNonverbal::Laugh)),
-    ("sighed", ActEmotion::Weary, 1, ActVolume::Normal, ActPace::Slow, Some(ActNonverbal::Sigh)),
-    ("snapped", ActEmotion::Anger, 2, ActVolume::Loud, ActPace::Fast, None),
-    ("muttered", ActEmotion::Neutral, 1, ActVolume::Low, ActPace::Normal, None),
-];
-
-/// The acting the tag around a line asks for; flat when it asks for nothing.
-pub fn from_tag(tag: &str) -> DramaAct {
-    let t = tag.to_lowercase();
-    for (w, e, level, v, p, nv) in TAGS {
-        if t.contains(w) {
-            return DramaAct { emotion: *e, level: *level, volume: *v, pace: *p, nonverbal: nv.iter().copied().collect(), distance: ActDistance::Normal, from_text: true };
-        }
-    }
+/// Offline rule-based acting is intentionally flat; acting comes from the LLM's structured
+/// `DirectPart` (`from_model`) rather than hand-written speech-tag keyword tables.
+pub fn from_tag(_tag: &str) -> DramaAct {
     DramaAct::flat()
 }
 
@@ -276,27 +236,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_book_says_how() {
-        let a = from_tag("黛玉冷笑道：");
-        assert_eq!((a.emotion, a.level, a.from_text), (ActEmotion::Mocking, 2, true));
-        assert_eq!(from_tag("宝玉道：").emotion, ActEmotion::Neutral);
-        assert_eq!(from_tag("she whispered").volume, ActVolume::Whisper);
+    fn from_tag_stays_flat_for_the_model() {
+        assert_eq!(from_tag("黛玉冷笑道："), DramaAct::flat());
+        assert_eq!(from_tag("宝玉道："), DramaAct::flat());
+        assert_eq!(from_tag("she whispered"), DramaAct::flat());
+        assert_eq!(from_tag("他苦笑道："), DramaAct::flat());
     }
 
     #[test]
-    fn a_models_acting_is_one_step_softer_and_never_overrides_the_book() {
+    fn a_models_acting_is_one_step_softer_and_respects_explicit_override() {
         let p = DirectPart { p: 1, emotion: Some("anger".into()), level: Some(3), volume: Some("shout".into()), pace: None, nonverbal: vec![], distance: None };
         let a = from_model(&p, &DramaAct::flat());
         assert_eq!((a.emotion, a.level, a.volume), (ActEmotion::Anger, 2, ActVolume::Loud));
         let p1 = DirectPart { level: Some(1), ..p.clone() };
         assert_eq!(from_model(&p1, &DramaAct::flat()).emotion, ActEmotion::Neutral);
-        let written = from_tag("哭道");
-        assert_eq!(from_model(&p, &written), written);
+        let pinned = DramaAct { emotion: ActEmotion::Sadness, level: 3, volume: ActVolume::Normal, pace: ActPace::Slow, nonverbal: vec![ActNonverbal::Sob], distance: ActDistance::Normal, from_text: true };
+        assert_eq!(from_model(&p, &pinned), pinned);
     }
 
     #[test]
     fn instructions_read_plainly() {
-        let a = from_tag("冷笑道");
+        let a = DramaAct { emotion: ActEmotion::Mocking, level: 2, ..DramaAct::flat() };
         assert_eq!(a.instruction(true), "冷笑、讥讽");
         assert_eq!(DramaAct::flat().instruction(true), "");
     }

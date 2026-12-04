@@ -262,50 +262,10 @@ pub fn cast(chars: &[DramaCharacter], voices: &[VoiceInfo], together: &Together,
     CastingPlan { narrator: narr, dialogue, voices: out, to_design }
 }
 
-/// Words in a name or title that say a person is a woman, or a man.
-const WOMAN: &[&str] = &["姐", "妹", "嫂", "娘", "母", "姨", "婆", "媽", "妈", "嬤", "嬷", "奶奶", "夫人", "姑娘", "小姐", "太太", "丫頭", "丫头", "丫鬟", "妃", "皇后", "女"];
-const MAN: &[&str] = &["爺", "爷", "公子", "老公", "父", "爹", "兄", "哥", "弟", "叔", "伯", "先生", "少爺", "少爷", "老爺", "老爷", "和尚", "道士", "皇帝", "王爺", "王爷", "相公"];
-
-/// A person's sex when the model hasn't said: by their names and titles (凤姐, 李嬷嬷, 贾老爷),
-/// else, in a book that writes 她, by the pronoun that follows their name — and only when it's
-/// clear. Unknown otherwise.
-pub fn guess_gender(c: &DramaCharacter, sentences: &[Vec<String>]) -> CharacterGender {
-    if c.gender != CharacterGender::Unknown {
-        return c.gender;
-    }
-    let w = c.names.iter().any(|n| WOMAN.iter().any(|x| n.ends_with(x)));
-    let m = c.names.iter().any(|n| MAN.iter().any(|x| n.ends_with(x)));
-    match (w, m) {
-        (true, false) => return CharacterGender::F,
-        (false, true) => return CharacterGender::M,
-        _ => {}
-    }
-    // 他 / 她 soon after the name, in the same sentence.
-    let (mut he, mut she) = (0u32, 0u32);
-    for s in sentences.iter().flatten() {
-        for n in c.names.iter().filter(|n| n.chars().count() >= 2) {
-            let mut from = 0;
-            while let Some(i) = s[from..].find(n.as_str()) {
-                let after: String = s[from + i + n.len()..].chars().take(12).collect();
-                match (after.find('他'), after.find('她')) {
-                    (Some(a), Some(b)) if a < b => he += 1,
-                    (Some(_), None) => he += 1,
-                    (_, Some(_)) => she += 1,
-                    _ => {}
-                }
-                from += i + n.len();
-            }
-        }
-    }
-    // A book that never writes 她 says nothing this way.
-    let total = he + she;
-    if total >= 3 && she * 5 >= total * 4 {
-        CharacterGender::F
-    } else if total >= 3 && she > 0 && he * 5 >= total * 4 {
-        CharacterGender::M
-    } else {
-        CharacterGender::Unknown
-    }
+/// Returns the structured gender from the cast (set by the LLM or user); never guesses from
+/// character names or pronoun counts.
+pub fn guess_gender(c: &DramaCharacter, _sentences: &[Vec<String>]) -> CharacterGender {
+    c.gender
 }
 
 /// A description to design a voice from.
@@ -375,14 +335,11 @@ mod tests {
     }
 
     #[test]
-    fn sex_from_titles_and_pronouns_only_when_clear() {
-        let named = |n: &str| DramaCharacter::named(9, n, false);
-        assert_eq!(guess_gender(&named("鳳姐"), &[]), CharacterGender::F);
-        assert_eq!(guess_gender(&named("李嬤嬤"), &[]), CharacterGender::F);
-        assert_eq!(guess_gender(&named("賈老爺"), &[]), CharacterGender::M);
-        assert_eq!(guess_gender(&named("寶玉"), &[vec!["寶玉笑道：他來了。".into()]]), CharacterGender::Unknown);
-        let modern = vec![vec!["小林说她累了。".into(), "小林看着窗外，她想。".into(), "小林把书给她。".into()]];
-        assert_eq!(guess_gender(&named("小林"), &modern), CharacterGender::F);
+    fn gender_comes_only_from_structured_cast() {
+        let mut c = DramaCharacter::named(9, "鳳姐", false);
+        assert_eq!(guess_gender(&c, &[]), CharacterGender::Unknown);
+        c.gender = CharacterGender::F;
+        assert_eq!(guess_gender(&c, &[]), CharacterGender::F);
     }
 
     #[test]

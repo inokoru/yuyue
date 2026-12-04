@@ -11,22 +11,17 @@ use serde::{Deserialize, Serialize};
 use super::cast::CastTable;
 use super::{SceneCrowd, DramaScene, SceneTime, SceneWeather};
 
-const JUMPS: &[&str] = &[
-    "次日", "第二日", "第二天", "翌日", "隔日", "三天后", "几天后", "幾天後", "数日后", "數日後", "过了几日", "過了幾日", "却说", "卻說", "且说", "且說", "话分两头", "話分兩頭", "话说", "話說", "再说", "再說",
-    "当晚", "當晚", "是夜", "这日", "這日", "那日", "一日", "Meanwhile", "The next morning", "The next day", "That evening", "Later that",
-];
-
 fn is_break(s: &str) -> bool {
     let t = s.trim();
     t.is_empty() || t.chars().all(|c| "*＊※-—·• ~～".contains(c))
 }
 
-/// Where the rules cut the section: the first sentence of each scene.
+/// Where structural breaks cut the section: the first sentence after an empty line or divider
+/// (`***`, `※`, `---`). Semantic scene changes come from the LLM (`ModelScene`).
 pub fn rule_cuts(sentences: &[String]) -> Vec<u32> {
     let mut cuts = vec![0u32];
     for (i, s) in sentences.iter().enumerate().skip(1) {
-        let t = s.trim_start_matches(['　', ' ']);
-        if ((is_break(&sentences[i - 1]) && !is_break(s)) || JUMPS.iter().any(|j| t.starts_with(j))) && *cuts.last().unwrap() != i as u32 {
+        if is_break(&sentences[i - 1]) && !is_break(s) && *cuts.last().unwrap() != i as u32 {
             cuts.push(i as u32);
         }
     }
@@ -167,9 +162,9 @@ mod tests {
     }
 
     #[test]
-    fn cuts_at_breaks_and_jumps() {
+    fn cuts_at_structural_breaks() {
         let ss = s(&["宝玉来了。", "黛玉道：“你来了。”", "***", "次日一早，宝玉又来。", "却说凤姐那边。"]);
-        assert_eq!(rule_cuts(&ss), vec![0, 3, 4]);
+        assert_eq!(rule_cuts(&ss), vec![0, 3]);
     }
 
     #[test]

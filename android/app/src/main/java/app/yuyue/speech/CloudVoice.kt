@@ -41,9 +41,17 @@ class CloudVoice(
 ) : BookVoice {
     val gender: String? = gender ?: if (provider == Provider.OpenAI) openAIGender[voiceID] else null
 
-    data class Acting(val instruction: String, val head: String, val tail: String, val style: String?, val degree: Double) {
-        val isFlat get() = instruction.isEmpty() && head.isEmpty() && tail.isEmpty() && style == null
-        val key get() = "$instruction|$head|$tail|${style ?: ""}|$degree"
+    data class Acting(
+        val instruction: String,
+        val head: String,
+        val tail: String,
+        val style: String?,
+        val degree: Double,
+        val emotion: String? = null,
+    ) {
+        val isFlat get() = instruction.isEmpty() && head.isEmpty() && tail.isEmpty() && style == null && emotion.isNullOrEmpty()
+        val key get() = if (emotion.isNullOrEmpty()) "$instruction|$head|$tail|${style ?: ""}|$degree"
+            else "$instruction|$head|$tail|${style ?: ""}|$degree|$emotion"
     }
 
     enum class Group {
@@ -422,7 +430,7 @@ class CloudVoice(
             Provider.MiniMax -> {
                 val key = provider.apiKey ?: throw Failure(t("还没填 %@ 的 Key", provider.title))
                 val voiceSetting = JSONObject().put("voice_id", voiceID).put("speed", 1.0).put("vol", 1.0).put("pitch", 0)
-                miniMaxEmotion(acting)?.let { voiceSetting.put("emotion", it) }
+                acting?.emotion?.takeIf { it.isNotEmpty() }?.let { voiceSetting.put("emotion", it) }
                 val payload = JSONObject()
                     .put("model", "speech-02-hd")
                     .put("text", text)
@@ -859,9 +867,7 @@ class CloudVoice(
                 if (type.isNotEmpty() && type != "tts") continue
                 if ((item["state"] as? String).orEmpty().equals("failed", ignoreCase = true)) continue
                 val title = if (owned && !rawTitle.contains("我的音色")) "$rawTitle · 我的音色" else rawTitle
-                val tagsText = (item["tags"] as? List<*>)?.joinToString(" ") { it?.toString().orEmpty() }.orEmpty()
-                val gender = inferFishVoiceGender("$rawTitle $tagsText")
-                out += listOf(id, title, "", gender, "")
+                out += listOf(id, title, "", "", "")
             }
             return out
         }
@@ -943,13 +949,6 @@ class CloudVoice(
             return parseValue()
         }
 
-        private fun inferFishVoiceGender(text: String): String {
-            val l = text.lowercase()
-            if (listOf("female", "woman", "girl", "女", "御姐", "少女").any { it in l }) return "female"
-            if (listOf("male", "man", "boy", "男", "大叔", "少年").any { it in l }) return "male"
-            return ""
-        }
-
         fun normalizedBaseV1(rawBase: String): String {
             var s = rawBase.trim().trimEnd('/')
             if (isFishTtsEndpoint(s)) return fishOrigin(s) + "/v1/tts"
@@ -975,19 +974,6 @@ class CloudVoice(
                 return id.substring(0, colon) to id
             }
             return "FunAudioLLM/CosyVoice2-0.5B" to id
-        }
-
-        private fun miniMaxEmotion(acting: Acting?): String? {
-            if (acting == null) return null
-            val s = (acting.instruction + " " + (acting.style ?: "")).lowercase()
-            return when {
-                listOf("happy", "cheer", "欢", "喜", "笑").any { it in s } -> "happy"
-                listOf("sad", "悲", "伤", "哭", "哽咽").any { it in s } -> "sad"
-                listOf("angry", "怒", "气", "吼").any { it in s } -> "angry"
-                listOf("fear", "恐", "怕", "颤").any { it in s } -> "fearful"
-                listOf("calm", "gentle", "平", "柔").any { it in s } -> "calm"
-                else -> null
-            }
         }
 
         private fun decodeHex(hex: String): ByteArray? {
@@ -1399,10 +1385,12 @@ class CloudVoice(
             val message = json?.optJSONObject("error")?.optString("message")?.ifEmpty { null }
                 ?: json?.optJSONObject("detail")?.optString("message")?.ifEmpty { null }
                 ?: json?.optString("message")?.ifEmpty { null }
+            val errorCode = json?.optJSONObject("error")?.optString("code")?.lowercase()
+            val detailStatus = json?.optJSONObject("detail")?.optString("status")?.lowercase()
             return Failure(when (code) {
-                401, 403 -> t("%@ 的 Key 不对", p.title)
+                401, 403 -> if (detailStatus == "quota_exceeded") t("%@ 的额度用完了", p.title) else t("%@ 的 Key 不对", p.title)
                 402 -> t("%@ 的额度用完了", p.title)
-                429 -> if (message?.contains("quota") == true) t("%@ 的额度用完了", p.title) else t("%@ 说太忙，等一会儿再试", p.title)
+                429 -> if (errorCode == "insufficient_quota") t("%@ 的额度用完了", p.title) else t("%@ 说太忙，等一会儿再试", p.title)
                 else -> "${p.title} $code" + (message?.let { ": $it" } ?: "")
             })
         }

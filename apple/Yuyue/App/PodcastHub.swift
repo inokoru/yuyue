@@ -327,7 +327,7 @@ final class PodcastHub {
             return decoded.results.compactMap { item in
                 guard let feed = item.feedUrl, !feed.isEmpty, let title = item.collectionName else { return nil }
                 return PodcastSearchHit(
-                    id: "\(item.collectionId ?? feed.hashValue)",
+                    id: item.collectionId.map(String.init) ?? feed,
                     title: title,
                     author: item.artistName ?? "",
                     feedURL: feed,
@@ -398,7 +398,7 @@ final class PodcastHub {
                       seen.insert(feed).inserted
                 else { return nil }
                 return PodcastSearchHit(
-                    id: "\(item.collectionId ?? feed.hashValue)",
+                    id: item.collectionId.map(String.init) ?? feed,
                     title: title,
                     author: item.artistName ?? "",
                     feedURL: feed,
@@ -1416,6 +1416,14 @@ final class PodcastHub {
         LiveVoiceDownload.shared.startIfWifi(for: baseSpokenLang)
         if let iss { updateNowPlaying(iss) }
 
+        var speakerSlots: [String: Int] = [:]
+        for sent in sents {
+            let name = (sent.speaker ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !name.isEmpty, speakerSlots[name] == nil {
+                speakerSlots[name] = speakerSlots.count
+            }
+        }
+
         func sentenceSpeechInput(_ s: MagazineSentence, index: Int) -> (text: String, lang: String, secondSpeaker: Bool) {
             let spokenText: String
             let spokenLang: String
@@ -1430,8 +1438,12 @@ final class PodcastHub {
                 spokenText = s.textOrig
                 spokenLang = lang.hasPrefix("en") ? "en-US" : "zh-CN"
             }
-            let spk = (s.speaker ?? "").lowercased()
-            let isSecond = spk.contains("苏") || spk.contains("clara") || spk.contains("b") || (s.speaker == nil && index % 2 == 1)
+            let spk = (s.speaker ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let isSecond = if let slot = speakerSlots[spk] {
+                slot % 2 == 1
+            } else {
+                index % 2 == 1
+            }
             return (spokenText, spokenLang, isSecond)
         }
 

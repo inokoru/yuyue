@@ -917,6 +917,24 @@ mod tests {
         assert_eq!(synced_cards.len(), 1);
         assert!(dev2.card_clip_path(Some(book.id.clone()), saved.id.clone(), CardStyle::Joy).unwrap().ends_with("neutral.ogg"));
 
+        let n_secs = dev1.book(book.id.clone()).unwrap().sections.len() as u32;
+        let (dialogue_sec, speech_sent, speech_start) = (0..n_secs)
+            .find_map(|s| {
+                let ds = dev1.drama_section(book.id.clone(), s).unwrap();
+                ds.segments
+                    .iter()
+                    .find(|seg| seg.kind == crate::drama::SegKind::Speech)
+                    .map(|seg| (s, seg.sentence, seg.start))
+            })
+            .expect("section with character dialogue");
+        dev1.drama_set_speaker(
+            book.id.clone(),
+            dialogue_sec,
+            speech_sent,
+            speech_start,
+            crate::drama::attribute::UserChoice::Person { name: "宝玉".into() },
+        )
+        .unwrap();
         // 3. Section layer stays Live until EVERY clip of the chapter is made under studio_engine.
         dev1.set_book_role(book.id.clone(), "宝玉".into(), crate::roles::RoleVoice { voice: Some(saved.id.clone()), rate: 1.0, pitch: 1.0, right: false }).unwrap();
         let vi_narr = dev1.card_voice_info(dev1.cards_builtin()[0].clone(), vec![0.0, 1.0], true);
@@ -924,13 +942,6 @@ mod tests {
         dev1.drama_cast_voices(book.id.clone(), vec![vi_narr.clone(), vi_char], vi_narr.id.clone()).unwrap();
         let studio = "studio-qwen3tts-1.7b-1";
         dev1.drama_set_caps(DramaCaps { tts: true, engine: studio.into(), tts_same_each_time: true, ..Default::default() });
-        let n_secs = dev1.book(book.id.clone()).unwrap().sections.len() as u32;
-        let dialogue_sec = (0..n_secs)
-            .find(|&s| {
-                let ds = dev1.drama_section(book.id.clone(), s).unwrap();
-                ds.segments.iter().any(|seg| matches!(seg.speaker, crate::drama::DramaSpeaker::Char { .. }))
-            })
-            .expect("section with character dialogue");
         assert_eq!(dev1.drama_section_layer(book.id.clone(), dialogue_sec, studio.into()).unwrap(), DramaLayer::Live);
 
         // Complete all clips of `dialogue_sec` under studio_engine.

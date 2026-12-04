@@ -16,8 +16,7 @@ use crate::companion::coverage::{
 use crate::companion::index::{TermIndex, load_or_build_term_index};
 use crate::companion::prompt::{
     build_system_prompt, build_user_prompt, choose_presentation_mode, choose_route,
-    question_needs_book_lookup, resolve_strict_text_only, tool_specs, validate_answer_text,
-    validate_segment_text,
+    tool_specs, validate_answer_text, validate_segment_text,
 };
 use crate::companion::search::{
     ReadDirection, ScopedSearchSummary, query_tokens, read_authorized_passage, search_authorized,
@@ -51,7 +50,6 @@ pub const DEFAULT_MICRO_CHAR_BUDGET: u32 = 3_500;
 pub const DEFAULT_CHAPTER_CHAR_BUDGET: u32 = 8_000;
 const MICRO_SCOPE_CHAR_THRESHOLD: u32 = 3_500;
 const SINGLE_PASSAGE_SLICE_CHARS: usize = 1_400;
-const CHAPTER_SLICE_CHARS: usize = 1_600;
 const MIN_USEFUL_REMAINING_CHARS: u32 = 120;
 const MAX_ACTIVE_TURNS: usize = 24;
 const MAX_SCOPE_HISTORY: usize = 64;
@@ -91,25 +89,13 @@ struct TurnBudgetSpec {
 }
 
 fn resolve_turn_budget(
-    route: CompanionRoute,
     is_cloud_model: bool,
     action_kind: Option<&str>,
     authorized_sections: usize,
     authorized_chars: u32,
     caller_char_cap: Option<u32>,
 ) -> TurnBudgetSpec {
-    let mut spec = if route == CompanionRoute::ChapterRecap {
-        TurnBudgetSpec {
-            tier: if is_cloud_model { BudgetTier::Standard } else { BudgetTier::Local },
-            soft_max_rounds: DEFAULT_MAX_TOOL_ROUNDS,
-            ceil_max_rounds: DEFAULT_MAX_TOOL_ROUNDS,
-            soft_max_calls: DEFAULT_MAX_TOOL_CALLS,
-            ceil_max_calls: DEFAULT_MAX_TOOL_CALLS,
-            soft_max_chars: DEFAULT_CHAPTER_CHAR_BUDGET,
-            ceil_max_chars: DEFAULT_CHAPTER_CHAR_BUDGET,
-            max_model_generations: DEFAULT_MAX_TOOL_ROUNDS + 2,
-        }
-    } else if authorized_sections <= 2 && authorized_chars <= MICRO_SCOPE_CHAR_THRESHOLD {
+    let mut spec = if authorized_sections <= 2 && authorized_chars <= MICRO_SCOPE_CHAR_THRESHOLD {
         // Tiny authorized scope: 2 tool rounds (up to 6 parallel tool calls / 3,500 chars) physically covers everything.
         TurnBudgetSpec {
             tier: BudgetTier::Micro,
@@ -941,7 +927,7 @@ impl YuyueCore {
             }
         }
 
-        let strict_text_only = resolve_strict_text_only(&request.question, request.strict_text_only_inherited);
+        let strict_text_only = request.strict_text_only_inherited;
 
         // Branch-isolated conversation history:
         // - Incomplete turns are NEVER fed into next turn context.
@@ -987,24 +973,15 @@ impl YuyueCore {
 
         let has_selection = clamped_selection.is_some()
             || request.selection_text.as_deref().is_some_and(|s| !s.trim().is_empty());
-        let has_valid_anchor = request
-            .anchor
-            .and_then(|a| clamp_anchor_point(&text, &authorized, a))
-            .is_some();
 
         let route = if resume && authorized.is_empty() {
             CompanionRoute::NeedClarification
         } else {
             choose_route(
-                &request.question,
-                request.action_kind.as_deref(),
                 request.capability,
                 has_selection,
                 text.has_readable_text,
                 !authorized.is_empty(),
-                has_valid_anchor,
-                !kept_priors.is_empty(),
-                strict_text_only,
             )
         };
         let authorized_chars: u32 = authorized
@@ -1015,7 +992,6 @@ impl YuyueCore {
             })
             .sum();
         let budget_spec = resolve_turn_budget(
-            route,
             request.is_cloud_model,
             request.action_kind.as_deref(),
             authorized.len(),
@@ -1157,7 +1133,7 @@ impl YuyueCore {
             }
         }
 
-        // 3. Route-specific pre-gathering (ChapterRecap & PlainTextGuided).
+        // 3. Route-specific pre-gathering (PlainTextGuided only; ToolLoop uses tools directly).
         let mut clarification_prompt = None;
         if resume {
             gather_resume_evidence(&mut turn);
@@ -1174,9 +1150,6 @@ impl YuyueCore {
                     (false, _) => "你想问哪一句或哪一段？可以在书页上划选，或直接说出词句、人名。".into(),
                 });
             }
-            CompanionRoute::ChapterRecap => {
-                gather_chapter_recap_evidence(&mut turn);
-            }
             CompanionRoute::PlainTextGuided => {
                 if !text.has_readable_text {
                     turn.coverage_note = Some(match request.ui_lang.as_str() {
@@ -1184,16 +1157,11 @@ impl YuyueCore {
                         "zh-Hant" => "目前材料尚無對齊正文，僅提供背景說明。".into(),
                         _ => "当前材料暂无对齐正文，仅提供背景说明。".into(),
                     });
-                } else if !resume && question_needs_book_lookup(
-                    &request.question,
-                    request.action_kind.as_deref(),
-                    has_selection,
-                    strict_text_only,
-                ) {
+                } else if !resume && !turn.authorized.is_empty() {
                     gather_plain_text_evidence(&mut turn, &kept_priors);
                 }
             }
-            CompanionRoute::DirectSelection | CompanionRoute::ToolLoop => {}
+            CompanionRoute::DirectSelection | CompanionRoute::ChapterRecap | CompanionRoute::ToolLoop => {}
         }
 
         let book_title = self
@@ -1257,16 +1225,13 @@ impl YuyueCore {
             Vec::new()
         };
 
-        let max_output_tokens = match route {
-            CompanionRoute::ChapterRecap => 2048,
-            _ if matches!(request.action_kind.as_deref(), Some("recap" | "characters" | "quiz")) => 1536,
+        let max_output_tokens = match request.action_kind.as_deref() {
+            Some("chapter") => 2048,
+            Some("recap" | "characters" | "quiz") => 1536,
             _ => 1024,
         };
 
         let presentation_mode = choose_presentation_mode(
-            &request.question,
-            request.action_kind.as_deref(),
-            request.scope,
             route,
             has_selection,
             strict_text_only,
@@ -1573,8 +1538,6 @@ impl YuyueCore {
             &turn.evidences,
             &live_ids,
             turn.scope,
-            &turn.scope_label,
-            &turn.question,
             &turn.ui_lang,
         );
         let repair_budget_spent = answer.needs_repair && turn.model_generations_used >= turn.max_model_generations;
@@ -2258,81 +2221,6 @@ fn gather_resume_evidence(turn: &mut ActiveTurn) {
     for slice in slices.into_iter().rev() {
         turn.chars_read += slice.char_count;
         turn.register_evidence(slice.span, slice.section_label, slice.text);
-    }
-}
-
-/// Gathers ordered authorized spans of the active chapter for `ChapterRecap` route,
-/// honoring the turn's character budget and noting partial coverage when truncated.
-fn gather_chapter_recap_evidence(turn: &mut ActiveTurn) {
-    let target_sec = turn
-        .anchor
-        .map(|a| a.section)
-        .filter(|s| turn.authorized.contains_key(s))
-        .or_else(|| turn.authorized.keys().next_back().copied());
-
-    let Some(sec) = target_sec else { return };
-    let Some(spans) = turn.authorized.get(&sec).cloned() else { return };
-
-    let mut segments_read = 0u32;
-    let mut hit_budget = false;
-    let mut hit_hole = false;
-
-    for sp in &spans {
-        let mut cursor_pt = sp.start;
-        loop {
-            let remaining = turn.max_chars.saturating_sub(turn.chars_read) as usize;
-            if remaining < 80 {
-                hit_budget = true;
-                break;
-            }
-            let slice_limit = remaining.min(CHAPTER_SLICE_CHARS);
-            let Some(slice) = read_authorized_passage(
-                &turn.text,
-                &turn.authorized,
-                turn.is_whole(),
-                sec,
-                cursor_pt,
-                ReadDirection::Forward,
-                slice_limit,
-                &turn.ui_lang,
-            ) else {
-                break;
-            };
-            turn.chars_read = turn.chars_read.saturating_add(slice.char_count);
-            turn.register_evidence(slice.span, slice.section_label, slice.text);
-            segments_read += 1;
-            if slice.truncated_by_hole {
-                hit_hole = true;
-            }
-            if let Some(next_pt) = slice.next_point {
-                cursor_pt = next_pt;
-            } else {
-                break;
-            }
-        }
-        if hit_budget {
-            break;
-        }
-    }
-
-    // Check whether the section itself is only partially read.
-    let sents = turn.text.sentences.get(sec as usize).map(Vec::as_slice).unwrap_or(&[]);
-    let is_partial_chapter = full_section_span(sec, sents)
-        .map(|full| !(spans.len() == 1 && spans[0] == full))
-        .unwrap_or(false);
-
-    if hit_budget {
-        turn.coverage_note = Some(match turn.ui_lang.as_str() {
-            "en" => format!("Based on the first {segments_read} segments within budget; ask to continue for later parts."),
-            "zh-Hant" => format!("根據預算內已查看的 {segments_read} 段整理，如需後半段可繼續追問。"),
-            _ => format!("根据已查看的 {segments_read} 段整理，如需后半段可继续追问。"),
-        });
-    } else if is_partial_chapter || hit_hole {
-        turn.coverage_note = Some(match turn.ui_lang.as_str() {
-            "en" => "Based on the portions of this section read so far.".into(),
-            "zh-Hant" => "僅回顧這一章目前讀到的部分。".into(),
-            _ => "仅回顾这一章目前读到的部分。".into(),
-        });
     }
 }
 

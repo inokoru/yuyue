@@ -19,15 +19,6 @@ struct BlockedBook: Equatable {
 }
 
 extension BlockedBook {
-    /// A failure reported by a window that already opened, worded as the core said it.
-    init(message: String) {
-        let missing = message.contains("找不到这本书的文件")
-        let permission = message.contains("没有权限")
-        let title = missing ? String(localized: "找不到这本书的文件")
-            : (permission ? String(localized: "读不到这个文件") : String(localized: "这本书打不开"))
-        self.init(bookID: "", title: title, message: Self.rest(message, after: title), reimport: missing || permission)
-    }
-
     init(bookID: String, error: Error) {
         let full = Library.message(for: error)
         let title: String
@@ -281,8 +272,8 @@ final class Library {
     }
 
     /// A reader window that found out, only after it existed, that the book will not open.
-    func noteUnopened(_ message: String) {
-        blocked = BlockedBook(message: message)
+    func noteUnopened(_ blocked: BlockedBook) {
+        self.blocked = blocked
     }
 
     /// Why this book should not get a window. Audio always opens; a PDF is checked on disk,

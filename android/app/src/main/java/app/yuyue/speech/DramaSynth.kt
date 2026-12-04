@@ -644,7 +644,17 @@ class DramaSynth(private val context: android.content.Context, private val libra
             uniffi.yuyue_core.ActEmotion.SURPRISE -> "excited"
             else -> null
         }
-        val a = CloudVoice.Acting(core.dramaActInstruction(act, chinese), tags.head, tags.tail, style, listOf(0.8, 0.8, 1.2, 1.6)[act.level.toInt().coerceAtMost(3)])
+        val emotion: String? = if (act.level > 0u) when (act.emotion) {
+            uniffi.yuyue_core.ActEmotion.JOY -> "happy"
+            uniffi.yuyue_core.ActEmotion.ANGER -> "angry"
+            uniffi.yuyue_core.ActEmotion.SADNESS, uniffi.yuyue_core.ActEmotion.WEARY -> "sad"
+            uniffi.yuyue_core.ActEmotion.FEAR, uniffi.yuyue_core.ActEmotion.ANXIOUS -> "fearful"
+            uniffi.yuyue_core.ActEmotion.DISGUST -> "disgusted"
+            uniffi.yuyue_core.ActEmotion.SURPRISE -> "surprised"
+            uniffi.yuyue_core.ActEmotion.TENDER -> "calm"
+            uniffi.yuyue_core.ActEmotion.NEUTRAL, uniffi.yuyue_core.ActEmotion.MOCKING -> null
+        } else null
+        val a = CloudVoice.Acting(core.dramaActInstruction(act, chinese), tags.head, tags.tail, style, listOf(0.8, 0.8, 1.2, 1.6)[act.level.toInt().coerceAtMost(3)], emotion)
         return a.takeIf { !it.isFlat }
     }
 

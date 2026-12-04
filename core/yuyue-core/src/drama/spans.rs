@@ -140,76 +140,28 @@ fn pairs(chars: &[At]) -> Vec<(usize, usize)> {
     out
 }
 
-/// Words before writing on something: what follows is read, not said.
-const WRITTEN: &[&str] = &["写着", "寫著", "题着", "題著", "刻着", "刻著", "上书", "上書", "题曰", "題曰", "书曰", "書曰", "印着", "印著", "信上说", "信上說", "信中写道", "信中寫道"];
-/// Non-fiction / essay citation and naming cues right before a quote: quoted text, not live dialogue.
-const CITED: &[&str] = &[
-    "指出", "认为", "認為", "强调", "強調", "提出", "写道", "寫道", "引用", "论述", "論述",
-    "论证", "論證", "主张", "主張", "断言", "斷言", "阐释", "闡釋", "阐述", "闡述", "概括为",
-    "概括為", "定义为", "定義為", "名曰", "叫做", "称为", "稱為", "称作", "稱作", "称之为", "稱之為",
-    "创立的", "創立的",
-];
-const CITED_EN: &[&str] = &["wrote", "writes", "argued", "argues", "noted", "cited", "defined as", "termed", "coined"];
-const THINK: &[&str] = &["心想", "暗想", "暗道", "寻思", "尋思", "自忖", "暗忖", "想道", "心道", "心里想", "心裏想", "心中想", "心內想", "心内想", "思忖", "忖道", "心下想", "暗暗想"];
-const THINK_EN: &[&str] = &["thought", "wondered", "mused", "reflected"];
-/// The words before/after a quote that say it was spoken: a short quote with these is a line, not stress.
-const SAY_BEFORE: &[&str] = &["道", "说", "說", "问", "問", "答", "笑", "喊", "叫", "嚷", "喝", "叹", "嘆", "骂", "罵", "回", "劝", "勸", "唤", "喚"];
-const SAY_BEFORE_EN: &[&str] = &["said", "asked", "replied", "answered", "cried", "whispered", "shouted", "muttered", "murmured", "exclaimed", "laughed", "sighed", "called", "yelled", "says"];
-const NON_SAY_BEFORE: &[&str] = &["也就是说", "也就是說", "换句话说", "換句話說", "来说", "來說", "比如说", "比如說", "例如说", "例如說", "俗话说", "俗話說", "据说", "據說", "传说", "傳說", "报道", "報道", "知道", "写道", "寫道"];
-const SAY_AFTER: &[&str] = &["道", "说", "說", "问", "問", "笑", "叫", "喊", "答", "said", "asked", "cried", "replied", "says", "whispered", "answered"];
 const ENDS: &[char] = &['。', '！', '？', '…', '，', '!', '?', '.', ',', '；', ';', '—', '～', '~'];
-
-fn ends_with_english_word(text: &str, words: &[&str]) -> bool {
-    let lower = text.trim_end().to_lowercase();
-    words.iter().any(|w| {
-        if let Some(prefix) = lower.strip_suffix(w) {
-            prefix.is_empty() || !prefix.chars().last().is_some_and(|c| c.is_ascii_alphabetic())
-        } else {
-            false
-        }
-    })
-}
 
 fn text(chars: &[At], from: usize, to: usize) -> String {
     chars[from.min(chars.len())..to.min(chars.len())].iter().map(|a| a.c).collect()
 }
 
-/// What a quote is, from the words around it.
+/// What a quote is, purely from punctuation and length (no hand-written verb/citation word lists).
+/// Short inline quoted terms without sentence-ending punctuation or a preceding colon stay narration;
+/// all other paired quotes are speech and semantic classification is left to the LLM or user.
 fn kind_of(chars: &[At], open: usize, close: usize) -> SegKind {
     let inner = text(chars, open + 1, close);
-    let before_raw: String = text(chars, open.saturating_sub(14), open);
-    let before = before_raw.trim_end_matches([' ', '：', ':', '，', ',']);
-    let after: String = text(chars, close + 1, close + 10);
-    let near6: String = before.chars().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect();
-    if WRITTEN.iter().any(|w| near6.contains(w)) {
-        return SegKind::Quoted;
-    }
-    if THINK.iter().any(|w| before.ends_with(w)) || ends_with_english_word(before, THINK_EN) {
-        return SegKind::Thought;
-    }
-    let after_lower = after.to_lowercase();
     let trimmed_inner = inner.trim();
     let non_ws_count = trimmed_inner.chars().filter(|c| !c.is_whitespace()).count();
     let cjk_count = trimmed_inner.chars().filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c)).count();
     let word_count = trimmed_inner.split_whitespace().count();
     let has_end = inner.chars().any(|c| ENDS.contains(&c));
     let colon_before = text(chars, open.saturating_sub(2), open).trim_end().ends_with(['：', ':']);
-    let not_discourse = !NON_SAY_BEFORE.iter().any(|p| before.ends_with(p));
-    let say_before = not_discourse
-        && (SAY_BEFORE.iter().any(|w| before.ends_with(w)) || ends_with_english_word(before, SAY_BEFORE_EN));
-    // 借“通灵”之说, “无题”的说法: the word after names a saying, nobody saying it.
-    let names_a_saying = after.starts_with(['之', '的']);
-    let say_after = !names_a_saying && SAY_AFTER.iter().any(|w| after_lower.trim_start_matches([' ', '，', ',']).chars().take(6).collect::<String>().contains(w));
     let is_inline_term = !has_end
         && !colon_before
-        && !say_after
-        && !say_before
         && (non_ws_count <= 4 || (cjk_count > 0 && non_ws_count <= 10) || (cjk_count == 0 && word_count <= 3));
     if is_inline_term {
         return SegKind::Narration;
-    }
-    if CITED.iter().any(|w| near6.contains(w)) || ends_with_english_word(before, CITED_EN) {
-        return SegKind::Quoted;
     }
     SegKind::Speech
 }
@@ -265,26 +217,8 @@ pub fn seg_text(sentences: &[String], r: &RawSeg) -> String {
     sentences.get(r.sentence as usize).map(|s| s.chars().skip(r.start as usize).take((r.end - r.start) as usize).collect()).unwrap_or_default()
 }
 
-/// Common prose/non-fiction heading & discourse prefixes before `：` that aren't speaker names.
-const NON_SPEAKER_HEADS: &[&str] = &[
-    "注意", "例如", "比如", "譬如", "举例", "舉例", "说明", "說明", "备注", "備註", "提示", "总结", "總結", "小结", "小結",
-    "结论", "結論", "原因", "理由", "方法", "步骤", "步驟", "要点", "要點", "重点", "重點", "特点", "特點", "优点", "優點",
-    "缺点", "缺點", "问题", "問題", "答案", "解答", "参考", "參考", "附录", "附錄", "背景", "定义", "定義", "定理", "证明",
-    "證明", "目录", "目錄", "前言", "序言", "后记", "後記", "引言", "概要", "摘要", "概述", "简介", "簡介", "原则", "原則",
-    "条件", "條件", "结果", "結果", "影响", "影響", "作用", "意义", "意義", "目的", "目标", "目標", "范围", "範圍", "内容",
-    "內容", "结构", "結構", "形式", "类型", "類型", "分类", "分類", "换言之", "換言之", "简言之", "簡言之", "总而言之",
-    "總而言之", "综上所述", "綜上所述", "换句话说", "換句話說", "也就是说", "也就是說", "具体来说", "具體來說", "具体而言",
-    "具體而言", "总的来说", "總的來說", "一般而言", "一般来说", "一般來說", "事实上", "事實上", "实际上", "實際上", "除此之外",
-    "不仅如此", "不僅如此", "如下所示", "如下所述", "译注", "譯註", "译者注", "譯者註", "编者注", "編者註", "编者按", "編者按",
-    "作者注", "作者註", "作者按", "按语", "按語", "注释", "註釋", "思考", "练习", "練習", "第一", "第二", "第三", "第四",
-    "第五", "第六", "第七", "第八", "第九", "第十", "其一", "其二", "其三", "首先", "其次", "最后", "最後", "此外", "另外",
-    "同时", "同時", "因此", "所以", "但是", "然而", "不过", "不過", "总之", "總之", "其实", "其實", "当然", "當然", "比如说",
-    "比如說", "例如说", "例如說", "俗话说", "俗話說", "古人云", "谚语说", "时间", "時間", "地点", "地點", "人物", "事件",
-    "日期", "地址", "电话", "電話", "来源", "來源", "出处", "出處",
-];
-
 /// A leading-dash dialogue line (`——你来了。`), excluding divider rules (`——————`) and
-/// epigraph/citation attributions (`——鲁迅`, `——《论语》`, `——摘自……`).
+/// epigraph/book-title attributions (`——鲁迅`, `——《论语》`, `——……《史记》。`) purely by punctuation.
 fn is_dash_dialogue(s: &str) -> bool {
     let Some(rest) = s.strip_prefix("——") else {
         return false;
@@ -293,37 +227,11 @@ fn is_dash_dialogue(s: &str) -> bool {
     if body.is_empty() || !body.chars().any(|c| c.is_alphanumeric()) {
         return false;
     }
-    if body.starts_with(['《', '〈', '(', '（', '['])
-        || ["摘自", "引自", "出自", "见于", "見於", "编者按", "編者按", "译者注", "譯者注", "作者注", "作者按"]
-            .iter()
-            .any(|p| body.starts_with(p))
-    {
+    if body.starts_with(['《', '〈', '(', '（', '[']) || body.contains('《') {
         return false;
     }
     let last = body.chars().last().unwrap();
     matches!(last, '。' | '．' | '！' | '？' | '…' | '!' | '?' | '.' | '～' | '~' | '—')
-}
-
-/// Unquoted speech verbs like `他说：…` / `宝玉道：…`, excluding prose discourse phrases
-/// (`也就是说：`, `换句话说：`, `具体来说：`, `据说：`, `知道：`).
-fn has_unquoted_speech_verb(s: &str) -> bool {
-    for pat in ["道：", "说：", "說："] {
-        if let Some(k) = s.find(pat) {
-            let after = s[k + pat.len()..].trim();
-            if after.is_empty() {
-                continue;
-            }
-            let before = &s[..k + pat.len() - '：'.len_utf8()];
-            if ["也就是说", "也就是說", "换句话说", "換句話說", "来说", "來說", "比如说", "比如說", "例如说", "例如說", "俗话说", "俗話說", "据说", "據說", "传说", "傳說", "知道", "报道", "報道"]
-                .iter()
-                .any(|p| before.ends_with(p))
-            {
-                continue;
-            }
-            return true;
-        }
-    }
-    false
 }
 
 fn unquoted_with(sentences: &[String], quoted_segs: &[RawSeg]) -> bool {
@@ -335,9 +243,7 @@ fn unquoted_with(sentences: &[String], quoted_segs: &[RawSeg]) -> bool {
     if quoted * 50 >= total {
         return false;
     }
-    let verb = sentences.iter().filter(|s| is_dash_dialogue(s) || has_unquoted_speech_verb(s)).count();
-    let marks = verb.max(unquoted_lines(sentences).len());
-    marks >= 5 || (marks >= 2 && marks * 5 >= sentences.len())
+    unquoted_lines(sentences).len() >= 2
 }
 
 /// A section with no quotes worth the name but with lines written as `——` or `张三：`: a book
@@ -422,29 +328,15 @@ pub fn locate_lines(sentences: &[String], lines: &[(u32, String)]) -> Vec<(u32, 
     out
 }
 
-/// The sure lines of a book without quote marks: a sentence from `——` to its end, and
-/// `名字：` at a sentence's start (two to four characters) to its end. Returns (sentence, start
-/// char of the line, name if written).
+/// Structurally unambiguous unquoted lines: sentences starting with `——` dialogue dashes.
+/// Script-style or bare unquoted dialogue is left to the LLM (`UNQUOTED_PROMPT`).
 pub fn unquoted_lines(sentences: &[String]) -> Vec<(u32, u32, Option<String>)> {
-    let mut out = Vec::new();
-    for (i, s) in sentences.iter().enumerate() {
-        if is_dash_dialogue(s) {
-            out.push((i as u32, 0, None));
-        } else if let Some(k) = s.find('：') {
-            let head = &s[..k];
-            let after = s[k + '：'.len_utf8()..].trim();
-            let n = head.chars().count();
-            if !after.is_empty()
-                && (2..=4).contains(&n)
-                && head.chars().all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
-                && !NON_SPEAKER_HEADS.contains(&head)
-                && !["如下", "所示", "来说", "來說", "而言"].iter().any(|suf| head.ends_with(suf))
-            {
-                out.push((i as u32, n as u32 + 1, Some(head.to_string())));
-            }
-        }
-    }
-    out
+    sentences
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| is_dash_dialogue(s))
+        .map(|(i, _)| (i as u32, 0, None))
+        .collect()
 }
 
 #[cfg(test)]
@@ -485,13 +377,13 @@ mod tests {
     }
 
     #[test]
-    fn stress_writing_and_thought() {
+    fn inline_terms_stay_narration_by_punctuation() {
         let k = kinds(&["这就是所谓的“规矩”罢了。"]);
         assert!(k.iter().all(|x| x.2 == SegKind::Narration), "{k:?}");
         let k = kinds(&["匾上写着“大观园”三个字。"]);
-        assert!(k.iter().any(|x| x.2 == SegKind::Quoted), "{k:?}");
+        assert!(k.iter().all(|x| x.2 == SegKind::Narration), "{k:?}");
         let k = kinds(&["宝玉心想：“这可怎么好。”"]);
-        assert!(k.iter().any(|x| x.2 == SegKind::Thought), "{k:?}");
+        assert!(k.iter().any(|x| x.2 == SegKind::Speech), "{k:?}");
     }
 
     #[test]
@@ -542,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn nonfiction_terms_and_citations_are_not_speech() {
+    fn nonfiction_inline_terms_are_not_speech() {
         // 5-char inline terminology without punctuation: Narration, never Speech.
         let term = kinds(&["这恐怕与霍尼及其创立的“新精神分析”理论密不可分。"]);
         assert!(term.iter().all(|x| x.2 == SegKind::Narration), "{term:?}");
@@ -550,15 +442,6 @@ mod tests {
         // English inline concept: Narration.
         let en_term = kinds(&["She called this pattern \"basic anxiety\" in her later work."]);
         assert!(en_term.iter().all(|x| x.2 == SegKind::Narration), "{en_term:?}");
-
-        // Academic citation introduced by 指出 / 认为 / 写道: Quoted, never Speech.
-        let cited = kinds(&["霍尼开篇就指出，“并非神经症患者内心才有冲突……我们的内心冲突也是生活中不可或缺的一部分。”"]);
-        assert!(cited.iter().all(|x| x.2 != SegKind::Speech), "{cited:?}");
-        assert!(cited.iter().any(|x| x.2 == SegKind::Quoted), "{cited:?}");
-
-        let wrote = kinds(&["她在书中写道：“有意识地体验冲突，尽管比较痛苦，但它也是一种无价的资产。”"]);
-        assert!(wrote.iter().all(|x| x.2 != SegKind::Speech), "{wrote:?}");
-        assert!(wrote.iter().any(|x| x.2 == SegKind::Quoted), "{wrote:?}");
     }
 
     fn unquoted_book() -> Vec<String> {
@@ -568,12 +451,12 @@ mod tests {
     }
 
     #[test]
-    fn a_book_without_quotes_takes_its_sure_lines() {
+    fn a_book_without_quotes_takes_its_dash_lines() {
         let ss = unquoted_book();
         assert!(unquoted(&ss));
         let segs = segments(&ss, None);
         let said: Vec<String> = segs.iter().filter(|r| r.kind == SegKind::Speech).map(|r| seg_text(&ss, r)).collect();
-        assert_eq!(said, ["——你来了。", "坐吧，外面冷。", "——好。", "嗯。", "——走吧。", "——还下着。", "——明天再说。"]);
+        assert_eq!(said, ["——你来了。", "——好。", "——走吧。", "——还下着。", "——明天再说。"]);
         // Every character is in one segment, in order.
         for (i, s) in ss.iter().enumerate() {
             let joined: String = segs.iter().filter(|r| r.sentence == i as u32).map(|r| seg_text(&ss, r)).collect();

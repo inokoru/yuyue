@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn a_whole_section_decided_and_the_users_word_wins() {
         let ss: Vec<String> = vec!["宝玉笑道：“妹妹好。”".into(), "黛玉道：“你也好。”".into(), "“今日去哪？”".into(), "“园子里。”".into()];
-        let rc = RuleCast::read(&[ss.clone(), ss.clone(), ss.clone()]);
+        let rc = RuleCast::read(&[ss.clone()]);
         let mut cast = from_rules(&["宝玉".into(), "黛玉".into()]);
         let segs = split(&ss);
         let rules = rules::attribute(&rc, &mut cast, &ss, &segs);
@@ -309,10 +309,9 @@ mod tests {
             let input = SectionIn { sentences: &ss, segs: &segs, rules: &rules, scenes: &scenes, first: &empty, verify: &empty, user: &user, cast: &cast, fit: None };
             let d = decide_section(&input);
             assert_eq!(d.len(), 4);
-            assert_eq!(d[0].decided_by, DecidedBy::Rule);
-            // No model: the two unwritten lines stay unsure, however likely the turn-taking makes them.
-            assert_eq!(d[2].decided_by, DecidedBy::Unsure);
-            assert_eq!(review(&input).len(), 2);
+            // Without an LLM or user choices, all utterances stay unsure rather than being guessed by speech verbs.
+            assert!(d.iter().all(|x| x.decided_by == DecidedBy::Unsure));
+            assert_eq!(review(&input).len(), 4);
             d[2].utterance
         };
         user.insert(third, UserChoice::Person { name: "宝玉".into() });

@@ -189,6 +189,7 @@ final class ReaderModel {
     /// Why the TXT may have been read wrong, for the hint that leads to 编码和目录.
     var txtDoubt: String?
     var failure: String?
+    let openBlocked: BlockedBook?
     let player: Player?
 
     /// The sentence the reader is at in the current section: the one being read aloud, or the
@@ -311,6 +312,7 @@ final class ReaderModel {
         self.bookID = bookID
         var detail: BookDetail?
         var failure: String?
+        var openBlocked: BlockedBook?
         if let primed = library.takePrimedDetail(bookID) {
             detail = primed
         } else {
@@ -318,9 +320,11 @@ final class ReaderModel {
                 detail = try core.book(id: bookID)
             } catch {
                 failure = Library.message(for: error)
+                openBlocked = BlockedBook(bookID: bookID, error: error)
             }
         }
         self.detail = detail
+        self.openBlocked = openBlocked
         scriptValue = (try? core.bookScript(bookId: bookID)) ?? nil
         let own = (try? core.bookReaderSettings(bookId: bookID)) ?? nil
         let settings = own ?? (try? core.readerSettings()) ?? .standard

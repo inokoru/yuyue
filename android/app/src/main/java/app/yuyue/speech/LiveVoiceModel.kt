@@ -264,7 +264,7 @@ object LiveVoiceModel {
         val needPack = !VoicePack.installed(dataDir)
         val totalExpected = (if (needModel) MODEL_BYTES else 0L) + (if (needPack) VoicePack.BYTES else 0L)
         val modelsDir = File(dataDir, "models").apply { mkdirs() }
-        if (modelsDir.usableSpace < totalExpected * 2) throw IOException("ENOSPC")
+        if (modelsDir.usableSpace < totalExpected * 2) throw app.yuyue.library.Library.OutOfSpaceException()
 
         var completedBytes = 0L
         if (needModel) {

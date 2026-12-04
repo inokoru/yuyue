@@ -268,6 +268,26 @@ struct WalkthroughRegressionTests {
         )
         #expect(withFollowUp.visible == "这是回答正文 [e1]。")
 
+        let proseMentionsFollowUp = BookCompanion.streamingPreview(
+            from: "他在文中接着问了一句为什么。\n第二段应该保留。\n接着问：后续如何？"
+        )
+        #expect(proseMentionsFollowUp.visible == "他在文中接着问了一句为什么。\n第二段应该保留。")
+
+        let enFollowUp = BookCompanion.streamingPreview(
+            from: "Main answer.\nFollow-up: Why did he leave?"
+        )
+        #expect(enFollowUp.visible == "Main answer.")
+
+        let normalNextLine = BookCompanion.streamingPreview(
+            from: "Step 1.\nNext: he leaves the city."
+        )
+        #expect(normalNextLine.visible == "Step 1.\nNext: he leaves the city.")
+
+        #expect(Companion.isToolProtocolRejection(code: 400, message: "model does not support tools"))
+        #expect(Companion.isToolProtocolRejection(code: 501, message: "not implemented"))
+        #expect(!Companion.isToolProtocolRejection(code: 400, message: "unsupported parameter: max_tokens"))
+        #expect(!Companion.isToolProtocolRejection(code: 422, message: "unknown field: stream_options"))
+
         #expect(BookCompanion.noteText(from: "第一段分析 [e1]。\n第二段补充 [3]。") == "第一段分析。\n第二段补充。")
 
         // Markdown rendering next to CJK punctuation & bullet list cleanup

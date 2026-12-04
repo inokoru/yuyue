@@ -191,7 +191,7 @@ class Recordings(private val context: Context, private val library: Library) {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                m.problem = if (e.message == "ENOSPC") t("存储空间不够：对齐用的模型要约 800 MB 空间才装得下")
+                m.problem = if (Library.outOfSpace(e)) t("存储空间不够：对齐用的模型要约 800 MB 空间才装得下")
                     else if (e is java.io.IOException) t("对齐用的模型没下载下来，连上网再试一次")
                     else t("合成没做完（%@）", e.message ?: e.toString())
             }

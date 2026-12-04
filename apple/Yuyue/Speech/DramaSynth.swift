@@ -384,8 +384,8 @@ import UIKit
                     (id, await Self.make(core, dataDir, book: book, clip: clip, language: language, chinese: chinese, fallback: narratorID))
                 case let .llm(id, _, _, _, _, _, _):
                     (id, .returned)
-                case let .designVoice(id, _, description, sample):
-                    (id, await Self.design(description: description, sample: sample, language: language))
+                case let .designVoice(id, character, description, sample):
+                    (id, await Self.design(core, book: book, character: character, description: description, sample: sample, language: language))
                 case let .sfx(id, _, description, seconds):
                     (id, await Self.sound(description: description, seconds: seconds))
                 }
@@ -444,14 +444,24 @@ import UIKit
 
     /// 造声音: 由外部本地语音服务 `ActorVoice.design` 生成角色声音。
     @concurrent nonisolated static func design(
+        _ core: YuyueCore,
+        book: String,
+        character: UInt32,
         description: String,
         sample: String,
         language: String
     ) async -> DramaResult {
         do {
-            guard let v = try await ActorVoice.design(description: description, sample: sample, language: language) else { return .returned }
-            let gender: CharacterGender = v.gender == "male" ? .m : v.gender == "female" ? .f : .unknown
-            return .voice(voice: VoiceInfo(id: v.id, langs: [language], gender: gender, age: .unknown, tags: [], embedding: [], acts: true, narratorOk: false, loudnessLufs: -20))
+            let castChar = (try? core.dramaCast(bookId: book, uptoSection: .max))?.first { $0.id == character }
+            let gender = castChar?.gender ?? .unknown
+            let age = castChar?.age ?? .unknown
+            let genderTag: String? = switch gender {
+            case .m: "male"
+            case .f: "female"
+            case .unknown: nil
+            }
+            guard let v = try await ActorVoice.design(description: description, sample: sample, language: language, gender: genderTag) else { return .returned }
+            return .voice(voice: VoiceInfo(id: v.id, langs: [language], gender: gender, age: age, tags: [], embedding: [], acts: true, narratorOk: false, loudnessLufs: -20))
         } catch is CancellationError {
             return .returned
         } catch {
@@ -761,7 +771,28 @@ import UIKit
             default: nil
             }
         }
-        let a = CloudVoice.Acting(instruction: instruction, head: tags.head, tail: tags.tail, style: style, degree: [0.8, 0.8, 1.2, 1.6][Int(min(act.level, 3))])
+        let emotion: String? = if act.level > 0 {
+            switch act.emotion {
+            case .joy: "happy"
+            case .anger: "angry"
+            case .sadness, .weary: "sad"
+            case .fear, .anxious: "fearful"
+            case .disgust: "disgusted"
+            case .surprise: "surprised"
+            case .tender: "calm"
+            case .neutral, .mocking: nil
+            }
+        } else {
+            nil
+        }
+        let a = CloudVoice.Acting(
+            instruction: instruction,
+            head: tags.head,
+            tail: tags.tail,
+            style: style,
+            degree: [0.8, 0.8, 1.2, 1.6][Int(min(act.level, 3))],
+            emotion: emotion
+        )
         return a.isFlat ? nil : a
     }
 

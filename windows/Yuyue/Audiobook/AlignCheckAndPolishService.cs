@@ -987,7 +987,7 @@ public static class AlignCheckAndPolishService
                             job.Fixed += (int)library.Core.AudiobookPolishApply(bookId, ask.Id, reply);
                         }
                         catch (OperationCanceledException) { throw; }
-                        catch (Exception ex) when (IsFatalPolishError(ex))
+                        catch (Exception ex) when (CompanionClient.IsFatalModelError(ex))
                         {
                             job.Error = ex.Message;
                             break;
@@ -1049,18 +1049,6 @@ public static class AlignCheckAndPolishService
             polishSheetClosed = true;
             PolishStateChanged -= onChanged;
         }
-    }
-
-    private static bool IsFatalPolishError(Exception ex)
-    {
-        string msg = ex.Message ?? "";
-        return msg.Contains("401", StringComparison.Ordinal)
-            || msg.Contains("402", StringComparison.Ordinal)
-            || msg.Contains("403", StringComparison.Ordinal)
-            || msg.Contains("密钥", StringComparison.Ordinal)
-            || msg.Contains("余额", StringComparison.Ordinal)
-            || msg.Contains("额度", StringComparison.Ordinal)
-            || msg.Contains("上限", StringComparison.Ordinal);
     }
 }
 

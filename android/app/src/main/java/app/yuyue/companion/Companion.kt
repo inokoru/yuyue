@@ -235,7 +235,13 @@ data class CompanionConfig(val provider: CompanionProvider, val key: String, val
     }
 }
 
-class CompanionError(message: String, val httpCode: Int = 0) : Exception(message)
+class CompanionError(
+    message: String,
+    val httpCode: Int = 0,
+    val kind: Kind = Kind.Other,
+) : Exception(message) {
+    enum class Kind { BadKey, NoCredit, BudgetExceeded, RateLimited, Other }
+}
 
 /** Tracks real 30-day LLM token & Cloud TTS character usage, cache hit breakdown, source
  *  attribution, and daily budget limits so BYOK costs stay transparent and bounded. */
@@ -393,7 +399,10 @@ object CompanionUsage {
         val today = dateKey()
         val used = synchronized(lock) { loadLedgerLocked()[today]?.totalTokens ?: 0 }
         if (used >= limit) {
-            throw CompanionError(t("已达到今日用量上限（%@ token），已自动暂停。可在「设置 · 书伴」中调整。", formatCount(limit)))
+            throw CompanionError(
+                t("已达到今日用量上限（%@ token），已自动暂停。可在「设置 · 书伴」中调整。", formatCount(limit)),
+                kind = CompanionError.Kind.BudgetExceeded,
+            )
         }
     }
 
@@ -807,16 +816,16 @@ object Companion {
         val out = runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
         val error = out.optJSONObject("error")
         val message = error?.optString("message")?.ifEmpty { null } ?: out.optString("message").ifEmpty { null }
-        val kind = "${error?.optString("type")} ${error?.optString("code")} $message".lowercase()
-        throw CompanionError(when {
-            code == 401 || code == 403 -> t("Key 不对，去设置 · 书伴里重新填")
-            code == 402 -> t("账号余额不够了")
-            code == 429 && ("quota" in kind || "credit" in kind || "balance" in kind) -> t("账号余额不够了")
-            code == 429 || code == 529 -> t("问得太快了，等一会儿再问")
-            code == 400 && ("credit" in kind || "balance" in kind) -> t("账号余额不够了")
-            message != null -> t("服务器回了 %lld：%@", code, message)
-            else -> t("服务器回了 %lld", code)
-        }, httpCode = code)
+        val errorCode = error?.optString("code")?.lowercase()
+        val (msg, errorKind) = when {
+            code == 401 || code == 403 -> t("Key 不对，去设置 · 书伴里重新填") to CompanionError.Kind.BadKey
+            code == 402 -> t("账号余额不够了") to CompanionError.Kind.NoCredit
+            code == 429 && errorCode == "insufficient_quota" -> t("账号余额不够了") to CompanionError.Kind.NoCredit
+            code == 429 || code == 529 -> t("问得太快了，等一会儿再问") to CompanionError.Kind.RateLimited
+            message != null -> t("服务器回了 %lld：%@", code, message) to CompanionError.Kind.Other
+            else -> t("服务器回了 %lld", code) to CompanionError.Kind.Other
+        }
+        throw CompanionError(msg, httpCode = code, kind = errorKind)
     }
 
     fun message(e: Throwable): String = when (e) {
@@ -829,9 +838,10 @@ object Companion {
     // MARK: - Tool-calling message-list adapter for Book Companion
 
     fun isToolProtocolRejection(code: Int, message: String?): Boolean {
-        if (code != 400 && code != 422 && code != 501) return false
+        if (code == 501) return true
+        if (code != 400 && code != 422) return false
         val m = (message ?: "").lowercase()
-        return listOf("tool", "function", "tool_choice", "unsupported", "not support", "does not support", "unknown field").any { it in m }
+        return "tool" in m || "function" in m
     }
 
     suspend fun chatTurn(

@@ -188,7 +188,7 @@ object FontShelf {
                 withContext(Dispatchers.IO) {
                     dir.mkdirs()
                     // Said before the first byte, not after 20 MB of it.
-                    if (dir.usableSpace in 1 until total + 10_000_000L) throw java.io.IOException("ENOSPC")
+                    if (dir.usableSpace in 1 until total + 10_000_000L) throw Library.OutOfSpaceException()
                     var before = 0L
                     for (f in pack.files) {
                         val target = File(dir, f.file)

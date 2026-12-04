@@ -3933,10 +3933,32 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
 
     // ---------- Single-Row 44px Bottom Slim Player Bar & Dynamic Segmented Scrubber ----------
 
+    internal static bool IsSecondStudioSpeaker(MagazineSentence[] sentences, int turnIndex, string? explicitSpeaker = null)
+    {
+        string target = (explicitSpeaker ?? (turnIndex >= 0 && turnIndex < sentences.Length ? sentences[turnIndex].Speaker : null) ?? "").Trim();
+        if (string.IsNullOrEmpty(target))
+            return turnIndex >= 0 && turnIndex % 2 == 1;
+
+        var seen = new List<string>(4);
+        foreach (var sent in sentences)
+        {
+            string name = (sent.Speaker ?? "").Trim();
+            if (name.Length == 0) continue;
+            int idx = seen.FindIndex(x => string.Equals(x, name, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+            {
+                idx = seen.Count;
+                seen.Add(name);
+            }
+            if (string.Equals(name, target, StringComparison.OrdinalIgnoreCase))
+                return idx % 2 == 1;
+        }
+        return turnIndex >= 0 && turnIndex % 2 == 1;
+    }
+
     private List<PlayerSegment> BuildPlayerSegments(PodcastIssue issue, MagazineSentence[] sentences, double totalDur)
     {
         double total = Math.Max(1.0, totalDur);
-        string[] adKeywords = ["寒暄", "赞助", "广告", "片头", "片尾", "sponsor", "intro", "outro", "ad"];
         PodcastClip[] issueClips;
         try { issueClips = _library.Core.PodcastClips(issue.Id); }
         catch { issueClips = []; }
@@ -3959,10 +3981,8 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             for (int idx = 0; idx < raw.Count; idx++)
             {
                 var item = raw[idx];
-                string lower = item.Title.ToLowerInvariant();
                 var spanSents = sentences.Where(s => s.T0 >= item.Start - 1.0 && s.T0 < item.End).ToArray();
-                bool onlySkipped = spanSents.Length > 0 && spanSents.All(s => !string.IsNullOrEmpty(s.SkipReason));
-                bool isAd = onlySkipped || adKeywords.Any(k => lower.Contains(k, StringComparison.Ordinal));
+                bool isAd = spanSents.Length > 0 && spanSents.All(s => !string.IsNullOrEmpty(s.SkipReason));
                 bool hasBook = spanSents.Any(s => !string.IsNullOrEmpty(s.BookId));
                 var clipsInSpan = issueClips.Where(c => c.T0 >= item.Start && c.T0 <= item.End).Select(c => c.T0).ToArray();
                 int? tIdx = isAd ? null : ++topicCounter;
@@ -5217,9 +5237,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         if (_playingTurnIdx >= 0 && _playingTurnIdx < sentences.Length)
         {
             var s = sentences[_playingTurnIdx];
-            string spk = s.Speaker ?? "";
-            bool secondHost = spk.Contains("苏") || spk.Contains("沈") || spk.Contains("Clara", StringComparison.OrdinalIgnoreCase)
-                || (_playingTurnIdx % 2 == 1 && string.IsNullOrEmpty(spk));
+            bool secondHost = IsSecondStudioSpeaker(sentences, _playingTurnIdx);
             bool isEn = (issue.Language ?? "").StartsWith("en", StringComparison.OrdinalIgnoreCase) && _track != PodcastTrack.Dub;
             string targetLang = isEn ? "en-US" : "zh-Hans";
 
@@ -5350,8 +5368,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             ? win.QuoteText
             : (sents.ElementAtOrDefault(targetTurnIdx)?.TextOrig ?? $"原声片段 {FormatClock(win.T0)} – {FormatClock(win.T1)}");
 
-        string spkForClip = win.Speaker ?? sents.ElementAtOrDefault(targetTurnIdx)?.Speaker ?? "";
-        bool clipSecondHost = spkForClip.Contains("苏") || spkForClip.Contains("沈") || spkForClip.Contains("Clara", StringComparison.OrdinalIgnoreCase);
+        bool clipSecondHost = IsSecondStudioSpeaker(sents, targetTurnIdx, win.Speaker);
         bool clipIsEn = (issue.Language ?? "").StartsWith("en", StringComparison.OrdinalIgnoreCase);
         string? clipVoiceId = PickHostVoiceId(clipSecondHost, clipIsEn);
 
