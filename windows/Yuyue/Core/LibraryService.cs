@@ -87,6 +87,7 @@ public sealed class DevicePrefs
     public bool DramaPreRenderPhone { get; set; } = false;
     public HashSet<string> DramaPreparingBooks { get; set; } = new();
     public Dictionary<string, List<string[]>> CachedCloudVoices { get; set; } = new();
+    public Dictionary<string, List<string>> CachedCloudModels { get; set; } = new();
     public Dictionary<string, string> ClonedElevenLabsVoiceIds { get; set; } = new();
     public HashSet<string> ClonedUseElevenLabs { get; set; } = new();
     public Dictionary<string, string> CloudVoiceBaseUrls { get; set; } = new();

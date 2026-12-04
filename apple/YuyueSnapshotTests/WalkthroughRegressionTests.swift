@@ -926,6 +926,73 @@ struct WalkthroughRegressionTests {
         }
     }
 
+    @Test func `Fish Audio v1/tts endpoint normalization, model discovery, and cache isolation`() {
+        #expect(CloudVoice.Provider.fish.defaultModel == "s3-pro")
+        #expect(CloudVoice.isFishTtsEndpoint("https://api.fish.audio/v1/tts"))
+        #expect(CloudVoice.isFishTtsEndpoint("https://api.fish.audio/v1/tts/"))
+        #expect(CloudVoice.isFishTtsEndpoint("https://api.fish.audio"))
+        #expect(CloudVoice.isFishTtsEndpoint("https://proxy.example.com/v1/tts"))
+        #expect(!CloudVoice.isFishTtsEndpoint("https://api.fish.audio/compat/v1"))
+        #expect(!CloudVoice.isFishTtsEndpoint("https://api.fish.audio/compat/v1/audio/speech"))
+        #expect(!CloudVoice.isFishTtsEndpoint("http://127.0.0.1:8000/v1"))
+
+        #expect(CloudVoice.fishOrigin(from: "https://api.fish.audio/v1/tts/") == "https://api.fish.audio")
+        #expect(CloudVoice.fishOrigin(from: "https://proxy.example.com/v1/tts?foo=1") == "https://proxy.example.com")
+        #expect(CloudVoice.normalizedBaseV1("https://api.fish.audio/v1/tts") == "https://api.fish.audio/v1/tts")
+        #expect(CloudVoice.speechEndpoint(from: "https://api.fish.audio/v1/tts")?.absoluteString == "https://api.fish.audio/v1/tts")
+        #expect(CloudVoice.speechEndpoint(from: "https://api.fish.audio/compat/v1")?.absoluteString == "https://api.fish.audio/compat/v1/audio/speech")
+
+        #expect(CloudVoice.normalizeFishTtsModel("") == "s3-pro")
+        #expect(CloudVoice.normalizeFishTtsModel("fish-audio/s3-pro") == "s3-pro")
+        #expect(CloudVoice.normalizeFishTtsModel("fish-audio/s3-pro:free") == "s3-pro-free")
+        #expect(CloudVoice.normalizeFishTtsModel("drama-3") == "drama-3")
+
+        let catalogJSON = Data("""
+        {"data":[
+          {"id":"s1"},
+          {"id":"fish-audio/s3-pro"},
+          {"id":"fish-audio/s3-pro:free"},
+          {"id":"fish-audio/s4-pro"},
+          {"id":"transcribe-2-pro"},
+          {"id":"voice-design-1"},
+          {"id":"live3"}
+        ]}
+        """.utf8)
+        let parsedModels = CloudVoice.parseFishCatalogModels(from: catalogJSON)
+        #expect(parsedModels == ["s1", "s3-pro", "s3-pro-free", "s4-pro"])
+        let merged = CloudVoice.mergedFishModels(discovered: parsedModels)
+        #expect(merged.first == "s4-pro")
+        #expect(merged.contains("s3-pro"))
+        #expect(merged.contains("drama-3"))
+        #expect(merged.filter { $0 == "s3-pro" }.count == 1)
+
+        let voicesJSON = Data("""
+        {"items":[
+          {"_id":"v1","title":"温柔女声","type":"tts","state":"trained","tags":["female","zh"]},
+          {"_id":"v2","title":"Singing","type":"svc","state":"trained"},
+          {"_id":"v3","title":"Broken","type":"tts","state":"failed"}
+        ]}
+        """.utf8)
+        let owned = CloudVoice.parseFishVoiceItems(from: voicesJSON, owned: true)
+        #expect(owned.count == 1)
+        #expect(owned[0][0] == "v1")
+        #expect(owned[0][1] == "温柔女声 · 我的音色")
+        #expect(owned[0][3] == "female")
+
+        let oldModel = UserDefaults.standard.string(forKey: CloudVoice.Provider.fish.modelName)
+        defer {
+            if let oldModel { UserDefaults.standard.set(oldModel, forKey: CloudVoice.Provider.fish.modelName) }
+            else { UserDefaults.standard.removeObject(forKey: CloudVoice.Provider.fish.modelName) }
+        }
+        let voice = CloudVoice(provider: .fish, voiceID: "default", name: "Fish Audio", language: nil)
+        UserDefaults.standard.set("s3-pro", forKey: CloudVoice.Provider.fish.modelName)
+        let fileS3 = voice.cacheFile("测试文本", ext: "mp3")
+        UserDefaults.standard.set("drama-3", forKey: CloudVoice.Provider.fish.modelName)
+        let fileDrama = voice.cacheFile("测试文本", ext: "mp3")
+        #expect(fileS3 != fileDrama)
+    }
+
+
     // MARK: - #66 ModelDownload corrupt .part retry from byte 0 on last healthy fallback
 
     @Test func `ModelDownload retries healthy fallback source from byte 0 after corrupt part digest mismatch`() async throws {

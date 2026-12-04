@@ -1341,6 +1341,7 @@ public sealed partial class SettingsView
         body.Children.Add(YYChrome.MakeDialogHeader(title, CloudVoiceService.ProviderHelp(prov), () => dlgRef?.Hide(), dark, leading: ThemeHelper.CreateBrandLogoImage(pKey, dark, 20), titleSize: 16));
 
         TextBox? customNameBox = null, urlBox = null, mdlBox = null, appBox = null, regionBox = null;
+        ComboBox? fishModelCombo = null;
         PasswordBox? keyBox = null;
 
         if (!isFree)
@@ -1358,7 +1359,7 @@ public sealed partial class SettingsView
                     };
                     body.Children.Add(customNameBox);
                 }
-                body.Children.Add(new TextBlock { Text = L10n.T("服务地址 (OpenAI 兼容 /v1)"), FontSize = 12, Foreground = ThemeHelper.Brush(p.T2) });
+                body.Children.Add(new TextBlock { Text = L10n.T("服务地址 (OpenAI /v1 或 Fish /v1/tts)"), FontSize = 12, Foreground = ThemeHelper.Brush(p.T2) });
                 urlBox = new TextBox
                 {
                     Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
@@ -1372,7 +1373,13 @@ public sealed partial class SettingsView
                 {
                     Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
                     Text = _library.CloudVoices.GetSavedModel(prov),
-                    PlaceholderText = CloudVoiceService.DefaultLocalModel(prov),
+                    PlaceholderText = CloudVoiceService.IsFishTtsEndpoint(urlBox.Text) ? CloudVoiceService.DefaultFishModel : CloudVoiceService.DefaultLocalModel(prov),
+                };
+                urlBox.TextChanged += (_, _) =>
+                {
+                    mdlBox.PlaceholderText = CloudVoiceService.IsFishTtsEndpoint(urlBox.Text)
+                        ? CloudVoiceService.DefaultFishModel
+                        : CloudVoiceService.DefaultLocalModel(prov);
                 };
                 body.Children.Add(mdlBox);
             }
@@ -1387,6 +1394,21 @@ public sealed partial class SettingsView
                     PlaceholderText = L10n.T("填写应用 AppID…"),
                 };
                 body.Children.Add(appBox);
+            }
+
+            if (prov == CloudTtsProvider.Fish)
+            {
+                body.Children.Add(new TextBlock { Text = L10n.T("TTS 模型（可下拉选择或直接输入最新模型 ID）"), FontSize = 12, Foreground = ThemeHelper.Brush(p.T2) });
+                fishModelCombo = new ComboBox
+                {
+                    IsEditable = true,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    PlaceholderText = CloudVoiceService.DefaultFishModel,
+                };
+                foreach (string m in _library.CloudVoices.GetAvailableFishModels(CloudTtsProvider.Fish))
+                    fishModelCombo.Items.Add(m);
+                fishModelCombo.Text = _library.CloudVoices.ResolveFishTtsModel(CloudTtsProvider.Fish);
+                body.Children.Add(fishModelCombo);
             }
 
             if (prov == CloudTtsProvider.Azure)
@@ -1437,7 +1459,17 @@ public sealed partial class SettingsView
             if (prov == CloudTtsProvider.Free) _library.Secrets.Set("tts.free.dismissed", "");
             if (customNameBox is not null) _library.Prefs.CloudVoiceCustomNames["local"] = (customNameBox.Text ?? "").Trim();
             if (urlBox is not null) _library.Prefs.CloudVoiceBaseUrls[pKey] = (urlBox.Text ?? "").Trim();
-            if (mdlBox is not null) _library.Prefs.CloudVoiceModels[pKey] = (mdlBox.Text ?? "").Trim();
+            if (mdlBox is not null)
+            {
+                string rawModel = (mdlBox.Text ?? "").Trim();
+                if (urlBox is not null && CloudVoiceService.IsFishTtsEndpoint(urlBox.Text) &&
+                    (string.IsNullOrEmpty(rawModel) || string.Equals(rawModel, "kokoro", StringComparison.OrdinalIgnoreCase)))
+                    _library.Prefs.CloudVoiceModels.Remove(pKey);
+                else
+                    _library.Prefs.CloudVoiceModels[pKey] = rawModel;
+            }
+            if (fishModelCombo is not null)
+                _library.Prefs.CloudVoiceModels[pKey] = CloudVoiceService.NormalizeFishTtsModel(fishModelCombo.Text);
             if (appBox is not null) _library.Secrets.Set("tts.volcengine.appid", (appBox.Text ?? "").Trim());
             if (regionBox is not null) _library.Prefs.CloudVoiceAzureRegion = (regionBox.Text ?? "").Trim();
             if (keyBox is not null) _library.CloudVoices.SetApiKey(prov, (keyBox.Password ?? "").Trim());
@@ -1468,6 +1500,16 @@ public sealed partial class SettingsView
             {
                 var (ok, count, msg) = await _library.CloudVoices.RefreshVoicesAsync(prov);
                 if (_disposed) return;
+                if (ok && fishModelCombo is not null)
+                {
+                    string cur = CloudVoiceService.NormalizeFishTtsModel(fishModelCombo.Text);
+                    fishModelCombo.Items.Clear();
+                    foreach (string m in _library.CloudVoices.GetAvailableFishModels(CloudTtsProvider.Fish))
+                        fishModelCombo.Items.Add(m);
+                    fishModelCombo.Text = cur;
+                }
+                if (ok && mdlBox is not null)
+                    mdlBox.Text = _library.CloudVoices.GetSavedModel(prov);
                 statusTb.Text = ok ? L10n.T($"连接成功：已就绪 {count} 个音色") : $"{L10n.T("测试失败：")}{msg}";
                 statusTb.Foreground = ThemeHelper.Brush(ok ? p.T1 : p.Danger);
             }
@@ -1525,6 +1567,7 @@ public sealed partial class SettingsView
         {
             _library.Prefs.CloudVoiceEnabled.Remove(pKey);
             _library.Prefs.CloudVoiceDismissed.Add(pKey);
+            _library.Prefs.CachedCloudModels.Remove(pKey);
         }
         else
         {
@@ -1532,6 +1575,8 @@ public sealed partial class SettingsView
             if (prov == CloudTtsProvider.Volcengine)
                 _library.Secrets.Set("tts.volcengine.appid", "");
             _library.Prefs.CloudVoiceEnabled.Remove(pKey);
+            _library.Prefs.CachedCloudModels.Remove(pKey);
+            _library.Prefs.CloudVoiceModels.Remove(pKey);
         }
         _library.SavePrefs();
         BroadcastVoiceWithoutSelfRefresh();
@@ -1546,7 +1591,7 @@ public sealed partial class SettingsView
         CloudTtsProvider.SiliconFlow => "siliconflow 硅基 cosyvoice",
         CloudTtsProvider.DashScope => "dashscope 阿里 百炼 千问 qwen aliyun",
         CloudTtsProvider.MiniMax => "minimax 海螺 稀宇",
-        CloudTtsProvider.Fish => "fish audio openaudio",
+        CloudTtsProvider.Fish => "fish audio fishspeech openaudio s1 s2 s3 drama",
         CloudTtsProvider.Azure => "microsoft azure 微软",
         CloudTtsProvider.OpenAi => "openai gpt chatgpt",
         CloudTtsProvider.ElevenLabs => "elevenlabs 11labs",
@@ -1789,7 +1834,7 @@ public sealed partial class SettingsView
         });
         customLbl.Children.Add(new TextBlock
         {
-            Text = L10n.T("GPT-SoVITS、Kokoro 或局域网 /v1/audio/speech"),
+            Text = L10n.T("GPT-SoVITS、Kokoro、Fish /v1/tts 或局域网 /v1/audio/speech"),
             FontSize = 11.5,
             Foreground = ThemeHelper.Brush(p.T3),
             VerticalAlignment = VerticalAlignment.Center,

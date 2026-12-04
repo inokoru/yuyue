@@ -424,7 +424,7 @@ extension CloudVoice.Provider {
         case .edge: String(localized: "免 Key 直连微软 Edge 自然神经语音，含晓晓、云希、Ava 等多语种音色")
         case .free: String(localized: "0 MB 免下载、免注册免 Key，已读句子缓存在本机")
         case .volcengine: String(localized: "豆包大模型语音，中文播客与小说自然度高")
-        case .fish: String(localized: "OpenAudio S1 高表现力中英音色与社区声音库")
+        case .fish: String(localized: "S3 Pro / Drama 3 高表现力中英音色与社区声音库")
         case .xiaomi: String(localized: "中英 8 个精品音色，支持语气指令")
         case .siliconflow: String(localized: "CosyVoice2 音色与克隆，可复用书伴 Key")
         case .dashscope: String(localized: "千问3-TTS，约 0.1 元/千字，可复用书伴 Key")
@@ -437,7 +437,7 @@ extension CloudVoice.Provider {
         case .voicebox: String(localized: "自动连接本机 17493 端口多引擎语音")
         case .mlxaudio: String(localized: "Apple Silicon 原生加速本地语音")
         case .speaches: String(localized: "Docker 开源语音服务，适合本机或 NAS")
-        case .local: String(localized: "GPT-SoVITS、Kokoro、unspeech 或局域网地址")
+        case .local: String(localized: "GPT-SoVITS、Kokoro、Fish /v1/tts 或局域网地址")
         }
     }
 
@@ -457,7 +457,7 @@ extension CloudVoice.Provider {
              URL(string: "https://console.volcengine.com/speech/app")!)
         case .fish:
             (String(localized: "获取 Fish Audio Key"),
-             String(localized: "fish.audio › API › API Keys › 新建密钥，支持 OpenAudio S1 与社区音色"),
+             String(localized: "fish.audio › API › API Keys › 新建密钥，支持最新 S3 Pro / Drama 3 模型与自建音色"),
              URL(string: "https://fish.audio/app/api-keys/")!)
         case .xiaomi:
             (String(localized: "获取小米 MiMo Key"),
@@ -509,7 +509,7 @@ extension CloudVoice.Provider {
              URL(string: "https://speaches.ai")!)
         case .local:
             (String(localized: "了解兼容语音接口"),
-             String(localized: "填写任何兼容 OpenAI /v1/audio/speech 的本机或局域网地址即可"),
+             String(localized: "填写兼容 OpenAI /v1/audio/speech 或 Fish Audio /v1/tts 的接口地址即可"),
              URL(string: "https://github.com/moeru-ai/unspeech")!)
         }
     }
@@ -561,6 +561,7 @@ extension CloudVoice.Provider {
         Keychain.delete(keyName)
         let d = UserDefaults.standard
         d.removeObject(forKey: voicesName)
+        d.removeObject(forKey: availableModelsName)
         d.removeObject(forKey: urlName)
         d.removeObject(forKey: modelName)
         d.set(false, forKey: enabledName)
@@ -580,10 +581,11 @@ extension CloudVoice.Provider {
         }
     }
 
-    @MainActor func tryKey(_ key: String, region: String?, appID: String? = nil) async throws -> AutoConnect.Outcome {
+    @MainActor func tryKey(_ key: String, region: String?, appID: String? = nil, model: String? = nil) async throws -> AutoConnect.Outcome {
         let oldKey = self.key
         let oldRegion = UserDefaults.standard.string(forKey: Self.regionName)
         let oldAppID = UserDefaults.standard.string(forKey: Self.volcAppIDName)
+        let oldModel = UserDefaults.standard.string(forKey: modelName)
         Keychain.write(keyName, key)
         if let region { Self.region = region }
         if self == .volcengine, let appID {
@@ -591,13 +593,20 @@ extension CloudVoice.Provider {
             if clean.isEmpty { UserDefaults.standard.removeObject(forKey: Self.volcAppIDName) }
             else { UserDefaults.standard.set(clean, forKey: Self.volcAppIDName) }
         }
+        if self == .fish, let model {
+            let clean = CloudVoice.normalizeFishTtsModel(model)
+            UserDefaults.standard.set(clean, forKey: modelName)
+        }
         do {
             let n = try await CloudVoice.refresh(self)
+            let voiceDetail = self == .fish
+                ? String(localized: "当前模型 \(CloudVoice.resolveFishTtsModel(for: self)) · \(Self.pickWhere)")
+                : Self.pickWhere
             return .init(
                 ticks: [
                     .init(title: String(localized: "连得上 \(endpointHost)")),
                     .init(title: String(localized: "Key 有效")),
-                    .init(title: String(localized: "找到 \(n) 个音色"), detail: Self.pickWhere),
+                    .init(title: String(localized: "找到 \(n) 个音色"), detail: voiceDetail),
                 ],
                 banner: String(localized: "\(title) · 已连上")
             )
@@ -605,6 +614,10 @@ extension CloudVoice.Provider {
             if let oldKey { Keychain.write(keyName, oldKey) } else { Keychain.delete(keyName) }
             if self == .azure { UserDefaults.standard.set(oldRegion, forKey: Self.regionName) }
             if self == .volcengine { UserDefaults.standard.set(oldAppID, forKey: Self.volcAppIDName) }
+            if self == .fish {
+                if let oldModel { UserDefaults.standard.set(oldModel, forKey: modelName) }
+                else { UserDefaults.standard.removeObject(forKey: modelName) }
+            }
             throw error
         }
     }
@@ -640,7 +653,11 @@ extension CloudVoice.Provider {
         guard !cleanURL.isEmpty else { throw CloudVoice.Failure.noURL(self) }
         d.set(cleanURL, forKey: urlName)
         let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleanModel.isEmpty { d.removeObject(forKey: modelName) } else { d.set(cleanModel, forKey: modelName) }
+        if cleanModel.isEmpty || (CloudVoice.isFishTtsEndpoint(cleanURL) && cleanModel.lowercased() == "kokoro") {
+            d.removeObject(forKey: modelName)
+        } else {
+            d.set(cleanModel, forKey: modelName)
+        }
         let cleanKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
         if cleanKey.isEmpty { Keychain.delete(keyName) } else { Keychain.write(keyName, cleanKey) }
         if self == .local, let customTitle {
@@ -798,7 +815,7 @@ struct VoiceProviderSheet: View {
                     ServiceTile(mark: .cloud(.local), size: YYUI.s(26))
                     VStack(alignment: .leading, spacing: YYUI.s(1)) {
                         Text("自定义语音接口").font(YYUI.font(11.5, .medium)).foregroundStyle(YYColor.t1)
-                        Text("GPT-SoVITS、Kokoro、unspeech 或局域网 /v1/audio/speech").font(YYUI.font(10)).foregroundStyle(YYColor.t3).lineLimit(1)
+                        Text("GPT-SoVITS、Kokoro、Fish /v1/tts 或局域网 /v1/audio/speech").font(YYUI.font(10)).foregroundStyle(YYColor.t3).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right").font(YYUI.font(9.5, .semibold)).foregroundStyle(YYColor.t3)
@@ -1009,7 +1026,7 @@ private struct MacVoiceProviderForm: View {
                                 PanelField(label: String(localized: "名称"), text: $customName, prompt: String(localized: "比如 本机 Kokoro"), mono: false)
                             }
                             PanelField(label: String(localized: "地址"), text: $url, prompt: provider.urlHint, bad: connect.failed, autofocus: true, submit: { attemptLocal(now: true) })
-                            PanelField(label: String(localized: "模型"), text: $model, prompt: provider.defaultModel, submit: { attemptLocal(now: true) })
+                            PanelField(label: String(localized: "模型"), text: $model, prompt: CloudVoice.isFishTtsEndpoint(url) ? CloudVoice.defaultFishModel : provider.defaultModel, submit: { attemptLocal(now: true) })
                             PanelField(label: "Key", text: $key, prompt: provider.keyHint, secure: true, submit: { attemptLocal(now: true) })
                             PanelButton(systemImage: "waveform.path.ecg", tint: YYColor.ok) {
                                 Text("连接并获取音色").foregroundStyle(YYColor.ok)
@@ -1044,6 +1061,7 @@ private struct MacVoiceProviderForm: View {
                         }
                         PanelCard {
                             if provider == .azure { RegionRow(region: $region) }
+                            if provider == .fish { FishModelRow(provider: provider, model: $model) }
                             if provider == .volcengine {
                                 PanelField(label: "AppID", text: $appID, prompt: String(localized: "应用 AppID"),
                                            autofocus: true, submit: { attemptCloud(now: true) })
@@ -1093,6 +1111,8 @@ private struct MacVoiceProviderForm: View {
                 url = provider.savedURL
                 model = provider.savedModel
                 if provider == .local { customName = UserDefaults.standard.string(forKey: "tts.local.title") ?? "" }
+            } else if provider == .fish {
+                model = CloudVoice.resolveFishTtsModel(for: provider)
             }
         }
         .onDisappear { connect.reset() }
@@ -1122,8 +1142,9 @@ private struct MacVoiceProviderForm: View {
         let p = provider
         let r: String? = provider == .azure ? region : nil
         let a: String? = provider == .volcengine ? appID : nil
+        let m: String? = provider == .fish ? model : nil
         connect.start(String(localized: "正在连 \(p.title)…"), delay: now ? .zero : .milliseconds(600)) {
-            try await p.tryKey(k, region: r, appID: a)
+            try await p.tryKey(k, region: r, appID: a, model: m)
         } done: {
             done()
         }
@@ -1164,6 +1185,69 @@ private struct RegionRow: View {
             .menuIndicator(.hidden)
             .fixedSize()
         }
+    }
+}
+
+private struct FishModelRow: View {
+    let provider: CloudVoice.Provider
+    @Binding var model: String
+    var onCommit: ((String) -> Void)?
+    @State private var editingCustom = false
+    @State private var draft = ""
+
+    var body: some View {
+        let options = CloudVoice.availableFishModels(for: provider)
+        let active = CloudVoice.normalizeFishTtsModel(model)
+        if editingCustom {
+            PanelField(
+                label: String(localized: "模型"),
+                text: $draft,
+                prompt: CloudVoice.defaultFishModel,
+                autofocus: true,
+                submit: commitCustom,
+                cancel: { editingCustom = false }
+            )
+        } else {
+            PanelRow { Text("模型") } trailing: {
+                Menu {
+                    ForEach(options, id: \.self) { id in
+                        Button {
+                            model = id
+                            onCommit?(id)
+                        } label: {
+                            let label = CloudVoice.fishModelDisplayName(id)
+                            if id.caseInsensitiveCompare(active) == .orderedSame {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
+                        }
+                    }
+                    Divider()
+                    Button(String(localized: "自定义模型 ID…")) {
+                        draft = active
+                        editingCustom = true
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(CloudVoice.fishModelDisplayName(active))
+                            .font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                        Image(systemName: "chevron.up.chevron.down").font(.yy(size: 8.5, weight: .semibold)).foregroundStyle(YYColor.t3)
+                    }
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+            }
+        }
+    }
+
+    private func commitCustom() {
+        let normalized = CloudVoice.normalizeFishTtsModel(draft)
+        model = normalized
+        editingCustom = false
+        onCommit?(normalized)
     }
 }
 
@@ -1214,7 +1298,7 @@ struct CloudVoicePanel: View {
                 } else if provider.isLocal {
                     if editing {
                         PanelField(label: String(localized: "地址"), text: $url, prompt: provider.urlHint, autofocus: true, submit: saveLocal, cancel: stopEditing)
-                        PanelField(label: String(localized: "模型"), text: $model, prompt: provider.defaultModel, submit: saveLocal, cancel: stopEditing)
+                        PanelField(label: String(localized: "模型"), text: $model, prompt: CloudVoice.isFishTtsEndpoint(url) ? CloudVoice.defaultFishModel : provider.defaultModel, submit: saveLocal, cancel: stopEditing)
                         PanelButton(systemImage: "checkmark", tint: YYColor.ok) {
                             Text("保存并重连").foregroundStyle(YYColor.ok)
                             Spacer(minLength: 0)
@@ -1263,6 +1347,12 @@ struct CloudVoicePanel: View {
                         .help(Text("换一个 Key"))
                     }
                     if provider == .azure { RegionRow(region: $region) }
+                    if provider == .fish {
+                        FishModelRow(provider: provider, model: $model) { chosen in
+                            UserDefaults.standard.set(chosen, forKey: provider.modelName)
+                            focus.reload()
+                        }
+                    }
                 }
                 PanelRow { Text("声音") } trailing: {
                     Text("共 \(provider.voiceCount) 个").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
@@ -1299,6 +1389,11 @@ struct CloudVoicePanel: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 14)
+        .onAppear {
+            if provider == .fish {
+                model = CloudVoice.resolveFishTtsModel(for: provider)
+            }
+        }
         .onChange(of: key) { if !provider.isLocal && !provider.isFreeOnline { attempt(now: false) } }
         .onChange(of: region) {
             guard !provider.isLocal, !provider.isFreeOnline, let k = provider.key else { return }
@@ -1342,8 +1437,9 @@ struct CloudVoicePanel: View {
         let p = provider
         let r: String? = provider == .azure ? region : nil
         let a: String? = provider == .volcengine ? appID : nil
+        let m: String? = provider == .fish ? model : nil
         connect.start(String(localized: "正在试新的 Key…"), delay: now ? .zero : .milliseconds(600)) {
-            try await p.tryKey(k, region: r, appID: a)
+            try await p.tryKey(k, region: r, appID: a, model: m)
         } done: {
             stopEditing()
             focus.reload()
@@ -1352,7 +1448,7 @@ struct CloudVoicePanel: View {
 
     private var checkRow: some View {
         PanelButton(systemImage: "waveform.path.ecg", tint: YYColor.ok) {
-            Text(provider.isLocal ? "刷新音色与状态" : "检查连接").foregroundStyle(YYColor.ok)
+            Text(provider.isLocal ? "刷新音色与状态" : (provider == .fish ? "刷新音色与模型" : "检查连接")).foregroundStyle(YYColor.ok)
             Spacer(minLength: 8)
             switch check.phase {
             case .idle: EmptyView()
@@ -1375,7 +1471,8 @@ struct CloudVoicePanel: View {
             } else if let k = p.key {
                 let r: String? = p == .azure ? region : nil
                 let a: String? = p == .volcengine ? UserDefaults.standard.string(forKey: CloudVoice.Provider.volcAppIDName) : nil
-                check.start("", delay: .zero) { try await p.tryKey(k, region: r, appID: a) } done: { focus.reload() }
+                let m: String? = p == .fish ? CloudVoice.resolveFishTtsModel(for: p) : nil
+                check.start("", delay: .zero) { try await p.tryKey(k, region: r, appID: a, model: m) } done: { focus.reload() }
             }
         }
     }

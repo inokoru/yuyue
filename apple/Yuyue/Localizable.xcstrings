@@ -81830,6 +81830,166 @@
           }
         }
       }
+    },
+    "GPT-SoVITS、Kokoro、Fish /v1/tts 或局域网 /v1/audio/speech" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPT-SoVITS, Kokoro, Fish /v1/tts, or LAN /v1/audio/speech"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPT-SoVITS、Kokoro、Fish /v1/tts 或局域網 /v1/audio/speech"
+          }
+        }
+      }
+    },
+    "GPT-SoVITS、Kokoro、Fish /v1/tts 或局域网地址" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPT-SoVITS, Kokoro, Fish /v1/tts, or LAN URL"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPT-SoVITS、Kokoro、Fish /v1/tts 或局域網地址"
+          }
+        }
+      }
+    },
+    "S3 Pro / Drama 3 高表现力中英音色与社区声音库" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S3 Pro / Drama 3 expressive bilingual voices and community library"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S3 Pro / Drama 3 高表現力中英音色與社區聲音庫"
+          }
+        }
+      }
+    },
+    "fish.audio › API Keys 新建密钥，默认使用最新 S3 Pro 引擎（可切 Drama 3 / S2.1 Pro 等），自动拉取自建音色、社区声音库与最新模型。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create a key in fish.audio › API Keys. Defaults to the latest S3 Pro engine (switchable to Drama 3, S2.1 Pro, etc.), automatically loading your voices, community voices, and latest models."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "fish.audio › API Keys 新建密鑰，預設使用最新 S3 Pro 引擎（可切 Drama 3 / S2.1 Pro 等），自動拉取自建音色、社區聲音庫與最新模型。"
+          }
+        }
+      }
+    },
+    "fish.audio › API › API Keys › 新建密钥，支持最新 S3 Pro / Drama 3 模型与自建音色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "fish.audio › API › API Keys › Create Key, supporting the latest S3 Pro / Drama 3 models and your voices"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "fish.audio › API › API Keys › 新建密鑰，支持最新 S3 Pro / Drama 3 模型與自建音色"
+          }
+        }
+      }
+    },
+    "刷新音色与模型" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refresh Voices & Models"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刷新音色與模型"
+          }
+        }
+      }
+    },
+    "当前模型 %@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Model %1$@ · %2$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "當前模型 %@ · %@"
+          }
+        }
+      }
+    },
+    "填写兼容 OpenAI /v1/audio/speech 或 Fish Audio /v1/tts 的接口地址即可" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter any OpenAI /v1/audio/speech or Fish Audio /v1/tts endpoint URL"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "填寫兼容 OpenAI /v1/audio/speech 或 Fish Audio /v1/tts 的接口地址即可"
+          }
+        }
+      }
+    },
+    "支持 GPT-SoVITS、Kokoro-FastAPI、LocalAI、unspeech 等兼容 OpenAI /v1/audio/speech 的服务，也支持 Fish Audio /v1/tts 接口。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supports GPT-SoVITS, Kokoro-FastAPI, LocalAI, unspeech, and other OpenAI /v1/audio/speech services, as well as Fish Audio /v1/tts."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "支持 GPT-SoVITS、Kokoro-FastAPI、LocalAI、unspeech 等兼容 OpenAI /v1/audio/speech 的服務，也支持 Fish Audio /v1/tts 接口。"
+          }
+        }
+      }
+    },
+    "自定义模型 ID…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom Model ID…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定義模型 ID…"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

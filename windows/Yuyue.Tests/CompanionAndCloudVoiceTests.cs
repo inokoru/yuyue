@@ -110,6 +110,62 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
     }
 
     [Fact]
+    public void CloudVoiceService_FishAudioV1TtsEndpointAndLatestModels()
+    {
+        Assert.Equal("s3-pro", CloudVoiceService.DefaultLocalModel(CloudTtsProvider.Fish));
+        Assert.True(CloudVoiceService.IsFishTtsEndpoint("https://api.fish.audio/v1/tts"));
+        Assert.True(CloudVoiceService.IsFishTtsEndpoint("https://api.fish.audio/v1/tts/"));
+        Assert.True(CloudVoiceService.IsFishTtsEndpoint("https://api.fish.audio"));
+        Assert.True(CloudVoiceService.IsFishTtsEndpoint("https://proxy.example.com/v1/tts"));
+        Assert.False(CloudVoiceService.IsFishTtsEndpoint("https://api.fish.audio/compat/v1"));
+        Assert.False(CloudVoiceService.IsFishTtsEndpoint("https://api.fish.audio/compat/v1/audio/speech"));
+        Assert.False(CloudVoiceService.IsFishTtsEndpoint("http://127.0.0.1:8000/v1"));
+
+        Assert.Equal("https://api.fish.audio", CloudVoiceService.FishOrigin("https://api.fish.audio/v1/tts/"));
+        Assert.Equal("https://proxy.example.com", CloudVoiceService.FishOrigin("https://proxy.example.com/v1/tts?foo=1"));
+        Assert.Equal("https://api.fish.audio/v1/tts", CloudVoiceService.NormalizedBaseV1("https://api.fish.audio/v1/tts"));
+        Assert.Equal("https://api.fish.audio/v1/tts", CloudVoiceService.SpeechEndpoint("https://api.fish.audio/v1/tts"));
+        Assert.Equal("https://api.fish.audio/compat/v1/audio/speech", CloudVoiceService.SpeechEndpoint("https://api.fish.audio/compat/v1"));
+
+        Assert.Equal("s3-pro", CloudVoiceService.NormalizeFishTtsModel(""));
+        Assert.Equal("s3-pro", CloudVoiceService.NormalizeFishTtsModel("fish-audio/s3-pro"));
+        Assert.Equal("s3-pro-free", CloudVoiceService.NormalizeFishTtsModel("fish-audio/s3-pro:free"));
+        Assert.Equal("drama-3", CloudVoiceService.NormalizeFishTtsModel("drama-3"));
+
+        const string catalogJson = """
+            {"data":[
+              {"id":"s1"},
+              {"id":"fish-audio/s3-pro"},
+              {"id":"fish-audio/s3-pro:free"},
+              {"id":"fish-audio/s4-pro"},
+              {"id":"transcribe-2-pro"},
+              {"id":"voice-design-1"},
+              {"id":"live3"}
+            ]}
+            """;
+        var parsed = CloudVoiceService.ParseFishCatalogModels(catalogJson);
+        Assert.Equal(["s1", "s3-pro", "s3-pro-free", "s4-pro"], parsed);
+        var merged = CloudVoiceService.MergedFishModels(parsed);
+        Assert.Equal("s4-pro", merged[0]);
+        Assert.Contains("s3-pro", merged);
+        Assert.Contains("drama-3", merged);
+        Assert.Single(merged, m => m == "s3-pro");
+
+        const string voicesJson = """
+            {"items":[
+              {"_id":"v1","title":"温柔女声","type":"tts","state":"trained","tags":["female","zh"]},
+              {"_id":"v2","title":"Singing","type":"svc","state":"trained"},
+              {"_id":"v3","title":"Broken","type":"tts","state":"failed"}
+            ]}
+            """;
+        var owned = CloudVoiceService.ParseFishVoiceItems(voicesJson, owned: true);
+        Assert.Single(owned);
+        Assert.Equal("v1", owned[0][0]);
+        Assert.Equal("温柔女声 · 我的音色", owned[0][1]);
+        Assert.Equal("female", owned[0][3]);
+    }
+
+    [Fact]
     public void CompanionClient_Utf8SplitFollowUpCitationsAndUsageParsing()
     {
         // Multi-byte UTF-8 boundary snapping must never split mid-CJK character

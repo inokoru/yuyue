@@ -33,6 +33,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -154,7 +156,7 @@ private val CloudVoice.Provider.blurb: String
         CloudVoice.Provider.Edge -> t("免 Key 直连微软 Edge 自然神经语音，含晓晓、云希、Ava 等多语种音色")
         CloudVoice.Provider.Free -> t("0 MB 免下载、免注册免 Key，已读句子缓存在本机")
         CloudVoice.Provider.Volcengine -> t("豆包大模型语音，中文播客与小说自然度高")
-        CloudVoice.Provider.Fish -> t("OpenAudio S1 高表现力中英音色与社区声音库")
+        CloudVoice.Provider.Fish -> t("S3 Pro / Drama 3 高表现力中英音色与社区声音库")
         CloudVoice.Provider.Xiaomi -> t("中英 8 个精品音色，支持语气指令")
         CloudVoice.Provider.SiliconFlow -> t("CosyVoice2 音色与克隆，可复用书伴 Key")
         CloudVoice.Provider.DashScope -> t("千问3-TTS，约 0.1 元/千字，可复用书伴 Key")
@@ -167,7 +169,7 @@ private val CloudVoice.Provider.blurb: String
         CloudVoice.Provider.Voicebox -> t("连接局域网电脑 17493 端口多引擎语音")
         CloudVoice.Provider.MlxAudio -> t("连接局域网 Mac 8000 端口原生加速语音")
         CloudVoice.Provider.Speaches -> t("连接局域网电脑或 NAS Docker 语音服务")
-        CloudVoice.Provider.Local -> t("GPT-SoVITS、Kokoro、unspeech 或局域网地址")
+        CloudVoice.Provider.Local -> t("GPT-SoVITS、Kokoro、Fish /v1/tts 或局域网地址")
     }
 
 private val CloudVoice.Provider.keyPage: String
@@ -592,7 +594,7 @@ private fun VoiceProviderSheet(close: () -> Unit, pick: (CloudVoice.Provider) ->
                         SourceTile(CloudVoice.Provider.Local.key, 28f)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YY.s(1))) {
                             Text(t("自定义语音接口"), style = YY.font(11.5f, FontWeight.Medium), color = YY.c.t1)
-                            Text(t("GPT-SoVITS、Kokoro、unspeech 或局域网 /v1/audio/speech"), style = YY.font(10f), color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(t("GPT-SoVITS、Kokoro、Fish /v1/tts 或局域网 /v1/audio/speech"), style = YY.font(10f), color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Icon(Icons.chevronRight, null, tint = YY.c.t3, modifier = Modifier.size(YY.s(10)))
                     }
@@ -1341,6 +1343,7 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
                     TextButton({
                         Keys.delete(p.keyName)
                         Prefs.set(p.voicesName, null)
+                        Prefs.set(p.availableModelsName, null)
                         Prefs.set(p.urlName, null)
                         Prefs.set(p.modelName, null)
                         Prefs.set(p.enabledName, false)
@@ -1368,7 +1371,15 @@ private fun KeyCard(p: CloudVoice.Provider, connected: Boolean, changed: () -> U
     var key by remember { mutableStateOf("") }
     var appId by remember { mutableStateOf(Prefs.string(CloudVoice.Provider.VOLC_APP_ID)) }
     var url by remember { mutableStateOf(p.savedURL) }
-    var model by remember { mutableStateOf(Prefs.string(p.modelName).ifEmpty { p.defaultModel }) }
+    var model by remember {
+        mutableStateOf(
+            if (p == CloudVoice.Provider.Fish) CloudVoice.resolveFishTtsModel(p)
+            else Prefs.string(p.modelName).ifEmpty { p.defaultModel }
+        )
+    }
+    var fishModelMenuOpen by remember { mutableStateOf(false) }
+    var fishCustomModel by remember { mutableStateOf(false) }
+    var fishModelsVersion by remember { mutableIntStateOf(0) }
     var customTitle by remember { mutableStateOf(Prefs.string("tts.local.title")) }
     var region by remember { mutableStateOf(Prefs.string(CloudVoice.Provider.REGION)) }
     var editing by remember { mutableStateOf(!connected) }
@@ -1419,12 +1430,18 @@ private fun KeyCard(p: CloudVoice.Provider, connected: Boolean, changed: () -> U
             val oldEnabled = Prefs.bool(p.enabledName, false)
             val cleanUrl = CloudVoice.normalizedBaseV1(url)
             Prefs.set(p.urlName, cleanUrl)
-            Prefs.set(p.modelName, model.trim().ifEmpty { p.defaultModel })
+            val trimmedModel = model.trim()
+            if (trimmedModel.isEmpty() || (CloudVoice.isFishTtsEndpoint(cleanUrl) && trimmedModel.equals("kokoro", ignoreCase = true))) {
+                Prefs.set(p.modelName, null)
+            } else {
+                Prefs.set(p.modelName, trimmedModel)
+            }
             Prefs.set(p.enabledName, true)
             if (p == CloudVoice.Provider.Local && customTitle.isNotBlank()) Prefs.set("tts.local.title", customTitle.trim())
             if (key.isNotBlank()) Keys.write(p.keyName, key.trim())
             outcome = try {
                 val n = withContext(Dispatchers.IO) { CloudVoice.refresh(p) }
+                model = Prefs.string(p.modelName).ifEmpty { p.defaultModel }
                 if (connected) editing = false
                 true to t("正常 · %lld 个音色", n)
             } catch (e: Exception) {
@@ -1445,17 +1462,25 @@ private fun KeyCard(p: CloudVoice.Provider, connected: Boolean, changed: () -> U
             val old = Keys.read(p.keyName)
             val oldRegion = Prefs.string(CloudVoice.Provider.REGION)
             val oldAppId = Prefs.string(CloudVoice.Provider.VOLC_APP_ID)
+            val oldModel = Prefs.string(p.modelName)
             if (newKey != null) Keys.write(p.keyName, newKey)
             if (p == CloudVoice.Provider.Azure) Prefs.set(CloudVoice.Provider.REGION, region.trim().lowercase())
             if (p == CloudVoice.Provider.Volcengine) Prefs.set(CloudVoice.Provider.VOLC_APP_ID, appId.trim())
+            if (p == CloudVoice.Provider.Fish) {
+                val normModel = CloudVoice.normalizeFishTtsModel(model)
+                model = normModel
+                Prefs.set(p.modelName, normModel)
+            }
             outcome = try {
                 val n = withContext(Dispatchers.IO) { CloudVoice.refresh(p) }
+                fishModelsVersion++
                 if (newKey != null && connected) { editing = false; key = "" }
                 true to t("正常 · %lld 个音色", n)
             } catch (e: Exception) {
                 if (newKey != null) { if (old != null) Keys.write(p.keyName, old) else Keys.delete(p.keyName) }
                 Prefs.set(CloudVoice.Provider.REGION, oldRegion)
                 if (p == CloudVoice.Provider.Volcengine) Prefs.set(CloudVoice.Provider.VOLC_APP_ID, oldAppId)
+                if (p == CloudVoice.Provider.Fish) Prefs.set(p.modelName, oldModel.ifEmpty { null })
                 false to (e.message ?: t("没连上"))
             }
             checking = false
@@ -1503,7 +1528,7 @@ private fun KeyCard(p: CloudVoice.Provider, connected: Boolean, changed: () -> U
             }
             row {
                 YYField(t("模型"), 44f) {
-                    if (editing) Field(model, p.defaultModel) { model = it }
+                    if (editing) Field(model, if (CloudVoice.isFishTtsEndpoint(url)) CloudVoice.DEFAULT_FISH_MODEL else p.defaultModel) { model = it }
                     else Text(p.savedModel, style = YY.font(11f), color = YY.c.t2)
                 }
             }
@@ -1526,6 +1551,82 @@ private fun KeyCard(p: CloudVoice.Provider, connected: Boolean, changed: () -> U
         } else {
             if (p == CloudVoice.Provider.Azure) row { YYField(t("区域"), 44f) { Field(region, "eastasia") { region = it } } }
             if (p == CloudVoice.Provider.Volcengine) row { YYField("AppID", 44f) { Field(appId, t("应用 AppID")) { appId = it } } }
+            if (p == CloudVoice.Provider.Fish) {
+                row {
+                    val fishOptions = remember(fishModelsVersion, model) { CloudVoice.availableFishModels(p) }
+                    YYField(t("模型"), 44f) {
+                        if (fishCustomModel) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) {
+                                    Field(model, CloudVoice.DEFAULT_FISH_MODEL) {
+                                        model = it
+                                        if (connected) Prefs.set(p.modelName, CloudVoice.normalizeFishTtsModel(it))
+                                    }
+                                }
+                                Text(
+                                    t("完成"),
+                                    style = YY.font(10.5f, FontWeight.Medium),
+                                    color = YY.c.ok,
+                                    modifier = Modifier
+                                        .clickable {
+                                            val norm = CloudVoice.normalizeFishTtsModel(model)
+                                            model = norm
+                                            Prefs.set(p.modelName, norm)
+                                            fishCustomModel = false
+                                        }
+                                        .padding(start = YY.s(8), top = YY.s(6), bottom = YY.s(6)),
+                                )
+                            }
+                        } else {
+                            Box {
+                                Row(
+                                    Modifier.fillMaxWidth().clickable { fishModelMenuOpen = true },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        CloudVoice.fishModelDisplayName(model),
+                                        style = YY.font(11.5f),
+                                        color = YY.c.t2,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(t("切换"), style = YY.font(10.5f), color = YY.c.t2, modifier = Modifier.padding(start = YY.s(8)))
+                                }
+                                DropdownMenu(
+                                    expanded = fishModelMenuOpen,
+                                    onDismissRequest = { fishModelMenuOpen = false },
+                                    containerColor = YY.c.card,
+                                ) {
+                                    fishOptions.forEach { opt ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    CloudVoice.fishModelDisplayName(opt),
+                                                    style = YY.font(11.5f, if (opt.equals(CloudVoice.normalizeFishTtsModel(model), ignoreCase = true)) FontWeight.SemiBold else FontWeight.Normal),
+                                                    color = if (opt.equals(CloudVoice.normalizeFishTtsModel(model), ignoreCase = true)) YY.tint.accent else YY.c.t1,
+                                                )
+                                            },
+                                            onClick = {
+                                                model = opt
+                                                Prefs.set(p.modelName, opt)
+                                                fishModelMenuOpen = false
+                                            },
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text(t("自定义模型 ID…"), style = YY.font(11.5f), color = YY.c.t2) },
+                                        onClick = {
+                                            fishModelMenuOpen = false
+                                            fishCustomModel = true
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             row {
                 YYField(if (p == CloudVoice.Provider.Volcengine) "Token" else "Key", 44f) {
                     if (editing) Secret(key, if (connected) t("贴上新的 Key") else p.keyHint) { key = it }
@@ -1542,7 +1643,7 @@ private fun KeyCard(p: CloudVoice.Provider, connected: Boolean, changed: () -> U
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(8)),
                 ) {
                     Icon(Icons.waveformEcg, null, tint = YY.c.ok, modifier = Modifier.size(YY.s(14)))
-                    Text(t("检查连接"), style = YY.font(11.5f), color = YY.c.ok, modifier = Modifier.weight(1f))
+                    Text(if (p == CloudVoice.Provider.Fish) t("刷新音色与模型") else t("检查连接"), style = YY.font(11.5f), color = YY.c.ok, modifier = Modifier.weight(1f))
                     when {
                         checking -> CircularProgressIndicator(Modifier.size(12.dp), color = YY.c.t3, strokeWidth = 1.5.dp)
                         outcome != null -> Text(outcome!!.second, style = YY.font(10.5f), color = if (outcome!!.first) YY.c.ok else YY.c.danger, maxLines = 2, textAlign = TextAlign.End)

@@ -252,4 +252,59 @@ class CloudVoiceTest {
             persistent.deleteRecursively()
         }
     }
+
+    @Test
+    fun fishAudioV1TtsEndpointAndModelCatalogParsing() {
+        assertEquals("s3-pro", CloudVoice.Provider.Fish.defaultModel)
+        assertTrue(CloudVoice.isFishTtsEndpoint("https://api.fish.audio/v1/tts"))
+        assertTrue(CloudVoice.isFishTtsEndpoint("https://api.fish.audio/v1/tts/"))
+        assertTrue(CloudVoice.isFishTtsEndpoint("https://api.fish.audio"))
+        assertTrue(CloudVoice.isFishTtsEndpoint("https://proxy.example.com/v1/tts"))
+        assertFalse(CloudVoice.isFishTtsEndpoint("https://api.fish.audio/compat/v1"))
+        assertFalse(CloudVoice.isFishTtsEndpoint("https://api.fish.audio/compat/v1/audio/speech"))
+        assertFalse(CloudVoice.isFishTtsEndpoint("http://127.0.0.1:8000/v1"))
+
+        assertEquals("https://api.fish.audio", CloudVoice.fishOrigin("https://api.fish.audio/v1/tts/"))
+        assertEquals("https://proxy.example.com", CloudVoice.fishOrigin("https://proxy.example.com/v1/tts?x=1"))
+        assertEquals("https://api.fish.audio/v1/tts", CloudVoice.normalizedBaseV1("https://api.fish.audio/v1/tts"))
+        assertEquals("https://api.fish.audio/v1/tts", CloudVoice.speechEndpoint("https://api.fish.audio/v1/tts"))
+        assertEquals("https://api.fish.audio/compat/v1/audio/speech", CloudVoice.speechEndpoint("https://api.fish.audio/compat/v1"))
+
+        assertEquals("s3-pro", CloudVoice.normalizeFishTtsModel(""))
+        assertEquals("s3-pro", CloudVoice.normalizeFishTtsModel("fish-audio/s3-pro"))
+        assertEquals("s3-pro-free", CloudVoice.normalizeFishTtsModel("fish-audio/s3-pro:free"))
+        assertEquals("drama-3", CloudVoice.normalizeFishTtsModel("drama-3"))
+
+        val catalogJson = """
+            {"data":[
+              {"id":"s1"},
+              {"id":"fish-audio/s3-pro"},
+              {"id":"fish-audio/s3-pro:free"},
+              {"id":"fish-audio/s4-pro"},
+              {"id":"transcribe-2-pro"},
+              {"id":"voice-design-1"},
+              {"id":"live3"}
+            ]}
+        """.trimIndent()
+        val parsed = CloudVoice.parseFishCatalogModels(catalogJson)
+        assertEquals(listOf("s1", "s3-pro", "s3-pro-free", "s4-pro"), parsed)
+        val merged = CloudVoice.mergedFishModels(parsed)
+        assertEquals("s4-pro", merged.first())
+        assertTrue(merged.contains("s3-pro"))
+        assertTrue(merged.contains("drama-3"))
+        assertEquals(1, merged.count { it == "s3-pro" })
+
+        val voicesJson = """
+            {"items":[
+              {"_id":"v1","title":"温柔女声","type":"tts","state":"trained","tags":["female","zh"]},
+              {"_id":"v2","title":"Singing","type":"svc","state":"trained"},
+              {"_id":"v3","title":"Broken","type":"tts","state":"failed"}
+            ]}
+        """.trimIndent()
+        val owned = CloudVoice.parseFishVoiceItems(voicesJson, owned = true)
+        assertEquals(1, owned.size)
+        assertEquals("v1", owned[0][0])
+        assertEquals("温柔女声 · 我的音色", owned[0][1])
+        assertEquals("female", owned[0][3])
+    }
 }

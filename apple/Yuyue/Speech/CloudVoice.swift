@@ -118,7 +118,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             case .siliconflow: "siliconflow 硅基 cosyvoice indextts fish"
             case .dashscope: "dashscope aliyun qwen 阿里 百炼 通义 千问"
             case .minimax: "minimax 海螺 稀宇 speech"
-            case .fish: "fish audio openaudio s1 鱼 社区克隆"
+            case .fish: "fish audio fishspeech openaudio s1 s2 s3 drama 鱼 社区克隆"
             case .azure: "microsoft azure 微软 晓晓 云希"
             case .openai: "openai gpt chatgpt alloy nova"
             case .elevenlabs: "elevenlabs 11labs"
@@ -146,6 +146,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         static let regionName = "tts.azure.region"
         static let volcAppIDName = "tts.volcengine.appid"
         var voicesName: String { "tts.\(rawValue).voices" }
+        var availableModelsName: String { "tts.\(rawValue).models" }
         var urlName: String { "tts.\(rawValue).url" }
         var modelName: String { "tts.\(rawValue).model" }
         var enabledName: String { "tts.\(rawValue).enabled" }
@@ -175,6 +176,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
 
         var defaultModel: String {
             switch self {
+            case .fish: CloudVoice.defaultFishModel
             case .voicestudio: "omnivoice"
             case .voicebox: "tts-1"
             case .mlxaudio: "mlx-community/Kokoro-82M-bf16"
@@ -257,7 +259,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             case .siliconflow: String(localized: "cloud.siliconflow.cn › API 密钥新建。内置 CosyVoice2 音色并支持你在控制台克隆的声音。")
             case .dashscope: String(localized: "阿里云百炼控制台获取 API-KEY，千问3-TTS 按字计费（约 0.1 元/千字），新开通含免费体验包。")
             case .minimax: String(localized: "platform.minimaxi.com › 接口密钥新建。支持高拟真呼吸感与情绪朗读。")
-            case .fish: String(localized: "fish.audio › API Keys 新建密钥，基于 OpenAudio S1 引擎，自动拉取热门中英社区旁白与自建音色。")
+            case .fish: String(localized: "fish.audio › API Keys 新建密钥，默认使用最新 S3 Pro 引擎（可切 Drama 3 / S2.1 Pro 等），自动拉取自建音色、社区声音库与最新模型。")
             case .openai: String(localized: "platform.openai.com › API keys 里建一个。费用按字数算，走你的账号。")
             case .azure: String(localized: "Azure 门户里建一个“语音”资源，拷它的密钥和区域（比如 eastasia）。有免费额度。")
             case .elevenlabs: String(localized: "elevenlabs.io › 个人资料 › API Keys。额度按字数算。")
@@ -266,7 +268,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             case .voicebox: String(localized: "在电脑上启动 Voicebox（默认端口 17493），直接复用其本地多引擎音色，完全离线。")
             case .mlxaudio: String(localized: "在 Mac 上运行 mlx-audio.server（默认端口 8000），利用 Apple Silicon 原生加速本地语音。")
             case .speaches: String(localized: "通过 Docker 部署 Speaches（默认端口 8000），适合本机或家里 NAS 局域网共享。")
-            case .local: String(localized: "支持 GPT-SoVITS、Kokoro-FastAPI、LocalAI、unspeech 等任何兼容 OpenAI /v1/audio/speech 的本机或局域网服务。")
+            case .local: String(localized: "支持 GPT-SoVITS、Kokoro-FastAPI、LocalAI、unspeech 等兼容 OpenAI /v1/audio/speech 的服务，也支持 Fish Audio /v1/tts 接口。")
             }
         }
     }
@@ -466,7 +468,8 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             if provider.isPaidCloud { CompanionUsage.recordTts(chars: text.count, cached: true) }
             return cached
         }
-        let flightKey = "\(id)\u{1}\(cacheKey)"
+        let modelTag = activeModelCacheTag
+        let flightKey = modelTag.isEmpty ? "\(id)\u{1}\(cacheKey)" : "\(id)\u{1}model=\(modelTag)\u{1}\(cacheKey)"
         return try await Self.inFlight.run(key: flightKey) { [self] in
             if let cached = self.readCached(cacheKey) {
                 if self.provider.isPaidCloud { CompanionUsage.recordTts(chars: text.count, cached: true) }
@@ -512,8 +515,20 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
     /// 300 MB persistent cap (~14 hours of 48 kbps mono MP3).
     static let maxPersistentCacheBytes: Int64 = 300_000_000
 
+    private var activeModelCacheTag: String {
+        if provider == .fish {
+            return Self.resolveFishTtsModel(for: provider)
+        }
+        if provider.isLocal, Self.isFishTtsEndpoint(provider.savedURL) {
+            return Self.resolveFishTtsModel(for: provider)
+        }
+        return ""
+    }
+
     private func hashKey(_ text: String) -> String {
-        SHA256.hash(data: Data((id + "\u{1}" + text).utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        let modelTag = activeModelCacheTag
+        let raw = modelTag.isEmpty ? "\(id)\u{1}\(text)" : "\(id)\u{1}model=\(modelTag)\u{1}\(text)"
+        return SHA256.hash(data: Data(raw.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
     func cacheFile(_ text: String, ext: String = "mp3") -> URL {
@@ -667,25 +682,13 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
 
         case .fish:
             guard let key = provider.key else { throw Failure.noKey(provider) }
-            var request = URLRequest(url: URL(string: "https://api.fish.audio/v1/tts")!)
-            request.httpMethod = "POST"
-            request.timeoutInterval = 35
-            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue("s1", forHTTPHeaderField: "model")
-            var body: [String: Any] = [
-                "text": text,
-                "format": "mp3",
-                "mp3_bitrate": 64,
-            ]
-            if !voiceID.isEmpty && voiceID != "default" {
-                body["reference_id"] = voiceID
-            }
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
-            let (data, response) = try await URLSession.shared.data(for: request)
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard (200 ..< 300).contains(code) else { throw Self.failure(provider, code, data) }
-            return (data, Self.sniffExt(data, fallback: "mp3"))
+            let model = Self.resolveFishTtsModel(for: provider)
+            return try await fetchFishTTS(
+                endpoint: URL(string: "https://api.fish.audio/v1/tts")!,
+                key: key,
+                model: model,
+                text: text
+            )
 
         case .xiaomi:
             guard let key = provider.key else { throw Failure.noKey(provider) }
@@ -901,6 +904,14 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             guard let endpoint = Self.speechEndpoint(from: provider.savedURL) else {
                 throw Failure.noURL(provider)
             }
+            if Self.isFishTtsEndpoint(provider.savedURL) {
+                return try await fetchFishTTS(
+                    endpoint: endpoint,
+                    key: provider.key,
+                    model: Self.resolveFishTtsModel(for: provider),
+                    text: text
+                )
+            }
             var request = URLRequest(url: endpoint)
             request.httpMethod = "POST"
             request.timeoutInterval = 90
@@ -931,10 +942,322 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         }
     }
 
+    private func fetchFishTTS(endpoint: URL, key: String?, model: String, text: String) async throws -> (Data, String) {
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = provider.isLocal ? 90 : 35
+        if let key, !key.isEmpty {
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(Self.normalizeFishTtsModel(model), forHTTPHeaderField: "model")
+        var body: [String: Any] = [
+            "text": text,
+            "format": "mp3",
+            "mp3_bitrate": 128,
+            "latency": "normal",
+        ]
+        if !voiceID.isEmpty && voiceID != "default" {
+            body["reference_id"] = voiceID
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            if provider.isLocal { throw Failure.unreachable(provider) }
+            throw error
+        }
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200 ..< 300).contains(code) else { throw Self.failure(provider, code, data) }
+        return (data, Self.sniffExt(data, fallback: "mp3"))
+    }
+
+    static let defaultFishModel = "s3-pro"
+
+    static let fishBuiltInModels: [(id: String, name: String)] = [
+        ("s3-pro", "S3 Pro · 推荐"),
+        ("s3-pro-free", "S3 Pro Free · 免费额度"),
+        ("drama-3", "Drama 3 · 表现力演绎"),
+        ("s2.1-pro", "S2.1 Pro"),
+        ("s2.1-pro-free", "S2.1 Pro Free"),
+        ("s2-pro", "S2 Pro"),
+        ("s1", "S1 · 旧版"),
+    ]
+
+    static func fishModelDisplayName(_ id: String) -> String {
+        let norm = normalizeFishTtsModel(id)
+        return fishBuiltInModels.first { $0.id.caseInsensitiveCompare(norm) == .orderedSame }?.name ?? norm
+    }
+
+    static func normalizeFishTtsModel(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty { return defaultFishModel }
+        let lower = s.lowercased()
+        if lower.hasPrefix("fish-audio/") {
+            s = String(s.dropFirst("fish-audio/".count))
+        }
+        if s.lowercased().hasSuffix(":free") {
+            s = String(s.dropLast(":free".count)) + "-free"
+        }
+        s = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty ? defaultFishModel : s
+    }
+
+    static func resolveFishTtsModel(for provider: Provider) -> String {
+        let saved = provider.savedModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if provider.isLocal && saved.lowercased() == "kokoro" {
+            return defaultFishModel
+        }
+        return normalizeFishTtsModel(saved)
+    }
+
+    static func availableFishModels(for provider: Provider = .fish) -> [String] {
+        let cached = UserDefaults.standard.stringArray(forKey: provider.availableModelsName) ?? []
+        var merged = mergedFishModels(discovered: cached)
+        let current = resolveFishTtsModel(for: provider)
+        if !merged.contains(where: { $0.caseInsensitiveCompare(current) == .orderedSame }) {
+            merged.insert(current, at: 0)
+        }
+        return merged
+    }
+
+    static func isFishTtsEndpoint(_ rawURL: String) -> Bool {
+        var s = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return false }
+        if let q = s.firstIndex(where: { $0 == "?" || $0 == "#" }) { s = String(s[..<q]) }
+        while s.hasSuffix("/") { s.removeLast() }
+        let lower = s.lowercased()
+        if lower.contains("/compat/v1") || lower.contains("/openai/v1") || lower.hasSuffix("/audio/speech") {
+            return false
+        }
+        if lower.hasSuffix("/v1/tts") { return true }
+        if let host = URL(string: s)?.host?.lowercased(), host == "api.fish.audio" {
+            return true
+        }
+        return false
+    }
+
+    static func fishOrigin(from rawURL: String) -> String {
+        var s = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let q = s.firstIndex(where: { $0 == "?" || $0 == "#" }) { s = String(s[..<q]) }
+        while s.hasSuffix("/") { s.removeLast() }
+        let lower = s.lowercased()
+        if lower.hasSuffix("/v1/tts") {
+            s = String(s.dropLast("/v1/tts".count))
+        } else if lower.hasSuffix("/v1") {
+            s = String(s.dropLast("/v1".count))
+        }
+        while s.hasSuffix("/") { s.removeLast() }
+        return s
+    }
+
+    static func parseFishCatalogModels(from data: Data) -> [String] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) else { return [] }
+        var rawItems: [Any] = []
+        if let arr = json as? [Any] {
+            rawItems = arr
+        } else if let dict = json as? [String: Any] {
+            if let d = dict["data"] as? [Any] { rawItems = d }
+            else if let m = dict["models"] as? [Any] { rawItems = m }
+        }
+        let nonTtsTokens = ["transcribe", "asr", "whisper", "voice-design", "live3", "stt", "embedding", "rerank"]
+        var seen = Set<String>()
+        var out: [String] = []
+        for item in rawItems {
+            let rawID: String?
+            if let s = item as? String {
+                rawID = s
+            } else if let d = item as? [String: Any] {
+                rawID = (d["id"] as? String) ?? (d["name"] as? String)
+            } else {
+                rawID = nil
+            }
+            guard let raw = rawID?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { continue }
+            let norm = normalizeFishTtsModel(raw)
+            let low = norm.lowercased()
+            if nonTtsTokens.contains(where: { low.contains($0) }) { continue }
+            if seen.insert(low).inserted {
+                out.append(norm)
+            }
+        }
+        return out
+    }
+
+    static func mergedFishModels(discovered: [String]) -> [String] {
+        let builtInIDs = fishBuiltInModels.map(\.id)
+        let builtInLower = Set(builtInIDs.map { $0.lowercased() })
+        var seen = Set<String>()
+        var out: [String] = []
+        for raw in discovered {
+            let norm = normalizeFishTtsModel(raw)
+            let low = norm.lowercased()
+            if !builtInLower.contains(low), seen.insert(low).inserted {
+                out.append(norm)
+            }
+        }
+        for id in builtInIDs {
+            if seen.insert(id.lowercased()).inserted {
+                out.append(id)
+            }
+        }
+        return out
+    }
+
+    static func parseFishVoiceItems(from data: Data, owned: Bool) -> [[String]] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) else { return [] }
+        let items: [[String: Any]]
+        if let dict = json as? [String: Any], let arr = dict["items"] as? [[String: Any]] {
+            items = arr
+        } else if let arr = json as? [[String: Any]] {
+            items = arr
+        } else {
+            return []
+        }
+        var out: [[String]] = []
+        for item in items {
+            guard let id = (item["_id"] as? String) ?? (item["id"] as? String), !id.isEmpty,
+                  let rawTitle = (item["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !rawTitle.isEmpty else {
+                continue
+            }
+            if let type = (item["type"] as? String)?.lowercased(), !type.isEmpty, type != "tts" {
+                continue
+            }
+            if let state = (item["state"] as? String)?.lowercased(), state == "failed" {
+                continue
+            }
+            let title = owned && !rawTitle.contains("我的音色") ? "\(rawTitle) · 我的音色" : rawTitle
+            let tags = (item["tags"] as? [String] ?? []).joined(separator: " ")
+            let gender = inferFishVoiceGender("\(rawTitle) \(tags)")
+            out.append([id, title, "", gender, ""])
+        }
+        return out
+    }
+
+    private static func inferFishVoiceGender(_ text: String) -> String {
+        let l = text.lowercased()
+        if l.contains("female") || l.contains("woman") || l.contains("girl") || l.contains("女") || l.contains("御姐") || l.contains("少女") {
+            return "female"
+        }
+        if l.contains("male") || l.contains("man") || l.contains("boy") || l.contains("男") || l.contains("大叔") || l.contains("少年") {
+            return "male"
+        }
+        return ""
+    }
+
+    private static func fetchFishCatalog(
+        origin: String,
+        key: String?,
+        provider: Provider,
+        timeout: TimeInterval,
+        requireAuth: Bool
+    ) async throws -> (voices: [[String]], models: [String]) {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = timeout
+        config.timeoutIntervalForResource = timeout
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+
+        func getRaw(_ urlStr: String) async throws -> (code: Int, data: Data) {
+            guard let url = URL(string: urlStr) else { throw URLError(.badURL) }
+            var req = URLRequest(url: url, timeoutInterval: timeout)
+            if let key, !key.isEmpty {
+                req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            }
+            let (data, resp) = try await session.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            return (code, data)
+        }
+
+        var anyReachable = false
+        var lastFailure: Error?
+        var mergedVoices: [[String]] = []
+        var seenVoiceIDs = Set<String>()
+
+        func appendVoices(_ rows: [[String]]) {
+            for row in rows {
+                guard let id = row.first, !id.isEmpty, seenVoiceIDs.insert(id).inserted else { continue }
+                mergedVoices.append(row)
+            }
+        }
+
+        // 1. User's own created/cloned voice models (newest first)
+        do {
+            let (code, data) = try await getRaw("\(origin)/model?self=true&page_size=50&page_number=1&sort_by=created_at")
+            if code == 401 || code == 403 { throw failure(provider, code, data) }
+            if (200 ..< 300).contains(code) {
+                anyReachable = true
+                appendVoices(parseFishVoiceItems(from: data, owned: true))
+            } else {
+                lastFailure = failure(provider, code, data)
+            }
+        } catch let f as Failure {
+            throw f
+        } catch {
+            lastFailure = error
+        }
+
+        // 2. Community voice models (high score, fallback to task_count)
+        var gotCommunity = false
+        for sort in ["score", "task_count"] where !gotCommunity {
+            do {
+                let (code, data) = try await getRaw("\(origin)/model?page_size=30&page_number=1&sort_by=\(sort)")
+                if code == 401 || code == 403 { throw failure(provider, code, data) }
+                if (200 ..< 300).contains(code) {
+                    anyReachable = true
+                    let parsed = parseFishVoiceItems(from: data, owned: false)
+                    appendVoices(parsed)
+                    if !parsed.isEmpty { gotCommunity = true }
+                } else if lastFailure == nil {
+                    lastFailure = failure(provider, code, data)
+                }
+            } catch let f as Failure {
+                throw f
+            } catch {
+                if lastFailure == nil { lastFailure = error }
+            }
+        }
+
+        // 3. Dynamic TTS engine models catalog (/compat/v1/models, fallback /v1/models)
+        var discoveredModels: [String] = []
+        for path in ["\(origin)/compat/v1/models", "\(origin)/v1/models"] {
+            if let (code, data) = try? await getRaw(path) {
+                if code == 401 || code == 403 {
+                    if !anyReachable { throw failure(provider, code, data) }
+                    break
+                }
+                if (200 ..< 300).contains(code) {
+                    anyReachable = true
+                    let parsed = parseFishCatalogModels(from: data)
+                    if !parsed.isEmpty {
+                        discoveredModels = parsed
+                        break
+                    }
+                }
+            }
+        }
+
+        // 4. Self-hosted Fish Speech health fallback for custom/local /v1/tts servers
+        if !anyReachable && !requireAuth {
+            if let (code, _) = try? await getRaw("\(origin)/v1/health"), (200 ..< 300).contains(code) {
+                anyReachable = true
+            }
+        }
+
+        guard anyReachable else {
+            throw lastFailure ?? URLError(.cannotConnectToHost)
+        }
+        return (mergedVoices, mergedFishModels(discovered: discoveredModels))
+    }
+
     static func speechEndpoint(from rawBase: String) -> URL? {
         var s = rawBase.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
         while s.hasSuffix("/") { s.removeLast() }
+        if isFishTtsEndpoint(s) {
+            return URL(string: fishOrigin(from: s) + "/v1/tts")
+        }
         if s.hasSuffix("/audio/speech") { return URL(string: s) }
         if !s.hasSuffix("/v1") && !s.contains("/v1/") {
             s += "/v1"
@@ -945,6 +1268,9 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
     static func normalizedBaseV1(_ rawBase: String) -> String {
         var s = rawBase.trimmingCharacters(in: .whitespacesAndNewlines)
         while s.hasSuffix("/") { s.removeLast() }
+        if isFishTtsEndpoint(s) {
+            return fishOrigin(from: s) + "/v1/tts"
+        }
         if s.hasSuffix("/audio/speech") {
             s = String(s.dropLast("/audio/speech".count))
         }
@@ -1118,7 +1444,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
     ]
 
     static let fishPresets: [(id: String, name: String, gender: String, age: String)] = [
-        ("default", "OpenAudio S1 · 默认自然旁白", "female", "young"),
+        ("default", "Fish Audio · 默认自然旁白", "female", "young"),
     ]
 
     static let openAIVoices = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"]
@@ -1289,20 +1615,16 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
 
         case .fish:
             guard let key = p.key else { throw Failure.noKey(p) }
-            var request = URLRequest(url: URL(string: "https://api.fish.audio/model?page_size=24&sort_by=task_count")!)
-            request.timeoutInterval = 15
-            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-            let (data, response) = try await URLSession.shared.data(for: request)
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard (200 ..< 300).contains(code) else { throw failure(p, code, data) }
-            let items = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["items"] as? [[String: Any]] ?? []
-            let fetched: [[String]] = items.compactMap { item in
-                guard let id = (item["_id"] as? String) ?? (item["id"] as? String), !id.isEmpty,
-                      let title = item["title"] as? String, !title.isEmpty else { return nil }
-                return [id, title, "", "", ""]
-            }
-            UserDefaults.standard.set(fetched, forKey: p.voicesName)
-            return fishPresets.count + fetched.count
+            let catalog = try await fetchFishCatalog(
+                origin: "https://api.fish.audio",
+                key: key,
+                provider: p,
+                timeout: 15,
+                requireAuth: true
+            )
+            UserDefaults.standard.set(catalog.voices, forKey: p.voicesName)
+            UserDefaults.standard.set(catalog.models, forKey: p.availableModelsName)
+            return fishPresets.count + catalog.voices.count
 
         case .openai:
             guard let key = p.key else { throw Failure.noKey(p) }
@@ -1429,6 +1751,32 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         case .voicestudio, .voicebox, .mlxaudio, .speaches, .local:
             let base = normalizedBaseV1(p.savedURL)
             guard !base.isEmpty else { throw Failure.noURL(p) }
+            if isFishTtsEndpoint(base) {
+                let catalog = try await fetchFishCatalog(
+                    origin: fishOrigin(from: base),
+                    key: p.key,
+                    provider: p,
+                    timeout: 10,
+                    requireAuth: false
+                )
+                let rows: [[String]] = [["default", "Fish Audio · 默认自然旁白", "", "female", "young"]] + catalog.voices
+                UserDefaults.standard.set(rows, forKey: p.voicesName)
+                UserDefaults.standard.set(catalog.models, forKey: p.availableModelsName)
+                let curModel = (UserDefaults.standard.string(forKey: p.modelName) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let chosenModel = (curModel.isEmpty || curModel.lowercased() == "kokoro")
+                    ? (catalog.models.first ?? defaultFishModel)
+                    : normalizeFishTtsModel(curModel)
+                UserDefaults.standard.set(chosenModel, forKey: p.modelName)
+                let discovered = rows.map {
+                    LocalVoiceProbe.DiscoveredVoice(id: $0[0], name: $0[1], gender: $0.count > 3 ? $0[3] : "")
+                }
+                LocalVoiceProbe.shared.recordManualSuccess(
+                    p,
+                    baseV1: base,
+                    info: LocalVoiceProbe.EndpointInfo(voices: discovered, firstModel: chosenModel)
+                )
+                return rows.count
+            }
             let info = try await LocalVoiceProbe.inspectEndpoint(baseV1: base, key: p.key, timeout: 4.0)
             let rows: [[String]] = info.voices.map { [$0.id, $0.name, "", $0.gender, ""] }
             UserDefaults.standard.set(rows, forKey: p.voicesName)
@@ -1921,22 +2269,63 @@ nonisolated final class LocalVoiceProbe: Sendable {
         return before != after
     }
 
-    /// 探测单个 OpenAI 兼容语音服务端点，兼容 `/v1/audio/voices`、`/v1/voices`、Voicebox `/profiles` 与 `/v1/models`。
+    /// 探测单个 OpenAI 兼容或 Fish Audio `/v1/tts` 语音服务端点。
     static func inspectEndpoint(baseV1: String, key: String?, timeout: TimeInterval) async throws -> EndpointInfo {
-        let root = baseV1.hasSuffix("/v1") ? String(baseV1.dropLast(3)) : baseV1
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeout
         config.timeoutIntervalForResource = timeout
         let session = URLSession(configuration: config)
         defer { session.finishTasksAndInvalidate() }
 
-        func getJSON(_ urlStr: String) async -> Any? {
+        func getData(_ urlStr: String) async -> Data? {
             guard let url = URL(string: urlStr) else { return nil }
             var req = URLRequest(url: url, timeoutInterval: timeout)
             if let key, !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
             guard let (data, resp) = try? await session.data(for: req),
                   let code = (resp as? HTTPURLResponse)?.statusCode,
                   (200 ..< 300).contains(code) else { return nil }
+            return data
+        }
+
+        if CloudVoice.isFishTtsEndpoint(baseV1) {
+            let origin = CloudVoice.fishOrigin(from: baseV1)
+            var anyReachable = false
+            var voices: [DiscoveredVoice] = [DiscoveredVoice(id: "default", name: "Fish Audio · 默认自然旁白", gender: "female")]
+            var seen = Set<String>(["default"])
+            var firstModel = CloudVoice.defaultFishModel
+
+            for (urlStr, owned) in [
+                ("\(origin)/model?self=true&page_size=50&page_number=1&sort_by=created_at", true),
+                ("\(origin)/model?page_size=30&page_number=1&sort_by=score", false),
+            ] {
+                if let data = await getData(urlStr) {
+                    anyReachable = true
+                    for row in CloudVoice.parseFishVoiceItems(from: data, owned: owned) {
+                        if let id = row.first, !id.isEmpty, seen.insert(id).inserted {
+                            voices.append(DiscoveredVoice(id: id, name: row[1], gender: row.count > 3 ? row[3] : ""))
+                        }
+                    }
+                }
+            }
+            for path in ["\(origin)/compat/v1/models", "\(origin)/v1/models"] {
+                if let data = await getData(path) {
+                    anyReachable = true
+                    let models = CloudVoice.mergedFishModels(discovered: CloudVoice.parseFishCatalogModels(from: data))
+                    if let first = models.first { firstModel = first }
+                    break
+                }
+            }
+            if !anyReachable, await getData("\(origin)/v1/health") != nil {
+                anyReachable = true
+            }
+            guard anyReachable else { throw URLError(.cannotConnectToHost) }
+            return EndpointInfo(voices: voices, firstModel: firstModel)
+        }
+
+        let root = baseV1.hasSuffix("/v1") ? String(baseV1.dropLast(3)) : baseV1
+
+        func getJSON(_ urlStr: String) async -> Any? {
+            guard let data = await getData(urlStr) else { return nil }
             return try? JSONSerialization.jsonObject(with: data)
         }
 
