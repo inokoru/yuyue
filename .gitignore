@@ -42,6 +42,7 @@ android/keystore.properties
 /dist/
 
 # Local models, voice auditions, and internal tooling (kept local, excluded from open-source repo)
+/local/
 /models/
 /voice-audition/
 /.agents/
