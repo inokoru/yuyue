@@ -162,7 +162,7 @@ extension ScreenCatalogTests {
         snap(
             MacShelfEmpty(
                 symbol: "books.vertical",
-                text: String(localized: "书架是空的，把 EPUB、PDF、MOBI、TXT 拖进窗口就能开始读")
+                text: String(localized: "书架是空的，把 EPUB、PDF、MOBI、TXT、MD 拖进窗口就能开始读")
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(YYColor.bg),

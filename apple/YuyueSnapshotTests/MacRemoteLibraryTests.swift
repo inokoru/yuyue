@@ -175,7 +175,7 @@ struct MacRemoteLibraryTests {
                     <d:propstat><d:prop><d:resourcetype/><d:getcontentlength>100</d:getcontentlength></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
                   </d:response>
                   <d:response>
-                    <d:href>/dav/books/notes.md</d:href>
+                    <d:href>/dav/books/archive.zip</d:href>
                     <d:propstat><d:prop><d:resourcetype/><d:getcontentlength>50</d:getcontentlength></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
                   </d:response>
                 </d:multistatus>
@@ -194,7 +194,7 @@ struct MacRemoteLibraryTests {
         let client = RemoteClient(source, password: "pass123")
 
         let feed = try await client.feed()
-        // Dotfiles and unsupported .md files are filtered out; folders come first.
+        // Dotfiles and unsupported .zip files are filtered out; folders come first.
         #expect(feed.entries.count == 2)
         #expect(feed.entries[0].title == "小说")
         #expect(!feed.entries[0].isBook)
