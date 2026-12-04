@@ -1,0 +1,3 @@
+# Keep conformance test fixtures byte-for-byte identical across platforms
+# so content-addressed book IDs (BLAKE3) match on Windows, macOS, and Linux.
+fixtures/** -text
