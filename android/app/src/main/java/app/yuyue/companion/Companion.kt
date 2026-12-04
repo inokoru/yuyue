@@ -837,13 +837,6 @@ object Companion {
 
     // MARK: - Tool-calling message-list adapter for Book Companion
 
-    fun isToolProtocolRejection(code: Int, message: String?): Boolean {
-        if (code == 501) return true
-        if (code != 400 && code != 422) return false
-        val m = (message ?: "").lowercase()
-        return "tool" in m || "function" in m
-    }
-
     suspend fun chatTurn(
         config: CompanionConfig,
         messages: List<CompanionChatMessage>,
@@ -967,8 +960,7 @@ object Companion {
             val res = runChatTurnRequest(req, expectOpenAI = true, job = job, onStream = onStream)
             finalizeUsage(res, promptEstText, config, source)
         } catch (e: CompanionError) {
-            val code = e.httpCode
-            if (tools.isNotEmpty() && isToolProtocolRejection(code, e.message)) {
+            if (tools.isNotEmpty() && e.httpCode == 501) {
                 throw ToolsUnsupportedException(e.message)
             }
             throw e
@@ -1062,8 +1054,7 @@ object Companion {
             val res = runChatTurnRequest(req, expectOpenAI = false, job = job, onStream = onStream)
             finalizeUsage(res, promptEstText, config, source)
         } catch (e: CompanionError) {
-            val code = e.httpCode
-            if (tools.isNotEmpty() && isToolProtocolRejection(code, e.message)) {
+            if (tools.isNotEmpty() && e.httpCode == 501) {
                 throw ToolsUnsupportedException(e.message)
             }
             throw e

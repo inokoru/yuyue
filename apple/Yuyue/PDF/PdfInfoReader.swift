@@ -41,8 +41,14 @@ nonisolated enum PdfInfoReader {
     private static func sensible(_ s: String) -> String? {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = t.lowercased()
-        let junk = ["microsoft", "untitled", String(localized: "无标题"), ".doc", ".pdf", ".tex", ".indd", ".qxd", "acrobat", "powerpoint", "adobe"]
-        guard t.count >= 2, !junk.contains(where: lower.contains), t.contains(where: \.isLetter) else { return nil }
+        let exactJunk: Set<String> = ["untitled", "无标题", "無標題"]
+        let extSuffixes = [".doc", ".docx", ".pdf", ".tex", ".indd", ".qxd", ".ppt", ".pptx"]
+        guard t.count >= 2,
+              !exactJunk.contains(lower),
+              !lower.hasPrefix("microsoft word -"),
+              !extSuffixes.contains(where: { lower.hasSuffix($0) }),
+              t.contains(where: \.isLetter)
+        else { return nil }
         return t
     }
 

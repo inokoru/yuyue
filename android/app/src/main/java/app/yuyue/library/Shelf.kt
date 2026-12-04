@@ -97,35 +97,14 @@ enum class ShelfSort(val key: String) {
     }
 }
 
-/** The icon in front of a collection: guessed from its name, the same words as on Apple. */
+/** The icon in front of a collection: the user's explicit pick, or the default book icon. */
 object CollectionIcon {
-    private val guesses: List<Pair<List<String>, String>> = listOf(
-        listOf("睡", "夜", "晚", "sleep", "night", "bed") to "moon",
-        listOf("科幻", "宇宙", "星", "sci-fi", "space", "star") to "sparkle",
-        listOf("听", "通勤", "路上", "listen", "commute", "audio") to "headphones",
-        listOf("英文", "原著", "外文", "日文", "english") to "globe",
-        listOf("周末", "咖啡", "闲", "weekend", "coffee") to "cup.and.saucer",
-        listOf("推理", "悬疑", "侦探", "mystery", "detective", "crime") to "key",
-        listOf("诗", "词", "poem", "poetry") to "quote.opening",
-        listOf("孩子", "儿童", "童", "kid", "child") to "sun.max",
-        listOf("重读", "再读", "reread") to "arrow.trianglehead.2.clockwise",
-        listOf("top", "榜", "最爱", "喜欢", "favorite", "love") to "heart",
-        listOf("历史", "史", "history") to "clock",
-        listOf("科普", "科学", "science") to "eye",
-        listOf("写", "作家", "writer", "writing") to "pencil",
-    )
-
-    fun guess(name: String): String? {
-        val lower = name.lowercase()
-        return guesses.firstOrNull { (keys, _) -> keys.any { lower.contains(it) } }?.second
-    }
-
-    /** The icon a collection shows: the one picked, or the one its name brings. The names are
+    /** The icon a collection shows: the one picked, or the default. The names are
      *  Apple's symbol names, kept the same so a pick follows the collection to every device. */
     fun of(c: uniffi.yuyue_core.BookCollection): ImageVector =
-        vector(c.icon ?: guess(c.name))
+        vector(c.icon)
 
-    /** 换图标: the same icons a name can bring, each with what it's for. */
+    /** 换图标: explicit icon choices offered in the picker. */
     val choices: List<Pair<String, String>> = listOf(
         "books.vertical" to "书", "moon" to "睡前", "headphones" to "听", "sparkle" to "科幻", "globe" to "外文",
         "cup.and.saucer" to "闲读", "key" to "推理", "quote.opening" to "诗词", "sun.max" to "孩子",

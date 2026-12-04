@@ -101,31 +101,11 @@ public sealed class CoreServicesTests : IDisposable
     }
 
     [Fact]
-    public async Task RustCore_ImportMarkAndSoundLibraryZip_SmokeTest()
+    public async Task SoundLibraryService_ImportLocalZip_RejectsZipWithoutManifest()
     {
         string libDir = Path.Combine(_tempDir, "rust-lib");
         Directory.CreateDirectory(libDir);
-        string epub = TestPaths.Fixture("books", "beiying.epub");
-        Assert.True(File.Exists(epub));
-
         using var core = YuyueCore.Open(libDir, "yuyue-tests", "windows");
-        var imported = core.ImportBook(epub);
-        Assert.False(string.IsNullOrWhiteSpace(imported.Id));
-        Assert.Equal(BookFormat.Epub, imported.Format);
-
-        var mark = core.AddMark(
-            imported.Id,
-            0,
-            new TextPoint(0, 0),
-            new TextPoint(0, 6),
-            "我与父亲不相见",
-            MarkStyle.Yellow,
-            "经典开篇");
-        Assert.False(string.IsNullOrWhiteSpace(mark.Id));
-
-        var counts = core.SnapshotCounts();
-        Assert.True(counts.Books >= 1);
-        Assert.True(counts.Notes >= 1);
 
         // SoundLibraryService: importing a zip without library.json throws InvalidDataException
         string badZip = Path.Combine(_tempDir, "bad-sounds.zip");
@@ -138,5 +118,80 @@ public sealed class CoreServicesTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() =>
             SoundLibraryService.ImportLocalZipAsync(core, libDir, badZip));
         Assert.False(SoundLibraryService.IsInstalled(libDir));
+    }
+
+    [Fact]
+    public void ReadingHeatmapBuilder_AlignsWeeksOnMondayAndComputesStreaks()
+    {
+        // 2026-03-11 is a Wednesday
+        var today = new DateOnly(2026, 3, 11);
+        DayTime[] times =
+        [
+            new("2026-03-08", "b1", 600, 0),    // Sunday -> level 1 (<15m)
+            new("2026-03-09", "b1", 1200, 0),   // Monday -> level 2 (20m)
+            new("2026-03-09", "b2", 0, 600),    // Same day listen -> total 30m -> level 3
+            new("2026-03-10", "b1", 3600, 0),   // Tuesday -> level 4 (60m)
+        ];
+
+        var summary = ReadingHeatmapBuilder.Build(times, today, weekCount: 4);
+
+        Assert.Equal(4, summary.Weeks.Count);
+        foreach (var week in summary.Weeks)
+        {
+            Assert.Equal(7, week.Count);
+            Assert.Equal(DayOfWeek.Monday, week[0].Date.DayOfWeek);
+            Assert.Equal(DayOfWeek.Sunday, week[6].Date.DayOfWeek);
+        }
+
+        Assert.Equal(3, summary.ActiveDays);
+        Assert.Equal(5400u, summary.TotalReadSeconds);
+        Assert.Equal(600u, summary.TotalListenSeconds);
+        Assert.Equal(3, summary.LongestStreak);
+        Assert.Equal(3, summary.CurrentStreak);
+
+        var lastWeek = summary.Weeks[^1];
+        Assert.Equal(3, lastWeek[0].Level);
+        Assert.Equal(4, lastWeek[1].Level);
+        Assert.Equal(0, lastWeek[2].Level);
+        Assert.False(lastWeek[2].IsFuture);
+        Assert.True(lastWeek[3].IsFuture);
+    }
+
+    [Fact]
+    public void ReadingHeatmapBuilder_BuildForYear_AlignsJan1ToDec31AndExcludesOutsideAndFutureDates()
+    {
+        var today = new DateOnly(2026, 2, 10);
+        DayTime[] times =
+        [
+            new("2025-12-31", "b1", 3600, 0),
+            new("2026-01-01", "b1", 900, 0),
+            new("2026-02-09", "b1", 0, 1800),
+            new("2026-02-10", "b1", 3600, 0),
+            new("2026-02-11", "b1", 3600, 0),
+        ];
+
+        var summary = ReadingHeatmapBuilder.BuildForYear(times, 2026, today);
+
+        Assert.Equal(new DateOnly(2026, 1, 1), summary.RangeStart);
+        Assert.Equal(new DateOnly(2026, 12, 31), summary.RangeEnd);
+        Assert.Equal(53, summary.Weeks.Count);
+        foreach (var week in summary.Weeks)
+        {
+            Assert.Equal(7, week.Count);
+            Assert.Equal(DayOfWeek.Monday, week[0].Date.DayOfWeek);
+        }
+
+        Assert.True(summary.Weeks[0][0].IsFuture);
+        Assert.True(summary.Weeks[0][2].IsFuture);
+        Assert.Equal(0u, summary.Weeks[0][2].TotalSeconds);
+
+        Assert.False(summary.Weeks[0][3].IsFuture);
+        Assert.Equal(2, summary.Weeks[0][3].Level);
+
+        Assert.Equal(3, summary.ActiveDays);
+        Assert.Equal(4500u, summary.TotalReadSeconds);
+        Assert.Equal(1800u, summary.TotalListenSeconds);
+        Assert.Equal(2, summary.CurrentStreak);
+        Assert.Equal(2, summary.LongestStreak);
     }
 }

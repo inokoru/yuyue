@@ -255,8 +255,7 @@ class CardVoice(
             val clauses = core.liveVoiceClauses(text, language)
             if (clauses.isEmpty()) return@withLock null
 
-            val baseSeed = ((card.id.hashCode().toLong() and 0xFFFF_FFFFL) xor
-                ((text.hashCode().toLong() and 0xFFFF_FFFFL) shl 13)).toULong() or 1uL
+            val baseSeed = seedFor(card.id, card.version, style, text)
 
             var bestFloats: FloatArray? = null
             for (attempt in 0..1) {
@@ -531,6 +530,15 @@ class CardVoice(
                     trimFolderToBytes(folder, MAX_BOOK_CACHE_BYTES)
                 }
             }
+        }
+
+        private fun seedFor(cardId: String, version: UInt, style: CardStyle, text: String): ULong {
+            var h = 0xCBF2_9CE4_8422_2325uL
+            for (b in "$cardId@$version/${style.name.lowercase()}|$text".toByteArray(Charsets.UTF_8)) {
+                h = h xor (b.toInt() and 0xFF).toULong()
+                h *= 0x0000_0100_0000_01B3uL
+            }
+            return if (h == 0uL) 1uL else h
         }
     }
 }

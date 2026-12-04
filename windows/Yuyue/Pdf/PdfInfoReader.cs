@@ -26,11 +26,14 @@ public sealed record PdfPageLayout(int PageIndex, string Text, PdfGlyphRect[] Gl
 /// </summary>
 public static class PdfInfoReader
 {
+    private static readonly HashSet<string> ExactJunkTitles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "untitled", "无标题", "無標題", "pdf document",
+    };
+
     private static readonly string[] JunkTitlePrefixes =
     [
-        "microsoft word", "microsoft powerpoint", "microsoft excel",
-        "untitled", "document", "slide ", "presentation", "wps",
-        "acrobat", "pdf document", "scanned", "image", "print",
+        "microsoft word -", "microsoft powerpoint -", "microsoft excel -",
     ];
 
     private static readonly HashSet<string> JunkAuthors = new(StringComparer.OrdinalIgnoreCase)
@@ -49,7 +52,7 @@ public static class PdfInfoReader
             || lower.EndsWith(".ppt") || lower.EndsWith(".pptx") || lower.EndsWith(".wps")
             || lower.EndsWith(".tex") || lower.EndsWith(".indd"))
             return null;
-        if (JunkTitlePrefixes.Any(p => lower.StartsWith(p, StringComparison.Ordinal)))
+        if (ExactJunkTitles.Contains(lower) || JunkTitlePrefixes.Any(p => lower.StartsWith(p, StringComparison.Ordinal)))
             return null;
         if (t.All(c => char.IsDigit(c) || c is '-' or '_' or '.' or ' '))
             return null;
@@ -354,7 +357,7 @@ public static class PdfInfoReader
         {
             winPdf = await PdfDocument.LoadFromFileAsync(storageFile);
         }
-        catch (Exception ex) when (ex.HResult == unchecked((int)0x80070056) || ex.Message.Contains("password", StringComparison.OrdinalIgnoreCase))
+        catch (Exception ex) when (ex.HResult == unchecked((int)0x80070056))
         {
             throw new InvalidOperationException("这份 PDF 受密码保护，语阅无法直接打开。请先解除密码后再导入。", ex);
         }

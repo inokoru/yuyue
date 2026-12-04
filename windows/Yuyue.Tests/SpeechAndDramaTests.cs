@@ -173,25 +173,6 @@ public sealed class SpeechAndDramaTests : IDisposable
         }
     }
 
-    [Fact]
-    public void AudioPlayer_StepBySentenceModeDelegatesToCoreStateMachine()
-    {
-        // End-of-sentence transitions: sleep > step pause > loop > advance
-        Assert.Equal(StepEndOutcome.PauseAtDone, AudioPlayer.EvaluateSentenceEnd(stepMode: true, sleepTriggered: false, loopEnabled: false, loopWraps: false));
-        Assert.Equal(StepEndOutcome.SleepAtDone, AudioPlayer.EvaluateSentenceEnd(stepMode: true, sleepTriggered: true, loopEnabled: false, loopWraps: false));
-        Assert.Equal(StepEndOutcome.Advance, AudioPlayer.EvaluateSentenceEnd(stepMode: false, sleepTriggered: false, loopEnabled: false, loopWraps: false));
-
-        // Step-mode controls: true play/pause mid-sentence, replay from start at sentence end, next/prev always play
-        Assert.Equal(StepControlAction.PauseMid, AudioPlayer.EvaluateControl(SentencePlayState.Playing, stepMode: true, StepControlInput.PlayPause, headphoneMarksHeard: true));
-        Assert.Equal(StepControlAction.ResumeMid, AudioPlayer.EvaluateControl(SentencePlayState.PausedMid, stepMode: true, StepControlInput.PlayPause, headphoneMarksHeard: true));
-        Assert.Equal(StepControlAction.ReplayCurrent, AudioPlayer.EvaluateControl(SentencePlayState.PausedAtEnd, stepMode: true, StepControlInput.PlayPause, headphoneMarksHeard: true));
-        Assert.Equal(StepControlAction.NextAndPlay, AudioPlayer.EvaluateControl(SentencePlayState.PausedAtEnd, stepMode: true, StepControlInput.MediaNext, headphoneMarksHeard: true));
-        Assert.Equal(StepControlAction.PreviousAndPlay, AudioPlayer.EvaluateControl(SentencePlayState.PausedAtEnd, stepMode: true, StepControlInput.MediaPrevious, headphoneMarksHeard: true));
-        Assert.Equal(StepControlAction.MarkHeard, AudioPlayer.EvaluateControl(SentencePlayState.Playing, stepMode: false, StepControlInput.MediaNext, headphoneMarksHeard: true));
-        Assert.Equal(StepControlAction.FinishCurrent, AudioPlayer.EvaluateControl(SentencePlayState.Playing, stepMode: true, StepControlInput.FinishCurrent, headphoneMarksHeard: false));
-        Assert.Equal(StepControlAction.NoOp, AudioPlayer.EvaluateControl(SentencePlayState.PausedAtEnd, stepMode: true, StepControlInput.FinishCurrent, headphoneMarksHeard: false));
-    }
-
     private static float Rms(ReadOnlySpan<float> span)
     {
         double sum = 0;

@@ -800,9 +800,12 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
     {
         if (string.IsNullOrEmpty(langFilter) || langFilter == "all") return true;
         if (string.IsNullOrWhiteSpace(v.Language)) return true; // multilingual cloud voices speak both zh & en
-        string l = v.Language.ToLowerInvariant();
-        if (langFilter == "zh") return l.StartsWith("zh") || l.Contains("cn") || l.Contains("tw") || l.Contains("hk");
-        if (langFilter == "en") return l.StartsWith("en");
+        string[] subtags = v.Language.ToLowerInvariant().Split(['-', '_'], StringSplitOptions.RemoveEmptyEntries);
+        if (subtags.Length == 0) return true;
+        if (langFilter == "zh")
+            return subtags[0] is "zh" or "cmn" or "yue"
+                || subtags.Skip(1).Any(t => t is "cn" or "tw" or "hk");
+        if (langFilter == "en") return subtags[0] == "en";
         return true;
     }
 

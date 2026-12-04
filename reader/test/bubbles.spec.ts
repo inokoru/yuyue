@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { test, expect, open, SCREENS, checkPaginated, messages, clearMessages, waitMessages } from './util';
+import { test, expect, open, checkPaginated, messages, clearMessages, waitMessages } from './util';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = JSON.parse(fs.readFileSync(path.join(here, 'fixtures/hlm/script-2.json'), 'utf8')) as any[];
@@ -54,9 +54,6 @@ test('setBubbles keeps every sentence and puts them back', async ({ page }) => {
   // Unattributed quotes must stay as clean prose, never `? 谁说的？` bubbles or choice buttons.
   expect(align.unkCount).toBe(0);
   expect(align.choiceCount).toBe(0);
-  await page.screenshot({ path: `${SCREENS}/bubbles.png` });
-  await page.evaluate(() => (window as any).yy.scrollToSentence(40, false));
-  await page.screenshot({ path: `${SCREENS}/bubbles-40.png` });
   await page.evaluate(() => (window as any).yy.setBubbles(null));
   expect(await page.locator('.yy-bq').count()).toBe(0);
   expect(await page.evaluate(texts)).toEqual(before);
@@ -101,7 +98,7 @@ test('setBubbles updates in-place when called repeatedly (speaker reassign + rig
   expect(firstKnownIdx).toBeGreaterThanOrEqual(0);
   const updated = lines.map((l, idx) =>
     idx === firstKnownIdx
-      ? { ...l, who: '新說話人', avatar: '新', color: '#3E8F62', right: true, choices: undefined }
+      ? { ...l, who: '新說話人', avatar: '新', color: '#3E8F62', right: true }
       : { ...l, right: !l.right && !!l.who },
   );
   await page.evaluate((ls) => (window as any).yy.setBubbles(ls), updated);
@@ -143,7 +140,7 @@ test('scrolled mode with bubbles tracks progress and preserves position across s
   // not snap back to sentence 0, and bubbles must stay rendered (newly attributed lines become bubbles).
   const expectedAfter = count + (lines[5].who ? 0 : 1);
   const updated = lines.map((l, idx) =>
-    idx === 5 ? { ...l, who: '甄士隱', avatar: '甄', right: true, choices: undefined } : { ...l, right: !l.right && !!l.who },
+    idx === 5 ? { ...l, who: '甄士隱', avatar: '甄', right: true } : { ...l, right: !l.right && !!l.who },
   );
   await clearMessages(page);
   await page.evaluate((ls) => (window as any).yy.setBubbles(ls), updated);
@@ -261,7 +258,6 @@ test('dark and kaminight papers preserve tinted bubbles, avatars, names, and ein
     // Speaker name & avatar text must be tinted rather than collapsing to transparent or pure black.
     expect(styles.avColor).not.toBe('rgba(0, 0, 0, 0)');
     expect(styles.nmBColor).not.toBe('rgba(0, 0, 0, 0)');
-    await page.screenshot({ path: `${SCREENS}/bubbles-${paper}.png` });
   }
 
   // E-ink mode must still force monochrome wireframe even if data-yy-paper="dark".

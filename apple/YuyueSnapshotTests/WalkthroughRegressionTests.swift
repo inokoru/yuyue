@@ -283,11 +283,6 @@ struct WalkthroughRegressionTests {
         )
         #expect(normalNextLine.visible == "Step 1.\nNext: he leaves the city.")
 
-        #expect(Companion.isToolProtocolRejection(code: 400, message: "model does not support tools"))
-        #expect(Companion.isToolProtocolRejection(code: 501, message: "not implemented"))
-        #expect(!Companion.isToolProtocolRejection(code: 400, message: "unsupported parameter: max_tokens"))
-        #expect(!Companion.isToolProtocolRejection(code: 422, message: "unknown field: stream_options"))
-
         #expect(BookCompanion.noteText(from: "第一段分析 [e1]。\n第二段补充 [3]。") == "第一段分析。\n第二段补充。")
 
         // Markdown rendering next to CJK punctuation & bullet list cleanup
@@ -941,7 +936,7 @@ struct WalkthroughRegressionTests {
         #expect(owned.count == 1)
         #expect(owned[0][0] == "v1")
         #expect(owned[0][1] == "温柔女声 · 我的音色")
-        #expect(owned[0][3] == "female")
+        #expect(owned[0][3] == "")
 
         let oldModel = UserDefaults.standard.string(forKey: CloudVoice.Provider.fish.modelName)
         defer {

@@ -1205,13 +1205,6 @@ enum Companion {
         }
     }
 
-    nonisolated static func isToolProtocolRejection(code: Int, message: String?) -> Bool {
-        if code == 501 { return true }
-        guard code == 400 || code == 422 else { return false }
-        let m = (message ?? "").lowercased()
-        return m.contains("tool") || m.contains("function")
-    }
-
     private static func openAIChatTurn(
         _ config: CompanionConfig,
         messages: [CompanionChatMessage],
@@ -1302,7 +1295,7 @@ enum Companion {
                 cachedTokens: cachedTok,
                 estimated: estimated
             )
-        } catch CompanionError.status(let code, let msg) where !tools.isEmpty && isToolProtocolRejection(code: code, message: msg) {
+        } catch CompanionError.status(let code, let msg) where !tools.isEmpty && code == 501 {
             throw CompanionError.toolsUnsupported(msg)
         }
     }
@@ -1414,7 +1407,7 @@ enum Companion {
                 cachedTokens: cachedTok,
                 estimated: estimated
             )
-        } catch CompanionError.status(let code, let msg) where !tools.isEmpty && isToolProtocolRejection(code: code, message: msg) {
+        } catch CompanionError.status(let code, let msg) where !tools.isEmpty && code == 501 {
             throw CompanionError.toolsUnsupported(msg)
         }
     }

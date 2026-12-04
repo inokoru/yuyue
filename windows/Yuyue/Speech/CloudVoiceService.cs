@@ -358,14 +358,7 @@ public sealed class LocalVoiceProbe
                             ids.Add(id);
                     }
                     if (ids.Count > 0) firstModel = ids[0];
-                    bool looksLikeSpeech = ids.Any(id =>
-                    {
-                        string l = id.ToLowerInvariant();
-                        return l.Contains("tts") || l.Contains("voice") || l.Contains("kokoro")
-                            || l.Contains("cosy") || l.Contains("speech") || l.Contains("chatterbox")
-                            || l.Contains("omni") || l.Contains("melo") || l.Contains("piper");
-                    });
-                    if (foundVoices.Count == 0 && !looksLikeSpeech && passiveScan)
+                    if (foundVoices.Count == 0 && passiveScan)
                         anyReachable = false;
                 }
             }
@@ -722,7 +715,10 @@ public sealed class CloudVoiceService
 
     public static List<string> ParseFishCatalogModels(string rawJson)
     {
-        string[] nonTts = ["transcribe", "asr", "whisper", "voice-design", "live3", "stt", "embedding", "rerank"];
+        HashSet<string> nonTts = new(StringComparer.Ordinal)
+        {
+            "transcribe", "asr", "whisper", "live3", "stt", "embedding", "rerank",
+        };
         var outList = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
@@ -760,7 +756,10 @@ public sealed class CloudVoiceService
                 if (string.IsNullOrEmpty(rawId)) continue;
                 string norm = NormalizeFishTtsModel(rawId);
                 string low = norm.ToLowerInvariant();
-                if (nonTts.Any(t => low.Contains(t, StringComparison.Ordinal))) continue;
+                var tokens = System.Text.RegularExpressions.Regex.Split(low, @"[^a-z0-9]+");
+                if (tokens.Any(t => nonTts.Contains(t))
+                    || (tokens.Contains("voice") && tokens.Contains("design")))
+                    continue;
                 if (seen.Add(norm)) outList.Add(norm);
             }
         }

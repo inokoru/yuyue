@@ -423,7 +423,7 @@ final class Library {
     @discardableResult
     func createCollection(_ name: String, with book: String? = nil) -> String? {
         var id: String?
-        run { id = try core.createCollection(name: name, icon: CollectionIcon.guess(for: name), book: book).id }
+        run { id = try core.createCollection(name: name, icon: nil, book: book).id }
         return id
     }
 

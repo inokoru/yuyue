@@ -305,6 +305,6 @@ class CloudVoiceTest {
         assertEquals(1, owned.size)
         assertEquals("v1", owned[0][0])
         assertEquals("温柔女声 · 我的音色", owned[0][1])
-        assertEquals("female", owned[0][3])
+        assertEquals("", owned[0][3])
     }
 }

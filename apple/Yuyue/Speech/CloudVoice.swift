@@ -1068,7 +1068,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             if let d = dict["data"] as? [Any] { rawItems = d }
             else if let m = dict["models"] as? [Any] { rawItems = m }
         }
-        let nonTtsTokens = ["transcribe", "asr", "whisper", "voice-design", "live3", "stt", "embedding", "rerank"]
+        let nonTtsTokens: Set<String> = ["transcribe", "asr", "whisper", "live3", "stt", "embedding", "rerank"]
         var seen = Set<String>()
         var out: [String] = []
         for item in rawItems {
@@ -1083,7 +1083,12 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             guard let raw = rawID?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { continue }
             let norm = normalizeFishTtsModel(raw)
             let low = norm.lowercased()
-            if nonTtsTokens.contains(where: { low.contains($0) }) { continue }
+            let tokens = low.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.map(String.init)
+            if tokens.contains(where: { nonTtsTokens.contains($0) })
+                || (tokens.contains("voice") && tokens.contains("design"))
+            {
+                continue
+            }
             if seen.insert(low).inserted {
                 out.append(norm)
             }
@@ -2333,18 +2338,11 @@ nonisolated final class LocalVoiceProbe: Sendable {
             anyReachable = true
             if let dict = json as? [String: Any], let arr = dict["data"] as? [[String: Any]] {
                 let ids = arr.compactMap { $0["id"] as? String }.filter { !$0.isEmpty }
-                // Exclude pure LLM servers like plain Ollama unless a speech/tts model is present or explicitly configured
-                let looksLikeSpeech = ids.contains { id in
-                    let l = id.lowercased()
-                    return l.contains("tts") || l.contains("voice") || l.contains("kokoro")
-                        || l.contains("cosy") || l.contains("speech") || l.contains("chatterbox")
-                        || l.contains("omni") || l.contains("melo") || l.contains("piper")
-                }
                 if let m = ids.first {
                     firstModel = m
                 }
-                if foundVoices.isEmpty && !looksLikeSpeech && timeout < 1.0 {
-                    // During passive port scan, don't misidentify a pure text LLM server on :8000 as TTS.
+                if foundVoices.isEmpty && timeout < 1.0 {
+                    // During passive port scan, require an actual voices endpoint so text-only LLM servers aren't misidentified as TTS.
                     anyReachable = false
                 }
             }

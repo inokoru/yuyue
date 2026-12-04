@@ -400,10 +400,6 @@ mod tests {
     use super::super::api::CastEdit;
     use super::*;
 
-    pub(super) fn open_book() -> (std::path::PathBuf, std::sync::Arc<YuyueCore>, String) {
-        open()
-    }
-
     fn open() -> (std::path::PathBuf, std::sync::Arc<YuyueCore>, String) {
         let dir = std::env::temp_dir().join(format!("yuyue-bridge-{}", getrandom::u64().unwrap()));
         let core = YuyueCore::open(dir.to_string_lossy().into_owned(), "test".into(), "test".into()).unwrap();
@@ -580,89 +576,6 @@ mod tests {
         tagless_novel.push_str("“好，拿好你的包。”\n\n");
         assert!(check_txt("tagless-novel.txt", &tagless_novel), "tagless back-and-forth dialogue novel should trigger book_has_dialogue");
 
-        std::fs::remove_dir_all(dir).ok();
-    }
-
-    #[test]
-    fn book_has_dialogue_hongloumeng_speed_and_all_fixtures() {
-        let dir = std::env::temp_dir().join(format!("yuyue-bench-dlg-{}", getrandom::u64().unwrap()));
-        let core = YuyueCore::open(dir.to_string_lossy().into_owned(), "test".into(), "test".into()).unwrap();
-        let root = env!("CARGO_MANIFEST_DIR");
-
-        // Benchmark cold book_has_dialogue vs cold section_script vs cold section_bubbles on hongloumeng.epub.
-        let hlm_path = format!("{root}/../../fixtures/books/hongloumeng.epub");
-        let hlm = core.import_book(hlm_path.clone()).unwrap();
-        let t0 = std::time::Instant::now();
-        let has = core.book_has_dialogue(hlm.id.clone()).unwrap();
-        let d_has = t0.elapsed();
-        assert!(has);
-
-        // Fresh core for uncached section_script timing.
-        let dir2 = std::env::temp_dir().join(format!("yuyue-bench-sc-{}", getrandom::u64().unwrap()));
-        let core2 = YuyueCore::open(dir2.to_string_lossy().into_owned(), "test".into(), "test".into()).unwrap();
-        let hlm2 = core2.import_book(hlm_path.clone()).unwrap();
-        let t1 = std::time::Instant::now();
-        let sc = core2.section_script(hlm2.id.clone(), 2).unwrap();
-        let d_script = t1.elapsed();
-        assert!(!sc.lines.is_empty());
-
-        // Fresh core for uncached section_bubbles timing.
-        let dir3 = std::env::temp_dir().join(format!("yuyue-bench-bub-{}", getrandom::u64().unwrap()));
-        let core3 = YuyueCore::open(dir3.to_string_lossy().into_owned(), "test".into(), "test".into()).unwrap();
-        let hlm3 = core3.import_book(hlm_path).unwrap();
-        let t2 = std::time::Instant::now();
-        let bub = core3.section_bubbles(hlm3.id.clone(), 2).unwrap();
-        let d_bubbles = t2.elapsed();
-        assert!(!bub.is_empty());
-
-        println!(
-            "[BENCH hongloumeng.epub] book_has_dialogue={:?} | section_script={:?} | section_bubbles={:?}",
-            d_has, d_script, d_bubbles
-        );
-
-        // Inspect all fixtures in fixtures/books/.
-        let mut entries: Vec<_> = std::fs::read_dir(format!("{root}/../../fixtures/books"))
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .collect();
-        entries.sort_by_key(|e| e.file_name());
-        for entry in entries {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let path = entry.path().to_string_lossy().into_owned();
-            match core.import_book(path) {
-                Ok(b) => {
-                    let t = std::time::Instant::now();
-                    let res = core.book_has_dialogue(b.id);
-                    println!("[FIXTURE {name}] book_has_dialogue={res:?} ({:?})", t.elapsed());
-                }
-                Err(e) => {
-                    println!("[FIXTURE {name}] import_book error (expected for broken/empty): {e}");
-                }
-            }
-        }
-
-        std::fs::remove_dir_all(dir).ok();
-        std::fs::remove_dir_all(dir2).ok();
-        std::fs::remove_dir_all(dir3).ok();
-    }
-}
-
-#[cfg(test)]
-mod timing {
-    #[test]
-    #[ignore]
-    fn how_long_the_cast_page_waits() {
-        let (dir, core, book) = super::tests::open_book();
-        for (what, f) in [
-            ("section", Box::new(|| { core.drama_section(book.clone(), 9).unwrap(); }) as Box<dyn Fn()>),
-            ("review", Box::new(|| { core.drama_review(book.clone(), 9).unwrap(); })),
-            ("progress", Box::new(|| { core.drama_progress(book.clone()).unwrap(); })),
-            ("cast", Box::new(|| { core.book_cast(book.clone(), 9).unwrap(); })),
-        ] {
-            let t = std::time::Instant::now();
-            f();
-            println!("{what}: {:?}", t.elapsed());
-        }
         std::fs::remove_dir_all(dir).ok();
     }
 }

@@ -195,7 +195,7 @@ public static class ReaderRecapAndSleepHelper
         }
         catch (CoreException.BadBook bad)
         {
-            bool tooBig = bad.detail.Contains("large", StringComparison.OrdinalIgnoreCase) || bad.detail.Contains("size", StringComparison.OrdinalIgnoreCase);
+            bool tooBig = bad.detail.Contains("too large", StringComparison.OrdinalIgnoreCase);
             title = tooBig ? "这本书太大了" : "读不到这个文件";
             detail = string.IsNullOrWhiteSpace(bad.detail) ? "文件可能已损坏或结构不完整。" : bad.detail;
             return false;

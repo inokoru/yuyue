@@ -654,16 +654,6 @@ fn looks_like_junk_title(line: &str) -> bool {
     if URL_TOKENS.iter().any(|t| lower.contains(t)) {
         return true;
     }
-    const PROMO_TOKENS: &[&str] = &[
-        "推荐", "下载", "网址", "网站", "整理", "版权", "声明", "仅供", "试读", "更新到", "每天更新",
-        "最新章节", "收藏", "访问", "更多精彩", "全本", "完结", "电子书", "书包", "书库", "小说网",
-        "阅读网", "免费阅读", "qq群", "微信", "公众号", "作品相关", "内容简介", "内容介绍",
-        "书籍简介", "简介", "状态", "文案", "标签", "主角", "配角", "字数", "分类", "评分", "目录",
-        "正文", "制作",
-    ];
-    if PROMO_TOKENS.iter().any(|t| lower.contains(t)) {
-        return true;
-    }
     if s.contains([':', '：', '/', '\\', '|', '=', '*', '#', '@', '©']) {
         return true;
     }

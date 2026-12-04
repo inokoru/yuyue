@@ -990,6 +990,20 @@ class BookCompanion(private val model: ReaderModel) {
                         withContext(Dispatchers.IO) { runCatching { core.companionCancelTurn(plan.turnId) } }
                         throw CompanionError(t("当前模型不支持工具调用"))
                     }
+                } catch (e: CompanionError) {
+                    val canRetryPlain = (e.httpCode == 400 || e.httpCode == 422) &&
+                        plan.tools.isNotEmpty() &&
+                        !downgradedOnce &&
+                        capability == CompanionCapability.TOOL_CALLING &&
+                        messages.none { it.role == CompanionChatMessage.Role.Tool }
+                    withContext(Dispatchers.IO) { runCatching { core.companionCancelTurn(plan.turnId) } }
+                    if (canRetryPlain) {
+                        capability = CompanionCapability.PLAIN_TEXT
+                        downgradedOnce = true
+                        didDowngrade = true
+                    } else {
+                        throw e
+                    }
                 } catch (e: CancellationException) {
                     withContext(Dispatchers.IO) { runCatching { core.companionCancelTurn(plan.turnId) } }
                     throw e
@@ -1304,6 +1318,19 @@ class BookCompanion(private val model: ReaderModel) {
                         didDowngrade = true
                     } else {
                         throw CompanionError(t("当前模型不支持工具调用"))
+                    }
+                } catch (e: CompanionError) {
+                    val canRetryPlain = (e.httpCode == 400 || e.httpCode == 422) &&
+                        useTools &&
+                        !downgradedOnce &&
+                        capability == CompanionCapability.TOOL_CALLING &&
+                        messages.none { it.role == CompanionChatMessage.Role.Tool }
+                    if (canRetryPlain) {
+                        capability = CompanionCapability.PLAIN_TEXT
+                        downgradedOnce = true
+                        didDowngrade = true
+                    } else {
+                        throw e
                     }
                 }
 

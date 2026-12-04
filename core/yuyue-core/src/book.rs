@@ -824,8 +824,8 @@ pub(crate) fn finish(
             spoken_stats.add(next.spoken_stats);
         }
         if stats.units() > 0 {
-            let line = meta_line_with(&stats, &spoken_stats);
-            normalize::insert_meta(&mut built[i].normalized.content, &line);
+            let (read_label, listen_label) = meta_parts(&stats, &spoken_stats);
+            normalize::insert_meta(&mut built[i].normalized.content, &read_label, listen_label.as_deref());
         }
     }
 
@@ -864,26 +864,22 @@ pub(crate) fn finish(
 
 /// "读 8 分钟 · 听 12 分钟"
 pub fn meta_line(stats: &Stats) -> String {
-    meta_line_with(stats, stats)
+    let (read, listen) = meta_parts(stats, stats);
+    match listen {
+        Some(l) => format!("{read} · {l}"),
+        None => read,
+    }
 }
 
-fn meta_line_with(read_stats: &Stats, spoken_stats: &Stats) -> String {
+fn meta_parts(read_stats: &Stats, spoken_stats: &Stats) -> (String, Option<String>) {
     let read = read_stats.read_minutes();
     let listen = spoken_stats.listen_minutes();
-    if listen == 0 {
-        if crate::i18n::english() {
-            format!("Read {read} min")
-        } else if crate::i18n::traditional() {
-            format!("讀 {read} 分鐘")
-        } else {
-            format!("读 {read} 分钟")
-        }
-    } else if crate::i18n::english() {
-        format!("Read {read} min · Listen {listen} min")
+    if crate::i18n::english() {
+        (format!("Read {read} min"), (listen > 0).then(|| format!("Listen {listen} min")))
     } else if crate::i18n::traditional() {
-        format!("讀 {read} 分鐘 · 聽 {listen} 分鐘")
+        (format!("讀 {read} 分鐘"), (listen > 0).then(|| format!("聽 {listen} 分鐘")))
     } else {
-        format!("读 {read} 分钟 · 听 {listen} 分钟")
+        (format!("读 {read} 分钟"), (listen > 0).then(|| format!("听 {listen} 分钟")))
     }
 }
 
@@ -927,7 +923,7 @@ mod tests {
         assert!(resource_path(&dir, "../book.json").is_none());
 
         let html = section_html(&dir, 0).unwrap();
-        assert!(html.contains(r#"<div class="yy-meta">读 1 分钟 · 听 1 分钟</div>"#), "{html}");
+        assert!(html.contains(r#"<div class="yy-meta"><span class="yy-rd">读 1 分钟</span><span>·</span><span class="yy-ls">听 1 分钟</span></div>"#), "{html}");
         assert!(html.contains(r#"class="pz-r""#), "{html}");
         assert!(html.contains(r#"src="../r/OEBPS/images/dot.png""#), "{html}");
         assert!(html.contains(r##"data-yy-target="1#part2""##), "{html}");

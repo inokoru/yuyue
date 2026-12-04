@@ -167,7 +167,7 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         Assert.Single(owned);
         Assert.Equal("v1", owned[0][0]);
         Assert.Equal("温柔女声 · 我的音色", owned[0][1]);
-        Assert.Equal("female", owned[0][3]);
+        Assert.Equal("", owned[0][3]);
     }
 
     [Fact]
@@ -795,7 +795,7 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
     }
 
     [Fact]
-    public void TypedModelErrorsAndPodcastChapterAdHeuristics_AvoidSubstringFalsePositives()
+    public void TypedModelErrorsAndStreamingPreview_AvoidSubstringFalsePositives()
     {
         Assert.True(CompanionClient.IsFatalModelError(new BudgetExceededException("cap reached", isTts: false)));
         Assert.True(CompanionClient.IsFatalModelError(new CompanionClient.HttpStatusException(401, "invalid key", CompanionClient.CompanionErrorKind.BadKey)));
@@ -806,10 +806,5 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         Assert.Equal("他在文中接着问了一句为什么。\n第二段依然保留。", CompanionClient.FormatStreamingPreview("他在文中接着问了一句为什么。\n第二段依然保留。\n接着问：后续如何？").Visible);
         Assert.Equal("正文内容。", CompanionClient.FormatStreamingPreview("正文内容。\nFollow-up: What happened next?").Visible);
         Assert.Equal("Step 1.\nNext: he leaves the city.", CompanionClient.FormatStreamingPreview("Step 1.\nNext: he leaves the city.").Visible);
-
-        Assert.True(CompanionClient.IsToolProtocolRejection(400, "model does not support tools"));
-        Assert.True(CompanionClient.IsToolProtocolRejection(501, "not implemented"));
-        Assert.False(CompanionClient.IsToolProtocolRejection(400, "unsupported parameter: max_tokens"));
-        Assert.False(CompanionClient.IsToolProtocolRejection(422, "unknown field: stream_options"));
     }
 }

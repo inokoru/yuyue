@@ -291,10 +291,11 @@ object FontShelf {
 
     private fun guessKind(id: String): FontKind {
         val f = id.lowercase()
+        val words = f.split(Regex("[^a-z]+")).filterTo(HashSet()) { it.isNotEmpty() }
         return when {
-            "kai" in f || "楷" in f -> FontKind.KAI
-            "fang" in f || "仿" in f -> FontKind.FANG
-            "sans" in f || "hei" in f || "黑" in f || "圆" in f -> FontKind.HEI
+            "楷" in f || "kai" in words || "kaiti" in words || "wenkai" in words -> FontKind.KAI
+            "仿" in f || "fang" in words || "fangsong" in words -> FontKind.FANG
+            "黑" in f || "圆" in f || "sans" in words || "hei" in words || "heiti" in words || "gothic" in words -> FontKind.HEI
             else -> FontKind.SONG
         }
     }

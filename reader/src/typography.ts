@@ -431,7 +431,6 @@ export function classify(content: HTMLElement): void {
       r.el.classList.add('yy-w');
     }
   }
-  decorateMeta(content);
 }
 
 /** The section title: the heading the meta line follows, else a heading that opens the section. */
@@ -460,38 +459,5 @@ function hideLeadingBreaks(el: HTMLElement): void {
     const e = n as HTMLElement;
     if (e.nodeName === 'BR') e.classList.add('yy-hide');
     else if ((e.textContent || '').trim() || e.querySelector('img,svg,video')) return;
-  }
-}
-
-/** "朱自清 · 读 8 分钟 · 听 12 分钟" -> spans with reading/listening icons. */
-function decorateMeta(content: HTMLElement): void {
-  const metas = content.querySelectorAll('.yy-meta');
-  for (let i = 0; i < metas.length; i++) {
-    const m = metas[i] as HTMLElement;
-    const kind = (t: string): string | null =>
-      /^(读|讀|read)/i.test(t) ? 'yy-rd' : /^(听|聽|listen)/i.test(t) ? 'yy-ls' : null;
-    if (m.children.length) {
-      for (let k = 0; k < m.children.length; k++) {
-        const ch = m.children[k];
-        const cls = kind((ch.textContent || '').trim());
-        if (cls) ch.classList.add(cls);
-      }
-      continue;
-    }
-    const parts = (m.textContent || '').split(/\s*[·・•]\s*/).filter((p) => p.trim());
-    if (parts.length < 1) continue;
-    m.textContent = '';
-    parts.forEach((p, k) => {
-      if (k) {
-        const dot = document.createElement('span');
-        dot.textContent = '·';
-        m.appendChild(dot);
-      }
-      const span = document.createElement('span');
-      span.textContent = p.trim();
-      const cls = kind(p.trim());
-      if (cls) span.className = cls;
-      m.appendChild(span);
-    });
   }
 }

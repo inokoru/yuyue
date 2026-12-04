@@ -339,7 +339,7 @@ struct CollectionWall: View {
         let isPinned = pinned.contains(c.id)
         let hover = hovering == c.id
         let target = dropTarget == c.id
-        let explicitSymbol = c.icon ?? CollectionIcon.guess(for: c.name)
+        let explicitSymbol = c.icon
         let tone = CollectionClothTone.resolve(for: c, explicitSymbol: explicitSymbol, scheme: scheme, eink: eink)
         let matcher = NameMatcher(query)
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)

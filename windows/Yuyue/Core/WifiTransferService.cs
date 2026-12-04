@@ -9,6 +9,23 @@ using Yuyue.Audiobook;
 
 namespace Yuyue.Core;
 
+public enum WifiTransferEventKind
+{
+    Queued,
+    Progress,
+    Imported,
+    Failed,
+}
+
+public sealed record WifiTransferEvent(
+    WifiTransferEventKind Kind,
+    string FileName,
+    int ProgressPercent = 0,
+    double MegabytesPerSec = 0,
+    int EtaSeconds = 0,
+    string? Title = null,
+    string? Error = null);
+
 /// <summary>
 /// Local LAN HTTP server serving <c>Assets/Shared/wifi-page.html</c> and its resumable
 /// <c>/queue</c> + <c>/chunk</c> upload endpoints without requiring administrator URL ACLs.
@@ -34,7 +51,7 @@ public sealed class WifiTransferService : IDisposable
     private CancellationTokenSource? _cts;
 
     public string Url { get; private set; } = "";
-    public event Action<string>? LogEvent;
+    public event Action<WifiTransferEvent>? TransferEvent;
     public event Action? BookImported;
 
     public WifiTransferService(LibraryService library)
@@ -157,7 +174,7 @@ public sealed class WifiTransferService : IDisposable
                         });
                         if (File.Exists(entry.TempPath)) entry.Received = new FileInfo(entry.TempPath).Length;
                         have[id] = entry.Received;
-                        LogEvent?.Invoke($"准备接收：{name}");
+                        TransferEvent?.Invoke(new WifiTransferEvent(WifiTransferEventKind.Queued, name));
                     }
                     byte[] json = JsonSerializer.SerializeToUtf8Bytes(have);
                     await WriteHttpResponseAsync(stream, "200 OK", "application/json", json, ct);
@@ -224,7 +241,12 @@ public sealed class WifiTransferService : IDisposable
                         entry.LastLoggedBytes = entry.Received;
                         int pct = (int)Math.Clamp(entry.Received * 100 / entry.Size, 0, 99);
                         double mbps = bytesPerSec / (1024.0 * 1024.0);
-                        LogEvent?.Invoke($"接收中：{entry.Name} · {pct}% · {mbps:0.0} MB/s · 约剩 {etaSec} 秒");
+                        TransferEvent?.Invoke(new WifiTransferEvent(
+                            WifiTransferEventKind.Progress,
+                            entry.Name,
+                            ProgressPercent: pct,
+                            MegabytesPerSec: mbps,
+                            EtaSeconds: etaSec));
                     }
 
                     string? importError = null;
@@ -255,14 +277,20 @@ public sealed class WifiTransferService : IDisposable
                             }
 
                             TryCleanupUploadEntry(entry.TempPath);
-                            LogEvent?.Invoke($"✓ 已导入《{summary.Title}》");
+                            TransferEvent?.Invoke(new WifiTransferEvent(
+                                WifiTransferEventKind.Imported,
+                                entry.Name,
+                                Title: summary.Title));
                             BookImported?.Invoke();
                         }
                         catch (Exception ex)
                         {
                             importError = ex.Message;
                             TryCleanupUploadEntry(entry.TempPath);
-                            LogEvent?.Invoke($"✕ 导入失败 ({entry.Name})：{ex.Message}");
+                            TransferEvent?.Invoke(new WifiTransferEvent(
+                                WifiTransferEventKind.Failed,
+                                entry.Name,
+                                Error: ex.Message));
                         }
                     }
 
@@ -561,10 +589,13 @@ public sealed class WifiTransferService : IDisposable
         string[] virtualTokens =
         [
             "vEthernet", "WSL", "Hyper-V", "Docker", "VMware", "VirtualBox",
-            "Virtual", "ZeroTier", "Tailscale", "TAP-", "TUN", "VPN",
-            "Loopback", "Npcap", "Bluetooth",
+            "Virtual", "ZeroTier", "Tailscale", "Loopback", "Npcap", "Bluetooth",
         ];
-        if (virtualTokens.Any(tok => meta.Contains(tok, StringComparison.OrdinalIgnoreCase)))
+        if (virtualTokens.Any(tok => meta.Contains(tok, StringComparison.OrdinalIgnoreCase))
+            || System.Text.RegularExpressions.Regex.IsMatch(
+                meta,
+                @"(?<![A-Za-z0-9])(TUN|VPN|TAP)(?![A-Za-z0-9])",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase))
             score -= 500;
 
         score += type switch

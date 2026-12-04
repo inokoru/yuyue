@@ -115,6 +115,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private Position? _recapPosition;
     private CancellationTokenSource? _translateCts;
     private CancellationTokenSource? _sentenceTransCts;
+    private string? _lastSentenceTranslation;
     private bool _dictFullExpanded;
     private SyncMap? _pairedMap;
     private string? _pairedAudioBookId;

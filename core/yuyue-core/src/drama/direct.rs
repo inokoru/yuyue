@@ -236,14 +236,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn from_tag_stays_flat_for_the_model() {
-        assert_eq!(from_tag("黛玉冷笑道："), DramaAct::flat());
-        assert_eq!(from_tag("宝玉道："), DramaAct::flat());
-        assert_eq!(from_tag("she whispered"), DramaAct::flat());
-        assert_eq!(from_tag("他苦笑道："), DramaAct::flat());
-    }
-
-    #[test]
     fn a_models_acting_is_one_step_softer_and_respects_explicit_override() {
         let p = DirectPart { p: 1, emotion: Some("anger".into()), level: Some(3), volume: Some("shout".into()), pace: None, nonverbal: vec![], distance: None };
         let a = from_model(&p, &DramaAct::flat());

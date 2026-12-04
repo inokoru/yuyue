@@ -42,21 +42,3 @@ fn unsure(u: u32) -> RuleAnswer {
         tag: None,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::drama::cast::from_rules;
-    use crate::drama::spans::split;
-
-    #[test]
-    fn utterances_stay_unsure_for_llm_or_user() {
-        let ss: Vec<String> = vec!["宝玉笑道：“你来了。”".into(), "“来了。”黛玉道。".into()];
-        let rc = RuleCast::read(&[ss.clone()]);
-        let mut cast = from_rules(&["宝玉".into(), "黛玉".into()]);
-        let segs = split(&ss);
-        let a = attribute(&rc, &mut cast, &ss, &segs);
-        assert_eq!(a.len(), 2);
-        assert!(a.iter().all(|x| x.decided_by == DecidedBy::Unsure));
-    }
-}

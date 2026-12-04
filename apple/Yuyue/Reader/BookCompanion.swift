@@ -779,8 +779,17 @@ final class BookCompanion {
                     }
                 }
             } catch CompanionError.toolsUnsupported where !downgradedOnce && capability == .toolCalling {
-                // Endpoint explicitly rejected tool protocol: downgrade ONCE to plain text on the SAME endpoint.
+                // Endpoint explicitly rejected tool protocol (HTTP 501): persist and downgrade ONCE to plain text.
                 Companion.CapabilityStore.markUnsupported(for: config)
+                try? core.companionCancelTurn(turnId: plan.turnId)
+                capability = .plainText
+                downgradedOnce = true
+                didDowngrade = true
+            } catch CompanionError.status(let code, _)
+                where (code == 400 || code == 422) && !plan.tools.isEmpty && !downgradedOnce && capability == .toolCalling
+                    && !messages.contains(where: { $0.role == .tool })
+            {
+                // Round-1 400/422 with tools attached: retry once without tools for this turn without guessing error wording or persisting.
                 try? core.companionCancelTurn(turnId: plan.turnId)
                 capability = .plainText
                 downgradedOnce = true
@@ -1071,6 +1080,13 @@ final class BookCompanion {
                 }
             } catch CompanionError.toolsUnsupported where !downgradedOnce && capability == .toolCalling {
                 Companion.CapabilityStore.markUnsupported(for: config)
+                capability = .plainText
+                downgradedOnce = true
+                didDowngrade = true
+            } catch CompanionError.status(let code, _)
+                where (code == 400 || code == 422) && useTools && !downgradedOnce && capability == .toolCalling
+                    && !messages.contains(where: { $0.role == .tool })
+            {
                 capability = .plainText
                 downgradedOnce = true
                 didDowngrade = true

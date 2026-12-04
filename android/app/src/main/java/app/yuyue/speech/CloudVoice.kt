@@ -664,11 +664,8 @@ class CloudVoice(
             var cur: Throwable? = error
             var depth = 0
             while (cur != null && depth < 6) {
-                val msg = cur.message.orEmpty()
                 when {
-                    cur is java.net.UnknownHostException ||
-                        msg.contains("Unable to resolve host", ignoreCase = true) ||
-                        msg.contains("No address associated with hostname", ignoreCase = true) -> {
+                    cur is java.net.UnknownHostException -> {
                         return if (p.isLocal) {
                             Failure(t("连不上 %@，请确认服务已启动且在同一局域网", p.title))
                         } else {
@@ -810,7 +807,7 @@ class CloudVoice(
         }
 
         fun parseFishCatalogModels(rawJson: String): List<String> {
-            val nonTts = listOf("transcribe", "asr", "whisper", "voice-design", "live3", "stt", "embedding", "rerank")
+            val nonTts = setOf("transcribe", "asr", "whisper", "live3", "stt", "embedding", "rerank")
             val root = runCatching { parseJsonLite(rawJson) }.getOrNull() ?: return emptyList()
             val arr: List<*> = when (root) {
                 is List<*> -> root
@@ -828,7 +825,8 @@ class CloudVoice(
                 if (rawId.isEmpty()) continue
                 val norm = normalizeFishTtsModel(rawId)
                 val low = norm.lowercase()
-                if (nonTts.any { it in low }) continue
+                val tokens = low.split(Regex("[^a-z0-9]+")).filterTo(HashSet()) { it.isNotEmpty() }
+                if (tokens.any { it in nonTts } || ("voice" in tokens && "design" in tokens)) continue
                 if (seen.add(low)) out += norm
             }
             return out
@@ -1158,9 +1156,7 @@ class CloudVoice(
         )
 
         val fishPresets = listOf(
-            PresetVoice("default", "Fish Audio · 默认自然旁白", null, "female", "young"),
-            PresetVoice("7f92f8afb8ec43bf81429cc1c9199cb1", "丁真 · 社区热榜示例", "zh-CN", "male", "young"),
-            PresetVoice("54a5170264694bfc8e9ad98df7bd89c3", "温柔电台女声", "zh-CN", "female", "young"),
+            PresetVoice("default", "Fish Audio · 默认自然旁白", null, "", ""),
         )
 
         fun volcengineCredentials(): Pair<String, String> {
@@ -1555,8 +1551,13 @@ class CloudVoice(
                         .put("audio", JSONObject().put("voice_type", "zh_female_cancan_mars_bigtts").put("encoding", "mp3"))
                         .put("request", JSONObject().put("reqid", java.util.UUID.randomUUID().toString()).put("text", "好").put("text_type", "plain").put("operation", "query"))
                     val resp = postJSON(p, "https://openspeech.bytedance.com/api/v1/tts", probe.toString().toByteArray(), "Authorization" to "Bearer;$token")
-                    val code = JSONObject(String(resp)).optInt("code", 0)
-                    if (code != 3000) throw Failure(t("%@ 的 AppID 或 Token 不对", p.title))
+                    val json = JSONObject(String(resp))
+                    val code = json.optInt("code", 0)
+                    if (code != 3000) {
+                        val msg = json.optString("message")
+                        if (code == 3001 || code == 3003) throw Failure(t("%@ 的 AppID 或 Token 不对", p.title))
+                        throw Failure("${p.title} ($code)" + (if (msg.isNotEmpty()) ": $msg" else ""))
+                    }
                     volcengineVoices.size
                 }
                 Provider.Fish -> {
@@ -1608,8 +1609,14 @@ class CloudVoice(
                         .put("output_format", "hex")
                     val resp = postJSON(p, "https://api.minimaxi.com/v1/t2a_v2", probe.toString().toByteArray(), "Authorization" to "Bearer $key")
                     val json = JSONObject(String(resp))
-                    val status = json.optJSONObject("base_resp")?.optInt("status_code", 0) ?: 0
-                    if (status != 0) throw Failure(t("%@ 的 Key 不对", p.title))
+                    val baseResp = json.optJSONObject("base_resp")
+                    val status = baseResp?.optInt("status_code", 0) ?: 0
+                    if (status != 0) {
+                        val msg = baseResp?.optString("status_msg").orEmpty()
+                        if (status == 1004 || status == 2049) throw Failure(t("%@ 的 Key 不对", p.title))
+                        if (status == 1008 || status == 1026) throw Failure(t("%@ 的额度用完了", p.title))
+                        throw Failure("${p.title} ($status)" + (if (msg.isNotEmpty()) ": $msg" else ""))
+                    }
                     miniMaxPresets.size
                 }
                 Provider.Azure -> {

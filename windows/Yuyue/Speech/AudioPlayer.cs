@@ -331,10 +331,7 @@ public sealed class AudioPlayer : IDisposable
 
         if (matched.Count == 0) matched.AddRange(all);
         return matched
-            .OrderByDescending(v => v.DisplayName.Contains("Natural", StringComparison.OrdinalIgnoreCase) ||
-                                    v.DisplayName.Contains("Xiaoxiao", StringComparison.OrdinalIgnoreCase) ||
-                                    v.DisplayName.Contains("Yunxi", StringComparison.OrdinalIgnoreCase) ||
-                                    v.DisplayName.Contains("Jenny", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(v => v.DisplayName.Contains("Natural", StringComparison.OrdinalIgnoreCase))
             .ToArray();
     }
 
@@ -1329,7 +1326,10 @@ public sealed class AudioPlayer : IDisposable
             bool preferUk = isEn && (_language.StartsWith("en-GB", StringComparison.OrdinalIgnoreCase) || _library.Prefs.ForeignAccent == "uk");
             string freeId = isEn ? (preferUk ? "en_uk" : "en_us") : "zh_baidu";
             _selectedCloudId = $"cloud.free.{freeId}";
-            _voiceDisplayName = isEn ? (preferUk ? "Clara · 免 Key 在线" : "Emma · 免 Key 在线") : "知声 · 免 Key 在线";
+            string freeName = CloudVoiceService.FreeBuiltinVoices
+                .FirstOrDefault(v => string.Equals(v.Id, freeId, StringComparison.OrdinalIgnoreCase)).Name;
+            string shortName = !string.IsNullOrEmpty(freeName) ? freeName.Split(" · ")[0] : freeId;
+            _voiceDisplayName = $"{shortName} · 免 Key 在线";
         }
 
         if (_selectedKokoroId is not null && _library is not null)

@@ -1313,7 +1313,7 @@ mod tests {
         // Documents and resources through the URL scheme.
         let Served::Html { body } = core.serve(format!("/book/{}/s/{ch1}.html", book.id), geometry()) else { panic!() };
         assert!(body.contains(r#"data-yy-paging="native""#) && body.contains("--yy-margin:20px"));
-        assert!(body.contains(r#"<div class="yy-meta">读"#), "chapter openings carry the reading time");
+        assert!(body.contains(r#"<div class="yy-meta"><span class="yy-rd">读"#), "chapter openings carry the reading time");
         let css = body.split("<link rel=\"stylesheet\" href=\"../r/").nth(1).unwrap().split('"').next().unwrap();
         let served = core.serve(format!("/book/{}/r/{css}", book.id), geometry());
         assert!(

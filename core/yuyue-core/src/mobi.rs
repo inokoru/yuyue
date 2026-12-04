@@ -1524,23 +1524,4 @@ mod tests {
         assert!(manifest.cover.is_some(), "single image MOBI should fall back to first image as cover");
         let _ = std::fs::remove_dir_all(&dir);
     }
-
-    /// The Gutenberg Kindle files of Pride and Prejudice, when they've been downloaded:
-    /// `YUYUE_MOBI_DIR=/path/to/dir cargo test -- --ignored mobi`.
-    #[test]
-    #[ignore]
-    fn reads_real_kindle_books() {
-        let dir = std::env::var("YUYUE_MOBI_DIR").unwrap();
-        for name in ["pp.azw3", "pp.mobi"] {
-            let bytes = std::fs::read(format!("{dir}/{name}")).unwrap();
-            let epub = to_epub(&bytes).unwrap();
-            let path = std::env::temp_dir().join(format!("yuyue-{name}.epub"));
-            std::fs::write(&path, &epub).unwrap();
-            let book = crate::epub::read(&path).unwrap();
-            let chapters = book.toc.iter().filter(|t| t.title.contains("CHAPTER") || t.title.contains("Chapter")).count();
-            eprintln!("{name}: {:?} by {:?}, {} sections, {} toc ({chapters} chapters), cover {:?}", book.title, book.authors, book.sections.len(), book.toc.len(), book.cover);
-            assert!(book.title.as_deref().is_some_and(|t| t.contains("Pride")));
-            assert!(chapters >= 50, "{name}");
-        }
-    }
 }

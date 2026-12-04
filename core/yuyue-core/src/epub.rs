@@ -2445,29 +2445,6 @@ mod tests {
         book.toc.iter().map(|e| e.title.clone()).collect()
     }
 
-    /// `YUYUE_BOOK=path cargo test -p yuyue-core --lib dump_book -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn dump_book() {
-        let book = read(Path::new(&std::env::var("YUYUE_BOOK").unwrap())).unwrap();
-        println!("title {:?} authors {:?} lang {} start {}", book.title, book.authors, book.language, book.start);
-        for (i, s) in book.sections.iter().enumerate() {
-            let text = plain_text(&s.body);
-            let head: String = text.chars().take(60).collect();
-            let tail: String = text.chars().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect();
-            println!(
-                "#{i} {:?}{} {:?} {} chars | {head} … {tail}",
-                s.kind,
-                if s.continued { " (cont)" } else { "" },
-                s.title,
-                count_chars(&s.body.children)
-            );
-        }
-        for e in &book.toc {
-            println!("toc {}{} -> {} {:?}", "  ".repeat(e.depth as usize), e.title, e.section, e.anchor);
-        }
-    }
-
     #[test]
     fn paths() {
         assert_eq!(join("OEBPS/text", "../images/a.png"), "OEBPS/images/a.png");

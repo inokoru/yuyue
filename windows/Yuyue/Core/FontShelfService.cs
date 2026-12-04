@@ -728,45 +728,145 @@ public sealed class FontShelfService
         }
     }
 
+    /// <summary>
+    /// Reads the TrueType/OpenType <c>OS/2</c> table's <c>ulUnicodeRange2</c> bit 59
+    /// (CJK Unified Ideographs) to determine CJK coverage structurally without guessing font names.
+    /// </summary>
+    private static bool? HasTrueTypeCjkCoverage(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (fs.Length < 12) return null;
+
+            Span<byte> hdr = stackalloc byte[16];
+            if (fs.Read(hdr[..12]) < 12) return null;
+
+            uint sfntOffset = 0;
+            uint magic = BinaryPrimitives.ReadUInt32BigEndian(hdr[..4]);
+            if (magic == 0x74746366u) // "ttcf"
+            {
+                uint numFonts = BinaryPrimitives.ReadUInt32BigEndian(hdr.Slice(8, 4));
+                if (numFonts == 0 || fs.Length < 16) return null;
+                if (fs.Read(hdr.Slice(12, 4)) < 4) return null;
+                sfntOffset = BinaryPrimitives.ReadUInt32BigEndian(hdr.Slice(12, 4));
+                if (sfntOffset <= 0 || sfntOffset + 12 > fs.Length) return null;
+                fs.Seek(sfntOffset, SeekOrigin.Begin);
+                if (fs.Read(hdr[..12]) < 12) return null;
+                magic = BinaryPrimitives.ReadUInt32BigEndian(hdr[..4]);
+            }
+
+            if (magic is not (0x00010000u or 0x4F54544Fu or 0x74727565u))
+                return null;
+
+            ushort numTables = BinaryPrimitives.ReadUInt16BigEndian(hdr.Slice(4, 2));
+            if (numTables == 0 || numTables > 256 || sfntOffset + 12 + numTables * 16L > fs.Length)
+                return null;
+
+            byte[] dirBuf = new byte[numTables * 16];
+            if (fs.Read(dirBuf, 0, dirBuf.Length) < dirBuf.Length) return null;
+
+            for (int i = 0; i < numTables; i++)
+            {
+                int pos = i * 16;
+                if (dirBuf[pos] == (byte)'O' && dirBuf[pos + 1] == (byte)'S' &&
+                    dirBuf[pos + 2] == (byte)'/' && dirBuf[pos + 3] == (byte)'2')
+                {
+                    uint os2Offset = BinaryPrimitives.ReadUInt32BigEndian(dirBuf.AsSpan(pos + 8, 4));
+                    uint os2Length = BinaryPrimitives.ReadUInt32BigEndian(dirBuf.AsSpan(pos + 12, 4));
+                    if (os2Offset == 0 || os2Length < 50 || os2Offset + 50L > fs.Length)
+                        return null;
+                    fs.Seek(os2Offset + 46L, SeekOrigin.Begin);
+                    Span<byte> range2 = stackalloc byte[4];
+                    if (fs.Read(range2) < 4) return null;
+                    uint ulUnicodeRange2 = BinaryPrimitives.ReadUInt32BigEndian(range2);
+                    // Bit 59 (bit 27 of ulUnicodeRange2) = CJK Unified Ideographs
+                    return (ulUnicodeRange2 & (1u << 27)) != 0;
+                }
+            }
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static HashSet<string> SplitAsciiWords(string s)
+    {
+        var words = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int start = -1;
+        for (int i = 0; i <= s.Length; i++)
+        {
+            bool isAsciiLetter = i < s.Length && ((s[i] >= 'A' && s[i] <= 'Z') || (s[i] >= 'a' && s[i] <= 'z'));
+            if (isAsciiLetter)
+            {
+                if (start < 0) start = i;
+            }
+            else if (start >= 0)
+            {
+                words.Add(s[start..i]);
+                start = -1;
+            }
+        }
+        return words;
+    }
+
     public static FontKind ClassifyFontKind(string? rawNameOrFamily)
     {
         if (string.IsNullOrWhiteSpace(rawNameOrFamily)) return FontKind.Hei;
         string s = rawNameOrFamily;
-        if (s.Contains("仿宋", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("仿", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("FangSong", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("Fangsong", StringComparison.OrdinalIgnoreCase))
+        var words = SplitAsciiWords(s);
+        if (s.Contains("仿宋", StringComparison.Ordinal)
+            || words.Contains("FangSong")
+            || words.Contains("STFangsong"))
             return FontKind.Fang;
-        if (s.Contains("楷", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("Kai", StringComparison.OrdinalIgnoreCase))
+        if (s.Contains('楷')
+            || words.Contains("Kai")
+            || words.Contains("KaiTi")
+            || words.Contains("STKaiti")
+            || words.Contains("WenKai"))
             return FontKind.Kai;
-        if (s.Contains("手", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("行", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("草", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("隶", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("LiSu", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("Brush", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("Script", StringComparison.OrdinalIgnoreCase))
+        if (s.Contains("手写", StringComparison.Ordinal)
+            || s.Contains("行楷", StringComparison.Ordinal)
+            || s.Contains("行书", StringComparison.Ordinal)
+            || s.Contains("草书", StringComparison.Ordinal)
+            || s.Contains("隶书", StringComparison.Ordinal)
+            || words.Contains("LiSu")
+            || words.Contains("Brush")
+            || words.Contains("Script")
+            || words.Contains("Handwriting"))
             return FontKind.Hand;
-        if (s.Contains("黑", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("雅黑", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("等线", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("圆", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("Sans", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("Gothic", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("Hei", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("PingFang", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("MiSans", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("HarmonyOS", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("DengXian", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("YouYuan", StringComparison.OrdinalIgnoreCase))
+        if (s.Contains('黑')
+            || s.Contains("等线", StringComparison.Ordinal)
+            || s.Contains('圆')
+            || s.Contains("苹方", StringComparison.Ordinal)
+            || words.Contains("Sans")
+            || words.Contains("Gothic")
+            || words.Contains("Hei")
+            || words.Contains("Heiti")
+            || words.Contains("SimHei")
+            || words.Contains("YaHei")
+            || words.Contains("STXihei")
+            || words.Contains("PingFang")
+            || words.Contains("MiSans")
+            || words.Contains("HarmonyOS")
+            || words.Contains("DengXian")
+            || words.Contains("YouYuan"))
             return FontKind.Hei;
-        if (s.Contains("宋", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("明", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("Serif", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("Song", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("Ming", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("SimSun", StringComparison.OrdinalIgnoreCase))
+        if (s.Contains('宋')
+            || s.Contains("明体", StringComparison.Ordinal)
+            || s.Contains("明朝", StringComparison.Ordinal)
+            || words.Contains("Serif")
+            || words.Contains("Song")
+            || words.Contains("Songti")
+            || words.Contains("STSong")
+            || words.Contains("STZhongsong")
+            || words.Contains("Ming")
+            || words.Contains("MingLiU")
+            || words.Contains("PMingLiU")
+            || words.Contains("SimSun")
+            || words.Contains("NSimSun"))
             return FontKind.Song;
         return FontKind.Hei;
     }
@@ -850,12 +950,12 @@ public sealed class FontShelfService
             ("Sarasa", "更纱黑体 (Sarasa)", "Sarasa Gothic SC"),
         ];
 
-        string[] cjkTokens =
-        [
-            "Song", "Kai", "Hei", "Fang", "YaHei", "DengXian", "MingLiU", "SimSun", "SimHei", "YouYuan", "LiSu",
-            "CJK", "SC", "TC", "Han", "WenKai", "PingFang", "MiSans", "HarmonyOS", "Sarasa", "Alibaba", "PuHui", "FZ", "HY",
-            "宋", "楷", "黑", "仿", "雅黑", "等线", "华文", "方正", "汉仪", "文楷", "思源", "苹方", "鸿蒙", "兰亭", "普惠", "圆", "隶",
-        ];
+        HashSet<string> cjkWordTokens = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Song", "Songti", "STSong", "STZhongsong", "Kai", "KaiTi", "STKaiti", "Hei", "Heiti", "STXihei",
+            "FangSong", "STFangsong", "YaHei", "DengXian", "MingLiU", "PMingLiU", "SimSun", "NSimSun", "SimHei",
+            "YouYuan", "LiSu", "CJK", "SC", "TC", "Han", "WenKai", "PingFang", "MiSans", "HarmonyOS", "Sarasa",
+        };
 
         string winFontsDir = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
         string userFontsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "Windows", "Fonts");
@@ -889,7 +989,6 @@ public sealed class FontShelfService
 
             string cleaned = CleanRegistryFontFamilyName(rawName);
             if (string.IsNullOrEmpty(cleaned)) continue;
-            if (!cjkTokens.Any(tok => cleaned.Contains(tok, StringComparison.OrdinalIgnoreCase))) continue;
 
             string? resolvedFontPath = null;
             if (!string.IsNullOrWhiteSpace(fileVal))
@@ -900,6 +999,14 @@ public sealed class FontShelfService
                     resolvedFontPath = Path.Combine(winFontsDir, fileVal);
                 else if (File.Exists(Path.Combine(userFontsDir, fileVal)))
                     resolvedFontPath = Path.Combine(userFontsDir, fileVal);
+            }
+
+            bool? hasCjk = resolvedFontPath is not null ? HasTrueTypeCjkCoverage(resolvedFontPath) : null;
+            if (hasCjk == false) continue;
+            if (hasCjk is null)
+            {
+                bool hasCjkChar = cleaned.Any(c => c >= '\u4E00' && c <= '\u9FFF');
+                if (!hasCjkChar && !SplitAsciiWords(cleaned).Overlaps(cjkWordTokens)) continue;
             }
 
             string realFamily = (resolvedFontPath is not null ? ReadTrueTypeFamilyName(resolvedFontPath, preferLocalized: false) : null)

@@ -185,7 +185,7 @@ class Library(private val context: Context) {
 
     fun createCollection(name: String, book: String? = null): String? {
         var id: String? = null
-        run { id = core.createCollection(name, CollectionIcon.guess(name), book).id }
+        run { id = core.createCollection(name, null, book).id }
         return id
     }
 

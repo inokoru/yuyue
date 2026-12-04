@@ -62,8 +62,7 @@ export type Message =
       rect: { x: number; y: number; width: number; height: number } | null;
     }
   | { type: 'activePage'; sentence: number; page: number }
-  /** 气泡: the avatar or name of bubble `line` (its index in setBubbles' list) was clicked, or one
-   *  of the names an unsure bubble offers (`choice`; '' for 别人…). */
+  /** 气泡: the avatar or name of bubble `line` (its index in setBubbles' list) was clicked. */
   | { type: 'bubble'; line: number; choice: string | null; x: number; y: number }
   | { type: 'page'; page: number }
   | { type: 'scroll'; sentence: number | null; progress: number }

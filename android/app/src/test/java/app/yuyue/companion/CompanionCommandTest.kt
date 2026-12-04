@@ -80,11 +80,6 @@ class CompanionCommandTest {
         val normalNextLine = BookCompanion.streamingPreview("Step 1.\nNext: he leaves the city.")
         assertEquals("Step 1.\nNext: he leaves the city.", normalNextLine.first)
 
-        assertTrue(Companion.isToolProtocolRejection(400, "model does not support tools"))
-        assertTrue(Companion.isToolProtocolRejection(501, "not implemented"))
-        assertFalse(Companion.isToolProtocolRejection(400, "unsupported parameter: max_tokens"))
-        assertFalse(Companion.isToolProtocolRejection(422, "unknown field: stream_options"))
-
         assertEquals("第一点。\n第二点。", BookCompanion.noteText("第一点 [e1]。\n第二点 [2]。"))
         assertEquals("已有想法\n\n第一点。", BookCompanion.mergeNote("已有想法", "第一点。"))
         assertEquals("已有想法\n\n第一点。", BookCompanion.mergeNote("已有想法\n\n第一点。", "第一点。"))

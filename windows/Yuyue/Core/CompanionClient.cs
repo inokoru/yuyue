@@ -1013,7 +1013,8 @@ public sealed class CompanionClient
     {
         string m = (modelId ?? "").Trim().ToLowerInvariant();
         if (m.Contains("claude") || m.StartsWith("anthropic/")) return "Anthropic";
-        if (m.Contains("gpt") || m.StartsWith("openai/") || m.StartsWith("o1") || m.StartsWith("o3") || m.StartsWith("o4")) return "OpenAI";
+        if (m.Contains("gpt") || m.StartsWith("openai/")
+            || System.Text.RegularExpressions.Regex.IsMatch(m, @"(?:^|[/-])o[134](?:$|[-.])")) return "OpenAI";
         if (m.Contains("gemini") || m.StartsWith("google/")) return "Google";
         if (m.Contains("deepseek")) return "DeepSeek";
         if (m.Contains("qwen") || m.Contains("qwq")) return "Qwen";
@@ -1032,11 +1033,7 @@ public sealed class CompanionClient
         string m = (modelId ?? "").ToLowerInvariant();
         if (providerId is "ollama" or "lmstudio") return "本机";
         if (providerId is "openrouter" or "siliconflow")
-            return m.Contains("free") ? "免费路由" : "聚合路由";
-        if (m.Contains("flash") || m.Contains("mini") || m.Contains("haiku") || m.Contains("turbo") || m.Contains("nano"))
-            return "轻量";
-        if (m.Contains("reasoner") || m.Contains("r1") || m.Contains("opus") || m.Contains("pro"))
-            return "强推";
+            return m.EndsWith(":free", StringComparison.Ordinal) ? "免费路由" : "聚合路由";
         return "直连";
     }
 
@@ -1304,14 +1301,6 @@ public sealed class CompanionClient
         int maxTokens,
         Action<string>? onStream,
         CancellationToken ct);
-
-    public static bool IsToolProtocolRejection(int code, string? message)
-    {
-        if (code == 501) return true;
-        if (code is not (400 or 422)) return false;
-        string m = (message ?? "").ToLowerInvariant();
-        return m.Contains("tool") || m.Contains("function");
-    }
 
     private string CurrentEndpointCapabilityKey()
     {
@@ -1639,7 +1628,7 @@ public sealed class CompanionClient
             _library.Usage.RecordLlm(finalStep.InputTokens, finalStep.OutputTokens, finalStep.CachedTokens, paid, source);
             return finalStep;
         }
-        catch (HttpStatusException ex) when (tools.Count > 0 && IsToolProtocolRejection(ex.StatusCode, ex.Message))
+        catch (HttpStatusException ex) when (tools.Count > 0 && ex.StatusCode == 501)
         {
             throw new ToolsUnsupportedException(ex.Message);
         }
@@ -2114,6 +2103,18 @@ public sealed class CompanionClient
                 downgradedOnce = true;
                 didDowngrade = true;
             }
+            catch (HttpStatusException ex) when (
+                ex.StatusCode is 400 or 422
+                && plan.Tools.Length > 0
+                && !downgradedOnce
+                && capability == CompanionCapability.ToolCalling
+                && !messages.Any(m => m.Role == "tool"))
+            {
+                try { core.CompanionCancelTurn(plan.TurnId); } catch { }
+                capability = CompanionCapability.PlainText;
+                downgradedOnce = true;
+                didDowngrade = true;
+            }
             catch
             {
                 try { core.CompanionCancelTurn(plan.TurnId); } catch { }
@@ -2446,6 +2447,17 @@ public sealed class CompanionClient
             catch (ToolsUnsupportedException) when (!downgradedOnce && capability == CompanionCapability.ToolCalling)
             {
                 onMarkToolsUnsupported?.Invoke();
+                capability = CompanionCapability.PlainText;
+                downgradedOnce = true;
+                didDowngrade = true;
+            }
+            catch (HttpStatusException ex) when (
+                ex.StatusCode is 400 or 422
+                && useTools
+                && !downgradedOnce
+                && capability == CompanionCapability.ToolCalling
+                && !messages.Any(m => m.Role == "tool"))
+            {
                 capability = CompanionCapability.PlainText;
                 downgradedOnce = true;
                 didDowngrade = true;

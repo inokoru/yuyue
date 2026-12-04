@@ -760,8 +760,11 @@ public sealed partial class SettingsView
         if (_library.CloudVoices.IsConfigured(CloudTtsProvider.Free))
         {
             bool preferUk = isEnglish && string.Equals(_library.Prefs.ForeignAccent, "uk", StringComparison.OrdinalIgnoreCase);
-            string defFree = isEnglish ? (preferUk ? "cloud.free.en_uk" : "cloud.free.en_us") : "cloud.free.zh_baidu";
-            string defName = isEnglish ? (preferUk ? "Clara" : "Emma") : "知声";
+            string freeId = isEnglish ? (preferUk ? "en_uk" : "en_us") : "zh_baidu";
+            string defFree = $"cloud.free.{freeId}";
+            string fullName = CloudVoiceService.FreeBuiltinVoices
+                .FirstOrDefault(v => string.Equals(v.Id, freeId, StringComparison.OrdinalIgnoreCase)).Name;
+            string defName = !string.IsNullOrEmpty(fullName) ? fullName.Split(" · ")[0] : freeId;
             return ($"{L10n.T("自动")} · {defName}（{L10n.T("在线自然语音")}）", null, "wave", defFree, "cloud.free");
         }
         if (_library.CloudVoices.IsConfigured(CloudTtsProvider.Edge))

@@ -76,7 +76,7 @@ public sealed partial class LibraryView
             return L10n.T("这本书读不出来，文件可能坏了，或者不是它看起来的格式");
         if (detail.Contains("empty", StringComparison.OrdinalIgnoreCase))
             return L10n.T("这个文件是空的，里面没有内容");
-        if (detail.Contains("large", StringComparison.OrdinalIgnoreCase) || detail.Contains("size", StringComparison.OrdinalIgnoreCase))
+        if (detail.Contains("too large", StringComparison.OrdinalIgnoreCase))
             return L10n.T("这本书太大了，读不进来");
         return L10n.T("这本书读不出来，文件可能坏了，或者不是它看起来的格式");
     }

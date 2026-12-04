@@ -708,15 +708,6 @@ mod tests {
         std::fs::write(path, f).unwrap();
     }
 
-    /// `YUYUE_WRITE_MDX=path cargo test -p yuyue-core write_sample_mdx -- --ignored` writes the
-    /// test dictionary to `path`, to try 导入 MDict 词典 in the apps.
-    #[test]
-    #[ignore]
-    fn write_sample_mdx() {
-        let path = std::env::var("YUYUE_WRITE_MDX").expect("YUYUE_WRITE_MDX");
-        write_mdx(Path::new(&path), &[("fortune", "<div><b>fortune</b> n. 财富，大笔的钱；运气</div><p>Example: <i>a man of good fortune</i></p>"), ("fortunes", "@@@LINK=fortune"), ("possession", "<b>possession</b> n. 拥有；财产")]);
-    }
-
     #[test]
     fn reads_an_mdx_and_looks_words_up() {
         let dir = std::env::temp_dir().join(format!("yuyue-mdict-{}", now_ms()));

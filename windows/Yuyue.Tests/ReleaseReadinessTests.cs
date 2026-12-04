@@ -104,34 +104,6 @@ public sealed class ReleaseReadinessTests : IDisposable
     }
 
     [Fact]
-    public void UpdateManifestAndDeepLinks_ParseExpectedReleaseFormats()
-    {
-        string updateJson = """
-        {
-          "version": "0.1.3",
-          "code": 5,
-          "windows": {
-            "x64": {
-              "url": "https://github.com/inokoru/yuyue/releases/download/v0.1.3/Yuyue-0.1.3-windows-x64-Setup.exe",
-              "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-            }
-          }
-        }
-        """;
-        var (url, sha) = UpdateAndFeedbackService.ParseWinInstallerJson(updateJson, "x64");
-        Assert.Equal("https://github.com/inokoru/yuyue/releases/download/v0.1.3/Yuyue-0.1.3-windows-x64-Setup.exe", url);
-        Assert.Equal("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", sha);
-
-        string sums = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  Yuyue-0.1.3-windows-x64-Setup.exe\n";
-        Assert.Equal("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-            UpdateAndFeedbackService.ParseSha256Sums(sums, "Yuyue-0.1.3-windows-x64-Setup.exe"));
-
-        Assert.Equal(("open", "book-123"), App.ParseDeepLinkUri("yuyue://open/book-123"));
-        Assert.Equal(("settings", "storage"), App.ParseDeepLinkUri("yuyue://settings/storage"));
-        Assert.Equal(("tab", "podcasts"), App.ParseDeepLinkUri("yuyue://tab/podcasts"));
-    }
-
-    [Fact]
     public void WindowDpiMath_RoundTripsWithoutBallooningAcrossHiDpiScales()
     {
         // 150% DPI (144): physical 1620x1110 must convert back to 1080x740 DIPs, not stay 1620x1110!

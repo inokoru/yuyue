@@ -96,7 +96,7 @@ public sealed class UpstreamParityTests : IDisposable
         Assert.Equal("Qwen", CompanionClient.InferModelMaker("qwen-plus"));
         Assert.Equal("本机", CompanionClient.InferRouteBadge("ollama", "qwen2.5:7b"));
         Assert.Equal("聚合路由", CompanionClient.InferRouteBadge("openrouter", "anthropic/claude-sonnet-4.5"));
-        Assert.Equal("轻量", CompanionClient.InferRouteBadge("openai", "gpt-5-mini"));
+        Assert.Equal("直连", CompanionClient.InferRouteBadge("openai", "gpt-5-mini"));
     }
 
     [Fact]
@@ -141,6 +141,8 @@ public sealed class UpstreamParityTests : IDisposable
 
         var bareSettings = App.ParseDeepLinkUri("yuyue://settings");
         Assert.Equal(("settings", null), bareSettings);
+
+        Assert.Equal(("tab", "podcasts"), App.ParseDeepLinkUri("yuyue://tab/podcasts"));
 
         Assert.Null(App.ParseDeepLinkUri("https://example.com/open/123"));
 

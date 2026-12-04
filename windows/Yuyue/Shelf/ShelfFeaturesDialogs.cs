@@ -186,69 +186,57 @@ public static class ShelfFeaturesDialogs
         };
 
         bool dialogClosed = false;
-        Action<string> onLogEvent = msg =>
+        Action<WifiTransferEvent> onTransferEvent = ev =>
         {
             if (dialogClosed) return;
             root.DispatcherQueue.TryEnqueue(() =>
             {
                 if (dialogClosed) return;
-                if (msg.StartsWith("准备接收：", StringComparison.Ordinal))
+                switch (ev.Kind)
                 {
-                    string name = msg["准备接收：".Length..].Trim();
-                    var row = GetOrAddRow(name, name);
-                    row.Finished = false;
-                    row.StatusText.Text = L10n.T("排队中");
-                    row.StatusText.Foreground = ThemeHelper.Brush(p.T3);
-                    row.Bar.Visibility = Visibility.Visible;
-                    row.Bar.IsIndeterminate = true;
-                }
-                else if (msg.StartsWith("接收中：", StringComparison.Ordinal))
-                {
-                    string body = msg["接收中：".Length..].Trim();
-                    int dotIdx = body.IndexOf(" · ", StringComparison.Ordinal);
-                    string name = dotIdx > 0 ? body[..dotIdx].Trim() : body;
-                    string detail = dotIdx > 0 ? body[(dotIdx + 3)..].Trim() : body;
-                    var row = GetOrAddRow(name, name);
-                    row.Finished = false;
-                    row.StatusText.Text = L10n.T(detail);
-                    row.StatusText.Foreground = ThemeHelper.Brush(p.T2);
-                    row.Bar.Visibility = Visibility.Visible;
-                    int pctEnd = detail.IndexOf('%');
-                    if (pctEnd > 0 && int.TryParse(detail[..pctEnd].Trim(), out int pct))
+                    case WifiTransferEventKind.Queued:
                     {
-                        row.Bar.IsIndeterminate = false;
-                        row.Bar.Value = Math.Clamp(pct, 0, 100);
+                        var row = GetOrAddRow(ev.FileName, ev.FileName);
+                        row.Finished = false;
+                        row.StatusText.Text = L10n.T("排队中");
+                        row.StatusText.Foreground = ThemeHelper.Brush(p.T3);
+                        row.Bar.Visibility = Visibility.Visible;
+                        row.Bar.IsIndeterminate = true;
+                        break;
                     }
-                }
-                else if (msg.StartsWith("✓ 已导入", StringComparison.Ordinal))
-                {
-                    var active = rowMap.FirstOrDefault(r => !r.Finished)
-                        ?? GetOrAddRow(Guid.NewGuid().ToString("N"), msg.TrimStart('✓', ' '));
-                    active.Finished = true;
-                    active.NameText.Text = msg.Replace("✓ 已导入", "").Trim(' ', '《', '》') is { Length: > 0 } t ? t : active.NameText.Text;
-                    active.StatusText.Text = L10n.T("已经放进书架");
-                    active.StatusText.Foreground = ThemeHelper.Brush(p.Ok);
-                    active.Bar.Visibility = Visibility.Collapsed;
-                    active.Badge.Content = YYIcons.Make("check-circle", 14, ThemeHelper.Brush(p.Ok));
-                }
-                else if (msg.StartsWith("✕ 导入失败", StringComparison.Ordinal))
-                {
-                    int openP = msg.IndexOf('(');
-                    int closeP = msg.IndexOf(")：", StringComparison.Ordinal);
-                    string name = openP >= 0 && closeP > openP ? msg[(openP + 1)..closeP] : L10n.T("文件");
-                    string err = closeP > 0 ? msg[(closeP + 2)..].Trim() : msg;
-                    var row = GetOrAddRow(name, name);
-                    row.Finished = true;
-                    row.StatusText.Text = L10n.T(err);
-                    row.StatusText.Foreground = ThemeHelper.Brush(p.Danger);
-                    row.Bar.Visibility = Visibility.Collapsed;
-                    row.Badge.Content = YYIcons.Make("xmark-circle", 14, ThemeHelper.Brush(p.Danger));
-                }
-                else
-                {
-                    var row = GetOrAddRow(msg, L10n.T(msg));
-                    row.StatusText.Text = "";
-                    row.Bar.Visibility = Visibility.Collapsed;
+                    case WifiTransferEventKind.Progress:
+                    {
+                        var row = GetOrAddRow(ev.FileName, ev.FileName);
+                        row.Finished = false;
+                        row.StatusText.Text = L10n.T($"{ev.ProgressPercent}% · {ev.MegabytesPerSec:0.0} MB/s · 约剩 {ev.EtaSeconds} 秒");
+                        row.StatusText.Foreground = ThemeHelper.Brush(p.T2);
+                        row.Bar.Visibility = Visibility.Visible;
+                        row.Bar.IsIndeterminate = false;
+                        row.Bar.Value = Math.Clamp(ev.ProgressPercent, 0, 100);
+                        break;
+                    }
+                    case WifiTransferEventKind.Imported:
+                    {
+                        var row = GetOrAddRow(ev.FileName, ev.Title ?? ev.FileName);
+                        row.Finished = true;
+                        if (!string.IsNullOrWhiteSpace(ev.Title))
+                            row.NameText.Text = ev.Title;
+                        row.StatusText.Text = L10n.T("已经放进书架");
+                        row.StatusText.Foreground = ThemeHelper.Brush(p.Ok);
+                        row.Bar.Visibility = Visibility.Collapsed;
+                        row.Badge.Content = YYIcons.Make("check-circle", 14, ThemeHelper.Brush(p.Ok));
+                        break;
+                    }
+                    case WifiTransferEventKind.Failed:
+                    {
+                        var row = GetOrAddRow(ev.FileName, ev.FileName);
+                        row.Finished = true;
+                        row.StatusText.Text = L10n.T(ev.Error ?? "导入失败");
+                        row.StatusText.Foreground = ThemeHelper.Brush(p.Danger);
+                        row.Bar.Visibility = Visibility.Collapsed;
+                        row.Badge.Content = YYIcons.Make("xmark-circle", 14, ThemeHelper.Brush(p.Danger));
+                        break;
+                    }
                 }
             });
         };
@@ -262,7 +250,7 @@ public static class ShelfFeaturesDialogs
             });
         };
 
-        service.LogEvent += onLogEvent;
+        service.TransferEvent += onTransferEvent;
         service.BookImported += onImportedHandler;
 
         try
@@ -273,7 +261,7 @@ public static class ShelfFeaturesDialogs
         finally
         {
             dialogClosed = true;
-            service.LogEvent -= onLogEvent;
+            service.TransferEvent -= onTransferEvent;
             service.BookImported -= onImportedHandler;
             service.Stop();
         }

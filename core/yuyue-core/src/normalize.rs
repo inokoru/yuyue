@@ -92,10 +92,20 @@ pub fn normalize_with(mut body: Element, ctx: &Context, opts: &Options) -> Norma
     }
 }
 
-/// Inserts `<div class="yy-meta">` after the first heading near the top of the section.
-/// Returns false if there was no heading to put it under.
-pub fn insert_meta(content: &mut Vec<Node>, text: &str) -> bool {
-    let meta = Node::Element(Element::new("div").with_attr("class", "yy-meta").with_text(text));
+/// Inserts `<div class="yy-meta">` with structured reading/listening spans after the first heading
+/// near the top of the section. Returns false if there was no heading to put it under.
+pub fn insert_meta(content: &mut Vec<Node>, read_text: &str, listen_text: Option<&str>) -> bool {
+    let mut div = Element::new("div").with_attr("class", "yy-meta");
+    div.children.push(Node::Element(
+        Element::new("span").with_attr("class", "yy-rd").with_text(read_text),
+    ));
+    if let Some(listen) = listen_text {
+        div.children.push(Node::Element(Element::new("span").with_text("·")));
+        div.children.push(Node::Element(
+            Element::new("span").with_attr("class", "yy-ls").with_text(listen),
+        ));
+    }
+    let meta = Node::Element(div);
     // Only look at the first few top-level blocks: a heading deep inside the chapter isn't
     // the chapter title.
     let mut seen_blocks = 0;
@@ -812,10 +822,12 @@ mod tests {
     #[test]
     fn meta_goes_under_the_first_heading() {
         let mut n = run(r#"<div class="chapter"><h2>第一章</h2><p>正文。</p></div>"#, "zh-CN");
-        assert!(insert_meta(&mut n.content, "读 1 分钟 · 听 1 分钟"));
-        assert!(to_html(&n.content).contains(r#"第一章</span></h2><div class="yy-meta">读 1 分钟 · 听 1 分钟</div><p>"#));
+        assert!(insert_meta(&mut n.content, "读 1 分钟", Some("听 1 分钟")));
+        assert!(to_html(&n.content).contains(
+            r#"第一章</span></h2><div class="yy-meta"><span class="yy-rd">读 1 分钟</span><span>·</span><span class="yy-ls">听 1 分钟</span></div><p>"#
+        ));
         let mut n = run(r#"<p>没有标题。</p><p>第二段。</p><p>第三段。</p><h2>很后面</h2>"#, "zh-CN");
-        assert!(!insert_meta(&mut n.content, "x"));
+        assert!(!insert_meta(&mut n.content, "x", None));
     }
 
     #[test]

@@ -468,17 +468,6 @@ struct BookCompanionRedesignTests {
         #expect(CompanionMention.activeQuery(in: "user@example") == nil)
     }
 
-    @MainActor
-    @Test func `BookCompanion clearWithUndo snapshots turns and restore brings them back`() {
-        let companion = BookCompanion()
-        let empty = companion.clearWithUndo()
-        #expect(empty.isEmpty)
-
-        // Restore is a no-op for empty snapshots
-        companion.restore(turns: [])
-        #expect(companion.turns.isEmpty)
-    }
-
     #if os(macOS)
     @Test func `CompanionGeometry clamps floating, sidebar, rubber-band, and 8-direction resize bounds`() {
         let container = CGSize(width: 1100, height: 760)

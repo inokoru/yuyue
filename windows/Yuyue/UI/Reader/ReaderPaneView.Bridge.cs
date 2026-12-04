@@ -2485,6 +2485,7 @@ public sealed partial class ReaderPaneView
     private void CloseSentenceCard_Click(object sender, RoutedEventArgs e)
     {
         try { _sentenceTransCts?.Cancel(); } catch { }
+        _lastSentenceTranslation = null;
         SentenceCard.Visibility = Visibility.Collapsed;
     }
 
@@ -2513,6 +2514,7 @@ public sealed partial class ReaderPaneView
         };
 
         SentenceOrigText.Text = orig;
+        _lastSentenceTranslation = null;
         CopySentenceTransBtn.Content = L10n.T("拷贝");
         if (!_library.Companion.IsConfigured)
         {
@@ -2537,13 +2539,16 @@ public sealed partial class ReaderPaneView
                 "你是专业的文学翻译家，只输出译文正文。");
             if (_disposed || ct.IsCancellationRequested || SentenceCard.Visibility != Visibility.Visible) return;
             SentenceLoadingRow.Visibility = Visibility.Collapsed;
-            SentenceTransText.Text = tr.Trim();
+            string trimmed = tr.Trim();
+            _lastSentenceTranslation = string.IsNullOrEmpty(trimmed) ? null : trimmed;
+            SentenceTransText.Text = trimmed;
             SentenceTransText.Visibility = Visibility.Visible;
             PositionOverlayCard(SentenceCard, rect, 360, 220);
         }
         catch (Exception ex)
         {
             if (_disposed || ct.IsCancellationRequested || SentenceCard.Visibility != Visibility.Visible) return;
+            _lastSentenceTranslation = null;
             SentenceLoadingRow.Visibility = Visibility.Collapsed;
             SentenceTransText.Text = $"{L10n.T("翻译失败：")}{CompanionClient.FormatErrorMessage(ex)}";
             SentenceTransText.Visibility = Visibility.Visible;
@@ -2553,17 +2558,14 @@ public sealed partial class ReaderPaneView
 
     private void CopySentenceTrans_Click(object sender, RoutedEventArgs e)
     {
-        string trans = (SentenceTransText.Text ?? "").Trim();
         if (SentenceLoadingRow.Visibility == Visibility.Visible
-            || string.IsNullOrEmpty(trans)
-            || trans.StartsWith(L10n.T("翻译失败"))
-            || trans.StartsWith(L10n.T("尚未配置")))
+            || string.IsNullOrEmpty(_lastSentenceTranslation))
         {
             ShowReaderAlert("译文尚未就绪");
             return;
         }
         var dp = new DataPackage();
-        dp.SetText(trans);
+        dp.SetText(_lastSentenceTranslation);
         Clipboard.SetContent(dp);
         CopySentenceTransBtn.Content = L10n.T("已拷贝");
         ShowReaderAlert("已拷贝译文");

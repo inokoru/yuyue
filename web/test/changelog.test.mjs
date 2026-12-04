@@ -353,22 +353,6 @@ function matchesSelector(el, selector) {
   const groups = String(selector).split(',').map((s) => s.trim()).filter(Boolean);
   return groups.some((group) => {
     const parts = group.split(/\s+/).map(parseSimpleSelector);
-    // descendant combinator from left to right against the ancestor chain ending at el
-    function matchFrom(node, index) {
-      if (!node) return false;
-      if (index === parts.length - 1) return matchesSimple(node, parts[index]);
-      if (!matchesSimple(node, parts[index])) return false;
-      // descendants
-      let found = false;
-      function down(n) {
-        n.children.forEach((c) => {
-          if (matchFrom(c, index + 1)) found = true;
-          else down(c);
-        });
-      }
-      down(node);
-      return found;
-    }
     // For a single simple selector, just test el.
     if (parts.length === 1) return matchesSimple(el, parts[0]);
     // For descendant, el must match the last part and have ancestors matching earlier parts

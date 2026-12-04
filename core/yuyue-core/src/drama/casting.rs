@@ -335,14 +335,6 @@ mod tests {
     }
 
     #[test]
-    fn gender_comes_only_from_structured_cast() {
-        let mut c = DramaCharacter::named(9, "鳳姐", false);
-        assert_eq!(guess_gender(&c, &[]), CharacterGender::Unknown);
-        c.gender = CharacterGender::F;
-        assert_eq!(guess_gender(&c, &[]), CharacterGender::F);
-    }
-
-    #[test]
     fn a_voice_of_ones_own_only_when_the_sex_is_sure() {
         let chars = vec![ch(1, CharacterGender::Unknown, 30), ch(2, CharacterGender::F, 20)];
         let v = |id: &str, g: CharacterGender| VoiceInfo { id: id.into(), langs: vec!["zh-CN".into()], gender: g, age: CharacterAge::Unknown, tags: vec![], embedding: vec![], acts: false, narrator_ok: true, loudness_lufs: -20.0 };

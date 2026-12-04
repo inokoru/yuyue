@@ -128,36 +128,15 @@ extension BookSummary {
     }
 }
 
-/// The icon in front of a collection: the one the user picked, or one guessed from the name.
+/// The icon in front of a collection: the one the user picked, or the default book icon.
 enum CollectionIcon {
     static let fallback = "books.vertical"
 
     static func symbol(for collection: BookCollection) -> String {
-        collection.icon ?? guess(for: collection.name) ?? fallback
+        collection.icon ?? fallback
     }
 
-    private static let guesses: [([String], String)] = [
-        (["睡", "夜", "晚", "sleep", "night", "bed"], "moon"),
-        (["科幻", "宇宙", "星", "sci-fi", "space", "star"], "sparkle"),
-        (["听", "通勤", "路上", "listen", "commute", "audio"], "headphones"),
-        (["英文", "原著", "外文", "日文", "english"], "globe"),
-        (["周末", "咖啡", "闲", "weekend", "coffee"], "cup.and.saucer"),
-        (["推理", "悬疑", "侦探", "mystery", "detective", "crime"], "key"),
-        (["诗", "词", "poem", "poetry"], "quote.opening"),
-        (["孩子", "儿童", "童", "kid", "child"], "sun.max"),
-        (["重读", "再读", "reread"], "arrow.trianglehead.2.clockwise"),
-        (["top", "榜", "最爱", "喜欢", "favorite", "love"], "heart"),
-        (["历史", "史", "history"], "clock"),
-        (["科普", "科学", "science"], "eye"),
-        (["写", "作家", "writer", "writing"], "pencil"),
-    ]
-
-    static func guess(for name: String) -> String? {
-        let name = name.lowercased()
-        return guesses.first { keys, _ in keys.contains { name.contains($0) } }?.1
-    }
-
-    /// 换图标: the same icons a name can bring, each with what it's for.
+    /// 换图标: explicit icon choices offered in the picker.
     static let choices: [(symbol: String, name: String)] = [
         (fallback, String(localized: "书")),
         ("moon", String(localized: "睡前")),

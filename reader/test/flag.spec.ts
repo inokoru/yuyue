@@ -1,6 +1,6 @@
 // 有声书 (yy.setFlag): an amber line beside the paragraphs of a stretch the recording doesn't
 // line up with, without moving the text.
-import { test, expect, open, SCREENS } from './util';
+import { test, expect, open } from './util';
 
 test('setFlag marks the paragraphs holding the sentences, and moves nothing', async ({ page }) => {
   await open(page, 'beiying/s/0.html');
@@ -31,7 +31,6 @@ test('setFlag marks the paragraphs holding the sentences, and moves nothing', as
     return left;
   });
   expect(narrow).toBeGreaterThanOrEqual(2);
-  await page.screenshot({ path: `${SCREENS}/flag.png` });
   await page.evaluate(() => (window as any).yy.setFlag(null));
   expect(await page.locator('.yy-flag').count()).toBe(0);
   // The chapter heading too.
@@ -41,7 +40,6 @@ test('setFlag marks the paragraphs holding the sentences, and moves nothing', as
     return el ? el.tagName + ' ' + getComputedStyle(el, '::before').width + ' ' + getComputedStyle(el, '::before').backgroundColor : null;
   });
   expect(heading).toContain('2.5px');
-  await page.screenshot({ path: `${SCREENS}/flag-heading.png` });
 });
 
 test('paragraphs and setTranslations support Chinese paragraphs and custom lang attribute', async ({ page }) => {

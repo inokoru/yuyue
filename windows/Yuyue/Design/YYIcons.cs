@@ -258,26 +258,10 @@ public static class YYIcons
     ];
 
     /// <summary>
-    /// Ported 1:1 from <c>Shelf.swift (CollectionIcon.symbol)</c>: infers a semantic glyph from collection name.
+    /// Returns the user's explicit collection icon or the default shelf icon.
     /// </summary>
     public static string CollectionIconName(string name, string? customIcon = null)
     {
-        if (!string.IsNullOrWhiteSpace(customIcon)) return customIcon;
-        string n = name.ToLowerInvariant();
-        if (n.Contains('睡') || n.Contains('夜') || n.Contains('晚') || n.Contains("sleep") || n.Contains("night") || n.Contains("bed")) return "moon";
-        if (n.Contains("科幻") || n.Contains("宇宙") || n.Contains('星') || n.Contains("sci-fi") || n.Contains("space") || n.Contains("star")) return "sparkle";
-        if (n.Contains('听') || n.Contains("通勤") || n.Contains("路上") || n.Contains("有声") || n.Contains("listen") || n.Contains("commute") || n.Contains("audio")) return "headphones";
-        if (n.Contains("英文") || n.Contains("原著") || n.Contains("外文") || n.Contains("日文") || n.Contains("english")) return "globe";
-        if (n.Contains("周末") || n.Contains("咖啡") || n.Contains('闲') || n.Contains("weekend") || n.Contains("coffee")) return "cup.and.saucer";
-        if (n.Contains("推理") || n.Contains("悬疑") || n.Contains("侦探") || n.Contains("mystery") || n.Contains("detective") || n.Contains("crime")) return "key";
-        if (n.Contains('诗') || n.Contains('词') || n.Contains("poem") || n.Contains("poetry")) return "quote.opening";
-        if (n.Contains("孩子") || n.Contains("儿童") || n.Contains('童') || n.Contains("kid") || n.Contains("child")) return "sun.max";
-        if (n.Contains("重读") || n.Contains("再读") || n.Contains("reread")) return "arrow.trianglehead.2.clockwise";
-        if (n.Contains("top") || n.Contains('榜') || n.Contains("最爱") || n.Contains("喜欢") || n.Contains("favorite") || n.Contains("love")) return "heart";
-        if (n.Contains("历史") || n.Contains('史') || n.Contains("history")) return "clock";
-        if (n.Contains("科普") || n.Contains("科学") || n.Contains("science")) return "eye";
-        if (n.Contains('写') || n.Contains("作家") || n.Contains("随笔") || n.Contains("writer") || n.Contains("writing")) return "pencil";
-        if (n.Contains("文学") || n.Contains("经典")) return "book";
-        return "books.vertical";
+        return !string.IsNullOrWhiteSpace(customIcon) ? customIcon : "books.vertical";
     }
 }
