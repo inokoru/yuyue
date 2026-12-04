@@ -254,6 +254,7 @@ struct MacRemoteCanvasView: View {
     @State private var searchTemplate: String?
     @State private var query = ""
     @State private var searching = false
+    @State private var hoveredChipID: String?
     @State private var problem: String?
     @State private var downloadError: String?
     @State private var loading = false
@@ -359,7 +360,8 @@ struct MacRemoteCanvasView: View {
                     .lineLimit(1)
                     .padding(.leading, headerInset)
 
-                Text(source.line)
+                let badgeText = (source.url.host() == source.name) ? (source.kind == .opds ? "OPDS" : "WebDAV") : source.line
+                Text(badgeText)
                     .font(.yy(size: 11, weight: .medium))
                     .foregroundStyle(YYColor.t3)
                     .lineLimit(1)
@@ -524,34 +526,40 @@ struct MacRemoteCanvasView: View {
     private var chipBar: some View {
         HStack(spacing: 12) {
             ScrollView(.horizontal) {
-                HStack(spacing: 7) {
+                HStack(spacing: 2) {
                     ForEach(chips) { c in
                         let on = chip?.id == c.id
+                        let hovered = hoveredChipID == c.id
                         Button {
                             withAnimation(YYMotion.layout) { chip = c }
                             Task { await openChip(c) }
                         } label: {
                             Text(c.title)
                                 .font(.yy(size: 11.5, weight: on ? .semibold : .regular))
-                                .foregroundStyle(on ? tint.onBlack : YYColor.t2)
+                                .foregroundStyle(on ? YYColor.t1 : (hovered ? YYColor.t1 : YYColor.t2))
                                 .padding(.horizontal, 12)
-                                .frame(height: 28)
+                                .frame(height: 24)
                                 .background {
                                     if on {
                                         Capsule()
-                                            .fill(tint.black)
-                                            .matchedGeometryEffect(id: "opdsChip", in: chipSelection)
-                                    } else {
-                                        Capsule()
                                             .fill(YYColor.card)
-                                            .overlay(Capsule().strokeBorder(YYColor.line, lineWidth: 0.5))
+                                            .shadow(color: .black.opacity(scheme == .dark || eink ? 0 : 0.06), radius: 1.5, y: 1)
+                                            .matchedGeometryEffect(id: "opdsChip", in: chipSelection)
                                     }
                                 }
                                 .contentShape(.capsule)
                         }
                         .buttonStyle(.plain)
+                        .onHover { inside in
+                            hoveredChipID = inside ? c.id : (hoveredChipID == c.id ? nil : hoveredChipID)
+                        }
+                        .animation(YYMotion.quick, value: hovered)
                     }
                 }
+                .padding(2)
+                .frame(height: 28)
+                .background(YYColor.inset, in: .capsule)
+                .animation(YYMotion.layout, value: chip?.id)
                 .padding(.vertical, 2)
             }
             .scrollIndicators(.never)
