@@ -566,7 +566,7 @@
                 Visibility="Collapsed"
                 HorizontalAlignment="Right"
                 VerticalAlignment="Stretch"
-                Width="352"
+                Width="392"
                 Margin="0,10,10,10"
                 CornerRadius="8"
                 BorderThickness="1.5"
@@ -595,7 +595,7 @@
                 HorizontalAlignment="Left"
                 VerticalAlignment="Top"
                 Width="404"
-                Height="590">
+                Height="600">
                 <Border
                     x:Name="CompanionFloatCard"
                     CornerRadius="10"

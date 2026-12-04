@@ -37,6 +37,7 @@ public sealed class PaneSplitter : Grid
 
     public event Action<double>? DragDelta;
     public event Action? DragCompleted;
+    public event Action? ResetDoubleTapped;
 
     public PaneSplitter()
     {
@@ -73,6 +74,11 @@ public sealed class PaneSplitter : Grid
         PointerMoved += OnPointerMoved;
         PointerReleased += OnPointerReleased;
         PointerCanceled += OnPointerReleased;
+        DoubleTapped += (_, e) =>
+        {
+            ResetDoubleTapped?.Invoke();
+            e.Handled = true;
+        };
     }
 
     private void ApplyHairlineVisual()

@@ -75,7 +75,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     private bool _rightPaneOpen;
     private string _rightPaneTab = "notes"; // notes | companion | cast
-    private double _rightPaneWidth = 328;
+    private double _rightPaneWidth = CompanionDeckGeometry.DefaultSidebarWidth;
     private readonly HashSet<string> _expandedNoteIds = new();
 
     // Book Companion Floating / Sidebar display mode, drag-dock, and 8-direction resize state
@@ -270,11 +270,21 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         };
         RightSplitter.DragDelta += dx =>
         {
-            _rightPaneWidth = CompanionDeckGeometry.ClampSidebarWidth(_rightPaneWidth - dx, WorkspaceGrid.ActualWidth);
+            double currentW = RightPaneCol.Width.Value > 0 ? RightPaneCol.Width.Value : _rightPaneWidth;
+            _rightPaneWidth = CompanionDeckGeometry.ClampSidebarWidth(currentW - dx, WorkspaceGrid.ActualWidth);
             RightPaneCol.Width = new GridLength(_rightPaneWidth);
         };
         RightSplitter.DragCompleted += () =>
         {
+            _library.Prefs.ReaderPanelWidth = _rightPaneWidth;
+            _library.SavePrefs();
+            PushGeometryToReader();
+        };
+        RightSplitter.ResetDoubleTapped += () =>
+        {
+            double defaultW = _rightPaneTab == "companion" ? CompanionDeckGeometry.DefaultSidebarWidth : 320;
+            _rightPaneWidth = CompanionDeckGeometry.ClampSidebarWidth(defaultW, WorkspaceGrid.ActualWidth);
+            RightPaneCol.Width = new GridLength(_rightPaneWidth);
             _library.Prefs.ReaderPanelWidth = _rightPaneWidth;
             _library.SavePrefs();
             PushGeometryToReader();
@@ -814,12 +824,23 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         e.Handled = true;
     }
 
+    private double EffectiveRightPaneWidth() =>
+        WorkspaceGrid.ActualWidth > 1
+            ? CompanionDeckGeometry.ClampSidebarWidth(_rightPaneWidth, WorkspaceGrid.ActualWidth)
+            : Math.Clamp(_rightPaneWidth, CompanionDeckGeometry.MinSidebarWidth, CompanionDeckGeometry.MaxSidebarWidth);
+
     private void WorkspaceGrid_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (IsCompanionFloatingActive)
         {
             EnsureCompanionFloatRect();
             ApplyCompanionFloatGeometry();
+        }
+        else if (_rightPaneOpen)
+        {
+            double clampedW = EffectiveRightPaneWidth();
+            if (Math.Abs(RightPaneCol.Width.Value - clampedW) > 0.5)
+                RightPaneCol.Width = new GridLength(clampedW);
         }
     }
 
@@ -935,7 +956,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
         RightPaneHost.Visibility = rightDockedVisible ? Visibility.Visible : Visibility.Collapsed;
         RightSplitter.Visibility = rightDockedVisible ? Visibility.Visible : Visibility.Collapsed;
-        RightPaneCol.Width = rightDockedVisible ? new GridLength(_rightPaneWidth) : new GridLength(0);
+        RightPaneCol.Width = rightDockedVisible ? new GridLength(EffectiveRightPaneWidth()) : new GridLength(0);
         RightSplitterCol.Width = rightDockedVisible ? new GridLength(6) : new GridLength(0);
 
         CompanionFloatHost.Visibility = companionFloating ? Visibility.Visible : Visibility.Collapsed;

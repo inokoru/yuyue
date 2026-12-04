@@ -515,26 +515,38 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         Assert.Equal("floating", CompanionDeckGeometry.ModeKey(CompanionDisplayMode.Floating));
         Assert.Equal("sidebar", CompanionDeckGeometry.ModeKey(CompanionDisplayMode.Sidebar));
 
-        Assert.Equal(260, CompanionDeckGeometry.ClampSidebarWidth(120, 1200));
-        Assert.Equal(520, CompanionDeckGeometry.ClampSidebarWidth(900, 1000)); // 52% cap
+        Assert.Equal(CompanionDeckGeometry.MinSidebarWidth, CompanionDeckGeometry.ClampSidebarWidth(120, 1200)); // 320 min
+        Assert.Equal(640, CompanionDeckGeometry.ClampSidebarWidth(900, 1000)); // stageWidth - 360 (macOS parity)
+        Assert.Equal(CompanionDeckGeometry.MaxSidebarWidth, CompanionDeckGeometry.ClampSidebarWidth(900, 1200)); // 680 cap
+        Assert.Equal(CompanionDeckGeometry.MinSidebarWidth, CompanionDeckGeometry.ClampSidebarWidth(500, 600)); // narrow floor
 
         var defRect = CompanionDeckGeometry.DefaultFloatingRect(1280, 800);
-        Assert.InRange(defRect.Width, CompanionDeckGeometry.MinWidth, CompanionDeckGeometry.MaxWidth);
+        Assert.InRange(defRect.Width, CompanionDeckGeometry.MinWidth, CompanionDeckGeometry.MaxFloatingWidthForStage(1280));
         Assert.InRange(defRect.Height, CompanionDeckGeometry.MinHeight, 800 - CompanionDeckGeometry.EdgeMargin * 2);
         Assert.True(defRect.X >= CompanionDeckGeometry.EdgeMargin);
         Assert.True(defRect.Right <= 1280 - CompanionDeckGeometry.EdgeMargin);
 
+        // Floating width has no artificial 620px cap — expands up to container width minus margins (macOS parity)
+        var wideFloat = CompanionDeckGeometry.ClampFloatingRect(new CompanionRect(10, 20, 2000, 600), 1280, 800);
+        Assert.Equal(1280 - CompanionDeckGeometry.EdgeMargin * 2, wideFloat.Width);
+
         var start = new CompanionRect(400, 100, 400, 500);
 
-        // West resize keeps right edge anchored
+        // West resize keeps right edge anchored and can grow past 620px all the way to left margin
         var west = CompanionDeckGeometry.ApplyResize(start, CompanionResizeEdge.West, -60, 0, 1280, 800);
         Assert.Equal(start.Right, west.Right);
         Assert.Equal(460, west.Width);
+        var westWide = CompanionDeckGeometry.ApplyResize(start, CompanionResizeEdge.West, -500, 0, 1280, 800);
+        Assert.Equal(CompanionDeckGeometry.EdgeMargin, westWide.X);
+        Assert.Equal(start.Right - CompanionDeckGeometry.EdgeMargin, westWide.Width);
 
-        // East resize keeps left edge anchored
+        // East resize keeps left edge anchored and can grow past 620px all the way to right margin
         var east = CompanionDeckGeometry.ApplyResize(start, CompanionResizeEdge.East, 50, 0, 1280, 800);
         Assert.Equal(start.X, east.X);
         Assert.Equal(450, east.Width);
+        var eastWide = CompanionDeckGeometry.ApplyResize(start, CompanionResizeEdge.East, 600, 0, 1280, 800);
+        Assert.Equal(1280 - CompanionDeckGeometry.EdgeMargin, eastWide.Right);
+        Assert.Equal(1280 - CompanionDeckGeometry.EdgeMargin - start.X, eastWide.Width);
 
         // NorthWest resize keeps bottom-right anchored
         var nw = CompanionDeckGeometry.ApplyResize(start, CompanionResizeEdge.NorthWest, 40, 30, 1280, 800);
@@ -543,7 +555,7 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         Assert.Equal(360, nw.Width);
         Assert.Equal(470, nw.Height);
 
-        // SouthEast resize clamps to min dimensions when dragged far negative
+        // SouthEast resize clamps to min dimensions (340 x 400) when dragged far negative
         var seMin = CompanionDeckGeometry.ApplyResize(start, CompanionResizeEdge.SouthEast, -500, -500, 1280, 800);
         Assert.Equal(start.X, seMin.X);
         Assert.Equal(start.Y, seMin.Y);
@@ -555,6 +567,49 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         Assert.True(CompanionDeckGeometry.ShouldArmRightEdgeDock(1250, 1280));
         Assert.False(CompanionDeckGeometry.ShouldUndockOnDrag(3, 3));
         Assert.True(CompanionDeckGeometry.ShouldUndockOnDrag(6, 0));
+    }
+
+    [Fact]
+    public void CompanionStudioService_CoverageSummariesEqual_ComparesArrayFieldsByValue()
+    {
+        static ReadCoverageSummary MakeSummary(uint coveredSections = 2, uint endSentence = 8, bool whole = false) =>
+            new(
+                Revision: new TextRevision("book-1", 1, "abc123"),
+                Generation: "gen-1",
+                HasReadableText: true,
+                WholeBookPref: whole,
+                ScopeLabel: "仅限已读",
+                Sections:
+                [
+                    new ReadSectionCoverage(
+                        Section: 0,
+                        Label: "第一章",
+                        Spans: [new TextSpan(0, new TextPoint(0, 0), new TextPoint(endSentence, 0))],
+                        Full: true,
+                        CharCount: 1200),
+                ],
+                TotalSections: 10,
+                CoveredSections: coveredSections,
+                NeedsLegacyConfirm: false,
+                LegacyBreakpoint: null,
+                LegacyFraction: null,
+                HasConflict: false,
+                ConflictBranches:
+                [
+                    new CoverageBranchSummary("gen-1", "dev-a", "Win", "仅限已读", coveredSections, 1200, 1700000000),
+                ]);
+
+        var first = MakeSummary();
+        var second = MakeSummary();
+
+        // Default C# record equality returns false because Sections & ConflictBranches are distinct arrays
+        Assert.NotEqual(first, second);
+        Assert.True(CompanionStudioService.CoverageSummariesEqual(first, second));
+        Assert.True(CompanionStudioService.CoverageSummariesEqual(null, null));
+        Assert.False(CompanionStudioService.CoverageSummariesEqual(first, null));
+        Assert.False(CompanionStudioService.CoverageSummariesEqual(first, MakeSummary(coveredSections: 3)));
+        Assert.False(CompanionStudioService.CoverageSummariesEqual(first, MakeSummary(endSentence: 9)));
+        Assert.False(CompanionStudioService.CoverageSummariesEqual(first, MakeSummary(whole: true)));
     }
 
     [Fact]

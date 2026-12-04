@@ -45,15 +45,15 @@ public readonly record struct CompanionRect(double X, double Y, double Width, do
 /// </summary>
 public static class CompanionDeckGeometry
 {
-    public const double MinWidth = 300;
-    public const double MaxWidth = 620;
-    public const double MinSidebarWidth = 260;
-    public const double MaxSidebarWidth = 540;
-    public const double MinHeight = 360;
+    public const double MinWidth = 340;
+    public const double MinHeight = 400;
+    public const double MinSidebarWidth = 320;
+    public const double MaxSidebarWidth = 680;
+    public const double MinReaderWidthWhenDocked = 360;
     public const double DefaultFloatWidth = 404;
-    public const double DefaultFloatHeight = 590;
-    public const double DefaultSidebarWidth = 360;
-    public const double EdgeMargin = 12;
+    public const double DefaultFloatHeight = 600;
+    public const double DefaultSidebarWidth = 392;
+    public const double EdgeMargin = 10;
     public const double DockThreshold = 42;
     public const double UndockDragThreshold = 6;
 
@@ -65,9 +65,20 @@ public static class CompanionDeckGeometry
     public static string ModeKey(CompanionDisplayMode mode) =>
         mode == CompanionDisplayMode.Floating ? "floating" : "sidebar";
 
+    public static double MaxSidebarWidthForStage(double stageWidth) =>
+        stageWidth > 0
+            ? Math.Max(MinSidebarWidth, Math.Min(MaxSidebarWidth, stageWidth - MinReaderWidthWhenDocked))
+            : MaxSidebarWidth;
+
+    public static double MaxFloatingWidthForStage(double stageWidth)
+    {
+        double safeStageW = Math.Max(MinWidth + EdgeMargin * 2, stageWidth);
+        return Math.Max(MinWidth, safeStageW - EdgeMargin * 2);
+    }
+
     public static double ClampSidebarWidth(double width, double stageWidth)
     {
-        double maxForStage = stageWidth > 0 ? Math.Max(MinSidebarWidth, Math.Min(MaxSidebarWidth, stageWidth * 0.52)) : MaxSidebarWidth;
+        double maxForStage = MaxSidebarWidthForStage(stageWidth);
         return Math.Clamp(Math.Round(width), MinSidebarWidth, maxForStage);
     }
 
@@ -76,7 +87,7 @@ public static class CompanionDeckGeometry
         double safeStageW = Math.Max(MinWidth + EdgeMargin * 2, stageWidth);
         double safeStageH = Math.Max(MinHeight + EdgeMargin * 2, stageHeight);
 
-        double maxW = Math.Max(MinWidth, Math.Min(MaxWidth, safeStageW - EdgeMargin * 2));
+        double maxW = Math.Max(MinWidth, safeStageW - EdgeMargin * 2);
         double maxH = Math.Max(MinHeight, safeStageH - EdgeMargin * 2);
 
         double w = Math.Clamp(Math.Round(rect.Width), MinWidth, maxW);
@@ -117,7 +128,7 @@ public static class CompanionDeckGeometry
     {
         double safeStageW = Math.Max(MinWidth + EdgeMargin * 2, stageWidth);
         double safeStageH = Math.Max(MinHeight + EdgeMargin * 2, stageHeight);
-        double maxW = Math.Max(MinWidth, Math.Min(MaxWidth, safeStageW - EdgeMargin * 2));
+        double maxW = Math.Max(MinWidth, safeStageW - EdgeMargin * 2);
         double maxH = Math.Max(MinHeight, safeStageH - EdgeMargin * 2);
 
         double left = start.X;

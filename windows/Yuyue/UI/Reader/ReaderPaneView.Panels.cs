@@ -88,6 +88,8 @@ public sealed partial class ReaderPaneView
     private ReadCoverageSummary? _companionCoverageSummary;
     private int _coverageRefreshEpoch;
     private bool _coverageRefreshInFlight;
+    private int _openCompanionFlyoutCount;
+    private bool _pendingCompanionRerender;
     private CompanionClient.CompanionSource? _companionPreviewSource;
     private bool _companionStrictTextOnly;
     private bool _companionBusy;
@@ -221,10 +223,15 @@ public sealed partial class ReaderPaneView
             {
                 if (_disposed || _coverageRefreshEpoch != epoch) return;
                 _coverageRefreshInFlight = false;
-                bool changed = !Equals(_companionCoverageSummary, loaded);
+                bool changed = !CompanionStudioService.CoverageSummariesEqual(_companionCoverageSummary, loaded);
                 _companionCoverageSummary = loaded;
                 if (changed && _rightPaneOpen && _rightPaneTab == "companion")
-                    RenderRightPane();
+                {
+                    if (_openCompanionFlyoutCount > 0)
+                        _pendingCompanionRerender = true;
+                    else
+                        RenderRightPane();
+                }
             });
         });
     }
@@ -1042,9 +1049,46 @@ public sealed partial class ReaderPaneView
         if (_leftPaneOpen && _leftPaneTab == "search") _selectSearchHit?.Invoke(index);
     }
 
+    private void ShowCompanionFlyout(Flyout flyout, FrameworkElement anchor, bool rerenderOnCloseIfNeeded = false)
+    {
+        if (rerenderOnCloseIfNeeded)
+            _pendingCompanionRerender = true;
+        bool counted = false;
+        flyout.Closed += (_, _) =>
+        {
+            if (counted)
+            {
+                counted = false;
+                _openCompanionFlyoutCount = Math.Max(0, _openCompanionFlyoutCount - 1);
+            }
+            if (_openCompanionFlyoutCount == 0 && _pendingCompanionRerender)
+            {
+                _pendingCompanionRerender = false;
+                if (!_disposed && _rightPaneOpen && _rightPaneTab == "companion")
+                    RenderRightPane();
+            }
+        };
+        try
+        {
+            _openCompanionFlyoutCount++;
+            counted = true;
+            flyout.ShowAt(anchor);
+        }
+        catch
+        {
+            if (counted)
+            {
+                counted = false;
+                _openCompanionFlyoutCount = Math.Max(0, _openCompanionFlyoutCount - 1);
+            }
+            throw;
+        }
+    }
+
     // ---------- 右侧停靠栏：本书笔记 / AI 书伴 / 演播 ----------
     private void RenderRightPane()
     {
+        _pendingCompanionRerender = false;
         bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
 
         if (IsCompanionFloatingActive)
@@ -1847,11 +1891,8 @@ public sealed partial class ReaderPaneView
             foreach (var cp in CompanionPromptsHelper.GetItems(_library.Prefs))
                 if (!string.IsNullOrWhiteSpace(cp.Prompt) && seenQuick.Add(cp.Prompt))
                     quickPrompts.Add((cp.DisplayTitle, cp.Prompt, cp.DisplayTitle));
-            foreach (var builtin in new[] { "前面发生了什么？", "这一章讲了什么？", "目前出场的几个主要人物是什么关系？" })
-                if (seenQuick.Add(builtin))
-                    quickPrompts.Add((L10n.T(builtin), L10n.T(builtin), null));
 
-            foreach (var qp in quickPrompts.Take(6))
+            foreach (var qp in quickPrompts)
             {
                 var qpCap = qp;
                 var qGrid = new Grid { ColumnSpacing = 8 };
@@ -3326,7 +3367,7 @@ public sealed partial class ReaderPaneView
                 }
 
                 matchedMentionBooks.Add(bookCap);
-                bool alreadyAdded = _companionContextBookIds.Contains(bookCap.Id, StringComparison.Ordinal);
+                bool alreadyAdded = _companionContextBookIds.Contains(bookCap.Id, StringComparer.Ordinal);
                 int pct = (int)Math.Round(Math.Clamp(bookCap.Progress, 0f, 1f) * 100);
                 string metaLine = string.Join(" · ", new[]
                 {
@@ -3849,7 +3890,7 @@ public sealed partial class ReaderPaneView
             FlyoutPresenterStyle = (Style)Application.Current.Resources["YYFloatFlyoutPresenterStyle"],
             Content = host,
         };
-        flyoutRef.ShowAt(anchor);
+        ShowCompanionFlyout(flyoutRef, anchor);
     }
 
     private void ShowCompanionMoreFlyout(FrameworkElement anchor, bool dark)
@@ -3919,7 +3960,7 @@ public sealed partial class ReaderPaneView
             FlyoutPresenterStyle = (Style)Application.Current.Resources["YYFloatFlyoutPresenterStyle"],
             Content = host,
         };
-        flyoutRef.ShowAt(anchor);
+        ShowCompanionFlyout(flyoutRef, anchor);
     }
 
     private void ShowCompanionScopeFlyout(FrameworkElement anchor, bool dark)
@@ -3927,8 +3968,15 @@ public sealed partial class ReaderPaneView
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
         Color amber = CompanionAmberColor(dark);
-        RefreshCompanionCoverageSummary();
+        var prevSummary = _companionCoverageSummary;
+        try
+        {
+            var loaded = _library.Core.ReadCoverageSummary(_bookId, CompanionUiLang());
+            ApplyCompanionCoverageSummary(loaded);
+        }
+        catch { }
         var summary = _companionCoverageSummary;
+        bool summaryChanged = !CompanionStudioService.CoverageSummariesEqual(prevSummary, summary);
         Flyout? flyoutRef = null;
 
         var host = new StackPanel
@@ -4186,7 +4234,7 @@ public sealed partial class ReaderPaneView
             FlyoutPresenterStyle = (Style)Application.Current.Resources["YYFloatFlyoutPresenterStyle"],
             Content = host,
         };
-        flyoutRef.ShowAt(anchor);
+        ShowCompanionFlyout(flyoutRef, anchor, rerenderOnCloseIfNeeded: summaryChanged);
     }
 
     private CompanionAnchor? ConsumePendingQuoteAnchor()
@@ -4398,7 +4446,7 @@ public sealed partial class ReaderPaneView
             FlyoutPresenterStyle = (Style)Application.Current.Resources["YYFloatFlyoutPresenterStyle"],
             Content = new ScrollViewer { MaxHeight = 380, Content = host },
         };
-        flyoutRef.ShowAt(anchor);
+        ShowCompanionFlyout(flyoutRef, anchor);
     }
 
     private async Task ExecuteCompanionInputAsync(string rawInput, FrameworkElement modelAnchor, bool dark)

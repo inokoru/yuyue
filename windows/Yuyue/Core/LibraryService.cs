@@ -199,7 +199,7 @@ public sealed class DevicePrefs
     public Dictionary<string, string> CompanionEndpointToolCaps { get; set; } = new();
     public string CompanionDisplayMode { get; set; } = "sidebar"; // sidebar | floating
     public double CompanionFloatWidth { get; set; } = 404.0;
-    public double CompanionFloatHeight { get; set; } = 590.0;
+    public double CompanionFloatHeight { get; set; } = 600.0;
     public double? CompanionFloatX { get; set; }
     public double? CompanionFloatY { get; set; }
 
