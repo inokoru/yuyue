@@ -141,6 +141,9 @@ public sealed partial class SettingsView : UserControl, ITabContent
     private Button? _liveVoiceBtn;
     private Button? _liveVoiceCancelBtn;
     private FluentSettingsCard? _storageModelsCard;
+    private WindowsFontPicker.FontTilesCardHandle? _fontTilesCard;
+    private string? _readingPreviewFontId;
+    private bool _readingPreviewFontReady;
 
     private static readonly (string? Group, string Id, string Title, string Subtitle, string Icon)[] NavSpec =
     [
@@ -179,12 +182,47 @@ public sealed partial class SettingsView : UserControl, ITabContent
     private void OnFontShelfChanged()
     {
         if (_disposed) return;
-        _uiQueue.TryEnqueue(() =>
+        _uiQueue.TryEnqueue(() => RefreshActiveFontCard());
+    }
+
+    private void RefreshActiveFontCard(bool forcePreviewRefresh = false)
+    {
+        if (_disposed || _activePage is not ("reading" or "appearance") || !string.IsNullOrWhiteSpace(_searchQuery))
+            return;
+
+        if (_fontTilesCard is null)
         {
-            if (_disposed || _activePage is not ("reading" or "appearance")) return;
             RenderActivePage();
             L10n.ApplyTree(PageBodyStack);
-        });
+            return;
+        }
+
+        if (_activePage == "appearance")
+        {
+            string activeUiFont = string.IsNullOrWhiteSpace(_library.Prefs.UiFont)
+                ? UiTypography.DefaultFontId
+                : _library.Prefs.UiFont.Trim();
+            _fontTilesCard.Refresh(activeUiFont);
+            return;
+        }
+
+        bool dark = ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var rs = _library.GetReaderSettings();
+        var activeRes = PaperAppearance.Resolve(_library, rs);
+        string activeReadingFont = FontShelfService.ResolveReaderFontId(rs, activeRes.Preset);
+        _fontTilesCard.Refresh(activeReadingFont);
+
+        bool readyNow = _library.Fonts.IsReady(activeReadingFont);
+        if (forcePreviewRefresh
+            || !string.Equals(_readingPreviewFontId, activeReadingFont, StringComparison.OrdinalIgnoreCase)
+            || _readingPreviewFontReady != readyNow)
+        {
+            _readingPreviewFontId = activeReadingFont;
+            _readingPreviewFontReady = readyNow;
+            RenderPaperLivePreview(dark);
+            UiTypography.ApplyTree(InspectorStack);
+            L10n.ApplyTree(InspectorStack);
+        }
     }
 
     private void BroadcastAppearanceInPlace()
@@ -222,6 +260,8 @@ public sealed partial class SettingsView : UserControl, ITabContent
 
         if (uiReset)
             App.CurrentApp.BroadcastAppearanceChanged();
+        else if (_activePage is "appearance" or "reading" && _fontTilesCard is not null && string.IsNullOrWhiteSpace(_searchQuery))
+            RefreshActiveFontCard(forcePreviewRefresh: true);
         else
             RenderActivePage();
     }
@@ -385,6 +425,9 @@ public sealed partial class SettingsView : UserControl, ITabContent
         _liveVoiceBtn = null;
         _liveVoiceCancelBtn = null;
         _storageModelsCard = null;
+        _fontTilesCard = null;
+        _readingPreviewFontId = null;
+        _readingPreviewFontReady = false;
         PageBodyStack.Children.Clear();
 
         if (!string.IsNullOrWhiteSpace(_searchQuery))

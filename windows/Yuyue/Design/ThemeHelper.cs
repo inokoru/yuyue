@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Composition.SystemBackdrops;
@@ -332,28 +333,81 @@ public static class ThemeHelper
         return Path.Combine(AppContext.BaseDirectory, "Assets", ico ? "AppIcon.ico" : "AppIcon.png");
     }
 
+    [ThreadStatic]
+    private static Dictionary<(string Path, int DecodeW, int DecodeH), BitmapImage>? s_assetBitmapCache;
+
+    private static readonly ConditionalWeakTable<Window, AppliedWindowIconState> s_appliedWindowIcons = new();
+
+    private sealed class AppliedWindowIconState
+    {
+        public string? Path;
+    }
+
+    internal static bool ShouldApplyWindowIcon(string? appliedPath, string? nextPath) =>
+        !string.IsNullOrWhiteSpace(nextPath)
+        && !string.Equals(appliedPath, nextPath, StringComparison.OrdinalIgnoreCase);
+
+    public static bool ApplyWindowIcon(Window window, string? iconId, bool dark)
+    {
+        var appWindow = window.AppWindow;
+        if (appWindow is null) return false;
+        try
+        {
+            string iconPath = ResolveAppIconAssetPath(iconId, dark, ico: true);
+            if (!File.Exists(iconPath)) return false;
+            var state = s_appliedWindowIcons.GetOrCreateValue(window);
+            if (!ShouldApplyWindowIcon(state.Path, iconPath)) return false;
+            appWindow.SetIcon(iconPath);
+            state.Path = iconPath;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static BitmapImage? GetCachedAssetBitmap(string path, int decodeWidth = 0, int decodeHeight = 0)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        try
+        {
+            string fullPath = Path.GetFullPath(path);
+            var key = (fullPath, decodeWidth, decodeHeight);
+            s_assetBitmapCache ??= new Dictionary<(string Path, int DecodeW, int DecodeH), BitmapImage>();
+            if (s_assetBitmapCache.TryGetValue(key, out var cached))
+                return cached;
+
+            var bmp = new BitmapImage();
+            if (decodeWidth > 0) bmp.DecodePixelWidth = decodeWidth;
+            if (decodeHeight > 0) bmp.DecodePixelHeight = decodeHeight;
+            var cacheRef = s_assetBitmapCache;
+            bmp.ImageFailed += (_, _) => cacheRef.Remove(key);
+            bmp.UriSource = new Uri(fullPath);
+            s_assetBitmapCache[key] = bmp;
+            return bmp;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static Image? CreateAppIconPreviewImage(string? iconId, bool dark, double size = 36)
     {
         string path = ResolveAppIconAssetPath(iconId, dark, ico: false);
-        if (!File.Exists(path)) return null;
-        try
+        int decodePx = (int)Math.Ceiling(size * 2);
+        var bmp = GetCachedAssetBitmap(path, decodePx, decodePx);
+        if (bmp is null) return null;
+        return new Image
         {
-            var bmp = new BitmapImage(new Uri(path))
-            {
-                DecodePixelWidth = (int)Math.Ceiling(size * 2),
-                DecodePixelHeight = (int)Math.Ceiling(size * 2),
-            };
-            return new Image
-            {
-                Source = bmp,
-                Width = size,
-                Height = size,
-                Stretch = Stretch.UniformToFill,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-        }
-        catch { return null; }
+            Source = bmp,
+            Width = size,
+            Height = size,
+            Stretch = Stretch.UniformToFill,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
     }
 
     public static string? ResolveBrandLogoAssetPath(string? brandId, bool dark)
@@ -374,24 +428,18 @@ public static class ThemeHelper
     {
         string? path = ResolveBrandLogoAssetPath(brandId, dark);
         if (string.IsNullOrEmpty(path)) return null;
-        try
+        int decodePx = (int)Math.Ceiling(size * 2);
+        var bmp = GetCachedAssetBitmap(path, decodePx, decodePx);
+        if (bmp is null) return null;
+        return new Image
         {
-            var bmp = new BitmapImage(new Uri(path))
-            {
-                DecodePixelWidth = (int)Math.Ceiling(size * 2),
-                DecodePixelHeight = (int)Math.Ceiling(size * 2),
-            };
-            return new Image
-            {
-                Source = bmp,
-                Width = size,
-                Height = size,
-                Stretch = Stretch.Uniform,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-        }
-        catch { return null; }
+            Source = bmp,
+            Width = size,
+            Height = size,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
     }
 
     /// <summary>
@@ -414,30 +462,24 @@ public static class ThemeHelper
         {
             string? path = ResolveBrandLogoAssetPath(id, dark: false);
             if (string.IsNullOrEmpty(path)) return null;
-            try
+            int decodePx = (int)Math.Ceiling(size * 3);
+            var bmp = GetCachedAssetBitmap(path, decodePx, decodePx);
+            if (bmp is null) return null;
+            return new Border
             {
-                var bmp = new BitmapImage(new Uri(path))
+                Width = size,
+                Height = size,
+                CornerRadius = new CornerRadius(radius),
+                BorderThickness = new Thickness(1),
+                BorderBrush = Brush(borderColor),
+                Background = new ImageBrush
                 {
-                    DecodePixelWidth = (int)Math.Ceiling(size * 3),
-                    DecodePixelHeight = (int)Math.Ceiling(size * 3),
-                };
-                return new Border
-                {
-                    Width = size,
-                    Height = size,
-                    CornerRadius = new CornerRadius(radius),
-                    BorderThickness = new Thickness(1),
-                    BorderBrush = Brush(borderColor),
-                    Background = new ImageBrush
-                    {
-                        ImageSource = bmp,
-                        Stretch = Stretch.UniformToFill,
-                    },
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                };
-            }
-            catch { return null; }
+                    ImageSource = bmp,
+                    Stretch = Stretch.UniformToFill,
+                },
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
         }
 
         var inner = CreateBrandLogoImage(id, dark: false, size: Math.Round(size * 0.62));
@@ -468,13 +510,8 @@ public static class ThemeHelper
         var appWindow = window.AppWindow;
         if (appWindow is null) return;
 
-        try
-        {
-            string iconId = App.CurrentApp?.Library?.Prefs.AppIconId ?? DefaultAppIconId;
-            string iconPath = ResolveAppIconAssetPath(iconId, dark, ico: true);
-            if (File.Exists(iconPath)) appWindow.SetIcon(iconPath);
-        }
-        catch { }
+        string iconId = App.CurrentApp?.Library?.Prefs.AppIconId ?? DefaultAppIconId;
+        ApplyWindowIcon(window, iconId, dark);
 
         if (!AppWindowTitleBar.IsCustomizationSupported()) return;
 

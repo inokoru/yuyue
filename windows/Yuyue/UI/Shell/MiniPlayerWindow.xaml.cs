@@ -65,11 +65,10 @@ public sealed partial class MiniPlayerWindow : Window
                 (int)Math.Round(368 * scale),
                 (int)Math.Round(132 * scale)));
 
-            string iconPath = ThemeHelper.ResolveAppIconAssetPath(
+            ThemeHelper.ApplyWindowIcon(
+                this,
                 _library.Prefs.AppIconId,
-                ThemeHelper.IsDark(_library.Prefs.ToElementTheme()),
-                ico: true);
-            if (File.Exists(iconPath)) appWindow.SetIcon(iconPath);
+                ThemeHelper.IsDark(_library.Prefs.ToElementTheme()));
         }
         catch { }
     }
@@ -127,6 +126,7 @@ public sealed partial class MiniPlayerWindow : Window
         bool dark = ThemeHelper.IsDark(theme);
         ThemeHelper.ApplyControlThemeResources(RootGrid.Resources, dark, _library.Prefs.Tint);
         UiTypography.ApplyThemeFontResource(RootGrid.Resources);
+        ThemeHelper.ApplyWindowIcon(this, _library.Prefs.AppIconId, dark);
         L10n.ApplyTree(RootGrid);
 
         var p = ThemeHelper.Palette(dark);

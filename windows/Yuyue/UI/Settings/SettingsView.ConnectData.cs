@@ -2330,8 +2330,8 @@ public sealed partial class SettingsView
             HorizontalAlignment = HorizontalAlignment.Left,
         };
         string brandMarkPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AboutBrandMark.png");
-        if (File.Exists(brandMarkPath))
-            brandMark.Source = new BitmapImage(new Uri(brandMarkPath));
+        if (ThemeHelper.GetCachedAssetBitmap(brandMarkPath) is { } brandBmp)
+            brandMark.Source = brandBmp;
         leftTop.Children.Add(brandMark);
 
         leftTop.Children.Add(new TextBlock

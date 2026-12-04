@@ -154,7 +154,9 @@ public sealed partial class SettingsView
         }
 
         string activeReadingFont = FontShelfService.ResolveReaderFontId(rs, activeRes.Preset);
-        PageBodyStack.Children.Add(WindowsFontPicker.BuildFontTilesCard(
+        _readingPreviewFontId = activeReadingFont;
+        _readingPreviewFontReady = _library.Fonts.IsReady(activeReadingFont);
+        _fontTilesCard = WindowsFontPicker.BuildFontTilesCardHandle(
             _ownerWindow,
             _library,
             () => RootGrid.XamlRoot,
@@ -176,7 +178,7 @@ public sealed partial class SettingsView
                     _ = _library.Fonts.DownloadPackAsync(pack.Id);
                     _ownerWindow.ShowToast($"正在下载开源字体：{pack.Name}…");
                 }
-                RenderActivePage();
+                RefreshActiveFontCard(forcePreviewRefresh: true);
             },
             onRemoveFromRow: faceId =>
             {
@@ -190,10 +192,11 @@ public sealed partial class SettingsView
                     _library.SaveReaderSettings(_library.Fonts.ApplyToReaderSettings(fb, cur));
                     BroadcastReaderSettingsWithoutSelfRefresh();
                 }
-                RenderActivePage();
+                RefreshActiveFontCard(forcePreviewRefresh: true);
             },
             onDeleteFont: DeleteFontAndFallback,
-            onRefreshPage: () => RenderActivePage()));
+            onRefreshPage: () => RefreshActiveFontCard(forcePreviewRefresh: true));
+        PageBodyStack.Children.Add(_fontTilesCard.Root);
 
         var szSlider = new Slider { Width = 180, Minimum = 12, Maximum = 32, StepFrequency = 1, Value = rs.FontSize };
         var szCard = new FluentSettingsCard("字号", $"{Math.Round(rs.FontSize)}", "sliders", szSlider, dark: dark);

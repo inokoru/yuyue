@@ -44,6 +44,348 @@ internal static class WindowsFontPicker
         FontGroup.Local,
     ];
 
+    internal readonly record struct FontTileVisualKey(
+        string FaceId,
+        bool Selected,
+        bool Ready,
+        bool Downloading,
+        string? Failure,
+        string? DownloadSize,
+        bool CanDelete,
+        string DisplayName);
+
+    internal static bool CanUpdateTileProgressInPlace(FontTileVisualKey previous, FontTileVisualKey next) =>
+        previous == next && next.Downloading && !next.Ready;
+
+    internal sealed class FontTilesCardHandle
+    {
+        private readonly MainWindow _ownerWindow;
+        private readonly LibraryService _library;
+        private readonly Func<XamlRoot?> _getXamlRoot;
+        private readonly bool _dark;
+        private readonly Action<string> _onChoose;
+        private readonly Action<string> _onRemoveFromRow;
+        private readonly Action<string> _onDeleteFont;
+        private readonly Action _onRefreshPage;
+        private readonly bool _isUiFont;
+        private readonly TextBlock _activeLabel;
+        private readonly Border _gridHost;
+
+        private string _activeId;
+        private Grid? _grid;
+        private int _columns;
+        private List<string> _renderedIds = [];
+        private readonly List<FontTileEntry> _entries = [];
+
+        public Border Root { get; }
+
+        internal FontTilesCardHandle(
+            MainWindow ownerWindow,
+            LibraryService library,
+            Func<XamlRoot?> getXamlRoot,
+            string title,
+            string description,
+            string selectedId,
+            bool dark,
+            Action<string> onChoose,
+            Action<string> onRemoveFromRow,
+            Action<string> onDeleteFont,
+            Action onRefreshPage,
+            bool isUiFont)
+        {
+            _ownerWindow = ownerWindow;
+            _library = library;
+            _getXamlRoot = getXamlRoot;
+            _dark = dark;
+            _onChoose = onChoose;
+            _onRemoveFromRow = onRemoveFromRow;
+            _onDeleteFont = onDeleteFont;
+            _onRefreshPage = onRefreshPage;
+            _isUiFont = isUiFont;
+            _activeId = NormalizeActiveId(selectedId);
+
+            var p = ThemeHelper.Palette(dark);
+
+            Root = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Background = ThemeHelper.Brush(dark ? Color.FromArgb(255, 36, 34, 32) : Colors.White),
+                BorderBrush = ThemeHelper.Brush(p.Line),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(16, 13, 16, 15),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+
+            var rootStack = new StackPanel { Spacing = 12 };
+
+            // Fluent card header (aligned with FluentSettingsCard 22px icon slot + header/desc + active label)
+            var header = new Grid { ColumnSpacing = 14 };
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var icon = YYIcons.Make("char-book", 17, ThemeHelper.Brush(p.T2));
+            icon.HorizontalAlignment = HorizontalAlignment.Center;
+            icon.VerticalAlignment = VerticalAlignment.Center;
+            header.Children.Add(icon);
+
+            var titleStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            titleStack.Children.Add(new TextBlock
+            {
+                Text = L10n.T(title),
+                FontSize = 13.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = ThemeHelper.Brush(p.T1),
+            });
+            if (!string.IsNullOrWhiteSpace(description))
+            {
+                titleStack.Children.Add(new TextBlock
+                {
+                    Text = L10n.T(description),
+                    FontSize = 11.5,
+                    Foreground = ThemeHelper.Brush(p.T2),
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
+            Grid.SetColumn(titleStack, 1);
+            header.Children.Add(titleStack);
+
+            _activeLabel = new TextBlock
+            {
+                Text = library.Fonts.GetDisplayName(_activeId),
+                FontSize = 11.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = ThemeHelper.Brush(p.T2),
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 160,
+            };
+            Grid.SetColumn(_activeLabel, 2);
+            header.Children.Add(_activeLabel);
+
+            rootStack.Children.Add(header);
+
+            _gridHost = new Border { HorizontalAlignment = HorizontalAlignment.Stretch };
+            rootStack.Children.Add(_gridHost);
+            Root.Child = rootStack;
+
+            RebuildGrid(ComputeTileIds(_activeId), applyTree: false);
+        }
+
+        private static string NormalizeActiveId(string? selectedId) =>
+            string.IsNullOrWhiteSpace(selectedId) ? "system" : selectedId.Trim();
+
+        private List<string> ComputeTileIds(string activeId)
+        {
+            var ids = new List<string>(_isUiFont ? FontShelfService.UiBuiltInIds : FontShelfService.BuiltInIds);
+            foreach (string rowId in _isUiFont ? FontShelfService.GetUiFontRowIds(_library.Prefs) : FontShelfService.GetFontRowIds(_library.Prefs))
+            {
+                if (!ids.Any(x => string.Equals(x, rowId, StringComparison.OrdinalIgnoreCase)))
+                    ids.Add(rowId);
+            }
+            if (!ids.Any(x => string.Equals(x, activeId, StringComparison.OrdinalIgnoreCase)))
+                ids.Add(activeId);
+            return ids;
+        }
+
+        private bool SameIdSequence(List<string> nextIds)
+        {
+            if (nextIds.Count != _renderedIds.Count) return false;
+            for (int i = 0; i < nextIds.Count; i++)
+            {
+                if (!string.Equals(nextIds[i], _renderedIds[i], StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+            return true;
+        }
+
+        private FontTileEntry CreateTileEntry(string faceId, FontTileVisualKey key)
+        {
+            bool builtIn = _isUiFont ? FontShelfService.IsUiBuiltIn(faceId) : FontShelfService.IsBuiltIn(faceId);
+            return BuildFontTile(
+                _library,
+                faceId,
+                key,
+                _dark,
+                onPick: () => _onChoose(faceId),
+                onRemove: builtIn ? null : () => _onRemoveFromRow(faceId),
+                onDelete: key.CanDelete ? () => _onDeleteFont(faceId) : null);
+        }
+
+        private void RebuildGrid(List<string> ids, bool applyTree)
+        {
+            int totalCells = ids.Count + 1; // +1 for 更多字体
+            int columns = _isUiFont ? Math.Min(5, totalCells) : 5;
+            int rowCount = (totalCells + columns - 1) / columns;
+
+            var grid = new Grid { ColumnSpacing = 8, RowSpacing = 8, HorizontalAlignment = HorizontalAlignment.Stretch };
+            for (int c = 0; c < columns; c++)
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            for (int r = 0; r < rowCount; r++)
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            _entries.Clear();
+            for (int i = 0; i < ids.Count; i++)
+            {
+                string faceId = ids[i];
+                bool selected = string.Equals(_activeId, faceId, StringComparison.OrdinalIgnoreCase);
+                var key = ComputeTileVisualKey(_library, faceId, selected);
+                var entry = CreateTileEntry(faceId, key);
+                Grid.SetColumn(entry.Element, i % columns);
+                Grid.SetRow(entry.Element, i / columns);
+                grid.Children.Add(entry.Element);
+                _entries.Add(entry);
+            }
+
+            int moreIdx = ids.Count;
+            var moreTile = BuildMoreFontsTile(_library, _dark, onOpen: () =>
+            {
+                _ = ShowFontBookDialogAsync(
+                    _ownerWindow,
+                    _library,
+                    _getXamlRoot,
+                    _activeId,
+                    _dark,
+                    onChoose: pickedId =>
+                    {
+                        bool added = _isUiFont
+                            ? FontShelfService.AddToUiFontRow(_library.Prefs, pickedId)
+                            : FontShelfService.AddToFontRow(_library.Prefs, pickedId);
+                        if (added) _library.SavePrefs();
+                        _onChoose(pickedId);
+                    },
+                    onDeleteFont: _onDeleteFont,
+                    onRefreshPage: _onRefreshPage,
+                    isUiFont: _isUiFont);
+            });
+            Grid.SetColumn(moreTile, moreIdx % columns);
+            Grid.SetRow(moreTile, moreIdx / columns);
+            grid.Children.Add(moreTile);
+
+            _grid = grid;
+            _columns = columns;
+            _renderedIds = ids;
+
+            if (_isUiFont)
+            {
+                // Keep Appearance tiles the same compact width (~94px) as Reading's 5-column inspector-narrowed card.
+                double targetWidth = columns * 94 + Math.Max(0, columns - 1) * 8;
+                var widthCap = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch };
+                widthCap.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = targetWidth });
+                widthCap.Children.Add(grid);
+                _gridHost.Child = widthCap;
+            }
+            else
+            {
+                _gridHost.Child = grid;
+            }
+
+            if (applyTree)
+            {
+                UiTypography.ApplyTree(_gridHost);
+                L10n.ApplyTree(_gridHost);
+            }
+        }
+
+        public void Refresh(string selectedId)
+        {
+            _activeId = NormalizeActiveId(selectedId);
+            _activeLabel.Text = _library.Fonts.GetDisplayName(_activeId);
+
+            var nextIds = ComputeTileIds(_activeId);
+            if (_grid is null || !SameIdSequence(nextIds))
+            {
+                RebuildGrid(nextIds, applyTree: true);
+                return;
+            }
+
+            for (int i = 0; i < nextIds.Count; i++)
+            {
+                string faceId = nextIds[i];
+                bool selected = string.Equals(_activeId, faceId, StringComparison.OrdinalIgnoreCase);
+                var nextKey = ComputeTileVisualKey(_library, faceId, selected);
+                var existing = _entries[i];
+
+                if (existing.Key == nextKey)
+                {
+                    if (CanUpdateTileProgressInPlace(existing.Key, nextKey))
+                        existing.UpdateProgress(_library.Fonts.GetProgress(faceId));
+                    continue;
+                }
+
+                var replacement = CreateTileEntry(faceId, nextKey);
+                Grid.SetColumn(replacement.Element, i % _columns);
+                Grid.SetRow(replacement.Element, i / _columns);
+                int childIdx = _grid.Children.IndexOf(existing.Element);
+                if (childIdx >= 0)
+                {
+                    _grid.Children.RemoveAt(childIdx);
+                    _grid.Children.Insert(childIdx, replacement.Element);
+                }
+                else
+                {
+                    _grid.Children.Add(replacement.Element);
+                }
+                _entries[i] = replacement;
+                UiTypography.ApplyTree(replacement.Element);
+                L10n.ApplyTree(replacement.Element);
+            }
+        }
+    }
+
+    private sealed class FontTileEntry
+    {
+        public required Border Element;
+        public required FontTileVisualKey Key;
+        public TextBlock? PctBadge;
+        public RectangleGeometry? InkClip;
+        public FrameworkElement? InkFillTarget;
+        public double Progress;
+
+        public void UpdateProgress(double progress)
+        {
+            double clamped = Math.Clamp(progress, 0.0, 1.0);
+            Progress = clamped;
+            if (PctBadge is not null)
+                PctBadge.Text = $"{(int)Math.Round(clamped * 100)}%";
+            if (InkClip is not null && InkFillTarget is { ActualWidth: > 0, ActualHeight: > 0 } target)
+                ApplyInkClip(InkClip, target.ActualWidth, target.ActualHeight, clamped);
+        }
+    }
+
+    /// <summary>
+    /// Builds a Fluent 2 Settings card containing a 5-column row of <c>永</c> font preview tiles
+    /// (built-in faces, pinned/chosen faces, and a fanned <c>更多字体</c> tile opening <c>字样册</c>),
+    /// returning a handle that supports flicker-free in-place updates during font downloads.
+    /// </summary>
+    public static FontTilesCardHandle BuildFontTilesCardHandle(
+        MainWindow ownerWindow,
+        LibraryService library,
+        Func<XamlRoot?> getXamlRoot,
+        string title,
+        string description,
+        string selectedId,
+        bool dark,
+        Action<string> onChoose,
+        Action<string> onRemoveFromRow,
+        Action<string> onDeleteFont,
+        Action onRefreshPage,
+        bool isUiFont = false) =>
+        new(
+            ownerWindow,
+            library,
+            getXamlRoot,
+            title,
+            description,
+            selectedId,
+            dark,
+            onChoose,
+            onRemoveFromRow,
+            onDeleteFont,
+            onRefreshPage,
+            isUiFont);
+
     /// <summary>
     /// Builds a Fluent 2 Settings card containing a 5-column row of <c>永</c> font preview tiles
     /// (built-in faces, pinned/chosen faces, and a fanned <c>更多字体</c> tile opening <c>字样册</c>).
@@ -60,149 +402,36 @@ internal static class WindowsFontPicker
         Action<string> onRemoveFromRow,
         Action<string> onDeleteFont,
         Action onRefreshPage,
-        bool isUiFont = false)
+        bool isUiFont = false) =>
+        BuildFontTilesCardHandle(
+            ownerWindow,
+            library,
+            getXamlRoot,
+            title,
+            description,
+            selectedId,
+            dark,
+            onChoose,
+            onRemoveFromRow,
+            onDeleteFont,
+            onRefreshPage,
+            isUiFont).Root;
+
+    internal static FontTileVisualKey ComputeTileVisualKey(LibraryService library, string faceId, bool selected)
     {
-        var p = ThemeHelper.Palette(dark);
-        string activeId = string.IsNullOrWhiteSpace(selectedId) ? "system" : selectedId.Trim();
-
-        var shell = new Border
-        {
-            CornerRadius = new CornerRadius(6),
-            Background = ThemeHelper.Brush(dark ? Color.FromArgb(255, 36, 34, 32) : Colors.White),
-            BorderBrush = ThemeHelper.Brush(p.Line),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(16, 13, 16, 15),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-        };
-
-        var rootStack = new StackPanel { Spacing = 12 };
-
-        // Fluent card header (aligned with FluentSettingsCard 22px icon slot + header/desc + active label)
-        var header = new Grid { ColumnSpacing = 14 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var icon = YYIcons.Make("char-book", 17, ThemeHelper.Brush(p.T2));
-        icon.HorizontalAlignment = HorizontalAlignment.Center;
-        icon.VerticalAlignment = VerticalAlignment.Center;
-        header.Children.Add(icon);
-
-        var titleStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        titleStack.Children.Add(new TextBlock
-        {
-            Text = L10n.T(title),
-            FontSize = 13.5,
-            FontWeight = FontWeights.Medium,
-            Foreground = ThemeHelper.Brush(p.T1),
-        });
-        if (!string.IsNullOrWhiteSpace(description))
-        {
-            titleStack.Children.Add(new TextBlock
-            {
-                Text = L10n.T(description),
-                FontSize = 11.5,
-                Foreground = ThemeHelper.Brush(p.T2),
-                TextWrapping = TextWrapping.Wrap,
-            });
-        }
-        Grid.SetColumn(titleStack, 1);
-        header.Children.Add(titleStack);
-
-        var activeLabel = new TextBlock
-        {
-            Text = library.Fonts.GetDisplayName(activeId),
-            FontSize = 11.5,
-            FontWeight = FontWeights.Medium,
-            Foreground = ThemeHelper.Brush(p.T2),
-            VerticalAlignment = VerticalAlignment.Center,
-            MaxLines = 1,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 160,
-        };
-        Grid.SetColumn(activeLabel, 2);
-        header.Children.Add(activeLabel);
-
-        rootStack.Children.Add(header);
-
-        // Tile list: built-in faces + pinned row + activeId (if not listed) + 更多字体
-        var ids = new List<string>(isUiFont ? FontShelfService.UiBuiltInIds : FontShelfService.BuiltInIds);
-        foreach (string rowId in isUiFont ? FontShelfService.GetUiFontRowIds(library.Prefs) : FontShelfService.GetFontRowIds(library.Prefs))
-        {
-            if (!ids.Any(x => string.Equals(x, rowId, StringComparison.OrdinalIgnoreCase)))
-                ids.Add(rowId);
-        }
-        if (!ids.Any(x => string.Equals(x, activeId, StringComparison.OrdinalIgnoreCase)))
-            ids.Add(activeId);
-
-        int totalCells = ids.Count + 1; // +1 for 更多字体
-        int columns = isUiFont ? Math.Min(5, totalCells) : 5;
-        int rowCount = (totalCells + columns - 1) / columns;
-
-        var grid = new Grid { ColumnSpacing = 8, RowSpacing = 8, HorizontalAlignment = HorizontalAlignment.Stretch };
-        for (int c = 0; c < columns; c++)
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (int r = 0; r < rowCount; r++)
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-        for (int i = 0; i < ids.Count; i++)
-        {
-            string faceId = ids[i];
-            bool selected = string.Equals(activeId, faceId, StringComparison.OrdinalIgnoreCase);
-            bool builtIn = isUiFont ? FontShelfService.IsUiBuiltIn(faceId) : FontShelfService.IsBuiltIn(faceId);
-            var tile = BuildFontTile(
-                library,
-                faceId,
-                selected,
-                dark,
-                onPick: () => onChoose(faceId),
-                onRemove: builtIn ? null : () => onRemoveFromRow(faceId),
-                onDelete: CanDeleteFont(library, faceId) ? () => onDeleteFont(faceId) : null);
-            Grid.SetColumn(tile, i % columns);
-            Grid.SetRow(tile, i / columns);
-            grid.Children.Add(tile);
-        }
-
-        int moreIdx = ids.Count;
-        var moreTile = BuildMoreFontsTile(library, dark, onOpen: () =>
-        {
-            _ = ShowFontBookDialogAsync(
-                ownerWindow,
-                library,
-                getXamlRoot,
-                activeId,
-                dark,
-                onChoose: pickedId =>
-                {
-                    bool added = isUiFont
-                        ? FontShelfService.AddToUiFontRow(library.Prefs, pickedId)
-                        : FontShelfService.AddToFontRow(library.Prefs, pickedId);
-                    if (added) library.SavePrefs();
-                    onChoose(pickedId);
-                },
-                onDeleteFont: onDeleteFont,
-                onRefreshPage: onRefreshPage,
-                isUiFont: isUiFont);
-        });
-        Grid.SetColumn(moreTile, moreIdx % columns);
-        Grid.SetRow(moreTile, moreIdx / columns);
-        grid.Children.Add(moreTile);
-
-        if (isUiFont)
-        {
-            // Keep Appearance tiles the same compact width (~94px) as Reading's 5-column inspector-narrowed card.
-            double targetWidth = columns * 94 + Math.Max(0, columns - 1) * 8;
-            var widthCap = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch };
-            widthCap.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = targetWidth });
-            widthCap.Children.Add(grid);
-            rootStack.Children.Add(widthCap);
-        }
-        else
-        {
-            rootStack.Children.Add(grid);
-        }
-        shell.Child = rootStack;
-        return shell;
+        bool ready = library.Fonts.IsReady(faceId);
+        bool downloading = library.Fonts.IsDownloading(faceId);
+        string? failure = !downloading ? library.Fonts.GetFailure(faceId) : null;
+        string? dlSize = !downloading && failure is null ? library.Fonts.GetDownloadSizeLabel(faceId) : null;
+        return new FontTileVisualKey(
+            FaceId: faceId,
+            Selected: selected,
+            Ready: ready,
+            Downloading: downloading,
+            Failure: failure,
+            DownloadSize: dlSize,
+            CanDelete: CanDeleteFont(library, faceId),
+            DisplayName: library.Fonts.GetDisplayName(faceId));
     }
 
     private static bool CanDeleteFont(LibraryService library, string id)
@@ -212,10 +441,17 @@ internal static class WindowsFontPicker
         return library.Fonts.FindPack(id) is not null && library.Fonts.IsPackInstalled(id);
     }
 
-    private static Border BuildFontTile(
+    private static void ApplyInkClip(RectangleGeometry clip, double width, double height, double progress)
+    {
+        double clamped = Math.Clamp(progress, 0.0, 1.0);
+        double fillH = height * clamped;
+        clip.Rect = new Rect(0, Math.Max(0, height - fillH), width, fillH);
+    }
+
+    private static FontTileEntry BuildFontTile(
         LibraryService library,
         string faceId,
-        bool selected,
+        FontTileVisualKey key,
         bool dark,
         Action onPick,
         Action? onRemove,
@@ -223,11 +459,12 @@ internal static class WindowsFontPicker
     {
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(library.Prefs.Tint, dark);
-        bool ready = library.Fonts.IsReady(faceId);
-        bool downloading = library.Fonts.IsDownloading(faceId);
+        bool selected = key.Selected;
+        bool ready = key.Ready;
+        bool downloading = key.Downloading;
         double progress = downloading ? library.Fonts.GetProgress(faceId) : 0.0;
-        string? failure = !downloading ? library.Fonts.GetFailure(faceId) : null;
-        string? dlSize = !downloading && failure is null ? library.Fonts.GetDownloadSizeLabel(faceId) : null;
+        string? failure = key.Failure;
+        string? dlSize = key.DownloadSize;
 
         Color normalBg = dark ? Color.FromArgb(255, 42, 40, 38) : Color.FromArgb(255, 252, 251, 249);
         Color hoverBg = dark ? Color.FromArgb(255, 50, 47, 44) : Color.FromArgb(255, 245, 242, 236);
@@ -243,6 +480,13 @@ internal static class WindowsFontPicker
             Padding = new Thickness(6, 11, 6, 9),
             MinHeight = 76,
             HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+
+        var entry = new FontTileEntry
+        {
+            Element = tile,
+            Key = key,
+            Progress = Math.Clamp(progress, 0.0, 1.0),
         };
 
         var overlayGrid = new Grid();
@@ -268,6 +512,7 @@ internal static class WindowsFontPicker
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
             });
+            entry.PctBadge = pctBadge;
             cancelBadgeBtn = new Button
             {
                 Width = 17,
@@ -329,11 +574,11 @@ internal static class WindowsFontPicker
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        contentStack.Children.Add(BuildInkGlyph(library, faceId, glyphSize: 24, boxHeight: 30, dark: dark));
+        contentStack.Children.Add(BuildInkGlyph(library, faceId, ready, downloading, entry, glyphSize: 24, boxHeight: 30, dark: dark));
 
         var nameTb = L10n.Skip(new TextBlock
         {
-            Text = library.Fonts.GetDisplayName(faceId),
+            Text = key.DisplayName,
             FontSize = 11.5,
             FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal,
             Foreground = ThemeHelper.Brush(selected ? p.T1 : p.T2),
@@ -404,18 +649,24 @@ internal static class WindowsFontPicker
         }
 
         string tip = failure is not null
-            ? $"{library.Fonts.GetDisplayName(faceId)} · {failure}"
-            : library.Fonts.GetDisplayName(faceId);
+            ? $"{key.DisplayName} · {failure}"
+            : key.DisplayName;
         ToolTipService.SetToolTip(tile, tip);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tile, library.Fonts.GetDisplayName(faceId));
-        return tile;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tile, key.DisplayName);
+        return entry;
     }
 
-    private static Grid BuildInkGlyph(LibraryService library, string faceId, double glyphSize, double boxHeight, bool dark)
+    private static Grid BuildInkGlyph(
+        LibraryService library,
+        string faceId,
+        bool ready,
+        bool downloading,
+        FontTileEntry entry,
+        double glyphSize,
+        double boxHeight,
+        bool dark)
     {
         var p = ThemeHelper.Palette(dark);
-        bool ready = library.Fonts.IsReady(faceId);
-        double progress = library.Fonts.IsDownloading(faceId) ? library.Fonts.GetProgress(faceId) : 0.0;
         var faceFont = new FontFamily(library.Fonts.ResolveDisplayFontSource(faceId));
 
         var host = UiTypography.PreserveAll(new Grid
@@ -449,7 +700,7 @@ internal static class WindowsFontPicker
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             }));
-            if (progress > 0.0)
+            if (downloading || entry.Progress > 0.0)
             {
                 var inkClip = new RectangleGeometry();
                 var fillTb = L10n.Skip(new TextBlock
@@ -462,14 +713,9 @@ internal static class WindowsFontPicker
                     VerticalAlignment = VerticalAlignment.Center,
                     Clip = inkClip,
                 });
-                double capturedProg = Math.Clamp(progress, 0.0, 1.0);
-                fillTb.SizeChanged += (_, args) =>
-                {
-                    double w = args.NewSize.Width;
-                    double h = args.NewSize.Height;
-                    double fillH = h * capturedProg;
-                    inkClip.Rect = new Rect(0, Math.Max(0, h - fillH), w, fillH);
-                };
+                entry.InkClip = inkClip;
+                entry.InkFillTarget = fillTb;
+                fillTb.SizeChanged += (_, args) => ApplyInkClip(inkClip, args.NewSize.Width, args.NewSize.Height, entry.Progress);
                 host.Children.Add(fillTb);
             }
         }
@@ -944,9 +1190,23 @@ internal static class WindowsFontPicker
             UiTypography.ApplyTree(groupsStack);
         }
 
+        var downloadingRings = new Dictionary<string, ProgressRing>(StringComparer.OrdinalIgnoreCase);
+        List<(string Id, bool Ready, bool Downloading, string? Failure)> listStateSnapshot = [];
+
+        List<(string Id, bool Ready, bool Downloading, string? Failure)> CaptureListStateSnapshot() =>
+            AllIds()
+                .Select(id =>
+                {
+                    bool dl = library.Fonts.IsDownloading(id);
+                    return (id, library.Fonts.IsReady(id), dl, dl ? null : library.Fonts.GetFailure(id));
+                })
+                .ToList();
+
         void RebuildList()
         {
             listStack.Children.Clear();
+            downloadingRings.Clear();
+            listStateSnapshot = CaptureListStateSnapshot();
             var inRow = new HashSet<string>(
                 isUiFont ? FontShelfService.GetUiFontRowIds(library.Prefs) : FontShelfService.GetFontRowIds(library.Prefs),
                 StringComparer.OrdinalIgnoreCase);
@@ -1013,7 +1273,7 @@ internal static class WindowsFontPicker
                     FrameworkElement? statusEl = null;
                     if (downloading)
                     {
-                        statusEl = new ProgressRing
+                        var ring = new ProgressRing
                         {
                             IsActive = true,
                             IsIndeterminate = false,
@@ -1025,6 +1285,8 @@ internal static class WindowsFontPicker
                             Foreground = ThemeHelper.Brush(tc.Accent),
                             VerticalAlignment = VerticalAlignment.Center,
                         };
+                        downloadingRings[capId] = ring;
+                        statusEl = ring;
                     }
                     else if ((inRow.Contains(capId) || (isUiFont ? FontShelfService.IsUiBuiltIn(capId) : FontShelfService.IsBuiltIn(capId))) && ready)
                     {
@@ -1288,6 +1550,14 @@ internal static class WindowsFontPicker
             uiQueue.TryEnqueue(() =>
             {
                 if (closed) return;
+                var nextSnapshot = CaptureListStateSnapshot();
+                if (nextSnapshot.SequenceEqual(listStateSnapshot))
+                {
+                    foreach (var (id, ring) in downloadingRings)
+                        ring.Value = library.Fonts.GetProgress(id);
+                    UpdatePrimaryButton();
+                    return;
+                }
                 RebuildGroups();
                 RebuildList();
                 if (library.Fonts.IsReady(pickedId) != pickedReady)

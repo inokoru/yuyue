@@ -149,4 +149,43 @@ public sealed class Win11RebuildTests : IDisposable
         Assert.Equal(["notoserif"], FontShelfService.GetFontRowIds(reloaded.Prefs));
         Assert.Equal(["serif"], FontShelfService.GetUiFontRowIds(reloaded.Prefs));
     }
+
+    [Fact]
+    public void ThemeHelper_ShouldApplyWindowIcon_DeduplicatesUnchangedPaths()
+    {
+        Assert.False(ThemeHelper.ShouldApplyWindowIcon(null, null));
+        Assert.False(ThemeHelper.ShouldApplyWindowIcon(null, ""));
+        Assert.True(ThemeHelper.ShouldApplyWindowIcon(null, @"C:\App\Assets\AppIcons\fish-light.ico"));
+        Assert.False(ThemeHelper.ShouldApplyWindowIcon(
+            @"C:\App\Assets\AppIcons\fish-light.ico",
+            @"c:\app\assets\appicons\fish-light.ico"));
+        Assert.True(ThemeHelper.ShouldApplyWindowIcon(
+            @"C:\App\Assets\AppIcons\fish-light.ico",
+            @"C:\App\Assets\AppIcons\fish-dark.ico"));
+        Assert.True(ThemeHelper.ShouldApplyWindowIcon(
+            @"C:\App\Assets\AppIcons\fish-light.ico",
+            @"C:\App\Assets\AppIcons\sage-light.ico"));
+    }
+
+    [Fact]
+    public void WindowsFontPicker_CanUpdateTileProgressInPlace_OnlyWhenDownloadStateStable()
+    {
+        var downloading = new WindowsFontPicker.FontTileVisualKey(
+            FaceId: "hanrounded",
+            Selected: true,
+            Ready: false,
+            Downloading: true,
+            Failure: null,
+            DownloadSize: null,
+            CanDelete: false,
+            DisplayName: "资源圆体");
+
+        Assert.True(WindowsFontPicker.CanUpdateTileProgressInPlace(downloading, downloading));
+        Assert.False(WindowsFontPicker.CanUpdateTileProgressInPlace(downloading, downloading with { Selected = false }));
+        Assert.False(WindowsFontPicker.CanUpdateTileProgressInPlace(downloading, downloading with { Ready = true, Downloading = false, CanDelete = true }));
+        Assert.False(WindowsFontPicker.CanUpdateTileProgressInPlace(downloading, downloading with { Downloading = false, Failure = "没下载下来" }));
+        Assert.False(WindowsFontPicker.CanUpdateTileProgressInPlace(
+            downloading with { Ready = true, Downloading = false },
+            downloading with { Ready = true, Downloading = false }));
+    }
 }

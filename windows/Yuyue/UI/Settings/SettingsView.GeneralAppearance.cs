@@ -372,7 +372,7 @@ public sealed partial class SettingsView
         string activeUiFont = string.IsNullOrWhiteSpace(_library.Prefs.UiFont)
             ? UiTypography.DefaultFontId
             : _library.Prefs.UiFont.Trim();
-        PageBodyStack.Children.Add(WindowsFontPicker.BuildFontTilesCard(
+        _fontTilesCard = WindowsFontPicker.BuildFontTilesCardHandle(
             _ownerWindow,
             _library,
             () => RootGrid.XamlRoot,
@@ -391,7 +391,8 @@ public sealed partial class SettingsView
                     _ = _library.Fonts.DownloadPackAsync(pack.Id);
                     _ownerWindow.ShowToast($"正在下载开源字体：{pack.Name}…");
                 }
-                App.CurrentApp.BroadcastAppearanceChanged();
+                BroadcastAppearanceInPlace();
+                RefreshActiveFontCard();
             },
             onRemoveFromRow: faceId =>
             {
@@ -399,12 +400,13 @@ public sealed partial class SettingsView
                 bool wasActive = string.Equals(_library.Prefs.UiFont, faceId, StringComparison.OrdinalIgnoreCase);
                 if (wasActive) _library.Prefs.UiFont = UiTypography.DefaultFontId;
                 _library.SavePrefs();
-                if (wasActive) App.CurrentApp.BroadcastAppearanceChanged();
-                else RenderActivePage();
+                if (wasActive) BroadcastAppearanceInPlace();
+                RefreshActiveFontCard();
             },
             onDeleteFont: DeleteFontAndFallback,
-            onRefreshPage: () => RenderActivePage(),
-            isUiFont: true));
+            onRefreshPage: () => RefreshActiveFontCard(),
+            isUiFont: true);
+        PageBodyStack.Children.Add(_fontTilesCard.Root);
 
         int curStopIndex = UiTypography.StopIndex(_library.Prefs.UiTextScale);
         var scaleRow = BuildFluentTextSizeSlider(
