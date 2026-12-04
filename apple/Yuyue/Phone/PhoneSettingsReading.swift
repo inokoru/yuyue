@@ -593,7 +593,7 @@ struct PhoneReading: View {
                     YYRow(title: String(localized: "点击翻页")) {
                         YYSegments(
                             items: TapTurnZone.allCases.map { ($0, $0.title) },
-                            selection: Binding(get: { TapTurnZone.of(tapTurnZoneRaw) }, set: { tapTurnZoneRaw = $0.rawValue }),
+                            selection: Binding(get: { TapTurnZone.of(tapTurnZoneRaw) }, set: { PageTurnPrefs.setTapZone($0) }),
                             small: true
                         )
                         .fixedSize()

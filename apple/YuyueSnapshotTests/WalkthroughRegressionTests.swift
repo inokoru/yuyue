@@ -898,7 +898,7 @@ struct WalkthroughRegressionTests {
         #expect(zhEdge.contains { $0.voiceID == "zh-HK-HiuMaanNeural" })
     }
 
-    @Test func `TapTurnZone routes horizontal vertical and combined page turn regions`() {
+    @MainActor @Test func `TapTurnZone routes horizontal vertical and combined page turn regions`() {
         #expect(TapTurnZone.of(nil) == .horizontal)
         #expect(TapTurnZone.of("vertical") == .vertical)
         #expect(TapTurnZone.of("both") == .both)
@@ -916,6 +916,16 @@ struct WalkthroughRegressionTests {
         #expect(TapTurnZone.both.action(x: 500, y: 200, width: 1000, height: 2000) == .prev)
         #expect(TapTurnZone.both.action(x: 500, y: 1800, width: 1000, height: 2000) == .next)
         #expect(TapTurnZone.both.action(x: 500, y: 1000, width: 1000, height: 2000) == .menu)
+
+        let suite = "yuyue.tapTurnZone.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: PageTurnPrefs.tapHintShownKey)
+        PageTurnPrefs.setTapZone(.horizontal, defaults: defaults)
+        #expect(defaults.bool(forKey: PageTurnPrefs.tapHintShownKey) == true)
+        PageTurnPrefs.setTapZone(.vertical, defaults: defaults)
+        #expect(defaults.string(forKey: PageTurnPrefs.tapZoneKey) == TapTurnZone.vertical.rawValue)
+        #expect(defaults.bool(forKey: PageTurnPrefs.tapHintShownKey) == false)
     }
 
     @Test func `Fish Audio v1/tts endpoint normalization, model discovery, and cache isolation`() {

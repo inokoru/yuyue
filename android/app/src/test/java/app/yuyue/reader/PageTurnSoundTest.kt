@@ -145,5 +145,10 @@ class PageTurnSoundTest {
         // Degenerate viewport stays safe.
         assertEquals(TapTurnAction.MENU, TapTurnZone.VERTICAL.action(500.0, 100.0, w, 0.0))
         assertEquals(TapTurnAction.MENU, TapTurnZone.HORIZONTAL.action(100.0, 100.0, 0.0, h))
+
+        // Switching tap-turn zone resets the tap-zone guide; re-selecting the same zone does not.
+        assertTrue(PageTurnPrefs.shouldResetTapHint(TapTurnZone.HORIZONTAL, TapTurnZone.VERTICAL))
+        assertTrue(PageTurnPrefs.shouldResetTapHint(TapTurnZone.VERTICAL, TapTurnZone.BOTH))
+        assertEquals(false, PageTurnPrefs.shouldResetTapHint(TapTurnZone.VERTICAL, TapTurnZone.VERTICAL))
     }
 }

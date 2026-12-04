@@ -270,7 +270,7 @@ struct TypesetCard: View {
                 row(String(localized: "点击翻页")) {
                     Segments(
                         items: TapTurnZone.allCases.map { ($0, $0.title) },
-                        selection: Binding(get: { TapTurnZone.of(tapTurnZoneRaw) }, set: { tapTurnZoneRaw = $0.rawValue }),
+                        selection: Binding(get: { TapTurnZone.of(tapTurnZoneRaw) }, set: { PageTurnPrefs.setTapZone($0) }),
                         small: true
                     ) { _, t in Text(t) }
                         .frame(width: 170)

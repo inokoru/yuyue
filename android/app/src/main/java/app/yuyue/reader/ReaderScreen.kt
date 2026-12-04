@@ -359,7 +359,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
             // loop between Chromium's hardware layer and Haze's GraphicsLayer recording.
             Box(Modifier.fillMaxSize().padding(start = stepStartPad, end = stepEndPad)) {
                 AndroidView({ model.pager.also { (it.parent as? android.view.ViewGroup)?.removeView(it) } }, Modifier.fillMaxSize())
-                PageTapHint(model, paper)
+                PageTapHint(model, paper, blocked = chromeBusy || popupOpen)
             }
             Chrome(
                 model = model,
@@ -2072,22 +2072,32 @@ private fun StepGuideBulletRow(bold: String, note: String, paper: YYPaper, accen
     }
 }
 
-/** 第一次进阅读器: faint tap zones — 上一页, 菜单, 下一页 — over the page the first time
- *  a book is opened, gone after three seconds and never shown again. */
+/** 第一次进阅读器或切换点击翻页区域后: faint tap zones — 上一页, 菜单, 下一页 — over the page,
+ *  gone after three seconds until the tap-zone setting changes again. */
 @Composable
-private fun PageTapHint(model: ReaderModel, paper: YYPaper) {
+private fun PageTapHint(model: ReaderModel, paper: YYPaper, blocked: Boolean) {
     var shown by remember { mutableStateOf(false) }
+    var displayToken by remember { mutableIntStateOf(0) }
     val tapZoneRaw by app.yuyue.design.rememberPref(PageTurnPrefs.TAP_ZONE_KEY, TapTurnZone.HORIZONTAL.key)
+    val tapHintShown by app.yuyue.design.rememberPref(PageTurnPrefs.TAP_HINT_SHOWN_KEY, false)
     val tapZone = TapTurnZone.of(tapZoneRaw)
-    LaunchedEffect(Unit) {
-        if (Prefs.bool("reader.tapHintShown", false) || model.settings.mode != uniffi.yuyue_core.LayoutMode.PAGINATED) return@LaunchedEffect
-        Prefs.set("reader.tapHintShown", true)
+    val paginated = model.settings.mode == uniffi.yuyue_core.LayoutMode.PAGINATED
+    LaunchedEffect(tapHintShown, paginated, blocked) {
+        if (tapHintShown || blocked || !paginated) return@LaunchedEffect
+        Prefs.set(PageTurnPrefs.TAP_HINT_SHOWN_KEY, true)
+        displayToken++
+    }
+    LaunchedEffect(displayToken) {
+        if (displayToken == 0) return@LaunchedEffect
         shown = true
-        kotlinx.coroutines.delay(3000)
-        shown = false
+        try {
+            kotlinx.coroutines.delay(3000)
+        } finally {
+            shown = false
+        }
     }
     androidx.compose.animation.AnimatedVisibility(
-        shown,
+        shown && paginated,
         enter = androidx.compose.animation.fadeIn(YYMotion.standard()),
         exit = androidx.compose.animation.fadeOut(YYMotion.exit()),
     ) {

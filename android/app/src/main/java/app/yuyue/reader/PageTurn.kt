@@ -274,6 +274,7 @@ class CustomSoundException(val kind: Kind) : Exception(kind.name) {
 object PageTurnPrefs {
     const val KEY = "reader.pageTurn"
     const val TAP_ZONE_KEY = "reader.tapTurnZone"
+    const val TAP_HINT_SHOWN_KEY = "reader.tapHintShown"
     const val SOUND_KEY = "reader.pageTurnSound"
     const val SOUND_STYLE_KEY = "reader.pageTurnSoundStyle"
     const val SOUND_VOLUME_KEY = "reader.pageTurnSoundVolume"
@@ -288,6 +289,17 @@ object PageTurnPrefs {
 
     val tapZone: TapTurnZone
         get() = if (Prefs.isReady) TapTurnZone.of(Prefs.string(TAP_ZONE_KEY, TapTurnZone.HORIZONTAL.key)) else TapTurnZone.HORIZONTAL
+
+    internal fun shouldResetTapHint(previous: TapTurnZone, next: TapTurnZone): Boolean = previous != next
+
+    fun setTapZone(zone: TapTurnZone) {
+        if (!Prefs.isReady) return
+        val resetHint = shouldResetTapHint(tapZone, zone)
+        Prefs.set(TAP_ZONE_KEY, zone.key)
+        if (resetHint) {
+            Prefs.set(TAP_HINT_SHOWN_KEY, false)
+        }
+    }
 
     val sound: Boolean
         get() = Prefs.isReady && Prefs.bool(SOUND_KEY, false)

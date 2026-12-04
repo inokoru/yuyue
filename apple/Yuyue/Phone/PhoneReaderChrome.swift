@@ -26,6 +26,7 @@ enum ReaderBrightness {
 struct PhoneReaderChrome: View {
     @Bindable var model: ReaderModel
     let close: () -> Void
+    var onChromeBusyChange: (Bool) -> Void = { _ in }
     @State private var listenShown = false
     @State private var readyVoicePickerShown = false
     @State private var pickedReadyVoiceID: String?
@@ -204,6 +205,9 @@ struct PhoneReaderChrome: View {
             guard model.player?.skippedHead != nil else { return }
             try? await Task.sleep(for: .seconds(5))
             model.player?.dismissHead()
+        }
+        .onChange(of: chromeBusy, initial: true) { _, busy in
+            onChromeBusyChange(busy)
         }
         .task(id: ChromeAutoHideKey(shown: model.chromeShown, busy: chromeBusy, immersive: model.immersive, activity: chromeActivity)) {
             // Auto-hide summoned chrome after idle (4 s in Focus Reading, 5 s in normal reading)

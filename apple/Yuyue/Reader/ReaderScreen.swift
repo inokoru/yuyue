@@ -329,11 +329,18 @@ private struct ReaderContent: View {
     @State private var thought: Mark?
     @State private var translating: String?
     #if os(iOS)
+    private struct TapHintTrigger: Equatable {
+        let shown: Bool
+        let paginated: Bool
+        let blocked: Bool
+    }
     @State private var sharing: QuoteShare?
-    /// 第一次进阅读器: where to tap, drawn once.
-    @AppStorage("reader.tapHintShown") private var tapHintShown = false
+    /// 第一次进阅读器或切换点击翻页区域后: where to tap, drawn once per change.
+    @AppStorage(PageTurnPrefs.tapHintShownKey) private var tapHintShown = false
     @AppStorage("listen.stepCapsuleX") private var stepCapsuleX: Double = 1.0
+    @State private var chromeBusy = false
     @State private var tapHint = false
+    @State private var tapHintToken = 0
     #endif
 
     private var paper: YYPaper { model.paperTokens }
@@ -377,12 +384,16 @@ private struct ReaderContent: View {
             .accessibilityAction(named: Text("上一页")) { model.turn(forward: false) }
             .accessibilityAction(named: Text("菜单")) { model.chromeShown.toggle() }
             .overlay {
-                if tapHint { PageTapHint(paper: paper).transition(.opacity).accessibilityHidden(true) }
+                if tapHint, model.settings.mode == .paginated {
+                    PageTapHint(paper: paper).transition(.opacity).accessibilityHidden(true)
+                }
             }
             .overlay {
                 if model.listenOnly { ListenOnlyCover(model: model) }
             }
-            .overlay { PhoneReaderChrome(model: model, close: { dismiss() }) }
+            .overlay {
+                PhoneReaderChrome(model: model, close: { dismiss() }, onChromeBusyChange: { chromeBusy = $0 })
+            }
             .overlay { cards.ignoresSafeArea() }
             .overlay(alignment: .bottom) {
                 // 点词 / 双击一句 in a foreign book.
@@ -451,15 +462,28 @@ private struct ReaderContent: View {
             }
             .sheet(item: $sharing) { PhoneQuoteShare(quote: $0) }
             .animation(.easeOut(duration: 0.2), value: model.bookmarkHere?.id)
-            .onAppear {
-                guard !tapHintShown, model.settings.mode == .paginated else { return }
+            .onChange(of: tapHintTrigger, initial: true) { _, trigger in
+                guard !trigger.shown, trigger.paginated, !trigger.blocked else { return }
                 tapHintShown = true
-                withAnimation(YYMotion.reduce ? nil : .easeOut(duration: 0.25)) { tapHint = true }
-                Task {
-                    try? await Task.sleep(for: .seconds(3))
-                    withAnimation(YYMotion.reduce ? nil : .easeOut(duration: 0.2)) { tapHint = false }
-                }
+                tapHintToken += 1
             }
+            .task(id: tapHintToken) {
+                guard tapHintToken > 0 else { return }
+                withAnimation(YYMotion.reduce ? nil : .easeOut(duration: 0.25)) { tapHint = true }
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled else { return }
+                withAnimation(YYMotion.reduce ? nil : .easeOut(duration: 0.2)) { tapHint = false }
+            }
+    }
+
+    private var tapHintBlocked: Bool {
+        chromeBusy || model.listenOnly || model.selection != nil || model.openMark != nil
+            || model.lookup != nil || model.sentenceTranslation != nil
+            || thought != nil || translating != nil || sharing != nil
+    }
+
+    private var tapHintTrigger: TapHintTrigger {
+        TapHintTrigger(shown: tapHintShown, paginated: model.settings.mode == .paginated, blocked: tapHintBlocked)
     }
 
     /// iPhone Duo's inner display: two pages side by side, kept clear of the fold when half

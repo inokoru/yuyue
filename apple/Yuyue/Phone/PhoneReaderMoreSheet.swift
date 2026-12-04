@@ -709,7 +709,7 @@ struct PhoneReaderMoreSheet: View {
                     ForEach(TapTurnZone.allCases, id: \.rawValue) { zone in
                         let on = currentTapZone == zone
                         Button {
-                            tapTurnZoneRaw = zone.rawValue
+                            PageTurnPrefs.setTapZone(zone)
                         } label: {
                             Text(zone.title)
                                 .font(.yy(size: 11.5, weight: on ? .semibold : .medium))

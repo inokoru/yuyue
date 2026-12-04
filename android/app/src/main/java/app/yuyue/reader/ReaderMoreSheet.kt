@@ -105,7 +105,7 @@ fun ReaderMoreSheet(
     var readerBrightness by rememberPref(ReaderBrightness.VALUE_KEY, 0.6f)
     var eyeCare by rememberPref(ReaderBrightness.EYE_CARE_KEY, false)
     var pageTurnRaw by rememberPref(PageTurnPrefs.KEY, PageTurn.SLIDE.key)
-    var tapTurnZoneRaw by rememberPref(PageTurnPrefs.TAP_ZONE_KEY, TapTurnZone.HORIZONTAL.key)
+    val tapTurnZoneRaw by rememberPref(PageTurnPrefs.TAP_ZONE_KEY, TapTurnZone.HORIZONTAL.key)
     var pageTurnSound by rememberPref(PageTurnPrefs.SOUND_KEY, false)
     var pageTurnSoundStyleRaw by rememberPref(PageTurnPrefs.SOUND_STYLE_KEY, PageTurnSoundStyle.SOFT_PAPER.key)
     var pageTurnHaptic by rememberPref(PageTurnPrefs.HAPTIC_KEY, false)
@@ -821,7 +821,7 @@ fun ReaderMoreSheet(
                                         .then(if (on && !eink) Modifier.shadow(1.5.dp, segShape) else Modifier)
                                         .clip(segShape)
                                         .background(if (on) cardBg else Color.Transparent)
-                                        .clickable { tapTurnZoneRaw = zone.key },
+                                        .clickable { PageTurnPrefs.setTapZone(zone) },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(

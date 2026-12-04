@@ -160,6 +160,7 @@ nonisolated enum CustomSoundError: Error {
 enum PageTurnPrefs {
     static let key = "reader.pageTurn"
     static let tapZoneKey = "reader.tapTurnZone"
+    static let tapHintShownKey = "reader.tapHintShown"
     static let soundKey = "reader.pageTurnSound"
     static let soundStyleKey = "reader.pageTurnSoundStyle"
     static let soundVolumeKey = "reader.pageTurnSoundVolume"
@@ -174,6 +175,14 @@ enum PageTurnPrefs {
 
     static var tapZone: TapTurnZone {
         TapTurnZone.of(UserDefaults.standard.string(forKey: tapZoneKey))
+    }
+
+    static func setTapZone(_ zone: TapTurnZone, defaults: UserDefaults = .standard) {
+        let previous = TapTurnZone.of(defaults.string(forKey: tapZoneKey))
+        defaults.set(zone.rawValue, forKey: tapZoneKey)
+        if previous != zone {
+            defaults.set(false, forKey: tapHintShownKey)
+        }
     }
 
     static var sound: Bool {
