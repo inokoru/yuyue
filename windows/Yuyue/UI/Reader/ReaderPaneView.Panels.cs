@@ -5497,7 +5497,16 @@ public sealed partial class ReaderPaneView
         dynamicHost.Children.Add(new TextBlock { Text = L10n.T("正在读取本书角色与演播状态…"), FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T3), Margin = new Thickness(2, 4, 0, 4) });
         stack.Children.Add(dynamicHost);
 
-        _ = PopulateCastDynamicAsync(dynamicHost, gen, targetSection, bookLang, dark, p, tc, MakeToggleRow, RefreshCastAndAudio);
+        _ = PopulateCastDynamicAsync(
+            dynamicHost,
+            gen,
+            targetSection,
+            bookLang,
+            dark,
+            p,
+            tc,
+            (title, sub, value, onChanged, enabled) => MakeToggleRow(title, sub, value, onChanged, enabled),
+            RefreshCastAndAudio);
 
         // Quick tools section
         Button MakeCastAction(string icon, string title, string subtitle, bool primary, Action onClick)
