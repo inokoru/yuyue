@@ -110,4 +110,40 @@ class PageTurnSoundTest {
             assertEquals(CustomSoundException.Kind.SILENT_OR_EMPTY, e.kind)
         }
     }
+
+    @Test
+    fun tapTurnZonesRouteHorizontalVerticalAndBothRegions() {
+        val w = 1000.0
+        val h = 2000.0
+
+        assertEquals(TapTurnZone.HORIZONTAL, TapTurnZone.of(null))
+        assertEquals(TapTurnZone.HORIZONTAL, TapTurnZone.of("unknown"))
+        assertEquals(TapTurnZone.VERTICAL, TapTurnZone.of("vertical"))
+        assertEquals(TapTurnZone.BOTH, TapTurnZone.of("both"))
+
+        // Horizontal: left 30% prev, right 30% next, center column (even top/bottom) menu.
+        assertEquals(TapTurnAction.PREV, TapTurnZone.HORIZONTAL.action(100.0, 1000.0, w, h))
+        assertEquals(TapTurnAction.NEXT, TapTurnZone.HORIZONTAL.action(900.0, 1000.0, w, h))
+        assertEquals(TapTurnAction.MENU, TapTurnZone.HORIZONTAL.action(500.0, 100.0, w, h))
+        assertEquals(TapTurnAction.MENU, TapTurnZone.HORIZONTAL.action(500.0, 1900.0, w, h))
+
+        // Vertical: top 30% prev, bottom 30% next, middle band (even left/right) menu.
+        assertEquals(TapTurnAction.PREV, TapTurnZone.VERTICAL.action(500.0, 200.0, w, h))
+        assertEquals(TapTurnAction.PREV, TapTurnZone.VERTICAL.action(900.0, 200.0, w, h))
+        assertEquals(TapTurnAction.NEXT, TapTurnZone.VERTICAL.action(500.0, 1800.0, w, h))
+        assertEquals(TapTurnAction.NEXT, TapTurnZone.VERTICAL.action(100.0, 1800.0, w, h))
+        assertEquals(TapTurnAction.MENU, TapTurnZone.VERTICAL.action(100.0, 1000.0, w, h))
+        assertEquals(TapTurnAction.MENU, TapTurnZone.VERTICAL.action(900.0, 1000.0, w, h))
+
+        // Both: left/right bands AND top/bottom middle bands turn; center 40%x40% toggles menu.
+        assertEquals(TapTurnAction.PREV, TapTurnZone.BOTH.action(100.0, 1000.0, w, h))
+        assertEquals(TapTurnAction.NEXT, TapTurnZone.BOTH.action(900.0, 1000.0, w, h))
+        assertEquals(TapTurnAction.PREV, TapTurnZone.BOTH.action(500.0, 200.0, w, h))
+        assertEquals(TapTurnAction.NEXT, TapTurnZone.BOTH.action(500.0, 1800.0, w, h))
+        assertEquals(TapTurnAction.MENU, TapTurnZone.BOTH.action(500.0, 1000.0, w, h))
+
+        // Degenerate viewport stays safe.
+        assertEquals(TapTurnAction.MENU, TapTurnZone.VERTICAL.action(500.0, 100.0, w, 0.0))
+        assertEquals(TapTurnAction.MENU, TapTurnZone.HORIZONTAL.action(100.0, 100.0, 0.0, h))
+    }
 }

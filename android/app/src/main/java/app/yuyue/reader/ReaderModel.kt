@@ -1621,12 +1621,17 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
         val w = m.width ?: return
         val x = m.x ?: return
-        // 点哪里翻页: the outer thirds turn, the middle shows the controls.
-        when {
-            settings.mode == LayoutMode.SCROLLED -> toggleChrome()
-            x < w * 0.3 -> turn(false)
-            x > w * 0.7 -> turn(true)
-            else -> toggleChrome()
+        val h = m.height ?: 0.0
+        val y = m.y ?: 0.0
+        if (settings.mode == LayoutMode.SCROLLED) {
+            toggleChrome()
+            return
+        }
+        // 点哪里翻页: outer zones turn pages according to user's tap-turn preference; center toggles controls.
+        when (PageTurnPrefs.tapZone.action(x, y, w, h)) {
+            TapTurnAction.PREV -> turn(false)
+            TapTurnAction.NEXT -> turn(true)
+            TapTurnAction.MENU -> toggleChrome()
         }
     }
 

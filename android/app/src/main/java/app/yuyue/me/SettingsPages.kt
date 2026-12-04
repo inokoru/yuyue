@@ -547,6 +547,10 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
     var quiet by rememberPref(ImmersivePrefs.QUIET, true)
     val eink by rememberPref(EInk.KEY, false)
     var pageTurnRaw by rememberPref(app.yuyue.reader.PageTurnPrefs.KEY, app.yuyue.reader.PageTurn.SLIDE.key)
+    var tapTurnZoneRaw by rememberPref(
+        app.yuyue.reader.PageTurnPrefs.TAP_ZONE_KEY,
+        app.yuyue.reader.TapTurnZone.HORIZONTAL.key,
+    )
     var pageTurnSound by rememberPref(app.yuyue.reader.PageTurnPrefs.SOUND_KEY, false)
     var pageTurnSoundStyleRaw by rememberPref(
         app.yuyue.reader.PageTurnPrefs.SOUND_STYLE_KEY,
@@ -758,6 +762,20 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
                             ),
                             app.yuyue.reader.PageTurn.of(pageTurnRaw),
                             { pageTurnRaw = it.key },
+                            small = true,
+                        )
+                    })
+                }
+                row {
+                    YYRow(t("点击翻页"), trailing = {
+                        YYSegments(
+                            listOf(
+                                app.yuyue.reader.TapTurnZone.HORIZONTAL to app.yuyue.reader.TapTurnZone.HORIZONTAL.title(),
+                                app.yuyue.reader.TapTurnZone.VERTICAL to app.yuyue.reader.TapTurnZone.VERTICAL.title(),
+                                app.yuyue.reader.TapTurnZone.BOTH to app.yuyue.reader.TapTurnZone.BOTH.title(),
+                            ),
+                            app.yuyue.reader.TapTurnZone.of(tapTurnZoneRaw),
+                            { tapTurnZoneRaw = it.key },
                             small = true,
                         )
                     })

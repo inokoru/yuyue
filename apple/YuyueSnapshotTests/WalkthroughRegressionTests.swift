@@ -885,6 +885,39 @@ struct WalkthroughRegressionTests {
         }
     }
 
+    @MainActor @Test func `Edge Chinese voices include Cantonese WanLung and HiuMaan for Chinese books`() {
+        #expect(SpokenLanguage.matches("zh-HK", "zh"))
+        #expect(SpokenLanguage.matches("zh-HK", "zh-Hans"))
+        #expect(SpokenLanguage.matches("yue-HK", "zh"))
+        #expect(SpokenLanguage.voiceLanguages(for: "zh") == ["zh-CN", "zh-TW", "zh-HK"])
+        let zhEdge = CloudVoice.edgeVoices
+            .map { CloudVoice(provider: .edge, voiceID: $0.id, name: $0.name, language: $0.lang, gender: $0.gender, age: $0.age) }
+            .filter { $0.speaks("zh") }
+        #expect(zhEdge.count == 12)
+        #expect(zhEdge.contains { $0.voiceID == "zh-HK-WanLungNeural" })
+        #expect(zhEdge.contains { $0.voiceID == "zh-HK-HiuMaanNeural" })
+    }
+
+    @Test func `TapTurnZone routes horizontal vertical and combined page turn regions`() {
+        #expect(TapTurnZone.of(nil) == .horizontal)
+        #expect(TapTurnZone.of("vertical") == .vertical)
+        #expect(TapTurnZone.of("both") == .both)
+
+        #expect(TapTurnZone.horizontal.action(x: 100, y: 1000, width: 1000, height: 2000) == .prev)
+        #expect(TapTurnZone.horizontal.action(x: 900, y: 1000, width: 1000, height: 2000) == .next)
+        #expect(TapTurnZone.horizontal.action(x: 500, y: 100, width: 1000, height: 2000) == .menu)
+
+        #expect(TapTurnZone.vertical.action(x: 500, y: 200, width: 1000, height: 2000) == .prev)
+        #expect(TapTurnZone.vertical.action(x: 500, y: 1800, width: 1000, height: 2000) == .next)
+        #expect(TapTurnZone.vertical.action(x: 100, y: 1000, width: 1000, height: 2000) == .menu)
+
+        #expect(TapTurnZone.both.action(x: 100, y: 1000, width: 1000, height: 2000) == .prev)
+        #expect(TapTurnZone.both.action(x: 900, y: 1000, width: 1000, height: 2000) == .next)
+        #expect(TapTurnZone.both.action(x: 500, y: 200, width: 1000, height: 2000) == .prev)
+        #expect(TapTurnZone.both.action(x: 500, y: 1800, width: 1000, height: 2000) == .next)
+        #expect(TapTurnZone.both.action(x: 500, y: 1000, width: 1000, height: 2000) == .menu)
+    }
+
     @Test func `Fish Audio v1/tts endpoint normalization, model discovery, and cache isolation`() {
         #expect(CloudVoice.Provider.fish.defaultModel == "s3-pro")
         #expect(CloudVoice.isFishTtsEndpoint("https://api.fish.audio/v1/tts"))

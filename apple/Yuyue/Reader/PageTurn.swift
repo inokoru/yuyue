@@ -20,6 +20,53 @@ nonisolated enum PageTurn: String, CaseIterable, Hashable, Sendable {
     }
 }
 
+/// Action triggered by tapping a region of a paginated reader screen.
+nonisolated enum TapTurnAction: Hashable, Sendable {
+    case prev
+    case next
+    case menu
+}
+
+/// Tap-to-turn-page zone layout for paginated reading, mirrored on Android (`reader.tapTurnZone`).
+nonisolated enum TapTurnZone: String, CaseIterable, Hashable, Sendable {
+    case horizontal
+    case vertical
+    case both
+
+    var title: String {
+        switch self {
+        case .horizontal: String(localized: "左右")
+        case .vertical: String(localized: "上下")
+        case .both: String(localized: "上下左右")
+        }
+    }
+
+    func action(x: Double, y: Double, width: Double, height: Double) -> TapTurnAction {
+        guard width > 0 else { return .menu }
+        switch self {
+        case .horizontal:
+            if x < width * 0.3 { return .prev }
+            if x > width * 0.7 { return .next }
+            return .menu
+        case .vertical:
+            guard height > 0 else { return .menu }
+            if y < height * 0.3 { return .prev }
+            if y > height * 0.7 { return .next }
+            return .menu
+        case .both:
+            if x < width * 0.3 { return .prev }
+            if x > width * 0.7 { return .next }
+            if height > 0, y < height * 0.3 { return .prev }
+            if height > 0, y > height * 0.7 { return .next }
+            return .menu
+        }
+    }
+
+    static func of(_ raw: String?) -> TapTurnZone {
+        raw.flatMap(TapTurnZone.init(rawValue:)) ?? .horizontal
+    }
+}
+
 /// Built-in selectable page-turn sound presets, mirrored on Android (`reader.pageTurnSoundStyle`).
 /// Covers four distinct paper textures plus two quiet tactile desk/ink alternatives.
 nonisolated enum PageTurnSoundStyle: String, CaseIterable, Hashable, Sendable, Identifiable {
@@ -112,6 +159,7 @@ nonisolated enum CustomSoundError: Error {
 
 enum PageTurnPrefs {
     static let key = "reader.pageTurn"
+    static let tapZoneKey = "reader.tapTurnZone"
     static let soundKey = "reader.pageTurnSound"
     static let soundStyleKey = "reader.pageTurnSoundStyle"
     static let soundVolumeKey = "reader.pageTurnSoundVolume"
@@ -122,6 +170,10 @@ enum PageTurnPrefs {
 
     static var current: PageTurn {
         PageTurn.of(UserDefaults.standard.string(forKey: key))
+    }
+
+    static var tapZone: TapTurnZone {
+        TapTurnZone.of(UserDefaults.standard.string(forKey: tapZoneKey))
     }
 
     static var sound: Bool {

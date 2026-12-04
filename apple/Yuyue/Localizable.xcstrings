@@ -9510,7 +9510,6 @@
       }
     },
     "上下" : {
-      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -30997,7 +30996,6 @@
       }
     },
     "左右" : {
-      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -83919,6 +83917,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 個音色 · 免下載，直接調用系統語音"
+          }
+        }
+      }
+    },
+    "点击翻页" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap to turn"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點擊翻頁"
+          }
+        }
+      }
+    },
+    "上下左右" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Both"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上下左右"
           }
         }
       }

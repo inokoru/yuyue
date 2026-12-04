@@ -105,6 +105,7 @@ fun ReaderMoreSheet(
     var readerBrightness by rememberPref(ReaderBrightness.VALUE_KEY, 0.6f)
     var eyeCare by rememberPref(ReaderBrightness.EYE_CARE_KEY, false)
     var pageTurnRaw by rememberPref(PageTurnPrefs.KEY, PageTurn.SLIDE.key)
+    var tapTurnZoneRaw by rememberPref(PageTurnPrefs.TAP_ZONE_KEY, TapTurnZone.HORIZONTAL.key)
     var pageTurnSound by rememberPref(PageTurnPrefs.SOUND_KEY, false)
     var pageTurnSoundStyleRaw by rememberPref(PageTurnPrefs.SOUND_STYLE_KEY, PageTurnSoundStyle.SOFT_PAPER.key)
     var pageTurnHaptic by rememberPref(PageTurnPrefs.HAPTIC_KEY, false)
@@ -652,9 +653,10 @@ fun ReaderMoreSheet(
                 }
             }
 
-            // 4. Page Turn Strip + Sound Style Picker (paginated & non-E-Ink)
-            if (model.settings.mode == LayoutMode.PAGINATED && !eink) {
+            // 4. Page Turn Strip + Tap Zone + Sound Style Picker (paginated)
+            if (model.settings.mode == LayoutMode.PAGINATED) {
                 val currentTurn = PageTurn.of(pageTurnRaw)
+                val currentTapZone = TapTurnZone.of(tapTurnZoneRaw)
                 val stripShape = RoundedCornerShape(15.dp)
                 Column(
                     modifier = Modifier
@@ -663,16 +665,133 @@ fun ReaderMoreSheet(
                         .background(cardBg)
                         .border(0.5.dp, borderColor, stripShape),
                 ) {
+                    if (!eink) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                t("翻页"),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = ink2,
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(insetBg)
+                                    .padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                val turns = listOf(
+                                    PageTurn.SLIDE to t("滑动"),
+                                    PageTurn.COVER to t("覆盖"),
+                                    PageTurn.CURL to t("仿真"),
+                                    PageTurn.NONE to t("无"),
+                                )
+                                for ((pt, label) in turns) {
+                                    val on = currentTurn == pt
+                                    val segShape = RoundedCornerShape(8.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .then(if (on) Modifier.shadow(1.5.dp, segShape) else Modifier)
+                                            .clip(segShape)
+                                            .background(if (on) cardBg else Color.Transparent)
+                                            .clickable { pageTurnRaw = pt.key },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            label,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (on) ink else ink2,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                            val btnShape = RoundedCornerShape(11.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 34.dp, height = 32.dp)
+                                    .clip(btnShape)
+                                    .background(if (pageTurnHaptic) YY.tint.accentSoft else insetBg)
+                                    .border(
+                                        0.5.dp,
+                                        if (pageTurnHaptic) YY.tint.accent.copy(alpha = 0.35f) else Color.Transparent,
+                                        btnShape,
+                                    )
+                                    .pressable(scale = 0.92f, label = t("翻页轻震")) {
+                                        val next = !pageTurnHaptic
+                                        pageTurnHaptic = next
+                                        if (next) {
+                                            view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.handTap,
+                                    t("翻页轻震"),
+                                    tint = if (pageTurnHaptic) YY.tint.accent else ink2,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 34.dp, height = 32.dp)
+                                    .clip(btnShape)
+                                    .background(if (pageTurnSound) YY.tint.accentSoft else insetBg)
+                                    .border(
+                                        0.5.dp,
+                                        if (pageTurnSound) YY.tint.accent.copy(alpha = 0.35f) else Color.Transparent,
+                                        btnShape,
+                                    )
+                                    .pressable(scale = 0.92f, label = t("翻页音效")) {
+                                        val next = !pageTurnSound
+                                        pageTurnSound = next
+                                        if (next) {
+                                            PageTurnSound.previewSelection(context, pageTurnSoundStyleRaw)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    if (pageTurnSound) Icons.speakerWave else Icons.speakerSlash,
+                                    t("翻页音效"),
+                                    tint = if (pageTurnSound) YY.tint.accent else ink2,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp)
+                                .height(0.5.dp)
+                                .background(borderColor),
+                        )
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
+                            .height(44.dp)
                             .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            t("翻页"),
+                            t("点击翻页"),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = ink2,
@@ -681,34 +800,33 @@ fun ReaderMoreSheet(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(34.dp)
-                                .clip(RoundedCornerShape(11.dp))
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(insetBg)
                                 .padding(3.dp),
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            val turns = listOf(
-                                PageTurn.SLIDE to t("滑动"),
-                                PageTurn.COVER to t("覆盖"),
-                                PageTurn.CURL to t("仿真"),
-                                PageTurn.NONE to t("无"),
+                            val zones = listOf(
+                                TapTurnZone.HORIZONTAL,
+                                TapTurnZone.VERTICAL,
+                                TapTurnZone.BOTH,
                             )
-                            for ((pt, label) in turns) {
-                                val on = currentTurn == pt
-                                val segShape = RoundedCornerShape(8.dp)
+                            for (zone in zones) {
+                                val on = currentTapZone == zone
+                                val segShape = RoundedCornerShape(7.dp)
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
-                                        .then(if (on) Modifier.shadow(1.5.dp, segShape) else Modifier)
+                                        .then(if (on && !eink) Modifier.shadow(1.5.dp, segShape) else Modifier)
                                         .clip(segShape)
                                         .background(if (on) cardBg else Color.Transparent)
-                                        .clickable { pageTurnRaw = pt.key },
+                                        .clickable { tapTurnZoneRaw = zone.key },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        label,
-                                        fontSize = 12.sp,
+                                        zone.title(),
+                                        fontSize = 11.5.sp,
                                         fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
                                         color = if (on) ink else ink2,
                                         maxLines = 1,
@@ -717,61 +835,8 @@ fun ReaderMoreSheet(
                                 }
                             }
                         }
-                        val btnShape = RoundedCornerShape(11.dp)
-                        Box(
-                            modifier = Modifier
-                                .size(width = 34.dp, height = 32.dp)
-                                .clip(btnShape)
-                                .background(if (pageTurnHaptic) YY.tint.accentSoft else insetBg)
-                                .border(
-                                    0.5.dp,
-                                    if (pageTurnHaptic) YY.tint.accent.copy(alpha = 0.35f) else Color.Transparent,
-                                    btnShape,
-                                )
-                                .pressable(scale = 0.92f, label = t("翻页轻震")) {
-                                    val next = !pageTurnHaptic
-                                    pageTurnHaptic = next
-                                    if (next) {
-                                        view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                                    }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                Icons.handTap,
-                                t("翻页轻震"),
-                                tint = if (pageTurnHaptic) YY.tint.accent else ink2,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(width = 34.dp, height = 32.dp)
-                                .clip(btnShape)
-                                .background(if (pageTurnSound) YY.tint.accentSoft else insetBg)
-                                .border(
-                                    0.5.dp,
-                                    if (pageTurnSound) YY.tint.accent.copy(alpha = 0.35f) else Color.Transparent,
-                                    btnShape,
-                                )
-                                .pressable(scale = 0.92f, label = t("翻页音效")) {
-                                    val next = !pageTurnSound
-                                    pageTurnSound = next
-                                    if (next) {
-                                        PageTurnSound.previewSelection(context, pageTurnSoundStyleRaw)
-                                    }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                if (pageTurnSound) Icons.speakerWave else Icons.speakerSlash,
-                                t("翻页音效"),
-                                tint = if (pageTurnSound) YY.tint.accent else ink2,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
                     }
-                    if (pageTurnSound) {
+                    if (!eink && pageTurnSound) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()

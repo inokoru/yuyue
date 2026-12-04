@@ -88,14 +88,20 @@ nonisolated enum SpokenLanguage {
         let t = tag.replacingOccurrences(of: "_", with: "-").lowercased()
         if t == "yue" || t.hasPrefix("zh-hk") || t.hasPrefix("zh-mo") || t.hasPrefix("zh-yue") { return ["zh-HK", "zh-TW", "zh-CN"] }
         if t.hasPrefix("zh-hant") || t.hasPrefix("zh-tw") { return ["zh-TW", "zh-HK", "zh-CN"] }
-        if t == "zh" || t.hasPrefix("zh-") || t == "cmn" || t.hasPrefix("cmn-") { return ["zh-CN", "zh-TW"] }
+        if t == "zh" || t.hasPrefix("zh-") || t == "cmn" || t.hasPrefix("cmn-") { return ["zh-CN", "zh-TW", "zh-HK"] }
         if t == "en" || t.hasPrefix("en-") { return ["en-US", "en-GB", "en"] }
         return [String(t.split(separator: "-").first ?? "")]
     }
 
     /// Whether a voice for `voiceLanguage` (zh-CN) can read text in `tag` (zh-Hans).
     static func matches(_ voiceLanguage: String, _ tag: String) -> Bool {
-        voiceLanguages(for: tag).contains { voiceLanguage.lowercased().hasPrefix($0.lowercased()) }
+        let v = voiceLanguage.replacingOccurrences(of: "_", with: "-").lowercased()
+        if voiceLanguages(for: tag).contains(where: { v.hasPrefix($0.lowercased()) }) {
+            return true
+        }
+        let t = tag.replacingOccurrences(of: "_", with: "-").lowercased()
+        return (t == "zh" || t.hasPrefix("zh-") || t == "cmn" || t.hasPrefix("cmn-") || t == "yue") &&
+            (v == "yue" || v.hasPrefix("yue-"))
     }
 }
 

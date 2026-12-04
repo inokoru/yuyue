@@ -26,6 +26,7 @@ struct PhoneReaderMoreSheet: View {
     @AppStorage(ReaderBrightness.valueKey) private var readerBrightness = 0.6
     @AppStorage(ReaderBrightness.eyeCareKey) private var eyeCare = false
     @AppStorage(PageTurnPrefs.key) private var pageTurnRaw = PageTurn.slide.rawValue
+    @AppStorage(PageTurnPrefs.tapZoneKey) private var tapTurnZoneRaw = TapTurnZone.horizontal.rawValue
     @AppStorage(PageTurnPrefs.soundKey) private var pageTurnSound = false
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(PageTurnPrefs.hapticKey) private var pageTurnHaptic = false
@@ -43,7 +44,7 @@ struct PhoneReaderMoreSheet: View {
     private var isPdf: Bool { format == .pdf }
     private var isTxt: Bool { format == .txt }
     private var showTranslate: Bool { !isPdf && format != .podcast }
-    private var showTurn: Bool { model.settings.mode == .paginated && !einkOn }
+    private var showTurn: Bool { model.settings.mode == .paginated }
     private var resolvedPaper: PaperAppearance.Resolved { PaperAppearance.shared.resolve(model.settings) }
     private var toolbarConfig: ReaderToolbarConfig {
         ReaderToolbarPrefs.config(topRaw: toolbarTopRaw, thumbRaw: toolbarThumbRaw, thumbSideRaw: toolbarThumbSideRaw)
@@ -56,9 +57,9 @@ struct PhoneReaderMoreSheet: View {
         let customRowExtra: CGFloat = 54
         let summaryExtra: CGFloat = model.chapterSummaries.isSupported ? 52 : 0
         if einkOn {
-            return 350 + foldedExtra + customRowExtra + summaryExtra + (showTranslate ? 54 : 0)
+            return 350 + foldedExtra + customRowExtra + summaryExtra + (showTranslate ? 54 : 0) + (showTurn ? 54 : 0)
         }
-        return 456 + foldedExtra + customRowExtra + summaryExtra + (showTranslate ? 54 : 0) + (showTurn ? (pageTurnSound ? 210 : 56) : 0)
+        return 456 + foldedExtra + customRowExtra + summaryExtra + (showTranslate ? 54 : 0) + (showTurn ? (pageTurnSound ? 254 : 100) : 0)
     }
     private var sheetHeight: CGFloat {
         measuredHeight > 0 ? measuredHeight : estimatedHeight
@@ -612,6 +613,7 @@ struct PhoneReaderMoreSheet: View {
 
     private var pageTurnStrip: some View {
         let current = PageTurn.of(pageTurnRaw)
+        let currentTapZone = TapTurnZone.of(tapTurnZoneRaw)
         let turns: [(PageTurn, String)] = [
             (.slide, String(localized: "滑动")),
             (.cover, String(localized: "覆盖")),
@@ -619,79 +621,115 @@ struct PhoneReaderMoreSheet: View {
             (.none, String(localized: "无")),
         ]
         return VStack(spacing: 0) {
+            if !einkOn {
+                HStack(spacing: 8) {
+                    Text("翻页")
+                        .font(.yy(size: 12, weight: .medium))
+                        .foregroundStyle(ink2)
+                        .padding(.leading, 4)
+                    HStack(spacing: 3) {
+                        ForEach(turns, id: \.0.rawValue) { pt, label in
+                            let on = current == pt
+                            Button {
+                                pageTurnRaw = pt.rawValue
+                                model.pager.pageTurn = pt
+                            } label: {
+                                Text(label)
+                                    .font(.yy(size: 12, weight: on ? .semibold : .medium))
+                                    .foregroundStyle(on ? ink : ink2)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 28)
+                                    .background(on ? cardBg : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .shadow(color: on ? .black.opacity(0.07) : .clear, radius: 1.5, y: 1)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(3)
+                    .background(insetBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+                    Button {
+                        let next = !pageTurnHaptic
+                        pageTurnHaptic = next
+                        if next {
+                            PageTurnHaptics.shared.preview()
+                        }
+                    } label: {
+                        Image(systemName: "iphone.radiowaves.left.and.right")
+                            .font(.yy(size: 13.5, weight: .medium))
+                            .foregroundStyle(pageTurnHaptic ? YYTint.standard.accent : ink2)
+                            .frame(width: 34, height: 32)
+                            .background(pageTurnHaptic ? YYTint.standard.accentSoft : insetBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .strokeBorder(pageTurnHaptic ? YYTint.standard.accent.opacity(0.35) : .clear, lineWidth: 0.5)
+                            )
+                    }
+                    .buttonStyle(YYPressStyle(scale: 0.92))
+                    .accessibilityLabel(Text("翻页轻震"))
+                    .accessibilityValue(Text(pageTurnHaptic ? "已开启" : "已关闭"))
+
+                    Button {
+                        let next = !pageTurnSound
+                        pageTurnSound = next
+                        if next {
+                            PageTurnSound.shared.previewSelection(pageTurnSoundStyleRaw)
+                        }
+                    } label: {
+                        Image(systemName: pageTurnSound ? "speaker.wave.2" : "speaker.slash")
+                            .font(.yy(size: 13.5, weight: .medium))
+                            .foregroundStyle(pageTurnSound ? YYTint.standard.accent : ink2)
+                            .frame(width: 34, height: 32)
+                            .background(pageTurnSound ? YYTint.standard.accentSoft : insetBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .strokeBorder(pageTurnSound ? YYTint.standard.accent.opacity(0.35) : .clear, lineWidth: 0.5)
+                            )
+                    }
+                    .buttonStyle(YYPressStyle(scale: 0.92))
+                    .accessibilityLabel(Text("翻页音效"))
+                    .accessibilityValue(Text(pageTurnSound ? PageTurnPrefs.displayName(for: pageTurnSoundStyleRaw) : String(localized: "已关闭")))
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 46)
+
+                Rectangle()
+                    .fill(borderColor)
+                    .frame(height: 0.5)
+                    .padding(.horizontal, 10)
+            }
+
             HStack(spacing: 8) {
-                Text("翻页")
+                Text("点击翻页")
                     .font(.yy(size: 12, weight: .medium))
                     .foregroundStyle(ink2)
                     .padding(.leading, 4)
                 HStack(spacing: 3) {
-                    ForEach(turns, id: \.0.rawValue) { pt, label in
-                        let on = current == pt
+                    ForEach(TapTurnZone.allCases, id: \.rawValue) { zone in
+                        let on = currentTapZone == zone
                         Button {
-                            pageTurnRaw = pt.rawValue
-                            model.pager.pageTurn = pt
+                            tapTurnZoneRaw = zone.rawValue
                         } label: {
-                            Text(label)
-                                .font(.yy(size: 12, weight: on ? .semibold : .medium))
+                            Text(zone.title)
+                                .font(.yy(size: 11.5, weight: on ? .semibold : .medium))
                                 .foregroundStyle(on ? ink : ink2)
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity)
-                                .frame(height: 28)
-                                .background(on ? cardBg : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .shadow(color: on ? .black.opacity(0.07) : .clear, radius: 1.5, y: 1)
+                                .frame(height: 26)
+                                .background(on ? cardBg : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .shadow(color: on && !einkOn ? .black.opacity(0.07) : .clear, radius: 1.5, y: 1)
                         }
                         .buttonStyle(.plain)
                     }
                 }
                 .padding(3)
-                .background(insetBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-
-                Button {
-                    let next = !pageTurnHaptic
-                    pageTurnHaptic = next
-                    if next {
-                        PageTurnHaptics.shared.preview()
-                    }
-                } label: {
-                    Image(systemName: "iphone.radiowaves.left.and.right")
-                        .font(.yy(size: 13.5, weight: .medium))
-                        .foregroundStyle(pageTurnHaptic ? YYTint.standard.accent : ink2)
-                        .frame(width: 34, height: 32)
-                        .background(pageTurnHaptic ? YYTint.standard.accentSoft : insetBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .strokeBorder(pageTurnHaptic ? YYTint.standard.accent.opacity(0.35) : .clear, lineWidth: 0.5)
-                        )
-                }
-                .buttonStyle(YYPressStyle(scale: 0.92))
-                .accessibilityLabel(Text("翻页轻震"))
-                .accessibilityValue(Text(pageTurnHaptic ? "已开启" : "已关闭"))
-
-                Button {
-                    let next = !pageTurnSound
-                    pageTurnSound = next
-                    if next {
-                        PageTurnSound.shared.previewSelection(pageTurnSoundStyleRaw)
-                    }
-                } label: {
-                    Image(systemName: pageTurnSound ? "speaker.wave.2" : "speaker.slash")
-                        .font(.yy(size: 13.5, weight: .medium))
-                        .foregroundStyle(pageTurnSound ? YYTint.standard.accent : ink2)
-                        .frame(width: 34, height: 32)
-                        .background(pageTurnSound ? YYTint.standard.accentSoft : insetBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .strokeBorder(pageTurnSound ? YYTint.standard.accent.opacity(0.35) : .clear, lineWidth: 0.5)
-                        )
-                }
-                .buttonStyle(YYPressStyle(scale: 0.92))
-                .accessibilityLabel(Text("翻页音效"))
-                .accessibilityValue(Text(pageTurnSound ? PageTurnPrefs.displayName(for: pageTurnSoundStyleRaw) : String(localized: "已关闭")))
+                .background(insetBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .padding(.horizontal, 8)
-            .frame(height: 46)
+            .frame(height: 44)
 
-            if pageTurnSound {
+            if !einkOn, pageTurnSound {
                 Rectangle()
                     .fill(borderColor)
                     .frame(height: 0.5)

@@ -475,7 +475,7 @@ fun VoiceGroupsContent(
     DisposableEffect(Unit) { onDispose { stopLocalPreview() } }
 
     LaunchedEffect(language, bookID, refreshKey, resumeTick, kokoroState::class, liveState::class) {
-        SystemVoice.Engine.init(context)
+        if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
         ClonedVoices.init(context)
         withContext(Dispatchers.IO) {
             KokoroModel.register(core, dataDir)

@@ -11,6 +11,7 @@ struct TypesetCard: View {
     @AppStorage("reader.twoColumns") private var twoColumns = true
     @AppStorage(EInk.key) private var einkOn = false
     @AppStorage(PageTurnPrefs.key) private var pageTurnRaw = PageTurn.slide.rawValue
+    @AppStorage(PageTurnPrefs.tapZoneKey) private var tapTurnZoneRaw = TapTurnZone.horizontal.rawValue
     @AppStorage(PageTurnPrefs.soundKey) private var pageTurnSound = false
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(PageTurnPrefs.hapticKey) private var pageTurnHaptic = false
@@ -262,6 +263,14 @@ struct TypesetCard: View {
                             (.none, String(localized: "无")),
                         ],
                         selection: Binding(get: { PageTurn.of(pageTurnRaw) }, set: { pageTurnRaw = $0.rawValue; model.pager.pageTurn = $0 }),
+                        small: true
+                    ) { _, t in Text(t) }
+                        .frame(width: 170)
+                }
+                row(String(localized: "点击翻页")) {
+                    Segments(
+                        items: TapTurnZone.allCases.map { ($0, $0.title) },
+                        selection: Binding(get: { TapTurnZone.of(tapTurnZoneRaw) }, set: { tapTurnZoneRaw = $0.rawValue }),
                         small: true
                     ) { _, t in Text(t) }
                         .frame(width: 170)

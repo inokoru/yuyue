@@ -312,15 +312,18 @@ class VoiceExperienceTest {
 
     @Test
     fun spokenLanguageMatchesOemChineseAndEnglishLocaleVariants() {
-        for (oemTag in listOf("zh-CN", "zh-Hans-CN", "zh-Hans", "zh", "zh_CN", "cmn-CN", "cmn-Hans-CN", "zho-CHN", "zh-SG", "zh-TW", "zh-Hant-TW")) {
+        for (oemTag in listOf("zh-CN", "zh-Hans-CN", "zh-Hans", "zh", "zh_CN", "cmn-CN", "cmn-Hans-CN", "zho-CHN", "zh-SG", "zh-TW", "zh-Hant-TW", "zh-HK", "zh-MO", "yue-HK")) {
             assertTrue("expected $oemTag to match zh", SpokenLanguage.matches(oemTag, "zh"))
             assertTrue("expected $oemTag to match zh-Hans", SpokenLanguage.matches(oemTag, "zh-Hans"))
         }
         assertFalse(SpokenLanguage.matches("en-US", "zh"))
         assertFalse(SpokenLanguage.matches("ja-JP", "zh"))
-        assertFalse(SpokenLanguage.matches("zh-HK", "zh-Hans"))
         assertTrue(SpokenLanguage.matches("zh-HK", "yue"))
         assertTrue(SpokenLanguage.matches("yue-HK", "zh-HK"))
+        assertTrue(SpokenLanguage.matchesPreferredLanguage("zh-CN", "zh-CN"))
+        assertFalse(SpokenLanguage.matchesPreferredLanguage("zh-HK", "zh-CN"))
+        assertTrue(SpokenLanguage.matchesPreferredLanguage("zh-HK", "zh-HK"))
+        assertTrue(SpokenLanguage.matchesPreferredLanguage("yue-HK", "zh-HK"))
 
         for (enTag in listOf("en", "en-US", "en-GB", "eng-USA", "en_AU")) {
             assertTrue("expected $enTag to match en", SpokenLanguage.matches(enTag, "en"))
@@ -329,6 +332,17 @@ class VoiceExperienceTest {
         assertEquals("zh-CN", SpokenLanguage.localeForTag("zh-Hans").toLanguageTag())
         assertEquals("zh-TW", SpokenLanguage.localeForTag("zh-Hant").toLanguageTag())
         assertEquals("en-US", SpokenLanguage.localeForTag("en").toLanguageTag())
+    }
+
+    @Test
+    fun edgeChineseCatalogIncludesCantoneseWanLungAndHiuMaanForChineseBooks() {
+        val zhEdge = CloudVoice.edgeVoices
+            .map { CloudVoice(CloudVoice.Provider.Edge, it.id, it.name, it.lang, it.gender, it.age) }
+            .filter { it.speaks("zh") }
+        assertEquals(12, zhEdge.size)
+        assertTrue(zhEdge.any { it.voiceID == "zh-HK-WanLungNeural" })
+        assertTrue(zhEdge.any { it.voiceID == "zh-HK-HiuMaanNeural" })
+        assertTrue(zhEdge.first { it.voiceID == "zh-HK-WanLungNeural" }.speaks("zh-Hans"))
     }
 
     @Test
@@ -365,12 +379,80 @@ class VoiceExperienceTest {
     }
 
     @Test
-    fun installedWanLungVoiceUsesRecognizableNameAndCantoneseLocale() {
-        assertEquals("云龙", SystemVoice.installedVoiceName("zh-HK-WanLungNeural"))
-        assertEquals("云龙", SystemVoice.installedVoiceName("Microsoft 雲龍"))
-        assertEquals(null, SystemVoice.installedVoiceName("zh-HK-HiuMaanNeural"))
+    fun cantoneseLocaleMatchesTraditionalHongKong() {
         assertEquals("zh-HK", SpokenLanguage.localeForTag("yue-HK").toLanguageTag())
         assertTrue(SpokenLanguage.matches("zh-HK", "yue-HK"))
+        assertEquals("雲龍", SystemVoice.displayVoiceName("zh-HK-WanLungNeural"))
+        assertEquals("曉曼", SystemVoice.displayVoiceName("zh-HK-HiuMaanNeural"))
+        assertEquals("晓晓", SystemVoice.displayVoiceName("zh-CN-XiaoxiaoNeural"))
+        assertEquals("雲龍", SystemVoice.displayVoiceName("Microsoft 雲龍"))
+        assertNull(SystemVoice.displayVoiceName("cmn-cn-x-ccc-local"))
+    }
+
+    @Test
+    fun systemDefaultTtsDecisionPreservesOemAndThirdPartyDefaultVoices() {
+        // 1. Installed Cantonese default (e.g. WanLung) on Simplified Chinese book stays untouched.
+        assertEquals(
+            SystemVoice.Engine.DefaultVoiceAction.UseUntouchedDefault,
+            SystemVoice.Engine.decideDefaultAction(
+                requestedTag = "zh-Hans",
+                defaultVoiceLocaleTag = "zh-HK",
+                deviceLocaleTag = "zh-CN",
+                hasExplicitVoiceForTag = true,
+                languageAvailable = true,
+            ),
+        )
+        // 2. Third-party engine (MultiTTS / OEM wrapper) returning null defaultVoice on Chinese phone stays untouched.
+        assertEquals(
+            SystemVoice.Engine.DefaultVoiceAction.UseUntouchedDefault,
+            SystemVoice.Engine.decideDefaultAction(
+                requestedTag = "zh",
+                defaultVoiceLocaleTag = null,
+                deviceLocaleTag = "zh-CN",
+                hasExplicitVoiceForTag = false,
+                languageAvailable = true,
+            ),
+        )
+        // 3. Proxy engine returning placeholder en-US defaultVoice without Chinese voices on Chinese phone stays untouched.
+        assertEquals(
+            SystemVoice.Engine.DefaultVoiceAction.UseUntouchedDefault,
+            SystemVoice.Engine.decideDefaultAction(
+                requestedTag = "zh",
+                defaultVoiceLocaleTag = "en-US",
+                deviceLocaleTag = "zh-CN",
+                hasExplicitVoiceForTag = false,
+                languageAvailable = true,
+            ),
+        )
+        // 4. Multi-language engine (e.g. Google TTS) with en-US default and explicit zh voices switches language.
+        assertEquals(
+            SystemVoice.Engine.DefaultVoiceAction.SetLanguage,
+            SystemVoice.Engine.decideDefaultAction(
+                requestedTag = "zh",
+                defaultVoiceLocaleTag = "en-US",
+                deviceLocaleTag = "zh-CN",
+                hasExplicitVoiceForTag = true,
+                languageAvailable = true,
+            ),
+        )
+        // 5. Chinese default reading English book switches to English when engine supports it.
+        assertEquals(
+            SystemVoice.Engine.DefaultVoiceAction.SetLanguage,
+            SystemVoice.Engine.decideDefaultAction(
+                requestedTag = "en",
+                defaultVoiceLocaleTag = "zh-CN",
+                deviceLocaleTag = "zh-CN",
+                hasExplicitVoiceForTag = false,
+                languageAvailable = true,
+            ),
+        )
+        // 6. Returning to system default after explicit voice mutation requires a clean fresh TTS client.
+        val sel = SystemVoice.Engine.VoiceSelection()
+        assertFalse(sel.needsFreshClientForDefault("default:zh"))
+        assertTrue(sel.select("voice:explicit") { true })
+        sel.markMutated()
+        assertTrue(sel.needsFreshClientForDefault("default:zh"))
+        assertFalse(sel.needsFreshClientForDefault("voice:explicit"))
     }
 
     @Test

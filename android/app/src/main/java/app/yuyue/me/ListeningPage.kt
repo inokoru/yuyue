@@ -409,7 +409,7 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
         onDispose { lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(zh, en, resumeTick, kokoroState::class, liveState::class) {
-        SystemVoice.Engine.init(context)
+        if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
         val system = SystemVoice.Engine.voices()
         val kokoro = app.yuyue.speech.KokoroModel.voices(lib.core, lib.dataDir)
         val cards = if (app.yuyue.speech.LiveVoiceModel.ready(lib.dataDir)) {
@@ -646,7 +646,7 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
         onDispose { lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(book, chosenID, version, resumeTick, kokoroState::class, liveState::class) {
-        SystemVoice.Engine.init(context)
+        if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
         val all = Voices.all(book.tag)
         voices = all.filter { sourceOf(it) == id }
         current = (if (chosenID.isNotEmpty()) Voices.find(chosenID)?.takeIf { it.speaks(book.tag) } else null) ?: Voices.best(book.tag)
@@ -1222,10 +1222,24 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
     var version by remember { mutableIntStateOf(0) }
     var current by remember { mutableStateOf<BookVoice?>(null) }
     var defaultOffline by remember { mutableStateOf<BookVoice?>(null) }
-    LaunchedEffect(id, book, chosenID, version, kokoroState::class, liveState::class) {
+    var resumeTick by remember { mutableIntStateOf(0) }
+    var engineLabel by remember { mutableStateOf<String?>(null) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        var sawFirstResume = false
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                if (sawFirstResume) resumeTick++ else sawFirstResume = true
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(id, book, chosenID, version, resumeTick, kokoroState::class, liveState::class) {
         if (id == SYSTEM) {
-            SystemVoice.Engine.init(context)
+            if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
             count = SystemVoice.Engine.voices().size
+            engineLabel = SystemVoice.Engine.defaultEngineLabel()
         } else if (id == NEURAL) {
             SystemVoice.Engine.init(context)
             val kokoro = app.yuyue.speech.KokoroModel.voices(lib.core, lib.dataDir)
@@ -1309,7 +1323,7 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
         } else if (p == null) {
             PanelHeader(voiceSourceTitle(SYSTEM), t("系统自带 · 免下载离线朗读"), YY.c.t2) { SourceTile(SYSTEM, 34f) }
             YYGroup {
-                row { YYRow(t("当前引擎"), value = SystemVoice.Engine.defaultEngineLabel() ?: t("系统默认")) }
+                row { YYRow(t("当前引擎"), value = engineLabel ?: SystemVoice.Engine.defaultEngineLabel() ?: t("系统默认")) }
                 row { YYRow(t("声音"), value = t("%lld 个声音", count)) }
                 row { YYRow(t("费用"), value = t("免费 · 不联网")) }
             }

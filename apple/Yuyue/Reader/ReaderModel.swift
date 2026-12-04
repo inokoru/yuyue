@@ -1610,10 +1610,14 @@ extension ReaderModel: ReaderPagerDelegate {
                 return
             }
         }
-        // The outer thirds turn pages, the middle brings up the controls.
-        let x = m.x ?? 0, width = m.width ?? 0
-        if settings.mode == .paginated, width > 0, x < width * 0.3 || x > width * 0.7 {
-            return turn(forward: x > width * 0.7)
+        // Outer zones turn pages according to user's tap-turn preference; center brings up controls.
+        let x = m.x ?? 0, y = m.y ?? 0, width = m.width ?? 0, height = m.height ?? 0
+        if settings.mode == .paginated {
+            switch PageTurnPrefs.tapZone.action(x: x, y: y, width: width, height: height) {
+            case .prev: return turn(forward: false)
+            case .next: return turn(forward: true)
+            case .menu: break
+            }
         }
         #if os(iOS)
         chromeShown = true

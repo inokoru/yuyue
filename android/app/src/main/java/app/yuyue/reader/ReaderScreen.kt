@@ -2072,11 +2072,13 @@ private fun StepGuideBulletRow(bold: String, note: String, paper: YYPaper, accen
     }
 }
 
-/** 第一次进阅读器: three faint zones — 上一页, 菜单, 下一页 — over the page the first time
+/** 第一次进阅读器: faint tap zones — 上一页, 菜单, 下一页 — over the page the first time
  *  a book is opened, gone after three seconds and never shown again. */
 @Composable
 private fun PageTapHint(model: ReaderModel, paper: YYPaper) {
     var shown by remember { mutableStateOf(false) }
+    val tapZoneRaw by app.yuyue.design.rememberPref(PageTurnPrefs.TAP_ZONE_KEY, TapTurnZone.HORIZONTAL.key)
+    val tapZone = TapTurnZone.of(tapZoneRaw)
     LaunchedEffect(Unit) {
         if (Prefs.bool("reader.tapHintShown", false) || model.settings.mode != uniffi.yuyue_core.LayoutMode.PAGINATED) return@LaunchedEffect
         Prefs.set("reader.tapHintShown", true)
@@ -2089,19 +2091,69 @@ private fun PageTapHint(model: ReaderModel, paper: YYPaper) {
         enter = androidx.compose.animation.fadeIn(YYMotion.standard()),
         exit = androidx.compose.animation.fadeOut(YYMotion.exit()),
     ) {
-        Row(Modifier.fillMaxSize()) {
-            listOf(Triple(t("上一页"), Icons.chevronLeft, 0.3f), Triple(t("菜单"), Icons.handTap, 0.4f), Triple(t("下一页"), Icons.chevronRight, 0.3f))
-                .forEachIndexed { i, (title, icon, share) ->
-                    Column(
-                        Modifier.weight(share).fillMaxHeight().background(paper.ink.copy(alpha = if (i == 1) 0.07f else 0.035f)),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-                    ) {
-                        Icon(icon, null, tint = paper.ink.copy(alpha = 0.7f), modifier = Modifier.size(24.dp))
-                        Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = paper.ink.copy(alpha = 0.7f))
+        when (tapZone) {
+            TapTurnZone.HORIZONTAL -> Row(Modifier.fillMaxSize()) {
+                listOf(Triple(t("上一页"), Icons.chevronLeft, 0.3f), Triple(t("菜单"), Icons.handTap, 0.4f), Triple(t("下一页"), Icons.chevronRight, 0.3f))
+                    .forEachIndexed { i, (title, icon, share) ->
+                        Column(
+                            Modifier.weight(share).fillMaxHeight().background(paper.ink.copy(alpha = if (i == 1) 0.07f else 0.035f)),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                        ) {
+                            Icon(icon, null, tint = paper.ink.copy(alpha = 0.7f), modifier = Modifier.size(24.dp))
+                            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = paper.ink.copy(alpha = 0.7f))
+                        }
+                        if (i < 2) Box(Modifier.width(0.5.dp).fillMaxHeight().background(paper.ink.copy(alpha = 0.12f)))
                     }
-                    if (i < 2) Box(Modifier.width(0.5.dp).fillMaxHeight().background(paper.ink.copy(alpha = 0.12f)))
+            }
+            TapTurnZone.VERTICAL -> Column(Modifier.fillMaxSize()) {
+                listOf(Triple(t("上一页"), Icons.chevronUp, 0.3f), Triple(t("菜单"), Icons.handTap, 0.4f), Triple(t("下一页"), Icons.chevronDown, 0.3f))
+                    .forEachIndexed { i, (title, icon, share) ->
+                        Column(
+                            Modifier.fillMaxWidth().weight(share).background(paper.ink.copy(alpha = if (i == 1) 0.07f else 0.035f)),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                        ) {
+                            Icon(icon, null, tint = paper.ink.copy(alpha = 0.7f), modifier = Modifier.size(24.dp))
+                            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = paper.ink.copy(alpha = 0.7f))
+                        }
+                        if (i < 2) Box(Modifier.fillMaxWidth().height(0.5.dp).background(paper.ink.copy(alpha = 0.12f)))
+                    }
+            }
+            TapTurnZone.BOTH -> Row(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier.weight(0.3f).fillMaxHeight().background(paper.ink.copy(alpha = 0.035f)),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                ) {
+                    Icon(Icons.chevronLeft, null, tint = paper.ink.copy(alpha = 0.7f), modifier = Modifier.size(24.dp))
+                    Text(t("上一页"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = paper.ink.copy(alpha = 0.7f))
                 }
+                Box(Modifier.width(0.5.dp).fillMaxHeight().background(paper.ink.copy(alpha = 0.12f)))
+                Column(Modifier.weight(0.4f).fillMaxHeight()) {
+                    listOf(Triple(t("上一页"), Icons.chevronUp, 0.3f), Triple(t("菜单"), Icons.handTap, 0.4f), Triple(t("下一页"), Icons.chevronDown, 0.3f))
+                        .forEachIndexed { i, (title, icon, share) ->
+                            Column(
+                                Modifier.fillMaxWidth().weight(share).background(paper.ink.copy(alpha = if (i == 1) 0.07f else 0.035f)),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                            ) {
+                                Icon(icon, null, tint = paper.ink.copy(alpha = 0.7f), modifier = Modifier.size(24.dp))
+                                Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = paper.ink.copy(alpha = 0.7f))
+                            }
+                            if (i < 2) Box(Modifier.fillMaxWidth().height(0.5.dp).background(paper.ink.copy(alpha = 0.12f)))
+                        }
+                }
+                Box(Modifier.width(0.5.dp).fillMaxHeight().background(paper.ink.copy(alpha = 0.12f)))
+                Column(
+                    Modifier.weight(0.3f).fillMaxHeight().background(paper.ink.copy(alpha = 0.035f)),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                ) {
+                    Icon(Icons.chevronRight, null, tint = paper.ink.copy(alpha = 0.7f), modifier = Modifier.size(24.dp))
+                    Text(t("下一页"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = paper.ink.copy(alpha = 0.7f))
+                }
+            }
         }
     }
 }

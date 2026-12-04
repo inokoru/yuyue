@@ -154,6 +154,50 @@ enum class PageTurn(val key: String) {
     }
 }
 
+/** Action triggered by tapping a region of a paginated reader screen. */
+enum class TapTurnAction { PREV, NEXT, MENU }
+
+/** Tap-to-turn-page zone layout for paginated reading, mirrored on Apple (`reader.tapTurnZone`). */
+enum class TapTurnZone(val key: String) {
+    HORIZONTAL("horizontal"),
+    VERTICAL("vertical"),
+    BOTH("both");
+
+    fun title(): String = when (this) {
+        HORIZONTAL -> t("左右")
+        VERTICAL -> t("上下")
+        BOTH -> t("上下左右")
+    }
+
+    fun action(x: Double, y: Double, width: Double, height: Double): TapTurnAction {
+        if (width <= 0.0) return TapTurnAction.MENU
+        return when (this) {
+            HORIZONTAL -> when {
+                x < width * 0.3 -> TapTurnAction.PREV
+                x > width * 0.7 -> TapTurnAction.NEXT
+                else -> TapTurnAction.MENU
+            }
+            VERTICAL -> when {
+                height <= 0.0 -> TapTurnAction.MENU
+                y < height * 0.3 -> TapTurnAction.PREV
+                y > height * 0.7 -> TapTurnAction.NEXT
+                else -> TapTurnAction.MENU
+            }
+            BOTH -> when {
+                x < width * 0.3 -> TapTurnAction.PREV
+                x > width * 0.7 -> TapTurnAction.NEXT
+                height > 0.0 && y < height * 0.3 -> TapTurnAction.PREV
+                height > 0.0 && y > height * 0.7 -> TapTurnAction.NEXT
+                else -> TapTurnAction.MENU
+            }
+        }
+    }
+
+    companion object {
+        fun of(raw: String?): TapTurnZone = entries.firstOrNull { it.key == raw } ?: HORIZONTAL
+    }
+}
+
 /** Built-in selectable page-turn sound preset, mirrored on Apple (`reader.pageTurnSoundStyle`). */
 enum class PageTurnSoundStyle(val key: String) {
     SOFT_PAPER("softPaper"),
@@ -229,6 +273,7 @@ class CustomSoundException(val kind: Kind) : Exception(kind.name) {
 
 object PageTurnPrefs {
     const val KEY = "reader.pageTurn"
+    const val TAP_ZONE_KEY = "reader.tapTurnZone"
     const val SOUND_KEY = "reader.pageTurnSound"
     const val SOUND_STYLE_KEY = "reader.pageTurnSoundStyle"
     const val SOUND_VOLUME_KEY = "reader.pageTurnSoundVolume"
@@ -240,6 +285,9 @@ object PageTurnPrefs {
 
     val current: PageTurn
         get() = if (Prefs.isReady) PageTurn.of(Prefs.string(KEY, PageTurn.SLIDE.key)) else PageTurn.SLIDE
+
+    val tapZone: TapTurnZone
+        get() = if (Prefs.isReady) TapTurnZone.of(Prefs.string(TAP_ZONE_KEY, TapTurnZone.HORIZONTAL.key)) else TapTurnZone.HORIZONTAL
 
     val sound: Boolean
         get() = Prefs.isReady && Prefs.bool(SOUND_KEY, false)

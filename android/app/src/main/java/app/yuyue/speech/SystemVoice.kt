@@ -126,9 +126,22 @@ object SpokenLanguage {
         return when {
             isCantonese(t) -> listOf("zh-HK", "zh-TW", "zh-CN")
             t.startsWith("zh-hant") || t.startsWith("zh-tw") -> listOf("zh-TW", "zh-HK", "zh-CN")
-            t == "zh" || t.startsWith("zh-") -> listOf("zh-CN", "zh-TW")
+            t == "zh" || t.startsWith("zh-") -> listOf("zh-CN", "zh-TW", "zh-HK")
             t == "en" || t.startsWith("en-") -> listOf("en-US", "en-GB", "en")
             else -> listOf(t.substringBefore('-'))
+        }
+    }
+
+    internal fun matchesPreferredLanguage(voiceLanguage: String, preferred: String): Boolean {
+        val v = normalizeTag(voiceLanguage)
+        val p = normalizeTag(preferred)
+        if (v.isEmpty() || p.isEmpty()) return false
+        return when {
+            isCantonese(p) -> isCantonese(v)
+            p.startsWith("zh-tw") || p.startsWith("zh-hant") -> v.startsWith("zh-tw") || v.startsWith("zh-hant")
+            p.startsWith("zh-cn") || p.startsWith("zh-hans") ->
+                v == "zh" || v.startsWith("zh-cn") || v.startsWith("zh-hans") || v.startsWith("zh-sg")
+            else -> v == p || v.startsWith("$p-")
         }
     }
 
@@ -139,13 +152,8 @@ object SpokenLanguage {
         return when {
             isCantonese(t) ->
                 v == "yue" || v.startsWith("yue-") || v == "zh" || v.startsWith("zh-")
-            t.startsWith("zh-hant") || t.startsWith("zh-tw") ->
-                v == "zh" || v.startsWith("zh-tw") || v.startsWith("zh-hant") ||
-                    v.startsWith("zh-hk") || v.startsWith("zh-mo") ||
-                    v.startsWith("zh-cn") || v.startsWith("zh-hans") || v.startsWith("zh-sg")
             t == "zh" || t.startsWith("zh-") ->
-                v == "zh" || v.startsWith("zh-cn") || v.startsWith("zh-hans") || v.startsWith("zh-sg") ||
-                    v.startsWith("zh-tw") || v.startsWith("zh-hant")
+                v == "zh" || v.startsWith("zh-") || v == "yue" || v.startsWith("yue-")
             t == "en" || t.startsWith("en-") ->
                 v == "en" || v.startsWith("en-")
             else -> {
@@ -179,18 +187,29 @@ class SystemVoice private constructor(
         voice = voice,
         isSystemDefault = false,
         id = "system.${voice.name}",
-        // Use the known voice name when available, otherwise number opaque engine IDs by locale.
         name = voice.locale.getDisplayName(Locale.getDefault()) + " · " +
-            (installedVoiceName(voice.name) ?: app.yuyue.t("声音 %@", if (number < 26) ('A' + number).toString() else "${number + 1}")),
+            (displayVoiceName(voice.name) ?: app.yuyue.t("声音 %@", if (number < 26) ('A' + number).toString() else "${number + 1}")),
         qualityName = if (voice.quality >= Voice.QUALITY_HIGH) app.yuyue.t("高级") else null,
         isOffline = !voice.isNetworkConnectionRequired,
     )
 
+    internal val localeTag: String?
+        get() = voice?.locale?.let(SpokenLanguage::localeTag)?.takeIf { it.isNotEmpty() }
+
     companion object {
         const val DEFAULT_ID = "system.default"
 
-        internal fun installedVoiceName(id: String): String? =
-            if (id.contains("WanLung", ignoreCase = true) || "雲龍" in id || "云龙" in id) "云龙" else null
+        internal fun displayVoiceName(id: String): String? {
+            val trimmed = id.trim()
+            if (trimmed.isEmpty()) return null
+            CloudVoice.edgeVoices.firstOrNull { it.id.equals(trimmed, ignoreCase = true) }?.let { preset ->
+                return preset.name.substringBefore(" · ").trim().takeIf { it.isNotEmpty() }
+            }
+            if (trimmed.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }) {
+                return trimmed.removePrefix("Microsoft ").removePrefix("microsoft ").trim().takeIf { it.isNotEmpty() }
+            }
+            return null
+        }
 
         internal fun systemDefault(
             engineLabel: String?,
@@ -414,6 +433,24 @@ class SystemVoice private constructor(
             activeAttempt = null
         }
 
+        private fun createTts(ctx: Context, wantedPkg: String?, onInit: (Int) -> Unit): TextToSpeech =
+            if (!wantedPkg.isNullOrBlank()) TextToSpeech(ctx, onInit, wantedPkg) else TextToSpeech(ctx, onInit)
+
+        private fun resetPreviewEngine() {
+            val oldPreview: TextToSpeech?
+            synchronized(previewLock) {
+                oldPreview = previewTts
+                previewTts = null
+                previewReadyOk = null
+                previewEnginePkg = null
+                previewSelection = VoiceSelection()
+            }
+            if (oldPreview != null) {
+                runCatching { oldPreview.stop() }
+                runCatching { oldPreview.shutdown() }
+            }
+        }
+
         private fun createEngine(ctx: Context, wantedPkg: String?, resetPreview: Boolean) {
             cache = File(ctx.cacheDir, "tts").apply { mkdirs() }
             val initReady = CompletableDeferred<Boolean>()
@@ -430,51 +467,65 @@ class SystemVoice private constructor(
                 resetAppliedParamsLocked()
             }
             if (resetPreview) {
-                synchronized(previewLock) {
-                    runCatching { previewTts?.shutdown() }
-                    previewTts = null
-                    previewReadyOk = null
-                    previewEnginePkg = null
-                }
+                resetPreviewEngine()
             }
             if (oldTts != null) {
                 runCatching { oldTts.stop() }
                 runCatching { oldTts.shutdown() }
             }
             var created: TextToSpeech? = null
-            val instance = TextToSpeech(ctx) { status ->
+            var earlyStatus: Int? = null
+            fun completeLocked(instance: TextToSpeech, status: Int): Boolean {
+                if (engineGen != gen) return false
                 val ok = status == TextToSpeech.SUCCESS
-                val isCurrent = synchronized(stateLock) {
-                    if (engineGen != gen) {
-                        false
+                if (ok) {
+                    boundEnginePkg = wantedPkg?.takeIf { it.isNotBlank() }
+                        ?: runCatching { instance.defaultEngine }.getOrNull()?.takeIf { it.isNotBlank() }
+                }
+                readyOk = ok
+                return true
+            }
+            val instance = createTts(ctx, wantedPkg) { status ->
+                var deferredResult: Boolean? = null
+                var orphan: TextToSpeech? = null
+                synchronized(stateLock) {
+                    val inst = created
+                    if (inst == null) {
+                        earlyStatus = status
+                    } else if (completeLocked(inst, status)) {
+                        deferredResult = (status == TextToSpeech.SUCCESS)
                     } else {
-                        if (ok) {
-                            boundEnginePkg = runCatching { created?.defaultEngine ?: tts?.defaultEngine }
-                                .getOrNull()?.takeIf { it.isNotBlank() } ?: wantedPkg
-                        }
-                        readyOk = ok
-                        true
+                        orphan = inst
+                        deferredResult = false
                     }
                 }
-                if (!isCurrent) {
-                    runCatching { created?.shutdown() }
-                    initReady.complete(false)
-                } else {
-                    initReady.complete(ok)
-                }
+                orphan?.let { runCatching { it.shutdown() } }
+                deferredResult?.let { initReady.complete(it) }
             }
-            val superseded = synchronized(stateLock) {
+            var immediateResult: Boolean? = null
+            var superseded = false
+            synchronized(stateLock) {
                 created = instance
                 if (engineGen != gen) {
-                    true
+                    superseded = true
+                    immediateResult = false
                 } else {
                     tts = instance
-                    false
+                    val status = earlyStatus
+                    if (status != null) {
+                        if (completeLocked(instance, status)) {
+                            immediateResult = (status == TextToSpeech.SUCCESS)
+                        } else {
+                            superseded = true
+                            immediateResult = false
+                        }
+                    }
                 }
             }
             if (superseded) {
                 runCatching { instance.shutdown() }
             }
+            immediateResult?.let { initReady.complete(it) }
         }
 
         fun init(context: Context) {
@@ -495,6 +546,15 @@ class SystemVoice private constructor(
             createEngine(ctx, wantedPkg, resetPreview = true)
         }
 
+        /** Rebinds both synthesis and preview engines so in-engine speaker/engine changes take effect immediately. */
+        fun refresh(context: Context) {
+            val ctx = context.applicationContext
+            appContext = ctx
+            val wantedPkg = configuredDefaultSynth(ctx)
+                ?: synchronized(stateLock) { tts }?.let { runCatching { it.defaultEngine }.getOrNull()?.takeIf { p -> p.isNotBlank() } }
+            createEngine(ctx, wantedPkg, resetPreview = true)
+        }
+
         private suspend fun rebindEngine(): Boolean {
             val ctx = appContext ?: return false
             val wantedPkg = configuredDefaultSynth(ctx) ?: synchronized(stateLock) { boundEnginePkg }
@@ -510,8 +570,9 @@ class SystemVoice private constructor(
         /** Human-readable name of the phone's currently selected Android TTS engine (e.g. Samsung TTS, ColorOS/OnePlus TTS, MultiTTS). */
         fun defaultEngineLabel(): String? {
             val engine = synchronized(stateLock) { tts } ?: return null
-            val pkg = runCatching { engine.defaultEngine }.getOrNull()?.takeIf { it.isNotBlank() }
-                ?: boundEnginePkg
+            val pkg = appContext?.let { configuredDefaultSynth(it) }
+                ?: boundEnginePkg?.takeIf { it.isNotBlank() }
+                ?: runCatching { engine.defaultEngine }.getOrNull()?.takeIf { it.isNotBlank() }
             val engines = runCatching { engine.engines }.getOrNull().orEmpty()
             return engines.firstOrNull { it.name == pkg }?.label?.takeIf { it.isNotBlank() }
                 ?: pkg?.substringAfterLast('.')?.takeIf { it.isNotBlank() }
@@ -535,14 +596,23 @@ class SystemVoice private constructor(
                 ) {
                     return@systemDefault true
                 }
-                // Some OEM / third-party TTS engines (e.g. custom ROM wrappers) omit getVoices() and
-                // return LANG_NOT_SUPPORTED even though default synthesis works for the phone's locale.
-                enumerated.isEmpty() && SpokenLanguage.matches(SpokenLanguage.localeTag(Locale.getDefault()), tag)
+                // Some OEM / third-party TTS engines (e.g. MultiTTS, TTS Server, custom ROM wrappers)
+                // report placeholder voices or LANG_NOT_SUPPORTED even though default synthesis works
+                // for the phone's locale or routes internally without locale metadata.
+                SpokenLanguage.matches(SpokenLanguage.localeTag(Locale.getDefault()), tag) ||
+                    (enumerated.isEmpty() && defLocaleTag.isEmpty())
+            }
+        }
+
+        private fun needsEngineRebindNow(): Boolean {
+            val wantedPkg = appContext?.let { configuredDefaultSynth(it) }
+            return synchronized(stateLock) {
+                tts == null || readyOk == false || needsRebind || hasEngineChanged(wantedPkg, boundEnginePkg)
             }
         }
 
         suspend fun defaultSystemVoice(): SystemVoice? = withContext(Dispatchers.IO) {
-            if ((needsRebind || readyOk == false) && appContext != null) rebindEngine()
+            if (needsEngineRebindNow() && appContext != null) rebindEngine()
             if (!awaitReady()) return@withContext null
             val engine = synchronized(stateLock) { tts } ?: return@withContext null
             val named = enumeratedVoices(engine)
@@ -576,7 +646,7 @@ class SystemVoice private constructor(
         }
 
         suspend fun voices(): List<SystemVoice> = withContext(Dispatchers.IO) {
-            if ((needsRebind || readyOk == false) && appContext != null) rebindEngine()
+            if (needsEngineRebindNow() && appContext != null) rebindEngine()
             if (!awaitReady()) return@withContext emptyList()
             val engine = synchronized(stateLock) { tts } ?: return@withContext emptyList()
             val named = enumeratedVoices(engine)
@@ -584,9 +654,53 @@ class SystemVoice private constructor(
             listOf(def) + named
         }
 
+        internal enum class DefaultVoiceAction { UseUntouchedDefault, SetLanguage }
+
+        internal fun decideDefaultAction(
+            requestedTag: String,
+            defaultVoiceLocaleTag: String?,
+            deviceLocaleTag: String,
+            hasExplicitVoiceForTag: Boolean,
+            languageAvailable: Boolean,
+        ): DefaultVoiceAction {
+            val tag = SpokenLanguage.normalizeTag(requestedTag)
+            if (tag.isEmpty()) return DefaultVoiceAction.UseUntouchedDefault
+            val def = defaultVoiceLocaleTag?.let(SpokenLanguage::normalizeTag)?.ifEmpty { null }
+            if (def != null) {
+                val compatible = if (SpokenLanguage.isCantonese(tag)) {
+                    SpokenLanguage.isCantonese(def)
+                } else {
+                    SpokenLanguage.matches(def, tag)
+                }
+                if (compatible) return DefaultVoiceAction.UseUntouchedDefault
+                return if (hasExplicitVoiceForTag || (languageAvailable && !SpokenLanguage.matches(deviceLocaleTag, tag))) {
+                    DefaultVoiceAction.SetLanguage
+                } else {
+                    DefaultVoiceAction.UseUntouchedDefault
+                }
+            }
+            if (SpokenLanguage.matches(deviceLocaleTag, tag)) {
+                return DefaultVoiceAction.UseUntouchedDefault
+            }
+            return if (hasExplicitVoiceForTag || languageAvailable) {
+                DefaultVoiceAction.SetLanguage
+            } else {
+                DefaultVoiceAction.UseUntouchedDefault
+            }
+        }
+
         /** One cache per TTS client. A rejected request must never reuse the previous voice. */
         internal class VoiceSelection {
             private var lastRequest: String? = null
+            var mutated: Boolean = false
+                private set
+
+            fun needsFreshClientForDefault(request: String): Boolean =
+                mutated && request != lastRequest
+
+            fun markMutated() {
+                mutated = true
+            }
 
             fun select(request: String, apply: (fresh: Boolean) -> Boolean): Boolean {
                 if (request == lastRequest) return true
@@ -596,24 +710,65 @@ class SystemVoice private constructor(
             }
         }
 
+        private fun selectionRequestKey(voice: Voice?, language: String): String {
+            val tag = SpokenLanguage.normalizeTag(language)
+            return voice?.let { "voice:${it.name}" } ?: "default:$tag"
+        }
+
         private fun applyVoiceOrLanguage(
             engine: TextToSpeech, selection: VoiceSelection, voice: Voice?, language: String,
         ): Boolean = runCatching {
             val tag = SpokenLanguage.normalizeTag(language)
-            val request = voice?.let { "voice:${it.name}" } ?: "default:$tag"
+            val request = selectionRequestKey(voice, language)
             selection.select(request) { fresh ->
-                if (voice != null) return@select engine.setVoice(voice) == TextToSpeech.SUCCESS
+                if (voice != null) {
+                    val ok = engine.setVoice(voice) == TextToSpeech.SUCCESS
+                    if (ok) selection.markMutated()
+                    return@select ok
+                }
                 val default = runCatching { engine.defaultVoice }.getOrNull()
-                val compatible = tag.isEmpty() || default?.let {
-                    val locale = SpokenLanguage.localeTag(it.locale)
-                    if (SpokenLanguage.isCantonese(tag)) SpokenLanguage.isCantonese(locale)
-                    else SpokenLanguage.matches(locale, tag)
-                } == true
-                when {
-                    fresh && (compatible || default == null) -> true
-                    compatible && default != null -> engine.setVoice(default) == TextToSpeech.SUCCESS
-                    tag.isNotEmpty() -> engine.setLanguage(SpokenLanguage.localeForTag(tag)) >= TextToSpeech.LANG_AVAILABLE
-                    else -> false
+                val defLocaleTag = default?.locale?.let(SpokenLanguage::localeTag)?.takeIf { it.isNotEmpty() }
+                val deviceLocaleTag = SpokenLanguage.localeTag(Locale.getDefault())
+                val hasExplicitVoice = if (tag.isEmpty()) {
+                    false
+                } else {
+                    runCatching { engine.voices }.getOrNull().orEmpty().any { v ->
+                        v != null &&
+                            v.locale != null &&
+                            (v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true || v.name == default?.name) &&
+                            if (SpokenLanguage.isCantonese(tag)) SpokenLanguage.isCantonese(SpokenLanguage.localeTag(v.locale))
+                            else SpokenLanguage.matches(SpokenLanguage.localeTag(v.locale), tag)
+                    }
+                }
+                val languageAvailable = if (tag.isEmpty()) {
+                    false
+                } else {
+                    runCatching { engine.isLanguageAvailable(SpokenLanguage.localeForTag(tag)) }
+                        .getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE
+                }
+                when (decideDefaultAction(tag, defLocaleTag, deviceLocaleTag, hasExplicitVoice, languageAvailable)) {
+                    DefaultVoiceAction.UseUntouchedDefault -> {
+                        // A clean (unmutated) TextToSpeech client already uses the phone's exact
+                        // system default engine + voice (e.g. Xiaomi XiaoAi, MultiTTS, WanLung).
+                        if (!selection.mutated) true
+                        else if (default != null && engine.setVoice(default) == TextToSpeech.SUCCESS) {
+                            selection.markMutated()
+                            true
+                        } else {
+                            fresh
+                        }
+                    }
+                    DefaultVoiceAction.SetLanguage -> {
+                        val res = engine.setLanguage(SpokenLanguage.localeForTag(tag))
+                        if (res >= TextToSpeech.LANG_AVAILABLE) {
+                            selection.markMutated()
+                            true
+                        } else {
+                            // If the client is untouched and the third-party engine ignores setLanguage,
+                            // fall through to its default synthesis instead of hard-failing.
+                            !selection.mutated
+                        }
+                    }
                 }
             }
         }.getOrDefault(false)
@@ -784,8 +939,13 @@ class SystemVoice private constructor(
             for (attemptIdx in 0..1) {
                 val ctx = appContext
                 val wantedPkg = ctx?.let { configuredDefaultSynth(it) }
+                val requestKey = selectionRequestKey(voice, language)
                 val shouldRebindNow = synchronized(stateLock) {
-                    tts == null || readyOk == false || needsRebind || hasEngineChanged(wantedPkg, boundEnginePkg)
+                    tts == null ||
+                        readyOk == false ||
+                        needsRebind ||
+                        hasEngineChanged(wantedPkg, boundEnginePkg) ||
+                        (voice == null && renderSelection.needsFreshClientForDefault(requestKey))
                 }
                 if (shouldRebindNow) {
                     if (!rebindEngine()) {
@@ -1146,39 +1306,45 @@ class SystemVoice private constructor(
                 ?: boundEnginePkg
             val token: Long
             val readyEngine: TextToSpeech?
+            val requestKey = selectionRequestKey(voice, language)
             synchronized(previewLock) {
                 token = previewToken
                 previewOnDone = onComplete
                 val existing = previewTts
                 val engineChanged = hasEngineChanged(wantedPkg, previewEnginePkg)
-                if (existing != null && previewReadyOk == true && !engineChanged) {
+                val needsCleanDefault = voice == null && previewSelection.needsFreshClientForDefault(requestKey)
+                if (existing != null && previewReadyOk == true && !engineChanged && !needsCleanDefault) {
                     readyEngine = existing
                 } else {
                     readyEngine = null
                     pendingTtsPreview = PendingPreview(token, voice, language, text)
-                    if (existing == null || previewReadyOk == false || engineChanged) {
+                    if (existing == null || previewReadyOk == false || engineChanged || needsCleanDefault) {
                         runCatching { existing?.shutdown() }
                         previewTts = null
                         previewReadyOk = null
                         previewSelection = VoiceSelection()
                         previewEnginePkg = wantedPkg
                         var created: TextToSpeech? = null
-                        created = TextToSpeech(ctx) { status ->
+                        var earlyStatus: Int? = null
+                        fun handleInit(instance: TextToSpeech, status: Int) {
                             val ok = status == TextToSpeech.SUCCESS
                             var pending: PendingPreview? = null
                             var engineToUse: TextToSpeech? = null
                             synchronized(previewLock) {
-                                if (previewTts != null && previewTts !== created) {
-                                    runCatching { created?.shutdown() }
-                                    return@TextToSpeech
+                                if (previewTts !== instance) {
+                                    runCatching { instance.shutdown() }
+                                    return
                                 }
                                 previewReadyOk = ok
-                                if (ok) previewEnginePkg = runCatching { created?.defaultEngine }.getOrNull() ?: wantedPkg
+                                if (ok) {
+                                    previewEnginePkg = wantedPkg?.takeIf { it.isNotBlank() }
+                                        ?: runCatching { instance.defaultEngine }.getOrNull()?.takeIf { it.isNotBlank() }
+                                }
                                 pending = pendingTtsPreview
                                 pendingTtsPreview = null
-                                engineToUse = created
+                                engineToUse = instance
                             }
-                            val req = pending ?: return@TextToSpeech
+                            val req = pending ?: return
                             if (ok && engineToUse != null) {
                                 if (!speakPreview(engineToUse, req.token, req.voice, req.language, req.text)) {
                                     finishPreview(req.token)
@@ -1187,7 +1353,23 @@ class SystemVoice private constructor(
                                 finishPreview(req.token)
                             }
                         }
-                        previewTts = created
+                        val instance = createTts(ctx, wantedPkg) { status ->
+                            val inst = synchronized(previewLock) {
+                                if (created == null) {
+                                    earlyStatus = status
+                                    null
+                                } else created
+                            }
+                            if (inst != null) handleInit(inst, status)
+                        }
+                        val immediateStatus = synchronized(previewLock) {
+                            created = instance
+                            previewTts = instance
+                            earlyStatus
+                        }
+                        if (immediateStatus != null) {
+                            previewMain.post { handleInit(instance, immediateStatus) }
+                        }
                     }
                 }
             }
@@ -1336,7 +1518,9 @@ object Voices {
         val voices = SystemVoice.Engine.voices()
         voices.firstOrNull { it.isSystemDefault && it.speaks(tag) }?.let { return it }
         for (lang in SpokenLanguage.voiceLanguages(tag)) {
-            voices.filter { !it.isSystemDefault && it.speaks(lang) && it.isOffline }.firstOrNull()?.let { return it }
+            voices.firstOrNull { v ->
+                !v.isSystemDefault && v.isOffline && v.localeTag?.let { SpokenLanguage.matchesPreferredLanguage(it, lang) } == true
+            }?.let { return it }
         }
         return voices.firstOrNull { it.speaks(tag) }
     }

@@ -1134,21 +1134,47 @@ private struct TocList: View {
 }
 
 #if os(iOS)
-/// 第一次进阅读器: three faint zones — 上一页, 菜单, 下一页 — gone after a few seconds.
+/// 第一次进阅读器: faint tap zones — 上一页, 菜单, 下一页 — gone after a few seconds.
 private struct PageTapHint: View {
     let paper: YYPaper
+    @AppStorage(PageTurnPrefs.tapZoneKey) private var tapZoneRaw = TapTurnZone.horizontal.rawValue
 
     var body: some View {
-        HStack(spacing: 0) {
-            zone(String(localized: "上一页"), "chevron.left", 0.3)
-            zone(String(localized: "菜单"), "hand.tap", 0.4)
-            zone(String(localized: "下一页"), "chevron.right", 0.3)
+        Group {
+            switch TapTurnZone.of(tapZoneRaw) {
+            case .horizontal:
+                HStack(spacing: 0) {
+                    hZone(String(localized: "上一页"), "chevron.left", 0.3, divider: true)
+                    hZone(String(localized: "菜单"), "hand.tap", 0.4, divider: true)
+                    hZone(String(localized: "下一页"), "chevron.right", 0.3, divider: false)
+                }
+            case .vertical:
+                VStack(spacing: 0) {
+                    vZone(String(localized: "上一页"), "chevron.up", 0.3, divider: true)
+                    vZone(String(localized: "菜单"), "hand.tap", 0.4, divider: true)
+                    vZone(String(localized: "下一页"), "chevron.down", 0.3, divider: false)
+                }
+            case .both:
+                HStack(spacing: 0) {
+                    hZone(String(localized: "上一页"), "chevron.left", 0.3, divider: true)
+                    VStack(spacing: 0) {
+                        vZone(String(localized: "上一页"), "chevron.up", 0.3, divider: true)
+                        vZone(String(localized: "菜单"), "hand.tap", 0.4, divider: true)
+                        vZone(String(localized: "下一页"), "chevron.down", 0.3, divider: false)
+                    }
+                    .containerRelativeFrame(.horizontal) { w, _ in w * 0.4 }
+                    .overlay(alignment: .trailing) {
+                        Rectangle().fill(paper.ink.opacity(0.12)).frame(width: 0.5)
+                    }
+                    hZone(String(localized: "下一页"), "chevron.right", 0.3, divider: false)
+                }
+            }
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
     }
 
-    private func zone(_ title: String, _ symbol: String, _ share: CGFloat) -> some View {
+    private func hZone(_ title: String, _ symbol: String, _ share: CGFloat, divider: Bool) -> some View {
         GeometryReader { g in
             VStack(spacing: 8) {
                 Image(systemName: symbol).font(.yy(size: 20, weight: .medium))
@@ -1158,12 +1184,30 @@ private struct PageTapHint: View {
             .frame(width: g.size.width, height: g.size.height)
             .background(paper.ink.opacity(title == String(localized: "菜单") ? 0.07 : 0.035))
             .overlay(alignment: .trailing) {
-                if title != String(localized: "下一页") {
+                if divider {
                     Rectangle().fill(paper.ink.opacity(0.12)).frame(width: 0.5)
                 }
             }
         }
         .containerRelativeFrame(.horizontal) { w, _ in w * share }
+    }
+
+    private func vZone(_ title: String, _ symbol: String, _ share: CGFloat, divider: Bool) -> some View {
+        GeometryReader { g in
+            VStack(spacing: 8) {
+                Image(systemName: symbol).font(.yy(size: 20, weight: .medium))
+                Text(title).font(.yy(size: 14, weight: .semibold))
+            }
+            .foregroundStyle(paper.ink.opacity(0.7))
+            .frame(width: g.size.width, height: g.size.height)
+            .background(paper.ink.opacity(title == String(localized: "菜单") ? 0.07 : 0.035))
+            .overlay(alignment: .bottom) {
+                if divider {
+                    Rectangle().fill(paper.ink.opacity(0.12)).frame(height: 0.5)
+                }
+            }
+        }
+        .containerRelativeFrame(.vertical) { h, _ in h * share }
     }
 }
 #endif
