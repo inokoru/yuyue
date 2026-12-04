@@ -41,7 +41,7 @@ struct PhoneListening: View {
                 }
                 .buttonStyle(.plain)
             }
-            YYNote(String(localized: "推荐下载「语阅离线语音（Kokoro）」断网畅听，或直接使用免 Key 的「在线自然语音」。系统自带语音机械感较重（不推荐），仅作断网兜底。"))
+            YYNote(String(localized: "下载「语阅离线语音（Kokoro）」可断网畅听，也可直接使用设备「系统语音」或免 Key 的「在线自然语音」。"))
             PhoneSettingsHeading(String(localized: "语速"))
             YYGroup {
                 HStack(spacing: YYUI.s(8)) {
@@ -116,7 +116,7 @@ struct PhoneListening: View {
         let reading = VoiceBook.allCases.compactMap { b in b.current.flatMap { VoiceSource.of($0) == source ? "\(b.title) · \($0.name)" : nil } }
         let compact = sizeClass == .compact
         return HStack(spacing: YYUI.s(10)) {
-            ServiceTile(mark: source.mark, size: YYUI.s(26)).opacity(source == .mac ? 0.65 : 1)
+            ServiceTile(mark: source.mark, size: YYUI.s(26))
             VStack(alignment: .leading, spacing: YYUI.s(2)) {
                 sourceHeader(source)
                 Text(detail(source)).font(YYUI.font(10)).foregroundStyle(YYColor.t3).lineLimit(1)
@@ -153,11 +153,11 @@ struct PhoneListening: View {
     private func sourceHeader(_ source: VoiceSource) -> some View {
         let title = Text(source.title)
             .font(YYUI.font(11.5, .medium))
-            .foregroundStyle(source == .mac ? YYColor.t2 : YYColor.t1)
+            .foregroundStyle(YYColor.t1)
             .lineLimit(1)
         let badge: (String, SettingsPill.Tone)? = switch source {
-        case .neural: (String(localized: "推荐"), .ok)
-        case .mac: (String(localized: "不推荐"), .warn)
+        case .neural: (String(localized: "本机离线"), .quiet)
+        case .mac: (String(localized: "本机离线"), .quiet)
         case .cloud(let p): p.badge.map { ($0, p.isFreeOnline || p == .xiaomi ? .ok : .quiet) }
         }
         if let (label, tone) = badge {
@@ -191,7 +191,7 @@ struct PhoneListening: View {
                 return String(localized: "一键下载（\(KokoroModel.totalMegabytes) MB）· 跨端离线自然语音")
             }
         case .mac:
-            return String(localized: "\(source.voiceCount) 个音色 · 机械音明显，仅作断网兜底")
+            return String(localized: "\(source.voiceCount) 个音色 · 免下载，直接调用系统语音")
         case .cloud(let p):
             return p.isSetUp ? String(localized: "\(p.voiceCount) 个音色 · \(p.blurb)") : p.blurb
         }
@@ -272,7 +272,7 @@ private struct PhoneSourceSettings: View {
             VStack(alignment: .leading, spacing: 10) {
                 switch source {
                 case .neural:
-                    PanelHeader(title: source.title, detail: String(localized: "跨端轻量离线语音 · 推荐")) { ServiceTile(mark: source.mark, size: 30) }
+                    PanelHeader(title: source.title, detail: String(localized: "跨端轻量离线语音")) { ServiceTile(mark: source.mark, size: 30) }
                     PanelCard {
                         PanelRow { Text("Kokoro 引擎") } trailing: {
                             SettingsPill(KokoroModel.isInstalled ? String(localized: "已就绪 · 16 音色") : String(localized: "待下载 · \(KokoroModel.totalMegabytes) MB"),
@@ -292,19 +292,16 @@ private struct PhoneSourceSettings: View {
                     }
                     PanelHint(String(localized: "Kokoro-82M v1.1 跨端统一离线合成，下载一次即可在断网环境下自然朗读中英文书籍。"))
                 case .mac:
-                    PanelHeader(title: source.title, detail: String(localized: "系统自带 · 不推荐")) { ServiceTile(mark: source.mark, size: 30) }
+                    PanelHeader(title: source.title, detail: String(localized: "系统自带 · 免下载离线朗读")) { ServiceTile(mark: source.mark, size: 30) }
                     PanelCard {
-                        PanelRow { Text("评级") } trailing: {
-                            SettingsPill(String(localized: "不推荐"), tone: .warn)
-                        }
                         PanelRow { Text("声音") } trailing: {
                             Text("\(source.voiceCount) 个").font(.yy(size: PanelScale.k * 12)).foregroundStyle(YYColor.t2)
                         }
                         PanelRow { Text("费用") } trailing: {
-                            Text("免费 · 仅兜底").font(.yy(size: PanelScale.k * 12)).foregroundStyle(YYColor.t2)
+                            Text("免费 · 不联网").font(.yy(size: PanelScale.k * 12)).foregroundStyle(YYColor.t2)
                         }
                     }
-                    PanelHint(String(localized: "系统自带合成音机械感较重，建议改用「语阅离线语音（Kokoro）」或「在线自然语音（免 Key）」。"))
+                    PanelHint(String(localized: "直接调用设备自带的系统语音，无需下载额外模型；可在系统「辅助功能 › 朗读内容」中下载更多音色。"))
                 case .cloud(let p):
                     PhoneCloudConnected(provider: p, changed: changed).padding(.horizontal, -16)
                     PanelDestructive(p.isFreeOnline ? String(localized: "隐藏 \(p.title)") : String(localized: "断开 \(p.title)")) { removing = true }

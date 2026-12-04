@@ -932,18 +932,15 @@ struct MacVoicePanel: View {
                 }
                 PanelHint(String(localized: "Kokoro-82M v1.1 Int8 跨端统一使用 ONNX Runtime 离线合成，无需联网即可自然朗读中英文书籍。"))
             } else {
-                PanelHeader(title: source.title, detail: String(localized: "系统合成音 · 不推荐")) {
+                PanelHeader(title: source.title, detail: String(localized: "系统自带 · 免下载离线朗读")) {
                     ServiceTile(mark: source.mark, size: 34)
                 }
                 PanelCard {
-                    PanelRow { Text("评级") } trailing: {
-                        SettingsPill(String(localized: "不推荐"), tone: .warn)
-                    }
                     PanelRow { Text("声音") } trailing: {
                         Text("共 \(source.voiceCount) 个").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
                     }
                     PanelRow { Text("费用") } trailing: {
-                        Text("免费 · 仅作兜底").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                        Text("免费 · 不联网").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
                     }
                 }
                 PanelCard {
@@ -955,7 +952,7 @@ struct MacVoicePanel: View {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent")!)
                     }
                 }
-                PanelHint(String(localized: "系统自带合成音机械感明显，仅建议在未下载离线语音且完全断网时兜底使用。"))
+                PanelHint(String(localized: "直接调用这台 Mac 的系统语音，无需下载额外模型；可在系统设置「辅助功能 › 朗读内容」中下载更多音色。"))
             }
         }
         .padding(.horizontal, 16)

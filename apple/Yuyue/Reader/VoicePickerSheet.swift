@@ -110,9 +110,9 @@ struct VoiceCatalogSections: View {
         let defaultID = KokoroModel.defaultNarrator(for: language)?.id ?? VoicePack.defaultNarrator(for: language)?.id
 
         Group {
-            // 1. 推荐（Kokoro 轻量离线旁白 + 本机角色卡）
+            // 1. 本机离线（Kokoro 轻量离线旁白 + 本机角色卡）
             if let recommended = catalog.recommended {
-                YYLabel(String(localized: "推荐"))
+                YYLabel(String(localized: "本机离线"))
                 switch recommended {
                 case .unsupported:
                     YYGroup {
@@ -142,7 +142,7 @@ struct VoiceCatalogSections: View {
                                     ?? ""
                                 row(
                                     voice: cardVoice,
-                                    badge: isReady ? String(localized: "刚下好") : (isDefault ? String(localized: "默认旁白") : (isNarrator ? String(localized: "推荐旁白") : nil)),
+                                    badge: isReady ? String(localized: "刚下好") : (isDefault ? String(localized: "默认旁白") : (isNarrator ? String(localized: "旁白") : nil)),
                                     green: isReady || isDefault,
                                     detail: usedByLabel?(cardVoice.id) ?? summary
                                 )
@@ -208,14 +208,14 @@ struct VoiceCatalogSections: View {
                 }
             }
 
-            // 4. 系统自带（不推荐）
+            // 4. 系统自带
             if !catalog.system.isEmpty {
-                YYLabel(String(localized: "系统自带 · 不推荐"))
+                YYLabel(String(localized: "系统自带"))
                 YYGroup {
                     ForEach(catalog.system, id: \.id) { sysVoice in
                         row(
                             voice: sysVoice,
-                            badge: sysVoice.qualityName ?? String(localized: "不推荐"),
+                            badge: sysVoice.qualityName,
                             detail: usedByLabel?(sysVoice.id) ?? sysVoice.listLine
                         )
                     }

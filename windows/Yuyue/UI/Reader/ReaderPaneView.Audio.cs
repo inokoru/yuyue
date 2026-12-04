@@ -1237,10 +1237,10 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 });
             }
 
-            AddSection(L10n.T("推荐 · 语阅离线语音"), filtered.Where(v => v.Kind == SpeechVoiceKind.Kokoro).ToList());
+            AddSection(L10n.T("本机离线 · 语阅离线语音"), filtered.Where(v => v.Kind == SpeechVoiceKind.Kokoro).ToList());
             AddSection(L10n.T("我的 · 克隆声音"), filtered.Where(v => v.Kind == SpeechVoiceKind.ClonedCard).ToList());
             AddSection(L10n.T("我的 · 本书角色"), filtered.Where(v => v.Kind == SpeechVoiceKind.BookCard).ToList());
-            AddSection(L10n.T("推荐 · 角色声音"), filtered.Where(v => v.Kind == SpeechVoiceKind.BuiltinCard).ToList());
+            AddSection(L10n.T("本机离线 · 角色声音"), filtered.Where(v => v.Kind == SpeechVoiceKind.BuiltinCard).ToList());
 
             // Group cloud & local voices cleanly by each individual provider with brand logo!
             foreach (var prov in CloudVoiceService.AllProviders)
@@ -1252,7 +1252,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                     AddSection(CloudVoiceService.ProviderDisplayName(prov, library.Prefs), provItems, brandKey: pKey);
             }
 
-            AddSection(L10n.T("系统自带（不推荐 · 机械感较重）"), filtered.Where(v => v.Kind == SpeechVoiceKind.System).ToList());
+            AddSection(L10n.T("本机离线 · 系统自带"), filtered.Where(v => v.Kind == SpeechVoiceKind.System).ToList());
         }
 
         rebuildListRef = RebuildList;

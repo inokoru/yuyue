@@ -446,7 +446,7 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
                         ) {
                             Text(voiceSourceTitle(id), style = YY.font(11.5f, FontWeight.Medium), color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             when {
-                                id == NEURAL -> SourceBadgePill(t("推荐"), 0)
+                                id == NEURAL -> SourceBadgePill(t("本机离线"), 2)
                                 id == SYSTEM -> SourceBadgePill(t("本机离线"), 2)
                                 p?.badge != null -> SourceBadgePill(p.badge!!, if (p.isFreeOnline || p == CloudVoice.Provider.Xiaomi) 0 else 2)
                             }
@@ -488,7 +488,7 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
                 }
             }
         }
-        YYNote(t("推荐下载「语阅离线语音（Kokoro）」断网畅听，也可直接使用手机「系统语音」或免 Key 的「在线自然语音」。"))
+        YYNote(t("下载「语阅离线语音（Kokoro）」可断网畅听，也可直接使用手机「系统语音」或免 Key 的「在线自然语音」。"))
         YYLabel(t("语速"))
         YYGroup {
             row {
@@ -1240,7 +1240,7 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
             val liveReady = app.yuyue.speech.LiveVoiceModel.canRun(lib.dataDir)
             val cur = current
             val usingOffline = cur != null && sourceOf(cur) == NEURAL
-            PanelHeader(voiceSourceTitle(NEURAL), t("跨端轻量离线模型 · 推荐"), YY.c.ok) { SourceTile(NEURAL, 34f) }
+            PanelHeader(voiceSourceTitle(NEURAL), t("跨端轻量离线模型"), YY.c.ok) { SourceTile(NEURAL, 34f) }
             YYGroup {
                 row { YYRow(t("旁白模型"), value = if (kokoroReady) t("已就绪 · 16 音色") else t("待下载 · 125 MB")) }
                 if (!app.yuyue.speech.LiveVoiceModel.deviceUnsupported) {

@@ -88,7 +88,7 @@ nonisolated enum KokoroModel {
         KokoroSpeaker(id: "kokoro.zf_027", voiceId: "zf_027", sid: 19, name: "语微", lang: "zh", gender: .f, narrator: false, summary: "轻柔低语 · 适合细腻内心戏"),
         KokoroSpeaker(id: "kokoro.zf_019", voiceId: "zf_019", sid: 13, name: "含烟", lang: "zh", gender: .f, narrator: false, summary: "灵动俏皮 · 适合活泼角色"),
         KokoroSpeaker(id: "kokoro.zf_076", voiceId: "zf_076", sid: 43, name: "听兰", lang: "zh", gender: .f, narrator: false, summary: "雅致从容 · 适合长辈与配角"),
-        KokoroSpeaker(id: "kokoro.zm_010", voiceId: "zm_010", sid: 59, name: "沉舟", lang: "zh", gender: .m, narrator: true, summary: "醇厚稳重 · 推荐中文男声"),
+        KokoroSpeaker(id: "kokoro.zm_010", voiceId: "zm_010", sid: 59, name: "沉舟", lang: "zh", gender: .m, narrator: true, summary: "醇厚稳重 · 中文男声"),
         KokoroSpeaker(id: "kokoro.zm_009", voiceId: "zm_009", sid: 58, name: "松风", lang: "zh", gender: .m, narrator: false, summary: "清朗平和 · 适合纪实与传记"),
         KokoroSpeaker(id: "kokoro.zm_012", voiceId: "zm_012", sid: 61, name: "远山", lang: "zh", gender: .m, narrator: false, summary: "低沉内敛 · 适合经典文学"),
         KokoroSpeaker(id: "kokoro.zm_025", voiceId: "zm_025", sid: 67, name: "怀瑾", lang: "zh", gender: .m, narrator: false, summary: "青年明快 · 适合科幻与通识"),

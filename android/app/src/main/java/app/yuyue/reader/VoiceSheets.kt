@@ -593,12 +593,12 @@ fun VoiceGroupsContent(
         }
     }
 
-    // 1. 推荐
+    // 1. 本机离线
     if (showRecommended) {
         val defaultKokoroId = if (language.lowercase().startsWith("en")) "kokoro.af_maple" else "kokoro.zf_001"
         val primaryNarratorId = if (kokoroVoices.isNotEmpty()) defaultKokoroId else if (language.lowercase().startsWith("en")) "card.b.33" else "card.b.01"
         YYLabel(
-            t("推荐"),
+            t("本机离线"),
             if (kokoroVoices.isNotEmpty() || recommended.isNotEmpty()) t("跨端离线好声音") else null,
             top = if (!hasFollowRow) 4.dp else YY.s(18),
         )
@@ -660,7 +660,7 @@ fun VoiceGroupsContent(
                         val badge = when {
                             isReady -> t("刚下好")
                             isDef -> t("默认旁白")
-                            kv.speaker.narrator -> t("推荐旁白")
+                            kv.speaker.narrator -> t("旁白")
                             else -> null
                         }
                         val sub = if (used.isNotEmpty()) {

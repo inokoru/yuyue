@@ -84,7 +84,7 @@ struct ListeningPage: View {
                 .settingsAnchor(.listeningAddSource)
             }
             .settingsAnchor(.listeningSources, card: true)
-            SettingsNote(String(localized: "推荐下载「语阅离线语音（Kokoro）」跨端断网畅听，或直接使用免 Key 的「在线自然语音」。系统自带合成音机械感较重（不推荐），仅作断网兜底。"))
+            SettingsNote(String(localized: "下载「语阅离线语音（Kokoro）」可跨端断网畅听，也可直接使用系统自带语音或免 Key 的「在线自然语音」。"))
             SettingsHeading(String(localized: "语速"), note: String(localized: "读书窗口里调的也是这一个"))
             FlatCard {
                 HStack(spacing: 8) {
@@ -342,8 +342,8 @@ enum VoiceSource: Hashable {
 
     var tabHelp: String {
         switch self {
-        case .neural: String(localized: "\(title) · 推荐")
-        case .mac: String(localized: "\(title)（不推荐 · 仅断网兜底）")
+        case .neural: String(localized: "\(title) · 本机离线")
+        case .mac: String(localized: "\(title) · 本机离线")
         case .cloud(let p):
             if let badge = p.badge { "\(p.title) · \(badge)" } else { p.title }
         }
@@ -526,20 +526,13 @@ private struct SourceRow: View {
                     HStack(spacing: 6) {
                         Text(source.title).font(.yy(size: 13, weight: .medium)).foregroundStyle(YYColor.t1)
                         switch source {
-                        case .neural:
-                            Text("推荐")
+                        case .neural, .mac:
+                            Text("本机离线")
                                 .font(.yy(size: 10, weight: .semibold))
-                                .foregroundStyle(YYColor.ok)
+                                .foregroundStyle(YYColor.t2)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1.5)
-                                .background(YYColor.ok.opacity(0.11), in: .capsule)
-                        case .mac:
-                            Text("不推荐")
-                                .font(.yy(size: 10, weight: .semibold))
-                                .foregroundStyle(YYColor.warn)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(YYColor.warn.opacity(0.13), in: .capsule)
+                                .background(YYColor.t1.opacity(0.07), in: .capsule)
                         case .cloud(let p) where p.isFreeOnline:
                             Text("免 Key")
                                 .font(.yy(size: 10, weight: .semibold))
@@ -579,7 +572,7 @@ private struct SourceRow: View {
                                 Text("跨端轻量中英自然人声 · 点进去一键下载（约 \(KokoroModel.totalMegabytes) MB）")
                             }
                         case .mac:
-                            Text("系统自带合成机械音 · 体验较差，仅作断网未下载时的兜底")
+                            Text("\(source.voiceCount) 个音色 · 免下载，直接调用系统语音")
                         case .cloud(let p):
                             if !on {
                                 Text(p.blurb)
@@ -722,30 +715,16 @@ struct VoiceSourcePage: View {
                     .padding(.bottom, 6)
                 }
             } else if source == .mac {
-                let switchButton = Button {
-                    focus.open(.neural)
-                } label: {
-                    Text("换离线语音 ›")
-                        .font(.yy(size: 11, weight: .medium))
-                        .foregroundStyle(YYTint.standard.accent)
-                        .fixedSize()
-                }
-                .buttonStyle(.plain)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 6) {
-                        SettingsPill(String(localized: "不推荐"), tone: .warn)
-                        Text("系统合成机械感较重，仅作断网兜底")
+                        SettingsPill(String(localized: "本机离线"), tone: .quiet)
+                        Text("直接调用系统自带语音，免下载离线可用")
                             .font(.yy(size: 11)).foregroundStyle(YYColor.t3).fixedSize()
                         Spacer(minLength: 4)
-                        switchButton
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            SettingsPill(String(localized: "不推荐"), tone: .warn)
-                            Spacer(minLength: 4)
-                            switchButton
-                        }
-                        Text("系统合成机械感较重，仅作断网兜底")
+                        SettingsPill(String(localized: "本机离线"), tone: .quiet)
+                        Text("直接调用系统自带语音，免下载离线可用")
                             .font(.yy(size: 11)).foregroundStyle(YYColor.t3)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1394,8 +1373,8 @@ private struct SourceTabs: View {
                 focus.open(s)
             } label: {
                 let label: String = switch s {
-                case .neural: String(localized: "\(s.title)（推荐）")
-                case .mac: String(localized: "\(s.title)（不推荐）")
+                case .neural: String(localized: "\(s.title)（本机离线）")
+                case .mac: String(localized: "\(s.title)（本机离线）")
                 case .cloud(let p): p.isFreeOnline ? String(localized: "\(p.title)（免 Key）") : p.title
                 }
                 if s == selection {
@@ -1430,7 +1409,7 @@ private struct VoiceGroup {
         if source == .neural {
             let kokoro = voices.filter { $0.id.hasPrefix("kokoro.") }
             if !kokoro.isEmpty {
-                out.append(VoiceGroup(title: String(localized: "Kokoro 轻量离线 · 推荐"), voices: kokoro))
+                out.append(VoiceGroup(title: String(localized: "Kokoro 本机离线"), voices: kokoro))
             }
             let recommended = voices.filter { $0.id.hasPrefix("card.b.") }
             if !recommended.isEmpty {
@@ -1443,9 +1422,9 @@ private struct VoiceGroup {
             return out
         }
         let sys = voices.compactMap { $0 as? SystemVoice }
-        for (g, t) in [(AVSpeechSynthesisVoiceGender.female, String(localized: "系统自带 · 女声（不推荐）")),
-                       (.male, String(localized: "系统自带 · 男声（不推荐）")),
-                       (.unspecified, String(localized: "系统自带（不推荐）"))] {
+        for (g, t) in [(AVSpeechSynthesisVoiceGender.female, String(localized: "系统自带 · 女声")),
+                       (.male, String(localized: "系统自带 · 男声")),
+                       (.unspecified, String(localized: "系统自带"))] {
             let vs = sys.filter { $0.gender == g }
             if !vs.isEmpty { out.append(VoiceGroup(title: t, voices: vs)) }
         }
@@ -1798,15 +1777,17 @@ private struct VoiceMessage: View {
                         Text("· " + kokoro.summaryLine).font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
                     } else if let cardVoice = voice as? CardVoice {
                         if cardVoice.card.narrator {
-                            Text("推荐旁白").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
+                            Text("旁白").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
                         }
                         if !cardVoice.summaryLine.isEmpty {
                             Text("· " + cardVoice.summaryLine).font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
                         }
                     } else if let sys = voice as? SystemVoice {
-                        Text(sys.qualityName ?? String(localized: "不推荐"))
-                            .font(.yy(size: 10.5))
-                            .foregroundStyle(sys.qualityName == nil ? YYColor.warn : YYColor.t3)
+                        if let q = sys.qualityName {
+                            Text(q)
+                                .font(.yy(size: 10.5))
+                                .foregroundStyle(YYColor.t3)
+                        }
                     } else if let q = voice.qualityName, !(voice is CloudVoice) {
                         Text(q).font(.yy(size: 11)).foregroundStyle(YYColor.t3)
                     }
@@ -2073,7 +2054,7 @@ struct ListeningVoiceCard: View {
                         let extra: String? = if voice is CloudVoice {
                             nil
                         } else if let sys = voice as? SystemVoice {
-                            sys.qualityName ?? String(localized: "不推荐")
+                            sys.qualityName
                         } else {
                             voice.qualityName
                         }

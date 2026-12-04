@@ -416,7 +416,7 @@ public sealed class AudioPlayer : IDisposable
         foreach (var v in AvailableVoices)
         {
             string g = v.Gender == VoiceGender.Male ? "male" : "female";
-            list.Add(new SpeechVoiceOption($"sys:{v.Id}", $"{v.DisplayName} ({v.Language}) · 系统自带（不推荐）", false, SpeechVoiceKind.System, g, v.Language));
+            list.Add(new SpeechVoiceOption($"sys:{v.Id}", $"{v.DisplayName} ({v.Language}) · 本机离线", false, SpeechVoiceKind.System, g, v.Language));
         }
         return list;
     }

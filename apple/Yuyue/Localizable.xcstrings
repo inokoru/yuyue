@@ -83682,6 +83682,246 @@
           }
         }
       }
+    },
+    "Kokoro 本机离线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kokoro On-Device Offline"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kokoro 本機離線"
+          }
+        }
+      }
+    },
+    "下载「语阅离线语音（Kokoro）」可断网畅听，也可直接使用设备「系统语音」或免 Key 的「在线自然语音」。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download Yuyue Offline Voices (Kokoro) to listen offline, or use your device’s System Voices or keyless Online Natural Voices."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載「語閱離線語音（Kokoro）」可斷網暢聽，也可直接使用裝置「系統語音」或免 Key 的「在線自然語音」。"
+          }
+        }
+      }
+    },
+    "下载「语阅离线语音（Kokoro）」可跨端断网畅听，也可直接使用系统自带语音或免 Key 的「在线自然语音」。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download Yuyue Offline Voices (Kokoro) to listen offline across devices, or use built-in System Voices or keyless Online Natural Voices."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載「語閱離線語音（Kokoro）」可跨端斷網暢聽，也可直接使用系統自帶語音或免 Key 的「在線自然語音」。"
+          }
+        }
+      }
+    },
+    "下载「语阅离线语音（Kokoro）」可断网畅听，也可直接使用手机「系统语音」或免 Key 的「在线自然语音」。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download Yuyue Offline Voices (Kokoro) to listen offline, or use your phone’s System Voices or keyless Online Natural Voices."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載「語閱離線語音（Kokoro）」可斷網暢聽，也可直接使用手機「系統語音」或免 Key 的「在線自然語音」。"
+          }
+        }
+      }
+    },
+    "本机离线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On-device offline"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機離線"
+          }
+        }
+      }
+    },
+    "本机离线 · 免下载" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On-device offline · No download"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機離線 · 免下載"
+          }
+        }
+      }
+    },
+    "直接调用系统自带语音，免下载离线可用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uses built-in system voices directly — no download needed, works offline"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接調用系統自帶語音，免下載離線可用"
+          }
+        }
+      }
+    },
+    "直接调用设备自带的系统语音，无需下载额外模型；可在系统「辅助功能 › 朗读内容」中下载更多音色。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uses your device’s built-in system voices with no extra downloads. Download more voices in Settings › Accessibility › Spoken Content."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接調用裝置自帶的系統語音，無需下載額外模型；可在系統「輔助功能 › 朗讀內容」中下載更多音色。"
+          }
+        }
+      }
+    },
+    "直接调用这台 Mac 的系统语音，无需下载额外模型；可在系统设置「辅助功能 › 朗读内容」中下载更多音色。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uses this Mac’s built-in system voices with no extra downloads. Download more voices in System Settings › Accessibility › Spoken Content."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接調用這台 Mac 的系統語音，無需下載額外模型；可在系統設定「輔助功能 › 朗讀內容」中下載更多音色。"
+          }
+        }
+      }
+    },
+    "系统自带 · 免下载离线朗读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Built-in · No download, offline reading"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系統自帶 · 免下載離線朗讀"
+          }
+        }
+      }
+    },
+    "跨端轻量离线语音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cross-platform lightweight offline voices"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跨端輕量離線語音"
+          }
+        }
+      }
+    },
+    "跨端轻量离线模型" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cross-platform lightweight offline model"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跨端輕量離線模型"
+          }
+        }
+      }
+    },
+    "%@ · 本机离线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · On-device offline"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 本機離線"
+          }
+        }
+      }
+    },
+    "%@（本机离线）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (On-device offline)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（本機離線）"
+          }
+        }
+      }
+    },
+    "%lld 个音色 · 免下载，直接调用系统语音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld voices · No download, uses system TTS"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 個音色 · 免下載，直接調用系統語音"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

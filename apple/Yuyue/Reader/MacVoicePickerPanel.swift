@@ -298,7 +298,7 @@ struct MacVoicePickerPanel: View {
                 String(localized: "跨端离线好声音")
             }
         case .mine: String(localized: "克隆与本书角色")
-        case .system: String(localized: "不推荐 · 仅断网兜底")
+        case .system: String(localized: "本机离线 · 免下载")
         default: nil
         }
     }
@@ -545,7 +545,7 @@ struct MacVoicePickerPanel: View {
 
     private func title(_ s: Section) -> String {
         switch s {
-        case .recommended: String(localized: "推荐")
+        case .recommended: String(localized: "本机离线")
         case .mine: String(localized: "我的")
         case .cloud: String(localized: "云端")
         case .system: String(localized: "系统自带")
@@ -563,7 +563,7 @@ struct MacVoicePickerPanel: View {
                     return Row(
                         id: k.id,
                         name: k.name,
-                        badge: isReady ? String(localized: "刚下好") : (isDefault ? String(localized: "默认旁白") : (k.speaker.narrator ? String(localized: "推荐旁白") : nil)),
+                        badge: isReady ? String(localized: "刚下好") : (isDefault ? String(localized: "默认旁白") : (k.speaker.narrator ? String(localized: "旁白") : nil)),
                         narrator: isReady || isDefault,
                         detail: k.summaryLine,
                         female: Self.female(k.speaker.gender),
@@ -601,7 +601,7 @@ struct MacVoicePickerPanel: View {
                 detail: String(localized: "云端（已读内容本地缓存）"), female: nil, voice: v, clone: nil)
         }
         out[.system] = catalog.system.map { v in
-            Row(id: v.id, name: v.name, badge: v.qualityName ?? String(localized: "不推荐"), narrator: false,
+            Row(id: v.id, name: v.name, badge: v.qualityName, narrator: false,
                 detail: v.listLine,
                 female: v.gender == .female ? true : (v.gender == .male ? false : nil), voice: v, clone: nil)
         }

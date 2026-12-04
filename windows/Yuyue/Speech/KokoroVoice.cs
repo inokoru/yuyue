@@ -62,7 +62,7 @@ public sealed class KokoroVoiceModel
         new("kokoro.zf_027", "zf_027", 19, "语微", "zh", CharacterGender.F, false, "轻柔低语 · 适合细腻内心戏"),
         new("kokoro.zf_019", "zf_019", 13, "含烟", "zh", CharacterGender.F, false, "灵动俏皮 · 适合活泼角色"),
         new("kokoro.zf_076", "zf_076", 43, "听兰", "zh", CharacterGender.F, false, "雅致从容 · 适合长辈与配角"),
-        new("kokoro.zm_010", "zm_010", 59, "沉舟", "zh", CharacterGender.M, true, "醇厚稳重 · 推荐中文男声"),
+        new("kokoro.zm_010", "zm_010", 59, "沉舟", "zh", CharacterGender.M, true, "醇厚稳重 · 中文男声"),
         new("kokoro.zm_009", "zm_009", 58, "松风", "zh", CharacterGender.M, false, "清朗平和 · 适合纪实与传记"),
         new("kokoro.zm_012", "zm_012", 61, "远山", "zh", CharacterGender.M, false, "低沉内敛 · 适合经典文学"),
         new("kokoro.zm_025", "zm_025", 67, "怀瑾", "zh", CharacterGender.M, false, "青年明快 · 适合科幻与通识"),
