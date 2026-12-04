@@ -8,7 +8,9 @@ namespace Yuyue.Core;
 /// 1:1 port of <c>apple/Yuyue/App/MacMenuBar.swift</c>, <c>AppLanguage.swift</c>, and Windows system integration:
 /// 1. <c>SetThreadExecutionState</c> preventing system sleep while audio is playing (<c>KeepAwakeWhileListening</c>).
 /// 2. <c>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</c> login background startup (<c>--background</c>).
-/// 3. Dynamic Win32 <c>Shell_NotifyIconW</c> System Tray icon with 12 fps animated 3-bar equalizer &amp; context menu.
+/// 3. Dynamic Win32 <c>Shell_NotifyIconW</c> System Tray icon using the full-color blue fish
+///    (<c>Assets/TrayIcon.png</c> + 10 fps 30-frame animated orange sound marks in
+///    <c>Assets/TrayIconPlaying.png</c>) &amp; context menu.
 /// 4. Bilingual UI localization (<c>L10n</c>) &amp; clean process relaunch on language switch.
 /// </summary>
 public sealed class SystemIntegrationService : IDisposable
@@ -59,6 +61,13 @@ public sealed class SystemIntegrationService : IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr CreateIconIndirect(ref ICONINFO piconinfo);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint RegisterWindowMessageW(string lpString);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, out int pvParam, uint fWinIni);
 
     [DllImport("gdi32.dll")]
     private static extern IntPtr CreateBitmap(int nWidth, int nHeight, uint nPlanes, uint nBitCount, IntPtr lpBits);
@@ -128,9 +137,11 @@ public sealed class SystemIntegrationService : IDisposable
     private const uint NIF_MESSAGE = 0x00000001;
     private const uint NIF_ICON = 0x00000002;
     private const uint NIF_TIP = 0x00000004;
+    private const uint WM_SETTINGCHANGE = 0x001A;
     private const uint WM_APP_TRAY = 0x8000 + 42;
     private const uint WM_LBUTTONUP = 0x0202;
     private const uint WM_RBUTTONUP = 0x0205;
+    private const uint SPI_GETCLIENTAREAANIMATION = 0x1042;
     private const uint MF_STRING = 0x0000;
     private const uint MF_GRAYED = 0x0001;
     private const uint MF_SEPARATOR = 0x0800;
@@ -145,11 +156,13 @@ public sealed class SystemIntegrationService : IDisposable
     private Microsoft.UI.Dispatching.DispatcherQueue? _uiQueue;
     private WndProcDelegate? _wndProc;
     private IntPtr _msgHwnd;
-    private IntPtr _currentIcon;
+    private uint _taskbarCreatedMsg;
+    private IntPtr _stillIcon;
+    private IntPtr[] _playingIcons = [];
+    private int _animFrameIndex;
     private bool _trayAdded;
     private bool _disposed;
     private System.Threading.Timer? _animTimer;
-    private readonly Stopwatch _animClock = Stopwatch.StartNew();
 
     public string? ActivePlaybackTitle { get; private set; }
     public bool IsAudioPlaying { get; private set; }
@@ -392,41 +405,89 @@ public sealed class SystemIntegrationService : IDisposable
     private bool _lastTrayPlaying;
     private string? _lastTrayTitle;
 
+    public void RefreshTrayState() => UpdateTrayState();
+
+    private static bool AreClientAnimationsEnabled()
+    {
+        try
+        {
+            return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, out int enabled, 0)
+                ? enabled != 0
+                : true;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private bool ShouldAnimateTray() =>
+        IsAudioPlaying
+        && (IsMainWindowHiddenInTray?.Invoke() == true)
+        && AreClientAnimationsEnabled();
+
     private void UpdateTrayState()
     {
         EnsureTrayVisible();
-        bool animateInTray = IsAudioPlaying && (IsMainWindowHiddenInTray?.Invoke() == true);
+        bool animateInTray = ShouldAnimateTray();
         lock (_trayLock)
         {
             if (!_disposed && animateInTray)
             {
-                _animTimer ??= new System.Threading.Timer(_ => TickTrayAnimation(), null, 120, 160);
+                _animTimer ??= new System.Threading.Timer(
+                    _ => TickTrayAnimation(),
+                    null,
+                    TrayIconRenderer.PlayingFrameIntervalMs,
+                    TrayIconRenderer.PlayingFrameIntervalMs);
             }
             else
             {
                 _animTimer?.Dispose();
                 _animTimer = null;
-                if (_trayAdded) RunOnTrayThread(() => ShowOrUpdateTrayLocked(frameTime: IsAudioPlaying ? 0.35 : null));
+                _animFrameIndex = 0;
+                if (_trayAdded) RunOnTrayThread(() => ShowOrUpdateTrayLocked(frameIndex: null));
             }
         }
     }
 
     private void TickTrayAnimation()
     {
-        if (_disposed || !IsAudioPlaying || IsMainWindowHiddenInTray?.Invoke() != true) return;
-        double t = _animClock.Elapsed.TotalSeconds;
+        if (_disposed) return;
+        if (!ShouldAnimateTray())
+        {
+            lock (_trayLock)
+            {
+                if (_animTimer is not null && !ShouldAnimateTray())
+                {
+                    _animTimer.Dispose();
+                    _animTimer = null;
+                    _animFrameIndex = 0;
+                    if (_trayAdded) RunOnTrayThread(() => ShowOrUpdateTrayLocked(frameIndex: null));
+                }
+            }
+            return;
+        }
+
         RunOnTrayThread(() =>
         {
-            if (_trayAdded && IsAudioPlaying) ShowOrUpdateTrayLocked(t);
+            if (_trayAdded && ShouldAnimateTray())
+            {
+                int count = _playingIcons.Length > 0
+                    ? _playingIcons.Length
+                    : TrayIconRenderer.ExpectedPlayingFrameCount;
+                _animFrameIndex = (_animFrameIndex + 1) % count;
+                ShowOrUpdateTrayLocked(frameIndex: _animFrameIndex);
+            }
         });
     }
 
-    private void ShowOrUpdateTrayLocked(double? frameTime = null)
+    private void ShowOrUpdateTrayLocked(int? frameIndex = null, bool forceReadd = false)
     {
         try
         {
-            bool isAnimatedFrame = frameTime.HasValue && frameTime.Value != 0.35;
-            if (!isAnimatedFrame
+            bool isAnimatedFrame = frameIndex.HasValue;
+            if (!forceReadd
+                && !isAnimatedFrame
                 && _trayAdded
                 && !_lastTrayAnimated
                 && _lastTrayPlaying == IsAudioPlaying
@@ -437,6 +498,7 @@ public sealed class SystemIntegrationService : IDisposable
 
             if (_msgHwnd == IntPtr.Zero)
             {
+                _taskbarCreatedMsg = RegisterWindowMessageW("TaskbarCreated");
                 _wndProc = OnTrayWndProc;
                 string cls = "YuyueTrayMsgWnd_" + Environment.ProcessId;
                 var wc = new WNDCLASS { lpfnWndProc = _wndProc, lpszClassName = cls };
@@ -444,7 +506,12 @@ public sealed class SystemIntegrationService : IDisposable
                 _msgHwnd = CreateWindowExW(0, cls, "YuyueTray", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
             }
 
-            IntPtr newIcon = RenderTrayHIcon(frameTime);
+            EnsureTrayIconsLoadedLocked();
+            IntPtr iconToShow = (frameIndex is int idx && _playingIcons.Length > 0)
+                ? _playingIcons[((idx % _playingIcons.Length) + _playingIcons.Length) % _playingIcons.Length]
+                : _stillIcon;
+            if (iconToShow == IntPtr.Zero) return;
+
             var nid = new NOTIFYICONDATAW
             {
                 cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATAW>(),
@@ -452,7 +519,7 @@ public sealed class SystemIntegrationService : IDisposable
                 uID = 1,
                 uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP,
                 uCallbackMessage = WM_APP_TRAY,
-                hIcon = newIcon,
+                hIcon = iconToShow,
                 szTip = string.IsNullOrEmpty(ActivePlaybackTitle)
                     ? "语阅"
                     : $"语阅 · {(IsAudioPlaying ? "正在播放" : "已暂停")}：{ActivePlaybackTitle}",
@@ -460,14 +527,11 @@ public sealed class SystemIntegrationService : IDisposable
                 szInfoTitle = "",
             };
 
-            Shell_NotifyIconW(_trayAdded ? NIM_MODIFY : NIM_ADD, ref nid);
+            Shell_NotifyIconW((_trayAdded && !forceReadd) ? NIM_MODIFY : NIM_ADD, ref nid);
             _trayAdded = true;
             _lastTrayAnimated = isAnimatedFrame;
             _lastTrayPlaying = IsAudioPlaying;
             _lastTrayTitle = ActivePlaybackTitle;
-
-            if (_currentIcon != IntPtr.Zero) DestroyIcon(_currentIcon);
-            _currentIcon = newIcon;
         }
         catch { }
     }
@@ -476,6 +540,7 @@ public sealed class SystemIntegrationService : IDisposable
     {
         _animTimer?.Dispose();
         _animTimer = null;
+        _animFrameIndex = 0;
         if (!_trayAdded || _msgHwnd == IntPtr.Zero) return;
         try
         {
@@ -496,98 +561,46 @@ public sealed class SystemIntegrationService : IDisposable
         _lastTrayTitle = null;
     }
 
-    // 1:1 MacMenuBar.swift: 32x32 ARGB tray icon with 门 frame + 3 oscillating equalizer bars at periods [0.62, 0.9, 0.74]
-    private static unsafe IntPtr RenderTrayHIcon(double? t)
+    private void EnsureTrayIconsLoadedLocked()
     {
-        const int S = 32;
-        uint[] px = new uint[S * S];
+        if (_stillIcon != IntPtr.Zero) return;
 
-        static uint Premul(byte a, byte r, byte g, byte b) =>
-            ((uint)a << 24) | ((uint)(r * a / 255) << 16) | ((uint)(g * a / 255) << 8) | (uint)(b * a / 255);
+        var frames = TrayIconRenderer.LoadDefault();
+        IntPtr still = CreateHIconFromBgra(frames.Side, frames.StillBgra);
+        if (still == IntPtr.Zero) return;
 
-        static void Blend(uint[] buf, int x, int y, byte a, byte r, byte g, byte b)
+        var playing = new List<IntPtr>(frames.PlayingFrames.Length);
+        foreach (uint[] bgra in frames.PlayingFrames)
         {
-            if ((uint)x >= S || (uint)y >= S || a == 0) return;
-            int idx = y * S + x;
-            uint dst = buf[idx];
-            if (dst == 0 || a == 255) { buf[idx] = Premul(a, r, g, b); return; }
-            int inv = 255 - a;
-            uint da = (uint)Math.Min(255, a + (((dst >> 24) & 0xFF) * inv / 255));
-            uint dr = (uint)Math.Min(255, (r * a / 255) + (((dst >> 16) & 0xFF) * inv / 255));
-            uint dg = (uint)Math.Min(255, (g * a / 255) + (((dst >> 8) & 0xFF) * inv / 255));
-            uint db = (uint)Math.Min(255, (b * a / 255) + ((dst & 0xFF) * inv / 255));
-            buf[idx] = (da << 24) | (dr << 16) | (dg << 8) | db;
+            IntPtr h = CreateHIconFromBgra(frames.Side, bgra);
+            if (h != IntPtr.Zero) playing.Add(h);
         }
 
-        // Anti-aliased warm-paper disc
-        for (int y = 0; y < S; y++)
+        _stillIcon = still;
+        _playingIcons = playing.ToArray();
+    }
+
+    private static void DestroyIconSet(IntPtr stillIcon, IntPtr[] playingIcons)
+    {
+        if (stillIcon != IntPtr.Zero) DestroyIcon(stillIcon);
+        for (int i = 0; i < playingIcons.Length; i++)
         {
-            for (int x = 0; x < S; x++)
-            {
-                double dist = Math.Sqrt((x - 15.5) * (x - 15.5) + (y - 15.5) * (y - 15.5));
-                if (dist <= 15.0)
-                {
-                    double cov = Math.Clamp(15.0 - dist, 0.0, 1.0);
-                    Blend(px, x, y, (byte)(248 * cov), 250, 248, 244);
-                }
-            }
+            if (playingIcons[i] != IntPtr.Zero) DestroyIcon(playingIcons[i]);
         }
+    }
 
-        static void DrawThickSeg(uint[] buf, double x0, double y0, double x1, double y1, double radius, byte r, byte g, byte b)
-        {
-            int minX = Math.Max(0, (int)Math.Floor(Math.Min(x0, x1) - radius - 1));
-            int maxX = Math.Min(S - 1, (int)Math.Ceiling(Math.Max(x0, x1) + radius + 1));
-            int minY = Math.Max(0, (int)Math.Floor(Math.Min(y0, y1) - radius - 1));
-            int maxY = Math.Min(S - 1, (int)Math.Ceiling(Math.Max(y0, y1) + radius + 1));
-            double dx = x1 - x0, dy = y1 - y0;
-            double len2 = dx * dx + dy * dy;
-
-            for (int y = minY; y <= maxY; y++)
-            {
-                for (int x = minX; x <= maxX; x++)
-                {
-                    double u = len2 > 1e-6 ? Math.Clamp(((x - x0) * dx + (y - y0) * dy) / len2, 0.0, 1.0) : 0.0;
-                    double cx = x0 + u * dx, cy = y0 + u * dy;
-                    double d = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
-                    if (d <= radius + 0.8)
-                    {
-                        double cov = Math.Clamp(radius + 0.6 - d, 0.0, 1.0);
-                        Blend(buf, x, y, (byte)(255 * cov), r, g, b);
-                    }
-                }
-            }
-        }
-
-        // Outer 门 arch
-        DrawThickSeg(px, 7.5, 24.5, 7.5, 8.5, 1.25, 38, 38, 42);
-        DrawThickSeg(px, 7.5, 8.5, 24.5, 8.5, 1.25, 38, 38, 42);
-        DrawThickSeg(px, 24.5, 8.5, 24.5, 24.5, 1.25, 38, 38, 42);
-
-        double[] xs = [11.6, 16.0, 20.4];
-        double[] halves = [3.2, 6.0, 4.2];
-        double[] periods = [0.62, 0.90, 0.74];
-        double[] phases = [0.0, 1.9, 3.7];
-        byte br = t is not null ? (byte)138 : (byte)38;
-        byte bg = t is not null ? (byte)101 : (byte)38;
-        byte bb = t is not null ? (byte)58 : (byte)42;
-
-        for (int i = 0; i < 3; i++)
-        {
-            double scale = t is double sec
-                ? 0.8 + 0.32 * Math.Sin(2.0 * Math.PI * sec / periods[i] + phases[i])
-                : 0.72;
-            double half = halves[i] * scale;
-            DrawThickSeg(px, xs[i], 18.0 - half, xs[i], 18.0 + half, 1.25, br, bg, bb);
-        }
-
-        byte[] mask = new byte[S * 4]; // 32x32 1bpp mask (all 0 = use alpha channel)
-        fixed (uint* pColor = px)
+    private static unsafe IntPtr CreateHIconFromBgra(int side, uint[] bgra)
+    {
+        if (side <= 0 || bgra.Length != side * side) return IntPtr.Zero;
+        byte[] mask = new byte[TrayIconRenderer.MaskBufferByteLength(side)];
+        fixed (uint* pColor = bgra)
         fixed (byte* pMask = mask)
         {
-            IntPtr hColor = CreateBitmap(S, S, 1, 32, (IntPtr)pColor);
-            IntPtr hMask = CreateBitmap(S, S, 1, 1, (IntPtr)pMask);
+            IntPtr hColor = CreateBitmap(side, side, 1, 32, (IntPtr)pColor);
+            IntPtr hMask = CreateBitmap(side, side, 1, 1, (IntPtr)pMask);
             try
             {
+                if (hColor == IntPtr.Zero || hMask == IntPtr.Zero) return IntPtr.Zero;
                 var ii = new ICONINFO { fIcon = true, hbmMask = hMask, hbmColor = hColor };
                 return CreateIconIndirect(ref ii);
             }
@@ -597,6 +610,31 @@ public sealed class SystemIntegrationService : IDisposable
                 if (hMask != IntPtr.Zero) DeleteObject(hMask);
             }
         }
+    }
+
+    private void PostTrayRefresh(bool forceReadd)
+    {
+        if (_disposed) return;
+        var q = _uiQueue;
+        if (q is null) return;
+        q.TryEnqueue(() =>
+        {
+            bool shouldUpdateState = false;
+            lock (_trayLock)
+            {
+                if (_disposed || !_trayAdded) return;
+                if (forceReadd)
+                {
+                    _trayAdded = false;
+                    ShowOrUpdateTrayLocked(
+                        frameIndex: _lastTrayAnimated ? _animFrameIndex : null,
+                        forceReadd: true);
+                    return;
+                }
+                shouldUpdateState = (_animTimer is not null) != ShouldAnimateTray();
+            }
+            if (shouldUpdateState) UpdateTrayState();
+        });
     }
 
     private IntPtr OnTrayWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
@@ -614,6 +652,14 @@ public sealed class SystemIntegrationService : IDisposable
                 ShowTrayPopupMenu();
                 return IntPtr.Zero;
             }
+        }
+        else if (msg == WM_SETTINGCHANGE)
+        {
+            PostTrayRefresh(forceReadd: false);
+        }
+        else if (_taskbarCreatedMsg != 0 && msg == _taskbarCreatedMsg)
+        {
+            PostTrayRefresh(forceReadd: true);
         }
         return DefWindowProcW(hWnd, msg, wParam, lParam);
     }
@@ -696,7 +742,9 @@ public sealed class SystemIntegrationService : IDisposable
             _disposed = true;
             try { SetThreadExecutionState(ES_CONTINUOUS); } catch { }
             RemoveTrayLocked();
-            if (_currentIcon != IntPtr.Zero) { DestroyIcon(_currentIcon); _currentIcon = IntPtr.Zero; }
+            DestroyIconSet(_stillIcon, _playingIcons);
+            _stillIcon = IntPtr.Zero;
+            _playingIcons = [];
             if (_msgHwnd != IntPtr.Zero) { DestroyWindow(_msgHwnd); _msgHwnd = IntPtr.Zero; }
         }
     }

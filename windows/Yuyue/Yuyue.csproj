@@ -60,6 +60,12 @@
     <Content Include="Assets\AboutBrandMark.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="Assets\TrayIcon.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Assets\TrayIconPlaying.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="Assets\AppIcons\**\*.*" Condition="Exists('Assets\AppIcons')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

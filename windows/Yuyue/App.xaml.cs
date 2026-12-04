@@ -81,6 +81,7 @@ public partial class App : Application
         if (ReferenceEquals(host, _mainWindow) && _isHiddenInTray)
         {
             _isHiddenInTray = false;
+            Library.SystemIntegration.RefreshTrayState();
             Library.Analytics.TrackAppReopened();
         }
         try { host.AppWindow.Show(); } catch { }
@@ -269,6 +270,7 @@ public partial class App : Application
             if (_isHiddenInTray)
             {
                 _isHiddenInTray = false;
+                Library.SystemIntegration.RefreshTrayState();
                 Library.Analytics.TrackAppReopened();
             }
             OpenSettings("general");
@@ -708,6 +710,7 @@ public partial class App : Application
         win.ShellWindowClosingToTray += _ =>
         {
             _isHiddenInTray = true;
+            Library.SystemIntegration.RefreshTrayState();
             Library.Analytics.TrackAppBackgrounded();
         };
         win.Closed += (_, _) =>
@@ -727,6 +730,7 @@ public partial class App : Application
         if (_isHiddenInTray)
         {
             _isHiddenInTray = false;
+            Library.SystemIntegration.RefreshTrayState();
             Library.Analytics.TrackAppReopened();
         }
         try { win.AppWindow.Show(); } catch { }
