@@ -644,8 +644,7 @@ features:
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::companion slash parsing extracts command
           - midscene:07-companion-voices-and-about.yaml
       android:
-        status: partial
-        note: 单书问答可用。旧版手动对照页已移除，聊天中选择多书并提问的入口待接入。
+        status: done
         tests:
           - conformance:09-book-companion
           - rust:yuyue-core/tests/companion_properties.rs::prop_every_returned_char_lies_strictly_inside_authorized_spans

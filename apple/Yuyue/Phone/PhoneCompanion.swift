@@ -7,10 +7,17 @@ import YuyueCore
 struct PhoneCompanion: View {
     @Bindable var model: ReaderModel
     @State private var draft = ""
+    @State private var contextBookIDs: [String] = []
+    @State private var shelfBooks: [BookSummary] = []
     @State private var settings = false
     @State private var modelPickerOpen = false
     @State private var slashManualOpen = false
     @State private var slashDismissedForDraft: String?
+    @State private var mentionManualOpen = false
+    @State private var mentionDismissedForDraft: String?
+    @State private var undoSnapshot: [BookCompanion.Turn]? = nil
+    @State private var undoToastMessage: String? = nil
+    @State private var undoDismissTask: Task<Void, Never>? = nil
     @State private var promptTick = 0
     @State private var pickingThought = false
     @State private var pickedMessages: Set<BookCompanion.MessagePick> = []
@@ -31,7 +38,46 @@ struct PhoneCompanion: View {
     private var companion: BookCompanion { model.companion }
     private var focus: CompanionFocus { .shared }
 
+    private var mentionMatch: CompanionMention.Match? {
+        guard mentionDismissedForDraft != draft else { return nil }
+        return CompanionMention.activeQuery(in: draft)
+    }
+
+    private var mentionQuery: String? {
+        if let m = mentionMatch { return m.query }
+        return mentionManualOpen ? "" : nil
+    }
+
+    private var mentionMatches: [BookSummary] {
+        guard let q = mentionQuery else { return [] }
+        return CompanionMention.matching(q, books: allReadableBooks, currentBookID: model.bookID)
+    }
+
+    private var mentionMenuOpen: Bool { mentionQuery != nil }
+
+    private var allReadableBooks: [BookSummary] {
+        let base = shelfBooks.isEmpty ? (model.library?.books ?? []) : shelfBooks
+        if let current = model.detail?.summary, !base.contains(where: { $0.id == current.id }) {
+            return [current] + base
+        }
+        return base
+    }
+
+    private var resolvedContextBooks: [BookSummary] {
+        let lookup = Dictionary(uniqueKeysWithValues: allReadableBooks.map { ($0.id, $0) })
+        return contextBookIDs.compactMap { id -> BookSummary? in
+            if let hit = lookup[id] { return hit }
+            if id == model.bookID { return model.detail?.summary }
+            return nil
+        }
+    }
+
+    private var hasMultiBookContext: Bool {
+        resolvedContextBooks.count > 1 || (resolvedContextBooks.count == 1 && resolvedContextBooks[0].id != model.bookID)
+    }
+
     private var slashQuery: String? {
+        guard !mentionMenuOpen else { return nil }
         if let q = CompanionCommand.slashQuery(in: draft) {
             return slashDismissedForDraft == draft ? nil : q
         }
@@ -71,20 +117,55 @@ struct PhoneCompanion: View {
             }
             .overlay {
                 ZStack(alignment: .bottom) {
-                    if !pickingThought, slashMenuOpen {
+                    if !pickingThought, mentionMenuOpen || slashMenuOpen {
                         Color.clear
                             .contentShape(.rect)
-                            .onTapGesture { dismissSlashMenu() }
-                        slashCard
-                            .padding(.horizontal, 14)
-                            .transition(YYMotion.reduce ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
+                            .onTapGesture { dismissAllPickers() }
+                        Group {
+                            if mentionMenuOpen {
+                                mentionCard
+                            } else {
+                                slashCard
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .transition(YYMotion.reduce ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
                     }
                 }
                 .padding(.top, 8)
                 .padding(.bottom, askHeight)
-                .animation(YYMotion.quick, value: slashMenuOpen)
+                .animation(YYMotion.quick, value: mentionMenuOpen || slashMenuOpen)
                 .animation(YYMotion.quick, value: slashMatches.map(\.id))
+                .animation(YYMotion.quick, value: mentionMatches.map(\.id))
             }
+            .overlay(alignment: .bottom) {
+                if let message = undoToastMessage, !pickingThought {
+                    HStack(spacing: 10) {
+                        Text(message)
+                            .font(.yy(size: 12))
+                            .foregroundStyle(YYColor.card)
+                        if undoSnapshot != nil {
+                            Button(String(localized: "撤销")) {
+                                undoClearChat()
+                            }
+                            .font(.yy(size: 11.5, weight: .semibold))
+                            .foregroundStyle(YYColor.card)
+                            .padding(.horizontal, 10)
+                            .frame(height: 24)
+                            .background(YYColor.card.opacity(0.18), in: .capsule)
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.leading, 13)
+                    .padding(.trailing, undoSnapshot != nil ? 6 : 13)
+                    .frame(height: 34)
+                    .background(YYColor.t1, in: .capsule)
+                    .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.18), radius: 12, y: 4)
+                    .padding(.bottom, askHeight + 10)
+                    .transition(YYMotion.reduce ? .opacity : .opacity.combined(with: .move(edge: .bottom)).combined(with: .scale(scale: 0.96)))
+                }
+            }
+            .animation(YYMotion.quick, value: undoToastMessage)
             .background(YYColor.bg)
             .navigationTitle(pickingThought ? (pickedMessages.isEmpty ? String(localized: "勾选要存的消息") : String(localized: "已选 \(pickedMessages.count) 条")) : String(localized: "书伴"))
             .navigationBarTitleDisplayMode(.inline)
@@ -106,7 +187,7 @@ struct PhoneCompanion: View {
                             }
                             .disabled(companion.turns.isEmpty)
                             Divider()
-                            Button("清空对话", systemImage: "trash") { companion.clear() }.disabled(companion.turns.isEmpty)
+                            Button("清空对话", systemImage: "trash") { clearChatWithUndo() }.disabled(companion.turns.isEmpty)
                             Button("书伴设置", systemImage: "gearshape") { settings = true }
                         } label: {
                             Image(systemName: "ellipsis")
@@ -143,11 +224,22 @@ struct PhoneCompanion: View {
         }
         .onChange(of: draft) { _, new in
             if slashDismissedForDraft != new { slashDismissedForDraft = nil }
-            if CompanionCommand.slashQuery(in: new) != nil {
+            if mentionDismissedForDraft != new { mentionDismissedForDraft = nil }
+            if CompanionMention.activeQuery(in: new) != nil {
+                mentionManualOpen = false
                 slashManualOpen = false
+            } else if CompanionCommand.slashQuery(in: new) != nil {
+                slashManualOpen = false
+                mentionManualOpen = false
             } else if !new.isEmpty {
                 slashManualOpen = false
+                mentionManualOpen = false
             }
+        }
+        .onChange(of: model.bookID) { _, newID in
+            contextBookIDs = [newID]
+            refreshShelfBooks()
+            companion.refreshCoverageSummary()
         }
         .onReceive(NotificationCenter.default.publisher(for: CompanionPrompts.changed)) { _ in
             promptTick &+= 1
@@ -156,9 +248,16 @@ struct PhoneCompanion: View {
             focus.tick &+= 1
         }
         .onAppear {
+            if contextBookIDs.isEmpty {
+                contextBookIDs = [model.bookID]
+            }
+            refreshShelfBooks()
             companion.refreshCoverageSummary()
         }
-        .onDisappear { model.pager.setSource(nil) }
+        .onDisappear {
+            undoDismissTask?.cancel()
+            model.pager.setSource(nil)
+        }
     }
 
     private var mode: some View {
@@ -312,6 +411,7 @@ struct PhoneCompanion: View {
             }
 
             if let preview = companion.previewingSource {
+                let isExternalBook = preview.bookID != nil && preview.bookID != model.bookID
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         Label(preview.sectionLabel ?? (preview.page.map { String(localized: "第 \($0) 页") } ?? String(localized: "原文出处")),
@@ -320,21 +420,23 @@ struct PhoneCompanion: View {
                             .foregroundStyle(tint.accent)
                             .lineLimit(1)
                         Spacer(minLength: 4)
-                        Button(String(localized: "回听这一句")) {
-                            companion.replaySourceAudio(preview)
+                        if !isExternalBook {
+                            Button(String(localized: "回听这一句")) {
+                                companion.replaySourceAudio(preview)
+                            }
+                            .font(.yy(size: 12, weight: .medium))
+                            .foregroundStyle(tint.accent)
+                            .buttonStyle(.plain)
+                            Button(String(localized: "到原文")) {
+                                companion.jumpToSource(preview)
+                            }
+                            .font(.yy(size: 12, weight: .semibold))
+                            .foregroundStyle(tint.onBlack)
+                            .padding(.horizontal, 11)
+                            .frame(height: 26)
+                            .background(tint.black, in: .capsule)
+                            .buttonStyle(.plain)
                         }
-                        .font(.yy(size: 12, weight: .medium))
-                        .foregroundStyle(tint.accent)
-                        .buttonStyle(.plain)
-                        Button(String(localized: "到原文")) {
-                            companion.jumpToSource(preview)
-                        }
-                        .font(.yy(size: 12, weight: .semibold))
-                        .foregroundStyle(tint.onBlack)
-                        .padding(.horizontal, 11)
-                        .frame(height: 26)
-                        .background(tint.black, in: .capsule)
-                        .buttonStyle(.plain)
                         Button {
                             companion.previewingSource = nil
                         } label: {
@@ -374,7 +476,7 @@ struct PhoneCompanion: View {
 
     private func enterPicking(initial: BookCompanion.MessagePick? = nil) {
         typing = false
-        dismissSlashMenu()
+        dismissAllPickers()
         pickedMessages = initial.map { [$0] } ?? []
         previewMerged = false
         withAnimation(YYMotion.quick) { pickingThought = true }
@@ -498,20 +600,63 @@ struct PhoneCompanion: View {
         let _ = focus.tick
         let _ = activeProviderID
         let config = CompanionConfig.current
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("读到哪儿问到哪儿").font(.yy(size: 15, weight: .semibold)).foregroundStyle(YYColor.t1)
-                Text("可以问人物关系、这句是什么意思、前面发生了什么。回答标着出处，点一下就翻到那句；也可点回答下方的「存为想法」收进笔记。")
+                Text("回答标着出处，点一下就翻到那句；输入 @ 对照书架上的其他书，/ 使用快捷指令，也可将回答存进想法。")
                     .font(.yy(size: 14)).foregroundStyle(YYColor.t2).lineSpacing(3)
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(YYColor.inset, in: .rect(cornerRadius: 16))
 
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    starterPill(icon: "arrow.counterclockwise", title: String(localized: "回顾前情")) {
+                        if let cmd = CompanionCommand.all.first(where: { $0.id == "recap" }) {
+                            executeCommand(cmd, argument: "")
+                        }
+                    }
+                    starterPill(icon: "person.2", title: String(localized: "人物关系")) {
+                        if let cmd = CompanionCommand.all.first(where: { $0.id == "characters" }) {
+                            executeCommand(cmd, argument: "")
+                        }
+                    }
+                }
+                HStack(spacing: 8) {
+                    starterPill(icon: "books.vertical", title: String(localized: "多书对照")) {
+                        insertAtTrigger()
+                    }
+                    starterPill(icon: "questionmark.bubble", title: String(localized: "考考我")) {
+                        if let cmd = CompanionCommand.all.first(where: { $0.id == "quiz" }) {
+                            executeCommand(cmd, argument: "")
+                        }
+                    }
+                }
+            }
+
             if !config.isReady {
                 phoneSetupCard(config)
             }
         }
+    }
+
+    private func starterPill(icon: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.yy(size: 12, weight: .medium))
+                Text(title)
+                    .font(.yy(size: 12.5, weight: .medium))
+            }
+            .foregroundStyle(YYColor.t2)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(YYColor.card, in: .capsule)
+            .overlay(Capsule().strokeBorder(YYColor.line, lineWidth: 0.5))
+            .contentShape(.capsule)
+        }
+        .buttonStyle(YYPressStyle(scale: 0.96))
     }
 
     private func phoneSetupCard(_ config: CompanionConfig) -> some View {
@@ -616,40 +761,75 @@ struct PhoneCompanion: View {
         } else {
             turn.question
         }
-        return HStack {
-            Spacer(minLength: 48)
-            VStack(alignment: .leading, spacing: 6) {
-                if let quote = turn.quote, !quote.isEmpty {
-                    Text(quote)
-                        .font(YYUI.serif(13))
-                        .foregroundStyle(YYColor.t2)
-                        .lineLimit(2)
-                        .padding(.leading, 8)
-                        .overlay(alignment: .leading) { Rectangle().fill(tint.accent.opacity(0.8)).frame(width: 1.5) }
-                }
-                Text(shownText)
-                    .font(.yy(size: 15))
-                    .lineSpacing(3)
-                    .multilineTextAlignment(.leading)
-                    .foregroundStyle(YYColor.t1)
-                    .textSelection(.enabled)
-                if hasLong {
-                    Button {
-                        withAnimation(YYMotion.quick) {
-                            if expanded { expandedPrompts.remove(turn.id) } else { expandedPrompts.insert(turn.id) }
-                        }
-                    } label: {
-                        Text(expanded ? String(localized: "收起完整提问") : String(localized: "查看完整提问（\(turn.question.count) 字）"))
-                            .font(.yy(size: 12, weight: .medium))
-                            .foregroundStyle(tint.accent)
+        let showBookRefs = turn.referencedBooks.count > 1
+            || (turn.referencedBooks.count == 1 && turn.referencedBooks[0].id != model.bookID)
+        return VStack(alignment: .trailing, spacing: 5) {
+            HStack {
+                Spacer(minLength: 48)
+                VStack(alignment: .leading, spacing: 6) {
+                    if let quote = turn.quote, !quote.isEmpty {
+                        Text(quote)
+                            .font(YYUI.serif(13))
+                            .foregroundStyle(YYColor.t2)
+                            .lineLimit(2)
+                            .padding(.leading, 8)
+                            .overlay(alignment: .leading) { Rectangle().fill(tint.accent.opacity(0.8)).frame(width: 1.5) }
                     }
-                    .buttonStyle(.plain)
+                    Text(shownText)
+                        .font(.yy(size: 15))
+                        .lineSpacing(3)
+                        .multilineTextAlignment(.leading)
+                        .foregroundStyle(YYColor.t1)
+                        .textSelection(.enabled)
+                    if hasLong {
+                        Button {
+                            withAnimation(YYMotion.quick) {
+                                if expanded { expandedPrompts.remove(turn.id) } else { expandedPrompts.insert(turn.id) }
+                            }
+                        } label: {
+                            Text(expanded ? String(localized: "收起完整提问") : String(localized: "查看完整提问（\(turn.question.count) 字）"))
+                                .font(.yy(size: 12, weight: .medium))
+                                .foregroundStyle(tint.accent)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .background {
+                    YYShapeLift(shape: UnevenRoundedRectangle(topLeadingRadius: 16, bottomLeadingRadius: 16, bottomTrailingRadius: 4, topTrailingRadius: 16),
+                                lift: .secondary(scheme: scheme, onPaper: false, hover: false))
                 }
             }
-            .padding(.horizontal, 14).padding(.vertical, 9)
-            .background {
-                YYShapeLift(shape: UnevenRoundedRectangle(topLeadingRadius: 16, bottomLeadingRadius: 16, bottomTrailingRadius: 4, topTrailingRadius: 16),
-                            lift: .secondary(scheme: scheme, onPaper: false, hover: false))
+            if showBookRefs {
+                let lookup = Dictionary(uniqueKeysWithValues: allReadableBooks.map { ($0.id, $0) })
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(turn.referencedBooks) { ref in
+                            HStack(spacing: 5) {
+                                if let summary = lookup[ref.id] {
+                                    BookCover(book: summary, bleed: true)
+                                        .frame(width: 13, height: 17)
+                                        .clipShape(.rect(cornerRadius: 2))
+                                } else {
+                                    Image(systemName: "book.closed")
+                                        .font(.yy(size: 10))
+                                        .foregroundStyle(YYColor.t3)
+                                }
+                                Text(ref.title)
+                                    .font(.yy(size: 11))
+                                    .foregroundStyle(YYColor.t2)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: 120, alignment: .leading)
+                            }
+                            .padding(.leading, 4)
+                            .padding(.trailing, 7)
+                            .frame(height: 22)
+                            .background(YYColor.card, in: .rect(cornerRadius: 6))
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(YYColor.line, lineWidth: 0.5))
+                        }
+                    }
+                }
+                .defaultScrollAnchor(.trailing)
             }
         }
     }
@@ -908,7 +1088,13 @@ struct PhoneCompanion: View {
                 out += part
             case .citation(let n):
                 if let source = sources[n] {
-                    let place = source.page.map { String(localized: "第 \($0) 页") } ?? String(localized: "出处")
+                    let place: String = if let bookTitle = source.bookTitle, let bid = source.bookID, bid != model.bookID {
+                        "《\(bookTitle)》"
+                    } else if let page = source.page {
+                        String(localized: "第 \(page) 页")
+                    } else {
+                        String(localized: "出处")
+                    }
                     let label = " " + place + (source.later == true ? String(localized: " · 未读") : "") + " "
                     var tag = AttributedString(label.replacingOccurrences(of: " ", with: "\u{00A0}"))
                     tag.font = .yy(size: 11, weight: .semibold)
@@ -1051,6 +1237,165 @@ struct PhoneCompanion: View {
         }
     }
 
+    private var mentionCard: some View {
+        let currentBooks = mentionMatches.filter { $0.id == model.bookID }
+        let otherBooks = mentionMatches.filter { $0.id != model.bookID }
+        let query = mentionQuery ?? ""
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text("添加对照书籍")
+                    .font(.yy(size: 11.5, weight: .semibold))
+                    .foregroundStyle(YYColor.t3)
+                Spacer(minLength: 4)
+                Button {
+                    if let match = mentionMatch, match.query.isEmpty {
+                        draft = CompanionMention.removing(match, from: draft).text
+                    }
+                    dismissMentionMenu()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.yy(size: 11, weight: .semibold))
+                        .foregroundStyle(YYColor.t3)
+                        .frame(width: 24, height: 24)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("关闭"))
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 6)
+
+            Rectangle().fill(YYColor.line).frame(height: 0.5)
+
+            if mentionMatches.isEmpty {
+                Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                     ? String(localized: "书架上暂时没有可对照的书籍")
+                     : String(localized: "书架上没有找到「\(query.trimmingCharacters(in: .whitespacesAndNewlines))」"))
+                    .font(.yy(size: 12.5))
+                    .foregroundStyle(YYColor.t3)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 18)
+                    .padding(.horizontal, 12)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        if !currentBooks.isEmpty {
+                            mentionSectionHeader(title: String(localized: "本书"), hint: String(localized: "选中后加入对照"))
+                            ForEach(currentBooks) { book in
+                                mentionBookRow(book, query: query)
+                            }
+                        }
+                        if !otherBooks.isEmpty {
+                            mentionSectionHeader(
+                                title: String(localized: "书架"),
+                                hint: currentBooks.isEmpty ? String(localized: "选中后加入对照") : nil
+                            )
+                            ForEach(otherBooks) { book in
+                                mentionBookRow(book, query: query)
+                            }
+                        }
+                    }
+                    .padding(6)
+                }
+                .scrollIndicators(.never)
+                .frame(maxHeight: 240)
+            }
+        }
+        .background(YYColor.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(YYColor.line, lineWidth: 0.5))
+        .shadow(color: .black.opacity(scheme == .dark ? 0.3 : 0.1), radius: 14, y: 6)
+    }
+
+    private func mentionSectionHeader(title: String, hint: String?) -> some View {
+        HStack {
+            Text(title)
+                .font(.yy(size: 11, weight: .semibold))
+                .foregroundStyle(YYColor.t3)
+            Spacer(minLength: 4)
+            if let hint {
+                Text(hint)
+                    .font(.yy(size: 10.5))
+                    .foregroundStyle(YYColor.t3)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+    }
+
+    private func mentionBookRow(_ book: BookSummary, query: String) -> some View {
+        let attached = contextBookIDs.contains(book.id)
+        let pct = min(100, max(0, Int((book.progress * 100).rounded())))
+        let status = (book.status == .finished || pct >= 100) ? String(localized: "已读完") : String(localized: "已读 \(pct)%")
+        let author = book.authors.first ?? ""
+        let sub = [author, status].filter { !$0.isEmpty }.joined(separator: " · ")
+
+        return Button {
+            pickMentionBook(book)
+        } label: {
+            HStack(spacing: 10) {
+                BookCover(book: book, bleed: true)
+                    .frame(width: 26, height: 35)
+                    .clipShape(.rect(cornerRadius: 4))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                    )
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(highlightedMention(book.title, query: query))
+                        .font(.yy(size: 13, weight: .semibold))
+                        .foregroundStyle(YYColor.t1)
+                        .lineLimit(1)
+                    Text(highlightedMention(sub, query: query))
+                        .font(.yy(size: 11.5))
+                        .monospacedDigit()
+                        .foregroundStyle(YYColor.t3)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if attached {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(tint.accent)
+                        .padding(.horizontal, 7)
+                        .frame(height: 22)
+                        .background(tint.accentSoft, in: .rect(cornerRadius: 6))
+                } else {
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(YYColor.line)
+                            Capsule()
+                                .fill(tint.accent.opacity(0.55))
+                                .frame(width: g.size.width * CGFloat(pct) / 100.0)
+                        }
+                    }
+                    .frame(width: 42, height: 3)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(minHeight: 48)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func highlightedMention(_ text: String, query: String) -> AttributedString {
+        var attr = AttributedString(text)
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, let range = text.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) else {
+            return attr
+        }
+        if let lower = AttributedString.Index(range.lowerBound, within: attr),
+           let upper = AttributedString.Index(range.upperBound, within: attr)
+        {
+            attr[lower ..< upper].foregroundColor = tint.accent
+        }
+        return attr
+    }
+
     private var slashList: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(slashMatches) { cmd in
@@ -1156,6 +1501,16 @@ struct PhoneCompanion: View {
         return !companion.busy
     }
 
+    private var composerPlaceholder: String {
+        if resolvedContextBooks.count > 1 {
+            return String(localized: "问问这几本书的异同…")
+        }
+        if companion.turns.isEmpty {
+            return String(localized: "问问这本书… / 指令 · @ 加书对照")
+        }
+        return String(localized: "继续问… / 指令 · @ 加书")
+    }
+
     private var input: some View {
         let _ = focus.tick
         let _ = activeProviderID
@@ -1174,10 +1529,57 @@ struct PhoneCompanion: View {
         let empty = !canSubmitDraft
 
         return VStack(alignment: .leading, spacing: 8) {
+            if hasMultiBookContext {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        if resolvedContextBooks.count > 1 {
+                            Text(String(localized: "\(resolvedContextBooks.count) 本对照"))
+                                .font(.yy(size: 11, weight: .semibold))
+                                .foregroundStyle(tint.accent)
+                                .padding(.horizontal, 8)
+                                .frame(height: 26)
+                                .background(tint.accentSoft, in: .rect(cornerRadius: 7))
+                        }
+                        ForEach(resolvedContextBooks) { book in
+                            HStack(spacing: 5) {
+                                BookCover(book: book, bleed: true)
+                                    .frame(width: 15, height: 21)
+                                    .clipShape(.rect(cornerRadius: 2.5))
+                                Text(book.title)
+                                    .font(.yy(size: 12, weight: .medium))
+                                    .foregroundStyle(YYColor.t1)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: 128, alignment: .leading)
+                                Button {
+                                    withAnimation(YYMotion.quick) {
+                                        let remaining = contextBookIDs.filter { $0 != book.id }
+                                        contextBookIDs = remaining.isEmpty ? [model.bookID] : remaining
+                                    }
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(YYColor.t3)
+                                        .frame(width: 20, height: 20)
+                                        .contentShape(.circle)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(Text("移出书籍"))
+                            }
+                            .padding(.leading, 5)
+                            .padding(.trailing, 4)
+                            .frame(height: 30)
+                            .background(YYColor.inset, in: .rect(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(YYColor.line, lineWidth: 0.5))
+                        }
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
             TextField(
                 "",
                 text: $draft,
-                prompt: Text(companion.turns.isEmpty ? String(localized: "问这本书，或输入 / …") : String(localized: "继续问，或输入 / …")),
+                prompt: Text(composerPlaceholder),
                 axis: .vertical
             )
             .font(.yy(size: 15.5))
@@ -1185,13 +1587,24 @@ struct PhoneCompanion: View {
             .focused($typing)
             .padding(.horizontal, 2)
 
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
+                Button { toggleMentionMenu() } label: {
+                    Text("@")
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .foregroundStyle(mentionMenuOpen ? tint.accent : YYColor.t2)
+                        .frame(width: 30, height: 30)
+                        .background(mentionMenuOpen ? tint.accentSoft : .clear, in: .circle)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("提及书籍"))
+
                 Button { toggleSlashMenu() } label: {
                     Text("/")
                         .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(slashMenuOpen ? YYColor.t1 : YYColor.t2)
+                        .foregroundStyle(slashMenuOpen ? tint.accent : YYColor.t2)
                         .frame(width: 30, height: 30)
-                        .background(slashMenuOpen ? YYColor.inset : .clear, in: .circle)
+                        .background(slashMenuOpen ? tint.accentSoft : .clear, in: .circle)
                         .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
@@ -1199,7 +1612,7 @@ struct PhoneCompanion: View {
 
                 Button {
                     typing = false
-                    dismissSlashMenu()
+                    dismissAllPickers()
                     if unconfigured {
                         settings = true
                     } else {
@@ -1231,7 +1644,7 @@ struct PhoneCompanion: View {
                     .contentShape(.capsule)
                 }
                 .buttonStyle(YYPressStyle(scale: 0.97))
-                .layoutPriority(1)
+                .layoutPriority(-1)
                 .accessibilityLabel(Text(unconfigured ? "配置模型" : "选择模型"))
 
                 Spacer(minLength: 4)
@@ -1240,7 +1653,7 @@ struct PhoneCompanion: View {
                     Button { companion.stop() } label: {
                         Image(systemName: "stop.fill")
                             .font(.yy(size: 11, weight: .bold))
-                            .foregroundStyle(tint.onBlack)
+                            .foregroundStyle(Color.white)
                             .frame(width: 30, height: 30)
                             .background(YYColor.danger, in: .circle)
                     }
@@ -1250,9 +1663,10 @@ struct PhoneCompanion: View {
                     Button { submitDraft() } label: {
                         Image(systemName: "arrow.up")
                             .font(.yy(size: 13.5, weight: .bold))
-                            .foregroundStyle(empty ? YYColor.t3 : tint.onBlack)
+                            .foregroundStyle(Color.white)
                             .frame(width: 30, height: 30)
-                            .background(empty ? YYColor.inset : tint.black, in: .circle)
+                            .background(tint.accent, in: .circle)
+                            .opacity(empty ? 0.28 : 1)
                             .animation(YYMotion.quick, value: empty)
                     }
                     .buttonStyle(.plain)
@@ -1273,9 +1687,96 @@ struct PhoneCompanion: View {
         .padding(.bottom, 8)
         .background(YYColor.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(YYColor.line, lineWidth: 0.5))
+        .animation(YYMotion.quick, value: hasMultiBookContext)
+    }
+
+    private func refreshShelfBooks() {
+        if let libBooks = model.library?.books, !libBooks.isEmpty {
+            shelfBooks = libBooks
+        } else if let loaded = try? model.core.books() {
+            shelfBooks = loaded
+        }
+    }
+
+    private func dismissAllPickers() {
+        dismissSlashMenu()
+        dismissMentionMenu()
+    }
+
+    private func clearChatWithUndo() {
+        guard !companion.turns.isEmpty || companion.busy else { return }
+        let count = max(1, companion.turns.count)
+        let snap = companion.clearWithUndo()
+        if !snap.isEmpty {
+            undoDismissTask?.cancel()
+            undoSnapshot = snap
+            undoToastMessage = String(localized: "已清空 \(count) 轮对话")
+            undoDismissTask = Task {
+                try? await Task.sleep(for: .seconds(5.0))
+                guard !Task.isCancelled else { return }
+                undoToastMessage = nil
+                undoSnapshot = nil
+            }
+        }
+    }
+
+    private func undoClearChat() {
+        guard let snap = undoSnapshot else { return }
+        undoSnapshot = nil
+        undoDismissTask?.cancel()
+        undoToastMessage = nil
+        companion.restore(turns: snap)
+    }
+
+    private func toggleMentionMenu() {
+        slashManualOpen = false
+        if mentionMenuOpen {
+            if let match = mentionMatch, match.query.isEmpty {
+                draft = CompanionMention.removing(match, from: draft).text
+            }
+            dismissMentionMenu()
+            return
+        }
+        refreshShelfBooks()
+        insertAtTrigger()
+    }
+
+    private func insertAtTrigger() {
+        slashManualOpen = false
+        mentionDismissedForDraft = nil
+        refreshShelfBooks()
+        let needsSpace = !draft.isEmpty && !(draft.last?.isWhitespace ?? false)
+        draft += (needsSpace ? " " : "") + "@"
+        typing = true
+    }
+
+    private func dismissMentionMenu() {
+        mentionManualOpen = false
+        if CompanionMention.activeQuery(in: draft) != nil {
+            mentionDismissedForDraft = draft
+        }
+    }
+
+    private func pickMentionBook(_ book: BookSummary) {
+        if let match = mentionMatch {
+            draft = CompanionMention.removing(match, from: draft).text
+        }
+        withAnimation(YYMotion.quick) {
+            if let idx = contextBookIDs.firstIndex(of: book.id) {
+                if book.id != model.bookID {
+                    contextBookIDs.remove(at: idx)
+                }
+            } else {
+                contextBookIDs.append(book.id)
+            }
+        }
+        mentionManualOpen = false
+        mentionDismissedForDraft = nil
+        typing = true
     }
 
     private func toggleSlashMenu() {
+        mentionManualOpen = false
         if slashMenuOpen {
             if draft == "/" || draft == "／" { draft = "" }
             dismissSlashMenu()
@@ -1326,7 +1827,8 @@ struct PhoneCompanion: View {
             companion.selectScope(target)
             draft = ""
             if !arg.isEmpty, !companion.busy {
-                companion.ask(arg, quote: model.companionQuote, scope: target, anchor: model.companionAnchor)
+                let refs = resolvedContextBooks.map(BookCompanion.ReferencedBook.init(summary:))
+                companion.ask(arg, quote: model.companionQuote, scope: target, anchor: model.companionAnchor, referencedBooks: refs)
                 model.clearCompanionQuote()
             }
         case .model:
@@ -1349,17 +1851,30 @@ struct PhoneCompanion: View {
             slashManualOpen = false
             slashDismissedForDraft = nil
             draft = ""
-            companion.clear()
+            clearChatWithUndo()
         }
     }
 
     private func send(_ text: String, action: CompanionCommand.Action? = nil, displayQuestion: String? = nil) {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, !companion.busy else { return }
-        companion.ask(q, quote: model.companionQuote, anchor: model.companionAnchor, action: action, displayQuestion: displayQuestion)
+        let refs = resolvedContextBooks.map(BookCompanion.ReferencedBook.init(summary:))
+        companion.ask(
+            q,
+            quote: model.companionQuote,
+            anchor: model.companionAnchor,
+            action: action,
+            displayQuestion: displayQuestion,
+            referencedBooks: refs
+        )
         draft = ""
         slashManualOpen = false
         slashDismissedForDraft = nil
+        mentionManualOpen = false
+        mentionDismissedForDraft = nil
+        if contextBookIDs.count > 1 || (contextBookIDs.count == 1 && contextBookIDs[0] != model.bookID) {
+            contextBookIDs = [model.bookID]
+        }
         model.clearCompanionQuote()
     }
 }

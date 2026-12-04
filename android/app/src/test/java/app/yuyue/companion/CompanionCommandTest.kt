@@ -239,4 +239,70 @@ class CompanionCommandTest {
         assertEquals(3, app.yuyue.me.ReadingHeatmap.levelFor(2400))
         assertEquals(4, app.yuyue.me.ReadingHeatmap.levelFor(4000))
     }
+
+    @Test
+    fun mentionQueryDetectsAtBoundariesRemovesTokenAndRanksReadableBooks() {
+        assertNull(CompanionMention.activeQuery(""))
+        assertNull(CompanionMention.activeQuery("email@example.com"))
+        assertNull(CompanionMention.activeQuery("对比 @三体 的视角"))
+
+        val emptyAt = CompanionMention.activeQuery("@")
+        assertNotNull(emptyAt)
+        assertEquals("", emptyAt!!.query)
+        assertEquals(0, emptyAt.start)
+        assertEquals(1, emptyAt.end)
+
+        val midAt = CompanionMention.activeQuery("对比 @三体 和本书", cursor = 6)
+        assertNotNull(midAt)
+        assertEquals("三体", midAt!!.query)
+        val (removed, nextCaret) = CompanionMention.removing(midAt, "对比 @三体 和本书")
+        assertEquals("对比  和本书", removed)
+        assertEquals(3, nextCaret)
+
+        val fullWidth = CompanionMention.activeQuery("结合，＠红楼")
+        assertNotNull(fullWidth)
+        assertEquals("红楼", fullWidth!!.query)
+
+        fun book(
+            id: String,
+            title: String,
+            author: String = "",
+            format: uniffi.yuyue_core.BookFormat = uniffi.yuyue_core.BookFormat.EPUB,
+            status: uniffi.yuyue_core.ReadingStatus = uniffi.yuyue_core.ReadingStatus.WANT,
+            record: Boolean = false,
+        ) = uniffi.yuyue_core.BookSummary(
+            id = id,
+            title = title,
+            authors = if (author.isEmpty()) emptyList() else listOf(author),
+            language = "zh",
+            format = format,
+            coverPath = null,
+            addedAt = 0L,
+            openedAt = null,
+            finishedAt = null,
+            progress = 0.0,
+            status = status,
+            collections = emptyList(),
+            readMinutes = 0u,
+            listenMinutes = 0u,
+            available = true,
+            page = 0u,
+            record = record,
+        )
+
+        val shelf = listOf(
+            book("other", "围城", "钱钟书", status = uniffi.yuyue_core.ReadingStatus.FINISHED),
+            book("reading", "三体", "刘慈欣", status = uniffi.yuyue_core.ReadingStatus.READING),
+            book("current", "红楼梦", "曹雪芹", status = uniffi.yuyue_core.ReadingStatus.READING),
+            book("audio", "有声三体", format = uniffi.yuyue_core.BookFormat.AUDIO),
+            book("podcast", "播客三体", format = uniffi.yuyue_core.BookFormat.PODCAST),
+            book("paper", "纸书三体", record = true),
+        )
+
+        val all = CompanionMention.matching("", shelf, currentBookId = "current")
+        assertEquals(listOf("current", "reading", "other"), all.map { it.id })
+
+        val byAuthor = CompanionMention.matching("刘慈欣", shelf, currentBookId = "current")
+        assertEquals(listOf("reading"), byAuthor.map { it.id })
+    }
 }

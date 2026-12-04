@@ -83506,6 +83506,182 @@
           }
         }
       }
+    },
+    "%lld 本对照" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld books"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 本對照"
+          }
+        }
+      }
+    },
+    "书架上没有找到「%@」" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No books matching “%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書架上沒有找到「%@」"
+          }
+        }
+      }
+    },
+    "回答标着出处，点一下就翻到那句；输入 @ 对照书架上的其他书，/ 使用快捷指令，也可将回答存进想法。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Answers cite the text—tap a tag to jump there. Type @ to compare shelf books, / for quick commands, or save answers as thoughts."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回答標著出處，點一下就翻到那句；輸入 @ 對照書架上的其他書，/ 使用快捷指令，也可將回答存進想法。"
+          }
+        }
+      }
+    },
+    "多书对照（%lld 本）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comparing %lld books"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多書對照（%lld 本）"
+          }
+        }
+      }
+    },
+    "已加入" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Added"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已加入"
+          }
+        }
+      }
+    },
+    "已清空 %lld 轮对话" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cleared %lld turns"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已清空 %lld 輪對話"
+          }
+        }
+      }
+    },
+    "正在对照检索「%@」…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Searching across books for “%@”…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在對照檢索「%@」…"
+          }
+        }
+      }
+    },
+    "添加对照书籍" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add books to compare"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加對照書籍"
+          }
+        }
+      }
+    },
+    "移出书籍" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove book"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移出書籍"
+          }
+        }
+      }
+    },
+    "继续问… / 指令 · @ 加书" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask a follow-up… / commands · @ books"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "繼續問… / 指令 · @ 加書"
+          }
+        }
+      }
+    },
+    "问问这本书… / 指令 · @ 加书对照" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask about this book… / commands · @ compare"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "問問這本書… / 指令 · @ 加書對照"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

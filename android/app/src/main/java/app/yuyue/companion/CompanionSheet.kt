@@ -7,6 +7,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -77,19 +80,33 @@ import app.yuyue.design.YYSheetDragHandle
 import app.yuyue.design.pressable
 import app.yuyue.design.rememberPref
 import app.yuyue.reader.ReaderModel
+import app.yuyue.shelf.BookCover
 import app.yuyue.t
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.yuyue_core.BookSummary
+import uniffi.yuyue_core.ReadingStatus
+import kotlin.math.roundToInt
 
 /** 书伴 on the phone, as on iPhone: the talk in a sheet over the page; a 出处
- *  tag turns the page underneath, `/` opens quick reading commands, and answers can be saved
- *  straight into 想法. */
+ *  tag turns the page underneath, `@` adds books to compare, `/` opens quick reading commands,
+ *  and answers can be saved straight into 想法. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit) {
     val companion = model.companion
     var draft by remember { mutableStateOf(TextFieldValue("")) }
+    var contextBookIds by remember { mutableStateOf(listOf(model.bookID)) }
+    var shelfBooks by remember { mutableStateOf<List<BookSummary>>(emptyList()) }
     var slashDismissedFor by remember { mutableStateOf<String?>(null) }
     var slashManualOpen by remember { mutableStateOf(false) }
+    var mentionDismissedFor by remember { mutableStateOf<String?>(null) }
+    var mentionManualOpen by remember { mutableStateOf(false) }
+    var undoSnapshot by remember { mutableStateOf<List<BookCompanion.Turn>?>(null) }
+    var undoToastMessage by remember { mutableStateOf<String?>(null) }
+    var undoToastTick by remember { mutableIntStateOf(0) }
     var modelPickerOpen by remember { mutableStateOf(false) }
     var modelTick by remember { mutableIntStateOf(0) }
     var pickingThought by remember { mutableStateOf(false) }
@@ -107,9 +124,38 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
     val addedProvidersPref by rememberPref("companion.added", "")
     val currentConfig = remember(activeProviderPref, addedProvidersPref, modelTick) { CompanionConfig.current }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(model.bookID) {
+        contextBookIds = listOf(model.bookID)
         companion.refreshCoverageSummary()
+        val libBooks = model.library.books
+        shelfBooks = if (libBooks.isNotEmpty()) {
+            libBooks
+        } else {
+            withContext(Dispatchers.IO) { runCatching { model.core.books() }.getOrDefault(emptyList()) }
+        }
     }
+
+    LaunchedEffect(undoToastTick) {
+        if (undoToastMessage == null) return@LaunchedEffect
+        val waitMs = if (undoSnapshot != null) 5000L else 1800L
+        delay(waitMs)
+        undoToastMessage = null
+        undoSnapshot = null
+    }
+
+    val allReadableBooks = remember(model.library.books, shelfBooks, model.detail?.summary) {
+        val base = model.library.books.ifEmpty { shelfBooks }
+        val current = model.detail?.summary
+        if (current != null && base.none { it.id == current.id }) listOf(current) + base else base
+    }
+    val booksById = remember(allReadableBooks) { allReadableBooks.associateBy { it.id } }
+    val resolvedContextBooks = remember(contextBookIds, booksById, model.detail?.summary, model.bookID) {
+        contextBookIds.mapNotNull { id ->
+            booksById[id] ?: if (id == model.bookID) model.detail?.summary else null
+        }
+    }
+    val hasMultiBookContext = resolvedContextBooks.size > 1 ||
+        (resolvedContextBooks.size == 1 && resolvedContextBooks[0].id != model.bookID)
 
     fun allSelectablePicks(): Set<BookCompanion.MessagePick> {
         val out = LinkedHashSet<BookCompanion.MessagePick>()
@@ -125,9 +171,36 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
         if (CompanionCommand.slashQuery(draft.text) != null) slashDismissedFor = draft.text
     }
 
+    fun dismissMentionMenu() {
+        mentionManualOpen = false
+        if (CompanionMention.activeQuery(draft.text, draft.selection.end) != null) mentionDismissedFor = draft.text
+    }
+
+    fun dismissAllPickers() {
+        dismissSlashMenu()
+        dismissMentionMenu()
+    }
+
+    fun clearChatWithUndo() {
+        if (companion.turns.isEmpty() && !companion.busy) return
+        val count = maxOf(1, companion.turns.size)
+        val snap = companion.clearWithUndo()
+        if (snap.isNotEmpty()) {
+            undoSnapshot = snap
+            undoToastMessage = t("已清空 %lld 轮对话", count)
+            undoToastTick++
+        }
+    }
+
+    fun undoClearChat() {
+        val snap = undoSnapshot ?: return
+        undoSnapshot = null
+        undoToastMessage = null
+        companion.restore(snap)
+    }
+
     fun enterPicking(initial: BookCompanion.MessagePick? = null) {
-        slashManualOpen = false
-        slashDismissedFor = null
+        dismissAllPickers()
         pickedMessages = initial?.let { setOf(it) } ?: emptySet()
         previewMerged = false
         pickingThought = true
@@ -145,19 +218,89 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
     }
 
     val promptVersion = CompanionPrompts.version
-    val slashQuery = CompanionCommand.slashQuery(draft.text)?.takeIf { slashDismissedFor != draft.text }
-        ?: if (slashManualOpen) "" else null
+    val mentionMatch = remember(draft.text, draft.selection.end, mentionDismissedFor) {
+        if (mentionDismissedFor == draft.text) null
+        else CompanionMention.activeQuery(draft.text, draft.selection.end)
+    }
+    val mentionQuery = mentionMatch?.query ?: if (mentionManualOpen) "" else null
+    val mentionMenuOpen = mentionQuery != null
+    val mentionMatches = remember(mentionQuery, allReadableBooks, model.bookID) {
+        if (mentionQuery != null) CompanionMention.matching(mentionQuery, allReadableBooks, model.bookID) else emptyList()
+    }
+
+    val slashQuery = if (mentionMenuOpen) {
+        null
+    } else {
+        CompanionCommand.slashQuery(draft.text)?.takeIf { slashDismissedFor != draft.text }
+            ?: if (slashManualOpen) "" else null
+    }
     val slashMatches = remember(slashQuery, promptVersion) {
         if (slashQuery != null) CompanionCommand.matching(slashQuery) else emptyList()
+    }
+
+    fun insertAtTrigger() {
+        slashManualOpen = false
+        mentionDismissedFor = null
+        val text = draft.text
+        val caret = draft.selection.end.coerceIn(0, text.length)
+        val prefix = text.substring(0, caret)
+        val suffix = text.substring(caret)
+        val needsSpace = prefix.isNotEmpty() && !prefix.last().isWhitespace()
+        val insertion = (if (needsSpace) " " else "") + "@"
+        val nextText = prefix + insertion + suffix
+        val nextCaret = prefix.length + insertion.length
+        draft = TextFieldValue(nextText, TextRange(nextCaret))
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    fun toggleMentionMenu() {
+        slashManualOpen = false
+        if (mentionMenuOpen) {
+            if (mentionMatch != null && mentionMatch.query.isEmpty()) {
+                val (nextText, nextCaret) = CompanionMention.removing(mentionMatch, draft.text)
+                draft = TextFieldValue(nextText, TextRange(nextCaret))
+            }
+            dismissMentionMenu()
+            return
+        }
+        insertAtTrigger()
+    }
+
+    fun pickMentionBook(book: BookSummary) {
+        if (mentionMatch != null) {
+            val (nextText, nextCaret) = CompanionMention.removing(mentionMatch, draft.text)
+            draft = TextFieldValue(nextText, TextRange(nextCaret))
+        }
+        contextBookIds = if (book.id in contextBookIds) {
+            if (book.id != model.bookID) contextBookIds.filterNot { it == book.id } else contextBookIds
+        } else {
+            contextBookIds + book.id
+        }
+        mentionManualOpen = false
+        mentionDismissedFor = null
+        runCatching { focusRequester.requestFocus() }
     }
 
     fun send(text: String, action: CompanionCommand.Action? = null, displayQuestion: String? = null) {
         val q = text.trim()
         if (q.isEmpty() || companion.busy) return
-        companion.ask(q, model.companionQuote, anchor = model.companionAnchor, action = action, displayQuestion = displayQuestion)
+        val refs = resolvedContextBooks.map(BookCompanion.ReferencedBook::fromSummary)
+        companion.ask(
+            question = q,
+            quote = model.companionQuote,
+            anchor = model.companionAnchor,
+            action = action,
+            displayQuestion = displayQuestion,
+            referencedBooks = refs,
+        )
         draft = TextFieldValue("")
         slashManualOpen = false
         slashDismissedFor = null
+        mentionManualOpen = false
+        mentionDismissedFor = null
+        if (contextBookIds.size > 1 || (contextBookIds.size == 1 && contextBookIds[0] != model.bookID)) {
+            contextBookIds = listOf(model.bookID)
+        }
         model.clearCompanionQuote()
     }
 
@@ -187,7 +330,14 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                 companion.selectScope(act.scope)
                 draft = TextFieldValue("")
                 if (arg.isNotEmpty() && !companion.busy) {
-                    companion.ask(arg, model.companionQuote, scope = act.scope, anchor = model.companionAnchor)
+                    val refs = resolvedContextBooks.map(BookCompanion.ReferencedBook::fromSummary)
+                    companion.ask(
+                        question = arg,
+                        quote = model.companionQuote,
+                        scope = act.scope,
+                        anchor = model.companionAnchor,
+                        referencedBooks = refs,
+                    )
                     model.clearCompanionQuote()
                 }
             }
@@ -209,7 +359,7 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                 slashManualOpen = false
                 slashDismissedFor = null
                 draft = TextFieldValue("")
-                companion.clear()
+                clearChatWithUndo()
             }
         }
     }
@@ -271,7 +421,7 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                     }
                     if (companion.turns.isNotEmpty()) {
                         Text(t("多选存"), fontSize = 13.sp, color = YY.c.t2, modifier = Modifier.clickable { enterPicking() }.padding(horizontal = 8.dp, vertical = 10.dp))
-                        Text(t("清空对话"), fontSize = 13.sp, color = YY.c.t2, modifier = Modifier.clickable { companion.clear() }.padding(horizontal = 8.dp, vertical = 10.dp))
+                        Text(t("清空对话"), fontSize = 13.sp, color = YY.c.t2, modifier = Modifier.clickable { clearChatWithUndo() }.padding(horizontal = 8.dp, vertical = 10.dp))
                     }
                     Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = t("书伴设置"), onClick = settings), contentAlignment = Alignment.Center) {
                         Icon(Icons.settings, t("书伴设置"), tint = YY.c.t2, modifier = Modifier.size(20.dp))
@@ -317,58 +467,65 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                             )
                             Icon(Icons.chevronDown, null, tint = YY.c.t3, modifier = Modifier.size(11.dp))
                         }
-                        DropdownMenu(expanded = scopeMenuOpen, onDismissRequest = { scopeMenuOpen = false }) {
-                            DropdownMenuItem(
-                                text = { Text(t("仅限已读"), color = YY.c.t1, fontSize = 13.5.sp) },
-                                leadingIcon = {
-                                    Icon(
-                                        if (companion.scope == BookCompanion.Scope.Read) Icons.check else Icons.bookClosed,
-                                        null,
-                                        tint = if (companion.scope == BookCompanion.Scope.Read) YY.tint.accent else YY.c.t2,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                },
-                                onClick = {
-                                    scopeMenuOpen = false
-                                    companion.selectScope(BookCompanion.Scope.Read)
-                                },
+                        DropdownMenu(
+                            expanded = scopeMenuOpen,
+                            onDismissRequest = { scopeMenuOpen = false },
+                            containerColor = YY.c.card,
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            val scopeItems = listOf(
+                                Triple(BookCompanion.Scope.Read, t("仅限已读") to t("防剧透"), Icons.bookClosed),
+                                Triple(BookCompanion.Scope.WholeOnce, t("仅本次查全书") to t("可能剧透"), Icons.sparkles),
+                                Triple(BookCompanion.Scope.Whole, t("本书总是查全书") to t("可能剧透"), Icons.book),
                             )
-                            DropdownMenuItem(
-                                text = { Text(t("这次查全书（可能剧透）"), color = YY.c.t1, fontSize = 13.5.sp) },
-                                leadingIcon = {
-                                    Icon(
-                                        if (companion.scope == BookCompanion.Scope.WholeOnce) Icons.check else Icons.sparkles,
-                                        null,
-                                        tint = if (companion.scope == BookCompanion.Scope.WholeOnce) YY.c.warn else YY.c.t2,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                },
-                                onClick = {
-                                    scopeMenuOpen = false
-                                    companion.selectScope(BookCompanion.Scope.WholeOnce)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(t("本书总是查全书（可能剧透）"), color = YY.c.t1, fontSize = 13.5.sp) },
-                                leadingIcon = {
-                                    Icon(
-                                        if (companion.scope == BookCompanion.Scope.Whole) Icons.check else Icons.book,
-                                        null,
-                                        tint = if (companion.scope == BookCompanion.Scope.Whole) YY.c.warn else YY.c.t2,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                },
-                                onClick = {
-                                    scopeMenuOpen = false
-                                    companion.selectScope(BookCompanion.Scope.Whole)
-                                },
-                            )
-                            if (companion.scope == BookCompanion.Scope.Read && summary != null && summary.coveredSections > 0u) {
-                                HorizontalDivider(color = YY.c.line)
+                            for ((itemScope, labels, icon) in scopeItems) {
+                                val selected = companion.scope == itemScope
+                                val activeTint = if (itemScope.isWhole) YY.c.warn else YY.tint.accent
                                 DropdownMenuItem(
-                                    text = { Text(t("清除已读范围"), color = YY.c.danger, fontSize = 13.5.sp) },
                                     leadingIcon = {
-                                        Icon(Icons.clockwise, null, tint = YY.c.danger, modifier = Modifier.size(15.dp))
+                                        Icon(
+                                            icon,
+                                            contentDescription = null,
+                                            tint = if (selected) activeTint else YY.c.t2,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    text = {
+                                        Row(
+                                            modifier = Modifier.widthIn(min = 172.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Text(
+                                                labels.first,
+                                                style = YY.font(12f, if (selected) FontWeight.SemiBold else FontWeight.Normal),
+                                                color = if (selected) activeTint else YY.c.t1,
+                                            )
+                                            Spacer(Modifier.weight(1f))
+                                            Text(
+                                                labels.second,
+                                                style = YY.font(10f),
+                                                color = YY.c.t3,
+                                            )
+                                        }
+                                    },
+                                    trailingIcon = if (selected) {
+                                        { Icon(Icons.check, null, tint = activeTint, modifier = Modifier.size(15.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        scopeMenuOpen = false
+                                        companion.selectScope(itemScope)
+                                    },
+                                )
+                            }
+                            if (companion.scope == BookCompanion.Scope.Read && summary != null && summary.coveredSections > 0u) {
+                                HorizontalDivider(color = YY.c.line, thickness = 0.5.dp)
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(Icons.clockwise, contentDescription = null, tint = YY.c.danger, modifier = Modifier.size(16.dp))
+                                    },
+                                    text = {
+                                        Text(t("清除已读范围"), style = YY.font(12f), color = YY.c.danger)
                                     },
                                     onClick = {
                                         scopeMenuOpen = false
@@ -489,6 +646,7 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
 
                 val preview = companion.previewingSource
                 if (preview != null) {
+                    val isExternalBook = preview.bookId != null && preview.bookId != model.bookID
                     Column(
                         Modifier.fillMaxWidth()
                             .background(YY.c.card, RoundedCornerShape(12.dp))
@@ -511,22 +669,24 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            Text(
-                                t("回听这一句"),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = YY.tint.accent,
-                                modifier = Modifier.clickable { companion.replaySourceAudio(preview) }.padding(horizontal = 4.dp),
-                            )
-                            Box(
-                                Modifier.height(26.dp)
-                                    .background(YY.tint.black, CircleShape)
-                                    .clip(CircleShape)
-                                    .clickable { companion.jumpToSource(preview) }
-                                    .padding(horizontal = 11.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(t("到原文"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = YY.tint.onBlack)
+                            if (!isExternalBook) {
+                                Text(
+                                    t("回听这一句"),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = YY.tint.accent,
+                                    modifier = Modifier.clickable { companion.replaySourceAudio(preview) }.padding(horizontal = 4.dp),
+                                )
+                                Box(
+                                    Modifier.height(26.dp)
+                                        .background(YY.tint.black, CircleShape)
+                                        .clip(CircleShape)
+                                        .clickable { companion.jumpToSource(preview) }
+                                        .padding(horizontal = 11.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(t("到原文"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = YY.tint.onBlack)
+                                }
                             }
                             Box(
                                 Modifier.size(24.dp).clip(CircleShape).clickable { companion.previewingSource = null },
@@ -560,20 +720,69 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                 if (lastStreamingLen > 0 && companion.turns.isNotEmpty()) list.scrollToItem(companion.turns.size)
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (companion.turns.isEmpty()) item(key = "welcome") { Box(Modifier.animateItem(fadeInSpec = YYMotion.standard(), placementSpec = YYMotion.place(), fadeOutSpec = YYMotion.exit())) { Welcome(settings) } }
+                if (companion.turns.isEmpty()) {
+                    item(key = "welcome") {
+                        Box(Modifier.animateItem(fadeInSpec = YYMotion.standard(), placementSpec = YYMotion.place(), fadeOutSpec = YYMotion.exit())) {
+                            Welcome(
+                                settings = settings,
+                                onQuickCommand = { cmdId ->
+                                    CompanionCommand.all.firstOrNull { it.id == cmdId }?.let { executeCommand(it, "") }
+                                },
+                                onCompare = { insertAtTrigger() },
+                            )
+                        }
+                    }
+                }
                 items(companion.turns, key = { it.id }) { turn ->
                     Column(Modifier.animateItem(fadeInSpec = YYMotion.standard(), placementSpec = YYMotion.place(), fadeOutSpec = YYMotion.exit()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         val qPick = BookCompanion.MessagePick(turn.id, BookCompanion.MessagePick.Role.Question)
                         SelectableMessage(enabled = pickingThought, selected = qPick in pickedMessages, onToggle = { togglePick(qPick) }) {
-                            Row(Modifier.fillMaxWidth()) {
-                                Spacer(Modifier.weight(1f).width(48.dp))
-                                Bubble(
-                                    turn = turn,
-                                    expanded = turn.id in expandedPrompts,
-                                    onToggleExpand = {
-                                        expandedPrompts = if (turn.id in expandedPrompts) expandedPrompts - turn.id else expandedPrompts + turn.id
-                                    },
-                                )
+                            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Row(Modifier.fillMaxWidth()) {
+                                    Spacer(Modifier.weight(1f).width(48.dp))
+                                    Bubble(
+                                        turn = turn,
+                                        expanded = turn.id in expandedPrompts,
+                                        onToggleExpand = {
+                                            expandedPrompts = if (turn.id in expandedPrompts) expandedPrompts - turn.id else expandedPrompts + turn.id
+                                        },
+                                    )
+                                }
+                                val showBookRefs = turn.referencedBooks.size > 1 ||
+                                    (turn.referencedBooks.size == 1 && turn.referencedBooks[0].id != model.bookID)
+                                if (showBookRefs) {
+                                    Row(
+                                        Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        for (ref in turn.referencedBooks) {
+                                            val summary = booksById[ref.id]
+                                            Row(
+                                                Modifier.height(22.dp)
+                                                    .background(YY.c.card, RoundedCornerShape(6.dp))
+                                                    .border(0.5.dp, YY.c.line, RoundedCornerShape(6.dp))
+                                                    .padding(start = 4.dp, end = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                if (summary != null) {
+                                                    BookCover(summary, Modifier.width(12.dp))
+                                                } else {
+                                                    Icon(Icons.bookClosed, null, tint = YY.c.t3, modifier = Modifier.size(10.dp))
+                                                }
+                                                Text(
+                                                    ref.title,
+                                                    fontSize = 11.sp,
+                                                    color = YY.c.t2,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.widthIn(max = 120.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                         val aPick = BookCompanion.MessagePick(turn.id, BookCompanion.MessagePick.Role.Answer)
@@ -660,7 +869,47 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                     }
                 }
             } else Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (slashMatches.isNotEmpty()) {
+                val toastMsg = undoToastMessage
+                if (toastMsg != null) {
+                    Row(
+                        Modifier.align(Alignment.CenterHorizontally)
+                            .height(34.dp)
+                            .background(YY.c.t1, CircleShape)
+                            .padding(start = 13.dp, end = if (undoSnapshot != null) 6.dp else 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(toastMsg, fontSize = 12.sp, color = YY.c.card)
+                        if (undoSnapshot != null) {
+                            Box(
+                                Modifier.height(24.dp)
+                                    .clip(CircleShape)
+                                    .background(YY.c.card.copy(alpha = 0.18f), CircleShape)
+                                    .clickable { undoClearChat() }
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(t("撤销"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.card)
+                            }
+                        }
+                    }
+                }
+                if (mentionMenuOpen) {
+                    MentionBookCard(
+                        books = mentionMatches,
+                        currentBookId = model.bookID,
+                        attachedIds = contextBookIds.toSet(),
+                        query = mentionQuery,
+                        onDismiss = {
+                            if (mentionMatch != null && mentionMatch.query.isEmpty()) {
+                                val (nextText, nextCaret) = CompanionMention.removing(mentionMatch, draft.text)
+                                draft = TextFieldValue(nextText, TextRange(nextCaret))
+                            }
+                            dismissMentionMenu()
+                        },
+                        onSelect = { pickMentionBook(it) },
+                    )
+                } else if (slashMatches.isNotEmpty()) {
                     SlashCommandCard(
                         commands = slashMatches,
                         currentScope = companion.scope,
@@ -698,12 +947,77 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                         .padding(start = 12.dp, end = 10.dp, top = 10.dp, bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        hasMultiBookContext,
+                        enter = androidx.compose.animation.fadeIn(YYMotion.quick()) + androidx.compose.animation.expandVertically(YYMotion.layout()),
+                        exit = androidx.compose.animation.fadeOut(YYMotion.exit()) + androidx.compose.animation.shrinkVertically(YYMotion.layout()),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (resolvedContextBooks.size > 1) {
+                                Box(
+                                    Modifier.height(26.dp)
+                                        .background(YY.tint.accentSoft, RoundedCornerShape(7.dp))
+                                        .padding(horizontal = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        t("%lld 本对照", resolvedContextBooks.size),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = YY.tint.accent,
+                                    )
+                                }
+                            }
+                            for (book in resolvedContextBooks) {
+                                Row(
+                                    Modifier.height(30.dp)
+                                        .background(YY.c.inset, RoundedCornerShape(8.dp))
+                                        .border(0.5.dp, YY.c.line, RoundedCornerShape(8.dp))
+                                        .padding(start = 5.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    BookCover(book, Modifier.width(15.dp))
+                                    Text(
+                                        book.title,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = YY.c.t1,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 128.dp),
+                                    )
+                                    Box(
+                                        Modifier.size(20.dp)
+                                            .clip(CircleShape)
+                                            .clickable(onClickLabel = t("移出书籍")) {
+                                                val remaining = contextBookIds.filterNot { it == book.id }
+                                                contextBookIds = remaining.ifEmpty { listOf(model.bookID) }
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.close, t("移出书籍"), tint = YY.c.t3, modifier = Modifier.size(11.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     BasicTextField(
                         draft,
                         onValueChange = { next ->
                             if (slashDismissedFor != next.text) slashDismissedFor = null
-                            if (CompanionCommand.slashQuery(next.text) != null || next.text.isNotEmpty()) {
+                            if (mentionDismissedFor != next.text) mentionDismissedFor = null
+                            if (CompanionMention.activeQuery(next.text, next.selection.end) != null) {
+                                mentionManualOpen = false
                                 slashManualOpen = false
+                            } else if (CompanionCommand.slashQuery(next.text) != null || next.text.isNotEmpty()) {
+                                slashManualOpen = false
+                                mentionManualOpen = false
                             }
                             draft = next
                         },
@@ -713,8 +1027,13 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp).focusRequester(focusRequester),
                         decorationBox = { inner ->
                             if (draft.text.isEmpty()) {
+                                val placeholder = when {
+                                    resolvedContextBooks.size > 1 -> t("问问这几本书的异同…")
+                                    companion.turns.isEmpty() -> t("问问这本书… / 指令 · @ 加书对照")
+                                    else -> t("继续问… / 指令 · @ 加书")
+                                }
                                 Text(
-                                    if (companion.turns.isEmpty()) t("问这本书，或输入 / …") else t("继续问，或输入 / …"),
+                                    placeholder,
                                     fontSize = 15.5.sp,
                                     color = YY.c.t3,
                                     maxLines = 1,
@@ -727,69 +1046,95 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        val slashActive = slashMatches.isNotEmpty()
-                        Box(
-                            Modifier.size(32.dp).clip(CircleShape)
-                                .background(if (slashActive) YY.c.inset else Color.Transparent, CircleShape)
-                                .clickable(onClickLabel = t("快捷指令")) {
-                                    if (slashActive) {
-                                        if (draft.text == "/" || draft.text == "／") draft = TextFieldValue("")
-                                        dismissSlashMenu()
-                                    } else {
-                                        slashDismissedFor = null
-                                        if (draft.text.isEmpty()) {
-                                            draft = TextFieldValue("/", TextRange(1))
-                                        } else {
-                                            slashManualOpen = true
-                                        }
-                                        runCatching { focusRequester.requestFocus() }
-                                    }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("/", fontFamily = FontFamily.Monospace, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (slashActive) YY.c.t1 else YY.c.t2)
-                        }
-
-                        val modelLabel = when {
-                            currentConfig == null -> t("选择模型…")
-                            currentConfig.model.isEmpty() -> currentConfig.provider.title
-                            else -> CompanionModelCatalog.prettyName(currentConfig.model)
-                        }
                         Row(
-                            Modifier.height(32.dp)
-                                .weight(1f, fill = false)
-                                .background(YY.c.bg, CircleShape)
-                                .border(0.5.dp, YY.c.line, CircleShape)
-                                .clip(CircleShape)
-                                .pressable(scale = 0.97f) {
-                                    dismissSlashMenu()
-                                    keyboard?.hide()
-                                    modelPickerOpen = true
-                                }
-                                .padding(start = 7.dp, end = 9.dp),
+                            Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            if (currentConfig != null) {
-                                ProviderLogo(currentConfig.provider, 16.dp)
-                            } else {
-                                Icon(Icons.sparkle, null, tint = YY.c.t3, modifier = Modifier.size(14.dp))
+                            Box(
+                                Modifier.size(32.dp).clip(CircleShape)
+                                    .background(if (mentionMenuOpen) YY.tint.accentSoft else Color.Transparent, CircleShape)
+                                    .clickable(onClickLabel = t("提及书籍")) { toggleMentionMenu() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "@",
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (mentionMenuOpen) YY.tint.accent else YY.c.t2,
+                                )
                             }
-                            Text(
-                                modelLabel,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (currentConfig?.isReady == true) YY.c.t1 else YY.c.t2,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Icon(Icons.chevronUpDown, null, tint = YY.c.t3, modifier = Modifier.size(11.dp))
-                        }
 
-                        Spacer(Modifier.weight(1f))
+                            val slashActive = slashMatches.isNotEmpty()
+                            Box(
+                                Modifier.size(32.dp).clip(CircleShape)
+                                    .background(if (slashActive) YY.tint.accentSoft else Color.Transparent, CircleShape)
+                                    .clickable(onClickLabel = t("快捷指令")) {
+                                        mentionManualOpen = false
+                                        if (slashActive) {
+                                            if (draft.text == "/" || draft.text == "／") draft = TextFieldValue("")
+                                            dismissSlashMenu()
+                                        } else {
+                                            slashDismissedFor = null
+                                            if (draft.text.isEmpty()) {
+                                                draft = TextFieldValue("/", TextRange(1))
+                                            } else {
+                                                slashManualOpen = true
+                                            }
+                                            runCatching { focusRequester.requestFocus() }
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "/",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (slashActive) YY.tint.accent else YY.c.t2,
+                                )
+                            }
+
+                            val modelLabel = when {
+                                currentConfig == null -> t("选择模型…")
+                                currentConfig.model.isEmpty() -> currentConfig.provider.title
+                                else -> CompanionModelCatalog.prettyName(currentConfig.model)
+                            }
+                            Row(
+                                Modifier.height(32.dp)
+                                    .weight(1f, fill = false)
+                                    .background(YY.c.bg, CircleShape)
+                                    .border(0.5.dp, YY.c.line, CircleShape)
+                                    .clip(CircleShape)
+                                    .pressable(scale = 0.97f) {
+                                        dismissAllPickers()
+                                        keyboard?.hide()
+                                        modelPickerOpen = true
+                                    }
+                                    .padding(start = 7.dp, end = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                if (currentConfig != null) {
+                                    ProviderLogo(currentConfig.provider, 16.dp)
+                                } else {
+                                    Icon(Icons.sparkle, null, tint = YY.c.t3, modifier = Modifier.size(14.dp))
+                                }
+                                Text(
+                                    modelLabel,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (currentConfig?.isReady == true) YY.c.t1 else YY.c.t2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Icon(Icons.chevronUpDown, null, tint = YY.c.t3, modifier = Modifier.size(11.dp))
+                            }
+                        }
 
                         if (companion.busy) {
                             Box(
@@ -802,16 +1147,20 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                                 Box(Modifier.size(10.dp).background(Color.White, RoundedCornerShape(2.dp)))
                             }
                         } else {
-                            val ground by androidx.compose.animation.animateColorAsState(if (canSubmit) YY.tint.black else YY.c.inset, YYMotion.quick(), label = "send")
-                            val ink by androidx.compose.animation.animateColorAsState(if (canSubmit) YY.tint.onBlack else YY.c.t3, YYMotion.quick(), label = "sendInk")
+                            val sendAlpha by androidx.compose.animation.core.animateFloatAsState(
+                                if (canSubmit) 1f else 0.28f,
+                                YYMotion.quick(),
+                                label = "sendAlpha",
+                            )
                             Box(
                                 Modifier.size(32.dp)
+                                    .alpha(sendAlpha)
                                     .clip(CircleShape)
-                                    .background(ground, CircleShape)
+                                    .background(YY.tint.accent, CircleShape)
                                     .clickable(enabled = canSubmit, onClickLabel = t("发送")) { submitDraft() },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.send, t("发送"), tint = ink, modifier = Modifier.size(15.dp))
+                                Icon(Icons.send, t("发送"), tint = Color.White, modifier = Modifier.size(15.dp))
                             }
                         }
                     }
@@ -841,6 +1190,155 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
             },
             dismiss = { modelPickerOpen = false },
         )
+    }
+}
+
+@Composable
+private fun MentionBookCard(
+    books: List<BookSummary>,
+    currentBookId: String,
+    attachedIds: Set<String>,
+    query: String,
+    onDismiss: () -> Unit,
+    onSelect: (BookSummary) -> Unit,
+) {
+    val currentBooks = remember(books, currentBookId) { books.filter { it.id == currentBookId } }
+    val shelfBooks = remember(books, currentBookId) { books.filter { it.id != currentBookId } }
+    Column(
+        Modifier.fillMaxWidth()
+            .background(YY.c.card, RoundedCornerShape(14.dp))
+            .border(0.5.dp, YY.c.line, RoundedCornerShape(14.dp)),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(t("添加对照书籍"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t3, modifier = Modifier.weight(1f))
+            Box(Modifier.size(28.dp).clip(CircleShape).clickable(onClickLabel = t("关闭"), onClick = onDismiss), contentAlignment = Alignment.Center) {
+                Icon(Icons.close, t("关闭"), tint = YY.c.t3, modifier = Modifier.size(14.dp))
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(0.5.dp).background(YY.c.line))
+        if (books.isEmpty()) {
+            Text(
+                if (query.trim().isEmpty()) t("书架上暂时没有可对照的书籍") else t("书架上没有找到「%@」", query.trim()),
+                fontSize = 12.5.sp,
+                color = YY.c.t3,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp, horizontal = 12.dp),
+            )
+        } else {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 240.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (currentBooks.isNotEmpty()) {
+                    MentionSectionHeader(title = t("本书"), hint = t("选中后加入对照"))
+                    for (book in currentBooks) {
+                        MentionBookRow(book = book, attached = book.id in attachedIds, query = query, onSelect = { onSelect(book) })
+                    }
+                }
+                if (shelfBooks.isNotEmpty()) {
+                    MentionSectionHeader(title = t("书架"), hint = if (currentBooks.isEmpty()) t("选中后加入对照") else null)
+                    for (book in shelfBooks) {
+                        MentionBookRow(book = book, attached = book.id in attachedIds, query = query, onSelect = { onSelect(book) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MentionSectionHeader(title: String, hint: String?) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t3, modifier = Modifier.weight(1f))
+        if (hint != null) {
+            Text(hint, fontSize = 10.5.sp, color = YY.c.t3)
+        }
+    }
+}
+
+@Composable
+private fun MentionBookRow(
+    book: BookSummary,
+    attached: Boolean,
+    query: String,
+    onSelect: () -> Unit,
+) {
+    val pct = (book.progress * 100.0).roundToInt().coerceIn(0, 100)
+    val status = if (book.status == ReadingStatus.FINISHED || pct >= 100) t("已读完") else t("已读 %lld%%", pct)
+    val author = book.authors.firstOrNull().orEmpty()
+    val sub = listOf(author, status).filter { it.isNotEmpty() }.joinToString(" · ")
+    val accent = YY.tint.accent
+
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onSelect)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        BookCover(book, Modifier.width(26.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                highlightedQueryText(book.title, query, accent),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = YY.c.t1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                highlightedQueryText(sub, query, accent),
+                fontSize = 11.5.sp,
+                color = YY.c.t3,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = YY.tnum,
+            )
+        }
+        if (attached) {
+            Box(
+                Modifier.height(22.dp)
+                    .background(YY.tint.accentSoft, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.check, t("已加入"), tint = YY.tint.accent, modifier = Modifier.size(12.dp))
+            }
+        } else {
+            Box(
+                Modifier.width(42.dp).height(3.dp)
+                    .clip(CircleShape)
+                    .background(YY.c.line),
+            ) {
+                Box(
+                    Modifier.fillMaxHeight()
+                        .fillMaxWidth(pct / 100f)
+                        .background(YY.tint.accent.copy(alpha = 0.55f), CircleShape),
+                )
+            }
+        }
+    }
+}
+
+private fun highlightedQueryText(text: String, query: String, accent: Color): AnnotatedString {
+    val q = query.trim()
+    if (q.isEmpty()) return AnnotatedString(text)
+    val start = text.indexOf(q, ignoreCase = true)
+    if (start < 0) return AnnotatedString(text)
+    return buildAnnotatedString {
+        append(text.substring(0, start))
+        withStyle(SpanStyle(color = accent)) { append(text.substring(start, start + q.length)) }
+        append(text.substring(start + q.length))
     }
 }
 
@@ -1399,16 +1897,53 @@ private fun FamilyChip(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Welcome(settings: () -> Unit) {
+private fun Welcome(
+    settings: () -> Unit,
+    onQuickCommand: (String) -> Unit,
+    onCompare: () -> Unit,
+) {
     val config = CompanionConfig.current
-    Column(Modifier.fillMaxWidth().background(YY.c.inset, RoundedCornerShape(16.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(t("读到哪儿问到哪儿"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
-        Text(t("可以问人物关系、这句是什么意思、前面发生了什么。回答标着出处，点一下就翻到那句；也可点回答下方的「存为想法」收进笔记。"), fontSize = 14.sp, lineHeight = 21.sp, color = YY.c.t2)
-        if (config?.isReady != true) {
-            Text(if (config == null) t("还没添加服务商") else t("还没填好 %@ 的 Key", config.provider.title), fontSize = 13.sp, color = YY.c.t3)
-            YYButton(t("去设置 · 书伴"), ButtonKind.Raised, ButtonSize.Small, onClick = settings)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().background(YY.c.inset, RoundedCornerShape(16.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(t("读到哪儿问到哪儿"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
+            Text(t("回答标着出处，点一下就翻到那句；输入 @ 对照书架上的其他书，/ 使用快捷指令，也可将回答存进想法。"), fontSize = 14.sp, lineHeight = 21.sp, color = YY.c.t2)
+            if (config?.isReady != true) {
+                Text(if (config == null) t("还没添加服务商") else t("还没填好 %@ 的 Key", config.provider.title), fontSize = 13.sp, color = YY.c.t3)
+                YYButton(t("去设置 · 书伴"), ButtonKind.Raised, ButtonSize.Small, onClick = settings)
+            }
         }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            StarterPill(Icons.clockwise, t("回顾前情")) { onQuickCommand("recap") }
+            StarterPill(Icons.personTwo, t("人物关系")) { onQuickCommand("characters") }
+            StarterPill(Icons.books, t("多书对照"), onClick = onCompare)
+            StarterPill(Icons.textBubble, t("考考我")) { onQuickCommand("quiz") }
+        }
+    }
+}
+
+@Composable
+private fun StarterPill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.height(32.dp)
+            .background(YY.c.card, CircleShape)
+            .border(0.5.dp, YY.c.line, CircleShape)
+            .clip(CircleShape)
+            .pressable(scale = 0.96f, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(icon, null, tint = YY.c.t2, modifier = Modifier.size(13.dp))
+        Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t2)
     }
 }
 
@@ -1513,7 +2048,7 @@ private fun Reply(
             }
         }
         answer != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val text = cited(answer.text, answer.sources, companion.shown)
+            val text = cited(answer.text, answer.sources, companion.shown, currentBookId = model.bookID)
             if (pickingThought) {
                 Text(text, style = TextStyle(fontSize = 15.sp, lineHeight = 23.sp, color = YY.c.t1))
             } else {
@@ -1784,9 +2319,15 @@ private fun MultiPickChip(onClick: () -> Unit) {
     }
 }
 
-/** Renders Markdown (bold, lists, headings, inline code) and turns each `[n]` into a clickable `第 N 页` tag. */
+/** Renders Markdown (bold, lists, headings, inline code) and turns each `[n]` into a clickable `第 N 页` or `《书名》` tag. */
 @Composable
-private fun cited(rawText: String, sources: Map<Int, BookCompanion.Source>, shown: BookCompanion.Source?, streaming: Boolean = false): AnnotatedString {
+private fun cited(
+    rawText: String,
+    sources: Map<Int, BookCompanion.Source>,
+    shown: BookCompanion.Source?,
+    streaming: Boolean = false,
+    currentBookId: String? = null,
+): AnnotatedString {
     val accent = YY.tint.accent
     val soft = YY.tint.accentSoft
     val card = YY.c.card
@@ -1806,7 +2347,11 @@ private fun cited(rawText: String, sources: Map<Int, BookCompanion.Source>, show
                 is BookCompanion.RichSegment.Citation -> {
                     val source = sources[segment.number]
                     if (source != null) {
-                        val place = source.page?.let { t("第 %lld 页", it) } ?: t("出处")
+                        val place = when {
+                            source.bookTitle != null && source.bookId != null && source.bookId != currentBookId -> "《${source.bookTitle}》"
+                            source.page != null -> t("第 %lld 页", source.page)
+                            else -> t("出处")
+                        }
                         val label = "\u00A0" + place + (if (source.later) t(" · 未读") else "") + "\u00A0"
                         val on = shown == source
                         append(" ")

@@ -271,6 +271,69 @@ class BookCompanionRedesignTest {
             val note = core.companionResearchSaveNote(null, "对照笔记", "对比结论", listOf(citation))
             assertTrue(core.companionResearchExportNoteMarkdown(note.id, "zh").contains("对照笔记"))
             assertTrue(core.companionResearchRevokeBook(research.sessionId, book.id).first { it.bookId == book.id }.revoked)
+
+            // 4. executeMultiBookTurn runs search_books -> read_passage -> rewrites [b1:e1] citations with book metadata.
+            var multiRound = 0
+            var capturedPassageId = ""
+            var capturedEvidenceId = ""
+            val multiTransport = CompanionChatTurnTransport { _, messages, _, _, _ ->
+                multiRound++
+                when (multiRound) {
+                    1 -> CompanionTurnStepResult(
+                        text = "",
+                        toolCalls = listOf(CompanionToolCall("mc1", "search_books", """{"query":"铜钥匙"}""")),
+                        finishReason = "tool_calls",
+                        inputTokens = 100, outputTokens = 20, cachedTokens = 0, estimated = false,
+                    )
+                    2 -> {
+                        val toolMsg = messages.last().content
+                        val pidMatch = Regex(""""passageId":"([^"]+)"""").find(toolMsg)
+                        capturedPassageId = pidMatch?.groupValues?.get(1).orEmpty()
+                        assertTrue(capturedPassageId.isNotEmpty())
+                        CompanionTurnStepResult(
+                            text = "",
+                            toolCalls = listOf(CompanionToolCall("mc2", "read_passage", """{"passageId":"$capturedPassageId"}""")),
+                            finishReason = "tool_calls",
+                            inputTokens = 120, outputTokens = 20, cachedTokens = 0, estimated = false,
+                        )
+                    }
+                    else -> {
+                        val evMatch = Regex(""""evidenceId":"([^"]+)"""").find(messages.last().content)
+                        capturedEvidenceId = evMatch?.groupValues?.get(1).orEmpty()
+                        assertTrue(capturedEvidenceId.isNotEmpty())
+                        CompanionTurnStepResult(
+                            text = "两书对照中，铜钥匙出现在这里 [$capturedEvidenceId]。",
+                            toolCalls = emptyList(),
+                            finishReason = "stop",
+                            inputTokens = 140, outputTokens = 30, cachedTokens = 0, estimated = false,
+                        )
+                    }
+                }
+            }
+            val multiAns = BookCompanion.executeMultiBookTurn(
+                core = core,
+                config = cfg,
+                currentBookId = book2.id,
+                referencedBooks = listOf(
+                    BookCompanion.ReferencedBook(book2.id, book2.title),
+                    BookCompanion.ReferencedBook(book.id, book.title),
+                ),
+                question = "铜钥匙在另一本书里怎么出现？",
+                quote = null,
+                effectiveScope = BookCompanion.Scope.Read,
+                initialCapability = CompanionCapability.TOOL_CALLING,
+                uiLang = "zh",
+                globalPrompt = null,
+                estimatePage = { _, _ -> 1 },
+                here = Position(0u, 1u),
+                transport = multiTransport,
+            )
+            assertEquals(3, multiRound)
+            assertTrue(multiAns.text.contains("[1]"))
+            assertFalse(multiAns.text.contains(capturedEvidenceId))
+            assertEquals(book.id, multiAns.sources[1]?.bookId)
+            assertEquals(book.title, multiAns.sources[1]?.bookTitle)
+            assertEquals("compare", multiAns.context?.queryKind)
         } finally {
             core.close()
             work.deleteRecursively()

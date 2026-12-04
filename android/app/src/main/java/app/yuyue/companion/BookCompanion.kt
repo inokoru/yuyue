@@ -19,16 +19,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import uniffi.yuyue_core.BookFormat
+import uniffi.yuyue_core.BookSummary
 import uniffi.yuyue_core.CompanionCapability
 import uniffi.yuyue_core.CompanionPresentationMode
 import uniffi.yuyue_core.CompanionPriorTurn
 import uniffi.yuyue_core.CompanionRoute
 import uniffi.yuyue_core.CompanionScope
+import uniffi.yuyue_core.CompanionToolSpec
 import uniffi.yuyue_core.CompanionToolStatus
 import uniffi.yuyue_core.CompanionTurnPlan
 import uniffi.yuyue_core.CompanionTurnRequest
 import uniffi.yuyue_core.Position
 import uniffi.yuyue_core.ReadCoverageSummary
+import uniffi.yuyue_core.ReadingStatus
+import uniffi.yuyue_core.ResearchBookSpec
+import uniffi.yuyue_core.ResearchEvidence
 import uniffi.yuyue_core.TextPoint
 import uniffi.yuyue_core.TextSpan
 import uniffi.yuyue_core.YuyueCore
@@ -72,6 +78,8 @@ class BookCompanion(private val model: ReaderModel) {
         val endOffset: Int? = null,
         val sectionLabel: String? = null,
         val quoteText: String? = null,
+        val bookId: String? = null,
+        val bookTitle: String? = null,
     ) {
         fun toTextSpan(): TextSpan? {
             val s0 = startSentence ?: return null
@@ -128,6 +136,17 @@ class BookCompanion(private val model: ReaderModel) {
         val strictTextOnly: Boolean = false,
     )
 
+    data class ReferencedBook(
+        val id: String,
+        val title: String,
+        val author: String? = null,
+    ) {
+        companion object {
+            fun fromSummary(summary: BookSummary): ReferencedBook =
+                ReferencedBook(summary.id, summary.title, summary.authors.firstOrNull())
+        }
+    }
+
     data class Turn(
         val question: String,
         val quote: String?,
@@ -142,6 +161,7 @@ class BookCompanion(private val model: ReaderModel) {
         val id: String = UUID.randomUUID().toString(),
         val displayQuestion: String? = null,
         val action: CompanionCommand.Action? = null,
+        val referencedBooks: List<ReferencedBook> = emptyList(),
         val turnId: String? = null,
         val attemptId: String = UUID.randomUUID().toString(),
         val toolStatus: String? = null,
@@ -307,12 +327,27 @@ class BookCompanion(private val model: ReaderModel) {
     }
 
     fun clear() {
+        clearWithUndo()
+    }
+
+    /** Clears the conversation and returns a snapshot of the removed turns so the UI can offer Undo. */
+    fun clearWithUndo(): List<Turn> {
         stop()
+        val snapshot = turns.toList()
         turns.clear()
         shown = null
         previewingSource = null
         strictTextOnly = false
         model.pager.setSource(null)
+        return snapshot
+    }
+
+    /** Restores a previously cleared conversation snapshot. */
+    fun restore(snapshot: List<Turn>) {
+        if (snapshot.isEmpty()) return
+        stop()
+        turns.clear()
+        turns.addAll(snapshot)
     }
 
     /** Retries a failed or stopped turn under the intersection of current and original authorization. */
@@ -328,11 +363,14 @@ class BookCompanion(private val model: ReaderModel) {
             action = turn.action,
             displayQuestion = turn.displayQuestion,
             retryOfTurnId = turn.turnId,
-            readingPosition = turn.askedAt.takeIf { turn.action == CompanionCommand.Action.Recap },
+            referencedBooks = turn.referencedBooks,
+            readingPosition = turn.askedAt.takeIf { turn.action == CompanionCommand.Action.Recap && !turn.referencedBooks.any { ref -> ref.id != model.bookID } },
         )
     }
 
-    /** Asks, in `scope` (the current one when null). Words chosen on the page go along as `quote`. */
+    /** Asks, in `scope` (the current one when null). Words chosen on the page go along as `quote`.
+     *  When `referencedBooks` includes books beyond the currently open book, runs a multi-book
+     *  comparative session backed by `yuyue-core`'s isolated per-book research engine. */
     fun ask(
         question: String,
         quote: String? = null,
@@ -341,11 +379,13 @@ class BookCompanion(private val model: ReaderModel) {
         action: CompanionCommand.Action? = null,
         displayQuestion: String? = null,
         retryOfTurnId: String? = null,
+        referencedBooks: List<ReferencedBook> = emptyList(),
         readingPosition: Position? = null,
     ) {
         val q = question.trim()
         if (q.isEmpty() || busy) return
-        val effectiveScope = if (action == CompanionCommand.Action.Recap && quote == null) Scope.Read else scope ?: this.scope
+        val isResume = action == CompanionCommand.Action.Recap && quote == null && !referencedBooks.any { it.id != model.bookID }
+        val effectiveScope = if (isResume) Scope.Read else scope ?: this.scope
         if (this.scope == Scope.WholeOnce) {
             val persistent = runCatching { model.core.companionWholeBook(model.bookID) }.getOrDefault(false)
             this.scope = if (persistent) Scope.Whole else Scope.Read
@@ -368,6 +408,7 @@ class BookCompanion(private val model: ReaderModel) {
             askedAt = here,
             displayQuestion = cleanDisplay,
             action = action,
+            referencedBooks = referencedBooks,
             turnId = retryOfTurnId,
             attemptId = attemptId,
         )
@@ -398,6 +439,7 @@ class BookCompanion(private val model: ReaderModel) {
         val priorSummaries = buildPriorSummaries(turns.dropLast(1))
         val inheritedStrict = strictTextOnly
         val transport = customTransport
+        val useMultiBook = referencedBooks.size > 1 || (referencedBooks.size == 1 && referencedBooks[0].id != book)
 
         asking = model.library.scope.launch {
             model.flushReadCoverageAsync()
@@ -407,73 +449,95 @@ class BookCompanion(private val model: ReaderModel) {
             val actionTag = action?.let(::actionTag)
             val initialCap = CompanionToolCapabilityStore.capability(activeConfig)
 
-            val makeRequest: (CompanionCapability) -> CompanionTurnRequest = { cap ->
-                CompanionTurnRequest(
-                    bookId = book,
-                    attemptId = attemptId,
-                    question = q,
-                    actionKind = actionTag,
-                    scope = coreScope(effectiveScope),
-                    capability = cap,
-                    selectionSpan = selectionSpan,
-                    selectionText = quote,
-                    anchor = here,
-                    strictTextOnlyInherited = inheritedStrict,
-                    priorTurns = priorSummaries,
-                    uiLang = uiLang,
-                    globalPrompt = globalPrompt.ifEmpty { null },
-                    contextCharBudget = if (activeConfig.provider.group == CompanionProvider.Group.Local) 1600u else null,
-                    isCloudModel = activeConfig.provider.isPaidCloud,
-                    retryOfTurnId = retryOfTurnId,
-                )
+            val handleToolStatus: (String?) -> Unit = { label ->
+                model.library.scope.launch {
+                    if (activeAttemptId != attemptId) return@launch
+                    val idx = turns.indexOfFirst { it.id == turnIdKey }
+                    if (idx >= 0) {
+                        turns[idx] = turns[idx].copy(toolStatus = label)
+                    }
+                }
+            }
+            val handleStream: (String) -> Unit = { raw ->
+                val (preview, isThinking) = streamingPreview(raw)
+                model.library.scope.launch {
+                    if (activeAttemptId != attemptId) return@launch
+                    val idx = turns.indexOfFirst { it.id == turnIdKey }
+                    if (idx >= 0 && turns[idx].answer == null && !turns[idx].incomplete) {
+                        val cur = turns[idx]
+                        val nextStreaming = if (preview.isNotEmpty()) preview else cur.streaming
+                        val nextTool = if (preview.isNotEmpty()) null else cur.toolStatus
+                        if (cur.thinking != isThinking || cur.streaming != nextStreaming || cur.toolStatus != nextTool) {
+                            turns[idx] = cur.copy(thinking = isThinking, streaming = nextStreaming, toolStatus = nextTool)
+                        }
+                    }
+                }
             }
 
             try {
-                val outcome = executeTurn(
-                    core = core,
-                    config = activeConfig,
-                    makeRequest = makeRequest,
-                    initialCapability = initialCap,
-                    estimatePage = { sec, sent -> model.estimatedPage(sec, sent) },
-                    here = here,
-                    transport = transport,
-                    onPlan = { plan ->
-                        model.library.scope.launch {
-                            if (activeAttemptId != attemptId) return@launch
-                            activeTurnId = plan.turnId
-                            val idx = turns.indexOfFirst { it.id == turnIdKey }
-                            if (idx >= 0) {
-                                turns[idx] = turns[idx].copy(turnId = plan.turnId, strictTextOnly = plan.strictTextOnly)
-                            }
-                            strictTextOnly = plan.strictTextOnly
-                            refreshCoverageSummary()
-                        }
-                    },
-                    onToolStatus = { label ->
-                        model.library.scope.launch {
-                            if (activeAttemptId != attemptId) return@launch
-                            val idx = turns.indexOfFirst { it.id == turnIdKey }
-                            if (idx >= 0) {
-                                turns[idx] = turns[idx].copy(toolStatus = label)
-                            }
-                        }
-                    },
-                    onStream = { raw ->
-                        val (preview, isThinking) = streamingPreview(raw)
-                        model.library.scope.launch {
-                            if (activeAttemptId != attemptId) return@launch
-                            val idx = turns.indexOfFirst { it.id == turnIdKey }
-                            if (idx >= 0 && turns[idx].answer == null && !turns[idx].incomplete) {
-                                val cur = turns[idx]
-                                val nextStreaming = if (preview.isNotEmpty()) preview else cur.streaming
-                                val nextTool = if (preview.isNotEmpty()) null else cur.toolStatus
-                                if (cur.thinking != isThinking || cur.streaming != nextStreaming || cur.toolStatus != nextTool) {
-                                    turns[idx] = cur.copy(thinking = isThinking, streaming = nextStreaming, toolStatus = nextTool)
+                val outcome = if (useMultiBook) {
+                    executeMultiBookTurn(
+                        core = core,
+                        config = activeConfig,
+                        currentBookId = book,
+                        referencedBooks = referencedBooks,
+                        question = q,
+                        quote = quote,
+                        effectiveScope = effectiveScope,
+                        initialCapability = initialCap,
+                        uiLang = uiLang,
+                        globalPrompt = globalPrompt.ifEmpty { null },
+                        estimatePage = { sec, sent -> model.estimatedPage(sec, sent) },
+                        here = here,
+                        transport = transport,
+                        onToolStatus = handleToolStatus,
+                        onStream = handleStream,
+                    )
+                } else {
+                    val makeRequest: (CompanionCapability) -> CompanionTurnRequest = { cap ->
+                        CompanionTurnRequest(
+                            bookId = book,
+                            attemptId = attemptId,
+                            question = q,
+                            actionKind = actionTag,
+                            scope = coreScope(effectiveScope),
+                            capability = cap,
+                            selectionSpan = selectionSpan,
+                            selectionText = quote,
+                            anchor = here,
+                            strictTextOnlyInherited = inheritedStrict,
+                            priorTurns = priorSummaries,
+                            uiLang = uiLang,
+                            globalPrompt = globalPrompt.ifEmpty { null },
+                            contextCharBudget = if (activeConfig.provider.group == CompanionProvider.Group.Local) 1600u else null,
+                            isCloudModel = activeConfig.provider.isPaidCloud,
+                            retryOfTurnId = retryOfTurnId,
+                        )
+                    }
+                    executeTurn(
+                        core = core,
+                        config = activeConfig,
+                        makeRequest = makeRequest,
+                        initialCapability = initialCap,
+                        estimatePage = { sec, sent -> model.estimatedPage(sec, sent) },
+                        here = here,
+                        transport = transport,
+                        onPlan = { plan ->
+                            model.library.scope.launch {
+                                if (activeAttemptId != attemptId) return@launch
+                                activeTurnId = plan.turnId
+                                val idx = turns.indexOfFirst { it.id == turnIdKey }
+                                if (idx >= 0) {
+                                    turns[idx] = turns[idx].copy(turnId = plan.turnId, strictTextOnly = plan.strictTextOnly)
                                 }
+                                strictTextOnly = plan.strictTextOnly
+                                refreshCoverageSummary()
                             }
-                        }
-                    },
-                )
+                        },
+                        onToolStatus = handleToolStatus,
+                        onStream = handleStream,
+                    )
+                }
                 if (activeAttemptId != attemptId) return@launch
                 activeTurnId = null
                 activeAttemptId = null
@@ -515,13 +579,21 @@ class BookCompanion(private val model: ReaderModel) {
 
     /** Jumps to a verified source span without advancing coverage and saves a return spot. */
     fun jumpToSource(s: Source) {
+        if (s.bookId != null && s.bookId != model.bookID) {
+            previewingSource = s
+            return
+        }
         shown = s
         val position = Position(s.section.coerceAtLeast(0).toUInt(), s.sentence.coerceAtLeast(0).toUInt())
         model.jumpToCompanionSource(position, s.toTextSpan())
     }
 
-    /** 出处: opens preview if full quote text is available, otherwise jumps directly. */
+    /** 出处: opens preview if full quote text is available (or if the source is from another book), otherwise jumps directly. */
     fun show(s: Source) {
+        if (s.bookId != null && s.bookId != model.bookID) {
+            previewingSource = s
+            return
+        }
         if (!s.quoteText.isNullOrEmpty()) {
             previewingSource = s
         } else {
@@ -1030,6 +1102,293 @@ class BookCompanion(private val model: ReaderModel) {
                     strictTextOnly = plan.strictTextOnly,
                 )
             }
+        }
+
+        /** Multi-book comparative reading turn driven by `yuyue-core`'s isolated per-book research API. */
+        suspend fun executeMultiBookTurn(
+            core: YuyueCore,
+            config: CompanionConfig,
+            currentBookId: String,
+            referencedBooks: List<ReferencedBook>,
+            question: String,
+            quote: String?,
+            effectiveScope: Scope,
+            initialCapability: CompanionCapability,
+            uiLang: String,
+            globalPrompt: String?,
+            estimatePage: (Int, Int) -> Int?,
+            here: Position,
+            transport: CompanionChatTurnTransport? = null,
+            onToolStatus: ((String?) -> Unit)? = null,
+            onStream: ((String) -> Unit)? = null,
+        ): Answer {
+            val specs = referencedBooks.map { ref ->
+                val bookScope = if (ref.id == currentBookId) coreScope(effectiveScope) else CompanionScope.READ_ONLY
+                ResearchBookSpec(bookId = ref.id, scope = bookScope)
+            }
+            val plan = withContext(Dispatchers.IO) { core.companionResearchBegin(specs, question, uiLang) }
+
+            val checkedStream: ((String) -> Unit)? = if (onStream != null) {
+                { partial ->
+                    if (runCatching { core.companionResearchPreflight(plan.sessionId) }.isSuccess) {
+                        onStream.invoke(partial)
+                    }
+                }
+            } else null
+
+            val searchTool = CompanionToolSpec(
+                name = "search_books",
+                description = "Search across all selected books within each book's authorized reading scope. Returns matching passage IDs and previews grouped by book.",
+                parametersJson = """{"type":"object","properties":{"query":{"type":"string","description":"Keywords, character name, theme, or phrase to search"}},"required":["query"]}""",
+            )
+            val readTool = CompanionToolSpec(
+                name = "read_passage",
+                description = "Read the full authorized passage text for a passageId returned by search_books. Returns a verified evidenceId (e.g. b1:e1) that can be cited.",
+                parametersJson = """{"type":"object","properties":{"passageId":{"type":"string","description":"The passageId returned by search_books"}},"required":["passageId"]}""",
+            )
+
+            var systemText = plan.systemPrompt
+            if (!globalPrompt.isNullOrEmpty()) {
+                systemText += "\n\n用户附加偏好：\n$globalPrompt"
+            }
+            var userText = if (!quote.isNullOrEmpty()) {
+                "选中的原文片段：\n「$quote」\n\n问题：$question"
+            } else {
+                question
+            }
+
+            var capability = initialCapability
+            var downgradedOnce = false
+            var totalIn = 0
+            var totalOut = 0
+            var totalCached = 0
+            var anyEstimated = false
+            var toolCallsUsed = 0
+            val collectedEvidences = ArrayList<ResearchEvidence>()
+            var finalRawText = ""
+
+            while (true) {
+                var didDowngrade = false
+                val useTools = capability == CompanionCapability.TOOL_CALLING
+                val messages = ArrayList<CompanionChatMessage>()
+                messages += CompanionChatMessage(CompanionChatMessage.Role.System, systemText)
+
+                if (!useTools) {
+                    onToolStatus?.invoke(t("正在翻阅多本书籍…"))
+                    val resp = withContext(Dispatchers.IO) { runCatching { core.companionResearchSearch(plan.sessionId, question) }.getOrNull() }
+                    if (resp != null) {
+                        val excerptBlocks = ArrayList<String>()
+                        for (hit in resp.mergedHits.take(6)) {
+                            val ev = withContext(Dispatchers.IO) {
+                                runCatching { core.companionResearchReadPassage(plan.sessionId, hit.passageId) }.getOrNull()
+                            } ?: continue
+                            if (collectedEvidences.none { it.evidenceId == ev.evidenceId }) {
+                                collectedEvidences += ev
+                            }
+                            excerptBlocks += "[${ev.evidenceId}] 《${ev.bookTitle}》· ${ev.sectionLabel}：\n${ev.text}"
+                        }
+                        if (excerptBlocks.isNotEmpty()) {
+                            userText = "已授权范围内检索到的原文片段：\n\n" + excerptBlocks.joinToString("\n\n") + "\n\n问题：$question"
+                        }
+                    }
+                    onToolStatus?.invoke(null)
+                }
+                messages += CompanionChatMessage(CompanionChatMessage.Role.User, userText)
+
+                try {
+                    val tools = if (useTools) listOf(searchTool, readTool) else emptyList()
+                    val maxRounds = if (useTools) 6 else 1
+                    for (round in 0 until maxRounds) {
+                        coroutineContext.ensureActive()
+                        withContext(Dispatchers.IO) { core.companionResearchPreflight(plan.sessionId) }
+                        val isFinal = useTools && round == maxRounds - 1
+                        val roundTools = if (isFinal) emptyList() else tools
+                        val step = app.yuyue.companion.Companion.chatTurn(
+                            config = config,
+                            messages = messages,
+                            tools = roundTools,
+                            maxTokens = 1536,
+                            source = CompanionUsage.Source.Chat,
+                            idleTimeoutMs = 45_000L,
+                            totalTimeoutMs = 120_000L,
+                            transport = transport,
+                            onStream = if (roundTools.isEmpty()) checkedStream else null,
+                        )
+                        totalIn += step.inputTokens
+                        totalOut += step.outputTokens
+                        totalCached += step.cachedTokens
+                        if (step.estimated) anyEstimated = true
+
+                        if (step.toolCalls.isEmpty() || isFinal) {
+                            finalRawText = step.text
+                            break
+                        }
+
+                        messages += CompanionChatMessage(CompanionChatMessage.Role.Assistant, step.text, step.toolCalls)
+                        for (call in step.toolCalls) {
+                            coroutineContext.ensureActive()
+                            toolCallsUsed += 1
+                            val args = CompanionJson.parseObject(call.argumentsJson)
+                            val resultJson = when (call.name) {
+                                "search_books" -> {
+                                    val query = (args?.get("query") as? String)?.takeIf { it.isNotEmpty() }
+                                    if (query != null) {
+                                        onToolStatus?.invoke(t("正在对照检索「%@」…", query))
+                                        val resp = withContext(Dispatchers.IO) {
+                                            runCatching { core.companionResearchSearch(plan.sessionId, query) }.getOrNull()
+                                        }
+                                        if (resp != null) {
+                                            val groupsPayload = resp.groups.map { g ->
+                                                mapOf(
+                                                    "bookTitle" to g.bookTitle,
+                                                    "namespace" to g.namespace,
+                                                    "hits" to g.hits.take(4).map { h ->
+                                                        mapOf(
+                                                            "passageId" to h.passageId,
+                                                            "sectionLabel" to h.sectionLabel,
+                                                            "preview" to h.preview,
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                            CompanionJson.encodeValue(mapOf("groups" to groupsPayload))
+                                        } else {
+                                            """{"groups":[]}"""
+                                        }
+                                    } else {
+                                        """{"groups":[]}"""
+                                    }
+                                }
+                                "read_passage" -> {
+                                    val pid = (args?.get("passageId") as? String)?.takeIf { it.isNotEmpty() }
+                                    if (pid != null) {
+                                        onToolStatus?.invoke(t("正在翻阅对照原文…"))
+                                        val ev = withContext(Dispatchers.IO) {
+                                            runCatching { core.companionResearchReadPassage(plan.sessionId, pid) }.getOrNull()
+                                        }
+                                        if (ev != null) {
+                                            if (collectedEvidences.none { it.evidenceId == ev.evidenceId }) {
+                                                collectedEvidences += ev
+                                            }
+                                            CompanionJson.encodeValue(
+                                                mapOf(
+                                                    "evidenceId" to ev.evidenceId,
+                                                    "bookTitle" to ev.bookTitle,
+                                                    "sectionLabel" to ev.sectionLabel,
+                                                    "text" to ev.text,
+                                                ),
+                                            )
+                                        } else {
+                                            """{"error":"passage_not_found"}"""
+                                        }
+                                    } else {
+                                        """{"error":"passage_not_found"}"""
+                                    }
+                                }
+                                else -> """{"error":"unknown_tool"}"""
+                            }
+                            messages += CompanionChatMessage(
+                                role = CompanionChatMessage.Role.Tool,
+                                content = resultJson,
+                                toolCallId = call.callId,
+                                toolName = call.name,
+                            )
+                        }
+                        onToolStatus?.invoke(null)
+                    }
+                } catch (_: ToolsUnsupportedException) {
+                    if (!downgradedOnce && capability == CompanionCapability.TOOL_CALLING) {
+                        CompanionToolCapabilityStore.markUnsupported(config)
+                        capability = CompanionCapability.PLAIN_TEXT
+                        downgradedOnce = true
+                        didDowngrade = true
+                    } else {
+                        throw CompanionError(t("当前模型不支持工具调用"))
+                    }
+                }
+
+                if (!didDowngrade) break
+            }
+
+            withContext(Dispatchers.IO) { core.companionResearchPreflight(plan.sessionId) }
+            val (cleanedText, _) = stripThinking(finalRawText)
+            var rewrittenText = cleanedText
+            val sourcesMap = LinkedHashMap<Int, Source>()
+            var nextIndex = 1
+            val isWhole = effectiveScope.isWhole
+
+            for (ev in collectedEvidences) {
+                val token = "[${ev.evidenceId}]"
+                if (token !in rewrittenText) continue
+                val idx = nextIndex++
+                rewrittenText = rewrittenText.replace(token, "[$idx]")
+                val isCurrent = ev.bookId == currentBookId
+                val sec = ev.span.section.toInt()
+                val sent = ev.span.start.sentence.toInt()
+                val later = isCurrent && isWhole && (ev.span.section > here.section || (ev.span.section == here.section && ev.span.start.sentence > here.sentence))
+                sourcesMap[idx] = Source(
+                    section = sec,
+                    sentence = sent,
+                    page = if (isCurrent) estimatePage(sec, sent) else null,
+                    later = later,
+                    evidenceId = ev.evidenceId,
+                    startSentence = ev.span.start.sentence.toInt(),
+                    startOffset = ev.span.start.offset.toInt(),
+                    endSentence = ev.span.end.sentence.toInt(),
+                    endOffset = ev.span.end.offset.toInt(),
+                    sectionLabel = if (isCurrent) ev.sectionLabel else "《${ev.bookTitle}》· ${ev.sectionLabel}",
+                    quoteText = ev.text,
+                    bookId = ev.bookId,
+                    bookTitle = ev.bookTitle,
+                )
+            }
+
+            val sentExcerpts = collectedEvidences.mapIndexed { idx, ev ->
+                val isCurrent = ev.bookId == currentBookId
+                val sec = ev.span.section.toInt()
+                val sent = ev.span.start.sentence.toInt()
+                SentExcerpt(
+                    index = idx + 1,
+                    section = sec,
+                    sentence = sent,
+                    page = if (isCurrent) estimatePage(sec, sent) else null,
+                    chapter = "《${ev.bookTitle}》· ${ev.sectionLabel}",
+                    text = ev.text,
+                    later = false,
+                )
+            }
+
+            val totalChars = collectedEvidences.sumOf { it.text.length }
+            val scopeSummary = t("多书对照（%lld 本）", plan.books.size)
+            val ctx = ContextInfo(
+                scope = scopeSummary,
+                queryKind = "compare",
+                excerptCount = sentExcerpts.size,
+                excerptChars = totalChars,
+                quoteChars = quote?.length ?: 0,
+                historyTurns = 0,
+                hasGlobalPrompt = !globalPrompt.isNullOrEmpty(),
+                inputTokens = totalIn,
+                cachedTokens = totalCached,
+                outputTokens = totalOut,
+                estimated = anyEstimated,
+                excerpts = sentExcerpts,
+                coveredRanges = plan.books.joinToString(" · ") { "《${it.bookTitle}》(${it.scopeLabel})" },
+                toolCallsUsed = toolCallsUsed,
+                coverageNote = null,
+                strictTextOnly = false,
+            )
+
+            return Answer(
+                text = rewrittenText,
+                sources = sourcesMap,
+                label = config.label,
+                next = null,
+                context = ctx,
+                offerWholeOnce = false,
+                coverageNote = null,
+                strictTextOnly = false,
+            )
         }
 
         private fun coreScope(scope: Scope): CompanionScope = when (scope) {
@@ -1727,5 +2086,63 @@ data class CompanionCommand(
             val cmd = commands.firstOrNull { it.name == token || it.title.lowercase() == token } ?: return null
             return Parsed(cmd, arg)
         }
+    }
+}
+
+/** Parses inline `@` / `＠` book mention queries in 书伴's composer and ranks shelf books,
+ *  aligned 1:1 with Apple's `CompanionMention` and Windows' `CompanionMention`. */
+object CompanionMention {
+    data class Match(val start: Int, val end: Int, val query: String)
+
+    private val leadingBoundaries = setOf(
+        '，', '。', '、', '；', '：', ',', '.', '!', '?', '(', '（', '【', '「', '『',
+    )
+
+    /** Detects an active `@query` (or full-width `＠query`) ending at `cursor` (or end of `draft`). */
+    fun activeQuery(draft: String, cursor: Int = draft.length): Match? {
+        val caret = cursor.coerceIn(0, draft.length)
+        var idx = caret
+        while (idx > 0) {
+            val prev = idx - 1
+            val ch = draft[prev]
+            if (ch == '@' || ch == '＠') {
+                val validBoundary = prev == 0 || draft[prev - 1].isWhitespace() || draft[prev - 1] in leadingBoundaries
+                if (!validBoundary) return null
+                return Match(start = prev, end = caret, query = draft.substring(prev + 1, caret))
+            }
+            if (ch.isWhitespace()) return null
+            idx = prev
+        }
+        return null
+    }
+
+    /** Removes the `@query` token from `draft` and returns the updated draft + caret offset. */
+    fun removing(match: Match, draft: String): Pair<String, Int> {
+        val start = match.start.coerceIn(0, draft.length)
+        val end = match.end.coerceIn(start, draft.length)
+        val prefix = draft.substring(0, start)
+        val suffix = draft.substring(end)
+        return (prefix + suffix) to start
+    }
+
+    /** Filters readable books by title or author, placing the current book first, then reading books. */
+    fun matching(query: String, books: List<BookSummary>, currentBookId: String): List<BookSummary> {
+        val readable = books.filter { it.format != BookFormat.PODCAST && it.format != BookFormat.AUDIO && !it.record }
+        val q = query.trim().lowercase()
+        val filtered = readable.filter { book ->
+            if (q.isEmpty()) true
+            else q in book.title.lowercase() || book.authors.any { q in it.lowercase() }
+        }
+        val current = ArrayList<BookSummary>()
+        val reading = ArrayList<BookSummary>()
+        val others = ArrayList<BookSummary>()
+        for (book in filtered) {
+            when {
+                book.id == currentBookId -> current += book
+                book.status == ReadingStatus.READING -> reading += book
+                else -> others += book
+            }
+        }
+        return current + reading + others
     }
 }
