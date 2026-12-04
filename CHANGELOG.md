@@ -4,6 +4,22 @@
 
 Each version has a section, newest first. The app's changelog page and update notices come from here.
 
+## 0.2.2 · 2026-12-04
+
+### zh
+- 原生支持 Markdown 阅读：全端（iOS / Android / macOS / Windows）可直接导入与阅读 `.md` / `.markdown` 文档，支持按标题生成目录、代码块、表格、任务列表、脚注与本地相对路径图片，朗读时自动跳过代码块与表格。
+- AI 书伴防剧透升级与移动端多书 `@` 提及：书伴按实际已读范围严格隔离未读内容，支持原文证据精确高亮与按章总结；iOS 与 Android 补齐 `@` 提及多书问答、范围选择菜单与发送栏样式统一。
+- 移动端自定义阅读工具栏、点击翻页与无缝连续滚动：iOS 与 Android 新增阅读器顶部工具栏自定义与单手悬浮快捷圆钮；分页阅读新增「点击翻页（左右 / 上下 / 上下左右）」设置，切换后自动展示点击区域引导；全端滚动模式支持跨多个短章连续预览与丝滑衔接，跨章不再意外弹出底栏；优化移动端排版面板单行字体栏完整展开与 Android 想法编辑体验。
+- Android 系统朗读修复、Edge 粤语语音与 Fish Audio 升级：修复 Android 11+（含小米等机型）调用系统默认 TTS 引擎发音异常的问题；在中文微软 Edge 语音列表中展示粤语「雲龍」「曉曼」；全端 Fish Audio 支持最新 `s3-pro` 等模型自动发现、自定义模型与个人音色，兼容 `/v1/tts` 接口；广播剧模式标注实验性并统一离线语音说明。
+- Windows 界面打磨与多端稳定性修复：Windows 统一顶部标签栏、左侧边栏与工具栏，换上彩色蓝鱼托盘图标（含朗读动画），补齐繁体提示并修复下载字体时图标闪烁；优化 macOS 远程书库头部与筛选条；修复含中文路径的 EPUB 资源与 S3 地址可能崩溃的问题。
+
+### en
+- Native Markdown reading: import and read `.md` / `.markdown` files natively across iOS, Android, macOS, and Windows with heading-based TOC, code blocks, GFM tables, task lists, footnotes, local relative images, and automatic TTS skipping of code and tables.
+- Spoiler-safe Book Companion & mobile `@` book mentions: strictly isolate unread text using verified read coverage with exact quote-evidence highlights and per-chapter summaries; brought `@` multi-book mentions, scope selector, and unified composer styling to iOS and Android.
+- Customizable mobile toolbar, tap-to-turn zones & continuous scrolling: customize top reader toolbar actions and an optional one-handed thumb shortcut orb on iOS and Android; added Horizontal / Vertical / Both tap-to-turn zone settings for paginated reading with automatic tap-zone guide previews after switching; chained scrolled-mode continuous previews across short divider chapters across all platforms without popping reading bars open on seamless seams; refined the mobile typography sheet and Android thought editor.
+- Android system TTS fixes, Edge Cantonese voices & Fish Audio upgrades: fixed Android 11+ (including Xiaomi) system default TTS engine binding and voice selection; surfaced Cantonese voices (WanLung and HiuMaan) in the Chinese Microsoft Edge list; upgraded Fish Audio across all platforms to support `/v1/tts`, latest model discovery (`s3-pro`, etc.), custom model IDs, and personal voices; marked Audio Drama as experimental with neutral offline voice labels.
+- Windows shell polish & cross-platform reliability: unified Windows top tabs, sidebar shell, and toolbars with a full-color animated Blue Fish tray icon, completed Traditional Chinese tooltips, and stopped icon flicker during font downloads; refined the macOS remote library header and filter chips; fixed UTF-8 boundary panics on non-ASCII EPUB resource paths and S3 endpoints.
+
 ## 0.2.1 · 2026-12-03
 
 ### zh
