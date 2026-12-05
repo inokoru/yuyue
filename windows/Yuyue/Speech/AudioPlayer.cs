@@ -93,6 +93,9 @@ public sealed class AudioPlayer : IDisposable
     private int _lastCompletedDurationMs;
     private bool _stopAfterSentence;
     private double _rate = 1.0;
+    private bool _followSystemVolume = true;
+    private float _bookVolume = BookVolumeStore.DefaultVolume;
+    private float _lastNonZeroVolume = BookVolumeStore.DefaultRestoreVolume;
     private bool _playing;
     private string _bookTitle = "语阅";
     private string _chapterTitle = "";
@@ -273,6 +276,10 @@ public sealed class AudioPlayer : IDisposable
         YuyueCoreMethods.PlaybackControlAction(state, stepMode, input, headphoneMarksHeard);
 
     public int SleepMode => _sleepMode;
+    public bool FollowSystemVolume => _followSystemVolume;
+    public float BookVolume => _bookVolume;
+    public BookVolumeState VolumeState => new(_followSystemVolume, _bookVolume);
+    public event Action? VolumeChanged;
     public double SleepSecondsRemaining => _sleepMode == 1 && _sleepDeadlineUtc is DateTime dl
         ? Math.Max(0, (dl - DateTime.UtcNow).TotalSeconds)
         : _sleepRemainingSec;
@@ -527,8 +534,71 @@ public sealed class AudioPlayer : IDisposable
         _cachedSectionActs = null;
         _cachedBookRoles = null;
         _configuredVoiceSpec = null;
+        var vol = BookVolumeStore.Load(_library?.Prefs, bookId);
+        _followSystemVolume = vol.FollowSystem;
+        _bookVolume = vol.ClampedVolume;
+        _lastNonZeroVolume = vol.ClampedVolume >= BookVolumeStore.MinRestoreVolume
+            ? vol.ClampedVolume
+            : BookVolumeStore.DefaultRestoreVolume;
+        ApplyCurrentVolume();
+        VolumeChanged?.Invoke();
         if (_library is not null)
             SetVoice(_library.Prefs.GetVoiceForLanguage(_language));
+    }
+
+    public void SetFollowSystemVolume(bool follow)
+    {
+        if (_followSystemVolume == follow) return;
+        _followSystemVolume = follow;
+        PersistAndApplyBookVolume();
+    }
+
+    public void SetBookVolume(float volume)
+    {
+        float clamped = BookVolumeStore.Clamp(volume);
+        _followSystemVolume = false;
+        _bookVolume = clamped;
+        if (clamped >= BookVolumeStore.MinRestoreVolume) _lastNonZeroVolume = clamped;
+        PersistAndApplyBookVolume();
+    }
+
+    public void ToggleMute()
+    {
+        var (next, remembered) = BookVolumeStore.ToggleMute(VolumeState, _lastNonZeroVolume);
+        _followSystemVolume = next.FollowSystem;
+        _bookVolume = next.ClampedVolume;
+        _lastNonZeroVolume = remembered;
+        PersistAndApplyBookVolume();
+    }
+
+    private void PersistAndApplyBookVolume()
+    {
+        if (_library is not null && !string.IsNullOrWhiteSpace(_bookId))
+        {
+            BookVolumeStore.Save(_library.Prefs, _bookId, VolumeState);
+            _library.SavePrefs();
+        }
+        ApplyCurrentVolume();
+        // Refresh prefetched WAV clips when boost gain changes so upcoming sentences use the updated boost immediately.
+        if (!IsUsingPairedRecording)
+            ClearPrefetch();
+        if (_pairedFillTtsPlayer is { } fill)
+        {
+            if (_followSystemVolume) fill.SetFollowSystemVolume(true);
+            else fill.SetBookVolume(_bookVolume);
+        }
+        VolumeChanged?.Invoke();
+    }
+
+    private double CurrentFadeFactor() =>
+        _isSleepFading ? Math.Clamp(_sleepRemainingSec / SleepFadeSeconds, 0.05, 1.0) : 1.0;
+
+    private void ApplyCurrentVolume(double? fadeFactor = null)
+    {
+        double baseVol = IsUsingPairedRecording ? _pairedBaseVolume : 1.0;
+        double eff = BookVolumeStore.EffectivePlaybackVolume(baseVol, VolumeState, fadeFactor ?? CurrentFadeFactor());
+        try { _player.Volume = eff; }
+        catch { }
     }
 
     public void SetSectionContext(uint sectionIndex, bool dramaMode)
@@ -677,8 +747,7 @@ public sealed class AudioPlayer : IDisposable
 
     private void RestoreVolume()
     {
-        try { _player.Volume = IsUsingPairedRecording ? _pairedBaseVolume : 1.0; }
-        catch { }
+        ApplyCurrentVolume(fadeFactor: 1.0);
     }
 
     private void EnsureTickTimer()
@@ -884,7 +953,7 @@ public sealed class AudioPlayer : IDisposable
                 _player.AutoPlay = autoPlay;
                 _player.Source = MediaSource.CreateFromUri(new Uri(playPath));
             }
-            _player.Volume = _isSleepFading ? _player.Volume : _pairedBaseVolume;
+            ApplyCurrentVolume();
             _player.PlaybackSession.PlaybackRate = _rate;
             _player.PlaybackSession.Position = System.TimeSpan.FromSeconds(localSec);
             if (autoPlay) _player.Play();
@@ -992,8 +1061,7 @@ public sealed class AudioPlayer : IDisposable
                 {
                     _isSleepFading = true;
                     double frac = Math.Clamp(_sleepRemainingSec / SleepFadeSeconds, 0.05, 1.0);
-                    double baseVol = IsUsingPairedRecording ? _pairedBaseVolume : 1.0;
-                    try { _player.Volume = baseVol * frac; } catch { }
+                    ApplyCurrentVolume(fadeFactor: frac);
                 }
             }
         }
@@ -2739,9 +2807,11 @@ public sealed class AudioPlayer : IDisposable
     }
 
     private static async Task<MediaSource> CreateWavSourceAsync(byte[] wav, CancellationToken ct,
-        bool trimTrailingSilence = true, string contentType = "audio/wav")
+        bool trimTrailingSilence = true, string contentType = "audio/wav", float boostGain = 1.0f)
     {
         if (trimTrailingSilence) wav = TrimExcessTrailingSilence(wav);
+        if (boostGain > 1.005f && string.Equals(contentType, "audio/wav", StringComparison.OrdinalIgnoreCase))
+            wav = VoiceTapDsp.ApplyGainToPcm16Wav(wav, boostGain);
         var stream = new InMemoryRandomAccessStream();
         try
         {
@@ -2760,8 +2830,9 @@ public sealed class AudioPlayer : IDisposable
     {
         int generation = Volatile.Read(ref _recentAudioGeneration);
         string? key = _singleSentenceMode ? null : BuildRecentAudioKey(sentenceIdx, text);
+        float boostGain = BookVolumeStore.ResolvePlaybackGain(1.0, VolumeState).BoostGain;
         if (key is not null && TryGetRecentAudio(key, out var cachedAudio))
-            return await CreateWavSourceAsync(cachedAudio.Bytes, ct, trimTrailingSilence: false, contentType: cachedAudio.ContentType);
+            return await CreateWavSourceAsync(cachedAudio.Bytes, ct, trimTrailingSilence: false, contentType: cachedAudio.ContentType, boostGain: boostGain);
 
         async Task<MediaSource> CacheAndWrapAsync(byte[] rawBytes, bool trimTrailingSilence = true, string contentType = "audio/wav")
         {
@@ -2769,7 +2840,7 @@ public sealed class AudioPlayer : IDisposable
             byte[] ready = trimTrailingSilence ? TrimExcessTrailingSilence(rawBytes) : rawBytes;
             if (key is not null)
                 PutRecentAudio(key, generation, ready, contentType);
-            return await CreateWavSourceAsync(ready, ct, trimTrailingSilence: false, contentType: contentType);
+            return await CreateWavSourceAsync(ready, ct, trimTrailingSilence: false, contentType: contentType, boostGain: boostGain);
         }
 
         if (!_singleSentenceMode && _dramaMode)

@@ -696,6 +696,7 @@
                     <Button x:Name="TtsStepGuideBtn" Visibility="Collapsed" Style="{StaticResource YYToolbarIconButtonStyle}" Content="?" Width="24" Height="24" MinWidth="24" MinHeight="24" Padding="0" FontSize="11.5" FontWeight="SemiBold" ToolTipService.ToolTip="逐句朗读" Click="TtsStepGuide_Click" />
                     <Button x:Name="TtsHighlightBtn" Style="{StaticResource YYTextActionButtonStyle}" Content="文字变色" FontSize="11.5" MinHeight="26" ToolTipService.ToolTip="朗读高亮样式与颜色" Click="TtsHighlight_Click" />
                     <Button x:Name="TtsRateBtn" Style="{StaticResource YYTextActionButtonStyle}" Content="1.0×" FontSize="11.5" MinHeight="26" ToolTipService.ToolTip="朗读倍速" />
+                    <Button x:Name="TtsVolumeBtn" Style="{StaticResource YYToolbarIconButtonStyle}" Width="Auto" MinWidth="28" Padding="6,0" ToolTipService.ToolTip="音量：跟随系统" />
                     <Button x:Name="TtsSleepBtn" Style="{StaticResource YYToolbarIconButtonStyle}" Width="Auto" MinWidth="28" Padding="6,0" ToolTipService.ToolTip="定时关闭" />
                     <Button x:Name="TtsPureBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="隐藏原文" Click="TtsPureListen_Click" />
                     <Button x:Name="TtsPipBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="弹出置顶迷你听书浮窗" Click="TtsOpenMiniPlayer_Click" />

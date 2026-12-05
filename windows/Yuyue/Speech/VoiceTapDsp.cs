@@ -99,6 +99,53 @@ public sealed class VoiceTapDsp
     }
 
     /// <summary>
+    /// Applies soft-limited linear gain (> 1.0) to a 16-bit PCM WAV buffer in memory,
+    /// returning a new WAV copy without mutating <paramref name="wav"/>. Non-PCM inputs pass through unchanged.
+    /// </summary>
+    public static byte[] ApplyGainToPcm16Wav(byte[] wav, float gain)
+    {
+        if (gain <= 1.005f || wav.Length < 44) return wav;
+        if (wav[0] != (byte)'R' || wav[1] != (byte)'I' || wav[2] != (byte)'F' || wav[3] != (byte)'F')
+            return wav;
+
+        int pos = 12;
+        int sampleRate = 0, channels = 0, bits = 0, fmt = 0;
+        int dataOffset = -1, dataBytes = 0;
+        while (pos + 8 <= wav.Length)
+        {
+            uint id = BinaryPrimitives.ReadUInt32LittleEndian(wav.AsSpan(pos, 4));
+            int size = BinaryPrimitives.ReadInt32LittleEndian(wav.AsSpan(pos + 4, 4));
+            pos += 8;
+            if (size < 0 || pos + size > wav.Length) break;
+            if (id == 0x20746D66 && size >= 16) // "fmt "
+            {
+                fmt = BinaryPrimitives.ReadUInt16LittleEndian(wav.AsSpan(pos, 2));
+                channels = BinaryPrimitives.ReadUInt16LittleEndian(wav.AsSpan(pos + 2, 2));
+                sampleRate = BinaryPrimitives.ReadInt32LittleEndian(wav.AsSpan(pos + 4, 4));
+                bits = BinaryPrimitives.ReadUInt16LittleEndian(wav.AsSpan(pos + 14, 2));
+            }
+            else if (id == 0x61746164) // "data"
+            {
+                dataOffset = pos;
+                dataBytes = size;
+                break;
+            }
+            pos += size + (size & 1);
+        }
+        if (fmt != 1 || bits != 16 || channels <= 0 || sampleRate <= 0 || dataOffset < 0 || dataBytes < 2)
+            return wav;
+
+        byte[] copy = new byte[wav.Length];
+        Buffer.BlockCopy(wav, 0, copy, 0, wav.Length);
+        var dsp = new VoiceTapDsp(gain: Math.Clamp(gain, 1.0f, 4.0f), clearer: false);
+        dsp.Prepare(sampleRate, channels);
+        int sampleCount = dataBytes / 2;
+        var shorts = MemoryMarshal.Cast<byte, short>(copy.AsSpan(dataOffset, sampleCount * 2));
+        dsp.ProcessPcm16(shorts);
+        return copy;
+    }
+
+    /// <summary>
     /// Measures active speech loudness across 10 evenly spaced 5-second windows of a 16-bit PCM WAV file,
     /// returning linear gain targeting -20 dBFS clamped to [-6 dB, +12 dB] (1:1 <c>VoiceTap.measure</c>).
     /// </summary>

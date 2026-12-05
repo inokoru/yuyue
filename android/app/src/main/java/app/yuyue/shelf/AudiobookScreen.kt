@@ -65,6 +65,7 @@ import app.yuyue.library.Library
 import app.yuyue.speech.AudiobookPlayer
 import app.yuyue.speech.Player
 import app.yuyue.t
+import app.yuyue.design.BookVolumeControl
 import app.yuyue.design.ButtonSize
 import app.yuyue.design.YYButton
 import app.yuyue.design.pressable
@@ -185,6 +186,14 @@ fun AudiobookScreen(library: Library, bookID: String, close: () -> Unit) {
         Times(player)
         NoticeLine(player)
         Controls(player, Modifier.padding(vertical = YY.s(14)))
+        BookVolumeControl(
+            followSystem = player.followSystemVolume,
+            volume = player.bookVolume,
+            onFollowSystemChange = { player.changeFollowSystemVolume(it) },
+            onVolumeChange = { player.changeBookVolume(it) },
+            onToggleMute = { player.toggleMute() },
+            modifier = Modifier.padding(bottom = YY.s(12)),
+        )
         player.waitingFor?.let { w ->
             Text(player.stream.problem[player.bookID] ?: t("第 %lld 集还在下，下好就接着放", (w + 1).toLong()),
                 style = YY.font(11f), color = YY.c.t3, modifier = Modifier.padding(top = 0.dp, bottom = YY.s(8)))

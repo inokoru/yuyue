@@ -14,6 +14,7 @@ using Yuyue.Core;
 using Yuyue.Design;
 using Yuyue.Reader;
 using Yuyue.Speech;
+using Yuyue.UI.Controls;
 using Yuyue.UI.Shell;
 
 namespace Yuyue.UI.Audiobook;
@@ -55,7 +56,9 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
     private DateTime? _sleepDeadlineUtc;
     private (uint ChapterIdx, uint RelativeMs)? _sleepArmedPos;
     private double _loudnessGain = 1.0;
-    private bool _suppressGainSlider;
+    private bool _followSystemVolume = true;
+    private float _bookVolume = BookVolumeStore.DefaultVolume;
+    private float _lastNonZeroVolume = BookVolumeStore.DefaultRestoreVolume;
     private string _rightTab = "chapters"; // chapters | bookmarks | pair
     private bool _disposed;
 
@@ -117,6 +120,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
 
         BuildSleepMenu();
         LoadBookMetadata();
+        InitBookVolume();
         InitLoudnessGain();
 
         double startSec = 0;
@@ -144,14 +148,35 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         }
     }
 
+    private BookVolumeState CurrentBookVolumeState => new(_followSystemVolume, _bookVolume);
+
+    private void InitBookVolume()
+    {
+        var saved = BookVolumeStore.Load(_library.Prefs, _bookId);
+        _followSystemVolume = saved.FollowSystem;
+        _bookVolume = saved.ClampedVolume;
+        _lastNonZeroVolume = saved.ClampedVolume >= BookVolumeStore.MinRestoreVolume
+            ? saved.ClampedVolume
+            : BookVolumeStore.DefaultRestoreVolume;
+    }
+
+    private void ApplyPlayerVolume()
+    {
+        try { _player.Volume = BookVolumeStore.EffectivePlaybackVolume(_loudnessGain, CurrentBookVolumeState); }
+        catch { }
+    }
+
+    private void SaveAndApplyBookVolume()
+    {
+        BookVolumeStore.Save(_library.Prefs, _bookId, CurrentBookVolumeState);
+        _library.SavePrefs();
+        ApplyPlayerVolume();
+    }
+
     private void ApplyLoudnessGain(double gain, bool persist)
     {
         _loudnessGain = Math.Clamp(gain, 0.35, 1.0);
-        try { _player.Volume = _loudnessGain; } catch { }
-        _suppressGainSlider = true;
-        GainSlider.Value = Math.Round(_loudnessGain * 100.0);
-        GainValueText.Text = $"{Math.Round(_loudnessGain * 100.0):0}%";
-        _suppressGainSlider = false;
+        ApplyPlayerVolume();
         if (persist)
         {
             _library.Prefs.AudiobookLoudnessGain[_bookId] = (float)_loudnessGain;
@@ -206,12 +231,6 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                 if (go) SeekGlobalSeconds(targetSec, autoPlay: true);
             });
         SleepReturnHost.Visibility = Visibility.Visible;
-    }
-
-    private void GainSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
-    {
-        if (_suppressGainSlider || _disposed) return;
-        ApplyLoudnessGain(e.NewValue / 100.0, persist: true);
     }
 
     private double GetChapterStartSeconds(int chapterIdx)
@@ -739,6 +758,33 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         ForwardBtn.Content = YYIcons.Make("goforward-30", 18, ThemeHelper.Brush(p.T1));
         SleepBtn.Content = YYIcons.Make("moon", 16, ThemeHelper.Brush(_sleepDeadlineUtc is not null ? tc.Accent : p.T2));
         RateBtn.Content = $"{_rate:0.##}×";
+
+        BookVolumeHost.Content = BookVolumeControlBuilder.BuildPanel(
+            dark: dark,
+            tintId: _library.Prefs.Tint,
+            getState: () => CurrentBookVolumeState,
+            setFollowSystem: follow =>
+            {
+                if (_followSystemVolume == follow) return;
+                _followSystemVolume = follow;
+                SaveAndApplyBookVolume();
+            },
+            setVolume: vol =>
+            {
+                float clamped = BookVolumeStore.Clamp(vol);
+                _followSystemVolume = false;
+                _bookVolume = clamped;
+                if (clamped >= BookVolumeStore.MinRestoreVolume) _lastNonZeroVolume = clamped;
+                SaveAndApplyBookVolume();
+            },
+            toggleMute: () =>
+            {
+                var (next, remembered) = BookVolumeStore.ToggleMute(CurrentBookVolumeState, _lastNonZeroVolume);
+                _followSystemVolume = next.FollowSystem;
+                _bookVolume = next.ClampedVolume;
+                _lastNonZeroVolume = remembered;
+                SaveAndApplyBookVolume();
+            });
 
         UpdatePlayVisuals();
         RenderRightPane();

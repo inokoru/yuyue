@@ -1033,6 +1033,13 @@ struct ListenCard: View {
                     }
                 }
                 speed(player)
+                BookVolumeControl(
+                    followSystem: player.followSystemVolume,
+                    volume: player.bookVolume,
+                    onFollowSystemChange: { player.setFollowSystemVolume($0) },
+                    onVolumeChange: { player.setBookVolume($0) },
+                    onToggleMute: { player.toggleMute() }
+                )
                 if let reader {
                     ReadHighlightListenRow(model: reader) {
                         withAnimation(YYMotion.standard) { highlightOpen = true }

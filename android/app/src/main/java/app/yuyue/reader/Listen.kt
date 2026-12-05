@@ -1,5 +1,6 @@
 package app.yuyue.reader
 
+import app.yuyue.design.BookVolumeControl
 import app.yuyue.design.YYSlider
 import app.yuyue.design.YYSheetDragHandle
 import app.yuyue.design.RateMenu
@@ -91,6 +92,13 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
                 Text(notice, fontSize = 11.sp, color = YY.c.warn, modifier = Modifier.padding(horizontal = 4.dp))
             }
             Speed(model, player)
+            BookVolumeControl(
+                followSystem = player.followSystemVolume,
+                volume = player.bookVolume,
+                onFollowSystemChange = { player.changeFollowSystemVolume(it) },
+                onVolumeChange = { player.changeBookVolume(it) },
+                onToggleMute = { player.toggleMute() },
+            )
             ReadHighlightListenRow(model) { page = ListenPage.Highlight }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val stepModifier = if (model.hasDialogue || player.spot != null) Modifier.weight(1f) else Modifier.fillMaxWidth()

@@ -228,6 +228,14 @@ struct AudiobookScreen: View {
             buttons
                 .padding(.vertical, 14)
                 .padding(.horizontal, width == nil ? 4 : 40)
+            BookVolumeControl(
+                followSystem: player.followSystemVolume,
+                volume: player.bookVolume,
+                onFollowSystemChange: { player.setFollowSystemVolume($0) },
+                onVolumeChange: { player.setBookVolume($0) },
+                onToggleMute: { player.toggleMute() }
+            )
+            .padding(.bottom, 12)
             waitingLine
                 .padding(.top, -10)
                 .animation(YYMotion.quick, value: player.waiting)

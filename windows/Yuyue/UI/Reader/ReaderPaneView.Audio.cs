@@ -7,6 +7,7 @@ using Yuyue.Core;
 using Yuyue.Design;
 using Yuyue.Reader;
 using Yuyue.Speech;
+using Yuyue.UI.Controls;
 using Yuyue.UI.Shell;
 
 namespace Yuyue.UI.Reader;
@@ -53,7 +54,9 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         _audio.SleepStateChanged += OnAudioSleepStateChanged;
         _audio.SleepStopped += OnAudioSleepStopped;
         _audio.PairedSentenceActive += OnAudioPairedSentenceActive;
+        _audio.VolumeChanged += OnAudioVolumeChanged;
         BuildRateFlyout();
+        BuildVolumeFlyout();
 
         // Attach paired human audiobook if configured
         try
@@ -402,6 +405,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         }));
         TtsHighlightBtn.Content = hlBtnInner;
         TtsRateBtn.Content = $"{(_audio?.Rate ?? 1.0):0.##}×";
+        UpdateTtsVolumeButton(pDark, fg2);
         bool stepOn = _audio?.StepBySentence == true;
         var stepInner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
         if (stepOn)
@@ -618,6 +622,39 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             fly.Content = root;
         };
         TtsRateBtn.Flyout = fly;
+    }
+
+    private void BuildVolumeFlyout()
+    {
+        TtsVolumeBtn.Flyout = BookVolumeControlBuilder.CreateFlyout(
+            getTheme: () => (CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme()), _library.Prefs.Tint),
+            getState: () => _audio?.VolumeState ?? new BookVolumeState(),
+            setFollowSystem: follow => _audio?.SetFollowSystemVolume(follow),
+            setVolume: vol => _audio?.SetBookVolume(vol),
+            toggleMute: () => _audio?.ToggleMute());
+    }
+
+    private void OnAudioVolumeChanged()
+    {
+        if (_disposed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_disposed) return;
+            bool pDark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+            var fg2 = ThemeHelper.Brush(CurrentPaperChrome?.Ink2 ?? ThemeHelper.Palette(pDark).T2);
+            UpdateTtsVolumeButton(pDark, fg2);
+        });
+    }
+
+    private void UpdateTtsVolumeButton(bool pDark, Brush defaultBrush)
+    {
+        if (TtsVolumeBtn is null) return;
+        BookVolumeControlBuilder.UpdateToolbarButton(
+            TtsVolumeBtn,
+            _audio?.VolumeState ?? new BookVolumeState(),
+            pDark,
+            _library.Prefs.Tint,
+            defaultBrush);
     }
 
     private void ApplyTtsRate(double rate)

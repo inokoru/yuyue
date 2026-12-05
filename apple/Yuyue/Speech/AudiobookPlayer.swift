@@ -44,6 +44,52 @@ final class AudiobookPlayer {
             updateNowPlaying()
         }
     }
+    /// Per-book independent listening volume (defaults to following system volume; 0%–150%).
+    private(set) var followSystemVolume: Bool = true
+    private(set) var bookVolume: Float = BookVolumeStore.defaultVolume
+    @ObservationIgnored private var lastNonZeroVolume: Float = BookVolumeStore.defaultRestoreVolume
+    @ObservationIgnored private var baseLoudnessGain: Float = 1
+
+    private var currentBookVolumeState: BookVolumeState {
+        BookVolumeState(followSystem: followSystemVolume, volume: bookVolume)
+    }
+
+    private func currentFadeFactor() -> Float {
+        guard fading, case .until(let d, _) = sleep else { return 1 }
+        return Float(min(1, max(0, d.timeIntervalSinceNow / Player.fadeSeconds)))
+    }
+
+    private func applyQueueVolume(fadeFactor: Float? = nil) {
+        let fade = fadeFactor ?? currentFadeFactor()
+        let resolved = BookVolumeStore.resolvePlaybackGain(baseGain: 1, state: currentBookVolumeState, fadeFactor: fade)
+        queue.volume = resolved.linearVolume
+        tap.gain = baseLoudnessGain * resolved.boostGain
+    }
+
+    func setFollowSystemVolume(_ follow: Bool) {
+        guard followSystemVolume != follow else { return }
+        followSystemVolume = follow
+        BookVolumeStore.save(bookID: bookID, state: currentBookVolumeState)
+        applyQueueVolume()
+    }
+
+    func setBookVolume(_ value: Float) {
+        let clamped = BookVolumeStore.clamp(value)
+        followSystemVolume = false
+        bookVolume = clamped
+        if clamped >= BookVolumeStore.minRestoreVolume { lastNonZeroVolume = clamped }
+        BookVolumeStore.save(bookID: bookID, state: currentBookVolumeState)
+        applyQueueVolume()
+    }
+
+    func toggleMute() {
+        let result = BookVolumeStore.toggleMute(current: currentBookVolumeState, lastNonZero: lastNonZeroVolume)
+        followSystemVolume = result.state.followSystem
+        bookVolume = result.state.clampedVolume
+        lastNonZeroVolume = result.remembered
+        BookVolumeStore.save(bookID: bookID, state: currentBookVolumeState)
+        applyQueueVolume()
+    }
     var sleep = Sleep.off {
         didSet {
             if oldValue == .off, sleep != .off { sleepFrom = time }
@@ -138,12 +184,20 @@ final class AudiobookPlayer {
         summary = book
         let savedRate = UserDefaults.standard.float(forKey: Self.rateKey)
         rate = savedRate > 0 ? savedRate : 1
+        let savedVol = BookVolumeStore.load(bookID: book.id)
+        followSystemVolume = savedVol.followSystem
+        bookVolume = savedVol.clampedVolume
+        lastNonZeroVolume = savedVol.clampedVolume >= BookVolumeStore.minRestoreVolume
+            ? savedVol.clampedVolume
+            : BookVolumeStore.defaultRestoreVolume
         let s = (try? library.core.audiobookSkipSettings(bookId: book.id)) ?? SkipSettings(headTail: true, middle: false, shortenChapterGaps: true, clearerVoice: false, shortenPauses: false, fillUnread: false, wordFollow: false)
         settings = s
         let gain = UserDefaults.standard.float(forKey: Self.gainKey(book.id))
-        tap = VoiceTap(gain: gain > 0 ? gain : 1, clearer: s.clearerVoice)
+        baseLoudnessGain = gain > 0 ? gain : 1
+        tap = VoiceTap(gain: baseLoudnessGain, clearer: s.clearerVoice)
         queue.actionAtItemEnd = .advance
         queue.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+        applyQueueVolume(fadeFactor: 1)
         do {
             let r = try core.audioRecording(bookId: book.id)
             recording = r
@@ -315,7 +369,8 @@ final class AudiobookPlayer {
         Task { [weak self] in
             let g = await VoiceTap.measure(urls)
             UserDefaults.standard.set(g, forKey: Self.gainKey(id))
-            self?.tap.gain = g
+            self?.baseLoudnessGain = g
+            self?.applyQueueVolume()
         }
     }
 
@@ -426,7 +481,7 @@ final class AudiobookPlayer {
         sleepTask?.cancel()
         if fading {
             fading = false
-            queue.volume = 1
+            applyQueueVolume(fadeFactor: 1)
         }
         queue.pause()
         isPlaying = false
@@ -916,6 +971,7 @@ final class AudiobookPlayer {
             let u = AVSpeechUtterance(string: t)
             u.voice = voice
             u.rate = AVSpeechUtteranceDefaultSpeechRate * min(1.6, max(0.8, rate))
+            u.volume = min(1, currentBookVolumeState.effectiveGain)
             done.last = k == run.texts.count - 1 ? u : done.last
             synth.speak(u)
         }
@@ -963,7 +1019,7 @@ final class AudiobookPlayer {
     private func armSleep() {
         sleepTask?.cancel()
         fading = false
-        queue.volume = 1
+        applyQueueVolume(fadeFactor: 1)
         guard case .until(let date, _) = sleep else { return }
         // Its time passed while paused: over, rather than stopping as soon as it plays.
         if date <= Date() {
@@ -979,7 +1035,7 @@ final class AudiobookPlayer {
                 let left = d.timeIntervalSinceNow
                 if left <= 0 { break }
                 if !self.fading { self.fading = true }
-                self.queue.volume = Float(min(1, left / Player.fadeSeconds))
+                self.applyQueueVolume(fadeFactor: Float(min(1, left / Player.fadeSeconds)))
                 try? await Task.sleep(for: .milliseconds(200))
             }
             guard !Task.isCancelled else { return }

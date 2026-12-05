@@ -1777,5 +1777,13 @@
   "已更换划线样式": "Highlight Style Updated",
   "已恢复原划线样式": "Previous Highlight Style Restored",
   "已添加想法": "Thought Added",
-  "已撤销标注": "Annotation Undone"
+  "已撤销标注": "Annotation Undone",
+  "音量": "Volume",
+  "静音": "Muted",
+  "恢复声音": "Unmute",
+  "音量跟随系统": "Follow System Volume",
+  "本书音量": "Book Volume",
+  "本书音量：静音": "Book Volume: Muted",
+  "音量：跟随系统": "Volume: System",
+  "响度增强": "Boost"
 }
