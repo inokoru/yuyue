@@ -4,6 +4,20 @@
 
 Each version has a section, newest first. The app's changelog page and update notices come from here.
 
+## 0.2.3 · 2026-12-05
+
+### zh
+- 开书更快，且不再打断后台音频：全端缩短开书白屏等待时间（iOS 复用预热阅读页，首屏随字体就绪立即落版），耗时较长时展示轻巧的翻页准备动效；从书架打开书不再意外停止正在听的声音或自动起播有声书，书页内嵌音视频也改为需手动点击才播放。
+- Android 跨设备进度同步升级：EPUB / TXT、PDF 与有声书阅读页新增跨设备进度提示，收到其他设备新进度时实时提示跳转；同步页设备列表现展示各设备最近在读的书、进度百分比与时间；切回前台自动同步、离开书籍或退回后台立即推送进度，并加固 WebDAV 与 Google Drive 同步稳定性。
+- Android 脚注原位查看、冷启动续读与翻页加固：点击 EPUB 脚注改为原位弹出卡片，无需整页刷新即可看注；修复冷启动或后台回收重建后未能回到上次阅读书籍的问题；加固分页 WebView 渲染与跨章跳转，减少白屏卡顿。
+- Windows 界面缩放、划线取消撤销与笔记崩溃修复：修复界面字体缩放与大字号下划词浮卡按钮截断问题；修复打开笔记面板时波浪线/下划线/点线高亮可能引起的布局崩溃；EPUB 与 PDF 阅读器补齐划线取消按钮、再点当前样式取消、右键/重选编辑、撤销提示与 `Ctrl+Z` / `Delete` 快捷键；统一双色书伴图标与工具栏对齐，并补齐广播剧实验性标注的英文与繁体词条。
+
+### en
+- Faster book opening & uninterrupted background audio: shortened blank opening waits across platforms (reusing the warmed reader on iOS and settling first layout as soon as fonts are ready), with a compact page-turn indicator during longer loads; opening a book from the shelf no longer interrupts background playback or auto-starts audiobooks, and embedded page media now requires a manual tap to play.
+- Android cross-device progress sync upgrades: added live cross-device progress prompts in EPUB/TXT, PDF, and audiobook readers; updated Android's sync device list to show each device's last-read book, progress percentage, and timestamp; synced automatically on foreground return, pushed pending progress on book close or backgrounding, and hardened WebDAV and Google Drive sync reliability.
+- Android in-place footnotes, cold-launch restore & WebView hardening: tapping EPUB footnotes on Android now opens an in-place card without reloading the whole section; fixed restoring the last-read book on cold launch or process recreation; hardened paginated WebView rendering and cross-chapter navigation against blank-paint stalls.
+- Windows UI typography scaling, highlight cancel/undo & Notes crash fix: fixed UI text scaling across dynamic reader panes and auto-sized selection cards at larger scales; fixed a layout cycle crash when opening Notes with wavy, underline, or dotted highlights; added a cancel button, active-style toggle-off, right-click/re-selection editing, undo banner, and `Ctrl+Z` / `Delete` shortcuts across EPUB and PDF readers; aligned reader toolbar icons with two-tone Companion icons and completed English & Traditional Chinese labels for experimental Audio Drama badges.
+
 ## 0.2.2 · 2026-12-04
 
 ### zh
