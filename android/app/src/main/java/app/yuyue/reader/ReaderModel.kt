@@ -138,6 +138,10 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     /** 进度冲突: another device holds a newer reading spot (跳过去 / 留在这里). */
     var elsewhere by mutableStateOf<Elsewhere?>(null)
         private set
+    /** 脚注: a note marker tapped, shown in place instead of jumping away from the page. */
+    var openNote by mutableStateOf<OpenNote?>(null)
+        private set
+    private var noteLookupJob: kotlinx.coroutines.Job? = null
     private var dismissedElsewhereKey: String? = null
     private var seenSyncRevision = library.sync.revision.value
     private val syncWatch = library.scope.launch {
@@ -358,6 +362,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
                     jumpHitTurns = 0
                 }
             }
+            section = position.section.toInt()
             pager.open(position.section.toInt(), if (position.sentence == 0u) Target.Start else Target.Sentence(position.sentence.toInt()))
             if (intent == null || intent == Library.OpenIntent.Listen) {
                 checkElsewhere(position, mine?.fraction ?: fraction(position.section.toInt(), position.sentence.toInt()))
@@ -991,6 +996,48 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         selection = null
         openMark = null
         speakerPick = null
+        dismissNote()
+    }
+
+    /** A note marker tapped: what it points to, shown in place (matching Apple `OpenNote`). */
+    data class OpenNote(
+        val note: uniffi.yuyue_core.Footnote,
+        val label: String,
+        val before: String,
+        val target: String,
+    )
+
+    fun dismissNote() {
+        noteLookupJob?.cancel()
+        noteLookupJob = null
+        openNote = null
+    }
+
+    /** 到注释页, leaving 回到原处 behind. */
+    fun goToNotes() {
+        val open = openNote ?: return
+        dismissNote()
+        follow(open.target)
+    }
+
+    private fun openFootnote(target: String, label: String, before: String) {
+        noteLookupJob?.cancel()
+        val fromSec = (pager.current?.section ?: section).coerceAtLeast(0).toUInt()
+        noteLookupJob = library.scope.launch {
+            val note = withContext(Dispatchers.IO) {
+                runCatching { core.footnote(bookID, fromSec, target) }.getOrNull()
+            }
+            if (note != null) {
+                if (selection != null) pager.call("yy.clearSelection()")
+                selection = null
+                openMark = null
+                lookup = null
+                speakerPick = null
+                openNote = OpenNote(note = note, label = label, before = before, target = target)
+            } else {
+                follow(target)
+            }
+        }
     }
 
     override fun bubble(line: uniffi.yuyue_core.BubbleLine, section: Int, choice: String?, x: Double, y: Double) {
@@ -1535,6 +1582,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     fun close() {
         wordLookupJob?.cancel()
+        noteLookupJob?.cancel()
         selectionContextJob?.cancel()
         guideWatch.cancel()
         polishWatch.cancel()
@@ -1661,19 +1709,36 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     override fun tapped(m: ReaderMessage) {
         wordLookupJob?.cancel()
+        noteLookupJob?.cancel()
         if (selection != null || openMark != null) return dismissCards()
         if (lookup != null) return closeLookup()
+        if (openNote != null && m.link == null) {
+            openNote = null
+            return
+        }
         if (chromeShown) {
             chromeShown = false
             return
         }
-        m.mark?.let { id -> marks.firstOrNull { it.id == id }?.let { openMark = OpenMark(it, m.x ?: 0.0, m.y ?: 0.0); return } }
+        m.mark?.let { id -> marks.firstOrNull { it.id == id }?.let { openNote = null; openMark = OpenMark(it, m.x ?: 0.0, m.y ?: 0.0); return } }
         m.word?.takeIf { m.link == null }?.let { w ->
             wordLookupJob = library.scope.launch { look(w) }
             return
         }
         m.link?.let { link ->
-            link.optString("target").takeIf { it.isNotEmpty() }?.let { return follow(it) }
+            val target = link.optString("target").takeIf { it.isNotEmpty() }
+            if (target != null) {
+                val note = link.optJSONObject("note")
+                if (note != null) {
+                    openFootnote(
+                        target = target,
+                        label = note.optString("label", ""),
+                        before = note.optString("before", ""),
+                    )
+                    return
+                }
+                return follow(target)
+            }
             link.optString("external").takeIf { it.isNotEmpty() }?.let { url ->
                 if (url.startsWith("http") || url.startsWith("mailto")) {
                     runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -1725,8 +1790,13 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     private fun follow(target: String) {
         val parts = target.split('#', limit = 2)
         val s = parts[0].toIntOrNull() ?: return
+        val count = detail?.sections?.size ?: return
+        if (s !in 0 until count) return
+        dismissNote()
         leaving()
+        val savedReturn = returnTo
         turnedByHand(pager)
+        if (savedReturn != null && returnTo === savedReturn) turnsSinceJump = 0
         pager.show(s, if (parts.size > 1) Target.Anchor(parts[1], "third") else Target.Start)
     }
 
@@ -1760,7 +1830,10 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         val text = m.text
         val selected = if (start != null && end != null && !text.isNullOrBlank()) TextSelection(section, start, end, text, m.rect) else null
         selection = selected
-        if (selected != null) openMark = null
+        if (selected != null) {
+            openMark = null
+            dismissNote()
+        }
         // 正文模式: words chosen inside a quote offer 谁说的 on the card.
         contextLine = null
         if (selected == null || start == null || bubbles) return

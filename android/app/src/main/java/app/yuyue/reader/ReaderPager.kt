@@ -25,8 +25,10 @@ import app.yuyue.BuildConfig
 import app.yuyue.t
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.yuyue_core.LayoutMode
@@ -140,6 +142,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             if (field == v) return
             field = v
             setBackgroundColor(v)
+            if (curtainWatchdog != null) loadingCurtain.setBackgroundColor(v)
             (slots + spare).forEach { it.setBackground(v) }
             invalidateCurlCache()
             updatePullCueColors()
@@ -227,6 +230,15 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     private var curlTouchPoint = CurlPt(0f, 0f)
     private var dragStartY = 0f
     private val curlView = PageCurlView(context)
+    /** Solid paper-colored mask shown while a freshly loaded section jumps to its target,
+     *  keeping every WebView at alpha=1 so Android never skips drawing/painting Chromium. */
+    private val loadingCurtain = BookOpeningCurtain(context).apply {
+        visibility = View.GONE
+        isClickable = false
+        isFocusable = false
+    }
+    private var curtainWatchdog: Job? = null
+    private var firstPageReady = false
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val minFling = ViewConfiguration.get(context).scaledMinimumFlingVelocity
@@ -284,6 +296,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         addView(coverOverlay, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         addView(coverShadow, LayoutParams(shadowWidth, ViewGroup.LayoutParams.MATCH_PARENT))
         addView(curlView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        addView(loadingCurtain, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         addView(pullCue, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM))
         updatePullCueColors()
     }
@@ -346,33 +359,78 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
 
     // MARK: Opening
 
-    fun open(section: Int, target: Target) {
+    private fun showLoadingCurtain() {
+        curtainWatchdog?.cancel()
+        loadingCurtain.setBackgroundColor(background)
+        loadingCurtain.visibility = View.VISIBLE
+        if (!firstPageReady) loadingCurtain.showBook()
+        bringChildToFront(loadingCurtain)
+        bringChildToFront(pullCue)
+        curtainWatchdog = scope.launch {
+            delay(1500)
+            if (firstPageReady) {
+                hideLoadingCurtain()
+            } else {
+                // Let Chromium paint through the fallback while the book keeps indicating progress.
+                curtainWatchdog = null
+                loadingCurtain.setBackgroundColor(Color.TRANSPARENT)
+            }
+        }
+    }
+
+    private fun hideLoadingCurtain() {
+        curtainWatchdog?.cancel()
+        curtainWatchdog = null
+        loadingCurtain.hideBook()
+        loadingCurtain.visibility = View.GONE
+    }
+
+    fun open(section: Int, target: Target, forceReload: Boolean = false) {
         if (width == 0) {
             pendingOpen = section to target
             return
         }
         pendingOpen = null
         pendingTurn = 0
+        dragging = false
+        cancelAnimator()
+        scrollAnimator?.cancel()
+        scrollAnimator = null
         cancelCover()
         cancelCurl()
         resetVerticalPull()
-        val cur = current
-        if (cur != null && cur.section == section && cur.isReady) {
-            scope.launch {
-                cur.go(target)
-                position = cur.page.toFloat()
-                render()
-                listener?.moved(this@ReaderPager)
+        if (!forceReload) {
+            val existing = slots.firstOrNull { it.section == section && it.isReady }
+            if (existing != null) {
+                hideLoadingCurtain()
+                if (existing !== current) {
+                    current = existing
+                    loadNeighbours()
+                }
+                scope.launch {
+                    existing.go(target)
+                    if (current === existing) {
+                        position = existing.page.toFloat()
+                        render()
+                        listener?.moved(this@ReaderPager)
+                    }
+                }
+                return
             }
-            return
         }
-        slots.toList().forEach(::recycle)
-        val page = makePage()
-        page.load(bookID, section, target)
+        // Reuse one active page directly (stopLoading + loadUrl) instead of recycling it through
+        // `about:blank` and popping the same WebView back synchronously, which can race in Chromium.
+        val page = current ?: slots.firstOrNull() ?: makePage()
+        slots.filter { it !== page }.forEach(::recycle)
         slots.clear()
+        page.webView.translationX = 0f
+        page.webView.translationY = 0f
+        page.webView.visibility = View.VISIBLE
+        page.load(bookID, section, target)
         slots += page
         current = page
         position = 0f
+        showLoadingCurtain()
         render()
     }
 
@@ -383,8 +441,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     fun reload() {
         invalidateCurlCache()
         val here = here() ?: return
-        current = null
-        open(here.section.toInt(), Target.Sentence(here.sentence.toInt()))
+        open(here.section.toInt(), Target.Sentence(here.sentence.toInt()), forceReload = true)
     }
 
     private fun previous(of: Int): Int? = runCatching { core.previousSection(bookID, of.toUInt(), false) }.getOrNull()?.toInt()
@@ -483,20 +540,42 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     private fun pageFor(section: Int, target: Target): SectionPage {
         slots.firstOrNull { it.section == section }?.let { return it }
         val p = makePage()
-        p.load(bookID, section, target, revealAfterReady = false)
+        p.load(bookID, section, target)
         return p
     }
 
     private fun makePage(): SectionPage {
         val p = spare.removeLastOrNull() ?: SectionPage(context, core, bookID, ::geometry, ::received).also {
             it.setBackground(background)
+            it.onLoadFailed = { failed -> if (failed === current) hideLoadingCurtain() }
+            it.onRendererGone = ::handleRendererGone
             addView(it.webView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            bringChildToFront(loadingCurtain)
             bringChildToFront(pullCue)
             it.webView.scrolled = { dy -> trackBars(it, dy) }
         }
         p.webView.translationY = 0f
         p.webView.visibility = View.VISIBLE
         return p
+    }
+
+    private fun handleRendererGone(dead: SectionPage) {
+        val wasCurrent = dead === current
+        val sec = dead.section
+        val target = if (dead.isReady) Target.Page(dead.page) else Target.Start
+        slots.remove(dead)
+        spare.remove(dead)
+        if (wasCurrent) {
+            current = null
+            hideLoadingCurtain()
+        }
+        removeView(dead.webView)
+        runCatching { dead.webView.destroy() }
+        if (wasCurrent && sec != null) {
+            open(sec, target, forceReload = true)
+        } else if (current != null) {
+            loadNeighbours()
+        }
     }
 
     /** Scrolling: how far the hand has moved the page one way. */
@@ -1719,6 +1798,10 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 scope.launch {
                     val shown = page.settle()
                     if (page === current) {
+                        if (shown || page.isReady) {
+                            firstPageReady = true
+                            hideLoadingCurtain()
+                        }
                         position = page.page.toFloat()
                         if (shown || m.type == "layout") listener?.moved(this@ReaderPager)
                         if (slots.size == 1) loadNeighbours()
@@ -2179,6 +2262,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
 
     fun close() {
         pendingTurn = 0
+        hideLoadingCurtain()
         cancelAnimator()
         scrollAnimator?.cancel()
         verticalAnimator?.cancel()

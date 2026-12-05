@@ -136,6 +136,10 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
         private set
     /** Called when a newly loaded section has been laid out and positioned. */
     var onReady: ((SectionPage) -> Unit)? = null
+    /** Called when a main-frame load fails (e.g. missing section or WebView error). */
+    var onLoadFailed: ((SectionPage) -> Unit)? = null
+    /** Called when Android kills or crashes this WebView's renderer process. */
+    var onRendererGone: ((SectionPage) -> Unit)? = null
 
     init {
         // Debug builds can be looked into from Chrome; done here, not at launch, as it starts the WebView.
@@ -171,17 +175,21 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
 
     fun setBackground(color: Int) = webView.setBackgroundColor(color)
 
-    fun load(bookID: String, section: Int, target: Target, revealAfterReady: Boolean = true) {
+    fun load(bookID: String, section: Int, target: Target) {
         generation++
         layoutGeneration = 0
         this.section = section
         this.target = target
         layout = null
         page = 0
+        scrolledTo = null
         settled = false
-        // Keep off-screen neighbours at alpha=1 so Android's ViewGroup draw pass doesn't skip
-        // them and stall Chromium's initial paint / ready callback before a chapter turn.
-        webView.alpha = if (revealAfterReady) 0f else 1f
+        // Keep WebViews at alpha=1 at all times: Android's ViewGroup draw pass skips alpha=0
+        // children and can stall Chromium's initial paint / `ready` callback. Visual masking while
+        // a jump settles is handled by ReaderPager's overlay curtain instead.
+        webView.alpha = 1f
+        webView.stopLoading()
+        webView.scrollTo(0, 0)
         webView.loadUrl("$ORIGIN/book/$bookID/s/$section.html?g=$generation")
     }
 
@@ -191,6 +199,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
         section = null
         layout = null
         target = null
+        scrolledTo = null
         settled = false
         webView.stopLoading()
         webView.loadUrl("about:blank")
@@ -233,7 +242,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
         // Across pages the page only finds where the target is and the pager moves the view
         // (`render`): moved from both sides, the view adds one move to the other and lands a page
         // too far. Down a scrolled section the page's own move stands.
-        fun find(expression: String) = "(function(){ const x = scrollX; const p = $expression; scrollTo(x, scrollY); return p; })()"
+        fun find(expression: String) = "(function(){ const x = scrollX; const p = ($expression); scrollTo(x, scrollY); return p; })()"
         val landed = when (t) {
             Target.Start -> ask(find("yy.scrollToSectionEdge('start'), 0")) ?: 0
             Target.End -> ask(find("yy.scrollToSectionEdge('end'), $last")) ?: last
@@ -253,6 +262,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
     /** Like `call`, for calls whose answer matters: a number, string, boolean, or JSON. */
     suspend fun ask(expression: String): Any? = suspendCancellableCoroutine { cont ->
         webView.evaluateJavascript("(function(){ return window.yy ? ($expression) : null; })()") { raw ->
+            if (!cont.isActive) return@evaluateJavascript
             val value = runCatching { JSONTokener(raw ?: "null").nextValue() }.getOrNull()
             cont.resume(if (value == JSONObject.NULL) null else value)
         }
@@ -262,7 +272,10 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
         @JavascriptInterface
         fun postMessage(body: String) {
             val json = runCatching { JSONObject(body) }.getOrNull() ?: return
-            webView.post { received(this@SectionPage, ReaderMessage(json)) }
+            webView.post {
+                if (generationOfUrl(webView.url) != generation) return@post
+                received(this@SectionPage, ReaderMessage(json))
+            }
         }
     }
 
@@ -316,14 +329,43 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
             }
         }
 
-        /** Links never navigate the page: the reader posts them as taps. */
-        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = request.url.host != HOST
+        /** Links never navigate the main frame: the reader posts them as taps. */
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+            if (request.isForMainFrame) true else request.url.host != HOST
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+            if (request.isForMainFrame && generationOfUrl(request.url?.toString()) == generation) {
+                onLoadFailed?.invoke(this@SectionPage)
+            }
+        }
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+            if (request.isForMainFrame && errorResponse.statusCode >= 400 && generationOfUrl(request.url?.toString()) == generation) {
+                onLoadFailed?.invoke(this@SectionPage)
+            }
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+            onRendererGone?.invoke(this@SectionPage)
+            return true
+        }
     }
 
     companion object {
         const val HOST = "appassets.androidplatform.net"
         const val ORIGIN = "https://$HOST"
         private val appAssetCache = ConcurrentHashMap<String, ByteArray>()
+
+        /** Extracts the `?g=<n>` document generation from a loaded section URL, or null for `about:blank`/other URLs. */
+        internal fun generationOfUrl(url: String?): Int? {
+            if (url.isNullOrEmpty()) return null
+            val query = url.substringAfter('?', "").substringBefore('#')
+            if (query.isEmpty()) return null
+            for (part in query.split('&')) {
+                if (part.startsWith("g=")) return part.substring(2).toIntOrNull()
+            }
+            return null
+        }
 
         private fun notFound() = WebResourceResponse("text/plain", "utf-8", 404, "Not Found", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(ByteArray(0)))
 

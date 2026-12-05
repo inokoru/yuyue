@@ -60,6 +60,8 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -247,7 +249,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
     LaunchedEffect(fonts) { if (fonts != initialFonts) model.pager.reload() }
     BackHandler {
         when {
-            model.selection != null || model.openMark != null -> model.dismissCards()
+            model.selection != null || model.openMark != null || model.openNote != null -> model.dismissCards()
             model.searchShown -> model.endSearch()
             else -> close()
         }
@@ -787,7 +789,20 @@ private fun Chrome(
                     )
                 }
             }
-            val sleep = model.sleepReturn?.takeIf { elsewhere == null && !popupOpen }
+            val openNote = model.openNote?.takeIf { !model.searchShown && !popupOpen }
+            var lastNote by remember { mutableStateOf(openNote) }
+            if (openNote != null) lastNote = openNote
+            AnimatedVisibility(openNote != null, enter = YYMotion.barIn(false, reduce), exit = YYMotion.barOut(false, reduce)) {
+                lastNote?.let { note ->
+                    ReaderFootnoteCard(
+                        open = note,
+                        bookTitle = model.detail?.summary?.title ?: "",
+                        toNotes = { model.goToNotes() },
+                        done = { model.dismissNote() },
+                    )
+                }
+            }
+            val sleep = model.sleepReturn?.takeIf { elsewhere == null && openNote == null && !popupOpen }
             var lastSleep by remember { mutableStateOf(sleep) }
             if (sleep != null) lastSleep = sleep
             AnimatedVisibility(sleep != null, enter = YYMotion.barIn(false, reduce), exit = YYMotion.barOut(false, reduce)) {
@@ -2361,6 +2376,89 @@ private fun ReaderElsewhereCard(elsewhere: ReaderModel.Elsewhere, stay: () -> Un
             )
             app.yuyue.design.YYButton(t("留在这里"), size = app.yuyue.design.ButtonSize.Small, onClick = stay)
             app.yuyue.design.YYButton(t("跳过去"), kind = app.yuyue.design.ButtonKind.Main, size = app.yuyue.design.ButtonSize.Small, onClick = jump)
+        }
+    }
+}
+
+/** 脚注: note marker tapped, shown in place with optional jump to notes page (matching Apple `FootnoteCard`). */
+@Composable
+private fun ReaderFootnoteCard(
+    open: ReaderModel.OpenNote,
+    bookTitle: String,
+    toNotes: () -> Unit,
+    done: () -> Unit,
+) {
+    val eink = Prefs.isReady && Prefs.bool("eink.on", false)
+    val labelText = if (open.label.isBlank()) t("注") else t("注 %@", open.label)
+    val place = open.note.index?.let { idx -> t("注释 %u / %u", idx, open.note.count) } ?: open.note.title
+    val footer = listOfNotNull(bookTitle.takeIf { it.isNotBlank() }, place?.takeIf { it.isNotBlank() }).joinToString(" · ")
+    Column(
+        Modifier.padding(bottom = 10.dp).fillMaxWidth()
+            .shadow(if (eink) 0.dp else 14.dp, RoundedCornerShape(16.dp), ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.18f))
+            .clip(RoundedCornerShape(16.dp)).background(YY.c.card).border(0.5.dp, YY.c.line, RoundedCornerShape(16.dp))
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text(labelText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = YY.tint.accent)
+            if (open.before.isNotBlank()) {
+                Text(
+                    open.before,
+                    fontSize = 12.sp,
+                    color = YY.c.t3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            Box(
+                Modifier.size(28.dp).clip(CircleShape).clickable(onClick = done),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.close, t("关上注释"), tint = YY.c.t3, modifier = Modifier.size(12.dp))
+            }
+        }
+        Box(
+            Modifier.padding(top = 6.dp, bottom = 10.dp)
+                .fillMaxWidth()
+                .heightIn(max = 220.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(
+                    open.note.text,
+                    fontSize = 15.sp,
+                    lineHeight = 23.sp,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                    color = YY.c.t1,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(0.5.dp).background(YY.c.line))
+        Row(
+            Modifier.padding(top = 9.dp).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                footer,
+                fontSize = 11.sp,
+                color = YY.c.t3,
+                style = YY.tnum,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Row(
+                Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = toNotes).padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(t("到注释页"), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = YY.c.t2)
+                Icon(Icons.chevronRight, null, tint = YY.c.t2, modifier = Modifier.size(11.dp))
+            }
         }
     }
 }
