@@ -135,6 +135,19 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     private var unreadShown = false
     /** 回到昨晚: the timer stopped the voice last time; where it was set. */
     var sleepReturn by mutableStateOf<SleepReturn?>(null)
+    /** 进度冲突: another device holds a newer reading spot (跳过去 / 留在这里). */
+    var elsewhere by mutableStateOf<Elsewhere?>(null)
+        private set
+    private var dismissedElsewhereKey: String? = null
+    private var seenSyncRevision = library.sync.revision.value
+    private val syncWatch = library.scope.launch {
+        library.sync.revision.collect { rev ->
+            if (rev != seenSyncRevision) {
+                seenSyncRevision = rev
+                refreshAfterSync()
+            }
+        }
+    }
     private val guideWatch = library.scope.launch {
         app.yuyue.speech.Recordings.changed.collect { if (it == library.recordings.audioFor(bookID)) loadGuide() }
     }
@@ -346,9 +359,12 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
                 }
             }
             pager.open(position.section.toInt(), if (position.sentence == 0u) Target.Start else Target.Sentence(position.sentence.toInt()))
+            if (intent == null || intent == Library.OpenIntent.Listen) {
+                checkElsewhere(position, mine?.fraction ?: fraction(position.section.toInt(), position.sentence.toInt()))
+            }
             if (intent == Library.OpenIntent.Listen || intent == Library.OpenIntent.ListenFromStart) player?.play(position)
             if (intent is Library.OpenIntent.Ask) ask(intent.question)
-            if (intent == null) offerSleepReturn()
+            if (intent == null && elsewhere == null) offerSleepReturn()
             lookForRecording()
             val formatRaw = if (d.summary.format == uniffi.yuyue_core.BookFormat.MOBI) {
                 runCatching { library.originalFile(d.summary)?.extension }.getOrNull() ?: d.summary.format.name
@@ -778,6 +794,59 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         val back = returnTo?.first ?: return
         returnTo = null
         pager.show(back.section.toInt(), Target.Sentence(back.sentence.toInt(), "third"))
+    }
+
+    /** 进度冲突: where another device stopped, how far along, and the sentence there. */
+    data class Elsewhere(
+        val progress: uniffi.yuyue_core.Progress,
+        val here: Double,
+        val text: String?,
+        val chapter: String?,
+    )
+
+    private fun checkElsewhere(currentPosition: Position, hereFraction: Double) {
+        val d = detail ?: return
+        val latest = runCatching { core.latestProgress(bookID) }.getOrNull()
+        val remote = app.yuyue.sync.ProgressSync.elsewhere(latest, currentPosition, dismissedElsewhereKey)
+        if (remote == null) {
+            elsewhere = null
+            return
+        }
+        val sentences = runCatching { core.sentences(bookID, remote.position.section) }.getOrDefault(emptyList())
+        val idx = remote.position.sentence.toInt()
+        val excerpt = sentences.getOrNull(idx)?.trim()?.takeIf { it.isNotEmpty() }
+        elsewhere = Elsewhere(
+            progress = remote,
+            here = hereFraction,
+            text = excerpt,
+            chapter = chapterTitle(d, remote.position.section.toInt()),
+        )
+    }
+
+    private fun refreshAfterSync() {
+        reloadNotes()
+        val herePos = pager.here() ?: Position(section.toUInt(), sentence.toUInt())
+        val mine = runCatching { core.progress(bookID) }.getOrNull()
+        checkElsewhere(herePos, mine?.fraction ?: bookFraction)
+    }
+
+    /** 留在这里: dismiss the remote progress prompt until that device moves again. */
+    fun dismissElsewhere() {
+        elsewhere?.let { dismissedElsewhereKey = app.yuyue.sync.ProgressSync.keyOf(it.progress) }
+        elsewhere = null
+    }
+
+    /** 跳过去: jump to where the other device stopped; the voice follows if playing. */
+    fun jumpElsewhere() {
+        val e = elsewhere ?: return
+        elsewhere = null
+        dismissedElsewhereKey = null
+        turnedByHand(pager)
+        opened = true
+        val p = e.progress.position
+        pager.show(p.section.toInt(), Target.Sentence(p.sentence.toInt(), "third"))
+        save(p)
+        if (isPlaying) player?.play(p)
     }
 
     val chapterTitle: String?
@@ -1471,12 +1540,14 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         polishWatch.cancel()
         dramaWatch.cancel()
         wantWatch.cancel()
+        syncWatch.cancel()
         if (ImmersivePrefs.quiet) DoNotDisturb.set(context, false)
         flushReadCoverage()
         revisionWarmJob?.cancel()
         revisionWarmJob = null
         tick()
         flush(refreshShelf = true)
+        library.sync.pushIfDirty()
         player?.close()
         setListening(false)
         pager.close()
@@ -1574,6 +1645,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         followFrom = System.currentTimeMillis() + 8000
         chromeShown = false
         dismissCards()
+        if (elsewhere != null) dismissElsewhere()
         player?.let { p ->
             val spot = p.spot
             if (p.state == app.yuyue.speech.Player.State.Paused && spot != null && !isOnScreen(spot)) {

@@ -129,8 +129,22 @@ class PdfModel(private val library: Library, val bookID: String, private val con
     var target by mutableStateOf<Int?>(null)
     private val sentenceCache = mutableMapOf<Int, List<String>>()
     private var saving: Job? = null
+    private var dirty = false
     private var since = System.currentTimeMillis()
     private var lastTurn = System.currentTimeMillis()
+    /** 进度冲突: another device holds a newer page in this PDF (跳过去 / 留在这里). */
+    var elsewhere by mutableStateOf<uniffi.yuyue_core.Progress?>(null)
+        private set
+    private var dismissedElsewhereKey: String? = null
+    private var seenSyncRevision = library.sync.revision.value
+    private val syncWatch = library.scope.launch {
+        library.sync.revision.collect { rev ->
+            if (rev != seenSyncRevision) {
+                seenSyncRevision = rev
+                checkElsewhere()
+            }
+        }
+    }
 
     data class ReadingLine(
         val page: Int,
@@ -173,11 +187,13 @@ class PdfModel(private val library: Library, val bookID: String, private val con
                 else -> t("这个 PDF 读不出来，文件可能坏了")
             }
         }
+        val intent = library.takeIntent(bookID)
         var position = runCatching { core.progress(bookID) }.getOrNull()?.position ?: runCatching { core.latestProgress(bookID) }.getOrNull()?.position
-        (library.takeIntent(bookID) as? Library.OpenIntent.At)?.let { position = it.position }
+        (intent as? Library.OpenIntent.At)?.let { position = it.position }
         page = (position?.sentence?.toInt() ?: 0).coerceIn(0, maxOf(0, pageCount - 1))
+        if (intent == null && pageCount > 0) checkElsewhere()
         player?.onSentence = { spot, durMs, elapsedMs, playing ->
-            if (spot.section != page) { page = spot.section; target = spot.section }
+            if (spot.section != page) { page = spot.section; target = spot.section; dirty = true; save() }
             val lineText = sentences(spot.section).getOrNull(spot.sentence).orEmpty().trim()
             readingLine = if (lineText.isEmpty()) null else ReadingLine(
                 page = spot.section,
@@ -251,6 +267,8 @@ class PdfModel(private val library: Library, val bookID: String, private val con
         tick()
         lastTurn = System.currentTimeMillis()
         page = p
+        dirty = true
+        if (elsewhere != null) dismissElsewhere()
         save()
     }
 
@@ -258,6 +276,27 @@ class PdfModel(private val library: Library, val bookID: String, private val con
         val q = p.coerceIn(0, maxOf(0, pageCount - 1))
         seen(q)
         target = q
+    }
+
+    private fun checkElsewhere() {
+        val latest = runCatching { core.latestProgress(bookID) }.getOrNull()
+        val clamped = latest?.let {
+            val targetPage = it.position.sentence.toInt().coerceIn(0, maxOf(0, pageCount - 1))
+            it.copy(position = Position(0u, targetPage.toUInt()))
+        }
+        elsewhere = app.yuyue.sync.ProgressSync.elsewhere(clamped, Position(0u, page.toUInt()), dismissedElsewhereKey)
+    }
+
+    fun dismissElsewhere() {
+        elsewhere?.let { dismissedElsewhereKey = app.yuyue.sync.ProgressSync.keyOf(it) }
+        elsewhere = null
+    }
+
+    fun jumpElsewhere() {
+        val e = elsewhere ?: return
+        elsewhere = null
+        dismissedElsewhereKey = null
+        go(e.position.sentence.toInt())
     }
 
     val isPlaying: Boolean get() = player?.state == Player.State.Playing || player?.state == Player.State.Loading
@@ -278,7 +317,19 @@ class PdfModel(private val library: Library, val bookID: String, private val con
         saving = library.scope.launch {
             delay(1000)
             saving = null
+            dirty = false
             runCatching { core.saveProgress(bookID, pos) }
+            library.reload()
+        }
+    }
+
+    fun flush() {
+        tick()
+        if (saving != null || dirty) {
+            saving?.cancel()
+            saving = null
+            dirty = false
+            runCatching { core.saveProgress(bookID, Position(0u, page.toUInt())) }
             library.reload()
         }
     }
@@ -294,13 +345,12 @@ class PdfModel(private val library: Library, val bookID: String, private val con
     }
 
     fun close() {
-        tick()
-        saving?.cancel()
-        runCatching { core.saveProgress(bookID, Position(0u, page.toUInt())) }
+        syncWatch.cancel()
+        flush()
+        library.sync.pushIfDirty()
         player?.close()
         if (library.listening == bookID) library.listening = null
         runCatching { renderer?.close(); fd?.close() }
-        library.reload()
     }
 
     companion object {
@@ -321,6 +371,17 @@ fun PdfScreen(library: Library, bookID: String, close: () -> Unit) {
     DisposableEffect(model) {
         VolumeKeys.handler = { forward -> if (!model.isPlaying) { model.go(model.page + if (forward) 1 else -1); true } else false }
         onDispose { VolumeKeys.handler = null; model.close() }
+    }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, model) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                model.flush()
+                library.sync.pushIfDirty()
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
     BackHandler { close() }
     val width = context.resources.displayMetrics.widthPixels
@@ -410,6 +471,21 @@ fun PdfScreen(library: Library, bookID: String, close: () -> Unit) {
             }
         }
         AnimatedVisibility(chrome, enter = fadeIn(app.yuyue.design.YYMotion.quick()), exit = fadeOut(app.yuyue.design.YYMotion.exit())) { Bars(model, close) }
+        val elsewhere = model.elsewhere
+        if (elsewhere != null) {
+            PdfElsewhereCard(
+                progress = elsewhere,
+                herePage = model.page,
+                pageCount = model.pageCount,
+                stay = { model.dismissElsewhere() },
+                jump = { model.jumpElsewhere() },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = if (chrome) 104.dp else 18.dp),
+            )
+        }
     }
     model.player?.let { app.yuyue.reader.PlayerFailure(it) }
     if (model.pageCount == 0) app.yuyue.shelf.BookFailure(model.failure, close)
@@ -515,6 +591,50 @@ private fun Bars(model: PdfModel, close: () -> Unit) {
                 colors = SliderDefaults.colors(thumbColor = YY.tint.fill, activeTrackColor = YY.tint.fill, inactiveTrackColor = YY.c.line),
             )
             if (!model.canListen) Text(t("这台手机的系统读不出 PDF 里的字，Android 15 起才能朗读 PDF"), fontSize = 11.sp, color = YY.c.t3, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp))
+        }
+    }
+}
+
+@Composable
+private fun PdfElsewhereCard(
+    progress: uniffi.yuyue_core.Progress,
+    herePage: Int,
+    pageCount: Int,
+    stay: () -> Unit,
+    jump: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val deviceName = progress.deviceName?.takeIf { it.isNotBlank() } ?: t("另一台设备")
+    val remotePage = progress.position.sentence.toInt().coerceIn(0, maxOf(0, pageCount - 1))
+    val heading = if (remotePage >= herePage) t("%@ 上读到了更后面", deviceName) else t("%@ 上改到了更前面", deviceName)
+    val remoteLabel = t("第 %lld 页", remotePage + 1)
+    val hereLabel = t("第 %lld 页", herePage + 1)
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(YY.c.card, androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(heading, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(app.yuyue.me.ago(progress.at), fontSize = 10.5.sp, color = YY.c.t3, style = YY.tnum)
+        }
+        Row(
+            Modifier.padding(top = 8.dp).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                t("%@%@ · 这台在 %@", "", remoteLabel, hereLabel),
+                fontSize = 10.5.sp,
+                color = YY.c.t3,
+                style = YY.tnum,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            app.yuyue.design.YYButton(t("留在这里"), size = app.yuyue.design.ButtonSize.Small, onClick = stay)
+            app.yuyue.design.YYButton(t("跳过去"), kind = app.yuyue.design.ButtonKind.Main, size = app.yuyue.design.ButtonSize.Small, onClick = jump)
         }
     }
 }

@@ -224,9 +224,22 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
             // Pages closed while the voice reads on: it goes on, with the 播放条 over the tabs.
             if (model.isPlaying) {
                 model.flush(refreshShelf = true)
+                library.sync.pushIfDirty()
                 library.nowPlaying = model
             } else model.close()
         }
+    }
+    // Flush & push reading progress immediately when the screen locks or the user switches apps.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, model) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                model.flush(refreshShelf = true)
+                library.sync.pushIfDirty()
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
     // A downloaded or added font arrived: the open sections load again, now with its @font-face.
     val fonts = WenKai.version + FontShelf.version
@@ -762,7 +775,19 @@ private fun Chrome(
             AnimatedVisibility(flag != null, enter = YYMotion.barIn(false, reduce), exit = YYMotion.barOut(false, reduce)) {
                 lastFlag?.let { f -> NarrationFlagCard(f, letBe = { model.letFlagBe() }, adjust = { model.adjustFlag() }) }
             }
-            val sleep = model.sleepReturn?.takeIf { !popupOpen }
+            val elsewhere = model.elsewhere?.takeIf { !model.searchShown && !popupOpen }
+            var lastElsewhere by remember { mutableStateOf(elsewhere) }
+            if (elsewhere != null) lastElsewhere = elsewhere
+            AnimatedVisibility(elsewhere != null, enter = YYMotion.barIn(false, reduce), exit = YYMotion.barOut(false, reduce)) {
+                lastElsewhere?.let { e ->
+                    ReaderElsewhereCard(
+                        elsewhere = e,
+                        stay = { model.dismissElsewhere() },
+                        jump = { model.jumpElsewhere() },
+                    )
+                }
+            }
+            val sleep = model.sleepReturn?.takeIf { elsewhere == null && !popupOpen }
             var lastSleep by remember { mutableStateOf(sleep) }
             if (sleep != null) lastSleep = sleep
             AnimatedVisibility(sleep != null, enter = YYMotion.barIn(false, reduce), exit = YYMotion.barOut(false, reduce)) {
@@ -2265,6 +2290,78 @@ private fun SleepReturnCard(whenText: String, place: String, paper: YYPaper, haz
         Text(t("%@定时从 %@ 开始，之后睡着了？", whenText, place), fontSize = 12.5.sp, color = paper.ink, style = YY.tnum, modifier = Modifier.weight(1f))
         app.yuyue.design.YYButton(t("回到那里"), kind = app.yuyue.design.ButtonKind.Main, size = app.yuyue.design.ButtonSize.Small) { answer(true) }
         app.yuyue.design.YYButton(t("不用"), size = app.yuyue.design.ButtonSize.Small) { answer(false) }
+    }
+}
+
+/** 进度冲突: another device holds a newer position in this book, matching Apple `ElsewhereCard`. */
+@Composable
+private fun ReaderElsewhereCard(elsewhere: ReaderModel.Elsewhere, stay: () -> Unit, jump: () -> Unit) {
+    val eink = Prefs.isReady && Prefs.bool("eink.on", false)
+    val deviceName = elsewhere.progress.deviceName?.takeIf { it.isNotBlank() } ?: t("另一台设备")
+    val heading = if (elsewhere.progress.fraction >= elsewhere.here) {
+        t("%@ 上读到了更后面", deviceName)
+    } else {
+        t("%@ 上改到了更前面", deviceName)
+    }
+    val latestPct = "${(elsewhere.progress.fraction * 100.0).roundToInt().coerceIn(0, 100)}%"
+    val herePct = "${(elsewhere.here * 100.0).roundToInt().coerceIn(0, 100)}%"
+    val chapter = elsewhere.chapter?.takeIf { it.isNotBlank() }
+    Column(
+        Modifier.padding(bottom = 10.dp).fillMaxWidth()
+            .shadow(if (eink) 0.dp else 14.dp, RoundedCornerShape(16.dp), ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.18f))
+            .clip(RoundedCornerShape(16.dp)).background(YY.c.card).border(0.5.dp, YY.c.line, RoundedCornerShape(16.dp))
+            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.phone, null, tint = YY.c.t2, modifier = Modifier.size(13.dp))
+            Text(heading, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(app.yuyue.me.ago(elsewhere.progress.at), fontSize = 10.5.sp, color = YY.c.t3, style = YY.tnum)
+        }
+        elsewhere.text?.let { quote ->
+            Row(
+                Modifier.padding(top = 9.dp).fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                Box(Modifier.width(2.dp).fillMaxHeight().background(YY.c.line))
+                Text(
+                    quote,
+                    fontSize = 12.5.sp,
+                    lineHeight = 19.sp,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                    color = YY.c.t1,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        chapter?.let { ch ->
+            Text(
+                ch,
+                fontSize = 11.sp,
+                color = YY.c.t3,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 7.dp),
+            )
+        }
+        Box(Modifier.padding(top = 10.dp).fillMaxWidth().height(0.5.dp).background(YY.c.line))
+        Row(
+            Modifier.padding(top = 10.dp).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                t("%@%@ · 这台在 %@", "", latestPct, herePct),
+                fontSize = 10.5.sp,
+                color = YY.c.t3,
+                style = YY.tnum,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            app.yuyue.design.YYButton(t("留在这里"), size = app.yuyue.design.ButtonSize.Small, onClick = stay)
+            app.yuyue.design.YYButton(t("跳过去"), kind = app.yuyue.design.ButtonKind.Main, size = app.yuyue.design.ButtonSize.Small, onClick = jump)
+        }
     }
 }
 

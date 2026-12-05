@@ -65,7 +65,7 @@ object CarListening {
         if (heard != null && heard.detail.summary.id == bookID) return heard.resume()
         player?.stop()
         val detail = runCatching { core.book(bookID) }.getOrNull() ?: return
-        val start = runCatching { core.progress(bookID)?.position }.getOrNull() ?: Position(detail.start, 0u)
+        val start = runCatching { core.latestProgress(bookID)?.position ?: core.progress(bookID)?.position }.getOrNull() ?: Position(detail.start, 0u)
         val p = Player(app, core, detail)
         p.onSentence = { spot, _, _, _ ->
             saving?.cancel()

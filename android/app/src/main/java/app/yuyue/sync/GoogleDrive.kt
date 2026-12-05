@@ -90,6 +90,7 @@ class DriveFolder(private val context: Context) : SyncFolder {
 
     override fun list(): Map<String, String> {
         val out = mutableMapOf<String, String>()
+        val latestMod = mutableMapOf<String, String>()
         ids.clear()
         var page: String? = null
         do {
@@ -98,8 +99,14 @@ class DriveFolder(private val context: Context) : SyncFolder {
             val files = json.optJSONArray("files")
             for (i in 0 until (files?.length() ?: 0)) {
                 val f = files!!.getJSONObject(i)
-                ids[f.getString("name")] = f.getString("id")
-                out[f.getString("name")] = f.optString("md5Checksum").ifEmpty { f.optString("modifiedTime").ifEmpty { f.getString("id") } }
+                val name = f.getString("name")
+                val mod = f.optString("modifiedTime")
+                val prevMod = latestMod[name]
+                if (prevMod == null || mod >= prevMod) {
+                    latestMod[name] = mod
+                    ids[name] = f.getString("id")
+                    out[name] = f.optString("md5Checksum").ifEmpty { mod.ifEmpty { f.getString("id") } }
+                }
             }
             page = json.optString("nextPageToken").ifEmpty { null }
         } while (page != null)

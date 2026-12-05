@@ -785,7 +785,7 @@ private fun ElsewhereCard(player: AudiobookPlayer, e: uniffi.yuyue_core.Progress
         }
         Row(Modifier.padding(top = YY.s(8)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(6))) {
             Text(place, style = YY.font(10.5f), color = YY.c.t3, maxLines = 1, modifier = Modifier.weight(1f))
-            app.yuyue.design.YYButton(t("留在这里"), size = app.yuyue.design.ButtonSize.Small) { player.elsewhere = null }
+            app.yuyue.design.YYButton(t("留在这里"), size = app.yuyue.design.ButtonSize.Small) { player.dismissElsewhere() }
             app.yuyue.design.YYButton(t("跳过去"), kind = app.yuyue.design.ButtonKind.Main, size = app.yuyue.design.ButtonSize.Small) { player.jumpElsewhere() }
         }
     }

@@ -3,7 +3,6 @@ package app.yuyue.sync
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.util.Xml
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,10 +15,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import org.xmlpull.v1.XmlPullParser
+import org.xml.sax.Attributes
+import org.xml.sax.helpers.DefaultHandler
 import uniffi.yuyue_core.ConflictChoice
 import uniffi.yuyue_core.DeviceInfo
 import uniffi.yuyue_core.NoteConflict
@@ -36,6 +39,8 @@ import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.net.UnknownHostException
+import java.util.Locale
+import javax.xml.parsers.SAXParserFactory
 import kotlin.coroutines.coroutineContext
 import okhttp3.Credentials
 import okhttp3.MediaType.Companion.toMediaType
@@ -108,6 +113,11 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     var leftOut by mutableStateOf(Prefs.string(LEFT_OUT).split(',').filter { it.isNotEmpty() }.toSet())
         private set
     private var running: Job? = null
+    private var pendingSync = false
+    private var pendingForce = false
+    private val _revision = MutableStateFlow(0L)
+    /** Incremented whenever a sync applies remote changes so open readers can react immediately. */
+    val revision: StateFlow<Long> = _revision.asStateFlow()
 
     init {
         loadDevices()
@@ -191,14 +201,18 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         Prefs.set(USER, normalized.user)
         Prefs.set(FOLDER, normalized.folder)
         Keys.write(PASSWORD, normalized.password)
-        if (targetChanged) {
-            running?.cancel()
-            running = null
-            resetRemoteCache()
+        withContext(Dispatchers.Main) {
+            if (targetChanged) {
+                running?.cancel()
+                running = null
+                pendingSync = false
+                pendingForce = false
+                resetRemoteCache()
+            }
+            Prefs.set(METHOD, "webdav")
+            method = "webdav"
+            startSync(force = true)
         }
-        Prefs.set(METHOD, "webdav")
-        method = "webdav"
-        now()
     }
 
     /** Checks the S3 bucket can be listed and written, then keeps it and syncs. */
@@ -230,14 +244,18 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         Prefs.set(S3_ADDRESSING, s3AddressingKey(normalized.addressing))
         Prefs.set(S3_USER_AGENT, normalized.userAgent)
         Keys.write(S3_SECRET_ACCESS_KEY, normalized.secretAccessKey)
-        if (targetChanged) {
-            running?.cancel()
-            running = null
-            resetRemoteCache()
+        withContext(Dispatchers.Main) {
+            if (targetChanged) {
+                running?.cancel()
+                running = null
+                pendingSync = false
+                pendingForce = false
+                resetRemoteCache()
+            }
+            Prefs.set(METHOD, "s3")
+            method = "s3"
+            startSync(force = true)
         }
-        Prefs.set(METHOD, "s3")
-        method = "s3"
-        now()
     }
 
     /** Google Drive, once the phone's account has allowed it: checks it can be listed, then
@@ -246,14 +264,19 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         val folder = DriveFolder(context)
         folder.prepare()
         folder.list()
-        driveEmail = folder.email()
-        Prefs.set(DriveAuth.EMAIL, driveEmail ?: "")
-        running?.cancel()
-        running = null
-        resetRemoteCache()
-        Prefs.set(METHOD, "drive")
-        method = "drive"
-        now()
+        val email = folder.email()
+        Prefs.set(DriveAuth.EMAIL, email ?: "")
+        withContext(Dispatchers.Main) {
+            driveEmail = email
+            running?.cancel()
+            running = null
+            pendingSync = false
+            pendingForce = false
+            resetRemoteCache()
+            Prefs.set(METHOD, "drive")
+            method = "drive"
+            startSync(force = true)
+        }
     }
 
     private fun resetRemoteCache() {
@@ -274,20 +297,58 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     fun stop() {
         running?.cancel()
         running = null
+        pendingSync = false
+        pendingForce = false
         Prefs.set(METHOD, "none")
         method = "none"
         state = State.Idle
     }
 
-    /** Exchanges changes now, unless an exchange is already under way. */
-    fun now() {
-        if (running != null) return
+    /** Exchanges changes now, queueing one follow-up round if an exchange is already under way.
+     *  When [force] is true (e.g. user tapped 立即同步), peer sync logs are re-read regardless of
+     *  cached remote ETag/modified tags. */
+    fun now(force: Boolean = false) {
+        library.scope.launch {
+            startSync(force)
+        }
+    }
+
+    /** Pulls peer changes when returning to the app; throttled unless local changes are waiting. */
+    fun onForeground() {
+        if (!on) return
+        library.scope.launch {
+            if (running != null) return@launch
+            val last = lastSynced ?: 0L
+            if (System.currentTimeMillis() - last >= FOREGROUND_MIN_INTERVAL_MS) {
+                startSync(force = false)
+            } else {
+                val dirty = withContext(Dispatchers.IO) { hasPendingLocalChanges() }
+                if (dirty) startSync(force = false)
+            }
+        }
+    }
+
+    /** Uploads local changes immediately when leaving a book or backgrounding the app. */
+    fun pushIfDirty() {
+        if (!on) return
+        library.scope.launch {
+            val dirty = withContext(Dispatchers.IO) { hasPendingLocalChanges() }
+            if (dirty) startSync(force = false)
+        }
+    }
+
+    private fun startSync(force: Boolean) {
+        if (running != null) {
+            pendingSync = true
+            if (force) pendingForce = true
+            return
+        }
         val folder = folder() ?: return
         state = State.Syncing
         running = library.scope.launch {
             try {
                 var applied = withContext(Dispatchers.IO) {
-                    var n = exchange(folder)
+                    var n = exchange(folder, force = force)
                     n += exchangePodcastFiles(folder, includeClips = syncsFiles && onWifi())
                     n += exchangeCompanionCaches(folder)
                     n
@@ -301,6 +362,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
                 if (applied > 0) {
                     library.reload()
                     library.recordings.adopt()
+                    _revision.value += 1
                 }
             } catch (e: CancellationException) {
                 state = State.Idle
@@ -310,14 +372,29 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             loadDevices()
             loadConflicts()
             running = null
+            if (pendingSync && on) {
+                val nextForce = pendingForce
+                pendingSync = false
+                pendingForce = false
+                startSync(nextForce)
+            } else {
+                pendingSync = false
+                pendingForce = false
+            }
         }
     }
 
-    /** Syncs every few minutes while the app is open. */
+    private fun currentVersionKey(): String =
+        core.syncVersion() + "|" + leftOut.sorted().joinToString(",")
+
+    private fun hasPendingLocalChanges(): Boolean =
+        runCatching { Prefs.string(WRITTEN) != currentVersionKey() }.getOrDefault(false)
+
+    /** Syncs every few minutes while the app is open (the initial sync runs via [onForeground]). */
     suspend fun keepUp() {
         while (true) {
-            now()
             delay(5 * 60 * 1000L)
+            onForeground()
         }
     }
 
@@ -329,7 +406,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
 
     /** Reads every other device's file that changed since last time, then writes this device's
      *  own when it knows something new. Returns how many values changed here. */
-    private suspend fun exchange(folder: SyncFolder): Int {
+    private suspend fun exchange(folder: SyncFolder, force: Boolean = false): Int {
         folder.prepare()
         val mine = core.deviceId() + SUFFIX
         val files = folder.list()
@@ -337,18 +414,27 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         val before = Prefs.string(LEFT_OUT_DONE, "\u0000").takeIf { it != "\u0000" }?.split(',')?.filter { it.isNotEmpty() }?.toSet()
         // A part on again: what was passed over in files already read is only in them, so read them all.
         val reread = before != null && !leftOut.containsAll(before)
-        val seen = if (reread) mutableMapOf() else JSONObject(Prefs.string(SEEN, "{}")).let { j -> j.keys().asSequence().associateWith { j.getString(it) }.toMutableMap() }
+        val seen = if (reread) {
+            mutableMapOf()
+        } else {
+            runCatching {
+                JSONObject(Prefs.string(SEEN, "{}")).let { j ->
+                    j.keys().asSequence().associateWith { j.getString(it) }.toMutableMap()
+                }
+            }.getOrDefault(mutableMapOf())
+        }
         var applied = 0
         for ((name, tag) in files) {
-            if (!name.endsWith(SUFFIX) || name == mine || seen[name] == tag) continue
+            if (!name.endsWith(SUFFIX) || name == mine) continue
+            if (!force && isReliableTag(tag) && seen[name] == tag) continue
             coroutineContext.ensureActive()
-            applied += core.importChangesExcept(String(folder.read(name)), parts).toInt()
-            seen[name] = tag
+            applied += core.importChangesExcept(String(folder.read(name), Charsets.UTF_8), parts).toInt()
+            if (isReliableTag(tag)) seen[name] = tag else seen.remove(name)
         }
         Prefs.set(SEEN, JSONObject(seen as Map<*, *>).toString())
-        val version = core.syncVersion() + "|" + leftOut.sorted().joinToString(",")
+        val version = currentVersionKey()
         if (files[mine] == null || Prefs.string(WRITTEN) != version) {
-            folder.write(mine, core.exportChangesExcept("{}", parts).toByteArray())
+            folder.write(mine, core.exportChangesExcept("{}", parts).toByteArray(Charsets.UTF_8))
             Prefs.set(WRITTEN, version)
         }
         Prefs.set(LEFT_OUT_DONE, leftOut.sorted().joinToString(","))
@@ -534,6 +620,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
 
     companion object {
         private const val SUFFIX = ".yuyue-sync.json"
+        private const val FOREGROUND_MIN_INTERVAL_MS = 10_000L
         private const val METHOD = "sync.method"
         private const val LAST = "sync.last.ms"
         private const val URL_KEY = "sync.webdav.url"
@@ -553,6 +640,17 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         private const val LEFT_OUT_DONE = "sync.leftOut.done"
         private const val SEEN = "sync.seen"
         private const val WRITTEN = "sync.written"
+
+        /** Whether a remote listing tag carries enough change-detection metadata to cache-skip
+         *  peer sync logs. For `etag|modified|length` tags (WebDAV / S3), content length alone can
+         *  stay identical across fixed-width progress updates, so at least etag or modified time
+         *  must be present. */
+        internal fun isReliableTag(tag: String): Boolean {
+            if (tag.isBlank()) return false
+            if ('|' !in tag) return true
+            val parts = tag.split('|')
+            return parts.getOrNull(0)?.isNotBlank() == true || parts.getOrNull(1)?.isNotBlank() == true
+        }
 
         fun s3AddressingKey(addressing: S3Addressing): String = when (addressing) {
             S3Addressing.AUTO -> "auto"
@@ -640,7 +738,7 @@ class WebDAVFolder(private val account: Sync.WebDAVAccount) : SyncFolder {
             .toRequestBody("application/xml".toMediaType())
         val dirUrl = dir
         val r = request(dirUrl, "PROPFIND", body).newBuilder().header("Depth", "1").build()
-        val basePath = normalizePath(runCatching { URI(dirUrl).path ?: "" }.getOrDefault(""))
+        val basePath = resolvedPath(dirUrl)
         return send(r).use { parse(it.body!!.byteStream(), basePath) }
     }
 
@@ -670,54 +768,94 @@ class WebDAVFolder(private val account: Sync.WebDAVAccount) : SyncFolder {
         return normalizePath(decoded)
     }
 
-    /** The file names and tags in a PROPFIND answer. */
-    private fun parse(input: java.io.InputStream, basePath: String): Map<String, String> {
+    /** The file names and tags in a PROPFIND answer. Buffers per `<propstat>` so a trailing
+     *  404 `<propstat>` for unsupported properties never wipes values from a 200 `<propstat>`. */
+    internal fun parse(input: java.io.InputStream, basePath: String): Map<String, String> {
         val out = mutableMapOf<String, String>()
-        val p = Xml.newPullParser()
-        p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
-        p.setInput(input, null)
-        var href = ""
-        var tag = ""
-        var modified = ""
-        var length = ""
-        var isCollection = false
-        var text = StringBuilder()
-        while (p.next() != XmlPullParser.END_DOCUMENT) {
-            when (p.eventType) {
-                XmlPullParser.START_TAG -> {
-                    text = StringBuilder()
-                    when (p.name) {
-                        "response" -> {
-                            href = ""
-                            tag = ""
-                            modified = ""
-                            length = ""
-                            isCollection = false
-                        }
-                        "collection" -> isCollection = true
+        val factory = SAXParserFactory.newInstance().apply {
+            isNamespaceAware = true
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+        }
+        factory.newSAXParser().parse(input, object : DefaultHandler() {
+            private var href = ""
+            private var tag = ""
+            private var modified = ""
+            private var length = ""
+            private var isCollection = false
+
+            private var inPropstat = false
+            private var propTag = ""
+            private var propModified = ""
+            private var propLength = ""
+            private var propCollection = false
+            private var propStatus = ""
+
+            private var text = StringBuilder()
+
+            private fun local(localName: String?, qName: String?): String {
+                val raw = if (!localName.isNullOrEmpty()) localName else (qName ?: "").substringAfter(':')
+                return raw.lowercase(Locale.ROOT)
+            }
+
+            override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes?) {
+                text = StringBuilder()
+                when (local(localName, qName)) {
+                    "response" -> {
+                        href = ""
+                        tag = ""
+                        modified = ""
+                        length = ""
+                        isCollection = false
                     }
+                    "propstat" -> {
+                        inPropstat = true
+                        propTag = ""
+                        propModified = ""
+                        propLength = ""
+                        propCollection = false
+                        propStatus = ""
+                    }
+                    "collection" -> if (inPropstat) propCollection = true else isCollection = true
                 }
-                XmlPullParser.TEXT -> text.append(p.text)
-                XmlPullParser.END_TAG -> {
-                    val v = text.toString().trim()
-                    when (p.name) {
-                        "href" -> href = v
-                        "getetag" -> tag = v
-                        "getlastmodified" -> modified = v
-                        "getcontentlength" -> length = v
-                        "response" -> {
-                            if (!isCollection && href.isNotEmpty() && !href.endsWith("/")) {
-                                val itemPath = resolvedPath(href)
-                                if (itemPath != basePath) {
-                                    val file = itemPath.substringAfterLast('/')
-                                    if (file.isNotEmpty()) out[file] = "$tag|$modified|$length"
-                                }
+            }
+
+            override fun characters(ch: CharArray, start: Int, length: Int) {
+                text.append(ch, start, length)
+            }
+
+            override fun endElement(uri: String?, localName: String?, qName: String?) {
+                val v = text.toString().trim()
+                when (local(localName, qName)) {
+                    "href" -> if (v.isNotEmpty()) href = v
+                    "getetag" -> if (v.isNotEmpty()) { if (inPropstat) propTag = v else tag = v }
+                    "getlastmodified" -> if (v.isNotEmpty()) { if (inPropstat) propModified = v else modified = v }
+                    "getcontentlength" -> if (v.isNotEmpty()) { if (inPropstat) propLength = v else length = v }
+                    "status" -> if (inPropstat && v.isNotEmpty()) propStatus = v
+                    "propstat" -> {
+                        val statusCode = propStatus.split(' ').getOrNull(1)?.toIntOrNull()
+                        val ok = statusCode == null || statusCode in 200..299
+                        if (ok) {
+                            if (propTag.isNotEmpty()) tag = propTag
+                            if (propModified.isNotEmpty()) modified = propModified
+                            if (propLength.isNotEmpty()) length = propLength
+                            if (propCollection) isCollection = true
+                        }
+                        inPropstat = false
+                    }
+                    "response" -> {
+                        if (!isCollection && href.isNotEmpty() && !href.endsWith("/")) {
+                            val itemPath = resolvedPath(href)
+                            if (itemPath != basePath) {
+                                val file = itemPath.substringAfterLast('/')
+                                if (file.isNotEmpty()) out[file] = "$tag|$modified|$length"
                             }
                         }
                     }
                 }
             }
-        }
+        })
         return out
     }
 

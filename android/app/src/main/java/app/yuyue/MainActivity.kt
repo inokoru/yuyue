@@ -507,12 +507,17 @@ fun Root(library: Library) {
     }
 
     LaunchedEffect(Unit) { library.sync.keepUp() }
-    // Books put in the watched folder come in whenever 语阅 comes to the front.
+    // Books put in the watched folder come in whenever 语阅 comes to the front; sync pulls on
+    // foreground and pushes local edits immediately on background.
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     androidx.compose.runtime.DisposableEffect(lifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, e ->
-            if (e == androidx.lifecycle.Lifecycle.Event.ON_START) library.scope.launch { library.watched.scan(library) }
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_START) {
+                library.scope.launch { library.watched.scan(library) }
+                library.sync.onForeground()
+            }
             if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) app.yuyue.update.Updates.launchPendingConfirmIfAny(context)
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) library.sync.pushIfDirty()
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }

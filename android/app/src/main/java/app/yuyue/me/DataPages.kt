@@ -141,7 +141,7 @@ fun SyncPage(sync: Sync) {
                     on = sync.method == "s3" && sync.on, chevron = true) { editingS3 = true }
             }
         }
-        YYNote(driveProblem ?: t("在其他设备上选择同一种方式即可跨设备同步；Google Drive 数据存放于应用专属目录。"), if (driveProblem != null) YY.c.danger else YY.c.t3)
+        YYNote(driveProblem ?: t("在其他设备上选择同一种方式即可同步；每台设备会各自生成一份同步文件并自动合并，Google Drive 存放于应用专属目录。"), if (driveProblem != null) YY.c.danger else YY.c.t3)
         YYLabel(t("同步内容"))
         YYGroup {
             row { DetailSwitch(t("进度和书签"), null, sync.includes(SyncPart.READING)) { sync.include(SyncPart.READING, it) } }
@@ -165,6 +165,14 @@ fun SyncPage(sync: Sync) {
 private fun StatusCard(sync: Sync) {
     val failed = sync.state is Sync.State.Failed
     val tint = YY.tint
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(sync.on, sync.lastSynced, sync.devices) {
+        nowMs = System.currentTimeMillis()
+        while (true) {
+            kotlinx.coroutines.delay(30_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
     Column(
         Modifier.padding(top = YY.s(12)).fillMaxWidth().background(YY.c.card, RoundedCornerShape(YY.s(16))).border(0.5.dp, YY.c.line, RoundedCornerShape(YY.s(16)))
             .padding(start = YY.s(14), end = YY.s(14), top = YY.s(14), bottom = YY.s(if (sync.devices.isEmpty()) 14 else 2)),
@@ -200,23 +208,48 @@ private fun StatusCard(sync: Sync) {
                 Text(
                     (sync.state as? Sync.State.Failed)?.message
                         ?: if (!sync.on) t("选择下方任一方式，跨设备同步进度、笔记与设置")
-                        else listOfNotNull(sync.lastSynced?.let { ago(it) }, when (sync.method) { "drive" -> "Google Drive"; "s3" -> "S3"; else -> "WebDAV" }).joinToString(" · "),
-                    style = YY.font(10f), color = YY.c.t3, maxLines = 2,
+                        else listOfNotNull(sync.lastSynced?.let { ago(it, nowMs) }, when (sync.method) { "drive" -> "Google Drive"; "s3" -> "S3"; else -> "WebDAV" }).joinToString(" · "),
+                    style = YY.font(10f, tnum = true), color = YY.c.t3, maxLines = 2,
                 )
             }
-            if (sync.on) YYButton(t("立即同步"), ButtonKind.Plain, ButtonSize.Small, enabled = sync.state != Sync.State.Syncing) { sync.now() }
+            if (sync.on) YYButton(t("立即同步"), ButtonKind.Plain, ButtonSize.Small, enabled = sync.state != Sync.State.Syncing) { sync.now(force = true) }
         }
         if (sync.devices.isNotEmpty()) Column(Modifier.padding(top = YY.s(12))) {
             for (d in sync.devices) {
                 Box(Modifier.fillMaxWidth().height(0.5.dp).background(YY.c.line))
-                Row(Modifier.fillMaxWidth().height(YY.s(34)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(9))) {
-                    Icon(when (d.platform.lowercase()) { "mac", "macos" -> Icons.laptop; "ios", "iphone", "ipad" -> Icons.iphone; else -> Icons.phone }, null, tint = YY.c.t2, modifier = Modifier.size(YY.s(14)))
+                val book = d.lastBook?.let { sync.bookSummary(it) }
+                val percent = d.lastFraction?.let { " ${kotlin.math.round(it * 100.0).toInt()}%" } ?: ""
+                val readingLine = book?.let { "${it.title}$percent" }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = YY.s(36)).padding(vertical = YY.s(6)),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(YY.s(9)),
+                ) {
+                    Icon(
+                        when (d.platform.lowercase()) {
+                            "mac", "macos", "windows" -> Icons.laptop
+                            "ios", "iphone", "ipad", "ipados" -> Icons.iphone
+                            else -> Icons.phone
+                        },
+                        null,
+                        tint = YY.c.t2,
+                        modifier = Modifier.size(YY.s(14)),
+                    )
                     val label = if (d.thisDevice) {
                         if (d.name.isEmpty() || d.name.equals("Android", ignoreCase = true) || d.name.startsWith("sdk_", ignoreCase = true)) t("这台 %@", t("手机"))
                         else t("%@ · 本机", d.name)
                     } else d.name.ifEmpty { t("设备") }
-                    Text(label, style = YY.font(11f), color = YY.c.t1, maxLines = 1, modifier = Modifier.weight(1f))
-                    Text(if (d.thisDevice) t("刚刚") else d.lastAt?.let { ago(it) } ?: t("还没同步过"), style = YY.font(10f), color = YY.c.t3)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YY.s(1))) {
+                        Text(label, style = YY.font(11f), color = YY.c.t1, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        if (readingLine != null) {
+                            Text(readingLine, style = YY.font(9.5f, tnum = true), color = YY.c.t3, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        }
+                    }
+                    Text(
+                        d.lastAt?.let { ago(it, nowMs) } ?: t("暂无阅读记录"),
+                        style = YY.font(10f, tnum = true),
+                        color = YY.c.t3,
+                    )
                 }
             }
         }
@@ -244,8 +277,8 @@ private fun MethodRow(icon: androidx.compose.ui.graphics.vector.ImageVector, tit
 }
 
 /** "刚刚" · "5 分钟前" · "3 小时前" · "10 月 2 日". */
-fun ago(ms: Long): String {
-    val s = (System.currentTimeMillis() - ms) / 1000
+fun ago(ms: Long, nowMs: Long = System.currentTimeMillis()): String {
+    val s = (nowMs - ms) / 1000
     return when {
         s < 60 -> t("刚刚")
         s < 3600 -> t("%lld 分钟前", s / 60)

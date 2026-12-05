@@ -90,11 +90,20 @@ class AudiobookPlayer(private val context: Context, private val library: Library
         private set
     /** 进度冲突: another device is further on (跳过去 / 留在这里). */
     var elsewhere by mutableStateOf<uniffi.yuyue_core.Progress?>(null)
+    private var dismissedElsewhereKey: String? = null
+    private var progressDirty = false
+
+    /** 留在这里: dismiss the remote progress prompt until that device listens further. */
+    fun dismissElsewhere() {
+        elsewhere?.let { dismissedElsewhereKey = app.yuyue.sync.ProgressSync.keyOf(it) }
+        elsewhere = null
+    }
 
     /** 跳过去: on to where the other device is. */
     fun jumpElsewhere() {
         val e = elsewhere ?: return
         elsewhere = null
+        dismissedElsewhereKey = null
         seekTo(seconds(e.position))
     }
 
@@ -272,14 +281,23 @@ class AudiobookPlayer(private val context: Context, private val library: Library
         }
     }
 
+    private var seenSyncRevision = library.sync.revision.value
+    private val syncWatch = library.scope.launch {
+        library.sync.revision.collect { rev ->
+            if (rev != seenSyncRevision && !closed) {
+                seenSyncRevision = rev
+                checkElsewhere()
+            }
+        }
+    }
+
     init {
         recording?.let { r ->
             val mine = runCatching { core.progress(bookID) }.getOrNull()
             val latest = runCatching { core.latestProgress(bookID) }.getOrNull()
             val p = mine ?: latest
             if (p != null) time = seconds(p.position)
-            // 进度冲突: another device listened on later, half a minute or more from here.
-            if (mine != null && latest != null && !latest.thisDevice && latest.at > mine.at && kotlin.math.abs(seconds(latest.position) - time) >= 30) elsewhere = latest
+            checkElsewhere()
             val metadata = bookMetadata()
             exo.setMediaItems(r.files.mapIndexed { i, f ->
                 val chapterTitle = title(chapter(starts.getOrElse(i) { 0.0 }))
@@ -764,6 +782,12 @@ class AudiobookPlayer(private val context: Context, private val library: Library
         }
     }
 
+    private fun checkElsewhere() {
+        val latest = runCatching { core.latestProgress(bookID) }.getOrNull()
+        val remote = app.yuyue.sync.ProgressSync.elsewhere(latest, position(time), dismissedElsewhereKey)
+        elsewhere = remote?.takeIf { kotlin.math.abs(seconds(it.position) - time) >= 30 }
+    }
+
     fun skip(by: Double) = seekTo(time + by)
 
     fun seekTo(t: Double) {
@@ -772,6 +796,8 @@ class AudiobookPlayer(private val context: Context, private val library: Library
         stopFilling()
         time = t.coerceIn(0.0, maxOf(0.0, total - 0.1))
         pausedAt = 0
+        progressDirty = true
+        if (elsewhere != null) dismissElsewhere()
         seekExo(time)
         if (wasFilling && isPlaying) exo.play()
         save(now = !isPlaying)
@@ -835,11 +861,13 @@ class AudiobookPlayer(private val context: Context, private val library: Library
         if (isPlaying) {
             exo.pause()
             stopped()
-        } else {
+        } else if (progressDirty || unsavedSaving > 0) {
             save(now = true)
         }
         stopFilling()
         arrivals.cancel()
+        syncWatch.cancel()
+        library.sync.pushIfDirty()
         shake?.stop()
         runCatching { dynamics?.release(); eq?.release(); boost?.release() }
         closed = true
@@ -943,6 +971,7 @@ class AudiobookPlayer(private val context: Context, private val library: Library
     private fun save(now: Boolean = false) {
         if (recording == null) return
         savedAt = System.currentTimeMillis()
+        progressDirty = false
         if (unsavedSaving > 0) {
             runCatching { core.audiobookAddSaved(bookID, unsavedSaving) }
             unsavedSaving = 0.0
