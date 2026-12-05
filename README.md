@@ -173,6 +173,30 @@ Windows 单元测试：`dotnet test windows/Yuyue.Tests/Yuyue.Tests.csproj -c Re
 
 </details>
 
+## 投喂
+
+语阅永久免费、开源、无广告。如果它正好陪你读完了几本好书，欢迎随缘打赏，请我吃点 token。
+
+<details>
+<summary>查看收款码（微信 / 支付宝）</summary>
+
+<br />
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="assets/qr-wechat.png" width="160" height="160" alt="微信收款码" /><br />
+      微信
+    </td>
+    <td align="center">
+      <img src="assets/qr-alipay.png" width="160" height="160" alt="支付宝收款码" /><br />
+      支付宝
+    </td>
+  </tr>
+</table>
+
+</details>
+
 ## 许可
 
 语阅以 [GPL-3.0](LICENSE) 发布，第三方组件和模型的许可见 [NOTICE](NOTICE)。
