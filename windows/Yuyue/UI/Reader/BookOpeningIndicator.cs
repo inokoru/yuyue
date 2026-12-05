@@ -21,8 +21,8 @@ internal sealed class BookOpeningIndicator : Grid
 
     private readonly Image _sheet;
     private readonly TranslateTransform _offset = new();
-    private readonly DispatcherTimer _delay = new() { Interval = TimeSpan.FromMilliseconds(180) };
-    private readonly DispatcherTimer _frames = new() { Interval = TimeSpan.FromMilliseconds(FrameMilliseconds) };
+    private readonly DispatcherTimer _delay = new() { Interval = System.TimeSpan.FromMilliseconds(180) };
+    private readonly DispatcherTimer _frames = new() { Interval = System.TimeSpan.FromMilliseconds(FrameMilliseconds) };
     private readonly Stopwatch _elapsed = new();
     private bool _reduceMotion;
 
@@ -74,7 +74,7 @@ internal sealed class BookOpeningIndicator : Grid
         DrawFrame(0);
         Visibility = Visibility.Visible;
         _elapsed.Restart();
-        _frames.Interval = TimeSpan.FromMilliseconds(_reduceMotion ? 6000 : FrameMilliseconds);
+        _frames.Interval = System.TimeSpan.FromMilliseconds(_reduceMotion ? 6000 : FrameMilliseconds);
         _frames.Start();
     }
 
