@@ -59,7 +59,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         var title: String {
             switch self {
             case .edge: String(localized: "微软 Edge")
-            case .free: String(localized: "在线自然语音")
+            case .free: String(localized: "百度在线语音")
             case .volcengine: String(localized: "火山引擎（豆包）")
             case .xiaomi: String(localized: "小米 MiMo")
             case .siliconflow: String(localized: "硅基流动")
@@ -85,7 +85,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         var tabTitle: String {
             switch self {
             case .edge: "Edge"
-            case .free: String(localized: "在线语音")
+            case .free: String(localized: "百度语音")
             case .volcengine: String(localized: "火山豆包")
             case .xiaomi: String(localized: "小米 MiMo")
             case .siliconflow: String(localized: "硅基流动")
@@ -112,7 +112,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         var aliases: String {
             switch self {
             case .edge: "edge microsoft bing 微软 晓晓 云希 云健 免key 免费 在线 朗读"
-            case .free: "free keyless sherpa kokoro melotts 免key 免费 在线"
+            case .free: "baidu 百度 fanyi 翻译 free keyless 免key 免费 在线"
             case .volcengine: "volcengine doubao bytedance 火山 豆包 字节 灿灿"
             case .xiaomi: "xiaomi mimo 小米 小爱 冰糖 茉莉"
             case .siliconflow: "siliconflow 硅基 cosyvoice indextts fish"
@@ -253,7 +253,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         var help: String {
             switch self {
             case .edge: String(localized: "免注册免填 Key，直连微软 Edge 自然神经语音（晓晓、云希、Ava 等），已朗读句子自动缓存在本机。")
-            case .free: String(localized: "0 MB 免下载、免注册免填 Key，直连公共语音接口，已朗读句子自动缓存在本机。")
+            case .free: String(localized: "0 MB 免下载、免注册免填 Key，直连百度翻译公共语音接口，已朗读句子自动缓存在本机。")
             case .volcengine: String(localized: "火山引擎语音技术控制台创建应用后，按「AppID|AccessToken」填入（竖线分隔），支持豆包灿灿 2.0 等自然声线。")
             case .xiaomi: String(localized: "platform.xiaomimimo.com 控制台新建 API Key，当前限时免费，支持自然语言语气控制。")
             case .siliconflow: String(localized: "cloud.siliconflow.cn › API 密钥新建。内置 CosyVoice2 音色并支持你在控制台克隆的声音。")
@@ -1827,7 +1827,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         }
     }
 
-    /// 免 Key 在线自然语音：支持自定免密兼容网关，默认直连与当前所选音色严格对应的公共 MP3 语音接口，
+    /// 百度在线语音：支持自定免密兼容网关，默认直连百度翻译公共 MP3 语音接口，
     /// 不跨线路、不跨模型静默换声，连不上时直接向上报错告知用户。
     static func fetchFreeOnline(text: String, voiceID: String, language: String) async throws -> (Data, String) {
         let customBase = (UserDefaults.standard.string(forKey: Provider.free.urlName) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1902,28 +1902,13 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
     }
 
     private enum FreeRoute {
-        case youdaoZh, baiduZh, youdaoEnUk, baiduEnUs, baiduEnUk
+        case baiduZh, baiduEnUs, baiduEnUk
     }
 
     private static func freeRouteURL(_ route: FreeRoute, text: String) -> URL? {
         var comps = URLComponents()
         comps.scheme = "https"
         switch route {
-        case .youdaoZh:
-            comps.host = "dict.youdao.com"
-            comps.path = "/dictvoice"
-            comps.queryItems = [
-                URLQueryItem(name: "le", value: "zh"),
-                URLQueryItem(name: "audio", value: text),
-            ]
-        case .youdaoEnUk:
-            comps.host = "dict.youdao.com"
-            comps.path = "/dictvoice"
-            comps.queryItems = [
-                URLQueryItem(name: "le", value: "en"),
-                URLQueryItem(name: "type", value: "1"),
-                URLQueryItem(name: "audio", value: text),
-            ]
         case .baiduZh:
             comps.host = "fanyi.baidu.com"
             comps.path = "/gettts"

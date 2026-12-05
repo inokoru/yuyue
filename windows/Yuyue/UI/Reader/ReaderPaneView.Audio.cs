@@ -1235,7 +1235,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 hintGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 hintGrid.Children.Add(new TextBlock
                 {
-                    Text = L10n.T("当前仅启用系统自带合成音，可一键恢复免 Key 在线自然语音"),
+                    Text = L10n.T("当前仅启用系统自带合成音，可一键恢复免 Key 在线语音"),
                     FontSize = 11.5,
                     Foreground = ThemeHelper.Brush(p.T2),
                     TextWrapping = TextWrapping.Wrap,

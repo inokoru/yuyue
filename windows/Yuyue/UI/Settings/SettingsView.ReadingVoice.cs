@@ -765,7 +765,7 @@ public sealed partial class SettingsView
             string fullName = CloudVoiceService.FreeBuiltinVoices
                 .FirstOrDefault(v => string.Equals(v.Id, freeId, StringComparison.OrdinalIgnoreCase)).Name;
             string defName = !string.IsNullOrEmpty(fullName) ? fullName.Split(" · ")[0] : freeId;
-            return ($"{L10n.T("自动")} · {defName}（{L10n.T("在线自然语音")}）", null, "wave", defFree, "cloud.free");
+            return ($"{L10n.T("自动")} · {defName}（{L10n.T("百度在线语音")}）", null, "wave", defFree, "cloud.free");
         }
         if (_library.CloudVoices.IsConfigured(CloudTtsProvider.Edge))
         {
@@ -1029,7 +1029,7 @@ public sealed partial class SettingsView
                 _library.Secrets.Set("tts.free.dismissed", "");
                 _library.SavePrefs();
                 BroadcastVoiceWithoutSelfRefresh();
-                ShowSettingsSavedToast("已恢复微软 Edge 与在线自然语音");
+                ShowSettingsSavedToast("已恢复微软 Edge 与百度在线语音");
                 RenderActivePage();
             };
             headRightActs.Children.Add(restoreFreeBtn);
@@ -1591,7 +1591,7 @@ public sealed partial class SettingsView
     private static string VoiceProviderSearchAliases(CloudTtsProvider p) => p switch
     {
         CloudTtsProvider.Edge => "microsoft 微软 edge 晓晓 云希 免费 免key",
-        CloudTtsProvider.Free => "free 在线 免费 公共 免key",
+        CloudTtsProvider.Free => "baidu 百度 fanyi 翻译 free 在线 免费 公共 免key",
         CloudTtsProvider.Volcengine => "volcengine doubao 豆包 火山 字节 bytedance",
         CloudTtsProvider.Xiaomi => "xiaomi mimo 小米 限时免费",
         CloudTtsProvider.SiliconFlow => "siliconflow 硅基 cosyvoice",

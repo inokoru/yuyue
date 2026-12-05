@@ -116,7 +116,7 @@ struct VoiceCatalogSections: View {
                 switch recommended {
                 case .unsupported:
                     YYGroup {
-                        Text("这台设备带不动离线语音，可使用云端「在线自然语音（免 Key）」")
+                        Text("这台设备带不动离线语音，可使用云端「百度在线语音（免 Key）」")
                             .font(YYUI.font(10.5))
                             .foregroundStyle(YYColor.t3)
                             .padding(.vertical, YYUI.s(10))
@@ -263,7 +263,7 @@ struct VoiceCatalogSections: View {
                     }
                     Text(phase == .idle
                         ? String(localized: "点此下载 · 跨端自然朗读，断网可用")
-                        : String(localized: "下载期间可先选下方「在线自然语音」立刻听"))
+                        : String(localized: "下载期间可先选下方「百度在线语音」立刻听"))
                         .font(YYUI.font(10.5)).foregroundStyle(YYColor.t3)
                 }
                 Spacer()

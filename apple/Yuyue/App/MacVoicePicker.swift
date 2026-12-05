@@ -84,7 +84,7 @@ struct ListeningPage: View {
                 .settingsAnchor(.listeningAddSource)
             }
             .settingsAnchor(.listeningSources, card: true)
-            SettingsNote(String(localized: "下载「语阅离线语音（Kokoro）」可跨端断网畅听，也可直接使用系统自带语音或免 Key 的「在线自然语音」。"))
+            SettingsNote(String(localized: "下载「语阅离线语音（Kokoro）」可跨端断网畅听，也可直接使用系统自带语音或免 Key 的「百度在线语音」。"))
             SettingsHeading(String(localized: "语速"), note: String(localized: "读书窗口里调的也是这一个"))
             FlatCard {
                 HStack(spacing: 8) {
@@ -2077,7 +2077,7 @@ struct ListeningVoiceCard: View {
         guard let c = v as? CloudVoice else { return String(localized: "免费 · 不联网") }
         switch c.provider {
         case .edge: return String(localized: "免 Key 免费 · 微软 Edge 神经语音")
-        case .free: return String(localized: "免 Key 免费 · 语阅在线自然语音")
+        case .free: return String(localized: "免 Key 免费 · 百度在线语音")
         case .volcengine: return String(localized: "按字符计费 · 走你的火山引擎")
         case .fish: return String(localized: "按字符计费 · 走你的 Fish Audio")
         case .xiaomi: return String(localized: "限时免费 · 小米开放平台")

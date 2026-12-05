@@ -403,7 +403,7 @@ extension CloudVoice.Provider {
     var account: String {
         switch self {
         case .edge: String(localized: "免 Key · 微软 Edge 神经语音")
-        case .free: String(localized: "免 Key · 零配置在线语音")
+        case .free: String(localized: "免 Key · 百度翻译在线语音")
         case .volcengine: String(localized: "火山引擎豆包语音")
         case .fish: "Fish Audio"
         case .xiaomi: String(localized: "小米开放平台")
@@ -448,9 +448,9 @@ extension CloudVoice.Provider {
              String(localized: "免注册免填 Key，直连微软 Edge 神经语音（晓晓、云希、云健、Ava 等），已朗读句子缓存在本机"),
              URL(string: "https://www.microsoft.com/edge")!)
         case .free:
-            (String(localized: "了解在线自然语音"),
-             String(localized: "内置免 Key 公共直连语音线路，无需注册或填写 Key，已朗读句子缓存在本机"),
-             URL(string: "https://dict.youdao.com")!)
+            (String(localized: "了解百度在线语音"),
+             String(localized: "免注册免填 Key，直连百度翻译公共语音接口，已朗读句子缓存在本机"),
+             URL(string: "https://fanyi.baidu.com")!)
         case .volcengine:
             (String(localized: "获取火山引擎 AppID 与 Token"),
              String(localized: "console.volcengine.com › 豆包语音 › 语音合成大模型，复制 AppID 与 Access Token"),
@@ -541,7 +541,7 @@ extension CloudVoice.Provider {
                 .flatMap { $0.isEmpty ? nil : (URL(string: $0)?.host() ?? $0) } ?? "speech.platform.bing.com"
         case .free:
             (UserDefaults.standard.string(forKey: urlName)?.trimmingCharacters(in: .whitespacesAndNewlines))
-                .flatMap { $0.isEmpty ? nil : (URL(string: $0)?.host() ?? $0) } ?? "dict.youdao.com / fanyi.baidu.com"
+                .flatMap { $0.isEmpty ? nil : (URL(string: $0)?.host() ?? $0) } ?? "fanyi.baidu.com"
         case .volcengine: "openspeech.bytedance.com"
         case .fish: "api.fish.audio"
         case .xiaomi: "api.xiaomimimo.com"

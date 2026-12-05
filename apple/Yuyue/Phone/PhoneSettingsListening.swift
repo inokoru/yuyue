@@ -41,7 +41,7 @@ struct PhoneListening: View {
                 }
                 .buttonStyle(.plain)
             }
-            YYNote(String(localized: "下载「语阅离线语音（Kokoro）」可断网畅听，也可直接使用设备「系统语音」或免 Key 的「在线自然语音」。"))
+            YYNote(String(localized: "下载「语阅离线语音（Kokoro）」可断网畅听，也可直接使用设备「系统语音」或免 Key 的「百度在线语音」。"))
             PhoneSettingsHeading(String(localized: "语速"))
             YYGroup {
                 HStack(spacing: YYUI.s(8)) {
@@ -184,7 +184,7 @@ struct PhoneListening: View {
             }
             switch KokoroDownload.shared.phase {
             case .downloading(let frac):
-                return String(localized: "正在下载 \(Int((frac * 100).rounded()))% · 下载期间可先听在线自然语音")
+                return String(localized: "正在下载 \(Int((frac * 100).rounded()))% · 下载期间可先听百度在线语音")
             case .failed:
                 return String(localized: "下载中断 · 点进去继续下载（支持断点续传）")
             default:

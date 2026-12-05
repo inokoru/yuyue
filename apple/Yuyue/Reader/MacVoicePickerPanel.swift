@@ -311,7 +311,7 @@ struct MacVoicePickerPanel: View {
                 .padding(.horizontal, 4)
                 .padding(.vertical, 2)
         case (.recommended, .unsupported?):
-            Text("这台设备带不动离线语音，可使用在线自然语音（免 Key）")
+            Text("这台设备带不动离线语音，可使用百度在线语音（免 Key）")
                 .font(.yy(size: 11))
                 .foregroundStyle(YYColor.t3)
                 .padding(.horizontal, 8)

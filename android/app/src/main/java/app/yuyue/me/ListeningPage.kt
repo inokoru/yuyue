@@ -175,7 +175,7 @@ private val CloudVoice.Provider.blurb: String
 private val CloudVoice.Provider.keyPage: String
     get() = when (this) {
         CloudVoice.Provider.Edge -> "https://www.microsoft.com/edge"
-        CloudVoice.Provider.Free -> "https://modelscope.cn/studios/k2-fsa/text-to-speech"
+        CloudVoice.Provider.Free -> "https://fanyi.baidu.com"
         CloudVoice.Provider.Volcengine -> "https://console.volcengine.com/speech/app"
         CloudVoice.Provider.Fish -> "https://fish.audio/app/api-keys/"
         CloudVoice.Provider.Xiaomi -> "https://platform.xiaomimimo.com"
@@ -488,7 +488,7 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
                 }
             }
         }
-        YYNote(t("下载「语阅离线语音（Kokoro）」可断网畅听，也可直接使用手机「系统语音」或免 Key 的「在线自然语音」。"))
+        YYNote(t("下载「语阅离线语音（Kokoro）」可断网畅听，也可直接使用手机「系统语音」或免 Key 的「百度在线语音」。"))
         YYLabel(t("语速"))
         YYGroup {
             row {
@@ -701,7 +701,7 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
             }
             if (id == NEURAL) {
                 if (app.yuyue.speech.KokoroModel.deviceUnsupported) {
-                    Text(t("这台设备内存不足，可使用「在线自然语音（免 Key）」"), style = YY.font(10.5f), color = YY.c.t3, modifier = Modifier.padding(bottom = YY.s(6)))
+                    Text(t("这台设备内存不足，可使用「百度在线语音（免 Key）」"), style = YY.font(10.5f), color = YY.c.t3, modifier = Modifier.padding(bottom = YY.s(6)))
                 } else if (!app.yuyue.speech.KokoroModel.installed(lib.dataDir)) {
                     Box(Modifier.padding(bottom = YY.s(8))) {
                         app.yuyue.reader.PrepareBetterVoiceRow(lib.core, lib.dataDir, book.tag)

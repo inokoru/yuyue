@@ -91,7 +91,7 @@ class CloudVoice(
         val title: String
             get() = when (this) {
                 Edge -> t("微软 Edge")
-                Free -> t("在线自然语音")
+                Free -> t("百度在线语音")
                 Volcengine -> t("火山引擎（豆包）")
                 Fish -> "Fish Audio"
                 Xiaomi -> t("小米 MiMo")
@@ -112,7 +112,7 @@ class CloudVoice(
         val aliases: String
             get() = when (this) {
                 Edge -> "edge microsoft bing 微软 晓晓 云希 云健 免key 免费 在线 朗读"
-                Free -> "free online 免key 免费 在线 自然 语音 kokoro melotts"
+                Free -> "baidu 百度 fanyi 翻译 free online 免key 免费 在线 语音"
                 Volcengine -> "volcengine 火山 豆包 字节 doubao seedtts"
                 Fish -> "fish audio fishspeech openaudio s1 s2 s3 drama 克隆"
                 Xiaomi -> "xiaomi mimo 小米 小爱 冰糖 茉莉"
@@ -211,7 +211,7 @@ class CloudVoice(
         val help: String
             get() = when (this) {
                 Edge -> t("免注册免填 Key，直连微软 Edge 自然神经语音（晓晓、云希、Ava 等），已朗读句子自动缓存在本机。")
-                Free -> t("0 MB 免下载、免注册免填 Key，直连公共语音接口，已朗读句子自动缓存在本机。")
+                Free -> t("0 MB 免下载、免注册免填 Key，直连百度翻译公共语音接口，已朗读句子自动缓存在本机。")
                 Volcengine -> t("火山引擎控制台 › 豆包语音 › 语音合成大模型，获取 AppID 与 Access Token。")
                 Fish -> t("fish.audio › API Keys 新建密钥，默认使用最新 S3 Pro 引擎（可切 Drama 3 / S2.1 Pro 等），自动拉取自建音色、社区声音库与最新模型。")
                 Xiaomi -> t("platform.xiaomimimo.com 控制台新建 API Key，当前限时免费，支持自然语言语气控制。")
@@ -236,7 +236,7 @@ class CloudVoice(
     }
 
     override val id = "cloud.${provider.key}.$voiceID"
-    override val qualityName: String get() = if (provider == Provider.Free) t("免 Key 在线") else provider.title
+    override val qualityName: String get() = provider.title
     override val isOffline: Boolean get() = provider.isLocal
     override fun speaks(tag: String) = language?.let { SpokenLanguage.matches(it, tag) } ?: true
 
@@ -1275,7 +1275,7 @@ class CloudVoice(
                     return combined to sniffExt(combined, "mp3")
                 }
             }
-            throw Failure(t("在线自然语音当前连不上，可重试，或改用本机离线/系统声音"))
+            throw Failure(t("百度在线语音当前连不上，可重试，或改用本机离线/系统声音"))
         }
 
         private fun splitFreeChunks(text: String, maxChars: Int): List<String> {

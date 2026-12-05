@@ -84288,6 +84288,262 @@
           }
         }
       }
+    },
+    "0 MB 免下载、免注册免填 Key，直连百度翻译公共语音接口，已朗读句子自动缓存在本机。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "0 MB download, no sign-up or API key required. Connects directly to Baidu Translate’s public voice endpoint; spoken sentences are cached locally."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "0 MB 免下載、免註冊免填 Key，直連百度翻譯公共語音介面，已朗讀句子自動快取在本機。"
+          }
+        }
+      }
+    },
+    "下好后将自动启用「%@」· 下载期间可先听百度在线语音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Will switch to “%@” once downloaded · Listen with Baidu Online Voice meanwhile"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下好後將自動啟用「%@」· 下載期間可先聽百度線上語音"
+          }
+        }
+      }
+    },
+    "下载「语阅离线语音（Kokoro）」可断网畅听，也可直接使用设备「系统语音」或免 Key 的「百度在线语音」。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download Yuyue Offline Voices (Kokoro) to listen offline, or use your device’s System Voices or keyless Baidu Online Voice."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載「語閱離線語音（Kokoro）」可斷網暢聽，也可直接使用裝置「系統語音」或免 Key 的「百度線上語音」。"
+          }
+        }
+      }
+    },
+    "下载「语阅离线语音（Kokoro）」可跨端断网畅听，也可直接使用系统自带语音或免 Key 的「百度在线语音」。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download Yuyue Offline Voices (Kokoro) to listen offline across devices, or use built-in System Voices or keyless Baidu Online Voice."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載「語閱離線語音（Kokoro）」可跨端斷網暢聽，也可直接使用系統內建語音或免 Key 的「百度線上語音」。"
+          }
+        }
+      }
+    },
+    "下载完成后永久免联网朗读 · 期间可先听百度在线语音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read offline forever once downloaded · Listen with Baidu Online Voice meanwhile"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載完成後永久免連網朗讀 · 期間可先聽百度線上語音"
+          }
+        }
+      }
+    },
+    "下载期间可先选下方「百度在线语音」立刻听" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Baidu Online Voice below to listen right away while downloading"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載期間可先選下方「百度線上語音」立刻聽"
+          }
+        }
+      }
+    },
+    "了解百度在线语音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "About Baidu Online Voice"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "了解百度線上語音"
+          }
+        }
+      }
+    },
+    "先用「百度在线语音（免 Key）」即刻开听" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listen right away with Baidu Online Voice (no key)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先用「百度線上語音（免 Key）」即刻開聽"
+          }
+        }
+      }
+    },
+    "免 Key · 百度翻译在线语音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No key · Baidu Translate online voice"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "免 Key · 百度翻譯線上語音"
+          }
+        }
+      }
+    },
+    "免 Key 免费 · 百度在线语音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Free, no key · Baidu Online Voice"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "免 Key 免費 · 百度線上語音"
+          }
+        }
+      }
+    },
+    "免注册免填 Key，直连百度翻译公共语音接口，已朗读句子缓存在本机" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No sign-up or API key required. Connects directly to Baidu Translate’s public voice endpoint; spoken sentences are cached locally."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "免註冊免填 Key，直連百度翻譯公共語音介面，已朗讀句子快取在本機"
+          }
+        }
+      }
+    },
+    "正在下载 %lld%% · 下载期间可先听百度在线语音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downloading %lld%% · Listen with Baidu Online Voice meanwhile"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下載 %lld%% · 下載期間可先聽百度線上語音"
+          }
+        }
+      }
+    },
+    "百度在线语音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Baidu Online Voice"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "百度線上語音"
+          }
+        }
+      }
+    },
+    "百度语音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Baidu"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "百度語音"
+          }
+        }
+      }
+    },
+    "这台设备带不动离线语音，可使用云端「百度在线语音（免 Key）」" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This device cannot run offline voices; use Baidu Online Voice (no key) instead"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台裝置跑不動離線語音，可使用雲端「百度線上語音（免 Key）」"
+          }
+        }
+      }
+    },
+    "这台设备带不动离线语音，可使用百度在线语音（免 Key）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This device cannot run offline voices; use Baidu Online Voice (no key) instead"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台裝置跑不動離線語音，可使用百度線上語音（免 Key）"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
