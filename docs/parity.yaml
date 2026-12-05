@@ -70,7 +70,6 @@ features:
           - conformance:01-import-and-dedup
           - rust:yuyue-core/src/book_archive.rs::imports_nested_books_from_zip_with_normal_deduplication
           - windows:Yuyue.Tests/ConformanceTests.cs::ConformanceTests
-          - windows:Yuyue.Tests/CoreServicesTests.cs::RustCore_ImportMarkAndSoundLibraryZip_SmokeTest
           - windows:Yuyue.Tests/WaveDParityTests.cs::PdfInfoReader_SanitizesJunkMetadataAndDetectsLanguage
           - midscene:01-empty-shelf-and-import.yaml
 
@@ -434,7 +433,6 @@ features:
           - rust:yuyue-core/src/playback.rs::step_mode_control_semantics_match_spec
           - conformance:08-sentence-step-playback
           - reader:ink.spec.ts
-          - windows:Yuyue.Tests/SpeechAndDramaTests.cs::AudioPlayer_StepBySentenceModeDelegatesToCoreStateMachine
           - windows:Yuyue.Tests/ConformanceTests.cs::ConformanceTests
 
   - id: listening.sleep_timer
@@ -698,7 +696,7 @@ features:
         tests:
           - reader:marks.spec.ts
           - conformance:03-marks-search-and-delete-undo
-          - windows:Yuyue.Tests/CoreServicesTests.cs::RustCore_ImportMarkAndSoundLibraryZip_SmokeTest
+          - windows:Yuyue.Tests/ConformanceTests.cs::ConformanceTests
           - midscene:03-highlight-thought-and-export.yaml
 
   - id: notes.export
@@ -961,7 +959,7 @@ features:
         status: done
         tests:
           - conformance:07-review-stats-undo-and-rules
-          - windows:Yuyue.Tests/ParityGapClosureTests.cs::LibraryService_FacadeClosesAllCoreShelfReviewAndDramaGaps
+          - windows:Yuyue.Tests/ConformanceTests.cs::ConformanceTests
 
   - id: shelf.reading_stats
     title: 阅读统计与年度热力图（day_times）
@@ -987,7 +985,7 @@ features:
         status: done
         tests:
           - conformance:07-review-stats-undo-and-rules
-          - windows:Yuyue.Tests/ParityGapClosureTests.cs::ReadingHeatmapBuilder_AlignsWeeksOnMondayAndComputesStreaks
+          - windows:Yuyue.Tests/CoreServicesTests.cs::ReadingHeatmapBuilder_AlignsWeeksOnMondayAndComputesStreaks
 
   - id: shelf.record_only_and_purge
     title: 只留记录（删文件保笔记）、标记读完与定时清理已删文件
@@ -1013,7 +1011,7 @@ features:
         status: done
         tests:
           - conformance:07-review-stats-undo-and-rules
-          - windows:Yuyue.Tests/ParityGapClosureTests.cs::LibraryService_FacadeClosesAllCoreShelfReviewAndDramaGaps
+          - windows:Yuyue.Tests/ConformanceTests.cs::ConformanceTests
 
   - id: shelf.undo_subitems
     title: 书签、合集、我的纸与生词删除撤销（restore_*）
@@ -1040,7 +1038,7 @@ features:
         status: done
         tests:
           - conformance:07-review-stats-undo-and-rules
-          - windows:Yuyue.Tests/ParityGapClosureTests.cs::LibraryService_FacadeClosesAllCoreShelfReviewAndDramaGaps
+          - windows:Yuyue.Tests/ConformanceTests.cs::ConformanceTests
 
   - id: listening.separate_progress
     title: 听读书对齐时间轴跨设备同步（save_listening）
@@ -1062,5 +1060,5 @@ features:
       windows:
         status: done
         tests:
+          - rust:yuyue-core/src/listening.rs::made_on_one_device_used_on_another
           - windows:Yuyue.Tests/AlignerTests.cs::AlignerTests
-          - windows:Yuyue.Tests/ParityGapClosureTests.cs::LibraryService_FacadeClosesAllCoreShelfReviewAndDramaGaps
