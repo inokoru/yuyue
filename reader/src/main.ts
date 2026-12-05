@@ -596,7 +596,6 @@ function boot(): void {
   });
   // Lay out once now: it starts the web-font loads and lets early API calls work.
   measure();
-  lastGeometry = JSON.stringify(geometry());
 
   window.addEventListener('resize', () => requestRelayout(0));
   window.addEventListener('scroll', onScroll, { passive: true });
@@ -618,18 +617,7 @@ function boot(): void {
     true,
   );
 
-  fontsReady().then(() => {
-    const stayStart = pinnedToStart && isAtStart();
-    const anchor = stayStart ? null : anchorNow();
-    measure();
-    if (stayStart) {
-      if (L.mode() === 'paginated') L.scrollToPage(0, false);
-      else window.scrollTo(0, continuous.start());
-      lastAnchor = null;
-    } else {
-      L.restoreAnchor(anchor);
-      lastAnchor = anchor;
-    }
+  const finish = (): void => {
     settled = { x: window.pageXOffset, y: window.pageYOffset };
     postedPage = L.currentPage();
     ink.refresh();
@@ -644,8 +632,29 @@ function boot(): void {
       if (document.visibilityState === 'hidden') cancelDwellTimer();
       else scheduleDwellConfirm(layoutGeneration);
     });
-    const fonts = (document as unknown as { fonts?: EventTarget }).fonts;
-    if (fonts && fonts.addEventListener) fonts.addEventListener('loadingdone', () => requestRelayout(0, true));
+    document.fonts?.addEventListener('loadingdone', () => requestRelayout(0, true));
+  };
+
+  // measure() forced layout, so any fonts it uses are already loaded or marked as loading.
+  // With system fonts the first geometry is final and can be sent to the host immediately.
+  if (document.fonts?.status !== 'loading') {
+    finish();
+    return;
+  }
+
+  fontsReady().then(() => {
+    const stayStart = pinnedToStart && isAtStart();
+    const anchor = stayStart ? null : anchorNow();
+    measure();
+    if (stayStart) {
+      if (L.mode() === 'paginated') L.scrollToPage(0, false);
+      else window.scrollTo(0, continuous.start());
+      lastAnchor = null;
+    } else {
+      L.restoreAnchor(anchor);
+      lastAnchor = anchor;
+    }
+    finish();
   });
 }
 

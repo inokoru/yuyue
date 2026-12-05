@@ -618,6 +618,8 @@ public sealed partial class ReaderPaneView
                             UpdateTtsBarVisuals();
                         }
 
+                        if (navigation == _sectionNavigation && host == _pager.Current) _bookOpening.Stop();
+
                         if (_autoListenOnReady)
                         {
                             _autoListenOnReady = false;

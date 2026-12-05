@@ -14,8 +14,15 @@ struct ReaderScreen: View {
     @State private var reimporting = false
     #endif
 
+    private var isOpeningBook: Bool {
+        if let model { return model.detail != nil && model.isOpening }
+        if pdf != nil || audio != nil { return false }
+        let format = library.books.first(where: { $0.id == bookID })?.format
+        return format != .pdf && format != .audio
+    }
+
     var body: some View {
-        Group {
+        ZStack {
             if let model {
                 if model.detail == nil {
                     // Nothing to read: don't keep a window whose title bar only says 读书.
@@ -64,6 +71,12 @@ struct ReaderScreen: View {
                 #endif
             } else {
                 YYColor.bg.ignoresSafeArea()
+            }
+        }
+        .overlay {
+            if isOpeningBook {
+                BookOpeningIndicator(eink: model?.einkOn ?? EInk.on)
+                    .allowsHitTesting(false)
             }
         }
         #if os(macOS)

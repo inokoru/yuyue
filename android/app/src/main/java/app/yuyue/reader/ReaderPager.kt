@@ -142,7 +142,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             if (field == v) return
             field = v
             setBackgroundColor(v)
-            if (curtainWatchdog != null) loadingCurtain.setBackgroundColor(v)
+            loadingCurtain.setBackgroundColor(v)
             (slots + spare).forEach { it.setBackground(v) }
             invalidateCurlCache()
             updatePullCueColors()
@@ -367,14 +367,9 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         bringChildToFront(loadingCurtain)
         bringChildToFront(pullCue)
         curtainWatchdog = scope.launch {
-            delay(1500)
-            if (firstPageReady) {
-                hideLoadingCurtain()
-            } else {
-                // Let Chromium paint through the fallback while the book keeps indicating progress.
-                curtainWatchdog = null
-                loadingCurtain.setBackgroundColor(Color.TRANSPARENT)
-            }
+            // Give the first document's WebView startup time. Later jumps keep the short fallback.
+            delay(if (firstPageReady) 1500L else 6000L)
+            hideLoadingCurtain()
         }
     }
 

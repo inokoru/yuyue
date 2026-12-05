@@ -89,6 +89,10 @@
       <Link>Assets\Shared\wifi-page.html</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="..\..\shared\book-opening.png">
+      <Link>Assets\Shared\book-opening.png</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="..\..\CHANGELOG.md" Condition="Exists('..\..\CHANGELOG.md')">
       <Link>Assets\Shared\CHANGELOG.md</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

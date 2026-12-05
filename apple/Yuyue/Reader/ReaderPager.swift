@@ -14,6 +14,7 @@ protocol ReaderPagerDelegate: AnyObject {
     func pager(_ pager: ReaderPager, contextAt message: ReaderMessage)
     /// The visible page changed, or the section was laid out again.
     func pagerMoved(_ pager: ReaderPager)
+    func pager(_ pager: ReaderPager, failedOpening message: String)
     /// The reader started turning pages themselves (a swipe, a key).
     func pagerTurnedByHand(_ pager: ReaderPager)
     func pager(_ pager: ReaderPager, tapped message: ReaderMessage)
@@ -108,9 +109,20 @@ final class ReaderPager: PlatformView {
         wasArmed ? amount >= threshold - pullHysteresis : amount >= threshold
     }
 
-    private let messages = MessageProxy()
-    private var schemeHandler: SchemeHandler!
-    private var configuration: WKWebViewConfiguration!
+    private struct PageResources {
+        let schemeHandler = SchemeHandler()
+        let messages = MessageProxy()
+        let configuration: WKWebViewConfiguration
+
+        init() {
+            configuration = .reader(schemeHandler: schemeHandler, messages: messages)
+        }
+    }
+
+    private let configuration: WKWebViewConfiguration
+    #if os(iOS)
+    private var warmedPage: SectionPage?
+    #endif
     /// Loaded sections in reading order: the current one and its neighbours.
     private var slots: [SectionPage] = []
     private(set) var current: SectionPage? {
@@ -246,16 +258,24 @@ final class ReaderPager: PlatformView {
     private var curlSnapshotVersion = 0
 
     init(core: YuyueCore, bookID: String, mode: LayoutMode, background: PlatformColor) {
+        #if os(iOS)
+        let resources = Self.prewarmed?.resources ?? PageResources()
+        warmedPage = Self.prewarmed?.page
+        Self.prewarmed = nil
+        Self.didPrepareWebKit = true
+        #else
+        let resources = PageResources()
+        #endif
+        configuration = resources.configuration
         self.core = core
         self.bookID = bookID
         self.mode = mode
         self.background = background
         super.init(frame: .zero)
-        messages.receiver = self
-        schemeHandler = SchemeHandler(core: core, bookID: bookID) { [weak self] in
+        resources.messages.receiver = self
+        resources.schemeHandler.bind(core: core, bookID: bookID) { [weak self] in
             self?.geometry() ?? PageGeometry(paging: .snap, margin: 24, top: 56, bottom: 88, columns: 1, reducedMotion: false)
         }
-        configuration = .reader(schemeHandler: schemeHandler, messages: messages)
         #if os(iOS)
         outer.isPagingEnabled = true
         outer.showsHorizontalScrollIndicator = false
@@ -293,20 +313,21 @@ final class ReaderPager: PlatformView {
     required init?(coder: NSCoder) { fatalError() }
 
     #if os(iOS)
-    private static var webKitPrewarmed = false
-    private static var warmWebView: WKWebView?
+    private static var didPrepareWebKit = false
+    private static var prewarmed: (resources: PageResources, page: SectionPage)?
 
-    /// Spawns WebKit's shared XPC WebContent process shortly after app launch while idle,
-    /// eliminating the 250–400 ms cold-process delay when opening the first book.
+    /// Prepares the first reader page while the shelf is idle. The same WebView and its
+    /// nonpersistent data store are handed to the first book instead of starting another view.
     static func prewarmWebKitIfNeeded() {
-        guard !webKitPrewarmed else { return }
-        webKitPrewarmed = true
-        let wv = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
-        wv.loadHTMLString("<!doctype html><meta charset=utf-8>", baseURL: nil)
-        warmWebView = wv
+        guard !didPrepareWebKit else { return }
+        didPrepareWebKit = true
+        let resources = PageResources()
+        let page = SectionPage(configuration: resources.configuration, background: .clear)
+        prewarmed = (resources, page)
+        page.webView.loadHTMLString("<!doctype html><meta charset=utf-8>", baseURL: nil)
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(4))
-            warmWebView = nil
+            prewarmed = nil
         }
     }
     #endif
@@ -489,12 +510,15 @@ final class ReaderPager: PlatformView {
             #endif
             return page
         }
-        let page = SectionPage(configuration: configuration, background: background)
         #if os(iOS)
+        let page = warmedPage ?? SectionPage(configuration: configuration, background: background)
+        warmedPage = nil
+        page.setBackground(background)
         page.webView.scrollView.delegate = self
         configure(page.webView.scrollView)
         outer.addSubview(page.webView)
         #else
+        let page = SectionPage(configuration: configuration, background: background)
         page.webView.onKey = { [weak self] event in self?.key(event) ?? false }
         page.webView.onScrollWheel = { [weak self] event in self?.handleScrollWheel(event) }
         page.webView.menuItems = { [weak self] in self?.menuItems?() ?? [] }
@@ -504,6 +528,10 @@ final class ReaderPager: PlatformView {
         page.webView.autoresizingMask = [.width, .height]
         addSubview(page.webView, positioned: .below, relativeTo: curlView)
         #endif
+        page.onLoadFailure = { [weak self] page, message in
+            guard let self, page === current else { return }
+            delegate?.pager(self, failedOpening: message)
+        }
         return page
     }
 

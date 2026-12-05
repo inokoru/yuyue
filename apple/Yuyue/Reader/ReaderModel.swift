@@ -12,6 +12,7 @@ import AppKit
 @Observable
 final class ReaderModel {
     let bookID: String
+    private(set) var isOpening = true
     private(set) var detail: BookDetail? {
         didSet {
             cachedTocChapters = nil
@@ -1361,6 +1362,7 @@ final class ReaderModel {
 extension ReaderModel: ReaderPagerDelegate {
     func pagerMoved(_ pager: ReaderPager) {
         guard let current = pager.current, let layout = current.layout else { return }
+        if isOpening, current.isReady { isOpening = false }
         if section != current.section {
             flushReadCoverage()
             tick()
@@ -1391,6 +1393,12 @@ extension ReaderModel: ReaderPagerDelegate {
                 sentence = Int(position.sentence)
             }
         }
+    }
+
+    func pager(_ pager: ReaderPager, failedOpening message: String) {
+        guard isOpening else { return }
+        isOpening = false
+        failure = message
     }
 
     func pager(_ pager: ReaderPager, visibleSpans spans: [TextSpan], section: UInt32) {

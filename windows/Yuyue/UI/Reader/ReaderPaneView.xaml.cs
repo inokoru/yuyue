@@ -127,6 +127,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private uint _accumListenSec;
     private DispatcherTimer? _alertTimer;
     private Action? _alertAction;
+    private readonly BookOpeningIndicator _bookOpening = new();
     private readonly PageTurnOverlay _pageTurnOverlay = new();
     private long _pageTurnToken;
     private long _overlayTurnLoopOwnerToken;
@@ -251,9 +252,11 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         InitAudioPlayer();
         _pager = new ReaderPagerHost(WebViewSlotHost, _library, _bookId, BuildGeometry);
         _pager.MessageReceived += OnReaderMessage;
+        _pager.CurrentNavigationFailed += _bookOpening.Stop;
         _pager.DecorateSectionBeforeReadyAsync = DecorateSectionHostAsync;
         int webSlotIndex = BookStage.Children.IndexOf(WebViewSlotHost);
         BookStage.Children.Insert(webSlotIndex >= 0 ? webSlotIndex + 1 : 1, _pageTurnOverlay);
+        BookStage.Children.Insert(BookStage.Children.IndexOf(_pageTurnOverlay) + 1, _bookOpening);
         _pageTurnOverlay.ShouldHoldDestinationOnComplete = () =>
             _overlayTurnLoopActive
             && _overlayTurnLoopOwnerToken == _pageTurnToken
@@ -328,6 +331,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         _initializing = true;
         try
         {
+            _bookOpening.Start(_library.Prefs.GlobalEinkMode || PaperAppearance.Resolve(_library, _settings).Preset == Paper.Eink);
             await _pager.InitializeAsync();
             if (_disposed) return;
             LoadSection(_currentSection);
@@ -341,6 +345,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         catch (Exception ex)
         {
             if (_disposed) return;
+            _bookOpening.Stop();
             App.AppendCrashLog(
                 _library.DataDir,
                 "READER_INIT",
@@ -556,6 +561,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         ThemeHelper.ApplyControlThemeResources(RootGrid.Resources, pDark, _library.Prefs.Tint);
         RootGrid.Background = ThemeHelper.Brush(tabStripBg);
         MainWorkspaceBorder.Background = ThemeHelper.Brush(bg);
+        _bookOpening.Background = MainWorkspaceBorder.Background;
         MainWorkspaceBorder.BorderBrush = ThemeHelper.Brush(line);
         TopBar.Background = new SolidColorBrush(Colors.Transparent);
         TopBar.BorderBrush = ThemeHelper.Brush(line);
@@ -2532,6 +2538,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     {
         if (_disposed) return;
         _timeTracker.Stop();
+        _bookOpening.Stop();
         _alertTimer?.Stop();
         _companionUndoTimer?.Stop();
         try { _translateCts?.Cancel(); _translateCts?.Dispose(); } catch { }

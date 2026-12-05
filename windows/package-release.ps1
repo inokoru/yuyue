@@ -131,6 +131,7 @@ $requiredFiles = @(
     "Assets\L10n\en.json",
     "Assets\Dict\ecdict.tsv",
     "Assets\Shared\wifi-page.html",
+    "Assets\Shared\book-opening.png",
     "Assets\Shared\CHANGELOG.md"
 )
 $missing = @()

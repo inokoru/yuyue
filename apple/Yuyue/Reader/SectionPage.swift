@@ -198,7 +198,7 @@ private final class MenuAction: NSObject {
 #endif
 
 /// One section of the book, shown by the pager.
-final class SectionPage {
+final class SectionPage: NSObject, WKNavigationDelegate {
     enum Target: Equatable {
         case start, end
         case page(Int)
@@ -214,6 +214,7 @@ final class SectionPage {
     }
 
     let webView: ReaderWebView
+    private var navigation: WKNavigation?
     private(set) var section: UInt32?
     private(set) var layout: SectionLayout?
     /// The page showing, as far as native knows.
@@ -231,9 +232,12 @@ final class SectionPage {
     private(set) var layoutGeneration = 0
     /// Called when a newly loaded section has been laid out and positioned.
     var onReady: ((SectionPage) -> Void)?
+    var onLoadFailure: ((SectionPage, String) -> Void)?
 
     init(configuration: WKWebViewConfiguration, background: PlatformColor) {
         webView = ReaderWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 600), configuration: configuration)
+        super.init()
+        webView.navigationDelegate = self
         #if os(iOS)
         webView.isOpaque = false
         webView.backgroundColor = background
@@ -276,7 +280,7 @@ final class SectionPage {
         // The query is for telling documents apart only; the scheme handler serves by path.
         let raw = "\(SchemeHandler.origin)/book/\(bookID)/s/\(section).html?g=\(generation)"
         if let url = URL(string: raw) {
-            webView.load(URLRequest(url: url))
+            navigation = webView.load(URLRequest(url: url))
         }
     }
 
@@ -288,16 +292,48 @@ final class SectionPage {
         settling = false
         settled = false
         target = nil
+        navigation = nil
         webView.stopLoading()
     }
 
     /// Whether a message comes from the document this page loaded last. Until the next one
     /// takes its place, the one before can still be sending messages about another section.
     func sentByCurrentDocument(_ frame: WKFrameInfo) -> Bool {
-        guard frame.isMainFrame, let url = frame.request.url,
-              let g = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "g" })?.value
+        frame.isMainFrame && isCurrentDocument(frame.request.url)
+    }
+
+    private func isCurrentDocument(_ url: URL?) -> Bool {
+        guard let url, let g = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "g" })?.value
         else { return false }
         return g == String(generation)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        reportFailure(navigation: navigation, error: error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        reportFailure(navigation: navigation, error: error)
+    }
+
+    private func reportFailure(navigation: WKNavigation?, error: any Error) {
+        guard let navigation, navigation === self.navigation,
+              (error as? URLError)?.code != .cancelled else { return }
+        onLoadFailure?(self, error.localizedDescription)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        if response.isForMainFrame,
+           let http = response.response as? HTTPURLResponse, http.statusCode >= 400,
+           isCurrentDocument(http.url) {
+            onLoadFailure?(self, String(localized: "这本书读不出来，文件可能坏了"))
+        }
+        return .allow
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard section != nil else { return }
+        onLoadFailure?(self, String(localized: "这本书打不开"))
     }
 
     /// Takes the pages a `ready` or `layout` message describes, as the message arrives: a `page`
@@ -385,14 +421,10 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
     /// `reader/dist`, copied into the app as a folder.
     private static let bundle = Bundle.main.resourceURL!.appending(path: "dist", directoryHint: .isDirectory)
 
-    private let core: YuyueCore
-    private let bookID: String
-    var geometry: () -> PageGeometry
+    private var book: (core: YuyueCore, id: String, geometry: () -> PageGeometry)?
 
-    init(core: YuyueCore, bookID: String, geometry: @escaping () -> PageGeometry) {
-        self.core = core
-        self.bookID = bookID
-        self.geometry = geometry
+    func bind(core: YuyueCore, bookID: String, geometry: @escaping () -> PageGeometry) {
+        book = (core, bookID, geometry)
     }
 
     private static var appAssetCache: [String: Data] = [:]
@@ -414,6 +446,7 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
             }
             return respond(task, url, data: data, mime: name.hasSuffix(".css") ? "text/css" : "text/javascript", cacheable: true)
         }
+        guard let (core, bookID, geometry) = book else { return respond(task, url, status: 404) }
         switch core.serve(path: path, geometry: geometry()) {
         case .html(let body):
             var html = body

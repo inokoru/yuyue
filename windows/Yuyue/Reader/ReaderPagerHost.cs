@@ -72,6 +72,7 @@ public sealed class ReaderPagerHost : IDisposable
     public Func<ReaderWebViewHost, uint, Task>? DecorateSectionBeforeReadyAsync { get; set; }
 
     public event Action<ReaderMessage>? MessageReceived;
+    public event Action? CurrentNavigationFailed;
 
     public ReaderPagerHost(Grid container, LibraryService library, string bookId, Func<PageGeometry> geometryProvider)
     {
@@ -107,6 +108,12 @@ public sealed class ReaderPagerHost : IDisposable
         var host = new ReaderWebViewHost(wv, _library, _geometryProvider);
         var slot = new Slot { View = wv, Host = host };
         host.MessageReceived += msg => OnSlotMessage(slot, msg);
+        wv.NavigationCompleted += (_, args) =>
+        {
+            if (!_disposed && ReferenceEquals(slot, _current) && !args.IsSuccess &&
+                args.WebErrorStatus != Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.OperationCanceled)
+                CurrentNavigationFailed?.Invoke();
+        };
         try
         {
             await host.InitializeAsync();
