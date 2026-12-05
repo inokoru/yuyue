@@ -138,9 +138,9 @@
                             Padding="8,0"
                             ToolTipService.ToolTip="前情提要"
                             Click="RecapTopPill_Click">
-                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                 <ContentPresenter x:Name="IconRecapPill" VerticalAlignment="Center" />
-                                <TextBlock x:Name="RecapTopPillLabel" Text="前情提要" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock x:Name="RecapTopPillLabel" Text="前情提要" FontSize="12" FontWeight="SemiBold" TextLineBounds="Tight" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button
@@ -150,7 +150,7 @@
                             Padding="8,0"
                             ToolTipService.ToolTip="原文 / 双语对照 / 仅译文（外文译中、文言译白话）"
                             Click="ToggleTranslate_Click">
-                            <TextBlock x:Name="TranslateBtnLabel" Text="译" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TranslateBtnLabel" Text="译" FontSize="13.5" FontWeight="Medium" TextLineBounds="Tight" VerticalAlignment="Center" />
                         </Button>
                         <Button
                             x:Name="SearchBtn"
@@ -163,7 +163,7 @@
                             Padding="8,0"
                             ToolTipService.ToolTip="排版"
                             Click="TypographyBtn_Click">
-                            <TextBlock Text="Aa" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TypographyBtnLabel" Text="Aa" FontSize="14" FontWeight="Medium" TextLineBounds="Tight" VerticalAlignment="Center" />
                         </Button>
                         <Button
                             x:Name="ListenBtn"
@@ -176,7 +176,7 @@
                             ToolTipService.ToolTip="左右分屏对照另一本书"
                             Click="SplitViewBtn_Click" />
 
-                        <Border x:Name="TopBarDivider" Width="1" Height="16" Margin="4,0" Opacity="0.22" />
+                        <Border x:Name="TopBarDivider" Width="1" Height="16" Margin="4,0" Opacity="0.22" VerticalAlignment="Center" />
 
                         <Button
                             x:Name="NotesPaneBtn"
@@ -187,7 +187,7 @@
                             Tag="notes">
                             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                 <ContentPresenter x:Name="IconTopNotes" VerticalAlignment="Center" />
-                                <TextBlock x:Name="LabelTopNotes" Text="笔记" FontSize="12" VerticalAlignment="Center" />
+                                <TextBlock x:Name="LabelTopNotes" Text="笔记" FontSize="12" TextLineBounds="Tight" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button
@@ -199,7 +199,7 @@
                             Tag="companion">
                             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                 <ContentPresenter x:Name="IconTopCompanion" VerticalAlignment="Center" />
-                                <TextBlock x:Name="LabelTopCompanion" Text="书伴" FontSize="12" VerticalAlignment="Center" />
+                                <TextBlock x:Name="LabelTopCompanion" Text="书伴" FontSize="12" TextLineBounds="Tight" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button
@@ -211,7 +211,7 @@
                             Tag="cast">
                             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                 <ContentPresenter x:Name="IconTopCast" VerticalAlignment="Center" />
-                                <TextBlock x:Name="LabelTopCast" Text="人物" FontSize="12" VerticalAlignment="Center" />
+                                <TextBlock x:Name="LabelTopCast" Text="人物" FontSize="12" TextLineBounds="Tight" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
 
@@ -260,7 +260,8 @@
                 <Border
                     x:Name="SelectionCard"
                     Visibility="Collapsed"
-                    Width="336"
+                    MinWidth="336"
+                    MaxWidth="520"
                     HorizontalAlignment="Left"
                     VerticalAlignment="Top"
                     Padding="10,8"
@@ -299,8 +300,13 @@
                             <Border Height="1" Background="{ThemeResource YYLineBrush}" />
                         </StackPanel>
 
-                        <Grid>
-                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" HorizontalAlignment="Left">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" HorizontalAlignment="Left">
                                 <Button x:Name="MarkSwatchYellow" Tag="yellow" Padding="3" CornerRadius="6" Background="Transparent" BorderBrush="Transparent" BorderThickness="1.5" ToolTipService.ToolTip="黄色 · 按 1" Click="MarkColor_Click">
                                     <Border Width="18" Height="18" CornerRadius="9" Background="#F5D678" BorderBrush="#1A332E29" BorderThickness="0.75" />
                                 </Button>
@@ -312,7 +318,7 @@
                                 </Button>
                             </StackPanel>
 
-                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" HorizontalAlignment="Right">
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" HorizontalAlignment="Right">
                                 <Border CornerRadius="6" Background="{ThemeResource YYInsetBrush}" BorderBrush="{ThemeResource YYLineBrush}" BorderThickness="1" Padding="2">
                                     <StackPanel Orientation="Horizontal" Spacing="2">
                                         <Button x:Name="MarkSwatchWave" Tag="wave" Width="36" Height="26" MinWidth="36" MinHeight="26" Padding="0" CornerRadius="4" Background="Transparent" BorderBrush="Transparent" BorderThickness="0" ToolTipService.ToolTip="波浪线 · 按 4" Click="MarkColor_Click" />
@@ -324,32 +330,35 @@
                                 <Button
                                     x:Name="DeleteMarkBtn"
                                     Visibility="Collapsed"
-                                    Style="{StaticResource YYToolbarIconButtonStyle}"
-                                    Width="26"
-                                    Height="26"
-                                    MinWidth="26"
+                                    Style="{StaticResource YYTextActionButtonStyle}"
                                     MinHeight="26"
-                                    Padding="0"
-                                    ToolTipService.ToolTip="删除划线"
+                                    Padding="7,3"
+                                    CornerRadius="6"
+                                    VerticalAlignment="Center"
+                                    ToolTipService.ToolTip="取消划线 (Delete)"
                                     Click="DeleteOpenMark_Click" />
                             </StackPanel>
                         </Grid>
 
                         <Border Height="1" Background="{ThemeResource YYLineBrush}" />
 
-                        <Grid ColumnSpacing="4">
+                        <Grid>
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" MinWidth="2" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" MinWidth="2" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" MinWidth="2" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" MinWidth="2" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <Button x:Name="SelectionThoughtBtn" Grid.Column="0" Style="{StaticResource YYTextActionButtonStyle}" HorizontalAlignment="Stretch" Content="想法" FontSize="11.5" Click="AddThought_Click" />
-                            <Button Grid.Column="1" Style="{StaticResource YYTextActionButtonStyle}" HorizontalAlignment="Stretch" Content="从这听" FontSize="11.5" Click="SpeakFromSelection_Click" />
-                            <Button Grid.Column="2" Style="{StaticResource YYTextActionButtonStyle}" HorizontalAlignment="Stretch" Content="问书伴" FontSize="11.5" Foreground="{ThemeResource YYAccentBrush}" Click="AskSelection_Click" />
-                            <Button Grid.Column="3" Style="{StaticResource YYTextActionButtonStyle}" HorizontalAlignment="Stretch" Content="翻译" FontSize="11.5" Click="TranslateSelection_Click" />
-                            <Button x:Name="SelectionCopyBtn" Grid.Column="4" Style="{StaticResource YYTextActionButtonStyle}" HorizontalAlignment="Stretch" Content="复制" FontSize="11.5" Click="CopySelection_Click" />
+                            <Button x:Name="SelectionThoughtBtn" Grid.Column="0" Style="{StaticResource YYTextActionButtonStyle}" Padding="7,4" MinHeight="28" Content="想法" FontSize="11.5" Click="AddThought_Click" />
+                            <Button Grid.Column="2" Style="{StaticResource YYTextActionButtonStyle}" Padding="7,4" MinHeight="28" Content="从这听" FontSize="11.5" Click="SpeakFromSelection_Click" />
+                            <Button Grid.Column="4" Style="{StaticResource YYTextActionButtonStyle}" Padding="7,4" MinHeight="28" Content="问书伴" FontSize="11.5" Foreground="{ThemeResource YYAccentBrush}" Click="AskSelection_Click" />
+                            <Button Grid.Column="6" Style="{StaticResource YYTextActionButtonStyle}" Padding="7,4" MinHeight="28" Content="翻译" FontSize="11.5" Click="TranslateSelection_Click" />
+                            <Button x:Name="SelectionCopyBtn" Grid.Column="8" Style="{StaticResource YYTextActionButtonStyle}" Padding="7,4" MinHeight="28" Content="复制" FontSize="11.5" Click="CopySelection_Click" />
                         </Grid>
                     </StackPanel>
                 </Border>
@@ -378,7 +387,7 @@
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
                                 <Button x:Name="WordSpeakBtn" Style="{StaticResource YYToolbarIconButtonStyle}" Width="26" Height="26" Padding="0" ToolTipService.ToolTip="再读一遍" Click="WordSpeak_Click" />
-                                <Button x:Name="WordSaveBtn" Style="{StaticResource YYFluentButtonStyle}" Height="24" MinHeight="24" FontSize="11" Padding="8,0" Content="加入生词本" Click="WordSave_Click" />
+                                <Button x:Name="WordSaveBtn" Style="{StaticResource YYFluentButtonStyle}" Height="Auto" MinHeight="24" FontSize="11" Padding="8,3" Content="加入生词本" Click="WordSave_Click" />
                             </StackPanel>
                         </Grid>
                         <TextBlock x:Name="WordMeaningText" FontSize="12.5" Foreground="{ThemeResource YYText1Brush}" TextWrapping="Wrap" MaxLines="5" />

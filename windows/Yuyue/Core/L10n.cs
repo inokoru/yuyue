@@ -664,6 +664,10 @@ public static partial class L10n
         {
             ApplyNode(svChild);
         }
+        else if (node is UserControl uc && uc.Content is DependencyObject ucChild)
+        {
+            ApplyNode(ucChild);
+        }
 
         // Ensure every Button/ToggleButton whose Content is a Panel/Border/Icon exposes a non-empty UIA name
         // (WinUI 3 ButtonAutomationPeer returns "" when Content is a Grid/StackPanel rather than a string).

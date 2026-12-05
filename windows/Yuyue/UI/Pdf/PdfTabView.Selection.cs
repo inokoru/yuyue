@@ -520,7 +520,7 @@ public sealed partial class PdfTabView
                 return;
             }
 
-            _editingMark = null;
+            _editingMark = FindOverlappingPdfMark(pageIdx, _selStart, _selEnd);
             RefreshPageOverlay(pageIdx);
             ShowPdfSelectionCard(overlay, pageIdx, layout);
             e.Handled = true;
@@ -558,19 +558,94 @@ public sealed partial class PdfTabView
         return null;
     }
 
+    private Mark? FindOverlappingPdfMark(int pageIndex, int selStart, int selEnd)
+    {
+        if (selEnd <= selStart) return null;
+        try
+        {
+            var marks = _library.GetMarks(_bookId);
+            for (int i = marks.Count - 1; i >= 0; i--)
+            {
+                var mk = marks[i];
+                int pStart = ResolveMarkPageIndex(mk);
+                int pEnd = Math.Max(pStart, (int)mk.End.Sentence);
+                if (pageIndex < pStart || pageIndex > pEnd) continue;
+                int mStart = pageIndex == pStart ? (int)mk.Start.Offset : 0;
+                int mEnd = pageIndex == pEnd ? (int)mk.End.Offset : int.MaxValue;
+                if (selStart < mEnd && mStart < selEnd)
+                    return mk;
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private void RefreshPdfDeleteButtonVisual(bool dark)
+    {
+        var p = ThemeHelper.Palette(dark);
+        var dangerBrush = ThemeHelper.Brush(p.Danger);
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        row.Children.Add(YYIcons.Make("trash", 12, dangerBrush));
+        row.Children.Add(new TextBlock
+        {
+            Text = L10n.T("取消"),
+            FontSize = 11.5,
+            FontWeight = Microsoft.UI.Text.FontWeights.Medium,
+            Foreground = dangerBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        PdfSelDeleteBtn.Content = row;
+        PdfSelDeleteBtn.Background = ThemeHelper.Brush(Color.FromArgb(dark ? (byte)34 : (byte)20, p.Danger.R, p.Danger.G, p.Danger.B));
+    }
+
     private void ShowPdfSelectionCard(Canvas overlay, int pageIndex, PdfPageLayout layout)
     {
         int r0 = (_selEndPage > _selPage && pageIndex == _selEndPage) ? 0 : _selStart;
         var rects = PdfInfoReader.MergeLineRects(layout, r0, _selEnd);
         if (rects.Count == 0) { HidePdfSelectionCard(); return; }
 
+        bool dark = IsEffectiveDark;
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        var ringBrush = ThemeHelper.Brush(tc.Accent);
+        var clearBrush = new SolidColorBrush(Colors.Transparent);
+        var activeStyle = _editingMark?.Style;
+
+        PdfSwatchYellow.BorderBrush = activeStyle == MarkStyle.Yellow ? ringBrush : clearBrush;
+        PdfSwatchBlue.BorderBrush = activeStyle == MarkStyle.Blue ? ringBrush : clearBrush;
+        PdfSwatchPink.BorderBrush = activeStyle == MarkStyle.Pink ? ringBrush : clearBrush;
+        PdfSwatchWave.BorderBrush = activeStyle == MarkStyle.Wave ? ringBrush : clearBrush;
+        PdfSwatchUnderline.BorderBrush = activeStyle == MarkStyle.Underline ? ringBrush : clearBrush;
+        PdfSwatchDotted.BorderBrush = activeStyle == MarkStyle.Dotted ? ringBrush : clearBrush;
+
         bool hasNote = _editingMark is not null && !string.IsNullOrWhiteSpace(_editingMark.Note);
         PdfSelNotePreviewBox.Visibility = hasNote ? Visibility.Visible : Visibility.Collapsed;
         PdfSelNotePreviewText.Text = hasNote ? _editingMark!.Note! : "";
-        PdfSelDeleteBtn.Visibility = _editingMark is not null ? Visibility.Visible : Visibility.Collapsed;
+        PdfSelNoteBtn.Content = L10n.T(hasNote ? "改想法" : "想法");
+        if (_editingMark is not null)
+        {
+            RefreshPdfDeleteButtonVisual(dark);
+            PdfSelDeleteBtn.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            PdfSelDeleteBtn.Visibility = Visibility.Collapsed;
+        }
 
-        double cardW = 352;
-        double cardH = hasNote ? 148 : 96;
+        double hostW = CanvasHost.ActualWidth > 0 ? CanvasHost.ActualWidth : 900;
+        double hostH = CanvasHost.ActualHeight > 0 ? CanvasHost.ActualHeight : 640;
+        double maxW = Math.Min(540, Math.Max(280, hostW - 28));
+        PdfSelectionCard.MaxWidth = maxW;
+        UiTypography.ApplyTree(PdfSelectionCard);
+        PdfSelectionCard.Visibility = Visibility.Visible;
+        try { PdfSelectionCard.Measure(new Size(maxW, Math.Max(160, hostH - 24))); } catch { }
+
+        double cardW = Math.Min(maxW, Math.Max(352, double.IsFinite(PdfSelectionCard.DesiredSize.Width) ? PdfSelectionCard.DesiredSize.Width : 352));
+        double cardH = Math.Max(hasNote ? 148 : 96, double.IsFinite(PdfSelectionCard.DesiredSize.Height) ? PdfSelectionCard.DesiredSize.Height : (hasNote ? 148 : 96));
         double ow = overlay.Width > 0 ? overlay.Width : overlay.ActualWidth;
         double oh = overlay.Height > 0 ? overlay.Height : overlay.ActualHeight;
         var first = rects[0];
@@ -582,8 +657,6 @@ public sealed partial class PdfTabView
             var topPt = xform.TransformPoint(new Point((first.X + first.W * 0.5) * ow, first.Y * oh));
             var botPt = xform.TransformPoint(new Point((last.X + last.W * 0.5) * ow, (last.Y + last.H) * oh));
 
-            double hostW = CanvasHost.ActualWidth > 0 ? CanvasHost.ActualWidth : 900;
-            double hostH = CanvasHost.ActualHeight > 0 ? CanvasHost.ActualHeight : 640;
             double botSafe = Math.Max(14, hostH - cardH - 16);
 
             _lastSelectionAnchorInHost = new Point(Math.Clamp(topPt.X, 24, Math.Max(24, hostW - 24)), Math.Clamp(botPt.Y + 6, 14, Math.Max(14, hostH - 40)));
@@ -643,18 +716,65 @@ public sealed partial class PdfTabView
         return sb.ToString().Trim();
     }
 
+    private void DeletePdfMarkWithUndo(Mark mk)
+    {
+        int p0 = ResolveMarkPageIndex(mk);
+        int p1 = Math.Max(p0, (int)mk.End.Sentence);
+        bool hadNote = !string.IsNullOrWhiteSpace(mk.Note);
+        HidePdfSelectionCard();
+        try
+        {
+            _library.DeleteMark(_bookId, mk.Id);
+            for (int pi = p0; pi <= p1; pi++) RefreshPageOverlay(pi);
+            if (_rightOpen) RenderRightNotesPane();
+            App.CurrentApp.NotifyShelfRefresh();
+            ShowUndoablePdfMarkAlert(hadNote ? "已删除划线与想法" : "已删除划线", () =>
+            {
+                try
+                {
+                    _library.RestoreMark(_bookId, mk.Id);
+                    for (int pi = p0; pi <= p1; pi++) RefreshPageOverlay(pi);
+                    if (_rightOpen) RenderRightNotesPane();
+                    App.CurrentApp.NotifyShelfRefresh();
+                    ShowPdfAlert("已恢复该条笔记");
+                }
+                catch { }
+            });
+        }
+        catch { }
+    }
+
     private void ApplyPdfMarkStyle(MarkStyle style)
     {
         _lastMarkStyle = style;
         if (_editingMark is { } existing)
         {
-            _library.SetMarkStyle(_bookId, existing.Id, style);
+            if (existing.Style == style)
+            {
+                DeletePdfMarkWithUndo(existing);
+                return;
+            }
+            var prevStyle = existing.Style;
+            string markId = existing.Id;
             int p0 = ResolveMarkPageIndex(existing);
             int p1 = Math.Max(p0, (int)existing.End.Sentence);
+            _library.SetMarkStyle(_bookId, markId, style);
             HidePdfSelectionCard();
             for (int pi = p0; pi <= p1; pi++) RefreshPageOverlay(pi);
             if (_rightOpen) RenderRightNotesPane();
             App.CurrentApp.NotifyShelfRefresh();
+            ShowUndoablePdfMarkAlert("已更换划线样式", () =>
+            {
+                try
+                {
+                    _library.SetMarkStyle(_bookId, markId, prevStyle);
+                    for (int pi = p0; pi <= p1; pi++) RefreshPageOverlay(pi);
+                    if (_rightOpen) RenderRightNotesPane();
+                    App.CurrentApp.NotifyShelfRefresh();
+                    ShowPdfAlert("已恢复原划线样式");
+                }
+                catch { }
+            });
             return;
         }
 
@@ -666,10 +786,23 @@ public sealed partial class PdfTabView
         HidePdfSelectionCard();
         if (pageStart < 0 || string.IsNullOrWhiteSpace(text)) return;
 
-        _library.AddMark(_bookId, 0, new TextPoint((uint)pageStart, (uint)c0), new TextPoint((uint)pageEnd, (uint)c1), text, style);
+        var created = _library.AddMark(_bookId, 0, new TextPoint((uint)pageStart, (uint)c0), new TextPoint((uint)pageEnd, (uint)c1), text, style);
         for (int pi = pageStart; pi <= pageEnd; pi++) RefreshPageOverlay(pi);
         if (_rightOpen) RenderRightNotesPane();
         App.CurrentApp.NotifyShelfRefresh();
+        string createdId = created.Id;
+        ShowUndoablePdfMarkAlert("已添加划线", () =>
+        {
+            try
+            {
+                _library.DeleteMark(_bookId, createdId);
+                for (int pi = pageStart; pi <= pageEnd; pi++) RefreshPageOverlay(pi);
+                if (_rightOpen) RenderRightNotesPane();
+                App.CurrentApp.NotifyShelfRefresh();
+                ShowPdfAlert("已撤销划线");
+            }
+            catch { }
+        });
     }
 
     private void PdfMarkStyle_Click(object sender, RoutedEventArgs e)
@@ -690,13 +823,7 @@ public sealed partial class PdfTabView
     private void PdfSelDelete_Click(object sender, RoutedEventArgs e)
     {
         if (_editingMark is not { } mk) return;
-        int p0 = ResolveMarkPageIndex(mk);
-        int p1 = Math.Max(p0, (int)mk.End.Sentence);
-        HidePdfSelectionCard();
-        try { _library.DeleteMark(_bookId, mk.Id); } catch { }
-        for (int pi = p0; pi <= p1; pi++) RefreshPageOverlay(pi);
-        if (_rightOpen) RenderRightNotesPane();
-        App.CurrentApp.NotifyShelfRefresh();
+        DeletePdfMarkWithUndo(mk);
     }
 
     private void PdfSelNotePreview_Pressed(object sender, PointerRoutedEventArgs e)

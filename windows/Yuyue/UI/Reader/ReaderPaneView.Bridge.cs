@@ -27,6 +27,8 @@ public sealed partial class ReaderPaneView
 {
     private (ReaderPoint Start, ReaderPoint End, string Text, ReaderRect Rect)? _activeSelection;
     private Mark? _editingMark;
+    private Mark? _overlappingSelectionMark;
+    private Action? _lastMarkUndoAction;
     private WordLookupResult? _activeWordLookup;
     private ReaderWord? _activeWordMsg;
     private Task? _dictEntryInitialization;
@@ -495,6 +497,7 @@ public sealed partial class ReaderPaneView
         var found = _library.GetMarks(_bookId).FirstOrDefault(m => m.Id == markId);
         if (found is null) return false;
         _editingMark = found;
+        _overlappingSelectionMark = null;
         _activeSelection = null;
         if (_pager.IsInitialized)
             _ = _pager.Current.SetActiveMarkAsync(found.Id, pulseHandles);
@@ -687,11 +690,28 @@ public sealed partial class ReaderPaneView
                 case "selection":
                     if (msg.Start is not null && msg.End is not null && !string.IsNullOrWhiteSpace(msg.Text) && msg.Rect is not null)
                     {
-                        if (_editingMark is not null && _pager.IsInitialized)
-                            _ = _pager.Current.SetActiveMarkAsync(null);
-                        _editingMark = null;
-                        _activeSelection = (msg.Start, msg.End, msg.Text.Trim(), msg.Rect);
-                        ShowSelectionCard(msg.Rect, existingMark: null);
+                        string trimmedText = msg.Text.Trim();
+                        var selStart = new TextPoint((uint)Math.Max(0, msg.Start.S), (uint)Math.Max(0, msg.Start.O));
+                        var selEnd = new TextPoint((uint)Math.Max(0, msg.End.S), (uint)Math.Max(0, msg.End.O));
+                        var match = MarkLookup.FindSelectionMarkMatch(_library.GetMarks(_bookId), _currentSection, selStart, selEnd, trimmedText);
+                        if (match.ExactOrContained is { } matchedMark)
+                        {
+                            _activeSelection = null;
+                            _overlappingSelectionMark = null;
+                            _editingMark = matchedMark;
+                            if (_pager.IsInitialized)
+                                _ = _pager.Current.SetActiveMarkAsync(matchedMark.Id);
+                            ShowSelectionCard(msg.Rect, existingMark: matchedMark);
+                        }
+                        else
+                        {
+                            if (_editingMark is not null && _pager.IsInitialized)
+                                _ = _pager.Current.SetActiveMarkAsync(null);
+                            _editingMark = null;
+                            _overlappingSelectionMark = match.Overlapping;
+                            _activeSelection = (msg.Start, msg.End, trimmedText, msg.Rect);
+                            ShowSelectionCard(msg.Rect, existingMark: null, overlappingMark: match.Overlapping);
+                        }
                     }
                     else
                     {
@@ -876,7 +896,7 @@ public sealed partial class ReaderPaneView
                 case "context":
                 case "winContext":
                     if (msg.X is double rcx && msg.Y is double rcy)
-                        ShowPageContextMenu(new Point(rcx, rcy), targetSentence: msg.Sentence, targetOffset: msg.Offset);
+                        ShowPageContextMenu(new Point(rcx, rcy), targetSentence: msg.Sentence, targetOffset: msg.Offset, targetMarkId: msg.Mark);
                     break;
 
                 case "winKey":
@@ -919,6 +939,16 @@ public sealed partial class ReaderPaneView
             if (k is "n" or "N" || c == "KeyN") { ToggleRightPaneTab("notes"); return; }
             if (k == "ArrowUp") { MoveToPreviousSection(joinAtEnd: false); return; }
             if (k == "ArrowDown") { MoveToNextSection(); return; }
+        }
+        if (ctrl && !alt && !shift && (k == "z" || k == "Z"))
+        {
+            TryUndoLastMarkAction();
+            return;
+        }
+        if (!ctrl && !alt && !shift && (k == "Delete" || k == "Backspace") && (_editingMark ?? _overlappingSelectionMark) is { } keyDelMark)
+        {
+            DeleteMarkWithUndo(keyDelMark);
+            return;
         }
         if (k == " " || k == "Spacebar") { HandleSpaceKey(); return; }
         if (!ctrl && !alt && (_activeSelection is not null || _editingMark is not null))
@@ -1739,6 +1769,7 @@ public sealed partial class ReaderPaneView
         _dictContentHeight = 0;
         _activeSelection = null;
         _editingMark = null;
+        _overlappingSelectionMark = null;
         try { _sentenceTransCts?.Cancel(); } catch { }
         if (_pager.IsInitialized)
         {
@@ -1748,17 +1779,58 @@ public sealed partial class ReaderPaneView
         }
     }
 
-    private void PositionOverlayCard(Border card, ReaderRect rect, double cardWidth, double estHeight)
+    private void PositionOverlayCard(Border card, ReaderRect rect, double minWidth, double minHeight)
     {
         double stageW = Math.Max(400, BookStage.ActualWidth);
         double stageH = Math.Max(300, BookStage.ActualHeight);
+        double maxW = Math.Max(260, stageW - 28);
+        if (double.IsNaN(card.Width))
+            card.MaxWidth = Math.Min(520, maxW);
+
+        card.Visibility = Visibility.Visible;
+        try
+        {
+            card.Measure(new Size(maxW, Math.Max(160, stageH - 24)));
+        }
+        catch { }
+
+        double cardWidth = Math.Min(maxW, Math.Max(minWidth, double.IsFinite(card.DesiredSize.Width) ? card.DesiredSize.Width : minWidth));
+        double estHeight = Math.Max(minHeight, double.IsFinite(card.DesiredSize.Height) ? card.DesiredSize.Height : minHeight);
         double x = Math.Clamp(rect.X + rect.Width / 2.0 - cardWidth / 2.0, 14, Math.Max(14, stageW - cardWidth - 14));
         double y = rect.Y - estHeight - 10;
         if (y < 10) y = Math.Min(stageH - estHeight - 12, rect.Y + rect.Height + 10);
         card.Margin = new Thickness(Math.Round(x), Math.Round(Math.Max(10, y)), 0, 0);
     }
 
-    private void ShowSelectionCard(ReaderRect rect, Mark? existingMark)
+    private void RefreshDeleteMarkButtonVisual(bool dark, bool overlappingOnly = false)
+    {
+        var p = ThemeHelper.Palette(dark);
+        var dangerBrush = ThemeHelper.Brush(p.Danger);
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        row.Children.Add(YYIcons.Make("trash", 12, dangerBrush));
+        row.Children.Add(new TextBlock
+        {
+            Text = L10n.T("取消"),
+            FontSize = 11.5,
+            FontWeight = FontWeights.Medium,
+            Foreground = dangerBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        DeleteMarkBtn.Content = row;
+        DeleteMarkBtn.Background = ThemeHelper.Brush(Color.FromArgb(dark ? (byte)34 : (byte)20, p.Danger.R, p.Danger.G, p.Danger.B));
+        string tip = overlappingOnly
+            ? L10n.Tr("取消已有划线 (Delete)", "Remove existing highlight (Delete)")
+            : L10n.Tr("取消划线 (Delete)", "Remove highlight (Delete)");
+        ToolTipService.SetToolTip(DeleteMarkBtn, tip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DeleteMarkBtn, L10n.T("取消划线"));
+    }
+
+    private void ShowSelectionCard(ReaderRect rect, Mark? existingMark, Mark? overlappingMark = null)
     {
         WordCard.Visibility = Visibility.Collapsed;
         SentenceCard.Visibility = Visibility.Collapsed;
@@ -1782,11 +1854,15 @@ public sealed partial class ReaderPaneView
         MarkSwatchBlue.BorderBrush = activeStyle == MarkStyle.Blue ? ringBrush : clearBrush;
         MarkSwatchPink.BorderBrush = activeStyle == MarkStyle.Pink ? ringBrush : clearBrush;
 
-        foreach (var (btn, st) in new[]
+        ToolTipService.SetToolTip(MarkSwatchYellow, activeStyle == MarkStyle.Yellow ? L10n.Tr("黄色 · 再次点击取消划线", "Yellow · Click again to remove") : L10n.T("黄色 · 按 1"));
+        ToolTipService.SetToolTip(MarkSwatchBlue, activeStyle == MarkStyle.Blue ? L10n.Tr("蓝色 · 再次点击取消划线", "Blue · Click again to remove") : L10n.T("蓝色 · 按 2"));
+        ToolTipService.SetToolTip(MarkSwatchPink, activeStyle == MarkStyle.Pink ? L10n.Tr("粉色 · 再次点击取消划线", "Pink · Click again to remove") : L10n.T("粉色 · 按 3"));
+
+        foreach (var (btn, st, baseTip) in new[]
         {
-            (MarkSwatchWave, MarkStyle.Wave),
-            (MarkSwatchUnderline, MarkStyle.Underline),
-            (MarkSwatchDotted, MarkStyle.Dotted),
+            (MarkSwatchWave, MarkStyle.Wave, "波浪线 · 按 4"),
+            (MarkSwatchUnderline, MarkStyle.Underline, "下划线"),
+            (MarkSwatchDotted, MarkStyle.Dotted, "点线"),
         })
         {
             bool on = activeStyle == st;
@@ -1794,9 +1870,19 @@ public sealed partial class ReaderPaneView
             btn.BorderBrush = on ? activePillRim : clearBrush;
             btn.BorderThickness = new Thickness(on ? 1 : 0);
             btn.Content = FluentNoteUI.BuildMarkLineGlyph(st, on, dark, p.T1, tc.Accent, 22, 18);
+            ToolTipService.SetToolTip(btn, on ? L10n.Tr("再次点击取消划线", "Click again to remove highlight") : L10n.T(baseTip));
         }
 
-        DeleteMarkBtn.Visibility = existingMark is not null ? Visibility.Visible : Visibility.Collapsed;
+        Mark? cancelTarget = existingMark ?? overlappingMark;
+        if (cancelTarget is not null)
+        {
+            RefreshDeleteMarkButtonVisual(dark, overlappingOnly: existingMark is null);
+            DeleteMarkBtn.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            DeleteMarkBtn.Visibility = Visibility.Collapsed;
+        }
         SelectionThoughtBtn.Content = L10n.T(hasNote ? "改想法" : "想法");
         SelectionThoughtBtn.Foreground = ThemeHelper.Brush(hasNote ? tc.Accent : p.T1);
 
@@ -1812,6 +1898,7 @@ public sealed partial class ReaderPaneView
 
         SelectionCard.Opacity = 1;
         SelectionCard.IsHitTestVisible = true;
+        UiTypography.ApplyTree(SelectionCard);
         PositionOverlayCard(SelectionCard, rect, 336, hasNote ? 140 : 96);
         SelectionCard.Visibility = Visibility.Visible;
     }
@@ -1837,7 +1924,7 @@ public sealed partial class ReaderPaneView
                     ShowSelectionCard(rect, existingMark: fresh);
             }
             RefreshMarkViews();
-            ShowReaderAlert("已调整划线范围", "撤销", () =>
+            ShowUndoableMarkAlert("已调整划线范围", () =>
             {
                 try
                 {
@@ -1848,7 +1935,7 @@ public sealed partial class ReaderPaneView
                     ShowReaderAlert("已恢复原划线范围");
                 }
                 catch { }
-            }, seconds: 6);
+            });
         }
         catch (Exception ex)
         {
@@ -2176,19 +2263,105 @@ public sealed partial class ReaderPaneView
         ApplySelectionStyle(style);
     }
 
+    private void ShowUndoableMarkAlert(string message, Action undoWork, int seconds = 6)
+    {
+        bool executed = false;
+        Action? wrapped = null;
+        wrapped = () =>
+        {
+            if (executed) return;
+            executed = true;
+            if (ReferenceEquals(_lastMarkUndoAction, wrapped))
+                _lastMarkUndoAction = null;
+            undoWork();
+        };
+        _lastMarkUndoAction = wrapped;
+        ShowReaderAlert(message, "撤销", wrapped, seconds: seconds);
+    }
+
+    private bool TryUndoLastMarkAction()
+    {
+        if (_lastMarkUndoAction is not { } undo)
+            return false;
+        _lastMarkUndoAction = null;
+        if (ReferenceEquals(_alertAction, undo))
+        {
+            ReaderAlertBanner.Visibility = Visibility.Collapsed;
+            _alertTimer?.Stop();
+            _alertAction = null;
+        }
+        undo();
+        return true;
+    }
+
+    private void ChangeMarkStyleWithUndo(Mark mark, MarkStyle nextStyle)
+    {
+        if (mark.Style == nextStyle)
+        {
+            DeleteMarkWithUndo(mark);
+            return;
+        }
+        var prevStyle = mark.Style;
+        string markId = mark.Id;
+        try
+        {
+            _library.SetMarkStyle(_bookId, markId, nextStyle);
+            DismissOverlays();
+            RefreshMarkViews();
+            ShowUndoableMarkAlert("已更换划线样式", () =>
+            {
+                try
+                {
+                    _library.SetMarkStyle(_bookId, markId, prevStyle);
+                    RefreshMarkViews();
+                    ShowReaderAlert("已恢复原划线样式");
+                }
+                catch { }
+            });
+        }
+        catch (Exception ex)
+        {
+            ShowReaderAlert($"{L10n.T("保存失败")} · {ex.Message}");
+        }
+    }
+
     private void ApplySelectionStyle(MarkStyle style)
     {
         if (_editingMark is { } existing)
         {
-            _library.SetMarkStyle(_bookId, existing.Id, style);
+            ChangeMarkStyleWithUndo(existing, style);
+            return;
         }
         else if (_activeSelection is { } sel)
         {
-            _library.AddMark(
-                _bookId, _currentSection,
-                new TextPoint((uint)sel.Start.S, (uint)sel.Start.O),
-                new TextPoint((uint)sel.End.S, (uint)sel.End.O),
-                sel.Text, style);
+            try
+            {
+                var created = _library.AddMark(
+                    _bookId, _currentSection,
+                    new TextPoint((uint)sel.Start.S, (uint)sel.Start.O),
+                    new TextPoint((uint)sel.End.S, (uint)sel.End.O),
+                    sel.Text, style);
+                DismissOverlays();
+                RefreshMarkViews();
+                string createdId = created.Id;
+                ShowUndoableMarkAlert("已添加划线", () =>
+                {
+                    try
+                    {
+                        _library.DeleteMark(_bookId, createdId);
+                        if (_editingMark?.Id == createdId) DismissOverlays();
+                        RefreshMarkViews();
+                        ShowReaderAlert("已撤销划线");
+                    }
+                    catch { }
+                });
+                return;
+            }
+            catch (Exception ex)
+            {
+                ShowReaderAlert($"{L10n.T("保存失败")} · {ex.Message}");
+                return;
+            }
         }
 
         DismissOverlays();
@@ -2216,7 +2389,7 @@ public sealed partial class ReaderPaneView
         {
             _library.SetMarkNote(_bookId, mark.Id, null);
             RefreshMarkViews();
-            ShowReaderAlert("已清空想法，原划线已保留", "撤销", () =>
+            ShowUndoableMarkAlert("已清空想法，原划线已保留", () =>
             {
                 try
                 {
@@ -2225,7 +2398,7 @@ public sealed partial class ReaderPaneView
                     ShowReaderAlert("已恢复想法");
                 }
                 catch { }
-            }, seconds: 6);
+            });
         }
         catch (Exception ex)
         {
@@ -2239,9 +2412,9 @@ public sealed partial class ReaderPaneView
         try
         {
             _library.DeleteMark(_bookId, mark.Id);
-            if (_editingMark?.Id == mark.Id) DismissOverlays();
+            if (_editingMark?.Id == mark.Id || _overlappingSelectionMark?.Id == mark.Id) DismissOverlays();
             RefreshMarkViews();
-            ShowReaderAlert(hadNote ? "已删除划线与想法" : "已删除划线", "撤销", () =>
+            ShowUndoableMarkAlert(hadNote ? "已删除划线与想法" : "已删除划线", () =>
             {
                 try
                 {
@@ -2250,7 +2423,7 @@ public sealed partial class ReaderPaneView
                     ShowReaderAlert("已恢复该条笔记");
                 }
                 catch { }
-            }, seconds: 6);
+            });
         }
         catch (Exception ex)
         {
@@ -2319,15 +2492,49 @@ public sealed partial class ReaderPaneView
             if (capturedMark is { } existing)
             {
                 if (result.Note != existing.Note)
+                {
+                    string? prevNote = existing.Note;
                     _library.SetMarkNote(_bookId, existing.Id, result.Note);
+                    DismissOverlays();
+                    RefreshMarkViews();
+                    if (!string.IsNullOrWhiteSpace(prevNote) && string.IsNullOrWhiteSpace(result.Note))
+                    {
+                        ShowUndoableMarkAlert("已清空想法，原划线已保留", () =>
+                        {
+                            try
+                            {
+                                _library.SetMarkNote(_bookId, existing.Id, prevNote);
+                                RefreshMarkViews();
+                                ShowReaderAlert("已恢复想法");
+                            }
+                            catch { }
+                        });
+                    }
+                    return;
+                }
             }
             else if (capturedSelection is { } sel)
             {
-                _library.AddMark(
+                var created = _library.AddMark(
                     _bookId, capturedSection,
                     new TextPoint((uint)sel.Start.S, (uint)sel.Start.O),
                     new TextPoint((uint)sel.End.S, (uint)sel.End.O),
                     sel.Text, result.Style, result.Note);
+                DismissOverlays();
+                RefreshMarkViews();
+                string createdId = created.Id;
+                ShowUndoableMarkAlert(string.IsNullOrWhiteSpace(result.Note) ? "已添加划线" : "已添加想法", () =>
+                {
+                    try
+                    {
+                        _library.DeleteMark(_bookId, createdId);
+                        if (_editingMark?.Id == createdId) DismissOverlays();
+                        RefreshMarkViews();
+                        ShowReaderAlert("已撤销标注");
+                    }
+                    catch { }
+                });
+                return;
             }
             DismissOverlays();
             RefreshMarkViews();
@@ -2340,7 +2547,7 @@ public sealed partial class ReaderPaneView
 
     private void DeleteOpenMark_Click(object sender, RoutedEventArgs e)
     {
-        if (_editingMark is { } mk)
+        if ((_editingMark ?? _overlappingSelectionMark) is { } mk)
             DeleteMarkWithUndo(mk);
     }
 
@@ -2862,10 +3069,27 @@ public sealed partial class ReaderPaneView
         };
         menu.Items.Add(clrItem);
 
+        UiTypography.ApplyFlyout(menu);
         menu.ShowAt(BookStage, new FlyoutShowOptions { Position = pos });
     }
 
-    private void ShowPageContextMenu(Point pos, int? targetSentence = null, int? targetOffset = null)
+    private Mark? ResolveContextMark(string? targetMarkId, int? targetSentence, int? targetOffset)
+    {
+        var marks = _library.GetMarks(_bookId);
+        if (!string.IsNullOrEmpty(targetMarkId))
+        {
+            var byId = marks.FirstOrDefault(m => m.Id == targetMarkId);
+            if (byId is not null) return byId;
+        }
+        if (targetSentence is int ts && ts >= 0)
+        {
+            uint? off = targetOffset is int to && to >= 0 ? (uint?)to : null;
+            return MarkLookup.FindMarkAtPoint(marks, _currentSection, (uint)ts, off);
+        }
+        return null;
+    }
+
+    private void ShowPageContextMenu(Point pos, int? targetSentence = null, int? targetOffset = null, string? targetMarkId = null)
     {
         var menu = new MenuFlyout();
         void AddItem(string text, Action onClick)
@@ -2875,17 +3099,58 @@ public sealed partial class ReaderPaneView
             menu.Items.Add(mi);
         }
 
-        if (_editingMark is { } existingMark)
+        Mark? contextMark = _editingMark ?? (_activeSelection is null ? ResolveContextMark(targetMarkId, targetSentence, targetOffset) : null);
+
+        if (contextMark is { } existingMark)
         {
             AddItem(string.IsNullOrWhiteSpace(existingMark.Note) ? "写想法…" : "改想法…", () => _ = OpenThoughtEditorAsync(existingMark));
-            AddItem("复制", () => CopySelection_Click(this, new RoutedEventArgs()));
+
+            var stylesSub = new MenuFlyoutSubItem { Text = L10n.T("换个样子") };
+            foreach (var (st, label) in new[]
+            {
+                (MarkStyle.Yellow, "黄色"),
+                (MarkStyle.Blue, "蓝色"),
+                (MarkStyle.Pink, "粉色"),
+                (MarkStyle.Wave, "波浪线"),
+                (MarkStyle.Underline, "下划线"),
+                (MarkStyle.Dotted, "点线"),
+            })
+            {
+                var stCap = st;
+                var radio = new RadioMenuFlyoutItem { Text = L10n.T(label), IsChecked = existingMark.Style == st };
+                radio.Click += (_, _) => ChangeMarkStyleWithUndo(existingMark, stCap);
+                stylesSub.Items.Add(radio);
+            }
+            menu.Items.Add(stylesSub);
+
+            AddItem("复制原文", () =>
+            {
+                CopyTextToClipboard(existingMark.Text, "已复制原文");
+                DismissOverlays();
+            });
+            if (!string.IsNullOrWhiteSpace(existingMark.Note))
+            {
+                string trimmedNote = existingMark.Note.Trim();
+                AddItem("复制想法", () =>
+                {
+                    CopyTextToClipboard(trimmedNote, L10n.T($"已复制想法（{trimmedNote.Length} 字）"));
+                    DismissOverlays();
+                });
+                AddItem("原文 + 想法", () =>
+                {
+                    CopyTextToClipboard(FluentNoteUI.FormatQuoteAndNote(existingMark.Text, existingMark.Note, _detail.Summary.Title, existingMark.Section), "已复制原文与想法");
+                    DismissOverlays();
+                });
+            }
             AddItem("分享…", async () =>
             {
                 if (RootGrid.XamlRoot is { } xr)
                     await QuoteShareDialog.ShowAsync(_ownerWindow, xr, existingMark.Text, existingMark.Note, _detail.Summary.Title, _detail.Summary.Authors.FirstOrDefault(), _detail.Summary.CoverPath, library: _library);
             });
             menu.Items.Add(new MenuFlyoutSeparator());
-            AddItem("删除划线", () => DeleteOpenMark_Click(this, new RoutedEventArgs()));
+            if (!string.IsNullOrWhiteSpace(existingMark.Note))
+                AddItem("仅清空想法（留划线）", () => ClearThoughtWithUndo(existingMark));
+            AddItem("取消划线", () => DeleteMarkWithUndo(existingMark));
         }
         else if (_activeSelection is { } sel && !string.IsNullOrWhiteSpace(sel.Text))
         {
@@ -2894,6 +3159,12 @@ public sealed partial class ReaderPaneView
             AddItem("划粉色", () => ApplySelectionStyle(MarkStyle.Pink));
             AddItem("划波浪线", () => ApplySelectionStyle(MarkStyle.Wave));
             AddItem("划下划线", () => ApplySelectionStyle(MarkStyle.Underline));
+            AddItem("划点线", () => ApplySelectionStyle(MarkStyle.Dotted));
+            if (_overlappingSelectionMark is { } overlapMark)
+            {
+                menu.Items.Add(new MenuFlyoutSeparator());
+                AddItem("取消已有划线", () => DeleteMarkWithUndo(overlapMark));
+            }
             menu.Items.Add(new MenuFlyoutSeparator());
             AddItem("想法…", () => _ = OpenThoughtEditorAsync());
             AddItem("从这听", () => SpeakFromSelection_Click(this, new RoutedEventArgs()));
@@ -2928,6 +3199,7 @@ public sealed partial class ReaderPaneView
             AddItem(_isFullScreen ? "退出沉浸阅读" : "沉浸阅读", () => _ownerWindow.ToggleFullScreen());
         }
 
+        UiTypography.ApplyFlyout(menu);
         menu.ShowAt(BookStage, new FlyoutShowOptions { Position = pos });
     }
 }

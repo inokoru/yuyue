@@ -453,6 +453,8 @@ public sealed partial class ReaderPaneView
                 LeftPaneBody.Children.Add(BuildTocPane(dark));
                 break;
         }
+        UiTypography.ApplyTree(LeftPaneTabsBar);
+        UiTypography.ApplyTree(LeftPaneBody);
     }
 
     private Grid BuildTocPane(bool dark)
@@ -976,6 +978,7 @@ public sealed partial class ReaderPaneView
         {
             bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
             _searchResultsHost.Child = BuildSearchResults(dark);
+            UiTypography.ApplyTree(_searchResultsHost);
         }
     }
 
@@ -1072,6 +1075,7 @@ public sealed partial class ReaderPaneView
         {
             _openCompanionFlyoutCount++;
             counted = true;
+            UiTypography.ApplyFlyout(flyout);
             flyout.ShowAt(anchor);
         }
         catch
@@ -1096,6 +1100,7 @@ public sealed partial class ReaderPaneView
             RightPaneBody.Children.Clear();
             CompanionFloatBody.Children.Clear();
             CompanionFloatBody.Children.Add(BuildCompanionPane(dark));
+            UiTypography.ApplyTree(CompanionFloatBody);
             return;
         }
 
@@ -1113,6 +1118,7 @@ public sealed partial class ReaderPaneView
                 RightPaneBody.Children.Add(BuildBookNotesPane(dark));
                 break;
         }
+        UiTypography.ApplyTree(RightPaneBody);
     }
 
     private MenuFlyout BuildCopyFlyout(Mark mark, bool dismissAfter = false) =>
@@ -1352,6 +1358,9 @@ public sealed partial class ReaderPaneView
         return new ScrollViewer
         {
             Background = ThemeHelper.Brush(p.Bg),
+            HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = stack,
         };
     }
@@ -1400,6 +1409,7 @@ public sealed partial class ReaderPaneView
             notes.Loaded += (_, _) => notes.ChangeView(null, offset, null, disableAnimation: true);
         RightPaneBody.Children.Clear();
         RightPaneBody.Children.Add(notes);
+        UiTypography.ApplyTree(RightPaneBody);
     }
 
     private Grid BuildCompanionPane(bool dark)
@@ -1495,7 +1505,7 @@ public sealed partial class ReaderPaneView
         else
         {
             // Windows 11 Fluent 2 draggable Companion header: drag to dock/float, double-click to switch mode
-            var headerBar = new Grid { Height = 46, Padding = new Thickness(12, 0, 8, 0), ColumnSpacing = 6 };
+            var headerBar = new Grid { MinHeight = 46, Padding = new Thickness(12, 4, 8, 4), ColumnSpacing = 6 };
             headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -1570,10 +1580,10 @@ public sealed partial class ReaderPaneView
             AutomationProperties.SetName(clearBtn, L10n.T("清空对话"));
             clearBtn.Click += (_, _) => ClearCompanionWithUndo();
 
-            var modeInner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+            var modeInner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
             modeInner.Children.Add(YYIcons.Make(
                 _companionMode == CompanionDisplayMode.Floating ? "panel-float" : "panel-right",
-                13.5,
+                15,
                 ThemeHelper.Brush(p.T2)));
             modeInner.Children.Add(YYIcons.Make("chevron-down", 8.5, ThemeHelper.Brush(p.T3)));
             var modeBtn = new Button
@@ -1802,9 +1812,9 @@ public sealed partial class ReaderPaneView
                         Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
                         Content = L10n.Tr("回听这一句", "Replay audio"),
                         FontSize = 11,
-                        Height = 24,
+                        Height = double.NaN,
                         MinHeight = 24,
-                        Padding = new Thickness(8, 0, 8, 0),
+                        Padding = new Thickness(8, 3, 8, 3),
                     };
                     replayBtn.Click += (_, _) => ReplayCompanionSourceAudio(prevCap);
                     Grid.SetColumn(replayBtn, 1);
@@ -1815,9 +1825,9 @@ public sealed partial class ReaderPaneView
                         Style = (Style)Application.Current.Resources["YYFluentAccentButtonStyle"],
                         Content = L10n.Tr("到原文", "Go to text"),
                         FontSize = 11,
-                        Height = 24,
+                        Height = double.NaN,
                         MinHeight = 24,
-                        Padding = new Thickness(9, 0, 9, 0),
+                        Padding = new Thickness(9, 3, 9, 3),
                     };
                     goSrcBtn.Click += (_, _) => JumpToCompanionSourceItem(prevCap);
                     Grid.SetColumn(goSrcBtn, 2);
@@ -2179,9 +2189,9 @@ public sealed partial class ReaderPaneView
                         var wholeOnceBtn = new Button
                         {
                             Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
-                            Height = 26,
+                            Height = double.NaN,
                             MinHeight = 26,
-                            Padding = new Thickness(10, 0, 10, 0),
+                            Padding = new Thickness(10, 4, 10, 4),
                             HorizontalAlignment = HorizontalAlignment.Left,
                             IsEnabled = !_companionBusy,
                             Content = L10n.Tr("这次查全书 · 可能剧透", "Search whole book once · May spoil"),
@@ -2246,9 +2256,9 @@ public sealed partial class ReaderPaneView
                     });
                     var saveBtn = new Button
                     {
-                        Height = 25,
+                        Height = double.NaN,
                         MinHeight = 25,
-                        Padding = new Thickness(9, 0, 9, 0),
+                        Padding = new Thickness(9, 3, 9, 3),
                         CornerRadius = new CornerRadius(5),
                         Background = isSaved ? ThemeHelper.Brush(Color.FromArgb(28, p.Ok.R, p.Ok.G, p.Ok.B)) : ThemeHelper.Brush(p.Inset),
                         BorderBrush = ThemeHelper.Brush(isSaved ? Color.FromArgb(90, p.Ok.R, p.Ok.G, p.Ok.B) : p.Line),
@@ -2270,9 +2280,9 @@ public sealed partial class ReaderPaneView
                     });
                     var copyBtn = new Button
                     {
-                        Height = 25,
+                        Height = double.NaN,
                         MinHeight = 25,
-                        Padding = new Thickness(8, 0, 8, 0),
+                        Padding = new Thickness(8, 3, 8, 3),
                         CornerRadius = new CornerRadius(5),
                         Background = new SolidColorBrush(Colors.Transparent),
                         BorderBrush = ThemeHelper.Brush(p.Line),
@@ -2294,9 +2304,9 @@ public sealed partial class ReaderPaneView
 
                     var pickBtn = new Button
                     {
-                        Height = 25,
+                        Height = double.NaN,
                         MinHeight = 25,
-                        Padding = new Thickness(8, 0, 8, 0),
+                        Padding = new Thickness(8, 3, 8, 3),
                         CornerRadius = new CornerRadius(5),
                         Background = new SolidColorBrush(Colors.Transparent),
                         BorderBrush = ThemeHelper.Brush(p.Line),
@@ -2599,8 +2609,9 @@ public sealed partial class ReaderPaneView
             var cancelBtn = new Button
             {
                 Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
-                Height = 30,
+                Height = double.NaN,
                 MinHeight = 30,
+                Padding = new Thickness(12, 4, 12, 4),
                 Content = L10n.T("取消"),
             };
             cancelBtn.Click += (_, _) => ExitCompanionPicking();
@@ -2608,8 +2619,9 @@ public sealed partial class ReaderPaneView
             var mergeSaveBtn = new Button
             {
                 Style = (Style)Application.Current.Resources["YYFluentAccentButtonStyle"],
-                Height = 30,
+                Height = double.NaN,
                 MinHeight = 30,
+                Padding = new Thickness(12, 4, 12, 4),
                 IsEnabled = nPick > 0,
                 Content = nPick > 1 ? L10n.T($"合并存为想法 ({nPick})") : L10n.T($"存为想法 ({nPick})"),
             };
@@ -3005,6 +3017,7 @@ public sealed partial class ReaderPaneView
                     Child = chipGrid,
                 });
             }
+            UiTypography.ApplyTree(bookChipsPanel);
         }
         RefreshBookChips();
 
@@ -3125,9 +3138,9 @@ public sealed partial class ReaderPaneView
         var scopeBtn = new Button
         {
             Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-            Height = 26,
+            Height = double.NaN,
             MinHeight = 26,
-            Padding = new Thickness(6, 0, 5, 0),
+            Padding = new Thickness(6, 3, 5, 3),
             CornerRadius = new CornerRadius(6),
             VerticalAlignment = VerticalAlignment.Center,
             Content = scopeTriggerInner,
@@ -3174,9 +3187,9 @@ public sealed partial class ReaderPaneView
             Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
-            Height = 26,
+            Height = double.NaN,
             MinHeight = 26,
-            Padding = new Thickness(6, 0, 5, 0),
+            Padding = new Thickness(6, 3, 5, 3),
             CornerRadius = new CornerRadius(6),
             Content = modelInner,
         };
@@ -3330,6 +3343,7 @@ public sealed partial class ReaderPaneView
                     Foreground = ThemeHelper.Brush(p.T3),
                     Margin = new Thickness(8, 8, 8, 8),
                 });
+                UiTypography.ApplyTree(mentionListStack);
                 mentionPopup.Visibility = Visibility.Visible;
                 SyncPopupButtonVisuals();
                 return;
@@ -3444,6 +3458,7 @@ public sealed partial class ReaderPaneView
                 mentionListStack.Children.Add(itemBtn);
             }
 
+            UiTypography.ApplyTree(mentionListStack);
             mentionPopup.Visibility = Visibility.Visible;
             SyncPopupButtonVisuals();
         }
@@ -3543,6 +3558,7 @@ public sealed partial class ReaderPaneView
                 slashItemButtons.Add(itemBtn);
                 slashListStack.Children.Add(itemBtn);
             }
+            UiTypography.ApplyTree(slashListStack);
             slashPopup.Visibility = Visibility.Visible;
             SyncPopupButtonVisuals();
         }
@@ -3818,7 +3834,7 @@ public sealed partial class ReaderPaneView
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var ic = YYIcons.Make(iconKey, 14, ThemeHelper.Brush(selected ? tc.Accent : p.T2));
+            var ic = YYIcons.Make(iconKey, 16, ThemeHelper.Brush(selected ? tc.Accent : p.T2));
             ic.HorizontalAlignment = HorizontalAlignment.Center;
             ic.VerticalAlignment = VerticalAlignment.Center;
             rowGrid.Children.Add(ic);
@@ -4945,6 +4961,7 @@ public sealed partial class ReaderPaneView
                 var p = ThemeHelper.Palette(dark);
                 var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
                 _companionStreamBubble.Child = BuildCompanionStreamingInner(_companionStreamText, _companionStreamThinking, p, tc);
+                UiTypography.ApplyTree(_companionStreamBubble);
                 ScrollCompanionToBottom();
             });
         }

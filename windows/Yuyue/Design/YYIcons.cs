@@ -15,6 +15,9 @@ public static class YYIcons
     public static FrameworkElement Make(string name, double size = 14, Brush? stroke = null, bool filled = false)
     {
         var brush = stroke ?? (Brush)Application.Current.Resources["YYText2Brush"];
+        if (name is "panel-right" or "panel-float")
+            return BuildCompanionModeGlyph(floating: name == "panel-float", size, brush);
+
         var (data, viewBox, isFill) = name switch
         {
             // Shelf sidebar icons (shelf/1.png & MacShelfView.swift:357-388)
@@ -22,9 +25,9 @@ public static class YYIcons
             "book" => ("M6.5,3.5 H17 A1,1 0 0,1 18,4.5 V19.5 A1,1 0 0,1 17,20.5 H6.5 A1.5,1.5 0 0,1 5,19 V5 A1.5,1.5 0 0,1 6.5,3.5 Z M5,17.5 H18 M14,3.5 V10.5 L12.25,9.1 L10.5,10.5 V3.5", 24.0, false),
             "radio" => ("M6,9 H18 A3,3 0 0,1 21,12 V17.25 A3,3 0 0,1 18,20.25 H6 A3,3 0 0,1 3,17.25 V12 A3,3 0 0,1 6,9 Z M7.5,9 L17.25,3.75 M6.75,14.55 H9.75 M15.75,12.15 A2.4,2.4 0 1,1 15.74,12.15 Z", 24.0, false),
             "wave" or "waveform" => ("M2,8 H2.5 M4.5,5.5 V10.5 M7,3 V13 M9.5,5 V11 M12,6.5 V9.5 M14,8 H14.5", 16.0, false),
-            // SF Symbol square.and.pencil (笔记 in shelf/1.png & MacShelfView.swift:371)
-            "square.and.pencil" or "notes-edit" => ("M8.8,3.2 H4.2 A1.6,1.6 0 0,0 2.6,4.8 V12 A1.6,1.6 0 0,0 4.2,13.6 H11.4 A1.6,1.6 0 0,0 13,12 V7.4 M11.8,2.1 L13.9,4.2 L8.3,9.8 H6.2 V7.7 Z", 16.0, false),
-            "highlighter" => ("M8.8,3.2 H4.2 A1.6,1.6 0 0,0 2.6,4.8 V12 A1.6,1.6 0 0,0 4.2,13.6 H11.4 A1.6,1.6 0 0,0 13,12 V7.4 M11.8,2.1 L13.9,4.2 L8.3,9.8 H6.2 V7.7 Z", 16.0, false),
+            // SF Symbol square.and.pencil (笔记 in shelf/1.png & MacShelfView.swift:371) — optically centered at (8,8)
+            "square.and.pencil" or "notes-edit" => ("M8.55,3.35 H3.95 A1.6,1.6 0 0,0 2.35,4.95 V12.15 A1.6,1.6 0 0,0 3.95,13.75 H11.15 A1.6,1.6 0 0,0 12.75,12.15 V7.55 M11.55,2.25 L13.65,4.35 L8.05,9.95 H5.95 V7.85 Z", 16.0, false),
+            "highlighter" => ("M8.55,3.35 H3.95 A1.6,1.6 0 0,0 2.35,4.95 V12.15 A1.6,1.6 0 0,0 3.95,13.75 H11.15 A1.6,1.6 0 0,0 12.75,12.15 V7.55 M11.55,2.25 L13.65,4.35 L8.05,9.95 H5.95 V7.85 Z", 16.0, false),
             // SF Symbol translate (overlapping A / 文 tiles in shelf/1.png & MacReaderView.swift:500)
             "a-wen" => ("M2.2,2.2 H8.8 A1.4,1.4 0 0,1 10.2,3.6 V8.8 A1.4,1.4 0 0,1 8.8,10.2 H2.2 A1.4,1.4 0 0,1 0.8,8.8 V3.6 A1.4,1.4 0 0,1 2.2,2.2 Z M4.3,8.2 L5.5,4.3 L6.7,8.2 M4.6,7.1 H6.4 M10.2,5.8 H13.8 A1.4,1.4 0 0,1 15.2,7.2 V12.6 A1.4,1.4 0 0,1 13.8,14 H7.2 A1.4,1.4 0 0,1 5.8,12.6 V10.2 M9.2,8.5 H12.8 M11,7.5 V8.5 M9.8,8.5 C10.1,10.2 11.2,11.4 12.6,12.2 M12.2,8.5 C11.8,10.3 10.6,11.5 9.1,12.3", 16.0, false),
             "translate" => ("M2.5,4 H8.5 M5.5,2.4 V4 M4,4 C4.3,6.2 5.8,8 8,9 M7.5,4 C7.1,6.4 5.5,8.3 3,9.3 M9.2,13.4 L11.6,7.6 L14,13.4 M10,11.7 H13.2", 16.0, false),
@@ -39,8 +42,8 @@ public static class YYIcons
             "book-open" => ("M8,4.2 C6.6,3.1 4.4,2.9 2.2,3.4 V12.6 C4.4,12.1 6.6,12.3 8,13.4 C9.4,12.3 11.6,12.1 13.8,12.6 V3.4 C11.6,2.9 9.4,3.1 8,4.2 Z M8,4.2 V13.4", 16.0, false),
             // 4. character.book.closed (外文 — closed book + inner framed square)
             "char-book" => ("M4.3,2 H12 A1.2,1.2 0 0,1 13.2,3.2 V12.8 A1.2,1.2 0 0,1 12,14 H4.3 A1.4,1.4 0 0,1 2.9,12.6 V3.4 A1.4,1.4 0 0,1 4.3,2 Z M2.9,11.8 H13.2 M5.3,4.2 H10.8 V9.6 H5.3 Z M6.6,5.8 H9.5 M8.05,4.9 V5.8 M6.8,7.3 H9.3 M8.05,7.3 V8.8", 16.0, false),
-            // 5. headphones (朗读)
-            "headphones" => ("M3,10 V8 A5,5 0 0,1 13,8 V10 M2.8,9.5 H5 A0.8,0.8 0 0,1 5.8,10.3 V12.7 A0.8,0.8 0 0,1 5,13.5 H2.8 A0.8,0.8 0 0,1 2,12.7 V10.3 A0.8,0.8 0 0,1 2.8,9.5 Z M11,9.5 H13.2 A0.8,0.8 0 0,1 14,10.3 V12.7 A0.8,0.8 0 0,1 13.2,13.5 H11 A0.8,0.8 0 0,1 10.2,12.7 V10.3 A0.8,0.8 0 0,1 11,9.5 Z", 16.0, false),
+            // 5. headphones (朗读) — optically centered at (8,8)
+            "headphones" => ("M2.8,9.8 V7.6 A5.2,5.2 0 0,1 13.2,7.6 V9.8 M2.9,9.2 H4.7 A0.8,0.8 0 0,1 5.5,10 V12.8 A0.8,0.8 0 0,1 4.7,13.6 H2.9 A0.8,0.8 0 0,1 2.1,12.8 V10 A0.8,0.8 0 0,1 2.9,9.2 Z M11.3,9.2 H13.1 A0.8,0.8 0 0,1 13.9,10 V12.8 A0.8,0.8 0 0,1 13.1,13.6 H11.3 A0.8,0.8 0 0,1 10.5,12.8 V10 A0.8,0.8 0 0,1 11.3,9.2 Z", 16.0, false),
             // 6. text.bubble (书伴)
             "bubble-lines" => ("M3.5,2.8 H12.5 A1.6,1.6 0 0,1 14.1,4.4 V10.2 A1.6,1.6 0 0,1 12.5,11.8 H7 L4,14.1 V11.8 H3.5 A1.6,1.6 0 0,1 1.9,10.2 V4.4 A1.6,1.6 0 0,1 3.5,2.8 Z M5.2,6.1 H10.8 M5.2,8.6 H9.2", 16.0, false),
             // 7. arrow.triangle.2.circlepath (同步)
@@ -70,14 +73,14 @@ public static class YYIcons
             "checkmark" => ("M3.2,8.4 L6.4,11.6 L12.8,4.6", 16.0, false),
             "folder" => ("M2.2,4.4 A1.2,1.2 0 0,1 3.4,3.2 H6.3 L7.6,4.8 H12.6 A1.2,1.2 0 0,1 13.8,6 V11.8 A1.2,1.2 0 0,1 12.6,13 H3.4 A1.2,1.2 0 0,1 2.2,11.8 Z", 16.0, false),
             "speaker" => ("M2.8,6.2 H5.2 L8.4,3.5 V12.5 L5.2,9.8 H2.8 Z M10.6,5.6 C11.5,6.8 11.5,9.2 10.6,10.4 M12.4,4 C14,6.2 14,9.8 12.4,12", 16.0, false),
-            // Exact apple/Yuyue/Assets.xcassets/cast.imageset/cast.svg (speech bubble + 3 soundwave bars)
-            "cast" => ("M20.5,11.2 C20.5,15.5 16.7,19 12,19 C10.6,19 9.3,18.7 8.1,18.1 L3.5,19.5 L4.7,15.5 C3.9,14.3 3.5,12.8 3.5,11.2 C3.5,6.9 7.3,3.5 12,3.5 C16.7,3.5 20.5,6.9 20.5,11.2 Z M8.8,9.8 V12.6 M12,8.2 V14.2 M15.2,9.8 V12.6", 24.0, false),
+            // Exact apple/Yuyue/Assets.xcassets/cast.imageset/cast.svg (speech bubble + 3 soundwave bars), vertically centered at (12,12)
+            "cast" => ("M20.5,11.7 C20.5,16 16.7,19.5 12,19.5 C10.6,19.5 9.3,19.2 8.1,18.6 L3.5,20 L4.7,16 C3.9,14.8 3.5,13.3 3.5,11.7 C3.5,7.4 7.3,4 12,4 C16.7,4 20.5,7.4 20.5,11.7 Z M8.8,10.3 V13.1 M12,8.7 V14.7 M15.2,10.3 V13.1", 24.0, false),
             "arrow-up-right" => ("M4.5,11.5 L11.5,4.5 M6,4.5 H11.5 V10", 16.0, false),
 
             // Shared UI icons — exact apple/Yuyue/Assets.xcassets/note-card.imageset/note-card.svg & bug.svg
             "note-card" => ("M5.8,3 H18.2 A2.8,2.8 0 0,1 21,5.8 V14.2 L14.2,21 H5.8 A2.8,2.8 0 0,1 3,18.2 V5.8 A2.8,2.8 0 0,1 5.8,3 Z M14.2,21 V15.8 A1.6,1.6 0 0,1 15.8,14.2 H21 M7.5,8.8 H16.5 M7.5,12.8 H13", 24.0, false),
             "bug" => ("M8.5,2.2 L10.1,4.4 M15.5,2.2 L13.9,4.4 M8,7.8 C8,5.3 9.7,3.9 12,3.9 C14.3,3.9 16,5.3 16,7.8 M6,8.5 C6,8.1 6.3,7.8 6.7,7.8 H17.3 C17.7,7.8 18,8.1 18,8.5 V14.8 C18,18.6 15.3,21.5 12,21.5 C8.7,21.5 6,18.6 6,14.8 Z M12,11 V21.2 M2.2,8.2 L6,10.2 M21.8,8.2 L18,10.2 M1.8,14 H6 M22.2,14 H18 M2.6,19.8 L6.6,17.6 M21.4,19.8 L17.4,17.6", 24.0, false),
-            "search" => ("M7,2.8 A4.2,4.2 0 1,1 6.99,2.8 Z M10.2,10.2 L13.5,13.5", 16.0, false),
+            "search" => ("M7,2.2 A4.8,4.8 0 1,1 6.99,2.2 Z M10.4,10.4 L13.8,13.8", 16.0, false),
             "sidebar" => ("M3.8,3 H12.2 A1.8,1.8 0 0,1 14,4.8 V11.2 A1.8,1.8 0 0,1 12.2,13 H3.8 A1.8,1.8 0 0,1 2,11.2 V4.8 A1.8,1.8 0 0,1 3.8,3 Z M6,3 V13", 16.0, false),
             "plus" => ("M8,3 V13 M3,8 H13", 16.0, false),
             "chart-bar" => ("M3,13 V8.8 H5.6 V13 M6.7,13 V5.8 H9.3 V13 M10.4,13 V3 H13 V13 M2,13 H14", 16.0, false),
@@ -114,8 +117,8 @@ public static class YYIcons
             "stop" => ("M4.2,4.2 H11.8 V11.8 H4.2 Z", 16.0, true),
             "chevron-left" => ("M10,3.2 L5.2,8 L10,12.8", 16.0, false),
             "chevron-right" => ("M6,3.2 L10.8,8 L6,12.8", 16.0, false),
-            "chevron-down" => ("M3.5,6 L8,10.5 L12.5,6", 16.0, false),
-            "chevron-up" => ("M3.5,10 L8,5.5 L12.5,10", 16.0, false),
+            "chevron-down" => ("M3.5,5.75 L8,10.25 L12.5,5.75", 16.0, false),
+            "chevron-up" => ("M3.5,10.25 L8,5.75 L12.5,10.25", 16.0, false),
             "col-1" => ("M3.5,2.5 H12.5 A1,1 0 0,1 13.5,3.5 V12.5 A1,1 0 0,1 12.5,13.5 H3.5 A1,1 0 0,1 2.5,12.5 V3.5 A1,1 0 0,1 3.5,2.5 Z M5.2,6 H10.8 M5.2,8.5 H10.8 M5.2,11 H8.8", 16.0, false),
             "col-2" => ("M2.5,3.2 H13.5 A1,1 0 0,1 14.5,4.2 V11.8 A1,1 0 0,1 13.5,12.8 H2.5 A1,1 0 0,1 1.5,11.8 V4.2 A1,1 0 0,1 2.5,3.2 Z M8,3.2 V12.8", 16.0, false),
             "col-scroll" => ("M3.5,2 H12.5 A1,1 0 0,1 13.5,3 V13 A1,1 0 0,1 12.5,14 H3.5 A1,1 0 0,1 2.5,13 V3 A1,1 0 0,1 3.5,2 Z M2.5,8 H13.5", 16.0, false),
@@ -144,7 +147,7 @@ public static class YYIcons
             "lh-tight" => ("M2.8,5 H13.2 M2.8,8 H13.2 M2.8,11 H13.2", 16.0, false),
             "lh-normal" => ("M2.8,3.8 H13.2 M2.8,8 H13.2 M2.8,12.2 H13.2", 16.0, false),
             "lh-loose" => ("M2.8,2.6 H13.2 M2.8,8 H13.2 M2.8,13.4 H13.2", 16.0, false),
-            "more" or "ellipsis" => ("M3.6,8 A1.15,1.15 0 1,1 3.59,8 Z M8,8 A1.15,1.15 0 1,1 7.99,8 Z M12.4,8 A1.15,1.15 0 1,1 12.39,8 Z", 16.0, true),
+            "more" or "ellipsis" => ("M3.2,6.85 A1.15,1.15 0 1,1 3.19,6.85 Z M8,6.85 A1.15,1.15 0 1,1 7.99,6.85 Z M12.8,6.85 A1.15,1.15 0 1,1 12.79,6.85 Z", 16.0, true),
 
             // macOS CollectionIcon SF Symbols (Shelf.swift 1:1) & cross-device aliases
             "books.vertical" => ("M2.8,3.6 H5.4 V13.2 H2.8 Z M6.6,2.8 H9.2 V13.2 H6.6 Z M10.6,4 L12.9,3.4 L14.4,12.8 L12.1,13.4 Z", 16.0, false),
@@ -169,7 +172,7 @@ public static class YYIcons
             // Windows 11 Native Fluent 2 workspace icons
             "grid-view" => ("M2.5,2.5 H6.8 V6.8 H2.5 Z M9.2,2.5 H13.5 V6.8 H9.2 Z M2.5,9.2 H6.8 V13.5 H2.5 Z M9.2,9.2 H13.5 V13.5 H9.2 Z", 16.0, false),
             "list-view" => ("M2.4,4.2 H4.4 M6.4,4.2 H13.6 M2.4,8 H4.4 M6.4,8 H13.6 M2.4,11.8 H4.4 M6.4,11.8 H13.6", 16.0, false),
-            "split-view" => ("M2.4,3.2 H13.6 A1.2,1.2 0 0,1 14.8,4.4 V11.6 A1.2,1.2 0 0,1 13.6,12.8 H2.4 A1.2,1.2 0 0,1 1.2,11.6 V4.4 A1.2,1.2 0 0,1 2.4,3.2 Z M8,3.2 V12.8", 16.0, false),
+            "split-view" => ("M3.2,2.8 H12.8 A1.4,1.4 0 0,1 14.2,4.2 V11.8 A1.4,1.4 0 0,1 12.8,13.2 H3.2 A1.4,1.4 0 0,1 1.8,11.8 V4.2 A1.4,1.4 0 0,1 3.2,2.8 Z M8,2.8 V13.2", 16.0, false),
             "pip" => ("M2.4,3 H13.6 A1.2,1.2 0 0,1 14.8,4.2 V11.8 A1.2,1.2 0 0,1 13.6,13 H2.4 A1.2,1.2 0 0,1 1.2,11.8 V4.2 A1.2,1.2 0 0,1 2.4,3 Z M8.2,7.8 H13.2 V11.6 H8.2 Z", 16.0, false),
             "panel-left" => ("M3.2,2.8 H12.8 A1.4,1.4 0 0,1 14.2,4.2 V11.8 A1.4,1.4 0 0,1 12.8,13.2 H3.2 A1.4,1.4 0 0,1 1.8,11.8 V4.2 A1.4,1.4 0 0,1 3.2,2.8 Z M5.8,2.8 V13.2", 16.0, false),
             "panel-right" => ("M3.2,2.8 H12.8 A1.4,1.4 0 0,1 14.2,4.2 V11.8 A1.4,1.4 0 0,1 12.8,13.2 H3.2 A1.4,1.4 0 0,1 1.8,11.8 V4.2 A1.4,1.4 0 0,1 3.2,2.8 Z M10.2,2.8 V13.2", 16.0, false),
@@ -224,12 +227,85 @@ public static class YYIcons
             Width = size,
             Height = size,
             Stretch = Stretch.Uniform,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
             Child = new Grid
             {
                 Width = viewBox,
                 Height = viewBox,
                 Children = { path },
             },
+        };
+    }
+
+    /// <summary>
+    /// 1:1 port of macOS <c>CompanionModeGlyph</c> (<c>apple/Yuyue/Reader/MacReaderCards.swift</c>):
+    /// two-tone rounded frame with 0.18-opacity right sidebar fill (sidebar) or solid bottom-right floating card (floating).
+    /// </summary>
+    private static FrameworkElement BuildCompanionModeGlyph(bool floating, double size, Brush brush)
+    {
+        const double vb = 16.0;
+        var canvas = new Canvas { Width = vb, Height = vb };
+
+        const string outerData = "M3.8,2 H12.2 A2.6,2.6 0 0,1 14.8,4.6 V11.4 A2.6,2.6 0 0,1 12.2,14 H3.8 A2.6,2.6 0 0,1 1.2,11.4 V4.6 A2.6,2.6 0 0,1 3.8,2 Z";
+        var outerPath = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = ParseGeometry(outerData),
+            Stretch = Stretch.None,
+            Stroke = brush,
+            StrokeThickness = 1.35,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+        };
+
+        if (!floating)
+        {
+            const string paneFillData = "M9.6,2 H12.2 A2.6,2.6 0 0,1 14.8,4.6 V11.4 A2.6,2.6 0 0,1 12.2,14 H9.6 Z";
+            canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+            {
+                Data = ParseGeometry(paneFillData),
+                Stretch = Stretch.None,
+                Fill = brush,
+                Opacity = 0.18,
+            });
+            canvas.Children.Add(outerPath);
+            canvas.Children.Add(new Line
+            {
+                X1 = 9.6,
+                Y1 = 2.0,
+                X2 = 9.6,
+                Y2 = 14.0,
+                Stroke = brush,
+                StrokeThickness = 1.35,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+            });
+        }
+        else
+        {
+            canvas.Children.Add(outerPath);
+            var floatCard = new Rectangle
+            {
+                Width = vb * 0.34,
+                Height = vb * 0.32,
+                RadiusX = 1.2,
+                RadiusY = 1.2,
+                Fill = brush,
+            };
+            Canvas.SetLeft(floatCard, vb * 0.48);
+            Canvas.SetTop(floatCard, vb * 0.44);
+            canvas.Children.Add(floatCard);
+        }
+
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Stretch = Stretch.Uniform,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Child = canvas,
         };
     }
 

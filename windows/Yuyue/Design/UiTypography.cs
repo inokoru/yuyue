@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -9,9 +8,8 @@ namespace Yuyue.Design;
 
 /// <summary>
 /// Live, reversible UI font family and UI text-size scaling engine for Windows (WinUI 3).
-/// Mirrors <see cref="Yuyue.Core.L10n"/>'s visual-tree tracking so switching UI font or text scale
-/// updates every window, tab, dialog, and flyout immediately without double-scaling or breaking
-/// icon fonts, monospace badges, font-specimen previews, or reading paper previews.
+/// Stores per-element baselines on WinRT attached <see cref="DependencyProperty"/> slots so element
+/// identity survives CsWinRT visual-tree projection and GC without ever double-scaling or losing baselines.
 /// </summary>
 public static class UiTypography
 {
@@ -20,7 +18,14 @@ public static class UiTypography
     public const int DefaultStopIndex = 1;
     public const double DefaultScale = 1.0;
 
-    private static readonly ConditionalWeakTable<DependencyObject, Baseline> Baselines = new();
+    private const int FlagHadLocalFontSize = 1 << 0;
+    private const int FlagMutatedFontSize = 1 << 1;
+    private const int FlagMutatedLineHeight = 1 << 2;
+    private const int FlagFontFamilyCaptured = 1 << 3;
+    private const int FlagHadLocalFontFamily = 1 << 4;
+    private const int FlagFontProtected = 1 << 5;
+    private const int FlagMutatedFontFamily = 1 << 6;
+
     private static bool s_hasEverApplied;
     private static object? s_defaultThemeFontFamily;
     private static string? s_cachedFamilySource;
@@ -30,21 +35,23 @@ public static class UiTypography
     public static string? ActiveFontSource { get; private set; }
     public static double ActiveScale { get; private set; } = DefaultScale;
 
-    private sealed class Baseline
+    internal readonly record struct FontSizeTrackingState(
+        double BaseFontSize,
+        bool HadLocalFontSize,
+        bool MutatedFontSize)
     {
-        public double? BaseFontSize;
-        public bool HadLocalFontSize;
-        public bool MutatedFontSize;
-        public double? BaseLineHeight;
-        public bool MutatedLineHeight;
-        public FontFamily? BaseFontFamily;
-        public bool HadLocalFontFamily;
-        public bool FontFamilyCaptured;
-        public bool FontProtected;
-        public bool MutatedFontFamily;
+        public bool HasBaseline => !double.IsNaN(BaseFontSize) && BaseFontSize > 0;
     }
 
-    // Deferred nested holder so headless unit tests calling ClampScale / Configure never touch WinRT DependencyProperty.
+    internal readonly record struct FontSizeUpdateResult(
+        FontSizeTrackingState NextState,
+        bool ShouldSetValue,
+        bool ShouldClearValue,
+        double TargetFontSize,
+        bool OwnsScaledSubtree);
+
+    // Deferred nested holder so headless unit tests calling ClampScale / Configure / ComputeFontSizeUpdate
+    // never touch WinRT DependencyProperty.
     private static class XamlProps
     {
         public static readonly DependencyProperty PreserveFontProperty = DependencyProperty.RegisterAttached(
@@ -58,6 +65,64 @@ public static class UiTypography
             typeof(bool),
             typeof(UiTypography),
             new PropertyMetadata(false));
+
+        public static readonly DependencyProperty BaseFontSizeProperty = DependencyProperty.RegisterAttached(
+            "BaseFontSize",
+            typeof(double),
+            typeof(UiTypography),
+            new PropertyMetadata(double.NaN));
+
+        public static readonly DependencyProperty BaseLineHeightProperty = DependencyProperty.RegisterAttached(
+            "BaseLineHeight",
+            typeof(double),
+            typeof(UiTypography),
+            new PropertyMetadata(double.NaN));
+
+        public static readonly DependencyProperty BaseFontFamilyProperty = DependencyProperty.RegisterAttached(
+            "BaseFontFamily",
+            typeof(FontFamily),
+            typeof(UiTypography),
+            new PropertyMetadata(null));
+
+        public static readonly DependencyProperty FlagsProperty = DependencyProperty.RegisterAttached(
+            "Flags",
+            typeof(int),
+            typeof(UiTypography),
+            new PropertyMetadata(0));
+    }
+
+    internal static FontSizeUpdateResult ComputeFontSizeUpdate(
+        FontSizeTrackingState current,
+        double currentFontSize,
+        bool hasLocalFontSize,
+        bool eligibleToScale,
+        double scale)
+    {
+        bool isDefaultScale = Math.Abs(scale - DefaultScale) < 0.001;
+
+        if (!current.HasBaseline)
+        {
+            if (isDefaultScale || !eligibleToScale || !double.IsFinite(currentFontSize) || currentFontSize <= 0)
+                return new FontSizeUpdateResult(current, false, false, currentFontSize, false);
+
+            current = new FontSizeTrackingState(currentFontSize, hasLocalFontSize, MutatedFontSize: false);
+        }
+
+        if (isDefaultScale)
+        {
+            if (!current.MutatedFontSize)
+                return new FontSizeUpdateResult(current, false, false, current.BaseFontSize, false);
+
+            var restored = current with { MutatedFontSize = false };
+            return current.HadLocalFontSize
+                ? new FontSizeUpdateResult(restored, ShouldSetValue: true, ShouldClearValue: false, current.BaseFontSize, false)
+                : new FontSizeUpdateResult(restored, ShouldSetValue: false, ShouldClearValue: true, current.BaseFontSize, false);
+        }
+
+        double target = Math.Round(current.BaseFontSize * scale, 2);
+        var scaled = current with { MutatedFontSize = true };
+        bool needsWrite = !current.MutatedFontSize || Math.Abs(currentFontSize - target) > 0.001;
+        return new FontSizeUpdateResult(scaled, ShouldSetValue: needsWrite, ShouldClearValue: false, target, OwnsScaledSubtree: true);
     }
 
     public static int StopIndex(double raw)
@@ -207,7 +272,153 @@ public static class UiTypography
         if (!s_hasEverApplied && activeFamily is null && Math.Abs(scale - DefaultScale) < 0.001)
             return;
         s_hasEverApplied = true;
-        ApplyNode(root, activeFamily, scale, preserveFont: false, preserveSize: false, insideScaledControl: false);
+
+        bool preserveFont = false;
+        bool preserveSize = false;
+        bool insideScaledControl = false;
+        InspectAncestors(root, ref preserveFont, ref preserveSize, ref insideScaledControl);
+
+        ApplyNode(root, activeFamily, scale, preserveFont, preserveSize, insideScaledControl);
+    }
+
+    public static void ApplyFlyout(FlyoutBase? flyout)
+    {
+        if (flyout is null) return;
+        double scale = ActiveScale;
+        var activeFamily = ResolveActiveFontFamily();
+        if (!s_hasEverApplied && activeFamily is null && Math.Abs(scale - DefaultScale) < 0.001)
+            return;
+        s_hasEverApplied = true;
+        ApplyFlyout(flyout, activeFamily, scale);
+    }
+
+    private static int GetFlags(DependencyObject obj) =>
+        obj.GetValue(XamlProps.FlagsProperty) is int flags ? flags : 0;
+
+    private static void SetFlags(DependencyObject obj, int flags) =>
+        obj.SetValue(XamlProps.FlagsProperty, flags);
+
+    private static double GetBaseFontSize(DependencyObject obj) =>
+        obj.GetValue(XamlProps.BaseFontSizeProperty) is double d ? d : double.NaN;
+
+    private static double GetBaseLineHeight(DependencyObject obj) =>
+        obj.GetValue(XamlProps.BaseLineHeightProperty) is double d ? d : double.NaN;
+
+    private static void InspectAncestors(
+        DependencyObject root,
+        ref bool preserveFont,
+        ref bool preserveSize,
+        ref bool insideScaledControl)
+    {
+        try
+        {
+            var cur = VisualTreeHelper.GetParent(root);
+            for (int depth = 0; cur is not null && depth < 64; depth++)
+            {
+                if (cur.GetValue(XamlProps.PreserveFontProperty) is true) preserveFont = true;
+                if (cur.GetValue(XamlProps.PreserveSizeProperty) is true) preserveSize = true;
+                if (cur is Control)
+                {
+                    int flags = GetFlags(cur);
+                    if ((flags & FlagMutatedFontSize) != 0 || !double.IsNaN(GetBaseFontSize(cur)))
+                        insideScaledControl = true;
+                }
+                if (preserveFont && preserveSize && insideScaledControl) break;
+                cur = VisualTreeHelper.GetParent(cur);
+            }
+        }
+        catch { }
+    }
+
+    private static bool ApplyFontSizeTracked(
+        DependencyObject obj,
+        DependencyProperty prop,
+        double currentFontSize,
+        Action<double> setter,
+        bool eligibleToScale,
+        double scale)
+    {
+        int flags = GetFlags(obj);
+        double baseSize = GetBaseFontSize(obj);
+        var state = new FontSizeTrackingState(
+            BaseFontSize: baseSize,
+            HadLocalFontSize: (flags & FlagHadLocalFontSize) != 0,
+            MutatedFontSize: (flags & FlagMutatedFontSize) != 0);
+
+        bool hasLocal = obj.ReadLocalValue(prop) != DependencyProperty.UnsetValue;
+        var res = ComputeFontSizeUpdate(state, currentFontSize, hasLocal, eligibleToScale, scale);
+
+        if (res.NextState != state)
+        {
+            if (double.IsNaN(baseSize) && res.NextState.HasBaseline)
+                obj.SetValue(XamlProps.BaseFontSizeProperty, res.NextState.BaseFontSize);
+
+            int nextFlags = flags;
+            if (res.NextState.HadLocalFontSize) nextFlags |= FlagHadLocalFontSize;
+            else nextFlags &= ~FlagHadLocalFontSize;
+            if (res.NextState.MutatedFontSize) nextFlags |= FlagMutatedFontSize;
+            else nextFlags &= ~FlagMutatedFontSize;
+            if (nextFlags != flags)
+                SetFlags(obj, nextFlags);
+        }
+
+        if (res.ShouldClearValue)
+            obj.ClearValue(prop);
+        else if (res.ShouldSetValue)
+            setter(res.TargetFontSize);
+
+        return res.OwnsScaledSubtree;
+    }
+
+    private static void ApplyLineHeightTracked(TextBlock tb, double scale)
+    {
+        ApplyLineHeightTrackedCore(tb, TextBlock.LineHeightProperty, tb.LineHeight, v => tb.LineHeight = v, scale);
+    }
+
+    private static void ApplyRichTextLineHeightTracked(RichTextBlock rtb, double scale)
+    {
+        ApplyLineHeightTrackedCore(rtb, RichTextBlock.LineHeightProperty, rtb.LineHeight, v => rtb.LineHeight = v, scale);
+    }
+
+    private static void ApplyLineHeightTrackedCore(
+        DependencyObject obj,
+        DependencyProperty prop,
+        double currentLineHeight,
+        Action<double> setter,
+        double scale)
+    {
+        bool isDefaultScale = Math.Abs(scale - DefaultScale) < 0.001;
+        int flags = GetFlags(obj);
+        double baseLineHeight = GetBaseLineHeight(obj);
+        bool mutated = (flags & FlagMutatedLineHeight) != 0;
+
+        if (double.IsNaN(baseLineHeight))
+        {
+            if (isDefaultScale) return;
+            if (obj.ReadLocalValue(prop) == DependencyProperty.UnsetValue || currentLineHeight <= 0)
+                return;
+            baseLineHeight = currentLineHeight;
+            obj.SetValue(XamlProps.BaseLineHeightProperty, baseLineHeight);
+        }
+
+        if (baseLineHeight <= 0) return;
+
+        if (isDefaultScale)
+        {
+            if (mutated)
+            {
+                if (Math.Abs(currentLineHeight - baseLineHeight) > 0.001)
+                    setter(baseLineHeight);
+                SetFlags(obj, flags & ~FlagMutatedLineHeight);
+            }
+            return;
+        }
+
+        double target = Math.Round(baseLineHeight * scale, 2);
+        if (!mutated || Math.Abs(currentLineHeight - target) > 0.001)
+            setter(target);
+        if (!mutated)
+            SetFlags(obj, flags | FlagMutatedLineHeight);
     }
 
     private static void ApplyNode(
@@ -225,65 +436,23 @@ public static class UiTypography
         if (keepFont && keepSize) return;
 
         bool childInsideScaledControl = insideScaledControl;
-        bool isDefaultScale = Math.Abs(scale - DefaultScale) < 0.001;
 
         if (node is TextBlock tb)
         {
-            var b = Baselines.GetOrCreateValue(tb);
             if (!keepFont)
-                ApplyFontFamily(tb, TextBlock.FontFamilyProperty, tb.FontFamily, v => tb.FontFamily = v, activeFamily, b);
+                ApplyFontFamily(tb, TextBlock.FontFamilyProperty, tb.FontFamily, v => tb.FontFamily = v, activeFamily);
 
             if (!keepSize)
             {
-                if (b.BaseFontSize is null)
-                {
-                    bool hasLocal = tb.ReadLocalValue(TextBlock.FontSizeProperty) != DependencyProperty.UnsetValue;
-                    if (hasLocal || !insideScaledControl)
-                    {
-                        b.HadLocalFontSize = hasLocal;
-                        b.BaseFontSize = tb.FontSize;
-                    }
-                }
-                if (b.BaseFontSize is double bfs && bfs > 0)
-                {
-                    if (isDefaultScale)
-                    {
-                        if (b.MutatedFontSize)
-                        {
-                            if (b.HadLocalFontSize) tb.FontSize = bfs;
-                            else tb.ClearValue(TextBlock.FontSizeProperty);
-                            b.MutatedFontSize = false;
-                        }
-                    }
-                    else
-                    {
-                        tb.FontSize = Math.Round(bfs * scale, 2);
-                        b.MutatedFontSize = true;
-                    }
-                }
-
-                if (b.BaseLineHeight is null &&
-                    tb.ReadLocalValue(TextBlock.LineHeightProperty) != DependencyProperty.UnsetValue &&
-                    tb.LineHeight > 0)
-                {
-                    b.BaseLineHeight = tb.LineHeight;
-                }
-                if (b.BaseLineHeight is double blh && blh > 0)
-                {
-                    if (isDefaultScale)
-                    {
-                        if (b.MutatedLineHeight)
-                        {
-                            tb.LineHeight = blh;
-                            b.MutatedLineHeight = false;
-                        }
-                    }
-                    else
-                    {
-                        tb.LineHeight = Math.Round(blh * scale, 2);
-                        b.MutatedLineHeight = true;
-                    }
-                }
+                bool hasLocal = tb.ReadLocalValue(TextBlock.FontSizeProperty) != DependencyProperty.UnsetValue;
+                ApplyFontSizeTracked(
+                    tb,
+                    TextBlock.FontSizeProperty,
+                    tb.FontSize,
+                    v => tb.FontSize = v,
+                    eligibleToScale: hasLocal || !insideScaledControl,
+                    scale);
+                ApplyLineHeightTracked(tb, scale);
             }
 
             if (tb.Inlines.Count > 0)
@@ -291,98 +460,250 @@ public static class UiTypography
                 foreach (var inline in tb.Inlines)
                     ApplyInline(inline, activeFamily, scale, keepFont, keepSize);
             }
+            return;
         }
-        else if (node is Control ctrl)
+
+        // RichTextBlock inherits directly from FrameworkElement (not TextBlock or Control) in WinUI 3,
+        // and renders Companion answers and Markdown notes. Scale both the block container and any
+        // locally-sized paragraphs/inlines inside it.
+        if (node is RichTextBlock rtb)
         {
-            var b = Baselines.GetOrCreateValue(ctrl);
             if (!keepFont)
-                ApplyFontFamily(ctrl, Control.FontFamilyProperty, ctrl.FontFamily, v => ctrl.FontFamily = v, activeFamily, b);
+                ApplyFontFamily(rtb, RichTextBlock.FontFamilyProperty, rtb.FontFamily, v => rtb.FontFamily = v, activeFamily);
+
+            if (!keepSize)
+            {
+                bool hasLocal = rtb.ReadLocalValue(RichTextBlock.FontSizeProperty) != DependencyProperty.UnsetValue;
+                ApplyFontSizeTracked(
+                    rtb,
+                    RichTextBlock.FontSizeProperty,
+                    rtb.FontSize,
+                    v => rtb.FontSize = v,
+                    eligibleToScale: hasLocal || !insideScaledControl,
+                    scale);
+                ApplyRichTextLineHeightTracked(rtb, scale);
+            }
+
+            foreach (var block in rtb.Blocks)
+                ApplyBlock(block, activeFamily, scale, keepFont, keepSize);
+            return;
+        }
+
+        if (node is Control ctrl)
+        {
+            if (!keepFont)
+                ApplyFontFamily(ctrl, Control.FontFamilyProperty, ctrl.FontFamily, v => ctrl.FontFamily = v, activeFamily);
 
             bool ownsFontSize = ctrl is ButtonBase or TextBox or PasswordBox or ComboBox or ComboBoxItem
                 or CheckBox or ToggleSwitch or AutoSuggestBox or RichEditBox or MenuFlyoutItemBase;
 
             if (!keepSize)
             {
-                if (b.BaseFontSize is null)
-                {
-                    bool hasLocal = ctrl.ReadLocalValue(Control.FontSizeProperty) != DependencyProperty.UnsetValue;
-                    if ((ownsFontSize && !insideScaledControl) || hasLocal)
-                    {
-                        b.HadLocalFontSize = hasLocal;
-                        b.BaseFontSize = ctrl.FontSize;
-                    }
-                }
-                if (b.BaseFontSize is double bfs && bfs > 0)
-                {
-                    if (isDefaultScale)
-                    {
-                        if (b.MutatedFontSize)
-                        {
-                            if (b.HadLocalFontSize) ctrl.FontSize = bfs;
-                            else ctrl.ClearValue(Control.FontSizeProperty);
-                            b.MutatedFontSize = false;
-                        }
-                    }
-                    else
-                    {
-                        ctrl.FontSize = Math.Round(bfs * scale, 2);
-                        b.MutatedFontSize = true;
-                    }
+                bool hasLocal = ctrl.ReadLocalValue(Control.FontSizeProperty) != DependencyProperty.UnsetValue;
+                bool scaledSelf = ApplyFontSizeTracked(
+                    ctrl,
+                    Control.FontSizeProperty,
+                    ctrl.FontSize,
+                    v => ctrl.FontSize = v,
+                    eligibleToScale: (ownsFontSize && !insideScaledControl) || hasLocal,
+                    scale);
+                if (scaledSelf)
                     childInsideScaledControl = true;
-                }
             }
         }
 
-        if (node is ComboBox cb)
-        {
-            foreach (object item in cb.Items)
-            {
-                if (item is DependencyObject itemDep)
-                    ApplyNode(itemDep, activeFamily, scale, keepFont, keepSize, insideScaledControl: false);
-            }
-        }
+        WalkChildren(node, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+    }
 
+    private static void WalkLogicalChild(
+        object? maybeChild,
+        FontFamily? activeFamily,
+        double scale,
+        bool keepFont,
+        bool keepSize,
+        bool insideScaledControl)
+    {
+        if (maybeChild is DependencyObject dep)
+            ApplyNode(dep, activeFamily, scale, keepFont, keepSize, insideScaledControl);
+    }
+
+    private static void WalkVisualChildren(
+        DependencyObject node,
+        FontFamily? activeFamily,
+        double scale,
+        bool keepFont,
+        bool keepSize,
+        bool insideScaledControl)
+    {
+        int vCount = VisualTreeHelper.GetChildrenCount(node);
+        for (int i = 0; i < vCount; i++)
+            ApplyNode(VisualTreeHelper.GetChild(node, i), activeFamily, scale, keepFont, keepSize, insideScaledControl);
+    }
+
+    private static void WalkChildren(
+        DependencyObject node,
+        FontFamily? activeFamily,
+        double scale,
+        bool keepFont,
+        bool keepSize,
+        bool childInsideScaledControl)
+    {
         if (node is FrameworkElement fe && fe.ContextFlyout is FlyoutBase ctx)
             ApplyFlyout(ctx, activeFamily, scale);
 
         if (node is Button btn && btn.Flyout is FlyoutBase fly)
             ApplyFlyout(fly, activeFamily, scale);
 
-        if (node is ItemsRepeater ir && ir.ItemsSource is System.Collections.IEnumerable items)
+        // Atomic input/selection controls drive their template internals (e.g. PlaceholderTextContentPresenter)
+        // via TemplateBinding FontSize/FontFamily. Never walk their template visual tree, which would break
+        // TemplateBinding and double-scale placeholder text.
+        switch (node)
         {
-            foreach (object item in items)
-            {
-                if (item is DependencyObject itemDep)
-                    ApplyNode(itemDep, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
-            }
+            case TextBox tb:
+                WalkLogicalChild(tb.Header, activeFamily, scale, keepFont, keepSize, insideScaledControl: false);
+                WalkLogicalChild(tb.Description, activeFamily, scale, keepFont, keepSize, insideScaledControl: false);
+                return;
+            case PasswordBox pb:
+                WalkLogicalChild(pb.Header, activeFamily, scale, keepFont, keepSize, insideScaledControl: false);
+                WalkLogicalChild(pb.Description, activeFamily, scale, keepFont, keepSize, insideScaledControl: false);
+                return;
+            case RichEditBox reb:
+                WalkLogicalChild(reb.Header, activeFamily, scale, keepFont, keepSize, insideScaledControl: false);
+                WalkLogicalChild(reb.Description, activeFamily, scale, keepFont, keepSize, insideScaledControl: false);
+                return;
+            case AutoSuggestBox asb:
+                WalkLogicalChild(asb.Header, activeFamily, scale, keepFont, keepSize, insideScaledControl: false);
+                WalkLogicalChild(asb.Description, activeFamily, scale, keepFont, keepSize, insideScaledControl: false);
+                return;
+            case ComboBox cb:
+                WalkLogicalChild(cb.Header, activeFamily, scale, keepFont, keepSize, insideScaledControl: false);
+                WalkLogicalChild(cb.Description, activeFamily, scale, keepFont, keepSize, insideScaledControl: false);
+                foreach (object item in cb.Items)
+                    WalkLogicalChild(item, activeFamily, scale, keepFont, keepSize, insideScaledControl: false);
+                return;
+            case ToggleSwitch ts:
+                WalkLogicalChild(ts.Header, activeFamily, scale, keepFont, keepSize, insideScaledControl: false);
+                WalkLogicalChild(ts.OnContent, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+                WalkLogicalChild(ts.OffContent, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+                return;
+            case Slider sl:
+                WalkLogicalChild(sl.Header, activeFamily, scale, keepFont, keepSize, insideScaledControl: false);
+                return;
+            case ProgressBar or ProgressRing:
+                return;
         }
 
-        int vCount = VisualTreeHelper.GetChildrenCount(node);
-        if (vCount > 0)
+        if (node is ContentDialog dlg)
         {
-            for (int i = 0; i < vCount; i++)
-                ApplyNode(VisualTreeHelper.GetChild(node, i), activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            WalkLogicalChild(dlg.Title, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            WalkLogicalChild(dlg.Content, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            WalkVisualChildren(dlg, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            return;
         }
-        else if (node is Panel panel)
+
+        if (node is ButtonBase bb)
+        {
+            if (bb.Content is DependencyObject bbChild)
+                ApplyNode(bbChild, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            else if (bb.ContentTemplate is not null)
+                WalkVisualChildren(bb, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            return;
+        }
+
+        // UserControl inherits from Control (not ContentControl) in WinUI 3; walk its logical Content
+        // directly so newly built controls (e.g. FluentSettingsCard / FluentSettingsExpander) are scaled
+        // reliably even before visual-tree realization.
+        if (node is UserControl uc)
+        {
+            if (uc.Content is not null)
+                ApplyNode(uc.Content, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            return;
+        }
+
+        if (node is Panel panel)
         {
             foreach (var child in panel.Children)
                 ApplyNode(child, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            return;
         }
-        else if (node is Border border && border.Child is not null)
+
+        if (node is Border border)
         {
-            ApplyNode(border.Child, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            if (border.Child is not null)
+                ApplyNode(border.Child, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            return;
         }
-        else if (node is ContentControl cc && cc.Content is DependencyObject ccChild)
+
+        if (node is Viewbox viewbox)
         {
-            ApplyNode(ccChild, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            if (viewbox.Child is not null)
+                ApplyNode(viewbox.Child, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            return;
         }
-        else if (node is ContentPresenter cp && cp.Content is DependencyObject cpChild)
+
+        if (node is ScrollViewer sv)
         {
-            ApplyNode(cpChild, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            WalkLogicalChild(sv.Content, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            return;
         }
-        else if (node is ScrollViewer sv && sv.Content is DependencyObject svChild)
+
+        if (node is ContentPresenter cp)
         {
-            ApplyNode(svChild, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            if (cp.Content is DependencyObject cpChild)
+                ApplyNode(cpChild, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            else if (cp.ContentTemplate is not null)
+                WalkVisualChildren(cp, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            return;
+        }
+
+        if (node is ContentControl cc)
+        {
+            if (cc.Content is DependencyObject ccChild)
+                ApplyNode(ccChild, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            else if (cc.ContentTemplate is not null)
+                WalkVisualChildren(cc, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            return;
+        }
+
+        if (node is ItemsRepeater ir)
+        {
+            int irCount = VisualTreeHelper.GetChildrenCount(ir);
+            if (irCount > 0)
+            {
+                WalkVisualChildren(ir, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            }
+            else if (ir.ItemsSource is System.Collections.IEnumerable items)
+            {
+                foreach (object item in items)
+                    WalkLogicalChild(item, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+            }
+            return;
+        }
+
+        WalkVisualChildren(node, activeFamily, scale, keepFont, keepSize, childInsideScaledControl);
+    }
+
+    private static void ApplyBlock(Block block, FontFamily? activeFamily, double scale, bool keepFont, bool keepSize)
+    {
+        if (block is Paragraph para)
+        {
+            if (!keepFont && para.ReadLocalValue(TextElement.FontFamilyProperty) != DependencyProperty.UnsetValue)
+                ApplyFontFamily(para, TextElement.FontFamilyProperty, para.FontFamily, v => para.FontFamily = v, activeFamily);
+
+            if (!keepSize)
+            {
+                bool hasLocal = para.ReadLocalValue(TextElement.FontSizeProperty) != DependencyProperty.UnsetValue;
+                ApplyFontSizeTracked(
+                    para,
+                    TextElement.FontSizeProperty,
+                    para.FontSize,
+                    v => para.FontSize = v,
+                    eligibleToScale: hasLocal,
+                    scale);
+            }
+
+            foreach (var inline in para.Inlines)
+                ApplyInline(inline, activeFamily, scale, keepFont, keepSize);
         }
     }
 
@@ -390,25 +711,50 @@ public static class UiTypography
     {
         if (inline is Run run)
         {
-            var b = Baselines.GetOrCreateValue(run);
-            bool isDefaultScale = Math.Abs(scale - DefaultScale) < 0.001;
             if (!keepFont && run.ReadLocalValue(TextElement.FontFamilyProperty) != DependencyProperty.UnsetValue)
-                ApplyFontFamily(run, TextElement.FontFamilyProperty, run.FontFamily, v => run.FontFamily = v, activeFamily, b);
+                ApplyFontFamily(run, TextElement.FontFamilyProperty, run.FontFamily, v => run.FontFamily = v, activeFamily);
+
             if (!keepSize)
             {
-                if (b.BaseFontSize is null && run.ReadLocalValue(TextElement.FontSizeProperty) != DependencyProperty.UnsetValue)
-                {
-                    b.HadLocalFontSize = true;
-                    b.BaseFontSize = run.FontSize;
-                }
-                if (b.BaseFontSize is double bfs && bfs > 0)
-                    run.FontSize = isDefaultScale ? bfs : Math.Round(bfs * scale, 2);
+                bool hasLocal = run.ReadLocalValue(TextElement.FontSizeProperty) != DependencyProperty.UnsetValue;
+                ApplyFontSizeTracked(
+                    run,
+                    TextElement.FontSizeProperty,
+                    run.FontSize,
+                    v => run.FontSize = v,
+                    eligibleToScale: hasLocal,
+                    scale);
             }
         }
         else if (inline is Span span)
         {
+            if (!keepFont && span.ReadLocalValue(TextElement.FontFamilyProperty) != DependencyProperty.UnsetValue)
+                ApplyFontFamily(span, TextElement.FontFamilyProperty, span.FontFamily, v => span.FontFamily = v, activeFamily);
+
+            if (!keepSize)
+            {
+                bool hasLocal = span.ReadLocalValue(TextElement.FontSizeProperty) != DependencyProperty.UnsetValue;
+                ApplyFontSizeTracked(
+                    span,
+                    TextElement.FontSizeProperty,
+                    span.FontSize,
+                    v => span.FontSize = v,
+                    eligibleToScale: hasLocal,
+                    scale);
+            }
+
             foreach (var child in span.Inlines)
                 ApplyInline(child, activeFamily, scale, keepFont, keepSize);
+        }
+    }
+
+    private static void ApplyMenuFlyoutItems(IList<MenuFlyoutItemBase> items, FontFamily? activeFamily, double scale)
+    {
+        foreach (var item in items)
+        {
+            ApplyNode(item, activeFamily, scale, preserveFont: false, preserveSize: false, insideScaledControl: false);
+            if (item is MenuFlyoutSubItem sub)
+                ApplyMenuFlyoutItems(sub.Items, activeFamily, scale);
         }
     }
 
@@ -416,15 +762,7 @@ public static class UiTypography
     {
         if (flyout is MenuFlyout mf)
         {
-            foreach (var item in mf.Items)
-            {
-                ApplyNode(item, activeFamily, scale, preserveFont: false, preserveSize: false, insideScaledControl: false);
-                if (item is MenuFlyoutSubItem sub)
-                {
-                    foreach (var subItem in sub.Items)
-                        ApplyNode(subItem, activeFamily, scale, preserveFont: false, preserveSize: false, insideScaledControl: false);
-                }
-            }
+            ApplyMenuFlyoutItems(mf.Items, activeFamily, scale);
         }
         else if (flyout is Flyout f && f.Content is DependencyObject content)
         {
@@ -437,32 +775,38 @@ public static class UiTypography
         DependencyProperty prop,
         FontFamily? current,
         Action<FontFamily> setter,
-        FontFamily? activeFamily,
-        Baseline b)
+        FontFamily? activeFamily)
     {
-        if (!b.FontFamilyCaptured)
+        int flags = GetFlags(obj);
+        if ((flags & FlagFontFamilyCaptured) == 0)
         {
-            b.FontFamilyCaptured = true;
-            b.HadLocalFontFamily = obj.ReadLocalValue(prop) != DependencyProperty.UnsetValue;
-            b.BaseFontFamily = current;
-            b.FontProtected = IsProtectedFontSource(current?.Source);
+            flags |= FlagFontFamilyCaptured;
+            if (obj.ReadLocalValue(prop) != DependencyProperty.UnsetValue)
+                flags |= FlagHadLocalFontFamily;
+            if (current is not null)
+                obj.SetValue(XamlProps.BaseFontFamilyProperty, current);
+            if (IsProtectedFontSource(current?.Source))
+                flags |= FlagFontProtected;
+            SetFlags(obj, flags);
         }
 
-        if (b.FontProtected) return;
+        if ((flags & FlagFontProtected) != 0) return;
 
         if (activeFamily is not null)
         {
             if (!ReferenceEquals(current, activeFamily))
                 setter(activeFamily);
-            b.MutatedFontFamily = true;
+            if ((flags & FlagMutatedFontFamily) == 0)
+                SetFlags(obj, flags | FlagMutatedFontFamily);
         }
-        else if (b.MutatedFontFamily)
+        else if ((flags & FlagMutatedFontFamily) != 0)
         {
-            if (b.HadLocalFontFamily && b.BaseFontFamily is not null)
-                setter(b.BaseFontFamily);
+            var baseFamily = obj.GetValue(XamlProps.BaseFontFamilyProperty) as FontFamily;
+            if ((flags & FlagHadLocalFontFamily) != 0 && baseFamily is not null)
+                setter(baseFamily);
             else
                 obj.ClearValue(prop);
-            b.MutatedFontFamily = false;
+            SetFlags(obj, flags & ~FlagMutatedFontFamily);
         }
     }
 }

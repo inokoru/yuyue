@@ -192,6 +192,9 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         L10n.Skip(ListenOnlyTitle);
         L10n.Skip(TtsLiveSentenceText);
         L10n.Skip(CompanionSizeBadgeText);
+        // Keep glyph-style toolbar icons (译 / Aa) locked to icon scale so they always align with adjacent vector icons.
+        UiTypography.PreserveSize(TranslateBtn);
+        UiTypography.PreserveSize(TypographyBtn);
 
         _detail = _library.GetBookDetail(bookId);
         _previousOpenedAtMs = _detail.Summary.OpenedAt;
@@ -599,31 +602,32 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         ListenOnlyTitle.Foreground = fg1;
 
         LeftPaneBtn.Content = YYIcons.Make("panel-left", 14.5, _leftPaneOpen ? accent : fg2);
-        HistBackBtn.Content = YYIcons.Make("arrow-left", 13.5, fg2);
-        HistFwdBtn.Content = YYIcons.Make("arrow-right", 13.5, fg2);
-        IconRecapPill.Content = YYIcons.Make("clock-history", 12.5, accent);
+        HistBackBtn.Content = YYIcons.Make("arrow-left", 14, fg2);
+        HistFwdBtn.Content = YYIcons.Make("arrow-right", 14, fg2);
+        IconRecapPill.Content = YYIcons.Make("clock-history", 14, accent);
         RecapTopPillLabel.Foreground = accent;
-        TranslateBtnLabel.Foreground = _translationsActive ? accent : fg1;
+        TranslateBtnLabel.Foreground = _translationsActive ? accent : fg2;
         TranslateBtn.Background = _translationsActive
             ? ThemeHelper.Brush(ThemeHelper.TintColors(_library.Prefs.Tint, pDark).Soft)
             : new SolidColorBrush(Colors.Transparent);
-        SearchBtn.Content = YYIcons.Make("search", 14, fg2);
-        TypographyBtn.Foreground = fg1;
+        SearchBtn.Content = YYIcons.Make("search", 14.5, fg2);
+        TypographyBtn.Foreground = fg2;
+        TypographyBtnLabel.Foreground = fg2;
         ListenBtn.Content = YYIcons.Make("headphones", 14.5, IsAudioPlaying ? accent : fg2);
         SplitViewBtn.Content = YYIcons.Make("split-view", 14.5, fg2);
         MoreBtn.Content = YYIcons.Make("more", 14.5, fg2);
         CloseSplitPaneBtn.Content = YYIcons.Make("xmark", 12, fg2);
         ApplyReaderLightOverlays(pDark, resolved.Preset == Paper.Eink || _library.Prefs.GlobalEinkMode);
 
-        IconTopNotes.Content = YYIcons.Make("square.and.pencil", 13.5, (_rightPaneOpen && _rightPaneTab == "notes") ? accent : fg2);
+        IconTopNotes.Content = YYIcons.Make("square.and.pencil", 14.5, (_rightPaneOpen && _rightPaneTab == "notes") ? accent : fg2);
         LabelTopNotes.Foreground = (_rightPaneOpen && _rightPaneTab == "notes") ? accent : fg2;
-        IconTopCompanion.Content = YYIcons.Make("sparkle", 13.5, (_rightPaneOpen && _rightPaneTab == "companion") ? accent : fg2);
+        IconTopCompanion.Content = YYIcons.Make("sparkle", 14, (_rightPaneOpen && _rightPaneTab == "companion") ? accent : fg2);
         LabelTopCompanion.Foreground = (_rightPaneOpen && _rightPaneTab == "companion") ? accent : fg2;
-        IconTopCast.Content = YYIcons.Make("cast", 13.5, (_rightPaneOpen && _rightPaneTab == "cast") ? accent : fg2);
+        IconTopCast.Content = YYIcons.Make("cast", 15, (_rightPaneOpen && _rightPaneTab == "cast") ? accent : fg2);
         LabelTopCast.Foreground = (_rightPaneOpen && _rightPaneTab == "cast") ? accent : fg2;
 
         LeftPaneCloseBtn.Content = YYIcons.Make("xmark", 11.5, fg2);
-        DeleteMarkBtn.Content = YYIcons.Make("trash", 13, ThemeHelper.Brush(ThemeHelper.Palette(pDark).Danger));
+        RefreshDeleteMarkButtonVisual(pDark, overlappingOnly: _editingMark is null && _overlappingSelectionMark is not null);
         WordSpeakBtn.Content = YYIcons.Make("speaker", 13, fg2);
         ListenOnlyIcon.Content = YYIcons.Make("headphones", 34, accent);
 
@@ -1272,6 +1276,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
         if (ctrl && !alt)
         {
+            if (key == VirtualKey.Z && !shift)
+                return TryUndoLastMarkAction();
             if (key == VirtualKey.F)
             {
                 OpenLeftPane("search");
@@ -1339,6 +1345,11 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
         if (!ctrl && !alt)
         {
+            if (!shift && (key == VirtualKey.Delete || key == VirtualKey.Back) && (_editingMark ?? _overlappingSelectionMark) is { } delMark)
+            {
+                DeleteMarkWithUndo(delMark);
+                return true;
+            }
             if (_activeSelection is not null || _editingMark is not null)
             {
                 if (key == VirtualKey.Number1 || key == VirtualKey.NumberPad1) { ApplySelectionStyle(MarkStyle.Yellow); return true; }
@@ -1535,7 +1546,12 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         ReaderAlertBanner.Visibility = Visibility.Visible;
         _alertTimer?.Stop();
         _alertTimer = new DispatcherTimer { Interval = System.TimeSpan.FromSeconds(seconds) };
-        _alertTimer.Tick += (_, _) => { _alertTimer.Stop(); ReaderAlertBanner.Visibility = Visibility.Collapsed; };
+        _alertTimer.Tick += (_, _) =>
+        {
+            _alertTimer.Stop();
+            ReaderAlertBanner.Visibility = Visibility.Collapsed;
+            _alertAction = null;
+        };
         _alertTimer.Start();
     }
 
@@ -2309,6 +2325,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                 menu.Items.Add(mi);
             }
         }
+        UiTypography.ApplyFlyout(menu);
         menu.ShowAt(SplitViewBtn);
     }
 

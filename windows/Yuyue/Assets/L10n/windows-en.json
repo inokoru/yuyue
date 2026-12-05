@@ -1767,5 +1767,15 @@
   "＋ 导入有声书": "+ Import Audiobook",
   "＋ 新建着色规则": "+ New coloring rule",
   "🎙 克隆一段自己的声音…": "Clone Your Own Voice…",
-  "💭 这句是全篇的落点": "This line anchors the whole chapter"
+  "💭 这句是全篇的落点": "This line anchors the whole chapter",
+  "取消划线": "Remove Highlight",
+  "取消划线 (Delete)": "Remove Highlight (Delete)",
+  "取消已有划线": "Remove Existing Highlight",
+  "划点线": "Dotted Underline",
+  "已添加划线": "Highlight Added",
+  "已撤销划线": "Highlight Undone",
+  "已更换划线样式": "Highlight Style Updated",
+  "已恢复原划线样式": "Previous Highlight Style Restored",
+  "已添加想法": "Thought Added",
+  "已撤销标注": "Annotation Undone"
 }

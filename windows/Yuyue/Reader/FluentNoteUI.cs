@@ -1030,6 +1030,7 @@ internal static class FluentNoteUI
             copyBoth.Click += (_, _) => onCopy(FormatQuoteAndNote(quote, note, bookTitle, section), "已复制原文与想法");
             menu.Items.Add(copyBoth);
         }
+        UiTypography.ApplyFlyout(menu);
         return menu;
     }
 
@@ -1127,6 +1128,7 @@ internal static class FluentNoteUI
         deleteItem.Click += (_, _) => onDelete();
         menu.Items.Add(deleteItem);
 
+        UiTypography.ApplyFlyout(menu);
         return menu;
     }
 

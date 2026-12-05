@@ -35,6 +35,9 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     private readonly AudioPlayer _audio;
     private readonly DispatcherTimer _scrollRenderTimer;
     private readonly DispatcherTimer _progressSaveTimer;
+    private DispatcherTimer? _pdfAlertTimer;
+    private Action? _pdfAlertAction;
+    private Action? _lastPdfMarkUndoAction;
 
     private string? _pdfPath;
     private PdfDocument? _pdfDoc;
@@ -745,7 +748,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         ListenBtn.Content = YYIcons.Make("headphones", 14, ThemeHelper.Brush(_audio.IsPlaying ? tc.Accent : p.T2));
         NotesPaneBtn.Content = YYIcons.Make("square.and.pencil", 14, ThemeHelper.Brush(_rightOpen ? tc.Accent : p.T2));
         DetachBtn.Content = YYIcons.Make("detach", 13.5, ThemeHelper.Brush(p.T2));
-        PdfSelDeleteBtn.Content = YYIcons.Make("trash", 13, ThemeHelper.Brush(p.Danger));
+        RefreshPdfDeleteButtonVisual(dark);
 
         L10n.ApplyTree(RootGrid);
         UpdateHeaderLabels();
@@ -935,6 +938,8 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
             g.Children.Add(sv);
             LeftPaneBody.Children.Add(g);
         }
+        UiTypography.ApplyTree(LeftTabsBar);
+        UiTypography.ApplyTree(LeftPaneBody);
     }
 
     private void RenderRightNotesPane()
@@ -950,12 +955,12 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         if (marks.Count == 0)
         {
             PdfNotesStack.Children.Add(new TextBlock { Text = L10n.T("还没有划线。选中文字，按 1–4 就划上，也可以点上方「+ 记当前页」。"), FontSize = 12, Foreground = ThemeHelper.Brush(p.T3), TextWrapping = TextWrapping.Wrap });
+            UiTypography.ApplyTree(PdfNotesStack);
             return;
         }
         foreach (var mk in marks)
         {
             int pg = ResolveMarkPageIndex(mk);
-            string markId = mk.Id;
             var card = new Border
             {
                 CornerRadius = new CornerRadius(6),
@@ -990,9 +995,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
             delBtn.Click += (_, _) =>
             {
                 if (_disposed) return;
-                try { _library.DeleteMark(_bookId, markId); } catch { }
-                RefreshPageOverlay(pg);
-                RenderRightNotesPane();
+                DeletePdfMarkWithUndo(mk);
             };
             Grid.SetColumn(delBtn, 1);
             headerRow.Children.Add(delBtn);
@@ -1009,6 +1012,72 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
             };
             PdfNotesStack.Children.Add(card);
         }
+        UiTypography.ApplyTree(PdfNotesStack);
+    }
+
+    private void ShowPdfAlert(string msg, string? actionLabel = null, Action? action = null, int seconds = 4)
+    {
+        PdfAlertText.Text = L10n.T(msg);
+        _pdfAlertAction = action;
+        if (!string.IsNullOrWhiteSpace(actionLabel) && action is not null)
+        {
+            PdfAlertActionBtn.Content = L10n.T(actionLabel);
+            PdfAlertActionBtn.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            PdfAlertActionBtn.Visibility = Visibility.Collapsed;
+        }
+        UiTypography.ApplyTree(PdfAlertBanner);
+        PdfAlertBanner.Visibility = Visibility.Visible;
+        _pdfAlertTimer?.Stop();
+        _pdfAlertTimer = new DispatcherTimer { Interval = System.TimeSpan.FromSeconds(seconds) };
+        _pdfAlertTimer.Tick += (_, _) =>
+        {
+            _pdfAlertTimer.Stop();
+            PdfAlertBanner.Visibility = Visibility.Collapsed;
+            _pdfAlertAction = null;
+        };
+        _pdfAlertTimer.Start();
+    }
+
+    private void ShowUndoablePdfMarkAlert(string message, Action undoWork, int seconds = 6)
+    {
+        bool executed = false;
+        Action? wrapped = null;
+        wrapped = () =>
+        {
+            if (executed) return;
+            executed = true;
+            if (ReferenceEquals(_lastPdfMarkUndoAction, wrapped))
+                _lastPdfMarkUndoAction = null;
+            undoWork();
+        };
+        _lastPdfMarkUndoAction = wrapped;
+        ShowPdfAlert(message, "撤销", wrapped, seconds: seconds);
+    }
+
+    private bool TryUndoLastPdfMarkAction()
+    {
+        if (_lastPdfMarkUndoAction is not { } undo) return false;
+        _lastPdfMarkUndoAction = null;
+        if (ReferenceEquals(_pdfAlertAction, undo))
+        {
+            PdfAlertBanner.Visibility = Visibility.Collapsed;
+            _pdfAlertTimer?.Stop();
+            _pdfAlertAction = null;
+        }
+        undo();
+        return true;
+    }
+
+    private void PdfAlertAction_Click(object sender, RoutedEventArgs e)
+    {
+        PdfAlertBanner.Visibility = Visibility.Collapsed;
+        _pdfAlertTimer?.Stop();
+        var act = _pdfAlertAction;
+        _pdfAlertAction = null;
+        act?.Invoke();
     }
 
     // Event handlers
@@ -1245,6 +1314,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
 
     public bool HandleWindowKeyDown(VirtualKey key, bool ctrl, bool shift, bool alt)
     {
+        if (ctrl && !alt && !shift && key == VirtualKey.Z) return TryUndoLastPdfMarkAction();
         if (ctrl && key == VirtualKey.F) { _leftTab = "search"; if (!_leftOpen) LeftPaneBtn_Click(this, new RoutedEventArgs()); else RenderLeftPane(); return true; }
         if (ctrl && key == VirtualKey.G) { _ = ShowJumpToPageDialogAsync(); return true; }
         if (ctrl && (key == (VirtualKey)187 || key == VirtualKey.Add)) { ZoomIn_Click(this, new RoutedEventArgs()); return true; }
@@ -1254,6 +1324,11 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         {
             if (PdfSelectionCard.Visibility == Visibility.Visible)
             {
+                if (!shift && (key == VirtualKey.Delete || key == VirtualKey.Back) && _editingMark is { } delMark)
+                {
+                    DeletePdfMarkWithUndo(delMark);
+                    return true;
+                }
                 if (key == VirtualKey.Number1 || key == VirtualKey.NumberPad1) { ApplyPdfMarkStyle(MarkStyle.Yellow); return true; }
                 if (key == VirtualKey.Number2 || key == VirtualKey.NumberPad2) { ApplyPdfMarkStyle(MarkStyle.Blue); return true; }
                 if (key == VirtualKey.Number3 || key == VirtualKey.NumberPad3) { ApplyPdfMarkStyle(MarkStyle.Pink); return true; }
@@ -1300,6 +1375,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         _scrollRenderGen++;
         try { _scrollRenderTimer.Stop(); } catch { }
         try { _progressSaveTimer.Stop(); } catch { }
+        try { _pdfAlertTimer?.Stop(); } catch { }
         try { _speechOverlayTimer.Stop(); } catch { }
         SaveProgress();
         _audio.SentenceStarted -= OnAudioSentenceStarted;

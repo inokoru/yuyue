@@ -188,4 +188,122 @@ public sealed class Win11RebuildTests : IDisposable
             downloading with { Ready = true, Downloading = false },
             downloading with { Ready = true, Downloading = false }));
     }
+
+    [Fact]
+    public void UiTypography_ComputeFontSizeUpdate_RepeatedRoundTripsStayIdempotentAndExact()
+    {
+        // Local FontSize element (e.g. TextBlock { FontSize = 13 }):
+        // stay untouched at 1.0 before first non-default scale.
+        var state = new UiTypography.FontSizeTrackingState(double.NaN, false, false);
+        double rendered = 13.0;
+        var initial = UiTypography.ComputeFontSizeUpdate(state, rendered, hasLocalFontSize: true, eligibleToScale: true, scale: 1.0);
+        Assert.False(initial.ShouldSetValue);
+        Assert.False(initial.ShouldClearValue);
+        Assert.False(initial.NextState.HasBaseline);
+
+        double[] sequence = [1.08, 1.16, 1.24, 1.16, 1.08, 1.0, 0.92, 1.0, 1.24, 0.92, 1.16, 1.0];
+        foreach (double scale in sequence)
+        {
+            // Simulate two consecutive ApplyTree passes per stop (SettingsView.OnAppearanceChanged + L10n.ApplyTree).
+            for (int pass = 0; pass < 2; pass++)
+            {
+                var res = UiTypography.ComputeFontSizeUpdate(state, rendered, hasLocalFontSize: true, eligibleToScale: true, scale);
+                state = res.NextState;
+                if (res.ShouldSetValue) rendered = res.TargetFontSize;
+                else if (res.ShouldClearValue) rendered = 13.0;
+
+                double expected = Math.Abs(scale - 1.0) < 0.001 ? 13.0 : Math.Round(13.0 * scale, 2);
+                Assert.Equal(expected, rendered, 3);
+                Assert.Equal(13.0, state.BaseFontSize, 3);
+                if (pass == 1)
+                {
+                    Assert.False(res.ShouldSetValue);
+                    Assert.False(res.ShouldClearValue);
+                }
+            }
+        }
+        Assert.False(state.MutatedFontSize);
+
+        // Styled Control without local FontSize (e.g. YYFluentButtonStyle FontSize=12.5):
+        // returning to 1.0 clears local override and re-scaling still uses original 12.5 baseline.
+        var styleState = new UiTypography.FontSizeTrackingState(double.NaN, false, false);
+        double styleRendered = 12.5;
+        var scaled = UiTypography.ComputeFontSizeUpdate(styleState, styleRendered, hasLocalFontSize: false, eligibleToScale: true, scale: 1.16);
+        Assert.True(scaled.ShouldSetValue);
+        Assert.True(scaled.OwnsScaledSubtree);
+        Assert.Equal(14.5, scaled.TargetFontSize, 3);
+        styleState = scaled.NextState;
+        styleRendered = scaled.TargetFontSize;
+
+        var restored = UiTypography.ComputeFontSizeUpdate(styleState, styleRendered, hasLocalFontSize: true, eligibleToScale: true, scale: 1.0);
+        Assert.False(restored.ShouldSetValue);
+        Assert.True(restored.ShouldClearValue);
+        styleState = restored.NextState;
+        styleRendered = 12.5;
+
+        var rescaled = UiTypography.ComputeFontSizeUpdate(styleState, styleRendered, hasLocalFontSize: false, eligibleToScale: true, scale: 1.24);
+        Assert.True(rescaled.ShouldSetValue);
+        Assert.Equal(15.5, rescaled.TargetFontSize, 3);
+
+        // Inherited child TextBlock inside an already-scaled Control must not capture/double-scale.
+        var inherited = UiTypography.ComputeFontSizeUpdate(
+            new UiTypography.FontSizeTrackingState(double.NaN, false, false),
+            currentFontSize: 14.5,
+            hasLocalFontSize: false,
+            eligibleToScale: false,
+            scale: 1.16);
+        Assert.False(inherited.ShouldSetValue);
+        Assert.False(inherited.NextState.HasBaseline);
+    }
+
+    [Fact]
+    public void BookVisuals_ComputeQuoteLineCount_HandlesScaledAndDegenerateSizes()
+    {
+        // Standard 13.5px quote -> lineHeight = 22, bottom padding = 4
+        Assert.Equal(1, BookVisuals.ComputeQuoteLineCount(26, 4, 22));
+        Assert.Equal(3, BookVisuals.ComputeQuoteLineCount(70, 4, 22));
+        // Scaled 1.24x quote -> lineHeight = 27.28
+        Assert.Equal(2, BookVisuals.ComputeQuoteLineCount(59, 4, 27.28));
+        // Degenerate / huge values safely clamped
+        Assert.Equal(1, BookVisuals.ComputeQuoteLineCount(0, 4, 22));
+        Assert.Equal(1, BookVisuals.ComputeQuoteLineCount(double.NaN, 4, 22));
+        Assert.Equal(1, BookVisuals.ComputeQuoteLineCount(50, 4, 0));
+        Assert.Equal(200, BookVisuals.ComputeQuoteLineCount(50000, 4, 22));
+    }
+
+    [Fact]
+    public void MarkLookup_FindsMarksForRightClickAndSelectionReHighlight()
+    {
+        static Mark MakeMark(string id, uint section, uint s0, uint o0, uint s1, uint o1, string text) =>
+            new(id, section, new TextPoint(s0, o0), new TextPoint(s1, o1), text, MarkStyle.Yellow, null, 1_700_000_000_000, false);
+
+        var m1 = MakeMark("m1", 2, 10, 2, 10, 12, "alpha beta");
+        var m2 = MakeMark("m2", 2, 10, 8, 11, 4, "beta gamma");
+        var otherSec = MakeMark("m3", 3, 10, 0, 10, 20, "other section");
+        IReadOnlyList<Mark> marks = [m1, m2, otherSec];
+
+        // Right-click interior hits newest overlapping mark; boundary click still resolves.
+        Assert.Equal("m1", MarkLookup.FindMarkAtPoint(marks, 2, 10, 4)?.Id);
+        Assert.Equal("m2", MarkLookup.FindMarkAtPoint(marks, 2, 10, 9)?.Id);
+        Assert.Equal("m2", MarkLookup.FindMarkAtPoint(marks, 2, 11, 4)?.Id); // end-boundary fallback
+        Assert.Null(MarkLookup.FindMarkAtPoint(marks, 2, 10, 1));
+        Assert.Null(MarkLookup.FindMarkAtPoint(marks, 1, 10, 4));
+        Assert.Equal("m2", MarkLookup.FindMarkAtPoint(marks, 2, 10, null)?.Id);
+
+        // Exact selection (including reversed start/end) resolves to ExactOrContained.
+        var exact = MarkLookup.FindSelectionMarkMatch(marks, 2, new TextPoint(10, 12), new TextPoint(10, 2), "alpha beta");
+        Assert.Equal("m1", exact.ExactOrContained?.Id);
+        Assert.Equal("m1", exact.Overlapping?.Id);
+
+        // Partial overlap keeps ExactOrContained null so user can still create a new highlight,
+        // while exposing Overlapping so the Cancel button can remove the existing highlight.
+        var partial = MarkLookup.FindSelectionMarkMatch(marks, 2, new TextPoint(10, 0), new TextPoint(10, 6), "xx alp");
+        Assert.Null(partial.ExactOrContained);
+        Assert.Equal("m1", partial.Overlapping?.Id);
+
+        // Disjoint selection returns no match.
+        var none = MarkLookup.FindSelectionMarkMatch(marks, 2, new TextPoint(12, 0), new TextPoint(12, 5), "delta");
+        Assert.Null(none.ExactOrContained);
+        Assert.Null(none.Overlapping);
+    }
 }

@@ -114,6 +114,24 @@ public static class BookVisuals
         return (false, trimmed[..1], 16.5);
     }
 
+    internal static int ComputeQuoteLineCount(double height, double bottomPadding, double lineHeight)
+    {
+        if (!double.IsFinite(height) || !double.IsFinite(lineHeight) || lineHeight <= 0)
+            return 1;
+        double effectiveHeight = Math.Max(0, height - Math.Max(0, bottomPadding));
+        int lines = (int)Math.Round(effectiveHeight / lineHeight);
+        return Math.Clamp(lines, 1, 200);
+    }
+
+    private static Canvas CreateZeroSizedOverlayCanvas() => new()
+    {
+        Width = 0,
+        Height = 0,
+        HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Top,
+        IsHitTestVisible = false,
+    };
+
     public static UIElement BuildHighlightedQuote(Mark mark, YYPalette palette, bool dark, double fontSize = 13.5, int maxLines = 0) =>
         BuildHighlightedQuote(mark.Text, mark.Style, palette, dark, fontSize, maxLines);
 
@@ -147,24 +165,37 @@ public static class BookVisuals
                 StrokeEndLineCap = PenLineCap.Round,
                 IsHitTestVisible = false,
             };
+            // Wrap the Path inside a 0x0 Canvas so updating Path.Data can never grow the parent Grid
+            // and re-trigger TextBlock.SizeChanged (which caused WinUI 3 LayoutCycleException crashes).
+            var overlay = CreateZeroSizedOverlayCanvas();
+            overlay.Children.Add(wavePath);
+
+            double lastW = -1;
+            double lastH = -1;
             tb.SizeChanged += (_, e) =>
             {
                 double w = e.NewSize.Width;
                 double h = e.NewSize.Height;
                 if (w < 4 || h < 4) return;
-                int lines = Math.Max(1, (int)Math.Round((h - 4) / lineHeight));
+                if (Math.Abs(w - lastW) < 0.5 && Math.Abs(h - lastH) < 0.5) return;
+                lastW = w;
+                lastH = h;
+
+                double effLineHeight = tb.LineHeight > 0 ? tb.LineHeight : lineHeight;
+                int lines = ComputeQuoteLineCount(h, 4, effLineHeight);
                 var geo = new PathGeometry();
                 const double step = 6.5;
-                const double amp = 1.85;
+                const double amp = 1.65;
+                double maxX = Math.Max(1.0, w - 0.75);
                 for (int li = 0; li < lines; li++)
                 {
-                    double y = Math.Min(h - 1.5, (li + 1) * lineHeight - 1.0);
-                    var fig = new PathFigure { StartPoint = new Windows.Foundation.Point(0, y), IsClosed = false };
-                    double x = 0;
+                    double y = Math.Clamp((li + 1) * effLineHeight - 1.2, 1.5, Math.Max(1.5, h - 2.3));
+                    var fig = new PathFigure { StartPoint = new Windows.Foundation.Point(0.75, y), IsClosed = false };
+                    double x = 0.75;
                     bool up = true;
-                    while (x < w - 0.5)
+                    while (x < maxX - 0.5)
                     {
-                        double next = Math.Min(x + step, w);
+                        double next = Math.Min(x + step, maxX);
                         double frac = (next - x) / step;
                         fig.Segments.Add(new QuadraticBezierSegment
                         {
@@ -179,7 +210,7 @@ public static class BookVisuals
                 wavePath.Data = geo;
             };
             container.Children.Add(L10n.Skip(tb));
-            container.Children.Add(wavePath);
+            container.Children.Add(overlay);
             return container;
         }
 
@@ -215,49 +246,73 @@ public static class BookVisuals
                     StrokeThickness = 0.72,
                     IsHitTestVisible = false,
                 };
+                var overlay = CreateZeroSizedOverlayCanvas();
+                overlay.Children.Add(primaryPath);
+                overlay.Children.Add(echoPath);
+
+                double lastW = -1;
+                double lastH = -1;
                 tb.SizeChanged += (_, e) =>
                 {
                     double w = e.NewSize.Width;
                     double h = e.NewSize.Height;
                     if (w < 4 || h < 4) return;
-                    int lines = Math.Max(1, (int)Math.Round((h - 5) / lineHeight));
+                    if (Math.Abs(w - lastW) < 0.5 && Math.Abs(h - lastH) < 0.5) return;
+                    lastW = w;
+                    lastH = h;
+
+                    double effLineHeight = tb.LineHeight > 0 ? tb.LineHeight : lineHeight;
+                    int lines = ComputeQuoteLineCount(h, 5, effLineHeight);
                     var g1 = new PathGeometry();
                     var g2 = new PathGeometry();
+                    double maxX = Math.Max(1.0, w - 0.5);
                     for (int li = 0; li < lines; li++)
                     {
-                        double y1 = Math.Min(h - 4.0, (li + 1) * lineHeight - 1.5);
-                        double y2 = y1 + 3.0;
-                        var f1 = new PathFigure { StartPoint = new Windows.Foundation.Point(0, y1), IsClosed = false };
-                        f1.Segments.Add(new LineSegment { Point = new Windows.Foundation.Point(w, y1) });
+                        double y1 = Math.Clamp((li + 1) * effLineHeight - 1.5, 1.5, Math.Max(1.5, h - 3.6));
+                        double y2 = Math.Min(h - 0.6, y1 + 2.8);
+                        var f1 = new PathFigure { StartPoint = new Windows.Foundation.Point(0.5, y1), IsClosed = false };
+                        f1.Segments.Add(new LineSegment { Point = new Windows.Foundation.Point(maxX, y1) });
                         g1.Figures.Add(f1);
-                        var f2 = new PathFigure { StartPoint = new Windows.Foundation.Point(0, y2), IsClosed = false };
-                        f2.Segments.Add(new LineSegment { Point = new Windows.Foundation.Point(w, y2) });
+                        var f2 = new PathFigure { StartPoint = new Windows.Foundation.Point(0.5, y2), IsClosed = false };
+                        f2.Segments.Add(new LineSegment { Point = new Windows.Foundation.Point(maxX, y2) });
                         g2.Figures.Add(f2);
                     }
                     primaryPath.Data = g1;
                     echoPath.Data = g2;
                 };
                 container.Children.Add(L10n.Skip(tb));
-                container.Children.Add(primaryPath);
-                container.Children.Add(echoPath);
+                container.Children.Add(overlay);
                 return container;
             }
             else
             {
-                var dotCanvas = new Canvas { IsHitTestVisible = false };
+                var dotCanvas = CreateZeroSizedOverlayCanvas();
                 var dotBrush = ThemeHelper.Brush(Color.FromArgb(210, accent.R, accent.G, accent.B));
+                double lastW = -1;
+                double lastH = -1;
                 tb.SizeChanged += (_, e) =>
                 {
                     double w = e.NewSize.Width;
                     double h = e.NewSize.Height;
+                    if (w < 4 || h < 4)
+                    {
+                        dotCanvas.Children.Clear();
+                        lastW = -1;
+                        lastH = -1;
+                        return;
+                    }
+                    if (Math.Abs(w - lastW) < 0.5 && Math.Abs(h - lastH) < 0.5) return;
+                    lastW = w;
+                    lastH = h;
+
                     dotCanvas.Children.Clear();
-                    if (w < 4 || h < 4) return;
-                    int lines = Math.Max(1, (int)Math.Round((h - 5) / lineHeight));
+                    double effLineHeight = tb.LineHeight > 0 ? tb.LineHeight : lineHeight;
+                    int lines = ComputeQuoteLineCount(h, 5, effLineHeight);
                     const double pitch = 7.6;
                     const double radius = 1.05;
                     for (int li = 0; li < lines; li++)
                     {
-                        double y = Math.Min(h - 1.5, (li + 1) * lineHeight - 0.8);
+                        double y = Math.Clamp((li + 1) * effLineHeight - 0.8, 1.5, Math.Max(1.5, h - 1.5));
                         for (double x = pitch / 2.0; x <= w - radius; x += pitch)
                         {
                             var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = radius * 2, Height = radius * 2, Fill = dotBrush };
