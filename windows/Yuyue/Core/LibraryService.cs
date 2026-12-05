@@ -795,7 +795,7 @@ public sealed class LibraryService : IDisposable
         string? query = null,
         string? bookId = null,
         MarkStyle? style = null,
-        bool onlyWithNote = false,
+        MarkNoteFilter noteFilter = MarkNoteFilter.All,
         MarkIndexSort sort = MarkIndexSort.Recent,
         uint limit = 0,
         uint offset = 0) =>
@@ -804,26 +804,41 @@ public sealed class LibraryService : IDisposable
             Query: string.IsNullOrWhiteSpace(query) ? null : query.Trim(),
             BookId: string.IsNullOrWhiteSpace(bookId) ? null : bookId,
             Style: style,
-            OnlyWithNote: onlyWithNote,
+            NoteFilter: noteFilter,
             Limit: limit,
             Offset: offset));
     public IReadOnlyList<MarkIndexBookSummary> GetMarkIndexBooks(
         string? query = null,
         MarkStyle? style = null,
-        bool onlyWithNote = false) =>
+        MarkNoteFilter noteFilter = MarkNoteFilter.All) =>
         Core.MarkIndexBooks(
             string.IsNullOrWhiteSpace(query) ? null : query.Trim(),
             style,
-            onlyWithNote);
+            noteFilter);
     public uint RebuildMarkIndex() => Core.RebuildMarkIndex();
     public Mark AddMark(string bookId, uint section, TextPoint start, TextPoint end, string text, MarkStyle style, string? note = null) =>
         Core.AddMark(bookId, section, start, end, text, style, note);
     public void SetMarkNote(string bookId, string markId, string? note) => Core.SetMarkNote(bookId, markId, note);
     public void SetMarkStyle(string bookId, string markId, MarkStyle style) => Core.SetMarkStyle(bookId, markId, style);
+    public uint SetMarksStyle(IEnumerable<MarkRef> refs, MarkStyle style)
+    {
+        var arr = refs as MarkRef[] ?? refs.ToArray();
+        return arr.Length == 0 ? 0u : Core.SetMarksStyle(arr, style);
+    }
     public void SetMarkRange(string bookId, string markId, TextPoint start, TextPoint end, string text) =>
         Core.SetMarkRange(bookId, markId, start, end, text);
     public void DeleteMark(string bookId, string markId) => Core.DeleteMark(bookId, markId);
+    public uint DeleteMarks(IEnumerable<MarkRef> refs)
+    {
+        var arr = refs as MarkRef[] ?? refs.ToArray();
+        return arr.Length == 0 ? 0u : Core.DeleteMarks(arr);
+    }
     public void RestoreMark(string bookId, string markId) => Core.RestoreMark(bookId, markId);
+    public uint RestoreMarks(IEnumerable<MarkRef> refs)
+    {
+        var arr = refs as MarkRef[] ?? refs.ToArray();
+        return arr.Length == 0 ? 0u : Core.RestoreMarks(arr);
+    }
     public ReviewDeck GetReviewToday(string? bookId = null, long? dayStartMs = null, uint count = 5) =>
         Core.ReviewToday(bookId, dayStartMs ?? ReadingHeatmapBuilder.LocalDayStartUnixMs(DateTimeOffset.Now), count);
     public void SetMarkReview(string bookId, string markId, bool keep) => Core.SetMarkReview(bookId, markId, keep);

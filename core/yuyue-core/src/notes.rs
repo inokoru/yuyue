@@ -57,6 +57,13 @@ pub struct TextPoint {
     pub offset: u32,
 }
 
+/// Identifies one highlight by its book ID and mark ID, for atomic batch operations.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct MarkRef {
+    pub book: String,
+    pub id: String,
+}
+
 /// 划线, with the thought written on it if any (想法).
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Mark {
@@ -315,6 +322,54 @@ impl YuyueCore {
 
     pub fn restore_mark(&self, book: String, id: String) -> Result<()> {
         self.set_deleted("mark", &book, &id, false)
+    }
+
+    /// Soft-deletes multiple highlights in one atomic SQLite transaction (and removes them
+    /// from the local `mark_index` immediately when the index is warm).
+    pub fn delete_marks(&self, refs: Vec<MarkRef>) -> Result<u32> {
+        let unique = self.validate_mark_refs(refs)?;
+        if unique.is_empty() {
+            return Ok(0);
+        }
+        let entities: Vec<String> = unique.iter().map(|r| format!("mark/{}/{}", r.book, r.id)).collect();
+        let writes: Vec<(&str, &str, Value)> = entities.iter().map(|e| (e.as_str(), "deleted", json!(true))).collect();
+        let mut store = lock(&self.store);
+        let was_ready = store.mark_index_is_ready()?;
+        store.set_many(&writes)?;
+        if was_ready {
+            crate::mark_index::delete_mark_rows_ready(&mut store, &unique)?;
+        }
+        Ok(unique.len().min(u32::MAX as usize) as u32)
+    }
+
+    /// Restores multiple soft-deleted highlights in one atomic SQLite transaction (for batch Undo).
+    pub fn restore_marks(&self, refs: Vec<MarkRef>) -> Result<u32> {
+        let unique = self.validate_mark_refs(refs)?;
+        if unique.is_empty() {
+            return Ok(0);
+        }
+        let entities: Vec<String> = unique.iter().map(|r| format!("mark/{}/{}", r.book, r.id)).collect();
+        let writes: Vec<(&str, &str, Value)> = entities.iter().map(|e| (e.as_str(), "deleted", json!(false))).collect();
+        lock(&self.store).set_many(&writes)?;
+        Ok(unique.len().min(u32::MAX as usize) as u32)
+    }
+
+    /// Changes the highlight style of multiple highlights in one atomic SQLite transaction.
+    pub fn set_marks_style(&self, refs: Vec<MarkRef>, style: MarkStyle) -> Result<u32> {
+        let unique = self.validate_mark_refs(refs)?;
+        if unique.is_empty() {
+            return Ok(0);
+        }
+        let style_name = style.name();
+        let entities: Vec<String> = unique.iter().map(|r| format!("mark/{}/{}", r.book, r.id)).collect();
+        let writes: Vec<(&str, &str, Value)> = entities.iter().map(|e| (e.as_str(), "style", json!(style_name))).collect();
+        let mut store = lock(&self.store);
+        let was_ready = store.mark_index_is_ready()?;
+        store.set_many(&writes)?;
+        if was_ready {
+            crate::mark_index::update_marks_style_ready(&mut store, &unique, style)?;
+        }
+        Ok(unique.len().min(u32::MAX as usize) as u32)
     }
 
     /// 今天回顾: up to `count` highlights for today, never-seen ones first (oldest first), then
@@ -618,6 +673,19 @@ impl YuyueCore {
         self.book_dir(book)?;
         check_id(id)?;
         lock(&self.store).set(&format!("{kind}/{book}/{id}"), "deleted", json!(deleted))
+    }
+
+    fn validate_mark_refs(&self, refs: Vec<MarkRef>) -> Result<Vec<MarkRef>> {
+        let mut seen = HashSet::with_capacity(refs.len());
+        let mut unique = Vec::with_capacity(refs.len());
+        for item in refs {
+            self.book_dir(&item.book)?;
+            check_id(&item.id)?;
+            if seen.insert((item.book.clone(), item.id.clone())) {
+                unique.push(item);
+            }
+        }
+        Ok(unique)
     }
 }
 

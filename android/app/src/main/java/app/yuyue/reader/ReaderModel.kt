@@ -24,6 +24,7 @@ import uniffi.yuyue_core.Bookmark
 import uniffi.yuyue_core.Font
 import uniffi.yuyue_core.LayoutMode
 import uniffi.yuyue_core.Mark
+import uniffi.yuyue_core.MarkRef
 import uniffi.yuyue_core.MarkStyle
 import uniffi.yuyue_core.Paper
 import uniffi.yuyue_core.Position
@@ -963,6 +964,41 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         run { core.deleteMark(bookID, mark.id) }
         show(Library.Toast(Library.Toast.Icon.Highlight, t("已删除划线"), if (mark.note == null) "“${mark.text.take(16)}”" else t("想法也一起删了"), danger = true) {
             run { core.restoreMark(bookID, mark.id) }
+        })
+    }
+
+    fun deleteMarks(targets: List<Mark>) {
+        if (targets.isEmpty()) return
+        if (targets.size == 1) {
+            deleteMark(targets[0])
+            return
+        }
+        val ids = targets.mapTo(mutableSetOf()) { it.id }
+        if (openMark?.mark?.id in ids) openMark = null
+        val refs = targets.map { MarkRef(bookID, it.id) }
+        run { core.deleteMarks(refs) }
+        val thoughts = targets.count { it.note != null }
+        val detail = if (thoughts > 0) t("其中包含 %lld 条想法", thoughts) else t("%lld 条划线", targets.size)
+        show(Library.Toast(Library.Toast.Icon.Highlight, t("已删除 %lld 条", targets.size), detail, danger = true) {
+            run { core.restoreMarks(refs) }
+        })
+    }
+
+    fun setMarksStyle(targets: List<Mark>, style: MarkStyle) {
+        if (targets.isEmpty()) return
+        remember(style)
+        val refs = targets.map { MarkRef(bookID, it.id) }
+        val previous = targets.map { it.id to it.style }
+        run { core.setMarksStyle(refs, style) }
+        openMark?.let { open ->
+            marks.firstOrNull { it.id == open.mark.id }?.let { openMark = open.copy(mark = it) }
+        }
+        show(Library.Toast(Library.Toast.Icon.Highlight, t("已更改 %lld 条样式", targets.size), "") {
+            run {
+                for ((oldStyle, items) in previous.groupBy { it.second }) {
+                    core.setMarksStyle(items.map { MarkRef(bookID, it.first) }, oldStyle)
+                }
+            }
         })
     }
 

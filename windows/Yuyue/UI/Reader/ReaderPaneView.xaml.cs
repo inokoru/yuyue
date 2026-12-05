@@ -1284,6 +1284,13 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         {
             if (key == VirtualKey.Z && !shift)
                 return TryUndoLastMarkAction();
+            if (key == VirtualKey.A && _rightPaneOpen && _rightPaneTab == "notes" && _notesPaneSelecting
+                && RootGrid.XamlRoot is { } aXr && FocusManager.GetFocusedElement(aXr) is not TextBox
+                && _notesPaneVisibleEntries.Count > 0)
+            {
+                ToggleSelectAllNotesPane();
+                return true;
+            }
             if (key == VirtualKey.F)
             {
                 OpenLeftPane("search");
@@ -1351,6 +1358,14 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
         if (!ctrl && !alt)
         {
+            if (!shift && (key == VirtualKey.Delete || key == VirtualKey.Back)
+                && _rightPaneOpen && _rightPaneTab == "notes" && _notesPaneSelecting
+                && RootGrid.XamlRoot is { } dXr && FocusManager.GetFocusedElement(dXr) is not TextBox
+                && _notesPaneSelectedIds.Count > 0)
+            {
+                _ = ConfirmAndDeleteNotesPaneSelectionAsync();
+                return true;
+            }
             if (!shift && (key == VirtualKey.Delete || key == VirtualKey.Back) && (_editingMark ?? _overlappingSelectionMark) is { } delMark)
             {
                 DeleteMarkWithUndo(delMark);
@@ -1411,6 +1426,11 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             }
             if (key == VirtualKey.Escape)
             {
+                if (_rightPaneOpen && _rightPaneTab == "notes" && _notesPaneSelecting)
+                {
+                    ClearNotesPaneSelection(rerender: true);
+                    return true;
+                }
                 if (HasOpenOverlay())
                 {
                     DismissOverlays();

@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::api::{YuyueCore, lock};
 use crate::book::Manifest;
 use crate::error::Result;
-use crate::notes::{Mark, MarkStyle, TextPoint, live, mark_from};
+use crate::notes::{Mark, MarkRef, MarkStyle, TextPoint, live, mark_from};
 use crate::rules::Rules;
 use crate::store::{MARK_INDEX_READY_STATE, Store};
 
@@ -26,6 +26,17 @@ pub enum MarkIndexSort {
     Recent,
     /// In-book reading order (`section`, `start.sentence`, `start.offset`, `at`).
     ReadingOrder,
+}
+
+/// Thought presence filter for global annotations index queries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum MarkNoteFilter {
+    /// Both plain highlights and highlights with thoughts.
+    All,
+    /// Only highlights that carry a non-empty thought (`note`).
+    WithNote,
+    /// Only plain highlights without a thought (`note` is null or empty).
+    WithoutNote,
 }
 
 /// Filter and pagination parameters for querying the global annotations index.
@@ -41,9 +52,9 @@ pub struct MarkIndexFilter {
     /// When set, restrict results to this highlight style.
     #[uniffi(default = None)]
     pub style: Option<MarkStyle>,
-    /// When true, return only highlights that have a non-empty thought (`note`).
-    #[uniffi(default = false)]
-    pub only_with_note: bool,
+    /// Filter by whether a highlight has a thought (`None` = `MarkNoteFilter::All`).
+    #[uniffi(default = None)]
+    pub note_filter: Option<MarkNoteFilter>,
     pub sort: MarkIndexSort,
     /// Maximum rows to return (`0` returns all matching rows).
     #[uniffi(default = 0)]
@@ -263,7 +274,7 @@ fn tokenize_query(query: Option<&str>) -> Vec<String> {
 fn build_where_clause(
     book_id: Option<&str>,
     style: Option<MarkStyle>,
-    only_with_note: bool,
+    note_filter: MarkNoteFilter,
     query: Option<&str>,
 ) -> (String, Vec<SqlValue>) {
     let mut clauses: Vec<String> = Vec::new();
@@ -277,8 +288,10 @@ fn build_where_clause(
         params.push(SqlValue::Text(st.name().to_string()));
         clauses.push(format!("style = ?{}", params.len()));
     }
-    if only_with_note {
-        clauses.push("note IS NOT NULL AND note != ''".to_string());
+    match note_filter {
+        MarkNoteFilter::All => {}
+        MarkNoteFilter::WithNote => clauses.push("note IS NOT NULL AND note != ''".to_string()),
+        MarkNoteFilter::WithoutNote => clauses.push("(note IS NULL OR note = '')".to_string()),
     }
     for pattern in tokenize_query(query) {
         params.push(SqlValue::Text(pattern));
@@ -434,6 +447,33 @@ pub(crate) fn delete_mark_row_ready(store: &mut Store, book_id: &str, mark_id: &
     Ok(())
 }
 
+pub(crate) fn delete_mark_rows_ready(store: &mut Store, refs: &[MarkRef]) -> Result<()> {
+    let tx = store.conn_mut().transaction()?;
+    {
+        let mut stmt = tx.prepare_cached("DELETE FROM mark_index WHERE book_id = ?1 AND mark_id = ?2")?;
+        for r in refs {
+            stmt.execute(params![r.book, r.id])?;
+        }
+    }
+    set_ready(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(crate) fn update_marks_style_ready(store: &mut Store, refs: &[MarkRef], style: MarkStyle) -> Result<()> {
+    let tx = store.conn_mut().transaction()?;
+    let style_name = style.name();
+    {
+        let mut stmt = tx.prepare_cached("UPDATE mark_index SET style = ?1 WHERE book_id = ?2 AND mark_id = ?3")?;
+        for r in refs {
+            stmt.execute(params![style_name, r.book, r.id])?;
+        }
+    }
+    set_ready(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
 impl YuyueCore {
     pub(crate) fn resolve_mark_chapter_title(&self, book_id: &str, section: u32, start_sentence: u32) -> Option<String> {
         let record = lock(&self.store)
@@ -568,7 +608,7 @@ impl YuyueCore {
         let (where_sql, base_params) = build_where_clause(
             filter.book_id.as_deref(),
             filter.style,
-            filter.only_with_note,
+            filter.note_filter.unwrap_or(MarkNoteFilter::All),
             filter.query.as_deref(),
         );
 
@@ -679,10 +719,10 @@ impl YuyueCore {
         &self,
         query: Option<String>,
         style: Option<MarkStyle>,
-        only_with_note: bool,
+        note_filter: MarkNoteFilter,
     ) -> Result<Vec<MarkIndexBookSummary>> {
         self.ensure_mark_index()?;
-        let (where_sql, params) = build_where_clause(None, style, only_with_note, query.as_deref());
+        let (where_sql, params) = build_where_clause(None, style, note_filter, query.as_deref());
 
         let store = lock(&self.store);
         let conn = store.conn();
@@ -741,7 +781,7 @@ mod tests {
             query: None,
             book_id: None,
             style: None,
-            only_with_note: false,
+            note_filter: None,
             sort,
             limit: 0,
             offset: 0,
@@ -878,10 +918,43 @@ mod tests {
         assert_eq!((p1.items.len(), p1.total_count, p1.has_more), (1, 3, false));
 
         // Book summary aggregation
-        let books = core.mark_index_books(None, None, false).unwrap();
+        let books = core.mark_index_books(None, None, MarkNoteFilter::All).unwrap();
         assert_eq!(books.len(), 2);
         assert_eq!((books[0].book_id.as_str(), books[0].total_marks, books[0].thought_count), (txt.id.as_str(), 1, 1));
         assert_eq!((books[1].book_id.as_str(), books[1].total_marks, books[1].thought_count), (epub.id.as_str(), 2, 2));
+
+        // Plain-highlight-only (WithoutNote) filter & batch set_marks_style / delete_marks / restore_marks
+        core.set_mark_note(epub.id.clone(), m2.id.clone(), None).unwrap();
+        let plain_only = core
+            .query_mark_index(MarkIndexFilter {
+                note_filter: Some(MarkNoteFilter::WithoutNote),
+                ..filter_all(MarkIndexSort::Recent)
+            })
+            .unwrap();
+        assert_eq!(plain_only.total_count, 1);
+        assert_eq!(plain_only.items[0].mark.id, m2.id);
+        assert_eq!(core.mark_index_books(None, None, MarkNoteFilter::WithoutNote).unwrap().len(), 1);
+
+        let batch = vec![
+            MarkRef { book: epub.id.clone(), id: m1.id.clone() },
+            MarkRef { book: txt.id.clone(), id: m3.id.clone() },
+            MarkRef { book: txt.id.clone(), id: m3.id.clone() }, // duplicate safely deduped
+        ];
+        assert_eq!(core.set_marks_style(batch.clone(), MarkStyle::Blue).unwrap(), 2);
+        assert!(lock(&core.store).mark_index_is_ready().unwrap());
+        assert_eq!(
+            core.query_mark_index(MarkIndexFilter { style: Some(MarkStyle::Blue), ..filter_all(MarkIndexSort::Recent) })
+                .unwrap()
+                .total_count,
+            2
+        );
+        assert_eq!(core.delete_marks(batch.clone()).unwrap(), 2);
+        assert!(lock(&core.store).mark_index_is_ready().unwrap());
+        assert_eq!(core.query_mark_index(filter_all(MarkIndexSort::Recent)).unwrap().total_count, 1);
+        assert_eq!(core.restore_marks(batch).unwrap(), 2);
+        assert_eq!(core.query_mark_index(filter_all(MarkIndexSort::Recent)).unwrap().total_count, 3);
+        // Restore note on m2 for downstream checks
+        core.set_mark_note(epub.id.clone(), m2.id.clone(), Some("Early visit".into())).unwrap();
 
         // Editing book metadata refreshes indexed book_title / authors automatically.
         core.edit_book_info(txt.id.clone(), "背影（精校版）".into(), vec!["朱自清".into()]).unwrap();
@@ -953,7 +1026,7 @@ mod tests {
         let res_b = b.query_mark_index(MarkIndexFilter {
             query: Some("星空".into()),
             style: Some(MarkStyle::Blue),
-            only_with_note: true,
+            note_filter: Some(MarkNoteFilter::WithNote),
             ..filter_all(MarkIndexSort::Recent)
         })
         .unwrap();

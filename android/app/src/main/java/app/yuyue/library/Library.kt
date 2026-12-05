@@ -22,6 +22,8 @@ import uniffi.yuyue_core.BookFormat
 import uniffi.yuyue_core.BookSummary
 import uniffi.yuyue_core.CoreException
 import uniffi.yuyue_core.Mark
+import uniffi.yuyue_core.MarkRef
+import uniffi.yuyue_core.MarkStyle
 import uniffi.yuyue_core.Position
 import uniffi.yuyue_core.YuyueCore
 import java.io.File
@@ -240,16 +242,39 @@ class Library(private val context: Context) {
     /** Deletes highlights outside the book (笔记), with 撤销. Each is (book, mark). */
     fun deleteMarks(marks: List<Pair<String, Mark>>) {
         if (marks.isEmpty()) return
+        val refs = marks.map { (book, mark) -> MarkRef(book, mark.id) }
         try {
-            for ((book, mark) in marks) core.deleteMark(book, mark.id)
+            core.deleteMarks(refs)
         } catch (e: Exception) {
             alert = message(e)
         }
         notesChanged()
         val one = marks.singleOrNull()?.second
-        val detail = one?.let { if (it.note == null) "“${it.text.take(16)}”" else t("想法也一起删了") } ?: t("%lld 条划线和它们的想法", marks.size)
+        val thoughts = marks.count { it.second.note != null }
+        val detail = one?.let { if (it.note == null) "“${it.text.take(16)}”" else t("想法也一起删了") }
+            ?: if (thoughts > 0) t("其中包含 %lld 条想法", thoughts) else t("%lld 条划线", marks.size)
         show(Toast(Toast.Icon.Highlight, if (one == null) t("已删除 %lld 条", marks.size) else t("已删除划线"), detail, danger = true) {
-            for ((book, mark) in marks) runCatching { core.restoreMark(book, mark.id) }
+            runCatching { core.restoreMarks(refs) }
+            notesChanged()
+        })
+    }
+
+    /** Changes style for multiple marks in one atomic transaction, with 撤销. */
+    fun setMarksStyle(marks: List<Pair<String, Mark>>, style: MarkStyle) {
+        if (marks.isEmpty()) return
+        val refs = marks.map { (book, mark) -> MarkRef(book, mark.id) }
+        val previous = marks.map { (book, mark) -> Triple(book, mark.id, mark.style) }
+        try {
+            core.setMarksStyle(refs, style)
+        } catch (e: Exception) {
+            alert = message(e)
+        }
+        notesChanged()
+        show(Toast(Toast.Icon.Highlight, t("已更改 %lld 条样式", marks.size), "") {
+            for ((oldStyle, items) in previous.groupBy { it.third }) {
+                val oldRefs = items.map { MarkRef(it.first, it.second) }
+                runCatching { core.setMarksStyle(oldRefs, oldStyle) }
+            }
             notesChanged()
         })
     }

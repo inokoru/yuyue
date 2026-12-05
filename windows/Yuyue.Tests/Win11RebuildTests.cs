@@ -332,14 +332,28 @@ public sealed class Win11RebuildTests : IDisposable
             var m1 = lib.AddMark(epub.Id, ch1, new TextPoint(1, 0), new TextPoint(1, 18), "It is a truth universally", MarkStyle.Underline, "Opening line");
             Thread.Sleep(5);
             var m2 = lib.AddMark(txt.Id, 0, new TextPoint(5, 0), new TextPoint(5, 8), "我买几个橘子去", MarkStyle.Dotted, "月台背影");
+            Thread.Sleep(5);
+            var m3 = lib.AddMark(txt.Id, 0, new TextPoint(6, 0), new TextPoint(6, 8), "你就在此地不要走动", MarkStyle.Yellow, null);
 
             // Global query returns real chapter title and totals
             var all = lib.QueryMarkIndex(sort: MarkIndexSort.Recent);
-            Assert.Equal(2u, all.TotalCount);
+            Assert.Equal(3u, all.TotalCount);
             Assert.Equal(2u, all.BookCount);
             Assert.Equal(2u, all.ThoughtCount);
-            Assert.Equal(m2.Id, all.Items[0].Mark.Id);
-            Assert.Equal("Chapter I", all.Items[1].ChapterTitle);
+            Assert.Equal(m3.Id, all.Items[0].Mark.Id);
+            Assert.Equal("Chapter I", all.Items[2].ChapterTitle);
+
+            // Note filter: WithoutNote ("仅划线") vs WithNote ("有想法")
+            var plainOnly = lib.QueryMarkIndex(noteFilter: MarkNoteFilter.WithoutNote, sort: MarkIndexSort.Recent);
+            Assert.Equal(1u, plainOnly.TotalCount);
+            Assert.Equal(0u, plainOnly.ThoughtCount);
+            Assert.Equal(m3.Id, plainOnly.Items[0].Mark.Id);
+            var plainBooks = lib.GetMarkIndexBooks(noteFilter: MarkNoteFilter.WithoutNote);
+            Assert.Single(plainBooks);
+            Assert.Equal(txt.Id, plainBooks[0].BookId);
+
+            var withNote = lib.QueryMarkIndex(noteFilter: MarkNoteFilter.WithNote, sort: MarkIndexSort.Recent);
+            Assert.Equal(2u, withNote.TotalCount);
 
             // Multi-token search across chapter title + note
             var hit = lib.QueryMarkIndex(query: "chapter opening", sort: MarkIndexSort.Recent);
@@ -355,24 +369,33 @@ public sealed class Win11RebuildTests : IDisposable
             var books = lib.GetMarkIndexBooks();
             Assert.Equal(2, books.Count);
             Assert.Equal(txt.Id, books[0].BookId);
-            Assert.Equal(1u, books[0].TotalMarks);
+            Assert.Equal(2u, books[0].TotalMarks);
             Assert.Equal(1u, books[0].ThoughtCount);
 
-            // Delete & restore & explicit rebuild
-            lib.DeleteMark(txt.Id, m2.Id);
-            Assert.Equal(1u, lib.QueryMarkIndex().TotalCount);
-            lib.RestoreMark(txt.Id, m2.Id);
-            Assert.Equal(2u, lib.RebuildMarkIndex());
+            // Atomic batch style change, batch delete, and batch restore
+            var batchRefs = new[] { new MarkRef(epub.Id, m1.Id), new MarkRef(txt.Id, m3.Id) };
+            Assert.Equal(2u, lib.SetMarksStyle(batchRefs, MarkStyle.Pink));
+            Assert.Equal(2u, lib.QueryMarkIndex(style: MarkStyle.Pink).TotalCount);
+
+            Assert.Equal(2u, lib.DeleteMarks(batchRefs));
+            var afterBatchDel = lib.QueryMarkIndex();
+            Assert.Equal(1u, afterBatchDel.TotalCount);
+            Assert.Equal(m2.Id, afterBatchDel.Items[0].Mark.Id);
+
+            Assert.Equal(2u, lib.RestoreMarks(batchRefs));
+            Assert.Equal(3u, lib.QueryMarkIndex().TotalCount);
+            Assert.Equal(3u, lib.RebuildMarkIndex());
         }
 
         // NotesViewMode persisted cleanly
         using var reloaded = new LibraryService(_tempDir);
         Assert.Equal("timeline", reloaded.Prefs.NotesViewMode);
 
-        // Helper tests (all 6 styles + location formatting + multi-token match mask)
-        Assert.Equal((MarkStyle.Underline, false), global::Yuyue.Reader.FluentNoteUI.ParseStyleFilter("underline"));
-        Assert.Equal((MarkStyle.Dotted, false), global::Yuyue.Reader.FluentNoteUI.ParseStyleFilter("dotted"));
-        Assert.Equal(((MarkStyle?)null, true), global::Yuyue.Reader.FluentNoteUI.ParseStyleFilter("thought"));
+        // Helper tests (all 6 styles + plain/thought filters + location formatting + multi-token match mask)
+        Assert.Equal((MarkStyle.Underline, MarkNoteFilter.All), global::Yuyue.Reader.FluentNoteUI.ParseStyleFilter("underline"));
+        Assert.Equal((MarkStyle.Dotted, MarkNoteFilter.All), global::Yuyue.Reader.FluentNoteUI.ParseStyleFilter("dotted"));
+        Assert.Equal(((MarkStyle?)null, MarkNoteFilter.WithoutNote), global::Yuyue.Reader.FluentNoteUI.ParseStyleFilter("plain"));
+        Assert.Equal(((MarkStyle?)null, MarkNoteFilter.WithNote), global::Yuyue.Reader.FluentNoteUI.ParseStyleFilter("thought"));
         Assert.Equal("第一章", global::Yuyue.Reader.FluentNoteUI.FormatLocationLabel(" 第一章 ", BookFormat.Epub, 2, 0));
         Assert.Equal("第 6 页", global::Yuyue.Reader.FluentNoteUI.FormatLocationLabel(null, BookFormat.Pdf, 0, 5));
         Assert.Equal("第 3 节", global::Yuyue.Reader.FluentNoteUI.FormatLocationLabel(null, BookFormat.Epub, 2, 0));

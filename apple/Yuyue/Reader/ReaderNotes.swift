@@ -234,6 +234,44 @@ extension ReaderModel {
         })
     }
 
+    func deleteMarks(_ targets: [Mark]) {
+        guard !targets.isEmpty else { return }
+        if targets.count == 1 {
+            deleteMark(targets[0])
+            return
+        }
+        let ids = Set(targets.map(\.id))
+        if let openID = openMark?.mark.id, ids.contains(openID) { openMark = nil }
+        let refs = targets.map { MarkRef(book: bookID, id: $0.id) }
+        run { _ = try $0.core.deleteMarks(refs: refs) }
+        let thoughts = targets.filter { $0.note != nil }.count
+        let detail = thoughts > 0 ? String(localized: "其中包含 \(thoughts) 条想法") : String(localized: "\(targets.count) 条划线")
+        show(Library.Toast(icon: "highlighter", danger: true, title: String(localized: "已删除 \(targets.count) 条"), detail: detail) { [weak self] in
+            self?.run { _ = try $0.core.restoreMarks(refs: refs) }
+        })
+    }
+
+    func setStyle(_ style: MarkStyle, of targets: [Mark]) {
+        guard !targets.isEmpty else { return }
+        remember(style)
+        let refs = targets.map { MarkRef(book: bookID, id: $0.id) }
+        let previous = targets.map { ($0.id, $0.style) }
+        run { _ = try $0.core.setMarksStyle(refs: refs, style: style) }
+        if let openID = openMark?.mark.id, let fresh = marks.first(where: { $0.id == openID }) {
+            openMark?.mark = fresh
+        }
+        show(Library.Toast(icon: "highlighter", title: String(localized: "已更改 \(targets.count) 条样式"), detail: style.name) { [weak self] in
+            guard let self else { return }
+            let grouped = Dictionary(grouping: previous, by: \.1)
+            self.run { model in
+                for (oldStyle, items) in grouped {
+                    let oldRefs = items.map { MarkRef(book: model.bookID, id: $0.0) }
+                    _ = try model.core.setMarksStyle(refs: oldRefs, style: oldStyle)
+                }
+            }
+        })
+    }
+
     private func remember(_ style: MarkStyle) {
         lastStyle = style
         UserDefaults.standard.set(style.css, forKey: Self.styleKey)

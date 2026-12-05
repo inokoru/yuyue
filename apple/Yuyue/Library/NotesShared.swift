@@ -120,3 +120,48 @@ enum Notes {
         return String(localized: "划线 \(marks.count)") + (thoughts > 0 ? String(localized: " · 想法 \(thoughts)") : "")
     }
 }
+
+/// Visual 3×2 highlight style picker popover (fill swatches on row 1, editorial line glyphs on row 2),
+/// matching the prototype and reader swatches across macOS and iOS.
+struct BatchMarkStylePicker: View {
+    let onSelect: (MarkStyle) -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("批量更改划线样式")
+                .font(.yy(size: 12, weight: .semibold))
+                .foregroundStyle(YYColor.t1)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(MarkStyle.fillStyles + MarkStyle.strokeStyles, id: \.self) { style in
+                    Button {
+                        onSelect(style)
+                    } label: {
+                        HStack(spacing: 6) {
+                            if MarkStyle.fillStyles.contains(style) {
+                                Circle()
+                                    .fill(style.swatchFill)
+                                    .frame(width: 12, height: 12)
+                                    .overlay(Circle().strokeBorder(Color.primary.opacity(scheme == .dark ? 0.18 : 0.14), lineWidth: 0.75))
+                            } else {
+                                MarkLineGlyph(style: style, selected: false, size: CGSize(width: 17, height: 14))
+                            }
+                            Text(style.name)
+                                .font(.yy(size: 12))
+                                .foregroundStyle(YYColor.t1)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 32)
+                        .background(YYColor.bg, in: .rect(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(YYColor.line, lineWidth: 0.5))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 276)
+        .background(YYColor.card)
+    }
+}
