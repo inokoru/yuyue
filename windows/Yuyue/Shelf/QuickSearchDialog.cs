@@ -238,7 +238,8 @@ public static class QuickSearchDialog
             int hitBookCount,
             int totalLineCount,
             bool lineCapped,
-            IReadOnlyList<(BookSummary Book, Mark Mark)> markHits,
+            IReadOnlyList<(BookSummary Book, IndexedMark Entry)> markHits,
+            uint markTotalCount,
             bool searching)
         {
             resultsPanel.Children.Clear();
@@ -489,14 +490,14 @@ public static class QuickSearchDialog
                 }
             }
 
-            // Group 3: Notes
+            // Group 3: Notes (backed by Rust Core persistent global annotations index)
             if (markHits.Count > 0)
             {
-                AddSectionHeader("笔记", $"{markHits.Count} 条");
-                foreach (var (book, mk) in markHits.Take(5))
+                AddSectionHeader("笔记", $"{Math.Max((long)markTotalCount, markHits.Count)} 条");
+                foreach (var (book, entry) in markHits.Take(6))
                 {
                     var b = book;
-                    var m = mk;
+                    var m = entry.Mark;
                     var row = new Grid { ColumnSpacing = 10 };
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -518,13 +519,16 @@ public static class QuickSearchDialog
                     Grid.SetColumn(sp, 1);
                     row.Children.Add(sp);
 
+                    string srcLabel = !string.IsNullOrWhiteSpace(entry.ChapterTitle)
+                        ? $"{b.Title} · {entry.ChapterTitle}"
+                        : b.Title;
                     var src = L10n.Skip(new TextBlock
                     {
-                        Text = b.Title,
+                        Text = srcLabel,
                         FontSize = 11,
                         Foreground = ThemeHelper.Brush(p.T3),
                         VerticalAlignment = VerticalAlignment.Center,
-                        MaxWidth = 140,
+                        MaxWidth = 180,
                         MaxLines = 1,
                         TextTrimming = TextTrimming.CharacterEllipsis,
                     });
@@ -580,7 +584,7 @@ public static class QuickSearchDialog
 
             if (string.IsNullOrEmpty(q))
             {
-                RenderRows("", allBooks.Take(6).ToArray(), [], [], 0, 0, false, [], searching: false);
+                RenderRows("", allBooks.Take(6).ToArray(), [], [], 0, 0, false, [], 0, searching: false);
                 return;
             }
 
@@ -589,13 +593,15 @@ public static class QuickSearchDialog
                 .Take(8)
                 .ToArray();
 
-            RenderRows(q, bookHits, [], [], 0, 0, false, [], searching: true);
+            RenderRows(q, bookHits, [], [], 0, 0, false, [], 0, searching: true);
 
             var snapshotBooks = allBooks.ToArray();
+            var snapshotBooksById = snapshotBooks.ToDictionary(b => b.Id, StringComparer.OrdinalIgnoreCase);
             (List<(BookSummary Book, uint SectionIndex, string Title)> tocMatches,
              List<(BookSummary Book, SearchHit Hit, string Chapter)> rrHits,
              int hitBooks, int totalLines, bool capped,
-             List<(BookSummary Book, Mark Mark)> markHits) computed;
+             List<(BookSummary Book, IndexedMark Entry)> markHits,
+             uint markTotalCount) computed;
             try
             {
                 computed = await Task.Run(async () =>
@@ -665,25 +671,28 @@ public static class QuickSearchDialog
                         if (!anyInRound) break;
                     }
 
-                    var markHits = new List<(BookSummary Book, Mark Mark)>();
-                    foreach (var b in snapshotBooks)
+                    var markHits = new List<(BookSummary Book, IndexedMark Entry)>();
+                    uint markTotalCount = 0;
+                    if (!ct.IsCancellationRequested)
                     {
-                        if (ct.IsCancellationRequested) break;
                         try
                         {
-                            foreach (var m in library.GetMarks(b.Id))
+                            var markPage = library.QueryMarkIndex(
+                                query: q,
+                                sort: MarkIndexSort.Recent,
+                                limit: 12,
+                                offset: 0);
+                            markTotalCount = markPage.TotalCount;
+                            foreach (var entry in markPage.Items)
                             {
-                                if (m.Text.Contains(q, StringComparison.OrdinalIgnoreCase)
-                                    || (!string.IsNullOrEmpty(m.Note) && m.Note.Contains(q, StringComparison.OrdinalIgnoreCase)))
-                                {
-                                    markHits.Add((b, m));
-                                }
+                                if (snapshotBooksById.TryGetValue(entry.BookId, out var book))
+                                    markHits.Add((book, entry));
                             }
                         }
                         catch { }
                     }
 
-                    return (tocMatches, rrHits, hitBooks, totalLines, capped, markHits);
+                    return (tocMatches, rrHits, hitBooks, totalLines, capped, markHits, markTotalCount);
                 }, ct);
             }
             catch (OperationCanceledException)
@@ -692,7 +701,7 @@ public static class QuickSearchDialog
             }
 
             if (sheetClosed || ct.IsCancellationRequested) return;
-            RenderRows(q, bookHits, computed.tocMatches, computed.rrHits, computed.hitBooks, computed.totalLines, computed.capped, computed.markHits, searching: false);
+            RenderRows(q, bookHits, computed.tocMatches, computed.rrHits, computed.hitBooks, computed.totalLines, computed.capped, computed.markHits, computed.markTotalCount, searching: false);
         }
 
         searchBox.TextChanged += (_, _) => _ = RefreshAsync(searchBox.Text);
@@ -876,6 +885,25 @@ public static class QuickSearchDialog
             searchFrom = idx + Math.Max(1, q.Length);
         }
         if (any) return mask;
+
+        // 1b. Multi-token whitespace-separated query (e.g. "背影 橘子")
+        string[] tokens = q.Replace('\u3000', ' ').Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length > 1)
+        {
+            foreach (string tok in tokens)
+            {
+                int pos = 0;
+                while (pos <= text.Length - tok.Length)
+                {
+                    int idx = text.IndexOf(tok, pos, StringComparison.OrdinalIgnoreCase);
+                    if (idx < 0) break;
+                    for (int k = idx; k < idx + tok.Length; k++) mask[k] = true;
+                    any = true;
+                    pos = idx + Math.Max(1, tok.Length);
+                }
+            }
+            if (any) return mask;
+        }
 
         // 2. Compact whitespace/punctuation-stripped substring match
         var compactQBuilder = new System.Text.StringBuilder(q.Length);

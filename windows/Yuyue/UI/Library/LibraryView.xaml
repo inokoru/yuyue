@@ -390,6 +390,15 @@
                     <StackPanel x:Name="ImportProgressContent" Spacing="8" />
                 </Border>
 
+                <!-- 笔记多选底部悬浮操作栏（仅在笔记页选择模式下显示） -->
+                <Grid
+                    x:Name="NotesSelectionDockHost"
+                    Grid.Row="2"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Bottom"
+                    Margin="16,0,16,18"
+                    Visibility="Collapsed" />
+
                 <!-- Row 3: 全局正在播放 / 播客底部收听条宿主 -->
                 <Grid x:Name="BottomDockHost" Grid.Row="3" />
 

@@ -43,10 +43,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -141,6 +143,49 @@ private typealias Only = MarkStyle?
 /** 笔记's mark: the tab's own line drawing. */
 private val NotesIcon get() = app.yuyue.design.TabIcons.notes
 
+private fun Mark.hasThought(): Boolean = !note.isNullOrBlank()
+
+internal fun MarkStyle.displayLabel(): String = when (this) {
+    MarkStyle.YELLOW -> t("黄色")
+    MarkStyle.BLUE -> t("蓝色")
+    MarkStyle.PINK -> t("粉色")
+    MarkStyle.WAVE -> t("波浪线")
+    MarkStyle.UNDERLINE -> t("下划线")
+    MarkStyle.DOTTED -> t("点线")
+}
+
+@Composable
+internal fun BatchDeleteMarksDialog(
+    count: Int,
+    thoughtCount: Int,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = YY.c.card,
+        title = { Text(if (count == 1) t("删除这条标注？") else t("删除选中的 %lld 条标注？", count), color = YY.c.t1) },
+        text = {
+            val body = if (thoughtCount > 0) {
+                t("其中包含 %lld 条想法，删除后短时间内可撤销。", thoughtCount)
+            } else {
+                t("删除后短时间内可撤销。")
+            }
+            Text(body, color = YY.c.t2)
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(t("取消"), color = YY.c.t2)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(t("删除 (%lld)", count), color = YY.c.danger, fontWeight = FontWeight.SemiBold)
+            }
+        },
+    )
+}
+
 /**
  * 笔记 on the phone, as on iPhone: every
  * book's highlights and thoughts by day, with 今天回顾 on top, or book by book; and the 生词本.
@@ -165,7 +210,11 @@ fun NotesScreen(
         deck = loadedDeck
     }
     val shown = notes.mapNotNull { n ->
-        val marks = if (kind == "thoughts") n.marks.filter { it.note != null } else n.marks
+        val marks = when (kind) {
+            "thoughts" -> n.marks.filter { it.hasThought() }
+            "plain" -> n.marks.filter { !it.hasThought() }
+            else -> n.marks
+        }
         if (marks.isEmpty()) null else n.copy(marks = marks)
     }
     var writing by remember { mutableStateOf<Pair<NotedBook, Mark>?>(null) }
@@ -176,7 +225,13 @@ fun NotesScreen(
     val context = LocalContext.current
 
     fun stopSelecting() { selecting = false; selected = emptySet() }
+    fun toggleGroup(keys: List<String>) {
+        if (keys.isEmpty()) return
+        selecting = true
+        selected = if (keys.all { it in selected }) selected - keys.toSet() else selected + keys
+    }
     androidx.compose.runtime.LaunchedEffect(pop) { if (pop > 0) { opened = null; stopSelecting() } }
+    androidx.activity.compose.BackHandler(enabled = selecting && opened == null) { stopSelecting() }
 
     fun act(action: String, n: NotedBook, m: Mark) {
         when (action) {
@@ -193,8 +248,7 @@ fun NotesScreen(
     Box(Modifier.fillMaxSize().background(YY.c.bg)) {
         val open = opened?.let { id -> notes.firstOrNull { it.id == id } }
         if (open != null) {
-            androidx.activity.compose.BackHandler { opened = null }
-            BookNotes(library, open, kind == "thoughts", back = { opened = null }, review = { review(Review(library.core, open.book)) }) { a, m -> act(a, open, m) }
+            BookNotes(library, open, kind, back = { opened = null }, review = { review(Review(library.core, open.book)) }) { a, m -> act(a, open, m) }
         } else Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
             // The title is the page's own, as on the shelf: the mark and 笔记 in 宋体, 导出 and 选择 beside it.
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -227,8 +281,13 @@ fun NotesScreen(
                 !selecting,
                 enter = androidx.compose.animation.fadeIn(app.yuyue.design.YYMotion.standard()) + androidx.compose.animation.expandVertically(app.yuyue.design.YYMotion.layout()),
                 exit = androidx.compose.animation.fadeOut(app.yuyue.design.YYMotion.exit()) + androidx.compose.animation.shrinkVertically(app.yuyue.design.YYMotion.layout()),
-            ) { Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                YYSegments(listOf("all" to t("全部"), "thoughts" to t("想法"), "words" to t("生词")), kind, { kind = it; stopSelecting() }, modifier = Modifier.weight(1f))
+            ) { Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                YYSegments(
+                    listOf("all" to t("全部"), "plain" to t("仅划线"), "thoughts" to t("想法"), "words" to t("生词")),
+                    kind,
+                    { kind = it; stopSelecting() },
+                    modifier = Modifier.weight(1f),
+                )
                 // How they're ordered is a quieter choice than what's shown: the shelf's 最近读过 ⇅ menu.
                 // 生词 too: by the day they were looked up, or by book.
                 Box {
@@ -251,8 +310,11 @@ fun NotesScreen(
             Box(Modifier.weight(1f)) {
                 when {
                     kind == "words" -> WordsList(library, byBook)
-                    shown.isEmpty() -> if (kind == "thoughts") EmptyNotes(Icons.pencilLine, t("还没有想法"), t("划线后点“写想法”，想到的就记在这里"))
-                    else EmptyNotes(Icons.quote, t("还没有笔记"), t("读书时选中文字点“划线”；所有书的划线和想法都会在这里"))
+                    shown.isEmpty() -> when (kind) {
+                        "thoughts" -> EmptyNotes(Icons.pencilLine, t("还没有想法"), t("划线后点“写想法”，想到的就记在这里"))
+                        "plain" -> EmptyNotes(Icons.quote, t("没有仅划线的标注"), t("当前所有划线都带有想法，或尚未划线"))
+                        else -> EmptyNotes(Icons.quote, t("还没有笔记"), t("读书时选中文字点“划线”；所有书的划线和想法都会在这里"))
+                    }
                     byBook -> BookList(shown) { opened = it }
                     else -> {
                         val currentDeck = deck
@@ -263,6 +325,8 @@ fun NotesScreen(
                             { currentDeck?.let(::review) },
                             if (selecting) selected else null,
                             { id -> selected = if (id in selected) selected - id else selected + id },
+                            ::toggleGroup,
+                            { id -> selecting = true; selected = setOf(id) },
                             ::act,
                         )
                     }
@@ -270,7 +334,8 @@ fun NotesScreen(
             }
             val reduceBar = app.yuyue.design.YYMotion.isReduceMotion()
             androidx.compose.animation.AnimatedVisibility(selecting, enter = app.yuyue.design.YYMotion.barIn(false, reduceBar), exit = app.yuyue.design.YYMotion.barOut(false, reduceBar)) {
-                SelectionBar(shown, selected, library) { stopSelecting() }
+                val allKeys = shown.flatMap { n -> n.marks.map { key(n, it) } }
+                SelectionBar(shown, selected, library, onSelectAllToggle = { toggleGroup(allKeys) }) { stopSelecting() }
             }
         }
     }
@@ -298,27 +363,50 @@ private fun key(n: NotedBook, m: Mark) = n.id + "/" + m.id
 @Composable
 private fun Timeline(
     shown: List<NotedBook>, deck: Review?, library: Library, startReview: () -> Unit,
-    selected: Set<String>?, toggle: (String) -> Unit, act: (String, NotedBook, Mark) -> Unit,
+    selected: Set<String>?, toggle: (String) -> Unit, onToggleGroup: (List<String>) -> Unit,
+    onStartSelect: (String) -> Unit, act: (String, NotedBook, Mark) -> Unit,
 ) {
     val items = shown.flatMap { n -> n.marks.map { n to it } }.sortedByDescending { it.second.at }
     val days = items.groupBy { Notes.date(it.second.at) }.toList()
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = app.yuyue.LocalTabBarHeight.current + 16.dp)) {
         if (deck != null) item(key = "deck") { Box(Modifier.padding(top = 8.dp)) { DeckCard(deck, library, startReview) } }
         for ((d, list) in days) {
+            val groupKeys = list.map { (n, m) -> key(n, m) }
+            val allInGroup = selected != null && groupKeys.isNotEmpty() && groupKeys.all { it in selected }
             item(key = "h$d") {
-                Row(Modifier.animateItem(placementSpec = app.yuyue.design.YYMotion.place()).fillMaxWidth().padding(top = 18.dp, bottom = 8.dp, start = 4.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(dayName(d), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, modifier = Modifier.alignByBaseline())
-                    Text(Notes.monthDay(d), fontSize = 12.sp, color = YY.c.t3, style = YY.tnum, modifier = Modifier.alignByBaseline())
+                Row(
+                    Modifier.animateItem(placementSpec = app.yuyue.design.YYMotion.place()).fillMaxWidth().padding(top = 18.dp, bottom = 8.dp, start = 4.dp, end = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(dayName(d), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
+                    Text(Notes.monthDay(d), fontSize = 12.sp, color = YY.c.t3, style = YY.tnum)
                     Spacer(Modifier.weight(1f))
-                    Text(t("%lld 条", list.size), fontSize = 12.sp, color = YY.c.t3, style = YY.tnum, modifier = Modifier.alignByBaseline())
+                    if (selected != null) {
+                        Text(
+                            if (allInGroup) t("取消本组") else t("选本组"),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = YY.tint.accent,
+                            modifier = Modifier.clip(CircleShape).clickable { onToggleGroup(groupKeys) }.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    } else {
+                        Text(t("%lld 条", list.size), fontSize = 12.sp, color = YY.c.t3, style = YY.tnum)
+                    }
                 }
             }
             item(key = "c$d") {
                 // A note taken out closes up and the card shrinks around the rest.
                 Column(Modifier.animateItem(placementSpec = app.yuyue.design.YYMotion.place()).animateContentSize(app.yuyue.design.YYMotion.layout()).fillMaxWidth().background(YY.c.card, RoundedCornerShape(14.dp)).border(0.5.dp, YY.c.line, RoundedCornerShape(14.dp))) {
                     list.forEachIndexed { i, (n, m) ->
+                        val k = key(n, m)
                         if (i > 0) Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(0.5.dp).background(YY.c.line))
-                        NoteRow(m, selected?.contains(key(n, m)), { if (selected != null) toggle(key(n, m)) else act(it, n, m) }) {
+                        NoteRow(
+                            m,
+                            selected?.contains(k),
+                            { if (selected != null) toggle(k) else act(it, n, m) },
+                            onStartSelect = { onStartSelect(k) },
+                        ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                 BookCover(n.book, Modifier.width(13.dp))
                                 Row(
@@ -356,15 +444,85 @@ private fun Timeline(
     }
 }
 
-/** 选了 3 条 · 分享 · 导出 · 删除, where the tabs were. */
+/** 选了 3 条 · 全选 · 改样式 · 分享 · 导出 · 删除, where the tabs were. */
 @Composable
-private fun SelectionBar(shown: List<NotedBook>, selected: Set<String>, library: Library, done: () -> Unit) {
+private fun SelectionBar(
+    shown: List<NotedBook>,
+    selected: Set<String>,
+    library: Library,
+    onSelectAllToggle: () -> Unit,
+    done: () -> Unit,
+) {
     val context = LocalContext.current
+    val allCount = shown.sumOf { it.marks.size }
     val picked = shown.flatMap { n -> n.marks.filter { key(n, it) in selected }.map { n to it } }
+    val allSelected = allCount > 0 && picked.size == allCount
+    var styleMenu by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
     Column(Modifier.fillMaxWidth().background(YY.c.card).padding(bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().height(0.5.dp).background(YY.c.line))
-        Text(if (picked.isEmpty()) t("点笔记来选") else t("选了 %lld 条", picked.size), fontSize = 12.sp, color = YY.c.t2, style = YY.tnum, modifier = Modifier.padding(top = 8.dp))
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (picked.isEmpty()) t("点选要处理的标注") else t("已选 %lld 条", picked.size),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = YY.c.t2,
+                style = YY.tnum,
+                modifier = Modifier.weight(1f),
+            )
+            if (allCount > 0) {
+                Text(
+                    if (allSelected) t("取消全选") else t("全选 (%lld)", allCount),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = YY.tint.accent,
+                    style = YY.tnum,
+                    modifier = Modifier.clip(CircleShape).clickable(onClick = onSelectAllToggle).padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+            Box(Modifier.weight(1f)) {
+                Column(
+                    Modifier.fillMaxWidth().height(54.dp).clickable(enabled = picked.isNotEmpty()) { styleMenu = true },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                ) {
+                    val color = if (picked.isNotEmpty()) YY.c.t1 else YY.c.t3
+                    Icon(Icons.palette, null, tint = color, modifier = Modifier.size(20.dp))
+                    Text(t("改样式"), fontSize = 11.sp, color = color)
+                }
+                DropdownMenu(styleMenu, { styleMenu = false }, containerColor = YY.c.card) {
+                    Text(
+                        t("批量更改划线样式"),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = YY.c.t2,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    )
+                    for (style in markStyles) {
+                        DropdownMenuItem(
+                            text = { Text(style.displayLabel(), color = YY.c.t1) },
+                            leadingIcon = {
+                                if (style.fills) {
+                                    Box(Modifier.size(13.dp).background(style.swatchFill, CircleShape).border(0.5.dp, YY.c.line, CircleShape))
+                                } else {
+                                    MarkLineGlyph(style = style, selected = false, width = 18.dp, height = 14.dp)
+                                }
+                            },
+                            onClick = {
+                                styleMenu = false
+                                library.setMarksStyle(picked.map { (n, m) -> n.id to m }, style)
+                                done()
+                            },
+                        )
+                    }
+                }
+            }
             BarButton(t("分享"), Icons.share, picked.isNotEmpty()) {
                 val text = picked.joinToString("\n\n") { (n, m) -> Notes.plain(m, n.book.title) }
                 context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
@@ -374,10 +532,22 @@ private fun SelectionBar(shown: List<NotedBook>, selected: Set<String>, library:
                 NoteExport.shareMarkdown(context, NotedBook.markdown(books, t("语阅笔记")), t("语阅笔记.md"))
             }
             BarButton(t("删除"), Icons.delete, picked.isNotEmpty(), danger = true) {
-                library.deleteMarks(picked.map { (n, m) -> n.id to m })
-                done()
+                confirmDelete = true
             }
         }
+    }
+
+    if (confirmDelete && picked.isNotEmpty()) {
+        BatchDeleteMarksDialog(
+            count = picked.size,
+            thoughtCount = picked.count { (_, m) -> m.hasThought() },
+            onDismiss = { confirmDelete = false },
+            onConfirm = {
+                confirmDelete = false
+                library.deleteMarks(picked.map { (n, m) -> n.id to m })
+                done()
+            },
+        )
     }
 }
 
@@ -394,7 +564,13 @@ private fun RowScope.BarButton(title: String, icon: androidx.compose.ui.graphics
  *  A tap goes back to the page; a long press offers the rest. While choosing, a tap picks it. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun NoteRow(mark: Mark, selected: Boolean?, act: (String) -> Unit, footer: @Composable () -> Unit) {
+fun NoteRow(
+    mark: Mark,
+    selected: Boolean?,
+    act: (String) -> Unit,
+    onStartSelect: (() -> Unit)? = null,
+    footer: @Composable () -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     Box {
         Row(
@@ -432,6 +608,9 @@ fun NoteRow(mark: Mark, selected: Boolean?, act: (String) -> Unit, footer: @Comp
         DropdownMenu(menu, { menu = false }, containerColor = YY.c.card) {
             Item(t("回到书里这一页"), Icons.book) { menu = false; act("open") }
             Item(if (mark.note == null) t("写想法") else t("改想法"), Icons.edit) { menu = false; act("write") }
+            if (onStartSelect != null) {
+                Item(t("多选…"), Icons.checkCircle) { menu = false; onStartSelect() }
+            }
             Item(t("复制"), Icons.copy) { menu = false; act("copy") }
             Item(t("分享书摘…"), Icons.share) { menu = false; act("share") }
             HorizontalDivider(color = YY.c.line)
@@ -466,30 +645,83 @@ private fun BookList(shown: List<NotedBook>, open: (String) -> Unit) {
 }
 
 /** One book's notes in book order, under their chapters. The dots keep one
- *  style; 导出 takes this book; 回顾这本书 goes through its highlights. */
+ *  style; 导出 takes this book; 回顾这本书 goes through its highlights; 选择 picks several at once. */
 @Composable
-private fun BookNotes(library: Library, n: NotedBook, thoughtsOnly: Boolean, back: () -> Unit, review: () -> Unit, act: (String, Mark) -> Unit) {
-    val all = if (thoughtsOnly) n.marks.filter { it.note != null } else n.marks
-    var only by remember { mutableStateOf<Only>(null) }
-    val marks = all.filter { only == null || it.style == only }
+private fun BookNotes(
+    library: Library,
+    n: NotedBook,
+    initialKind: String,
+    back: () -> Unit,
+    review: () -> Unit,
+    act: (String, Mark) -> Unit,
+) {
+    var noteFilter by remember(n.id, initialKind) {
+        mutableStateOf(if (initialKind == "thoughts" || initialKind == "plain") initialKind else "all")
+    }
+    var only by remember(n.id) { mutableStateOf<Only>(null) }
+    var selecting by remember(n.id) { mutableStateOf(false) }
+    var selected by remember(n.id) { mutableStateOf(setOf<String>()) }
     var more by remember { mutableStateOf(false) }
+
+    fun stopSelecting() { selecting = false; selected = emptySet() }
+    fun toggleKey(k: String) {
+        selecting = true
+        selected = if (k in selected) selected - k else selected + k
+    }
+    fun toggleGroup(keys: List<String>) {
+        if (keys.isEmpty()) return
+        selecting = true
+        selected = if (keys.all { it in selected }) selected - keys.toSet() else selected + keys
+    }
+
+    val allByFilter = when (noteFilter) {
+        "thoughts" -> n.marks.filter { it.hasThought() }
+        "plain" -> n.marks.filter { !it.hasThought() }
+        else -> n.marks
+    }
+    val marks = allByFilter.filter { only == null || it.style == only }
+    val shownBook = remember(n, marks) { listOf(n.copy(marks = marks)) }
+
+    androidx.compose.runtime.LaunchedEffect(noteFilter, only) { stopSelecting() }
+    androidx.activity.compose.BackHandler {
+        if (selecting) stopSelecting() else back()
+    }
+
     Column(Modifier.fillMaxSize().background(YY.c.bg).windowInsetsPadding(WindowInsets.statusBars)) {
         Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = t("返回"), onClick = back), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = t("返回")) { if (selecting) stopSelecting() else back() }, contentAlignment = Alignment.Center) {
                 Icon(Icons.back, t("返回"), tint = YY.c.t1, modifier = Modifier.size(24.dp))
             }
             Text(n.book.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f))
-            Box {
-                Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = t("更多")) { more = true }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.more, t("更多"), tint = YY.c.t1, modifier = Modifier.size(24.dp))
+            if (selecting) {
+                Text(
+                    t("完成"),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = YY.tint.accent,
+                    modifier = Modifier.clip(CircleShape).clickable { stopSelecting() }.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            } else {
+                if (marks.isNotEmpty()) {
+                    Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = t("选择")) { selecting = true }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.checkCircle, t("选择"), tint = YY.c.t1, modifier = Modifier.size(22.dp))
+                    }
                 }
-                DropdownMenu(more, { more = false }, containerColor = YY.c.card) {
-                    Item(t("打开书"), Icons.book) { more = false; library.open(n.book) }
-                    Item(t("回顾这本书"), Icons.clockwise) { more = false; review() }
+                Box {
+                    Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = t("更多")) { more = true }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.more, t("更多"), tint = YY.c.t1, modifier = Modifier.size(24.dp))
+                    }
+                    DropdownMenu(more, { more = false }, containerColor = YY.c.card) {
+                        Item(t("打开书"), Icons.book) { more = false; library.open(n.book) }
+                        Item(t("回顾这本书"), Icons.clockwise) { more = false; review() }
+                    }
                 }
             }
         }
-        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = app.yuyue.LocalTabBarHeight.current + 16.dp)) {
+        LazyColumn(
+            Modifier.weight(1f),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = if (selecting) 16.dp else app.yuyue.LocalTabBarHeight.current + 16.dp),
+        ) {
             item {
                 Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     BookCover(n.book, Modifier.width(52.dp))
@@ -500,46 +732,75 @@ private fun BookNotes(library: Library, n: NotedBook, thoughtsOnly: Boolean, bac
                     }
                 }
             }
-            item {
-                Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(YY.s(8))) {
-                    YYButton(t("回顾这本书"), ButtonKind.Raised, icon = Icons.clockwise, modifier = Modifier.weight(1f), onClick = review)
-                    Box(Modifier.weight(1f)) {
-                        var exporting by remember { mutableStateOf(false) }
-                        YYButton(t("导出"), ButtonKind.Raised, icon = Icons.upload, wide = true) { exporting = true }
-                        NoteExportMenu(
-                            library, exporting, { exporting = false },
-                            { NotedBook.markdown(listOf(n), t("《%@》的笔记", n.book.title)) }, t("%@ 笔记.md", n.book.title), { listOf(n) }, n.book,
-                        )
+            if (!selecting) {
+                item {
+                    Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(YY.s(8))) {
+                        YYButton(t("回顾这本书"), ButtonKind.Raised, icon = Icons.clockwise, modifier = Modifier.weight(1f), onClick = review)
+                        Box(Modifier.weight(1f)) {
+                            var exporting by remember { mutableStateOf(false) }
+                            YYButton(t("导出"), ButtonKind.Raised, icon = Icons.upload, wide = true) { exporting = true }
+                            NoteExportMenu(
+                                library, exporting, { exporting = false },
+                                { NotedBook.markdown(listOf(n), t("《%@》的笔记", n.book.title)) }, t("%@ 笔记.md", n.book.title), { listOf(n) }, n.book,
+                            )
+                        }
                     }
                 }
             }
             item {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip(t("全部 %lld", all.size), only == null, null) { only = null }
+                    Chip(t("全部 %lld", n.marks.size), noteFilter == "all" && only == null, null) { noteFilter = "all"; only = null }
+                    val plainCount = n.marks.count { !it.hasThought() }
+                    if (plainCount > 0) Chip(t("仅划线 %lld", plainCount), noteFilter == "plain" && only == null, null) { noteFilter = if (noteFilter == "plain") "all" else "plain"; only = null }
+                    val thoughtCount = n.marks.count { it.hasThought() }
+                    if (thoughtCount > 0) Chip(t("想法 %lld", thoughtCount), noteFilter == "thoughts" && only == null, null) { noteFilter = if (noteFilter == "thoughts") "all" else "thoughts"; only = null }
                     for (style in markStyles) {
-                        val count = all.count { it.style == style }
+                        val count = allByFilter.count { it.style == style }
                         if (count > 0) Chip("$count", only == style, style) { only = if (only == style) null else style }
                     }
                 }
             }
             for ((chapter, list) in n.chapters(marks)) {
+                val chapterKeys = list.map { key(n, it) }
+                val allInChapter = selecting && chapterKeys.isNotEmpty() && chapterKeys.all { it in selected }
                 item(key = "h$chapter") {
                     Row(Modifier.padding(top = 16.dp, bottom = 6.dp, start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(chapter, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Text(t("%lld 条", list.size), fontSize = 12.sp, color = YY.c.t3, style = YY.tnum)
+                        if (selecting) {
+                            Text(
+                                if (allInChapter) t("取消本组") else t("选本组"),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = YY.tint.accent,
+                                modifier = Modifier.clip(CircleShape).clickable { toggleGroup(chapterKeys) }.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        } else {
+                            Text(t("%lld 条", list.size), fontSize = 12.sp, color = YY.c.t3, style = YY.tnum)
+                        }
                     }
                 }
                 item(key = "c$chapter") {
                     Column(Modifier.animateItem(placementSpec = app.yuyue.design.YYMotion.place()).animateContentSize(app.yuyue.design.YYMotion.layout()).fillMaxWidth().background(YY.c.card, RoundedCornerShape(14.dp))) {
                         list.forEachIndexed { i, m ->
+                            val k = key(n, m)
                             if (i > 0) Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(0.5.dp).background(YY.c.line))
-                            NoteRow(m, null, { act(it, m) }) {
+                            NoteRow(
+                                m,
+                                if (selecting) k in selected else null,
+                                { if (selecting) toggleKey(k) else act(it, m) },
+                                onStartSelect = { selecting = true; selected = setOf(k) },
+                            ) {
                                 Row { Spacer(Modifier.weight(1f)); NoteStamp(m, Notes.monthDay(Notes.date(m.at))) }
                             }
                         }
                     }
                 }
             }
+        }
+        val reduceBar = app.yuyue.design.YYMotion.isReduceMotion()
+        androidx.compose.animation.AnimatedVisibility(selecting, enter = app.yuyue.design.YYMotion.barIn(false, reduceBar), exit = app.yuyue.design.YYMotion.barOut(false, reduceBar)) {
+            val allKeys = marks.map { key(n, it) }
+            SelectionBar(shownBook, selected, library, onSelectAllToggle = { toggleGroup(allKeys) }) { stopSelecting() }
         }
     }
 }

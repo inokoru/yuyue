@@ -1,11 +1,14 @@
+using System.Numerics;
 using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
 using Windows.System;
@@ -31,7 +34,34 @@ internal static class FluentNoteUI
         return norm.Length > 120 || norm.Count(c => c == '\n') >= 3;
     }
 
-    public static string FormatQuoteAndNote(string quote, string? note, string? bookTitle = null, uint? section = null)
+    public static string FormatLocationLabel(string? chapterTitle, BookFormat? format, uint section, uint startSentence = 0)
+    {
+        if (!string.IsNullOrWhiteSpace(chapterTitle))
+            return chapterTitle.Trim();
+        if (format == BookFormat.Pdf)
+            return L10n.T($"第 {startSentence + 1} 页");
+        return L10n.T($"第 {section + 1} 节");
+    }
+
+    public static (MarkStyle? Style, MarkNoteFilter NoteFilter) ParseStyleFilter(string? filterKey) => filterKey switch
+    {
+        "plain" => (null, MarkNoteFilter.WithoutNote),
+        "thought" => (null, MarkNoteFilter.WithNote),
+        "yellow" => (MarkStyle.Yellow, MarkNoteFilter.All),
+        "blue" => (MarkStyle.Blue, MarkNoteFilter.All),
+        "pink" => (MarkStyle.Pink, MarkNoteFilter.All),
+        "wave" => (MarkStyle.Wave, MarkNoteFilter.All),
+        "underline" => (MarkStyle.Underline, MarkNoteFilter.All),
+        "dotted" => (MarkStyle.Dotted, MarkNoteFilter.All),
+        _ => (null, MarkNoteFilter.All),
+    };
+
+    public static string FormatQuoteAndNote(
+        string quote,
+        string? note,
+        string? bookTitle = null,
+        uint? section = null,
+        string? chapterTitle = null)
     {
         var sb = new System.Text.StringBuilder();
         sb.Append("> ").Append(quote);
@@ -40,7 +70,10 @@ internal static class FluentNoteUI
         if (!string.IsNullOrWhiteSpace(bookTitle))
         {
             sb.Append("\n\n——《").Append(bookTitle).Append('》');
-            if (section.HasValue) sb.Append(L10n.T($"第 {section.Value + 1} 节"));
+            if (!string.IsNullOrWhiteSpace(chapterTitle))
+                sb.Append(" · ").Append(chapterTitle.Trim());
+            else if (section.HasValue)
+                sb.Append(L10n.T($"第 {section.Value + 1} 节"));
         }
         return sb.ToString();
     }
@@ -51,6 +84,8 @@ internal static class FluentNoteUI
         MarkStyle.Blue => Color.FromArgb(255, 79, 143, 194),
         MarkStyle.Pink => Color.FromArgb(255, 212, 107, 110),
         MarkStyle.Wave => Color.FromArgb(255, 222, 114, 98),
+        MarkStyle.Underline => tc.Accent,
+        MarkStyle.Dotted => Color.FromArgb(255, 132, 114, 168),
         _ => tc.Accent,
     };
 
@@ -58,17 +93,32 @@ internal static class FluentNoteUI
         style is MarkStyle.Wave or MarkStyle.Underline or MarkStyle.Dotted;
 
     /// <summary>
-    /// Crisp Windows 11 Fluent mark-style indicator (vertical 3px bar for fill marks, horizontal bar for line marks).
+    /// Crisp Windows 11 Fluent mark-style indicator (vertical 3px bar for fill marks, tailored line/dot glyphs for line marks).
     /// </summary>
-    public static Border BuildMarkStyleIndicator(MarkStyle style, YYTintColors tc)
+    public static UIElement BuildMarkStyleIndicator(MarkStyle style, YYTintColors tc)
     {
+        var brush = ThemeHelper.Brush(MarkStyleColor(style, tc));
+        if (style == MarkStyle.Dotted)
+        {
+            var dots = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            for (int i = 0; i < 3; i++)
+                dots.Children.Add(new Ellipse { Width = 3, Height = 3, Fill = brush });
+            return dots;
+        }
+        if (style == MarkStyle.Underline)
+        {
+            var lines = new StackPanel { Spacing = 1.5, VerticalAlignment = VerticalAlignment.Center };
+            lines.Children.Add(new Border { Width = 12, Height = 1.6, CornerRadius = new CornerRadius(0.8), Background = brush });
+            lines.Children.Add(new Border { Width = 10, Height = 1.0, CornerRadius = new CornerRadius(0.5), Background = brush, Opacity = 0.55, HorizontalAlignment = HorizontalAlignment.Center });
+            return lines;
+        }
         bool line = IsLineMarkStyle(style);
         return new Border
         {
             Width = line ? 11 : 3,
             Height = line ? 2.5 : 12,
             CornerRadius = new CornerRadius(line ? 1.25 : 1.5),
-            Background = ThemeHelper.Brush(MarkStyleColor(style, tc)),
+            Background = brush,
             VerticalAlignment = VerticalAlignment.Center,
         };
     }
@@ -80,7 +130,77 @@ internal static class FluentNoteUI
         var today = DateTimeOffset.Now.Date;
         if (dt == today) return L10n.T("今天");
         if (dt == today.AddDays(-1)) return L10n.T("昨天");
+        if (dt.Year != today.Year) return L10n.T($"{dt.Year} 年 {dt.Month} 月 {dt.Day} 日");
         return L10n.T($"{dt.Month} 月 {dt.Day} 日");
+    }
+
+    public static string FormatMarkGroupDayKey(long unixMs)
+    {
+        if (unixMs <= 0) return "unknown";
+        return DateTimeOffset.FromUnixTimeMilliseconds(unixMs).ToLocalTime().ToString("yyyy-MM-dd");
+    }
+
+    public static string FormatMarkGroupDayHeader(long unixMs)
+    {
+        if (unixMs <= 0) return L10n.T("更早");
+        return FormatMarkShortDay(unixMs);
+    }
+
+    /// <summary>
+    /// Renders a highlighted quote with optional search-keyword emphasis (when searching the global or in-book index).
+    /// </summary>
+    public static UIElement BuildSearchHighlightedQuote(
+        Mark mark,
+        string? query,
+        YYPalette p,
+        YYTintColors tc,
+        bool dark,
+        double fontSize = 13.5)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+            return BookVisuals.BuildHighlightedQuote(mark, p, dark, fontSize);
+
+        var tb = global::Yuyue.Shelf.QuickSearchDialog.BuildHighlightedBlock(
+            mark.Text,
+            query,
+            fontSize,
+            FontWeights.Normal,
+            p.T1,
+            tc.Accent);
+        tb.FontFamily = new FontFamily(YYFontFamily.Serif.WindowsFamily());
+        tb.LineHeight = Math.Round(fontSize * 1.65);
+        tb.MaxLines = 0;
+        tb.TextTrimming = TextTrimming.None;
+        L10n.Skip(tb);
+
+        if (IsLineMarkStyle(mark.Style))
+        {
+            Color lineColor = MarkStyleColor(mark.Style, tc);
+            return new Border
+            {
+                BorderBrush = ThemeHelper.Brush(Color.FromArgb(175, lineColor.R, lineColor.G, lineColor.B)),
+                BorderThickness = new Thickness(0, 0, 0, 2),
+                Padding = new Thickness(0, 0, 0, 3),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Child = tb,
+            };
+        }
+
+        Color hlColor = mark.Style switch
+        {
+            MarkStyle.Blue => p.MkB,
+            MarkStyle.Pink => p.MkP,
+            _ => p.MkY,
+        };
+        if (!dark) hlColor = Color.FromArgb(145, hlColor.R, hlColor.G, hlColor.B);
+        return new Border
+        {
+            Background = ThemeHelper.Brush(hlColor),
+            CornerRadius = new CornerRadius(3),
+            Padding = new Thickness(4, 1.5, 4, 1.5),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Child = tb,
+        };
     }
 
     public static UIElement BuildMarkLineGlyph(
@@ -1008,7 +1128,7 @@ internal static class FluentNoteUI
         return grid;
     }
 
-    public static MenuFlyout BuildCopyFlyout(string quote, string? note, Action<string, string> onCopy, string? bookTitle = null, uint? section = null)
+    public static MenuFlyout BuildCopyFlyout(string quote, string? note, Action<string, string> onCopy, string? bookTitle = null, uint? section = null, string? chapterTitle = null)
     {
         var menu = new MenuFlyout();
         if (!string.IsNullOrWhiteSpace(note))
@@ -1027,7 +1147,7 @@ internal static class FluentNoteUI
         {
             menu.Items.Add(new MenuFlyoutSeparator());
             var copyBoth = new MenuFlyoutItem { Text = L10n.T("原文 + 想法") };
-            copyBoth.Click += (_, _) => onCopy(FormatQuoteAndNote(quote, note, bookTitle, section), "已复制原文与想法");
+            copyBoth.Click += (_, _) => onCopy(FormatQuoteAndNote(quote, note, bookTitle, section, chapterTitle), "已复制原文与想法");
             menu.Items.Add(copyBoth);
         }
         UiTypography.ApplyFlyout(menu);
@@ -1048,7 +1168,9 @@ internal static class FluentNoteUI
         Action onDelete,
         string? bookTitle = null,
         Action? onJumpToBook = null,
-        Action? onAdjustRange = null)
+        Action? onAdjustRange = null,
+        string? chapterTitle = null,
+        Action? onStartMultiSelect = null)
     {
         var p = ThemeHelper.Palette(dark);
         var menu = new MenuFlyout();
@@ -1056,6 +1178,13 @@ internal static class FluentNoteUI
         var editItem = new MenuFlyoutItem { Text = L10n.T(string.IsNullOrWhiteSpace(mark.Note) ? "写想法…" : "改想法…") };
         editItem.Click += (_, _) => onEdit();
         menu.Items.Add(editItem);
+
+        if (onStartMultiSelect is not null)
+        {
+            var multiItem = new MenuFlyoutItem { Text = L10n.T("多选…") };
+            multiItem.Click += (_, _) => onStartMultiSelect();
+            menu.Items.Add(multiItem);
+        }
 
         if (onJumpToBook is not null)
         {
@@ -1089,7 +1218,7 @@ internal static class FluentNoteUI
             menu.Items.Add(copyNote);
 
             var copyBoth = new MenuFlyoutItem { Text = L10n.T("原文 + 想法") };
-            copyBoth.Click += (_, _) => onCopy(FormatQuoteAndNote(mark.Text, mark.Note, bookTitle, mark.Section), "已复制原文与想法");
+            copyBoth.Click += (_, _) => onCopy(FormatQuoteAndNote(mark.Text, mark.Note, bookTitle, mark.Section, chapterTitle), "已复制原文与想法");
             menu.Items.Add(copyBoth);
         }
 
@@ -1130,6 +1259,384 @@ internal static class FluentNoteUI
 
         UiTypography.ApplyFlyout(menu);
         return menu;
+    }
+
+    public static string MarkStyleLabel(MarkStyle style) => style switch
+    {
+        MarkStyle.Yellow => L10n.T("黄色"),
+        MarkStyle.Blue => L10n.T("蓝色"),
+        MarkStyle.Pink => L10n.T("粉色"),
+        MarkStyle.Wave => L10n.T("波浪线"),
+        MarkStyle.Underline => L10n.T("下划线"),
+        MarkStyle.Dotted => L10n.T("点线"),
+        _ => L10n.T("黄色"),
+    };
+
+    public static Color MarkStyleSwatchFill(MarkStyle style, bool dark) => style switch
+    {
+        MarkStyle.Yellow => dark ? Color.FromArgb(255, 222, 192, 107) : Color.FromArgb(255, 245, 214, 120),
+        MarkStyle.Blue => dark ? Color.FromArgb(255, 133, 184, 212) : Color.FromArgb(255, 166, 212, 238),
+        MarkStyle.Pink => dark ? Color.FromArgb(255, 217, 148, 138) : Color.FromArgb(255, 238, 172, 162),
+        _ => Colors.Transparent,
+    };
+
+    /// <summary>
+    /// Visual 3×2 highlight style picker Flyout matching the prototype and reader swatches:
+    /// top row = 3 watercolor fill circles, bottom row = 3 editorial line glyphs (wave / underline / dotted).
+    /// </summary>
+    public static Flyout BuildBatchStylePickerFlyout(bool dark, YYTint tint, Action<MarkStyle> onSelect)
+    {
+        var p = ThemeHelper.Palette(dark);
+        var tc = ThemeHelper.TintColors(tint, dark);
+        Flyout? flyout = null;
+
+        var root = new StackPanel { Spacing = 10, Width = 282 };
+        root.Children.Add(new TextBlock
+        {
+            Text = L10n.T("批量更改划线样式"),
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T1),
+        });
+
+        var grid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+        for (int c = 0; c < 3; c++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var styles = new (MarkStyle Style, int Row, int Col)[]
+        {
+            (MarkStyle.Yellow, 0, 0),
+            (MarkStyle.Blue, 0, 1),
+            (MarkStyle.Pink, 0, 2),
+            (MarkStyle.Wave, 1, 0),
+            (MarkStyle.Underline, 1, 1),
+            (MarkStyle.Dotted, 1, 2),
+        };
+
+        foreach (var (st, r, c) in styles)
+        {
+            var captured = st;
+            var content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
+            if (IsLineMarkStyle(st))
+            {
+                content.Children.Add(BuildMarkLineGlyph(st, selected: false, dark, p.T1, tc.Accent, width: 17, height: 14));
+            }
+            else
+            {
+                content.Children.Add(new Border
+                {
+                    Width = 12,
+                    Height = 12,
+                    CornerRadius = new CornerRadius(6),
+                    Background = ThemeHelper.Brush(MarkStyleSwatchFill(st, dark)),
+                    BorderBrush = ThemeHelper.Brush(dark ? Color.FromArgb(46, 255, 255, 255) : Color.FromArgb(34, 0, 0, 0)),
+                    BorderThickness = new Thickness(0.75),
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+            }
+            content.Children.Add(new TextBlock
+            {
+                Text = MarkStyleLabel(st),
+                FontSize = 12,
+                Foreground = ThemeHelper.Brush(p.T1),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+
+            var btn = new Button
+            {
+                Content = content,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Height = 34,
+                MinHeight = 34,
+                Padding = new Thickness(6, 0, 6, 0),
+                CornerRadius = new CornerRadius(8),
+                Background = ThemeHelper.Brush(p.Bg),
+                BorderBrush = ThemeHelper.Brush(p.Line),
+                BorderThickness = new Thickness(1),
+                UseSystemFocusVisuals = false,
+            };
+            btn.Click += (_, _) =>
+            {
+                flyout?.Hide();
+                onSelect(captured);
+            };
+            Grid.SetRow(btn, r);
+            Grid.SetColumn(btn, c);
+            grid.Children.Add(btn);
+        }
+
+        root.Children.Add(grid);
+        UiTypography.ApplyTree(root);
+
+        var presenterStyle = new Style(typeof(FlyoutPresenter));
+        presenterStyle.Setters.Add(new Setter(Control.BackgroundProperty, ThemeHelper.Brush(p.Card)));
+        presenterStyle.Setters.Add(new Setter(Control.BorderBrushProperty, ThemeHelper.Brush(p.Line)));
+        presenterStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+        presenterStyle.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(12)));
+        presenterStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(14, 12, 14, 14)));
+        presenterStyle.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 0.0));
+        presenterStyle.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 0.0));
+
+        flyout = new Flyout
+        {
+            Placement = FlyoutPlacementMode.Top,
+            FlyoutPresenterStyle = presenterStyle,
+            Content = root,
+        };
+        return flyout;
+    }
+
+    /// <summary>
+    /// Standard centered Win11 Fluent 2 two-button confirmation dialog matching the prototype:
+    /// left [取消], right destructive red [删除 (N)]. Quietly notes thought count in the subtitle when present.
+    /// </summary>
+    public static async Task<bool> ShowBatchDeleteConfirmAsync(
+        XamlRoot? xamlRoot,
+        bool dark,
+        YYTint tint,
+        int totalCount,
+        int thoughtCount)
+    {
+        if (xamlRoot is null) return false;
+        var p = ThemeHelper.Palette(dark);
+        bool confirmed = false;
+        ContentDialog? dlgRef = null;
+
+        string title = totalCount == 1
+            ? L10n.T("删除这条标注？")
+            : L10n.Tr($"删除选中的 {totalCount} 条标注？", $"Delete {totalCount} selected notes?");
+        string msg = thoughtCount > 0
+            ? L10n.Tr($"其中包含 {thoughtCount} 条想法，删除后短时间内可撤销。", $"Includes {thoughtCount} thoughts. You can undo right after.")
+            : L10n.T("删除后短时间内可撤销。");
+
+        var root = new StackPanel { Spacing = 0 };
+        var body = new StackPanel { Spacing = 8, Padding = new Thickness(24, 22, 24, 20) };
+        body.Children.Add(L10n.Skip(new TextBlock
+        {
+            Text = title,
+            FontSize = 16.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T1),
+            TextWrapping = TextWrapping.Wrap,
+        }));
+        body.Children.Add(L10n.Skip(new TextBlock
+        {
+            Text = msg,
+            FontSize = 13,
+            Foreground = ThemeHelper.Brush(p.T2),
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 20,
+        }));
+        root.Children.Add(body);
+
+        var footerBand = new Border
+        {
+            Background = ThemeHelper.Brush(dark ? Color.FromArgb(255, 25, 24, 22) : Color.FromArgb(255, 242, 239, 234)),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            CornerRadius = new CornerRadius(0, 0, 10, 10),
+            Padding = new Thickness(24, 13, 24, 13),
+        };
+        var btnRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+
+        var cancelBtn = YYChrome.MakeDialogButton("取消", () => dlgRef?.Hide(), dark, tint, kind: "secondary", height: 32, horizontalPadding: 16);
+        cancelBtn.MinWidth = 76;
+
+        var deleteBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentAccentButtonStyle"],
+            MinWidth = 88,
+            Height = 32,
+            MinHeight = 32,
+            Padding = new Thickness(16, 0, 16, 0),
+            CornerRadius = new CornerRadius(6),
+            Background = ThemeHelper.Brush(p.Danger),
+            Foreground = ThemeHelper.Brush(Colors.White),
+            Content = L10n.Skip(new TextBlock
+            {
+                Text = L10n.Tr($"删除 ({totalCount})", $"Delete ({totalCount})"),
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeHelper.Brush(Colors.White),
+            }),
+        };
+        deleteBtn.Click += (_, _) => { confirmed = true; dlgRef?.Hide(); };
+
+        // Prototype order: left [取消], right red [删除 (N)]
+        btnRow.Children.Add(cancelBtn);
+        btnRow.Children.Add(deleteBtn);
+        footerBand.Child = btnRow;
+        root.Children.Add(footerBand);
+
+        dlgRef = YYChrome.CreateFluentDialog(xamlRoot, dark, width: 396, body: root, tint: tint);
+        dlgRef.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Enter)
+            {
+                if (ReferenceEquals(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(xamlRoot), cancelBtn))
+                    return;
+                confirmed = true;
+                dlgRef.Hide();
+                e.Handled = true;
+            }
+        };
+        await dlgRef.ShowSafeAsync(tint);
+        return confirmed;
+    }
+
+    /// <summary>
+    /// Builds the in-place morphing bottom Undo / Info capsule (matching the prototype's dock-morph + shrinking progress bar).
+    /// </summary>
+    public static Border BuildMorphingUndoBar(
+        string text,
+        string? undoLabel,
+        Action? onUndo,
+        bool dark,
+        YYTintColors tc,
+        bool compact,
+        double durationSeconds = 6.5)
+    {
+        var p = ThemeHelper.Palette(dark);
+        var host = new Grid();
+
+        var contentGrid = new Grid
+        {
+            ColumnSpacing = 12,
+            Padding = compact ? new Thickness(12, 9, 10, 10) : new Thickness(16, 9, 12, 10),
+        };
+        contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var label = L10n.Skip(new TextBlock
+        {
+            Text = text,
+            FontSize = compact ? 11.5 : 12.5,
+            FontWeight = FontWeights.Medium,
+            Foreground = ThemeHelper.Brush(p.T1),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+        });
+        contentGrid.Children.Add(label);
+
+        if (onUndo is not null)
+        {
+            var undoBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYFluentAccentButtonStyle"],
+                Height = compact ? 24 : 26,
+                MinHeight = compact ? 24 : 26,
+                Padding = new Thickness(compact ? 9 : 11, 0, compact ? 9 : 11, 0),
+                CornerRadius = new CornerRadius(6),
+                Background = ThemeHelper.Brush(tc.Accent),
+                Foreground = ThemeHelper.Brush(Colors.White),
+                Content = L10n.Skip(new TextBlock
+                {
+                    Text = undoLabel ?? L10n.T("撤销"),
+                    FontSize = compact ? 11 : 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeHelper.Brush(Colors.White),
+                }),
+            };
+            undoBtn.Click += (_, _) => onUndo();
+            Grid.SetColumn(undoBtn, 1);
+            contentGrid.Children.Add(undoBtn);
+        }
+
+        host.Children.Add(contentGrid);
+
+        if (onUndo is not null)
+        {
+            var scale = new ScaleTransform { ScaleX = 1.0, ScaleY = 1.0 };
+            var progressLine = new Border
+            {
+                Height = 2.5,
+                Background = ThemeHelper.Brush(tc.Accent),
+                VerticalAlignment = VerticalAlignment.Bottom,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                RenderTransformOrigin = new Point(0, 0.5),
+                RenderTransform = scale,
+                IsHitTestVisible = false,
+            };
+            progressLine.Loaded += (_, _) =>
+            {
+                var anim = new DoubleAnimation
+                {
+                    From = 1.0,
+                    To = 0.0,
+                    Duration = new Duration(System.TimeSpan.FromSeconds(durationSeconds)),
+                    EnableDependentAnimation = true,
+                };
+                Storyboard.SetTarget(anim, scale);
+                Storyboard.SetTargetProperty(anim, "ScaleX");
+                var sb = new Storyboard();
+                sb.Children.Add(anim);
+                sb.Begin();
+            };
+            host.Children.Add(progressLine);
+        }
+
+        var border = new Border
+        {
+            CornerRadius = compact ? new CornerRadius(0) : new CornerRadius(12),
+            Background = ThemeHelper.Brush(p.Card),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = compact ? new Thickness(0, 1, 0, 0) : new Thickness(1),
+            Child = host,
+        };
+        if (!compact)
+        {
+            border.Shadow = new ThemeShadow();
+            border.Translation = new Vector3(0, 0, 24);
+        }
+        UiTypography.ApplyTree(border);
+        return border;
+    }
+
+    public static FrameworkElement BuildSelectionIndicator(bool selected, bool? indeterminate, YYPalette p, YYTintColors tc)
+    {
+        bool filled = selected || indeterminate == true;
+        var box = new Border
+        {
+            Width = 17,
+            Height = 17,
+            CornerRadius = new CornerRadius(5),
+            Background = ThemeHelper.Brush(filled ? tc.Accent : Colors.Transparent),
+            BorderBrush = ThemeHelper.Brush(filled ? tc.Accent : p.T3),
+            BorderThickness = new Thickness(filled ? 0 : 1.4),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        if (indeterminate == true)
+        {
+            box.Child = new Border
+            {
+                Width = 8,
+                Height = 1.8,
+                CornerRadius = new CornerRadius(0.9),
+                Background = ThemeHelper.Brush(Colors.White),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+        }
+        else if (selected)
+        {
+            box.Child = YYIcons.Make("checkmark", 10, ThemeHelper.Brush(Colors.White));
+        }
+        return box;
     }
 
     public sealed record ThoughtEditorResult(bool Saved, string? Note, MarkStyle Style);

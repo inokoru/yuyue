@@ -2123,42 +2123,278 @@ private struct NotesPanel: View {
     let edit: (Mark) -> Void
     let share: (Mark) -> Void
     @State private var tab = Tab.marks
+    @State private var selecting = false
+    @State private var selected: Set<String> = []
+    @State private var anchorID: String?
+    @State private var confirmingDelete = false
+    @State private var showingStylePicker = false
+    private let tint = YYTint.standard
 
-    enum Tab: String { case marks, thoughts, words }
+    enum Tab: String { case marks, plain, thoughts, words }
+
+    private static func hasThought(_ mark: Mark) -> Bool {
+        !(mark.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var visibleMarks: [Mark] {
+        switch tab {
+        case .marks: model.marks
+        case .plain: model.marks.filter { !Self.hasThought($0) }
+        case .thoughts: model.marks.filter { Self.hasThought($0) }
+        case .words: []
+        }
+    }
+
+    private var pickedMarks: [Mark] {
+        visibleMarks.filter { selected.contains($0.id) }
+    }
+
+    private func stopSelecting() {
+        withAnimation(YYMotion.quick) {
+            selecting = false
+            selected.removeAll()
+            anchorID = nil
+        }
+    }
+
+    private func toggleSelection(_ id: String, extendRange: Bool = false) {
+        let ordered = visibleMarks.map(\.id)
+        withAnimation(YYMotion.quick) {
+            if !selecting { selecting = true }
+            if extendRange, let anchor = anchorID,
+               let a = ordered.firstIndex(of: anchor),
+               let b = ordered.firstIndex(of: id) {
+                let lo = min(a, b), hi = max(a, b)
+                for idx in lo...hi { selected.insert(ordered[idx]) }
+            } else {
+                if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
+                anchorID = id
+            }
+        }
+    }
+
+    private func toggleSelectAll() {
+        let ids = visibleMarks.map(\.id)
+        withAnimation(YYMotion.quick) {
+            if !ids.isEmpty && ids.allSatisfy({ selected.contains($0) }) {
+                selected.removeAll()
+            } else {
+                selected = Set(ids)
+            }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("笔记").font(.yy(size: 15, weight: .bold)).foregroundStyle(YYColor.t1)
-                Text("按书里的顺序").font(.yy(size: 11)).foregroundStyle(YYColor.t3)
-                Spacer()
-                NoteExportMenu(sender: model.noteSender, markdown: markdown,
-                               name: String(localized: "\(model.detail?.summary.title ?? "") 笔记.md"),
-                               books: { exportBook.map { [$0] } ?? [] }, book: model.detail?.summary) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.yy(size: 12, weight: .medium))
-                        .foregroundStyle(YYColor.t1)
-                        .frame(width: 28, height: 28)
-                        .background(YYColor.inset, in: .circle)
+            HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text("笔记").font(.yy(size: 15, weight: .bold)).foregroundStyle(YYColor.t1)
+                    if tab != .words {
+                        Text(String(localized: "按书里的顺序 · \(visibleMarks.count) 条"))
+                            .font(.yy(size: 11))
+                            .monospacedDigit()
+                            .foregroundStyle(YYColor.t3)
+                            .lineLimit(1)
+                    }
                 }
-                .disabled(model.marks.isEmpty)
-                .help("导出笔记")
+                Spacer(minLength: 4)
+                if selecting {
+                    Button("完成") { stopSelecting() }
+                        .buttonStyle(.plain)
+                        .font(.yy(size: 12, weight: .semibold))
+                        .foregroundStyle(tint.accent)
+                        .padding(.horizontal, 10)
+                        .frame(height: 26)
+                        .background(tint.accentSoft, in: .capsule)
+                } else {
+                    if tab != .words && !visibleMarks.isEmpty {
+                        Button("选择") {
+                            withAnimation(YYMotion.quick) { selecting = true }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.yy(size: 11.5, weight: .medium))
+                        .foregroundStyle(YYColor.t2)
+                        .padding(.horizontal, 9)
+                        .frame(height: 26)
+                        .background(YYColor.inset, in: .capsule)
+                    }
+                    NoteExportMenu(sender: model.noteSender, markdown: markdown,
+                                   name: String(localized: "\(model.detail?.summary.title ?? "") 笔记.md"),
+                                   books: { exportBook.map { [$0] } ?? [] }, book: model.detail?.summary) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.yy(size: 12, weight: .medium))
+                            .foregroundStyle(YYColor.t1)
+                            .frame(width: 28, height: 28)
+                            .background(YYColor.inset, in: .circle)
+                    }
+                    .disabled(model.marks.isEmpty)
+                    .help("导出笔记")
+                }
             }
-            PanelTabs(items: [(Tab.marks, String(localized: "划线 \(model.marks.count)")), (.thoughts, String(localized: "想法 \(model.marks.filter { $0.note != nil }.count)")), (.words, model.bookWords.isEmpty ? String(localized: "生词") : String(localized: "生词 \(model.bookWords.count)"))], selection: $tab)
-            switch tab {
-            case .marks: NoteList(model: model, marks: model.marks, edit: edit, share: share)
-            case .thoughts: NoteList(model: model, marks: model.marks.filter { $0.note != nil }, edit: edit, share: share)
-            case .words: WordList(model: model)
+            PanelTabs(items: [
+                (Tab.marks, String(localized: "全部")),
+                (.plain, String(localized: "仅划线")),
+                (.thoughts, String(localized: "想法")),
+                (.words, model.bookWords.isEmpty ? String(localized: "生词") : String(localized: "生词 \(model.bookWords.count)")),
+            ], selection: $tab)
+            if tab == .words {
+                WordList(model: model)
+            } else {
+                NoteList(
+                    model: model,
+                    marks: visibleMarks,
+                    emptyTitle: emptyCopy.title,
+                    emptyDetail: emptyCopy.detail,
+                    selecting: selecting,
+                    selected: selected,
+                    onToggleSelect: { id, extend in toggleSelection(id, extendRange: extend) },
+                    edit: edit,
+                    share: share
+                )
+            }
+            if selecting && tab != .words {
+                selectionBar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .padding(.horizontal, 14)
         .padding(.top, 14)
+        .padding(.bottom, selecting ? 12 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(tab == .words ? Color.clear : YYColor.bg, in: .rect(cornerRadius: YYRadius.card))
+        .onChange(of: tab) { _, _ in stopSelecting() }
+        .onKeyPress(.escape) {
+            guard selecting else { return .ignored }
+            stopSelecting()
+            return .handled
+        }
+        .onKeyPress(.delete) {
+            guard selecting && !pickedMarks.isEmpty else { return .ignored }
+            confirmingDelete = true
+            return .handled
+        }
+        .onKeyPress(.deleteForward) {
+            guard selecting && !pickedMarks.isEmpty else { return .ignored }
+            confirmingDelete = true
+            return .handled
+        }
+        .alert(
+            pickedMarks.count == 1
+                ? String(localized: "删除这条标注？")
+                : String(localized: "删除选中的 \(pickedMarks.count) 条标注？"),
+            isPresented: $confirmingDelete
+        ) {
+            Button("取消", role: .cancel) {}
+            Button(String(localized: "删除 (\(pickedMarks.count))"), role: .destructive) {
+                model.deleteMarks(pickedMarks)
+                stopSelecting()
+            }
+        } message: {
+            let thoughts = pickedMarks.filter { Self.hasThought($0) }.count
+            if thoughts > 0 {
+                Text("其中包含 \(thoughts) 条想法，删除后短时间内可撤销。")
+            } else {
+                Text("删除后短时间内可撤销。")
+            }
+        }
         #if DEBUG
         // `-debugNotesTab words`.
         .onAppear { if let t = UserDefaults.standard.string(forKey: "debugNotesTab").flatMap(Tab.init) { tab = t } }
         #endif
+    }
+
+    private var emptyCopy: (title: String, detail: String) {
+        switch tab {
+        case .plain:
+            return (String(localized: "没有仅划线的标注"), String(localized: "当前这本书里的划线都带有想法，或尚未划线"))
+        case .thoughts:
+            return (String(localized: "还没有想法"), String(localized: "划线后点“写想法”，想到的就记在这里"))
+        case .marks, .words:
+            return (String(localized: "还没有划线"), String(localized: "选中文字，按 1–4 就划上"))
+        }
+    }
+
+    private var selectionBar: some View {
+        let items = pickedMarks
+        let total = visibleMarks.count
+        let allSelected = total > 0 && items.count == total
+        return VStack(spacing: 8) {
+            HStack {
+                Text(items.isEmpty ? String(localized: "点选要处理的标注") : String(localized: "已选 \(items.count) 条"))
+                    .font(.yy(size: 11.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(YYColor.t1)
+                Spacer()
+                Button(allSelected ? String(localized: "取消全选") : String(localized: "全选 (\(total))")) {
+                    toggleSelectAll()
+                }
+                .buttonStyle(.plain)
+                .font(.yy(size: 11.5, weight: .medium))
+                .foregroundStyle(tint.accent)
+                .disabled(total == 0)
+            }
+            HStack(spacing: 6) {
+                Button {
+                    showingStylePicker = true
+                } label: {
+                    Label("改样式", systemImage: "paintpalette")
+                        .font(.yy(size: 11.5, weight: .medium))
+                        .foregroundStyle(items.isEmpty ? YYColor.t3 : YYColor.t1)
+                        .padding(.horizontal, 9)
+                        .frame(height: 28)
+                        .background(YYColor.inset, in: .rect(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .disabled(items.isEmpty)
+                .popover(isPresented: $showingStylePicker, arrowEdge: .bottom) {
+                    BatchMarkStylePicker { style in
+                        showingStylePicker = false
+                        model.setStyle(style, of: items)
+                        stopSelecting()
+                    }
+                }
+
+                Button {
+                    let text = items.map { mark in
+                        if let note = mark.note, !note.isEmpty {
+                            return "\(mark.text)\n\n\(note)"
+                        }
+                        return mark.text
+                    }.joined(separator: "\n\n")
+                    model.copyText(text)
+                    stopSelecting()
+                } label: {
+                    Label("复制", systemImage: "doc.on.doc")
+                        .font(.yy(size: 11.5, weight: .medium))
+                        .foregroundStyle(items.isEmpty ? YYColor.t3 : YYColor.t1)
+                        .padding(.horizontal, 9)
+                        .frame(height: 28)
+                        .background(YYColor.inset, in: .rect(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .disabled(items.isEmpty)
+
+                Spacer(minLength: 4)
+
+                Button {
+                    confirmingDelete = true
+                } label: {
+                    Label(items.isEmpty ? String(localized: "删除") : String(localized: "删除 (\(items.count))"), systemImage: "trash")
+                        .font(.yy(size: 11.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(items.isEmpty ? YYColor.t3 : Color.white)
+                        .padding(.horizontal, 11)
+                        .frame(height: 28)
+                        .background(items.isEmpty ? YYColor.inset : YYColor.danger, in: .rect(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .disabled(items.isEmpty)
+            }
+        }
+        .padding(10)
+        .background(YYColor.card, in: .rect(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(YYColor.line, lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
     }
 
     /// The book's notes under their chapters, for 发到 Obsidian, Notion, flomo.
@@ -2262,6 +2498,11 @@ private struct WordList: View {
 private struct NoteList: View {
     let model: ReaderModel
     let marks: [Mark]
+    let emptyTitle: String
+    let emptyDetail: String
+    let selecting: Bool
+    let selected: Set<String>
+    let onToggleSelect: (String, Bool) -> Void
     let edit: (Mark) -> Void
     let share: (Mark) -> Void
     @Environment(\.colorScheme) private var scheme
@@ -2272,7 +2513,7 @@ private struct NoteList: View {
 
     var body: some View {
         if marks.isEmpty {
-            empty(String(localized: "还没有划线"), String(localized: "选中文字，按 1–4 就划上"))
+            empty(emptyTitle, emptyDetail)
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -2330,11 +2571,18 @@ private struct NoteList: View {
         let justCopied = copiedID == mark.id
         let dotColor = styleDotColor(for: mark.style)
         let dateText = Notes.shortDay(Notes.date(mark.at))
+        let isSelected = selecting && selected.contains(mark.id)
 
         return VStack(alignment: .leading, spacing: 0) {
             // Upper Zone: Page badge + date + serif excerpt
             VStack(alignment: .leading, spacing: 9) {
                 HStack(alignment: .center, spacing: 8) {
+                    if selecting {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.yy(size: 15, weight: .medium))
+                            .foregroundStyle(isSelected ? tint.accent : YYColor.t3.opacity(0.7))
+                            .accessibilityLabel(isSelected ? Text("已选") : Text("未选"))
+                    }
                     HStack(spacing: 5) {
                         if isLineStyle(mark.style) {
                             Capsule()
@@ -2362,7 +2610,14 @@ private struct NoteList: View {
                         .foregroundStyle(YYColor.t3)
                 }
 
-                Button { model.go(to: mark) } label: {
+                Button {
+                    let flags = NSEvent.modifierFlags
+                    if selecting || flags.contains(.command) || flags.contains(.shift) {
+                        onToggleSelect(mark.id, flags.contains(.shift))
+                    } else {
+                        model.go(to: mark)
+                    }
+                } label: {
                     MarkText(mark: mark)
                         .font(YYUI.serif(13.5))
                         .foregroundStyle(YYColor.t1)
@@ -2439,134 +2694,149 @@ private struct NoteList: View {
                 .background(YYColor.bg.opacity(scheme == .dark ? 0.36 : 0.55))
             }
 
-            // Full-Width Action Footer
-            Rectangle().fill(YYColor.line).frame(height: 0.5)
-            HStack(spacing: 2) {
-                NoteCardAction(symbol: "square.and.pencil", title: editTitle, tintColor: tint.accent) {
-                    edit(mark)
-                }
-                if let note = mark.note, !note.isEmpty {
-                    let noteCount = note.trimmingCharacters(in: .whitespacesAndNewlines).count
-                    NoteCardPopoverAction(
-                        symbol: justCopied ? "checkmark" : "doc.on.doc",
-                        title: justCopied ? String(localized: "已复制") : String(localized: "复制"),
-                        tintColor: justCopied ? YYColor.ok : nil
-                    ) { dismissPop in
+            // Full-Width Action Footer (hidden during multi-select so clicking anywhere toggles selection)
+            if !selecting {
+                Rectangle().fill(YYColor.line).frame(height: 0.5)
+                HStack(spacing: 2) {
+                    NoteCardAction(symbol: "square.and.pencil", title: editTitle, tintColor: tint.accent) {
+                        edit(mark)
+                    }
+                    if let note = mark.note, !note.isEmpty {
+                        let noteCount = note.trimmingCharacters(in: .whitespacesAndNewlines).count
+                        NoteCardPopoverAction(
+                            symbol: justCopied ? "checkmark" : "doc.on.doc",
+                            title: justCopied ? String(localized: "已复制") : String(localized: "复制"),
+                            tintColor: justCopied ? YYColor.ok : nil
+                        ) { dismissPop in
+                            VStack(alignment: .leading, spacing: 2) {
+                                NotePopRow(symbol: "doc.on.doc", title: String(localized: "复制想法"), trailing: String(localized: "\(noteCount) 字")) {
+                                    dismissPop()
+                                    model.copyText(note)
+                                    flashCopied(mark.id)
+                                }
+                                NotePopRow(symbol: "doc.on.doc", title: String(localized: "复制原文")) {
+                                    dismissPop()
+                                    model.copyText(mark.text)
+                                    flashCopied(mark.id)
+                                }
+                                Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.horizontal, 6).padding(.vertical, 4)
+                                NotePopRow(symbol: "doc.text", title: String(localized: "原文 + 想法")) {
+                                    dismissPop()
+                                    model.copyQuoteAndNote(mark)
+                                    flashCopied(mark.id)
+                                }
+                            }
+                            .padding(6)
+                            .frame(width: 186)
+                        }
+                    } else {
+                        NoteCardAction(
+                            symbol: justCopied ? "checkmark" : "doc.on.doc",
+                            title: justCopied ? String(localized: "已复制") : String(localized: "复制"),
+                            tintColor: justCopied ? YYColor.ok : nil
+                        ) {
+                            model.copyText(mark.text)
+                            flashCopied(mark.id)
+                        }
+                    }
+                    NoteCardAction(symbol: "square.and.arrow.up", title: String(localized: "书摘")) {
+                        share(mark)
+                    }
+                    Spacer(minLength: 4)
+                    NoteCardPopoverAction(symbol: "ellipsis", tip: String(localized: "更多")) { dismissPop in
                         VStack(alignment: .leading, spacing: 2) {
-                            NotePopRow(symbol: "doc.on.doc", title: String(localized: "复制想法"), trailing: String(localized: "\(noteCount) 字")) {
+                            NotePopRow(symbol: "checkmark.circle", title: String(localized: "多选…")) {
                                 dismissPop()
-                                model.copyText(note)
-                                flashCopied(mark.id)
+                                onToggleSelect(mark.id, false)
                             }
-                            NotePopRow(symbol: "doc.on.doc", title: String(localized: "复制原文")) {
+                            NotePopRow(symbol: "arrow.left.and.arrow.right", title: String(localized: "在正文调整划线范围")) {
                                 dismissPop()
-                                model.copyText(mark.text)
-                                flashCopied(mark.id)
+                                model.adjustRange(of: mark)
                             }
+                            NotePopRow(symbol: "square.and.arrow.up", title: String(localized: "分享书摘…")) {
+                                dismissPop()
+                                share(mark)
+                            }
+
                             Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.horizontal, 6).padding(.vertical, 4)
-                            NotePopRow(symbol: "doc.text", title: String(localized: "原文 + 想法")) {
+
+                            // Inline 6-style swatches directly inside the popover (zero nested submenu)
+                            HStack(spacing: 8) {
+                                HStack(spacing: 5) {
+                                    ForEach(MarkStyle.fillStyles, id: \.self) { style in
+                                        let selected = mark.style == style
+                                        Button {
+                                            model.setStyle(style, of: mark)
+                                            dismissPop()
+                                        } label: {
+                                            Circle()
+                                                .fill(style.swatchFill)
+                                                .frame(width: 17, height: 17)
+                                                .padding(2)
+                                                .overlay(Circle().strokeBorder(selected ? tint.accent : .clear, lineWidth: 1.5))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help(style.name)
+                                    }
+                                }
+                                Spacer(minLength: 4)
+                                MarkStyleRail(selected: mark.style, touch: false, compact: true) { style in
+                                    model.setStyle(style, of: mark)
+                                    dismissPop()
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+
+                            Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.horizontal, 6).padding(.vertical, 4)
+
+                            if mark.note != nil {
+                                NotePopRow(symbol: "delete.left", title: String(localized: "仅清空想法（留划线）")) {
+                                    dismissPop()
+                                    model.setNote(nil, of: mark)
+                                }
+                            }
+                            NotePopRow(symbol: "trash", title: String(localized: "删除划线"), danger: true) {
                                 dismissPop()
-                                model.copyQuoteAndNote(mark)
-                                flashCopied(mark.id)
+                                model.deleteMark(mark)
                             }
                         }
                         .padding(6)
-                        .frame(width: 186)
-                    }
-                } else {
-                    NoteCardAction(
-                        symbol: justCopied ? "checkmark" : "doc.on.doc",
-                        title: justCopied ? String(localized: "已复制") : String(localized: "复制"),
-                        tintColor: justCopied ? YYColor.ok : nil
-                    ) {
-                        model.copyText(mark.text)
-                        flashCopied(mark.id)
+                        .frame(width: 218)
                     }
                 }
-                NoteCardAction(symbol: "square.and.arrow.up", title: String(localized: "书摘")) {
-                    share(mark)
-                }
-                Spacer(minLength: 4)
-                NoteCardPopoverAction(symbol: "ellipsis", tip: String(localized: "更多")) { dismissPop in
-                    VStack(alignment: .leading, spacing: 2) {
-                        NotePopRow(symbol: "arrow.left.and.arrow.right", title: String(localized: "在正文调整划线范围")) {
-                            dismissPop()
-                            model.adjustRange(of: mark)
-                        }
-                        NotePopRow(symbol: "square.and.arrow.up", title: String(localized: "分享书摘…")) {
-                            dismissPop()
-                            share(mark)
-                        }
-
-                        Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.horizontal, 6).padding(.vertical, 4)
-
-                        // Inline 6-style swatches directly inside the popover (zero nested submenu)
-                        HStack(spacing: 8) {
-                            HStack(spacing: 5) {
-                                ForEach(MarkStyle.fillStyles, id: \.self) { style in
-                                    let selected = mark.style == style
-                                    Button {
-                                        model.setStyle(style, of: mark)
-                                        dismissPop()
-                                    } label: {
-                                        Circle()
-                                            .fill(style.swatchFill)
-                                            .frame(width: 17, height: 17)
-                                            .padding(2)
-                                            .overlay(Circle().strokeBorder(selected ? tint.accent : .clear, lineWidth: 1.5))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help(style.name)
-                                }
-                            }
-                            Spacer(minLength: 4)
-                            MarkStyleRail(selected: mark.style, touch: false, compact: true) { style in
-                                model.setStyle(style, of: mark)
-                                dismissPop()
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-
-                        Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.horizontal, 6).padding(.vertical, 4)
-
-                        if mark.note != nil {
-                            NotePopRow(symbol: "delete.left", title: String(localized: "仅清空想法（留划线）")) {
-                                dismissPop()
-                                model.setNote(nil, of: mark)
-                            }
-                        }
-                        NotePopRow(symbol: "trash", title: String(localized: "删除划线"), danger: true) {
-                            dismissPop()
-                            model.deleteMark(mark)
-                        }
-                    }
-                    .padding(6)
-                    .frame(width: 218)
-                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(YYColor.card)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(YYColor.card)
         }
-        .background(YYColor.card)
+        .background(isSelected ? tint.accentSoft.opacity(0.35) : YYColor.card)
         .clipShape(.rect(cornerRadius: 14))
         .overlay(
             RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(rowHovered ? YYColor.line.opacity(1.8) : YYColor.line, lineWidth: 0.5)
+                .strokeBorder(isSelected ? tint.accent.opacity(0.6) : (rowHovered ? YYColor.line.opacity(1.8) : YYColor.line), lineWidth: isSelected ? 1.2 : 0.5)
         )
         .shadow(
             color: Color.black.opacity(scheme == .dark ? 0.24 : (rowHovered ? 0.075 : 0.045)),
             radius: rowHovered ? 9 : 4,
             y: rowHovered ? 3 : 1.5
         )
+        .contentShape(.rect)
+        .onTapGesture {
+            let flags = NSEvent.modifierFlags
+            if selecting || flags.contains(.command) || flags.contains(.shift) {
+                onToggleSelect(mark.id, flags.contains(.shift))
+            }
+        }
         .animation(YYMotion.quick, value: rowHovered)
         .animation(YYMotion.quick, value: justCopied)
+        .animation(YYMotion.quick, value: isSelected)
         .onHover { over in
             if over { hoveredRow = mark.id } else if hoveredRow == mark.id { hoveredRow = nil }
         }
         .contextMenu {
             Button(editTitle) { edit(mark) }
+            Button("多选…") { onToggleSelect(mark.id, false) }
             Button("在正文调整划线范围") { model.adjustRange(of: mark) }
             Button("分享书摘…") { share(mark) }
             Divider()

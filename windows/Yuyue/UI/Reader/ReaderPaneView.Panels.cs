@@ -26,6 +26,16 @@ public sealed partial class ReaderPaneView
 {
     private string _tocFilterQuery = "";
     private StackPanel? _tocListStack;
+    private string _notesPaneQuery = "";
+    private string _notesPaneFilter = "all"; // all | plain | thought | yellow | blue | pink | wave | underline | dotted
+    private ScrollViewer? _notesPaneScroller;
+    private bool _notesPaneSelecting;
+    private readonly HashSet<string> _notesPaneSelectedIds = new(StringComparer.Ordinal);
+    private string? _notesPaneAnchorId;
+    private List<IndexedMark> _notesPaneVisibleEntries = [];
+    private string? _notesPaneNoticeText;
+    private Action? _notesPaneNoticeUndo;
+    private DispatcherTimer? _notesPaneNoticeTimer;
     private string _inBookSearchQuery = "";
     private int _searchGeneration;
     private bool _searching;
@@ -1093,6 +1103,8 @@ public sealed partial class ReaderPaneView
     private void RenderRightPane()
     {
         _pendingCompanionRerender = false;
+        if (_rightPaneTab != "notes")
+            ClearNotesPaneSelection(rerender: false);
         bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
 
         if (IsCompanionFloatingActive)
@@ -1121,251 +1133,966 @@ public sealed partial class ReaderPaneView
         UiTypography.ApplyTree(RightPaneBody);
     }
 
-    private MenuFlyout BuildCopyFlyout(Mark mark, bool dismissAfter = false) =>
+    private MenuFlyout BuildCopyFlyout(Mark mark, bool dismissAfter = false, string? chapterTitle = null) =>
         FluentNoteUI.BuildCopyFlyout(mark.Text, mark.Note, (text, toast) =>
         {
             CopyTextToClipboard(text, toast);
             if (dismissAfter) DismissOverlays();
-        }, _detail.Summary.Title, mark.Section);
+        }, _detail.Summary.Title, mark.Section, chapterTitle);
 
-    private ScrollViewer BuildBookNotesPane(bool dark)
+    private static bool IsNotesPaneCtrlOrShiftPressed(out bool shift)
     {
-        var p = ThemeHelper.Palette(dark);
-        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
-        var stack = new StackPanel { Spacing = 10, Padding = new Thickness(12, 10, 12, 18) };
-        var marks = _library.GetMarks(_bookId).OrderBy(m => m.Section).ThenBy(m => m.Start.Sentence).ToList();
+        bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
+        shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+        return ctrl || shift;
+    }
 
-        if (marks.Count == 0)
+    private void ClearNotesPaneNotice()
+    {
+        _notesPaneNoticeTimer?.Stop();
+        _notesPaneNoticeTimer = null;
+        _notesPaneNoticeText = null;
+        _notesPaneNoticeUndo = null;
+    }
+
+    private void ShowNotesPaneNotice(string text, Action? undo = null)
+    {
+        _notesPaneNoticeTimer?.Stop();
+        _notesPaneNoticeText = text;
+        if (undo is not null)
         {
-            stack.Children.Add(new TextBlock
+            bool fired = false;
+            Action? wrapped = null;
+            wrapped = () =>
             {
-                Text = L10n.T("还没有划线。选中文字，按 1–4 就划上"),
-                FontSize = 12,
-                Foreground = ThemeHelper.Brush(p.T3),
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(4, 18, 4, 0),
-            });
+                if (fired) return;
+                fired = true;
+                if (ReferenceEquals(_lastMarkUndoAction, wrapped))
+                    _lastMarkUndoAction = null;
+                ClearNotesPaneNotice();
+                undo();
+            };
+            _notesPaneNoticeUndo = wrapped;
+            _lastMarkUndoAction = wrapped;
         }
         else
         {
-            foreach (var mk in marks)
+            _notesPaneNoticeUndo = null;
+        }
+
+        if (_rightPaneOpen && _rightPaneTab == "notes")
+            RefreshMarkViews();
+
+        double seconds = undo is not null ? 6.5 : 2.6;
+        _notesPaneNoticeTimer = new DispatcherTimer { Interval = System.TimeSpan.FromSeconds(seconds) };
+        _notesPaneNoticeTimer.Tick += (_, _) =>
+        {
+            ClearNotesPaneNotice();
+            if (!_disposed && _rightPaneOpen && _rightPaneTab == "notes")
+                RefreshMarkViews();
+        };
+        _notesPaneNoticeTimer.Start();
+    }
+
+    private void ClearNotesPaneSelection(bool rerender = true, bool clearNotice = false)
+    {
+        _notesPaneSelecting = false;
+        _notesPaneSelectedIds.Clear();
+        _notesPaneAnchorId = null;
+        if (clearNotice || _rightPaneTab != "notes")
+            ClearNotesPaneNotice();
+        if (rerender && _rightPaneOpen && _rightPaneTab == "notes")
+            RefreshMarkViews();
+    }
+
+    private void ToggleNotesPaneSelection(string markId, bool extendRange)
+    {
+        ClearNotesPaneNotice();
+        _notesPaneSelecting = true;
+        if (extendRange && !string.IsNullOrEmpty(_notesPaneAnchorId))
+        {
+            int a = _notesPaneVisibleEntries.FindIndex(e => string.Equals(e.Mark.Id, _notesPaneAnchorId, StringComparison.Ordinal));
+            int b = _notesPaneVisibleEntries.FindIndex(e => string.Equals(e.Mark.Id, markId, StringComparison.Ordinal));
+            if (a >= 0 && b >= 0)
             {
-                var captured = mk;
-                bool isHere = captured.Section == _currentSection;
+                int lo = Math.Min(a, b);
+                int hi = Math.Max(a, b);
+                for (int i = lo; i <= hi; i++)
+                    _notesPaneSelectedIds.Add(_notesPaneVisibleEntries[i].Mark.Id);
+                RefreshMarkViews();
+                return;
+            }
+        }
+        if (!_notesPaneSelectedIds.Add(markId))
+            _notesPaneSelectedIds.Remove(markId);
+        _notesPaneAnchorId = markId;
+        RefreshMarkViews();
+    }
 
-                // Windows 11 Fluent 2 Note Card: 8px radius, crisp 1px border, flat metadata header,
-                // 2px left-accent thought quote bar, and native MenuFlyout for「…」and right-click.
-                var card = new Border
+    private void ToggleNotesPaneGroupSelection(IEnumerable<string> markIds)
+    {
+        var list = markIds.ToList();
+        if (list.Count == 0) return;
+        ClearNotesPaneNotice();
+        _notesPaneSelecting = true;
+        bool allSelected = list.All(id => _notesPaneSelectedIds.Contains(id));
+        if (allSelected)
+        {
+            foreach (var id in list) _notesPaneSelectedIds.Remove(id);
+        }
+        else
+        {
+            foreach (var id in list) _notesPaneSelectedIds.Add(id);
+        }
+        RefreshMarkViews();
+    }
+
+    private void ToggleSelectAllNotesPane()
+    {
+        ToggleNotesPaneGroupSelection(_notesPaneVisibleEntries.Select(e => e.Mark.Id));
+    }
+
+    private List<IndexedMark> GetNotesPaneSelectedEntries() =>
+        _notesPaneVisibleEntries.Where(e => _notesPaneSelectedIds.Contains(e.Mark.Id)).ToList();
+
+    private void ApplyNotesPaneBatchStyle(MarkStyle style)
+    {
+        var picked = GetNotesPaneSelectedEntries();
+        if (picked.Count == 0) return;
+        var previous = picked.Select(e => (e.Mark.Id, e.Mark.Style)).ToList();
+        var refs = picked.Select(e => new MarkRef(_bookId, e.Mark.Id)).ToArray();
+        string styleName = FluentNoteUI.MarkStyleLabel(style);
+        try
+        {
+            _library.SetMarksStyle(refs, style);
+            ClearNotesPaneSelection(rerender: false);
+            DismissOverlays();
+            ShowNotesPaneNotice(
+                L10n.Tr($"已将 {picked.Count} 条改为「{styleName}」", $"Changed {picked.Count} notes to {styleName}"),
+                undo: () =>
                 {
-                    CornerRadius = new CornerRadius(8),
-                    Background = ThemeHelper.Brush(p.Card),
-                    BorderBrush = ThemeHelper.Brush(p.Line),
-                    BorderThickness = new Thickness(1),
-                };
-                var cardStack = new StackPanel { Spacing = 0 };
-                var contentZone = new StackPanel { Spacing = 8, Padding = new Thickness(12, 10, 12, 10) };
+                    try
+                    {
+                        foreach (var grp in previous.GroupBy(x => x.Style))
+                            _library.SetMarksStyle(grp.Select(x => new MarkRef(_bookId, x.Id)), grp.Key);
+                        ShowNotesPaneNotice(L10n.T("已撤销样式更改"));
+                    }
+                    catch { }
+                });
+        }
+        catch (Exception ex)
+        {
+            ShowReaderAlert($"{L10n.T("保存失败")} · {ex.Message}");
+        }
+    }
 
-                // Header metadata row: crisp mark style bar + section label + quiet date
-                var metaRow = new Grid { ColumnSpacing = 8 };
-                metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+    private async Task ConfirmAndDeleteNotesPaneSelectionAsync()
+    {
+        var picked = GetNotesPaneSelectedEntries();
+        if (picked.Count == 0) return;
+        bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        int thoughts = picked.Count(e => !string.IsNullOrWhiteSpace(e.Mark.Note));
+        bool confirmed = await FluentNoteUI.ShowBatchDeleteConfirmAsync(
+            RootGrid.XamlRoot,
+            dark,
+            _library.Prefs.Tint,
+            picked.Count,
+            thoughts);
+        if (!confirmed) return;
 
-                var metaLeft = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
-                metaLeft.Children.Add(FluentNoteUI.BuildMarkStyleIndicator(captured.Style, tc));
-                metaLeft.Children.Add(new TextBlock
+        var refs = picked.Select(e => new MarkRef(_bookId, e.Mark.Id)).ToArray();
+        try
+        {
+            _library.DeleteMarks(refs);
+            ClearNotesPaneSelection(rerender: false);
+            DismissOverlays();
+            ShowNotesPaneNotice(
+                L10n.Tr($"已删除 {refs.Length} 条标注", $"Deleted {refs.Length} notes"),
+                undo: () =>
                 {
-                    Text = L10n.T($"第 {captured.Section + 1} 节"),
+                    try
+                    {
+                        _library.RestoreMarks(refs);
+                        ShowNotesPaneNotice(L10n.Tr($"已恢复 {refs.Length} 条标注", $"Restored {refs.Length} notes"));
+                    }
+                    catch { }
+                });
+        }
+        catch (Exception ex)
+        {
+            ShowReaderAlert($"{L10n.T("删除失败")} · {ex.Message}");
+        }
+    }
+
+    private Grid BuildBookNotesPane(bool dark)
+    {
+        var p = ThemeHelper.Palette(dark);
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+
+        var root = new Grid { Background = ThemeHelper.Brush(p.Bg) };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var listStack = new StackPanel { Spacing = 10, Padding = new Thickness(12, 10, 12, 18) };
+        var filterRowHost = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        var bottomBarHost = new Grid { Visibility = Visibility.Collapsed };
+        var countLabel = new TextBlock
+        {
+            FontSize = 11,
+            Foreground = ThemeHelper.Brush(p.T3),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var topRightActions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var selectAllTopBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            FontSize = 11,
+            Foreground = ThemeHelper.Brush(tc.Accent),
+            MinHeight = 22,
+            Padding = new Thickness(6, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        };
+        selectAllTopBtn.Click += (_, _) => ToggleSelectAllNotesPane();
+
+        var selectToggleBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            FontSize = 11,
+            Height = 24,
+            MinHeight = 24,
+            Padding = new Thickness(9, 0, 9, 0),
+            CornerRadius = new CornerRadius(6),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        topRightActions.Children.Add(selectAllTopBtn);
+        topRightActions.Children.Add(selectToggleBtn);
+
+        var searchBox = YYChrome.MakeSearchBox("筛选本书标注…", _notesPaneQuery, width: double.NaN);
+        searchBox.HorizontalAlignment = HorizontalAlignment.Stretch;
+        searchBox.Height = 30;
+        searchBox.MinHeight = 30;
+
+        void UpdateBottomSelectionBar()
+        {
+            var picked = GetNotesPaneSelectedEntries();
+            int total = _notesPaneVisibleEntries.Count;
+            bool allSelected = total > 0 && picked.Count == total;
+
+            selectAllTopBtn.Visibility = _notesPaneSelecting && total > 0 ? Visibility.Visible : Visibility.Collapsed;
+            selectAllTopBtn.Content = L10n.T(allSelected ? "取消全选" : "全选");
+
+            selectToggleBtn.Visibility = (_notesPaneSelecting || total > 0) ? Visibility.Visible : Visibility.Collapsed;
+            selectToggleBtn.Content = L10n.T(_notesPaneSelecting ? "完成" : "选择");
+            selectToggleBtn.FontWeight = _notesPaneSelecting ? FontWeights.SemiBold : FontWeights.Normal;
+            selectToggleBtn.Background = ThemeHelper.Brush(_notesPaneSelecting ? tc.AccentSoft : p.Card);
+            selectToggleBtn.BorderBrush = ThemeHelper.Brush(_notesPaneSelecting ? tc.Accent : p.Line);
+            selectToggleBtn.Foreground = ThemeHelper.Brush(_notesPaneSelecting ? tc.Accent : p.T1);
+
+            bottomBarHost.Children.Clear();
+            if (!_notesPaneSelecting)
+            {
+                if (!string.IsNullOrEmpty(_notesPaneNoticeText))
+                {
+                    bottomBarHost.Children.Add(FluentNoteUI.BuildMorphingUndoBar(
+                        _notesPaneNoticeText,
+                        L10n.T("撤销"),
+                        _notesPaneNoticeUndo,
+                        dark,
+                        tc,
+                        compact: true,
+                        durationSeconds: 6.5));
+                    bottomBarHost.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    bottomBarHost.Visibility = Visibility.Collapsed;
+                }
+                return;
+            }
+
+            // Prototype-exact compact single-row reader dock: [已选 N 条]  [换色] [删除 (N)]
+            var dockRow = new Grid { ColumnSpacing = 8 };
+            dockRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            dockRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            dockRow.Children.Add(L10n.Skip(new TextBlock
+            {
+                Text = picked.Count > 0
+                    ? L10n.Tr($"已选 {picked.Count} 条", $"{picked.Count} selected")
+                    : L10n.T("点选笔记"),
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeHelper.Brush(p.T1),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = 1,
+            }));
+
+            var rightBtns = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            var styleBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                Content = L10n.T("换色"),
+                FontSize = 11.5,
+                Height = 26,
+                MinHeight = 26,
+                Padding = new Thickness(9, 0, 9, 0),
+                CornerRadius = new CornerRadius(6),
+                IsEnabled = picked.Count > 0,
+            };
+            styleBtn.Flyout = FluentNoteUI.BuildBatchStylePickerFlyout(dark, _library.Prefs.Tint, ApplyNotesPaneBatchStyle);
+            rightBtns.Children.Add(styleBtn);
+
+            var delBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYFluentAccentButtonStyle"],
+                Height = 26,
+                MinHeight = 26,
+                Padding = new Thickness(10, 0, 10, 0),
+                CornerRadius = new CornerRadius(6),
+                Background = ThemeHelper.Brush(picked.Count > 0 ? p.Danger : p.Inset),
+                Foreground = ThemeHelper.Brush(picked.Count > 0 ? Colors.White : p.T3),
+                IsEnabled = picked.Count > 0,
+                Content = L10n.Skip(new TextBlock
+                {
+                    Text = picked.Count == 0
+                        ? L10n.T("删除")
+                        : L10n.Tr($"删除 ({picked.Count})", $"Delete ({picked.Count})"),
                     FontSize = 11.5,
-                    FontWeight = isHere ? FontWeights.SemiBold : FontWeights.Medium,
-                    Foreground = ThemeHelper.Brush(isHere ? tc.Accent : p.T2),
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeHelper.Brush(picked.Count > 0 ? Colors.White : p.T3),
+                }),
+            };
+            delBtn.Click += async (_, _) => await ConfirmAndDeleteNotesPaneSelectionAsync();
+            rightBtns.Children.Add(delBtn);
+
+            Grid.SetColumn(rightBtns, 1);
+            dockRow.Children.Add(rightBtns);
+
+            var dockWrap = new Border
+            {
+                BorderBrush = ThemeHelper.Brush(p.Line),
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                Background = ThemeHelper.Brush(p.Card),
+                Padding = new Thickness(12, 8, 12, 8),
+                Child = dockRow,
+            };
+            bottomBarHost.Children.Add(dockWrap);
+            bottomBarHost.Visibility = Visibility.Visible;
+            UiTypography.ApplyTree(bottomBarHost);
+        }
+
+        void RenderFilterChips()
+        {
+            filterRowHost.Children.Clear();
+            (string Key, string Label, MarkStyle? Style)[] filters =
+            [
+                ("all", "全部", null),
+                ("plain", "仅划线", null),
+                ("thought", "有想法", null),
+                ("yellow", "黄", MarkStyle.Yellow),
+                ("blue", "蓝", MarkStyle.Blue),
+                ("pink", "粉", MarkStyle.Pink),
+                ("wave", "波浪", MarkStyle.Wave),
+                ("underline", "下划线", MarkStyle.Underline),
+                ("dotted", "点线", MarkStyle.Dotted),
+            ];
+            foreach (var (key, label, st) in filters)
+            {
+                string capKey = key;
+                bool active = _notesPaneFilter == key;
+                var inner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+                if (st is { } markSt)
+                {
+                    if (FluentNoteUI.IsLineMarkStyle(markSt))
+                        inner.Children.Add(FluentNoteUI.BuildMarkStyleIndicator(markSt, tc));
+                    else
+                        inner.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
+                        {
+                            Width = 7,
+                            Height = 7,
+                            Fill = ThemeHelper.Brush(FluentNoteUI.MarkStyleColor(markSt, tc)),
+                            VerticalAlignment = VerticalAlignment.Center,
+                        });
+                }
+                inner.Children.Add(new TextBlock
+                {
+                    Text = L10n.T(label),
+                    FontSize = 11,
+                    FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = ThemeHelper.Brush(active ? tc.Accent : p.T2),
                     VerticalAlignment = VerticalAlignment.Center,
                 });
-                if (!string.IsNullOrWhiteSpace(captured.Note))
+                var pill = new Button
                 {
-                    metaLeft.Children.Add(L10n.Skip(new TextBlock
-                    {
-                        Text = $"· {L10n.T($"{captured.Note.Trim().Length} 字")}",
-                        FontSize = 10.5,
-                        Foreground = ThemeHelper.Brush(p.T3),
-                        VerticalAlignment = VerticalAlignment.Center,
-                    }));
-                }
-                metaRow.Children.Add(metaLeft);
-
-                string dateText = FluentNoteUI.FormatMarkShortDay(captured.At);
-                if (!string.IsNullOrEmpty(dateText))
-                {
-                    var dateTb = new TextBlock
-                    {
-                        Text = dateText,
-                        FontSize = 10.5,
-                        Foreground = ThemeHelper.Brush(p.T3),
-                        VerticalAlignment = VerticalAlignment.Center,
-                    };
-                    Grid.SetColumn(dateTb, 1);
-                    metaRow.Children.Add(dateTb);
-                }
-                contentZone.Children.Add(metaRow);
-
-                // Highlighted quote (click jumps to page)
-                var quote = new Button
-                {
-                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                    Content = BookVisuals.BuildHighlightedQuote(captured, p, dark, 13.5),
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    Padding = new Thickness(0),
-                    UseSystemFocusVisuals = true,
+                    Content = inner,
+                    Height = 24,
+                    MinHeight = 24,
+                    Padding = new Thickness(7, 0, 7, 0),
+                    CornerRadius = new CornerRadius(5),
+                    Background = ThemeHelper.Brush(active ? tc.AccentSoft : p.Card),
+                    BorderBrush = ThemeHelper.Brush(active ? tc.Accent : p.Line),
+                    BorderThickness = new Thickness(1),
+                    UseSystemFocusVisuals = false,
                 };
-                AutomationProperties.SetName(quote, captured.Text);
-                AutomationProperties.SetHelpText(quote, L10n.T("回到书里这一页"));
-                quote.Click += (_, _) => JumpTo(captured.Section, (int)captured.Start.Sentence);
-                contentZone.Children.Add(quote);
-
-                // Windows 11 Fluent 2 Thought Block (2px left accent bar, no scrapbook dashed seam)
-                if (!string.IsNullOrWhiteSpace(captured.Note))
+                pill.Click += (_, _) =>
                 {
-                    bool expanded = _expandedNoteIds.Contains(captured.Id);
-                    contentZone.Children.Add(FluentNoteUI.BuildFluentThoughtBlock(
-                        captured.Note,
-                        p,
-                        tc,
-                        expanded,
-                        onToggleExpand: () =>
-                        {
-                            if (!_expandedNoteIds.Add(captured.Id)) _expandedNoteIds.Remove(captured.Id);
-                            RefreshMarkViews();
-                        },
-                        onDoubleTapEdit: () => _ = OpenThoughtEditorAsync(captured)));
-                }
-                cardStack.Children.Add(contentZone);
+                    if (_notesPaneFilter == capKey) return;
+                    _notesPaneFilter = capKey;
+                    _notesPaneSelecting = false;
+                    _notesPaneSelectedIds.Clear();
+                    _notesPaneAnchorId = null;
+                    RenderFilterChips();
+                    PopulateBookNotesList();
+                };
+                filterRowHost.Children.Add(pill);
+            }
+            UiTypography.ApplyTree(filterRowHost);
+        }
 
-                // Compact Fluent Action Bar (1px subtle divider + 6px buttons + native MenuFlyout)
-                cardStack.Children.Add(new Border
-                {
-                    Height = 1,
-                    Background = ThemeHelper.Brush(p.Line),
-                    Opacity = 0.55,
-                });
+        void PopulateBookNotesList()
+        {
+            listStack.Children.Clear();
+            var (styleFilter, noteFilter) = FluentNoteUI.ParseStyleFilter(_notesPaneFilter);
+            string? query = string.IsNullOrWhiteSpace(_notesPaneQuery) ? null : _notesPaneQuery.Trim();
 
-                Button CardFooterAction(string iconName, string label, Color fg, bool medium = false)
+            MarkIndexPage page;
+            try
+            {
+                page = _library.QueryMarkIndex(
+                    query: query,
+                    bookId: _bookId,
+                    style: styleFilter,
+                    noteFilter: noteFilter,
+                    sort: MarkIndexSort.ReadingOrder,
+                    limit: 0,
+                    offset: 0);
+            }
+            catch
+            {
+                var fallback = _library.GetMarks(_bookId)
+                    .OrderBy(m => m.Section)
+                    .ThenBy(m => m.Start.Sentence)
+                    .Select(m => new IndexedMark(_bookId, _detail.Summary.Title, _detail.Summary.Authors, null, m))
+                    .ToArray();
+                page = new MarkIndexPage(fallback, (uint)fallback.Length, fallback.Length > 0 ? 1u : 0u, (uint)fallback.Count(x => !string.IsNullOrWhiteSpace(x.Mark.Note)), false);
+            }
+
+            _notesPaneVisibleEntries = page.Items.ToList();
+            var visibleIdSet = new HashSet<string>(_notesPaneVisibleEntries.Select(e => e.Mark.Id), StringComparer.Ordinal);
+            _notesPaneSelectedIds.IntersectWith(visibleIdSet);
+            UpdateBottomSelectionBar();
+
+            bool isFiltered = !string.IsNullOrWhiteSpace(query) || _notesPaneFilter != "all";
+            countLabel.Text = page.ThoughtCount > 0
+                ? L10n.T($"{page.TotalCount} 条标注 · {page.ThoughtCount} 条想法")
+                : L10n.T($"{page.TotalCount} 条标注");
+
+            if (page.Items.Length == 0)
+            {
+                if (isFiltered)
                 {
-                    var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-                    row.Children.Add(YYIcons.Make(iconName, 11, ThemeHelper.Brush(fg)));
-                    row.Children.Add(new TextBlock
+                    var emptyWrap = new StackPanel { Spacing = 8, Margin = new Thickness(4, 18, 4, 0) };
+                    emptyWrap.Children.Add(new TextBlock
                     {
-                        Text = L10n.T(label),
-                        FontSize = 11.5,
-                        FontWeight = medium ? FontWeights.Medium : FontWeights.Normal,
-                        Foreground = ThemeHelper.Brush(fg),
-                        VerticalAlignment = VerticalAlignment.Center,
+                        Text = L10n.T("没有匹配的标注"),
+                        FontSize = 12,
+                        Foreground = ThemeHelper.Brush(p.T3),
+                        TextWrapping = TextWrapping.Wrap,
                     });
-                    var btn = new Button
+                    var resetBtn = new Button
                     {
                         Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                        Content = row,
-                        MinHeight = 24,
-                        Padding = new Thickness(7, 0, 7, 0),
-                        CornerRadius = new CornerRadius(6),
-                        UseSystemFocusVisuals = true,
+                        Content = L10n.T("清除筛选"),
+                        FontSize = 11.5,
+                        Foreground = ThemeHelper.Brush(tc.Accent),
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        Padding = new Thickness(0),
                     };
-                    AutomationProperties.SetName(btn, L10n.T(label));
-                    return btn;
+                    resetBtn.Click += (_, _) =>
+                    {
+                        _notesPaneQuery = "";
+                        _notesPaneFilter = "all";
+                        _notesPaneSelecting = false;
+                        _notesPaneSelectedIds.Clear();
+                        _notesPaneAnchorId = null;
+                        searchBox.Text = "";
+                        RenderFilterChips();
+                        PopulateBookNotesList();
+                    };
+                    emptyWrap.Children.Add(resetBtn);
+                    listStack.Children.Add(emptyWrap);
+                }
+                else
+                {
+                    listStack.Children.Add(new TextBlock
+                    {
+                        Text = L10n.T("还没有划线。选中文字，按 1–4 就划上"),
+                        FontSize = 12,
+                        Foreground = ThemeHelper.Brush(p.T3),
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(4, 18, 4, 0),
+                    });
+                }
+                UiTypography.ApplyTree(listStack);
+                return;
+            }
+
+            // Group consecutively by real chapter title (or section/page fallback)
+            var groups = new List<(string Label, bool HasCurrentSection, List<IndexedMark> Items)>();
+            foreach (var entry in page.Items)
+            {
+                string label = FluentNoteUI.FormatLocationLabel(
+                    entry.ChapterTitle,
+                    _detail.Summary.Format,
+                    entry.Mark.Section,
+                    entry.Mark.Start.Sentence);
+                bool isHere = entry.Mark.Section == _currentSection;
+                if (groups.Count > 0 && string.Equals(groups[^1].Label, label, StringComparison.Ordinal))
+                {
+                    var prev = groups[^1];
+                    prev.Items.Add(entry);
+                    if (isHere && !prev.HasCurrentSection)
+                        groups[^1] = (prev.Label, true, prev.Items);
+                }
+                else
+                {
+                    groups.Add((label, isHere, [entry]));
+                }
+            }
+
+            for (int gi = 0; gi < groups.Count; gi++)
+            {
+                var (chapterLabel, hasHere, items) = groups[gi];
+                var grpIds = items.Select(e => e.Mark.Id).ToList();
+                int grpSel = _notesPaneSelecting ? grpIds.Count(id => _notesPaneSelectedIds.Contains(id)) : 0;
+                bool grpAll = grpIds.Count > 0 && grpSel == grpIds.Count;
+                bool grpPartial = grpSel > 0 && !grpAll;
+
+                var chHead = new Grid { Margin = new Thickness(2, gi == 0 ? 0 : 8, 2, 0), ColumnSpacing = 6 };
+                chHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                chHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var chLeft = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+                if (_notesPaneSelecting)
+                {
+                    chLeft.Children.Add(FluentNoteUI.BuildSelectionIndicator(grpAll, grpPartial ? true : null, p, tc));
+                }
+                else if (hasHere)
+                {
+                    chLeft.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
+                    {
+                        Width = 6,
+                        Height = 6,
+                        Fill = ThemeHelper.Brush(tc.Accent),
+                        VerticalAlignment = VerticalAlignment.Center,
+                    });
+                }
+                var chTb = string.IsNullOrWhiteSpace(query)
+                    ? new TextBlock
+                    {
+                        Text = chapterLabel,
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeHelper.Brush(hasHere ? tc.Accent : p.T2),
+                        MaxLines = 1,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    }
+                    : global::Yuyue.Shelf.QuickSearchDialog.BuildHighlightedBlock(chapterLabel, query, 11.5, FontWeights.SemiBold, hasHere ? tc.Accent : p.T2, tc.Accent);
+                chTb.MaxLines = 1;
+                L10n.Skip(chTb);
+                chLeft.Children.Add(chTb);
+
+                if (_notesPaneSelecting)
+                {
+                    var grpBtn = new Button
+                    {
+                        Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                        Padding = new Thickness(1, 2, 4, 2),
+                        MinHeight = 22,
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        Content = chLeft,
+                    };
+                    ToolTipService.SetToolTip(grpBtn, L10n.T(grpAll ? "取消全选本组" : "全选本组"));
+                    grpBtn.Click += (_, _) => ToggleNotesPaneGroupSelection(grpIds);
+                    chHead.Children.Add(grpBtn);
+                }
+                else
+                {
+                    chHead.Children.Add(chLeft);
                 }
 
-                var editBtn = CardFooterAction("square.and.pencil", string.IsNullOrWhiteSpace(captured.Note) ? "写想法" : "改想法", tc.Accent, medium: true);
-                editBtn.Click += async (_, _) => await OpenThoughtEditorAsync(captured);
-
-                var copyBtn = CardFooterAction("copy", "复制", p.T2);
-                copyBtn.Click += (_, _) =>
+                var chCount = L10n.Skip(new TextBlock
                 {
+                    Text = _notesPaneSelecting && grpSel > 0 ? $"{grpSel} / {items.Count}" : $"{items.Count}",
+                    FontSize = 10.5,
+                    Foreground = ThemeHelper.Brush(_notesPaneSelecting && grpSel > 0 ? tc.Accent : p.T3),
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+                Grid.SetColumn(chCount, 1);
+                chHead.Children.Add(chCount);
+                listStack.Children.Add(chHead);
+
+                foreach (var entry in items)
+                {
+                    var captured = entry.Mark;
+                    var capturedChapter = entry.ChapterTitle;
+                    bool isHere = captured.Section == _currentSection;
+                    bool isSelected = _notesPaneSelecting && _notesPaneSelectedIds.Contains(captured.Id);
+
+                    var card = new Border
+                    {
+                        CornerRadius = new CornerRadius(8),
+                        Background = ThemeHelper.Brush(isSelected ? tc.AccentSoft : p.Card),
+                        BorderBrush = ThemeHelper.Brush(isSelected ? tc.Accent : p.Line),
+                        BorderThickness = new Thickness(isSelected ? 1.5 : 1),
+                    };
+                    var cardStack = new StackPanel { Spacing = 0 };
+                    var contentZone = new StackPanel { Spacing = 8, Padding = new Thickness(12, 10, 12, 10) };
+
+                    var metaRow = new Grid { ColumnSpacing = 8 };
+                    metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var metaLeft = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
+                    metaLeft.Children.Add(FluentNoteUI.BuildMarkStyleIndicator(captured.Style, tc));
+                    if (captured.Heard)
+                    {
+                        var heardIcon = YYIcons.Make("headphones", 11, ThemeHelper.Brush(p.T3));
+                        ToolTipService.SetToolTip(heardIcon, L10n.T("听书时标注"));
+                        metaLeft.Children.Add(heardIcon);
+                    }
+                    if (_detail.Summary.Format == BookFormat.Pdf)
+                    {
+                        metaLeft.Children.Add(new TextBlock
+                        {
+                            Text = L10n.T($"第 {captured.Start.Sentence + 1} 页"),
+                            FontSize = 11,
+                            FontWeight = isHere ? FontWeights.SemiBold : FontWeights.Medium,
+                            Foreground = ThemeHelper.Brush(isHere ? tc.Accent : p.T3),
+                            VerticalAlignment = VerticalAlignment.Center,
+                        });
+                    }
                     if (!string.IsNullOrWhiteSpace(captured.Note))
                     {
-                        BuildCopyFlyout(captured).ShowAt(copyBtn);
+                        metaLeft.Children.Add(L10n.Skip(new TextBlock
+                        {
+                            Text = L10n.T($"{captured.Note.Trim().Length} 字想法"),
+                            FontSize = 10.5,
+                            Foreground = ThemeHelper.Brush(p.T3),
+                            VerticalAlignment = VerticalAlignment.Center,
+                        }));
+                    }
+                    metaRow.Children.Add(metaLeft);
+
+                    string dateText = FluentNoteUI.FormatMarkShortDay(captured.At);
+                    if (!string.IsNullOrEmpty(dateText))
+                    {
+                        var dateTb = new TextBlock
+                        {
+                            Text = dateText,
+                            FontSize = 10.5,
+                            Foreground = ThemeHelper.Brush(p.T3),
+                            VerticalAlignment = VerticalAlignment.Center,
+                        };
+                        Grid.SetColumn(dateTb, 1);
+                        metaRow.Children.Add(dateTb);
+                    }
+                    contentZone.Children.Add(metaRow);
+
+                    var quoteContent = FluentNoteUI.BuildSearchHighlightedQuote(captured, query, p, tc, dark, 13.5);
+                    if (_notesPaneSelecting)
+                    {
+                        contentZone.Children.Add(quoteContent);
                     }
                     else
                     {
-                        CopyTextToClipboard(captured.Text, "已复制原文");
-                        var okRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-                        okRow.Children.Add(YYIcons.Make("checkmark", 11, ThemeHelper.Brush(p.Ok)));
-                        okRow.Children.Add(new TextBlock
+                        var quote = new Button
                         {
-                            Text = L10n.T("已复制"),
-                            FontSize = 11.5,
-                            FontWeight = FontWeights.Medium,
-                            Foreground = ThemeHelper.Brush(p.Ok),
-                            VerticalAlignment = VerticalAlignment.Center,
-                        });
-                        copyBtn.Content = okRow;
-                        _ = Task.Delay(1400).ContinueWith(_ =>
+                            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                            Content = quoteContent,
+                            HorizontalAlignment = HorizontalAlignment.Stretch,
+                            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                            Padding = new Thickness(0),
+                            UseSystemFocusVisuals = true,
+                        };
+                        AutomationProperties.SetName(quote, captured.Text);
+                        AutomationProperties.SetHelpText(quote, L10n.T("回到书里这一页"));
+                        quote.Click += (_, _) =>
                         {
-                            DispatcherQueue.TryEnqueue(() =>
+                            if (IsNotesPaneCtrlOrShiftPressed(out bool shift))
+                                ToggleNotesPaneSelection(captured.Id, extendRange: shift);
+                            else
+                                JumpTo(captured.Section, (int)captured.Start.Sentence);
+                        };
+                        contentZone.Children.Add(quote);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(captured.Note))
+                    {
+                        bool expanded = _expandedNoteIds.Contains(captured.Id);
+                        contentZone.Children.Add(FluentNoteUI.BuildFluentThoughtBlock(
+                            captured.Note,
+                            p,
+                            tc,
+                            expanded,
+                            onToggleExpand: () =>
                             {
-                                var origRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-                                origRow.Children.Add(YYIcons.Make("copy", 11, ThemeHelper.Brush(p.T2)));
-                                origRow.Children.Add(new TextBlock
+                                if (_notesPaneSelecting)
                                 {
-                                    Text = L10n.T("复制"),
+                                    IsNotesPaneCtrlOrShiftPressed(out bool shift);
+                                    ToggleNotesPaneSelection(captured.Id, extendRange: shift);
+                                    return;
+                                }
+                                if (!_expandedNoteIds.Add(captured.Id)) _expandedNoteIds.Remove(captured.Id);
+                                RefreshMarkViews();
+                            },
+                            onDoubleTapEdit: () =>
+                            {
+                                if (!_notesPaneSelecting) _ = OpenThoughtEditorAsync(captured);
+                            }));
+                    }
+                    if (!_notesPaneSelecting)
+                    {
+                        cardStack.Children.Add(contentZone);
+                        cardStack.Children.Add(new Border
+                        {
+                            Height = 1,
+                            Background = ThemeHelper.Brush(p.Line),
+                            Opacity = 0.55,
+                        });
+
+                        Button CardFooterAction(string iconName, string label, Color fg, bool medium = false)
+                        {
+                            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+                            row.Children.Add(YYIcons.Make(iconName, 11, ThemeHelper.Brush(fg)));
+                            row.Children.Add(new TextBlock
+                            {
+                                Text = L10n.T(label),
+                                FontSize = 11.5,
+                                FontWeight = medium ? FontWeights.Medium : FontWeights.Normal,
+                                Foreground = ThemeHelper.Brush(fg),
+                                VerticalAlignment = VerticalAlignment.Center,
+                            });
+                            var btn = new Button
+                            {
+                                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                                Content = row,
+                                MinHeight = 24,
+                                Padding = new Thickness(7, 0, 7, 0),
+                                CornerRadius = new CornerRadius(6),
+                                UseSystemFocusVisuals = true,
+                            };
+                            AutomationProperties.SetName(btn, L10n.T(label));
+                            return btn;
+                        }
+
+                        var editBtn = CardFooterAction("square.and.pencil", string.IsNullOrWhiteSpace(captured.Note) ? "写想法" : "改想法", tc.Accent, medium: true);
+                        editBtn.Click += async (_, _) => await OpenThoughtEditorAsync(captured);
+
+                        var copyBtn = CardFooterAction("copy", "复制", p.T2);
+                        copyBtn.Click += (_, _) =>
+                        {
+                            if (!string.IsNullOrWhiteSpace(captured.Note))
+                            {
+                                BuildCopyFlyout(captured, chapterTitle: capturedChapter).ShowAt(copyBtn);
+                            }
+                            else
+                            {
+                                CopyTextToClipboard(captured.Text, "已复制原文");
+                                var okRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+                                okRow.Children.Add(YYIcons.Make("checkmark", 11, ThemeHelper.Brush(p.Ok)));
+                                okRow.Children.Add(new TextBlock
+                                {
+                                    Text = L10n.T("已复制"),
                                     FontSize = 11.5,
-                                    Foreground = ThemeHelper.Brush(p.T2),
+                                    FontWeight = FontWeights.Medium,
+                                    Foreground = ThemeHelper.Brush(p.Ok),
                                     VerticalAlignment = VerticalAlignment.Center,
                                 });
-                                copyBtn.Content = origRow;
-                            });
-                        });
+                                copyBtn.Content = okRow;
+                                _ = Task.Delay(1400).ContinueWith(_ =>
+                                {
+                                    DispatcherQueue.TryEnqueue(() =>
+                                    {
+                                        var origRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+                                        origRow.Children.Add(YYIcons.Make("copy", 11, ThemeHelper.Brush(p.T2)));
+                                        origRow.Children.Add(new TextBlock
+                                        {
+                                            Text = L10n.T("复制"),
+                                            FontSize = 11.5,
+                                            Foreground = ThemeHelper.Brush(p.T2),
+                                            VerticalAlignment = VerticalAlignment.Center,
+                                        });
+                                        copyBtn.Content = origRow;
+                                    });
+                                });
+                            }
+                        };
+
+                        var shareBtn = CardFooterAction("share", "书摘", p.T2);
+                        shareBtn.Click += async (_, _) =>
+                        {
+                            if (RootGrid.XamlRoot is { } xr)
+                                await QuoteShareDialog.ShowAsync(_ownerWindow, xr, captured.Text, captured.Note, _detail.Summary.Title, _detail.Summary.Authors.FirstOrDefault(), _detail.Summary.CoverPath, library: _library);
+                        };
+
+                        var moreBtn = new Button
+                        {
+                            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                            Content = YYIcons.Make("more", 12, ThemeHelper.Brush(p.T3)),
+                            MinWidth = 24,
+                            MinHeight = 24,
+                            Padding = new Thickness(5, 0, 5, 0),
+                            CornerRadius = new CornerRadius(6),
+                            UseSystemFocusVisuals = true,
+                        };
+                        AutomationProperties.SetName(moreBtn, L10n.T("更多"));
+                        ToolTipService.SetToolTip(moreBtn, L10n.T("更多"));
+                        moreBtn.Click += (_, _) => BuildNoteActions(captured, capturedChapter).ShowAt(moreBtn);
+
+                        var leftActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+                        leftActions.Children.Add(editBtn);
+                        leftActions.Children.Add(copyBtn);
+                        leftActions.Children.Add(shareBtn);
+
+                        var footer = new Grid { Padding = new Thickness(6, 5, 6, 5) };
+                        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        footer.Children.Add(leftActions);
+                        Grid.SetColumn(moreBtn, 1);
+                        footer.Children.Add(moreBtn);
+                        cardStack.Children.Add(footer);
                     }
-                };
 
-                var shareBtn = CardFooterAction("share", "书摘", p.T2);
-                shareBtn.Click += async (_, _) =>
-                {
-                    if (RootGrid.XamlRoot is { } xr)
-                        await QuoteShareDialog.ShowAsync(_ownerWindow, xr, captured.Text, captured.Note, _detail.Summary.Title, _detail.Summary.Authors.FirstOrDefault(), _detail.Summary.CoverPath, library: _library);
-                };
+                    card.PointerPressed += (_, args) =>
+                    {
+                        if (!args.GetCurrentPoint(card).Properties.IsLeftButtonPressed) return;
+                        bool modifier = IsNotesPaneCtrlOrShiftPressed(out bool shift);
+                        if (_notesPaneSelecting || modifier)
+                        {
+                            args.Handled = true;
+                            ToggleNotesPaneSelection(captured.Id, extendRange: shift);
+                        }
+                    };
 
-                var moreBtn = new Button
-                {
-                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                    Content = YYIcons.Make("more", 12, ThemeHelper.Brush(p.T3)),
-                    MinWidth = 24,
-                    MinHeight = 24,
-                    Padding = new Thickness(5, 0, 5, 0),
-                    CornerRadius = new CornerRadius(6),
-                    UseSystemFocusVisuals = true,
-                };
-                AutomationProperties.SetName(moreBtn, L10n.T("更多"));
-                ToolTipService.SetToolTip(moreBtn, L10n.T("更多"));
-                moreBtn.Click += (_, _) => BuildNoteActions(captured).ShowAt(moreBtn);
+                    if (!_notesPaneSelecting)
+                        card.ContextFlyout = BuildNoteActions(captured, capturedChapter);
 
-                var leftActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-                leftActions.Children.Add(editBtn);
-                leftActions.Children.Add(copyBtn);
-                leftActions.Children.Add(shareBtn);
+                    if (_notesPaneSelecting)
+                    {
+                        // Prototype-exact dedicated left checkbox column for reader note cards
+                        var selGrid = new Grid { ColumnSpacing = 10, Padding = new Thickness(10, 10, 12, 10) };
+                        selGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        selGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-                var footer = new Grid { Padding = new Thickness(6, 5, 6, 5) };
-                footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                footer.Children.Add(leftActions);
-                Grid.SetColumn(moreBtn, 1);
-                footer.Children.Add(moreBtn);
-                cardStack.Children.Add(footer);
-
-                card.ContextFlyout = BuildNoteActions(captured);
-                card.Child = cardStack;
-                stack.Children.Add(card);
+                        var check = FluentNoteUI.BuildSelectionIndicator(isSelected, null, p, tc);
+                        check.VerticalAlignment = VerticalAlignment.Top;
+                        check.Margin = new Thickness(0, 2, 0, 0);
+                        contentZone.Padding = new Thickness(0);
+                        Grid.SetColumn(check, 0);
+                        Grid.SetColumn(contentZone, 1);
+                        selGrid.Children.Add(check);
+                        selGrid.Children.Add(contentZone);
+                        card.Child = selGrid;
+                    }
+                    else
+                    {
+                        card.Child = cardStack;
+                    }
+                    listStack.Children.Add(card);
+                }
             }
+            UiTypography.ApplyTree(listStack);
         }
-        return new ScrollViewer
+
+        selectToggleBtn.Click += (_, _) =>
+        {
+            if (_notesPaneSelecting)
+            {
+                ClearNotesPaneSelection(rerender: false);
+                PopulateBookNotesList();
+            }
+            else
+            {
+                ClearNotesPaneNotice();
+                _notesPaneSelecting = true;
+                PopulateBookNotesList();
+            }
+        };
+
+        searchBox.TextChanged += (_, _) =>
+        {
+            _notesPaneQuery = searchBox.Text ?? "";
+            _notesPaneSelecting = false;
+            _notesPaneSelectedIds.Clear();
+            _notesPaneAnchorId = null;
+            PopulateBookNotesList();
+        };
+
+        var countRow = new Grid();
+        countRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        countRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        countRow.Children.Add(countLabel);
+        Grid.SetColumn(topRightActions, 1);
+        countRow.Children.Add(topRightActions);
+
+        var topControls = new StackPanel { Spacing = 8, Padding = new Thickness(12, 10, 12, 8) };
+        topControls.Children.Add(searchBox);
+        topControls.Children.Add(new ScrollViewer
+        {
+            HorizontalScrollMode = ScrollMode.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollMode = ScrollMode.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = filterRowHost,
+        });
+        topControls.Children.Add(countRow);
+
+        var topHeaderBorder = new Border
+        {
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = topControls,
+        };
+        Grid.SetRow(topHeaderBorder, 0);
+        root.Children.Add(topHeaderBorder);
+
+        var scroller = new ScrollViewer
         {
             Background = ThemeHelper.Brush(p.Bg),
             HorizontalScrollMode = ScrollMode.Disabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = stack,
+            Content = listStack,
         };
+        _notesPaneScroller = scroller;
+        Grid.SetRow(scroller, 1);
+        root.Children.Add(scroller);
+
+        Grid.SetRow(bottomBarHost, 2);
+        root.Children.Add(bottomBarHost);
+
+        RenderFilterChips();
+        PopulateBookNotesList();
+        return root;
     }
 
-    private MenuFlyout BuildNoteActions(Mark mark)
+    private MenuFlyout BuildNoteActions(Mark mark, string? chapterTitle = null)
     {
         bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
         return FluentNoteUI.BuildNoteMenuFlyout(
@@ -1395,7 +2122,9 @@ public sealed partial class ReaderPaneView
             onClearThought: () => ClearThoughtWithUndo(mark),
             onDelete: () => DeleteMarkWithUndo(mark),
             bookTitle: _detail.Summary.Title,
-            onAdjustRange: () => _ = AdjustMarkRangeFromSidebarAsync(mark));
+            onAdjustRange: () => _ = AdjustMarkRangeFromSidebarAsync(mark),
+            chapterTitle: chapterTitle,
+            onStartMultiSelect: () => ToggleNotesPaneSelection(mark.Id, extendRange: false));
     }
 
     private void RefreshMarkViews()
@@ -1403,10 +2132,10 @@ public sealed partial class ReaderPaneView
         _ = RefreshSectionOverlaysAsync();
         if (!_rightPaneOpen || _rightPaneTab != "notes") return;
 
-        var offset = (RightPaneBody.Children.FirstOrDefault() as ScrollViewer)?.VerticalOffset ?? 0;
+        var offset = _notesPaneScroller?.VerticalOffset ?? 0;
         var notes = BuildBookNotesPane(CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme()));
-        if (offset > 0)
-            notes.Loaded += (_, _) => notes.ChangeView(null, offset, null, disableAnimation: true);
+        if (offset > 0 && _notesPaneScroller is { } scroller)
+            scroller.Loaded += (_, _) => scroller.ChangeView(null, offset, null, disableAnimation: true);
         RightPaneBody.Children.Clear();
         RightPaneBody.Children.Add(notes);
         UiTypography.ApplyTree(RightPaneBody);

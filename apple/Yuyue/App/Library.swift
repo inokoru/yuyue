@@ -563,16 +563,41 @@ final class Library {
     /// Deletes highlights outside the book (笔记), with 撤销. Each is (book, mark).
     func deleteMarks(_ marks: [(String, Mark)]) {
         guard !marks.isEmpty else { return }
+        let refs = marks.map { MarkRef(book: $0.0, id: $0.1.id) }
         do {
-            for (book, mark) in marks { try core.deleteMark(book: book, id: mark.id) }
+            _ = try core.deleteMarks(refs: refs)
         } catch {
             alert = Self.message(for: error)
         }
         NotificationCenter.default.post(name: .notesChanged, object: nil)
         let one = marks.count == 1 ? marks[0].1 : nil
-        let detail = one.map { $0.note == nil ? "“\($0.text.prefix(16))”" : String(localized: "想法也一起删了") } ?? String(localized: "\(marks.count) 条划线和它们的想法")
+        let thoughts = marks.filter { $0.1.note != nil }.count
+        let detail = one.map { $0.note == nil ? "“\($0.text.prefix(16))”" : String(localized: "想法也一起删了") }
+            ?? (thoughts > 0 ? String(localized: "其中包含 \(thoughts) 条想法") : String(localized: "\(marks.count) 条划线"))
         show(Toast(icon: "highlighter", danger: true, title: one == nil ? String(localized: "已删除 \(marks.count) 条") : String(localized: "已删除划线"), detail: detail) { [weak self] in
-            for (book, mark) in marks { try? self?.core.restoreMark(book: book, id: mark.id) }
+            _ = try? self?.core.restoreMarks(refs: refs)
+            NotificationCenter.default.post(name: .notesChanged, object: nil)
+        })
+    }
+
+    /// Changes highlight style for multiple marks in one atomic transaction, with 撤销.
+    func setMarksStyle(_ marks: [(String, Mark)], style: MarkStyle) {
+        guard !marks.isEmpty else { return }
+        let refs = marks.map { MarkRef(book: $0.0, id: $0.1.id) }
+        let previous = marks.map { ($0.0, $0.1.id, $0.1.style) }
+        do {
+            _ = try core.setMarksStyle(refs: refs, style: style)
+        } catch {
+            alert = Self.message(for: error)
+        }
+        NotificationCenter.default.post(name: .notesChanged, object: nil)
+        show(Toast(icon: "highlighter", title: String(localized: "已更改 \(marks.count) 条样式"), detail: style.name) { [weak self] in
+            guard let self else { return }
+            let grouped = Dictionary(grouping: previous, by: \.2)
+            for (oldStyle, items) in grouped {
+                let oldRefs = items.map { MarkRef(book: $0.0, id: $0.1) }
+                _ = try? self.core.setMarksStyle(refs: oldRefs, style: oldStyle)
+            }
             NotificationCenter.default.post(name: .notesChanged, object: nil)
         })
     }

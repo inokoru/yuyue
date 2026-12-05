@@ -715,9 +715,60 @@ private struct TocList: View {
     @State private var thoughtFocus = false
     @State private var sharing: QuoteShare?
     @State private var expandedNotes: Set<String> = []
+    @State private var noteFilter: NoteFilter = .all
+    @State private var selectingNotes = false
+    @State private var selectedNoteIDs: Set<String> = []
+    @State private var confirmingDeleteNotes = false
+    @State private var showingNoteStylePicker = false
     private let tint = YYTint.standard
 
     private enum Tab { case toc, summaries, bookmarks, notes }
+    private enum NoteFilter: String, Hashable { case all, plain, thoughts }
+
+    private static func hasThought(_ mark: Mark) -> Bool {
+        !(mark.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var filteredMarks: [Mark] {
+        switch noteFilter {
+        case .all: model.marks
+        case .plain: model.marks.filter { !Self.hasThought($0) }
+        case .thoughts: model.marks.filter { Self.hasThought($0) }
+        }
+    }
+
+    private var pickedMarks: [Mark] {
+        filteredMarks.filter { selectedNoteIDs.contains($0.id) }
+    }
+
+    private func stopSelectingNotes() {
+        withAnimation(YYMotion.quick) {
+            selectingNotes = false
+            selectedNoteIDs.removeAll()
+        }
+    }
+
+    private func toggleNoteSelection(_ mark: Mark) {
+        withAnimation(YYMotion.quick) {
+            if !selectingNotes { selectingNotes = true }
+            if selectedNoteIDs.contains(mark.id) {
+                selectedNoteIDs.remove(mark.id)
+            } else {
+                selectedNoteIDs.insert(mark.id)
+            }
+        }
+    }
+
+    private func toggleSelectAllNotes() {
+        let ids = filteredMarks.map(\.id)
+        withAnimation(YYMotion.quick) {
+            if !ids.isEmpty && ids.allSatisfy({ selectedNoteIDs.contains($0) }) {
+                selectedNoteIDs.removeAll()
+            } else {
+                selectedNoteIDs = Set(ids)
+            }
+        }
+    }
 
     private var segmentItems: [(Tab, String)] {
         if model.chapterSummaries.isSupported {
@@ -797,6 +848,27 @@ private struct TocList: View {
         #if os(iOS)
         .sheet(item: $sharing) { PhoneQuoteShare(quote: $0) }
         #endif
+        .onChange(of: tab) { _, _ in stopSelectingNotes() }
+        .onChange(of: noteFilter) { _, _ in stopSelectingNotes() }
+        .alert(
+            pickedMarks.count == 1
+                ? String(localized: "删除这条标注？")
+                : String(localized: "删除选中的 \(pickedMarks.count) 条标注？"),
+            isPresented: $confirmingDeleteNotes
+        ) {
+            Button("取消", role: .cancel) {}
+            Button(String(localized: "删除 (\(pickedMarks.count))"), role: .destructive) {
+                model.deleteMarks(pickedMarks)
+                stopSelectingNotes()
+            }
+        } message: {
+            let thoughts = pickedMarks.filter { Self.hasThought($0) }.count
+            if thoughts > 0 {
+                Text("其中包含 \(thoughts) 条想法，删除后短时间内可撤销。")
+            } else {
+                Text("删除后短时间内可撤销。")
+            }
+        }
     }
 
     private func openThought(_ mark: Mark, focus: Bool = false) {
@@ -1049,99 +1121,279 @@ private struct TocList: View {
         if model.marks.isEmpty {
             empty(String(localized: "还没有划线"), String(localized: "长按选中文字，点一个颜色就划上"))
         } else {
-            cards {
-                ForEach(model.marks, id: \.id) { mark in
-                    noteRow(mark)
+            let list = filteredMarks
+            VStack(spacing: 0) {
+                HStack(spacing: YYUI.s(6)) {
+                    if selectingNotes {
+                        Text(pickedMarks.isEmpty ? String(localized: "点选要处理的标注") : String(localized: "已选 \(pickedMarks.count) 条"))
+                            .font(YYUI.font(12, .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(YYColor.t1)
+                        Spacer(minLength: 4)
+                        Button("完成") { stopSelectingNotes() }
+                            .buttonStyle(.plain)
+                            .font(YYUI.font(12, .semibold))
+                            .foregroundStyle(tint.accent)
+                    } else {
+                        noteFilterPill(.all, String(localized: "全部"))
+                        noteFilterPill(.plain, String(localized: "仅划线"))
+                        noteFilterPill(.thoughts, String(localized: "想法"))
+                        Spacer(minLength: 4)
+                        if !list.isEmpty {
+                            Button("选择") {
+                                withAnimation(YYMotion.quick) { selectingNotes = true }
+                            }
+                            .buttonStyle(.plain)
+                            .font(YYUI.font(11.5, .medium))
+                            .foregroundStyle(tint.accent)
+                            .padding(.horizontal, YYUI.s(8))
+                            .padding(.vertical, YYUI.s(4))
+                        }
+                    }
+                }
+                .padding(.horizontal, YYUI.s(16))
+                .padding(.bottom, YYUI.s(6))
+
+                if list.isEmpty {
+                    empty(
+                        noteFilter == .plain ? String(localized: "没有仅划线的标注") : String(localized: "还没有想法"),
+                        noteFilter == .plain ? String(localized: "当前这本书里的划线都带有想法") : String(localized: "划线后点“写想法”，想到的就记在这里")
+                    )
+                } else {
+                    cards {
+                        ForEach(list, id: \.id) { mark in
+                            noteRow(mark)
+                        }
+                    }
+                }
+
+                if selectingNotes {
+                    notesSelectionBar
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
         }
     }
 
-    private func noteRow(_ mark: Mark) -> some View {
-        let editTitle = mark.note == nil ? String(localized: "写想法") : String(localized: "改想法")
-        return VStack(alignment: .leading, spacing: YYUI.s(4)) {
-            VStack(alignment: .leading, spacing: YYUI.s(5)) {
+    private func noteFilterPill(_ filter: NoteFilter, _ title: String) -> some View {
+        let on = noteFilter == filter
+        return Button {
+            withAnimation(YYMotion.quick) { noteFilter = filter }
+        } label: {
+            Text(title)
+                .font(YYUI.font(11, on ? .semibold : .regular))
+                .foregroundStyle(on ? tint.accent : YYColor.t2)
+                .padding(.horizontal, YYUI.s(10))
+                .padding(.vertical, YYUI.s(4))
+                .background(on ? tint.accentSoft : YYColor.inset, in: .capsule)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var notesSelectionBar: some View {
+        let items = pickedMarks
+        let total = filteredMarks.count
+        let allSelected = total > 0 && items.count == total
+        return VStack(spacing: 0) {
+            Rectangle().fill(YYColor.line).frame(height: 0.5)
+            HStack(spacing: YYUI.s(8)) {
                 Button {
-                    model.go(to: mark)
-                    dismiss()
+                    toggleSelectAllNotes()
                 } label: {
-                    MarkText(mark: mark)
-                        .font(YYUI.font(12.5, design: .serif))
-                        .lineSpacing(YYUI.s(12.5) * 0.7)
-                        .foregroundStyle(YYColor.t1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect)
+                    VStack(spacing: 3) {
+                        Image(systemName: allSelected ? "checkmark.circle.fill" : "checkmark.circle")
+                            .font(YYUI.font(15))
+                        Text(allSelected ? String(localized: "取消全选") : String(localized: "全选"))
+                            .font(YYUI.font(10))
+                    }
+                    .foregroundStyle(total > 0 ? tint.accent : YYColor.t3)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, YYUI.s(8))
                 }
                 .buttonStyle(.plain)
-                if let note = mark.note, !note.isEmpty {
-                    let long = note.count > 120 || note.split(separator: "\n", omittingEmptySubsequences: false).count > 3
-                    let isExpanded = expandedNotes.contains(mark.id)
-                    let clamped = long && !isExpanded
-                    VStack(alignment: .leading, spacing: YYUI.s(4)) {
-                        Text(NoteRichText.attributed(note, size: YYUI.s(12), accent: tint.accent))
-                            .font(.custom("Kaiti SC", size: YYUI.s(12)))
-                            .foregroundStyle(tint.accent)
-                            .lineLimit(clamped ? 4 : nil)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
-                        if long {
-                            Button(isExpanded ? String(localized: "收起") : String(localized: "展开全文")) {
-                                withAnimation(YYMotion.quick) {
-                                    if isExpanded { expandedNotes.remove(mark.id) } else { expandedNotes.insert(mark.id) }
-                                }
-                            }
-                            .font(YYUI.font(10.5))
-                            .foregroundStyle(tint.accent.opacity(0.8))
-                            .buttonStyle(.plain)
-                        }
+                .disabled(total == 0)
+
+                Button {
+                    showingNoteStylePicker = true
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: "paintpalette")
+                            .font(YYUI.font(15))
+                        Text("改样式")
+                            .font(YYUI.font(10))
                     }
-                    .padding(.leading, YYUI.s(9))
-                    .overlay(alignment: .leading) { Rectangle().fill(tint.accent).frame(width: 1.5) }
+                    .foregroundStyle(items.isEmpty ? YYColor.t3 : YYColor.t1)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, YYUI.s(8))
                 }
+                .buttonStyle(.plain)
+                .disabled(items.isEmpty)
+                .popover(isPresented: $showingNoteStylePicker, arrowEdge: .bottom) {
+                    BatchMarkStylePicker { style in
+                        showingNoteStylePicker = false
+                        model.setStyle(style, of: items)
+                        stopSelectingNotes()
+                    }
+                    #if os(iOS)
+                    .presentationCompactAdaptation(.popover)
+                    #endif
+                }
+
+                Button {
+                    let text = items.map { mark in
+                        if let note = mark.note, !note.isEmpty {
+                            return "\(mark.text)\n\n\(note)"
+                        }
+                        return mark.text
+                    }.joined(separator: "\n\n")
+                    model.copyText(text)
+                    stopSelectingNotes()
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: "doc.on.doc")
+                            .font(YYUI.font(15))
+                        Text("复制")
+                            .font(YYUI.font(10))
+                    }
+                    .foregroundStyle(items.isEmpty ? YYColor.t3 : YYColor.t1)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, YYUI.s(8))
+                }
+                .buttonStyle(.plain)
+                .disabled(items.isEmpty)
+
+                Button {
+                    confirmingDeleteNotes = true
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: "trash")
+                            .font(YYUI.font(15))
+                        Text(items.isEmpty ? String(localized: "删除") : String(localized: "删除 (\(items.count))"))
+                            .font(YYUI.font(10))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(items.isEmpty ? YYColor.t3 : YYColor.danger)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, YYUI.s(8))
+                }
+                .buttonStyle(.plain)
+                .disabled(items.isEmpty)
             }
-            .padding(.vertical, YYUI.s(4))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            HStack {
-                Text(place(section: mark.section, sentence: Int(mark.start.sentence)))
-                    .monospacedDigit()
-                    .foregroundStyle(YYColor.t3)
-                    .lineLimit(1)
-                Spacer(minLength: YYUI.s(4))
-                Button(editTitle) { openThought(mark) }
-                    .foregroundStyle(tint.accent)
+            .padding(.horizontal, YYUI.s(8))
+            .background(YYColor.card)
+        }
+    }
+
+    private func noteRow(_ mark: Mark) -> some View {
+        let editTitle = mark.note == nil ? String(localized: "写想法") : String(localized: "改想法")
+        let isSelected = selectingNotes && selectedNoteIDs.contains(mark.id)
+        return HStack(alignment: .top, spacing: YYUI.s(10)) {
+            if selectingNotes {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(YYUI.font(17))
+                    .foregroundStyle(isSelected ? tint.accent : YYColor.t3)
+                    .padding(.top, YYUI.s(5))
+                    .accessibilityLabel(isSelected ? Text("已选") : Text("未选"))
+            }
+            VStack(alignment: .leading, spacing: YYUI.s(4)) {
+                VStack(alignment: .leading, spacing: YYUI.s(5)) {
+                    Button {
+                        if selectingNotes {
+                            toggleNoteSelection(mark)
+                        } else {
+                            model.go(to: mark)
+                            dismiss()
+                        }
+                    } label: {
+                        MarkText(mark: mark)
+                            .font(YYUI.font(12.5, design: .serif))
+                            .lineSpacing(YYUI.s(12.5) * 0.7)
+                            .foregroundStyle(YYColor.t1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(.rect)
+                    }
                     .buttonStyle(.plain)
-                    .fixedSize()
-                    .padding(.vertical, YYUI.s(6))
+                    if let note = mark.note, !note.isEmpty {
+                        let long = note.count > 120 || note.split(separator: "\n", omittingEmptySubsequences: false).count > 3
+                        let isExpanded = expandedNotes.contains(mark.id)
+                        let clamped = long && !isExpanded
+                        VStack(alignment: .leading, spacing: YYUI.s(4)) {
+                            Text(NoteRichText.attributed(note, size: YYUI.s(12), accent: tint.accent))
+                                .font(.custom("Kaiti SC", size: YYUI.s(12)))
+                                .foregroundStyle(tint.accent)
+                                .lineLimit(clamped ? 4 : nil)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                            if long && !selectingNotes {
+                                Button(isExpanded ? String(localized: "收起") : String(localized: "展开全文")) {
+                                    withAnimation(YYMotion.quick) {
+                                        if isExpanded { expandedNotes.remove(mark.id) } else { expandedNotes.insert(mark.id) }
+                                    }
+                                }
+                                .font(YYUI.font(10.5))
+                                .foregroundStyle(tint.accent.opacity(0.8))
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.leading, YYUI.s(9))
+                        .overlay(alignment: .leading) { Rectangle().fill(tint.accent).frame(width: 1.5) }
+                    }
+                }
+                .padding(.vertical, YYUI.s(4))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack {
+                    Text(place(section: mark.section, sentence: Int(mark.start.sentence)))
+                        .monospacedDigit()
+                        .foregroundStyle(YYColor.t3)
+                        .lineLimit(1)
+                    Spacer(minLength: YYUI.s(4))
+                    if !selectingNotes {
+                        Button(editTitle) { openThought(mark) }
+                            .foregroundStyle(tint.accent)
+                            .buttonStyle(.plain)
+                            .fixedSize()
+                            .padding(.vertical, YYUI.s(6))
+                    }
+                }
+                .font(YYUI.font(10))
             }
-            .font(YYUI.font(10))
+        }
+        .contentShape(.rect)
+        .onTapGesture {
+            if selectingNotes { toggleNoteSelection(mark) }
         }
         .contextMenu {
-            Button(editTitle, systemImage: "pencil") { openThought(mark) }
-            Button("专注写作室…", systemImage: "arrow.up.left.and.arrow.down.right") { openThought(mark, focus: true) }
-            Button("在正文调整划线范围", systemImage: "arrow.left.and.right") {
-                dismiss()
-                model.adjustRange(of: mark)
-            }
-            Button("分享书摘…", systemImage: "square.and.arrow.up") { shareMark(mark) }
-            Divider()
-            Button("复制原文", systemImage: "doc.on.doc") { model.copyText(mark.text) }
-            if let note = mark.note, !note.isEmpty {
-                Button("复制想法", systemImage: "doc.on.doc") { model.copyText(note) }
-                Button("复制原文 + 想法", systemImage: "doc.on.doc") { model.copyQuoteAndNote(mark) }
-            }
-            Menu("换个样子", systemImage: "paintpalette") {
-                ForEach(MarkStyle.colours + MarkStyle.lines, id: \.self) { style in
-                    Button(style.name) { model.setStyle(style, of: mark) }
+            if !selectingNotes {
+                Button(editTitle, systemImage: "pencil") { openThought(mark) }
+                Button("多选…", systemImage: "checkmark.circle") { toggleNoteSelection(mark) }
+                Button("专注写作室…", systemImage: "arrow.up.left.and.arrow.down.right") { openThought(mark, focus: true) }
+                Button("在正文调整划线范围", systemImage: "arrow.left.and.right") {
+                    dismiss()
+                    model.adjustRange(of: mark)
                 }
+                Button("分享书摘…", systemImage: "square.and.arrow.up") { shareMark(mark) }
+                Divider()
+                Button("复制原文", systemImage: "doc.on.doc") { model.copyText(mark.text) }
+                if let note = mark.note, !note.isEmpty {
+                    Button("复制想法", systemImage: "doc.on.doc") { model.copyText(note) }
+                    Button("复制原文 + 想法", systemImage: "doc.on.doc") { model.copyQuoteAndNote(mark) }
+                }
+                Menu("换个样子", systemImage: "paintpalette") {
+                    ForEach(MarkStyle.colours + MarkStyle.lines, id: \.self) { style in
+                        Button(style.name) { model.setStyle(style, of: mark) }
+                    }
+                }
+                if mark.note != nil {
+                    Button("仅清空想法（留划线）", systemImage: "delete.left") { model.setNote(nil, of: mark) }
+                }
+                Button("删除划线", systemImage: "trash", role: .destructive) { model.deleteMark(mark) }
             }
-            if mark.note != nil {
-                Button("仅清空想法（留划线）", systemImage: "delete.left") { model.setNote(nil, of: mark) }
-            }
-            Button("删除划线", systemImage: "trash", role: .destructive) { model.deleteMark(mark) }
         }
         .swipeActions {
-            Button("删除", role: .destructive) { model.deleteMark(mark) }
-                .tint(YYColor.swipeDanger)
+            if !selectingNotes {
+                Button("删除", role: .destructive) { model.deleteMark(mark) }
+                    .tint(YYColor.swipeDanger)
+            }
         }
     }
 

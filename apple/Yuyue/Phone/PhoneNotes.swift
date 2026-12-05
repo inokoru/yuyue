@@ -87,14 +87,15 @@ enum NoteAction {
     case open, share, write, copy, delete
 }
 
-/// Which highlights show: all, those with a thought, or one colour.
+/// Which highlights show: all, plain highlights only, those with a thought, or one colour.
 enum NoteFilter: Hashable {
-    case all, thoughts
+    case all, plain, thoughts
     case style(MarkStyle)
 
     func keeps(_ m: Mark) -> Bool {
         switch self {
         case .all: true
+        case .plain: m.note == nil
         case .thoughts: m.note != nil
         case .style(let s): m.style == s
         }
@@ -111,7 +112,7 @@ struct PhoneNotes: View {
     var placeTitleHidden: Bool = false
     var onPlaceTitleFrame: ((CGRect) -> Void)? = nil
 
-    enum Kind: String { case all, thoughts, words }
+    enum Kind: String { case all, plain, thoughts, words }
 
     @AppStorage("phone.notes.kind") private var kind = Kind.all
     @AppStorage("notes.byBook") private var byBook = false
@@ -123,6 +124,8 @@ struct PhoneNotes: View {
     @State private var writing: NoteItem?
     @State private var selecting = false
     @State private var selected: Set<String> = []
+    @State private var confirmingDelete = false
+    @State private var showingStylePicker = false
     @State private var openDrawerID: String?
     @State private var path = NavigationPath()
     /// Regular width (iPhone Duo open, iPad): the list on the left, a book's notes on the right.
@@ -132,7 +135,13 @@ struct PhoneNotes: View {
     @State private var chosen: String?
     private var tint: YYTint { YYTint.all.first { $0.id == tintID } ?? .byDefault }
 
-    private var filter: NoteFilter { kind == .thoughts ? .thoughts : .all }
+    private var filter: NoteFilter {
+        switch kind {
+        case .plain: .plain
+        case .thoughts: .thoughts
+        default: .all
+        }
+    }
 
     /// The books with what the filter keeps, nothing else.
     private var shown: [NotedBook] {
@@ -161,7 +170,7 @@ struct PhoneNotes: View {
                         }
                     }
                     .navigationDestination(for: String.self) { id in
-                        PhoneBookNotes(library: library, bookID: id, thoughtsOnly: kind == .thoughts)
+                        PhoneBookNotes(library: library, bookID: id, initialFilter: filter)
                     }
                 }
             } else if sizeClass == .regular, kind != .words, !notes.isEmpty {
@@ -176,7 +185,7 @@ struct PhoneNotes: View {
                 NavigationStack(path: $path) {
                     page(split: false)
                         .navigationDestination(for: String.self) { id in
-                            PhoneBookNotes(library: library, bookID: id, thoughtsOnly: kind == .thoughts)
+                            PhoneBookNotes(library: library, bookID: id, initialFilter: filter)
                         }
                 }
             }
@@ -193,6 +202,25 @@ struct PhoneNotes: View {
             stopSelecting()
         }
         .noteSheets(library: library, sharing: $sharing, writing: $writing)
+        .alert(
+            picked.count == 1
+                ? String(localized: "删除这条标注？")
+                : String(localized: "删除选中的 \(picked.count) 条标注？"),
+            isPresented: $confirmingDelete
+        ) {
+            Button("取消", role: .cancel) {}
+            Button(String(localized: "删除 (\(picked.count))"), role: .destructive) {
+                removeMarks(picked.map { ($0.noted.id, $0.mark) })
+                stopSelecting()
+            }
+        } message: {
+            let thoughts = picked.filter { $0.mark.note != nil }.count
+            if thoughts > 0 {
+                Text("其中包含 \(thoughts) 条想法，删除后短时间内可撤销。")
+            } else {
+                Text("删除后短时间内可撤销。")
+            }
+        }
         .sheet(item: $reviewing, onDismiss: load) { review in
             MacReviewSheet(review: review, library: library) { item in
                 reviewing = nil
@@ -330,7 +358,7 @@ struct PhoneNotes: View {
     /// `inPane`: iPhone Duo's right pane, under the list's own title.
     @ViewBuilder private func detailColumn(inPane: Bool) -> some View {
         if let id = chosenID {
-            PhoneBookNotes(library: library, bookID: id, thoughtsOnly: kind == .thoughts, titled: !inPane)
+            PhoneBookNotes(library: library, bookID: id, initialFilter: filter, titled: !inPane)
                 .id(id)
         } else {
             empty
@@ -354,6 +382,7 @@ struct PhoneNotes: View {
         HStack(spacing: 10) {
             Picker("看什么", selection: $kind) {
                 Text("全部").tag(Kind.all)
+                Text("仅划线").tag(Kind.plain)
                 Text("想法").tag(Kind.thoughts)
                 Text("生词").tag(Kind.words)
             }
@@ -397,12 +426,29 @@ struct PhoneNotes: View {
                         .padding(.horizontal, 20)
                 }
                 ForEach(days) { day in
+                    let dayIDs = day.items.map(\.id)
+                    let dayAllSelected = !dayIDs.isEmpty && dayIDs.allSatisfy { selected.contains($0) }
                     LazyVStack(alignment: .leading, spacing: 10) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text(Notes.dayName(day.id)).font(.yy(size: 15, weight: .semibold)).foregroundStyle(YYColor.t1)
                             Text(Notes.monthDay(day.id)).font(.yy(size: 12)).foregroundStyle(YYColor.t3)
                             Spacer()
-                            Text("\(day.items.count) 条").font(.yy(size: 12)).monospacedDigit().foregroundStyle(YYColor.t3)
+                            if selecting {
+                                Button(dayAllSelected ? String(localized: "取消本组") : String(localized: "选本组 (\(dayIDs.count))")) {
+                                    withAnimation(YYMotion.quick) {
+                                        if dayAllSelected {
+                                            for id in dayIDs { selected.remove(id) }
+                                        } else {
+                                            for id in dayIDs { selected.insert(id) }
+                                        }
+                                    }
+                                }
+                                .font(.yy(size: 12, weight: .medium))
+                                .foregroundStyle(tint.accent)
+                                .buttonStyle(.plain)
+                            } else {
+                                Text("\(day.items.count) 条").font(.yy(size: 12)).monospacedDigit().foregroundStyle(YYColor.t3)
+                            }
                         }
                         .padding(.horizontal, 24)
                         ForEach(day.items) { item in
@@ -426,6 +472,12 @@ struct PhoneNotes: View {
                                 onToggleSelect: {
                                     withAnimation(YYMotion.quick) {
                                         if selected.contains(item.id) { selected.remove(item.id) } else { selected.insert(item.id) }
+                                    }
+                                },
+                                onStartSelect: {
+                                    withAnimation(YYMotion.layout) {
+                                        selecting = true
+                                        selected.insert(item.id)
                                     }
                                 },
                                 act: { act($0, item) }
@@ -505,7 +557,9 @@ struct PhoneNotes: View {
     }
 
     private var selectionBar: some View {
+        let allItems = days.flatMap(\.items)
         let items = picked
+        let allSelected = !allItems.isEmpty && items.count == allItems.count
         let text = items.map { item in
             String(localized: "“\(item.mark.text)”") + (item.mark.note.map { "\n\($0)" } ?? "") + "\n" + String(localized: "——《\(item.noted.book.title)》")
         }
@@ -517,19 +571,35 @@ struct PhoneNotes: View {
                 .animation(YYMotion.quick, value: items.count)
                 .padding(.top, 8)
             HStack(spacing: 0) {
-                ShareLink(item: text) { barLabel(String(localized: "分享"), "square.and.arrow.up") }
+                Button {
+                    withAnimation(YYMotion.quick) {
+                        if allSelected { selected = [] } else { selected = Set(allItems.map(\.id)) }
+                    }
+                } label: { barLabel(allSelected ? String(localized: "全不选") : String(localized: "全选"), allSelected ? "checkmark.circle.fill" : "checkmark.circle") }
+                Button {
+                    showingStylePicker = true
+                } label: { barLabel(String(localized: "改样式"), "paintpalette") }
                     .disabled(items.isEmpty)
+                    .popover(isPresented: $showingStylePicker, arrowEdge: .bottom) {
+                        BatchMarkStylePicker { style in
+                            showingStylePicker = false
+                            library.setMarksStyle(items.map { ($0.noted.id, $0.mark) }, style: style)
+                            stopSelecting()
+                        }
+                        .presentationCompactAdaptation(.popover)
+                    }
                 ShareLink(item: TextFile(text: NotedBook.markdown(grouped(items), title: String(localized: "语阅笔记")), name: String(localized: "语阅笔记.md")),
                           preview: SharePreview(String(localized: "选中的笔记"))) { barLabel(String(localized: "导出"), "doc.text") }
                     .disabled(items.isEmpty)
+                ShareLink(item: text) { barLabel(String(localized: "分享"), "square.and.arrow.up") }
+                    .disabled(items.isEmpty)
                 Button {
-                    removeMarks(items.map { ($0.noted.id, $0.mark) })
-                    stopSelecting()
+                    confirmingDelete = true
                 } label: { barLabel(String(localized: "删除"), "trash", danger: true) }
                 .disabled(items.isEmpty)
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 8)
         }
         .background(.bar)
         .transition(YYMotion.reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity))
@@ -594,9 +664,23 @@ struct PhoneNotes: View {
 
     private var empty: some View {
         ContentUnavailableView {
-            Label(kind == .thoughts ? String(localized: "还没有想法") : String(localized: "还没有笔记"), systemImage: kind == .thoughts ? "pencil.line" : "quote.opening")
+            switch kind {
+            case .thoughts:
+                Label(String(localized: "还没有想法"), systemImage: "pencil.line")
+            case .plain:
+                Label(String(localized: "没有仅划线的标注"), systemImage: "quote.opening")
+            case .all, .words:
+                Label(String(localized: "还没有笔记"), systemImage: "quote.opening")
+            }
         } description: {
-            Text(kind == .thoughts ? String(localized: "划线后点“写想法”，想到的就记在这里") : String(localized: "读书时选中文字点“划线”；所有书的划线和想法都会在这里"))
+            switch kind {
+            case .thoughts:
+                Text(String(localized: "划线后点“写想法”，想到的就记在这里"))
+            case .plain:
+                Text(String(localized: "当前所有划线都带有想法，或尚未划线"))
+            case .all, .words:
+                Text(String(localized: "读书时选中文字点“划线”；所有书的划线和想法都会在这里"))
+            }
         }
     }
 }
@@ -624,41 +708,73 @@ private struct BookNotesTitle: ViewModifier {
 struct PhoneBookNotes: View {
     let library: Library
     let bookID: String
-    let thoughtsOnly: Bool
+    var initialFilter: NoteFilter = .all
     /// false in iPhone Duo's right pane, where the notes list's title stays.
     var titled = true
     @State private var noted: NotedBook?
     @State private var only: NoteFilter = .all
+    @State private var initializedFilter = false
     @State private var reviewing: Review?
     @State private var sharing: QuoteShare?
     @State private var writing: NoteItem?
+    @State private var selecting = false
+    @State private var selected: Set<String> = []
+    @State private var confirmingDelete = false
+    @State private var showingStylePicker = false
     @State private var openDrawerID: String?
     @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
     private var tint: YYTint { YYTint.all.first { $0.id == tintID } ?? .byDefault }
 
+    private var visibleMarks: [Mark] {
+        guard let noted else { return [] }
+        return noted.marks.filter(only.keeps)
+    }
+
+    private var pickedMarks: [Mark] {
+        visibleMarks.filter { selected.contains($0.id) }
+    }
+
     var body: some View {
         Group {
             if let noted {
-                let marks = noted.marks.filter { (!thoughtsOnly || $0.note != nil) && only.keeps($0) }
+                let marks = visibleMarks
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 20) {
                         VStack(alignment: .leading, spacing: 14) {
                             header(noted).padding(.horizontal, 20)
-                            actions(noted).padding(.horizontal, 20)
-                            chips(noted.marks.filter { !thoughtsOnly || $0.note != nil })
+                            if !selecting { actions(noted).padding(.horizontal, 20) }
+                            chips(noted.marks)
                         }
-                        ForEach(noted.chapters(marks), id: \.0) { title, marks in
+                        ForEach(noted.chapters(marks), id: \.0) { title, chMarks in
+                            let chIDs = chMarks.map(\.id)
+                            let chAllSelected = !chIDs.isEmpty && chIDs.allSatisfy { selected.contains($0) }
                             LazyVStack(alignment: .leading, spacing: 10) {
                                 HStack {
                                     Text(title).font(.yy(size: 14, weight: .semibold)).foregroundStyle(YYColor.t1).lineLimit(1)
                                     Spacer()
-                                    Text("\(marks.count) 条").font(.yy(size: 12)).monospacedDigit().foregroundStyle(YYColor.t3)
+                                    if selecting {
+                                        Button(chAllSelected ? String(localized: "取消本组") : String(localized: "选本组 (\(chIDs.count))")) {
+                                            withAnimation(YYMotion.quick) {
+                                                if chAllSelected {
+                                                    for id in chIDs { selected.remove(id) }
+                                                } else {
+                                                    for id in chIDs { selected.insert(id) }
+                                                }
+                                            }
+                                        }
+                                        .font(.yy(size: 12, weight: .medium))
+                                        .foregroundStyle(tint.accent)
+                                        .buttonStyle(.plain)
+                                    } else {
+                                        Text("\(chMarks.count) 条").font(.yy(size: 12)).monospacedDigit().foregroundStyle(YYColor.t3)
+                                    }
                                 }
                                 .padding(.horizontal, 24)
-                                ForEach(marks, id: \.id) { mark in
+                                ForEach(chMarks, id: \.id) { mark in
                                     NoteRow(
                                         mark: mark,
-                                        selecting: false,
+                                        selecting: selecting,
+                                        selected: selected.contains(mark.id),
                                         open: openDrawerID == mark.id,
                                         onOpenChange: { isOpen in
                                             if isOpen {
@@ -670,6 +786,17 @@ struct PhoneBookNotes: View {
                                         onDragBegan: {
                                             if openDrawerID != nil, openDrawerID != mark.id {
                                                 openDrawerID = nil
+                                            }
+                                        },
+                                        onToggleSelect: {
+                                            withAnimation(YYMotion.quick) {
+                                                if selected.contains(mark.id) { selected.remove(mark.id) } else { selected.insert(mark.id) }
+                                            }
+                                        },
+                                        onStartSelect: {
+                                            withAnimation(YYMotion.layout) {
+                                                selecting = true
+                                                selected.insert(mark.id)
                                             }
                                         },
                                         act: { act($0, NoteItem(noted: noted, mark: mark)) }
@@ -690,19 +817,34 @@ struct PhoneBookNotes: View {
                 // A deleted highlight closes up, as the other two lists do.
                 .animation(YYMotion.layout, value: marks.map(\.id))
                 .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu("更多", systemImage: "ellipsis") {
-                            Button("打开书", systemImage: "book") { library.open(noted.book, nil) }
-                            Button("回顾", systemImage: "arrow.trianglehead.2.clockwise") {
-                                reviewing = Review(core: library.core, book: noted.book)
+                    if selecting {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { stopSelecting() }
+                        }
+                    } else {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button("选择", systemImage: "checkmark.circle") {
+                                withAnimation(YYMotion.layout) { selecting = true }
                             }
-                            NoteExportMenu(sender: library.noteSender,
-                                           markdown: NotedBook.markdown([noted], title: String(localized: "《\(noted.book.title)》的笔记")),
-                                           name: String(localized: "\(noted.book.title) 笔记.md"), books: { [noted.export] }, book: noted.book) {
-                                Label("导出", systemImage: "square.and.arrow.up")
+                        }
+                        ToolbarItem(placement: .primaryAction) {
+                            Menu("更多", systemImage: "ellipsis") {
+                                Button("打开书", systemImage: "book") { library.open(noted.book, nil) }
+                                Button("回顾", systemImage: "arrow.trianglehead.2.clockwise") {
+                                    reviewing = Review(core: library.core, book: noted.book)
+                                }
+                                NoteExportMenu(sender: library.noteSender,
+                                               markdown: NotedBook.markdown([noted], title: String(localized: "《\(noted.book.title)》的笔记")),
+                                               name: String(localized: "\(noted.book.title) 笔记.md"), books: { [noted.export] }, book: noted.book) {
+                                    Label("导出", systemImage: "square.and.arrow.up")
+                                }
                             }
                         }
                     }
+                }
+                .toolbar(selecting ? .hidden : .automatic, for: .tabBar)
+                .safeAreaInset(edge: .bottom) {
+                    if selecting { bookSelectionBar(noted) }
                 }
             } else {
                 ContentUnavailableView("这本书没有笔记了", systemImage: "quote.opening")
@@ -710,10 +852,38 @@ struct PhoneBookNotes: View {
         }
         .background(YYColor.bg)
         .modifier(BookNotesTitle(title: noted?.book.title ?? "", on: titled))
-        .task { load() }
-        .onChange(of: only) { openDrawerID = nil }
+        .task {
+            if !initializedFilter {
+                only = initialFilter
+                initializedFilter = true
+            }
+            load()
+        }
+        .onChange(of: only) { openDrawerID = nil; stopSelecting() }
         .onReceive(NotificationCenter.default.publisher(for: .notesChanged)) { _ in load() }
         .noteSheets(library: library, sharing: $sharing, writing: $writing)
+        .alert(
+            pickedMarks.count == 1
+                ? String(localized: "删除这条标注？")
+                : String(localized: "删除选中的 \(pickedMarks.count) 条标注？"),
+            isPresented: $confirmingDelete
+        ) {
+            Button("取消", role: .cancel) {}
+            Button(String(localized: "删除 (\(pickedMarks.count))"), role: .destructive) {
+                if let noted {
+                    let targets = pickedMarks.map { (noted.id, $0) }
+                    withAnimation(YYMotion.layout) { library.deleteMarks(targets) }
+                }
+                stopSelecting()
+            }
+        } message: {
+            let thoughts = pickedMarks.filter { $0.note != nil }.count
+            if thoughts > 0 {
+                Text("其中包含 \(thoughts) 条想法，删除后短时间内可撤销。")
+            } else {
+                Text("删除后短时间内可撤销。")
+            }
+        }
         .sheet(item: $reviewing) { review in
             MacReviewSheet(review: review, library: library) { item in
                 reviewing = nil
@@ -726,6 +896,74 @@ struct PhoneBookNotes: View {
 
     private func load() {
         noted = NotedBook.load(library, only: [bookID]).first
+        if let noted {
+            let liveIDs = Set(noted.marks.map(\.id))
+            selected = selected.intersection(liveIDs)
+        } else {
+            stopSelecting()
+        }
+    }
+
+    private func stopSelecting() {
+        withAnimation(YYMotion.layout) {
+            selecting = false
+            selected = []
+        }
+    }
+
+    private func bookSelectionBar(_ noted: NotedBook) -> some View {
+        let items = pickedMarks
+        let allIDs = visibleMarks.map(\.id)
+        let allSelected = !allIDs.isEmpty && items.count == allIDs.count
+        let subset = NotedBook(book: noted.book, detail: noted.detail, marks: items)
+        return VStack(spacing: 0) {
+            Text(items.isEmpty ? String(localized: "点笔记来选") : String(localized: "选了 \(items.count) 条"))
+                .font(.footnote).foregroundStyle(YYColor.t2)
+                .contentTransition(.numericText())
+                .animation(YYMotion.quick, value: items.count)
+                .padding(.top, 8)
+            HStack(spacing: 0) {
+                Button {
+                    withAnimation(YYMotion.quick) {
+                        if allSelected { selected = [] } else { selected = Set(allIDs) }
+                    }
+                } label: { bookBarLabel(allSelected ? String(localized: "全不选") : String(localized: "全选"), allSelected ? "checkmark.circle.fill" : "checkmark.circle") }
+                Button {
+                    showingStylePicker = true
+                } label: { bookBarLabel(String(localized: "改样式"), "paintpalette") }
+                    .disabled(items.isEmpty)
+                    .popover(isPresented: $showingStylePicker, arrowEdge: .bottom) {
+                        BatchMarkStylePicker { style in
+                            showingStylePicker = false
+                            library.setMarksStyle(items.map { (noted.id, $0) }, style: style)
+                            stopSelecting()
+                        }
+                        .presentationCompactAdaptation(.popover)
+                    }
+                ShareLink(item: TextFile(text: NotedBook.markdown([subset], title: String(localized: "《\(noted.book.title)》的笔记")), name: String(localized: "\(noted.book.title) 笔记.md")),
+                          preview: SharePreview(String(localized: "选中的笔记"))) { bookBarLabel(String(localized: "导出"), "doc.text") }
+                    .disabled(items.isEmpty)
+                Button {
+                    confirmingDelete = true
+                } label: { bookBarLabel(String(localized: "删除"), "trash", danger: true) }
+                .disabled(items.isEmpty)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 8)
+        }
+        .background(.bar)
+        .transition(YYMotion.reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private func bookBarLabel(_ title: String, _ symbol: String, danger: Bool = false) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: symbol).font(.yy(size: 17))
+            Text(title).font(.caption2)
+        }
+        .foregroundStyle(danger ? YYColor.danger : YYColor.t1)
+        .frame(maxWidth: .infinity)
+        .frame(height: 54)
+        .contentShape(.rect)
     }
 
     private func header(_ n: NotedBook) -> some View {
@@ -769,6 +1007,8 @@ struct PhoneBookNotes: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 chip(.all, String(localized: "全部 \(marks.count)"))
+                chip(.plain, String(localized: "仅划线 \(marks.count { $0.note == nil })"))
+                chip(.thoughts, String(localized: "有想法 \(marks.count { $0.note != nil })"))
                 ForEach(MarkStyle.colours + MarkStyle.lines, id: \.self) { style in
                     let n = marks.count { $0.style == style }
                     if n > 0 { chip(.style(style), "\(n)", dot: style) }
@@ -831,6 +1071,7 @@ struct NoteRow<Footer: View>: View {
     let onOpenChange: (Bool) -> Void
     var onDragBegan: (() -> Void)? = nil
     var onToggleSelect: (() -> Void)? = nil
+    var onStartSelect: (() -> Void)? = nil
     let act: (NoteAction) -> Void
     @ViewBuilder let footer: Footer
 
@@ -976,6 +1217,9 @@ struct NoteRow<Footer: View>: View {
     @ViewBuilder
     private var noteMenuItems: some View {
         Button("回到书里这一页", systemImage: "book") { act(.open) }
+        if let onStartSelect {
+            Button("多选…", systemImage: "checkmark.circle") { onStartSelect() }
+        }
         Button(mark.note == nil ? String(localized: "写想法") : String(localized: "改想法"), systemImage: "pencil") { act(.write) }
         Button("复制", systemImage: "doc.on.doc") { act(.copy) }
         Button("分享书摘…", systemImage: "square.and.arrow.up") { act(.share) }

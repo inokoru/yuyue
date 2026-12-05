@@ -27,7 +27,7 @@ pub enum MarkStyle {
 }
 
 impl MarkStyle {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             MarkStyle::Yellow => "yellow",
             MarkStyle::Blue => "blue",
@@ -38,7 +38,7 @@ impl MarkStyle {
         }
     }
 
-    fn from_name(s: &str) -> MarkStyle {
+    pub(crate) fn from_name(s: &str) -> MarkStyle {
         match s {
             "blue" => MarkStyle::Blue,
             "pink" => MarkStyle::Pink,
@@ -55,6 +55,13 @@ impl MarkStyle {
 pub struct TextPoint {
     pub sentence: u32,
     pub offset: u32,
+}
+
+/// Identifies one highlight by its book ID and mark ID, for atomic batch operations.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct MarkRef {
+    pub book: String,
+    pub id: String,
 }
 
 /// 划线, with the thought written on it if any (想法).
@@ -145,7 +152,7 @@ fn point(v: Option<&Value>) -> Option<TextPoint> {
     Some(TextPoint { sentence: v.get("s")?.as_u64()? as u32, offset: v.get("o")?.as_u64()? as u32 })
 }
 
-fn live(f: &BTreeMap<String, Value>) -> bool {
+pub(crate) fn live(f: &BTreeMap<String, Value>) -> bool {
     f.get("deleted") != Some(&json!(true))
 }
 
@@ -160,7 +167,7 @@ fn normalize_note_newlines(raw: &str) -> String {
     raw.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-fn mark_from(id: &str, f: &BTreeMap<String, Value>) -> Option<Mark> {
+pub(crate) fn mark_from(id: &str, f: &BTreeMap<String, Value>) -> Option<Mark> {
     Some(Mark {
         id: id.to_string(),
         section: f.get("section")?.as_u64()? as u32,
@@ -242,7 +249,13 @@ impl YuyueCore {
     pub fn set_mark_style(&self, book: String, id: String, style: MarkStyle) -> Result<()> {
         self.book_dir(&book)?;
         check_id(&id)?;
-        lock(&self.store).set(&format!("mark/{book}/{id}"), "style", json!(style.name()))
+        let mut store = lock(&self.store);
+        let was_ready = store.mark_index_is_ready()?;
+        store.set(&format!("mark/{book}/{id}"), "style", json!(style.name()))?;
+        if was_ready {
+            crate::mark_index::update_mark_style_ready(&mut store, &book, &id, style)?;
+        }
+        Ok(())
     }
 
     /// 想法: the thought on a highlight; empty takes it off and leaves the highlight.
@@ -250,7 +263,13 @@ impl YuyueCore {
         self.book_dir(&book)?;
         check_id(&id)?;
         let note = clean_note(note);
-        lock(&self.store).set(&format!("mark/{book}/{id}"), "note", note.map_or(Value::Null, |n| json!(n)))
+        let mut store = lock(&self.store);
+        let was_ready = store.mark_index_is_ready()?;
+        store.set(&format!("mark/{book}/{id}"), "note", note.as_ref().map_or(Value::Null, |n| json!(n)))?;
+        if was_ready {
+            crate::mark_index::update_mark_note_ready(&mut store, &book, &id, note.as_deref())?;
+        }
+        Ok(())
     }
 
     /// Moves a highlight's ends and updates its quoted words, keeping style and thought intact.
@@ -262,22 +281,95 @@ impl YuyueCore {
         if start == end || clean.is_empty() {
             return Err(CoreError::Invalid { detail: crate::i18n::tr("没有选中文字", "Nothing is selected") });
         }
-        lock(&self.store).set_fields(
-            &format!("mark/{book}/{id}"),
+        let entity = format!("mark/{book}/{id}");
+        let section = lock(&self.store).get(&entity, "section")?.and_then(|v| v.as_u64()).map(|s| s as u32);
+        let chapter_title = section.and_then(|sec| self.resolve_mark_chapter_title(&book, sec, start.sentence));
+        let mut store = lock(&self.store);
+        let was_ready = store.mark_index_is_ready()?;
+        store.set_fields(
+            &entity,
             &[
                 ("start", json!({ "s": start.sentence, "o": start.offset })),
                 ("end", json!({ "s": end.sentence, "o": end.offset })),
                 ("text", json!(clean)),
             ],
-        )
+        )?;
+        if was_ready {
+            crate::mark_index::update_mark_range_ready(
+                &mut store,
+                &book,
+                &id,
+                start,
+                end,
+                clean,
+                chapter_title.as_deref(),
+            )?;
+        }
+        Ok(())
     }
 
     pub fn delete_mark(&self, book: String, id: String) -> Result<()> {
-        self.set_deleted("mark", &book, &id, true)
+        self.book_dir(&book)?;
+        check_id(&id)?;
+        let mut store = lock(&self.store);
+        let was_ready = store.mark_index_is_ready()?;
+        store.set(&format!("mark/{book}/{id}"), "deleted", json!(true))?;
+        if was_ready {
+            crate::mark_index::delete_mark_row_ready(&mut store, &book, &id)?;
+        }
+        Ok(())
     }
 
     pub fn restore_mark(&self, book: String, id: String) -> Result<()> {
         self.set_deleted("mark", &book, &id, false)
+    }
+
+    /// Soft-deletes multiple highlights in one atomic SQLite transaction (and removes them
+    /// from the local `mark_index` immediately when the index is warm).
+    pub fn delete_marks(&self, refs: Vec<MarkRef>) -> Result<u32> {
+        let unique = self.validate_mark_refs(refs)?;
+        if unique.is_empty() {
+            return Ok(0);
+        }
+        let entities: Vec<String> = unique.iter().map(|r| format!("mark/{}/{}", r.book, r.id)).collect();
+        let writes: Vec<(&str, &str, Value)> = entities.iter().map(|e| (e.as_str(), "deleted", json!(true))).collect();
+        let mut store = lock(&self.store);
+        let was_ready = store.mark_index_is_ready()?;
+        store.set_many(&writes)?;
+        if was_ready {
+            crate::mark_index::delete_mark_rows_ready(&mut store, &unique)?;
+        }
+        Ok(unique.len().min(u32::MAX as usize) as u32)
+    }
+
+    /// Restores multiple soft-deleted highlights in one atomic SQLite transaction (for batch Undo).
+    pub fn restore_marks(&self, refs: Vec<MarkRef>) -> Result<u32> {
+        let unique = self.validate_mark_refs(refs)?;
+        if unique.is_empty() {
+            return Ok(0);
+        }
+        let entities: Vec<String> = unique.iter().map(|r| format!("mark/{}/{}", r.book, r.id)).collect();
+        let writes: Vec<(&str, &str, Value)> = entities.iter().map(|e| (e.as_str(), "deleted", json!(false))).collect();
+        lock(&self.store).set_many(&writes)?;
+        Ok(unique.len().min(u32::MAX as usize) as u32)
+    }
+
+    /// Changes the highlight style of multiple highlights in one atomic SQLite transaction.
+    pub fn set_marks_style(&self, refs: Vec<MarkRef>, style: MarkStyle) -> Result<u32> {
+        let unique = self.validate_mark_refs(refs)?;
+        if unique.is_empty() {
+            return Ok(0);
+        }
+        let style_name = style.name();
+        let entities: Vec<String> = unique.iter().map(|r| format!("mark/{}/{}", r.book, r.id)).collect();
+        let writes: Vec<(&str, &str, Value)> = entities.iter().map(|e| (e.as_str(), "style", json!(style_name))).collect();
+        let mut store = lock(&self.store);
+        let was_ready = store.mark_index_is_ready()?;
+        store.set_many(&writes)?;
+        if was_ready {
+            crate::mark_index::update_marks_style_ready(&mut store, &unique, style)?;
+        }
+        Ok(unique.len().min(u32::MAX as usize) as u32)
     }
 
     /// 今天回顾: up to `count` highlights for today, never-seen ones first (oldest first), then
@@ -550,14 +642,50 @@ impl YuyueCore {
         if heard {
             fields.push(("heard", json!(true)));
         }
-        lock(&self.store).set_fields(&format!("mark/{book}/{id}"), &fields)?;
-        Ok(Mark { id, section, start, end, text, style, note, at, heard })
+        let manifest = self.manifest(&book).ok();
+        let rules = self.rules_for(&book, false).ok();
+        let mark = Mark { id: id.clone(), section, start, end, text, style, note, at, heard };
+        let mut store = lock(&self.store);
+        let was_ready = store.mark_index_is_ready()?;
+        store.set_fields(&format!("mark/{book}/{id}"), &fields)?;
+        if was_ready {
+            let book_fields = store.fields(&format!("book/{book}"))?;
+            if !book_fields.is_empty() && live(&book_fields) {
+                let record = crate::tracking::is_record(&book_fields);
+                let eff_manifest = if record { None } else { manifest.as_deref() };
+                let (book_title, book_authors) = crate::mark_index::resolve_book_meta(&book_fields, eff_manifest);
+                let chapter_title = eff_manifest
+                    .and_then(|m| crate::mark_index::chapter_title_for(m, section, start.sentence, rules.as_ref()));
+                crate::mark_index::upsert_mark_row_ready(
+                    &mut store,
+                    &book,
+                    &book_title,
+                    &book_authors,
+                    chapter_title.as_deref(),
+                    &mark,
+                )?;
+            }
+        }
+        Ok(mark)
     }
 
     fn set_deleted(&self, kind: &str, book: &str, id: &str, deleted: bool) -> Result<()> {
         self.book_dir(book)?;
         check_id(id)?;
         lock(&self.store).set(&format!("{kind}/{book}/{id}"), "deleted", json!(deleted))
+    }
+
+    fn validate_mark_refs(&self, refs: Vec<MarkRef>) -> Result<Vec<MarkRef>> {
+        let mut seen = HashSet::with_capacity(refs.len());
+        let mut unique = Vec::with_capacity(refs.len());
+        for item in refs {
+            self.book_dir(&item.book)?;
+            check_id(&item.id)?;
+            if seen.insert((item.book.clone(), item.id.clone())) {
+                unique.push(item);
+            }
+        }
+        Ok(unique)
     }
 }
 

@@ -242,6 +242,9 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         if (_activeSection == "podcasts" && !ctrl && !alt && _podcastBuilder.HandleKeyDown(key))
             return true;
 
+        if (_activeSection == "notes" && HandleNotesKeyDown(key, ctrl, shift, alt))
+            return true;
+
         if (ctrl && !alt)
         {
             if (key == VirtualKey.E)
@@ -637,6 +640,10 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         {
             _podcastCustomDock = null;
             UpdateGlobalNowPlayingDock();
+        }
+        if (_activeSection != "notes")
+        {
+            ClearNotesSelection(rerender: false);
         }
 
         _selectionVisualUpdaters.Clear();

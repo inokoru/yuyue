@@ -1,6 +1,7 @@
 package app.yuyue.reader
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -414,82 +415,306 @@ private fun Bookmarks(model: ReaderModel, dismiss: () -> Unit) {
 @Composable
 private fun Marks(model: ReaderModel, edit: (Mark, Boolean) -> Unit, share: (Mark) -> Unit, dismiss: () -> Unit) {
     if (model.marks.isEmpty()) return Empty(t("还没有划线"), t("长按选中文字，点一个颜色就划上"))
+    var filter by remember { mutableStateOf("all") }
+    var selecting by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var styleMenu by remember { mutableStateOf(false) }
     var expandedIds by remember { mutableStateOf(setOf<String>()) }
-    LazyColumn(Modifier.padding(horizontal = YY.s(14)).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(YY.s(8))) {
-        itemsIndexed(model.marks, key = { _, m -> m.id }) { _, m ->
-            Column(
-                Modifier.fillMaxWidth().background(YY.c.card, RoundedCornerShape(YY.s(12))).clickable { model.jump(m.section.toInt(), m.start.sentence.toInt()); dismiss() }
-                    .padding(YY.s(12)),
-                verticalArrangement = Arrangement.spacedBy(YY.s(5)),
+
+    fun stopSelecting() { selecting = false; selected = emptySet() }
+    fun toggleId(id: String) {
+        selecting = true
+        selected = if (id in selected) selected - id else selected + id
+    }
+
+    val shown = when (filter) {
+        "plain" -> model.marks.filter { it.note.isNullOrBlank() }
+        "thoughts" -> model.marks.filter { !it.note.isNullOrBlank() }
+        else -> model.marks
+    }
+    val picked = shown.filter { it.id in selected }
+    val allSelected = shown.isNotEmpty() && picked.size == shown.size
+
+    androidx.compose.runtime.LaunchedEffect(filter) { stopSelecting() }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = YY.s(14), vertical = YY.s(6)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(YY.s(6)),
+        ) {
+            if (selecting) {
+                Text(
+                    if (picked.isEmpty()) t("点选要处理的标注") else t("已选 %lld 条", picked.size),
+                    style = YY.font(12f, FontWeight.SemiBold, tnum = true),
+                    color = YY.c.t1,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    t("完成"),
+                    style = YY.font(12f, FontWeight.SemiBold),
+                    color = YY.tint.accent,
+                    modifier = Modifier.clip(CircleShape).clickable { stopSelecting() }.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            } else {
+                for ((key, title) in listOf("all" to t("全部"), "plain" to t("仅划线"), "thoughts" to t("想法"))) {
+                    val on = filter == key
+                    Text(
+                        title,
+                        style = YY.font(11f, if (on) FontWeight.SemiBold else FontWeight.Normal),
+                        color = if (on) YY.tint.accent else YY.c.t2,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (on) YY.tint.black else YY.c.pill, CircleShape)
+                            .border(0.5.dp, if (on) YY.tint.edge else YY.c.pillLine, CircleShape)
+                            .clickable { filter = key }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (shown.isNotEmpty()) {
+                    Text(
+                        t("选择"),
+                        style = YY.font(11.5f, FontWeight.Medium),
+                        color = YY.tint.accent,
+                        modifier = Modifier.clip(CircleShape).clickable { selecting = true }.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+            }
+        }
+
+        if (shown.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Empty(
+                    if (filter == "plain") t("没有仅划线的标注") else t("还没有想法"),
+                    if (filter == "plain") t("当前这本书里的划线都带有想法") else t("划线后点“写想法”，想到的就记在这里"),
+                )
+            }
+        } else {
+            LazyColumn(
+                Modifier.weight(1f).padding(horizontal = YY.s(14)).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(YY.s(8)),
             ) {
-                Text(m.text, style = YY.font(12.5f, family = YY.serif), color = YY.c.t1)
-                m.note?.takeIf { it.isNotBlank() }?.let { note ->
-                    val normalizedNote = app.yuyue.notes.NoteMarkdown.normalizeNewlines(note)
-                    val longNote = normalizedNote.length > 120 || normalizedNote.count { it == '\n' } >= 3
-                    val expanded = m.id in expandedIds
+                itemsIndexed(shown, key = { _, m -> m.id }) { _, m ->
+                    val isSelected = selecting && m.id in selected
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(YY.s(8)),
-                        modifier = Modifier.height(IntrinsicSize.Min).clickable { edit(m, false) }.padding(vertical = 2.dp),
-                    ) {
-                        Box(Modifier.width(1.5.dp).fillMaxHeight().background(YY.tint.accent))
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
-                            SelectionContainer {
-                                app.yuyue.notes.NoteRichText(
-                                    text = normalizedNote,
-                                    fontSize = 12f,
-                                    color = YY.c.t1.copy(alpha = 0.92f),
-                                    clamped = longNote && !expanded,
-                                )
+                        Modifier
+                            .fillMaxWidth()
+                            .background(YY.c.card, RoundedCornerShape(YY.s(12)))
+                            .border(
+                                if (isSelected) 1.dp else 0.5.dp,
+                                if (isSelected) YY.tint.accent else YY.c.line,
+                                RoundedCornerShape(YY.s(12)),
+                            )
+                            .clip(RoundedCornerShape(YY.s(12)))
+                            .clickable {
+                                if (selecting) toggleId(m.id)
+                                else { model.jump(m.section.toInt(), m.start.sentence.toInt()); dismiss() }
                             }
-                            if (longNote) {
+                            .padding(YY.s(12)),
+                        horizontalArrangement = Arrangement.spacedBy(YY.s(10)),
+                    ) {
+                        if (selecting) {
+                            Icon(
+                                if (isSelected) Icons.checkCircleFill else Icons.circle,
+                                if (isSelected) t("已选") else t("未选"),
+                                tint = if (isSelected) YY.tint.accent else YY.c.t3,
+                                modifier = Modifier.padding(top = 2.dp).size(20.dp),
+                            )
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YY.s(5))) {
+                            Text(m.text, style = YY.font(12.5f, family = YY.serif), color = YY.c.t1)
+                            m.note?.takeIf { it.isNotBlank() }?.let { note ->
+                                val normalizedNote = app.yuyue.notes.NoteMarkdown.normalizeNewlines(note)
+                                val longNote = normalizedNote.length > 120 || normalizedNote.count { it == '\n' } >= 3
+                                val expanded = m.id in expandedIds
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(YY.s(8)),
+                                    modifier = Modifier.height(IntrinsicSize.Min)
+                                        .then(if (!selecting) Modifier.clickable { edit(m, false) }.padding(vertical = 2.dp) else Modifier),
+                                ) {
+                                    Box(Modifier.width(1.5.dp).fillMaxHeight().background(YY.tint.accent))
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+                                        if (selecting) {
+                                            app.yuyue.notes.NoteRichText(
+                                                text = normalizedNote,
+                                                fontSize = 12f,
+                                                color = YY.c.t1.copy(alpha = 0.92f),
+                                                clamped = longNote && !expanded,
+                                            )
+                                        } else {
+                                            SelectionContainer {
+                                                app.yuyue.notes.NoteRichText(
+                                                    text = normalizedNote,
+                                                    fontSize = 12f,
+                                                    color = YY.c.t1.copy(alpha = 0.92f),
+                                                    clamped = longNote && !expanded,
+                                                )
+                                            }
+                                        }
+                                        if (longNote && !selecting) {
+                                            Text(
+                                                if (expanded) t("收起") else t("展开全文"),
+                                                style = YY.font(10.5f),
+                                                color = YY.tint.accent.copy(alpha = 0.8f),
+                                                modifier = Modifier.clickable {
+                                                    expandedIds = if (expanded) expandedIds - m.id else expandedIds + m.id
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(8))) {
                                 Text(
-                                    if (expanded) t("收起") else t("展开全文"),
-                                    style = YY.font(10.5f),
-                                    color = YY.tint.accent.copy(alpha = 0.8f),
-                                    modifier = Modifier.clickable {
-                                        expandedIds = if (expanded) expandedIds - m.id else expandedIds + m.id
+                                    model.place(m.section.toInt(), m.start.sentence.toInt()),
+                                    style = YY.font(10f, tnum = true),
+                                    color = YY.c.t3,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (!selecting) {
+                                    Text(
+                                        if (m.note == null) t("写想法") else t("改想法"),
+                                        style = YY.font(10f),
+                                        color = YY.tint.accent,
+                                        modifier = Modifier.clickable { edit(m, false) }.padding(horizontal = 4.dp, vertical = 2.dp),
+                                    )
+                                    Text(
+                                        t("删除"),
+                                        style = YY.font(10f),
+                                        color = YY.c.danger,
+                                        modifier = Modifier.clickable { model.deleteMark(m) }.padding(horizontal = 4.dp, vertical = 2.dp),
+                                    )
+                                    NoteActions(model, m, edit, share, dismiss, onStartSelect = { toggleId(m.id) })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (selecting) {
+            Column(Modifier.fillMaxWidth().background(YY.c.card)) {
+                HorizontalDivider(color = YY.c.line)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(
+                        Modifier.weight(1f).height(50.dp).clickable(enabled = shown.isNotEmpty()) {
+                            selected = if (allSelected) emptySet() else shown.map { it.id }.toSet()
+                        },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                    ) {
+                        Icon(if (allSelected) Icons.checkCircleFill else Icons.checkCircle, null, tint = YY.tint.accent, modifier = Modifier.size(18.dp))
+                        Text(if (allSelected) t("取消全选") else t("全选"), fontSize = 10.5.sp, color = YY.tint.accent)
+                    }
+                    Box(Modifier.weight(1f)) {
+                        val color = if (picked.isNotEmpty()) YY.c.t1 else YY.c.t3
+                        Column(
+                            Modifier.fillMaxWidth().height(50.dp).clickable(enabled = picked.isNotEmpty()) { styleMenu = true },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                        ) {
+                            Icon(Icons.palette, null, tint = color, modifier = Modifier.size(18.dp))
+                            Text(t("改样式"), fontSize = 10.5.sp, color = color)
+                        }
+                        DropdownMenu(styleMenu, { styleMenu = false }, containerColor = YY.c.card) {
+                            Text(
+                                t("批量更改划线样式"),
+                                style = YY.font(11.5f, FontWeight.SemiBold),
+                                color = YY.c.t2,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            )
+                            for ((style, label) in noteStyles) {
+                                DropdownMenuItem(
+                                    text = { Text(t(label), color = YY.c.t1) },
+                                    leadingIcon = {
+                                        if (style == MarkStyle.YELLOW || style == MarkStyle.BLUE || style == MarkStyle.PINK) {
+                                            Box(Modifier.size(13.dp).background(with(app.yuyue.notes.markStyles) {
+                                                when (style) {
+                                                    MarkStyle.YELLOW -> if (YY.dark) androidx.compose.ui.graphics.Color(0xFFDEC06B) else androidx.compose.ui.graphics.Color(0xFFF5D678)
+                                                    MarkStyle.BLUE -> if (YY.dark) androidx.compose.ui.graphics.Color(0xFF85B8D4) else androidx.compose.ui.graphics.Color(0xFFA6D4EE)
+                                                    else -> if (YY.dark) androidx.compose.ui.graphics.Color(0xFFD9948A) else androidx.compose.ui.graphics.Color(0xFFEEACA2)
+                                                }
+                                            }, CircleShape).border(0.5.dp, YY.c.line, CircleShape))
+                                        } else {
+                                            app.yuyue.notes.MarkLineGlyph(style = style, selected = false, width = 18.dp, height = 14.dp)
+                                        }
+                                    },
+                                    onClick = {
+                                        styleMenu = false
+                                        model.setMarksStyle(picked, style)
+                                        stopSelecting()
                                     },
                                 )
                             }
                         }
                     }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(8))) {
-                    Text(
-                        model.place(m.section.toInt(), m.start.sentence.toInt()),
-                        style = YY.font(10f, tnum = true),
-                        color = YY.c.t3,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        if (m.note == null) t("写想法") else t("改想法"),
-                        style = YY.font(10f),
-                        color = YY.tint.accent,
-                        modifier = Modifier.clickable { edit(m, false) }.padding(horizontal = 4.dp, vertical = 2.dp),
-                    )
-                    Text(
-                        t("删除"),
-                        style = YY.font(10f),
-                        color = YY.c.danger,
-                        modifier = Modifier.clickable { model.deleteMark(m) }.padding(horizontal = 4.dp, vertical = 2.dp),
-                    )
-                    NoteActions(model, m, edit, share, dismiss)
+                    Column(
+                        Modifier.weight(1f).height(50.dp).clickable(enabled = picked.isNotEmpty()) {
+                            val text = picked.joinToString("\n\n") { m ->
+                                m.note?.takeIf { it.isNotBlank() }?.let { "${m.text}\n\n$it" } ?: m.text
+                            }
+                            model.copyText(text)
+                            stopSelecting()
+                        },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                    ) {
+                        val color = if (picked.isNotEmpty()) YY.c.t1 else YY.c.t3
+                        Icon(Icons.copy, null, tint = color, modifier = Modifier.size(18.dp))
+                        Text(t("复制"), fontSize = 10.5.sp, color = color)
+                    }
+                    Column(
+                        Modifier.weight(1f).height(50.dp).clickable(enabled = picked.isNotEmpty()) { confirmDelete = true },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                    ) {
+                        val color = if (picked.isNotEmpty()) YY.c.danger else YY.c.t3
+                        Icon(Icons.delete, null, tint = color, modifier = Modifier.size(18.dp))
+                        Text(if (picked.isEmpty()) t("删除") else t("删除 (%lld)", picked.size), fontSize = 10.5.sp, color = color)
+                    }
                 }
             }
         }
     }
+
+    if (confirmDelete && picked.isNotEmpty()) {
+        app.yuyue.notes.BatchDeleteMarksDialog(
+            count = picked.size,
+            thoughtCount = picked.count { !it.note.isNullOrBlank() },
+            onDismiss = { confirmDelete = false },
+            onConfirm = {
+                confirmDelete = false
+                model.deleteMarks(picked)
+                stopSelecting()
+            },
+        )
+    }
 }
 
 @Composable
-private fun NoteActions(model: ReaderModel, mark: Mark, edit: (Mark, Boolean) -> Unit, share: (Mark) -> Unit, dismiss: () -> Unit) {
+private fun NoteActions(
+    model: ReaderModel,
+    mark: Mark,
+    edit: (Mark, Boolean) -> Unit,
+    share: (Mark) -> Unit,
+    dismiss: () -> Unit,
+    onStartSelect: () -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }) {
             Icon(Icons.more, t("更多"), tint = YY.c.t2, modifier = Modifier.size(18.dp))
         }
         DropdownMenu(expanded, { expanded = false }, containerColor = YY.c.card) {
+            DropdownMenuItem(
+                text = { Text(t("多选…")) },
+                onClick = { expanded = false; onStartSelect() },
+            )
             DropdownMenuItem(
                 text = { Text(t("专注写作室…")) },
                 onClick = { expanded = false; edit(mark, true) },
