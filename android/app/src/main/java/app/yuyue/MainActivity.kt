@@ -329,23 +329,19 @@ fun Root(library: Library) {
         }
     }
     var lastBook by rememberPref("phone.lastBook", "")
-    var reopened by rememberSaveable { mutableStateOf(false) }
 
     // 检查更新: once a day at most (the APK from GitHub only).
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(Unit) { app.yuyue.update.Updates.checkNow(context) }
     // 通用 › 启动时继续上次阅读: 上次停在书页上，打开 App 就直接回到那一页.
     LaunchedEffect(Unit) {
-        if (!reopened) {
-            reopened = true
-            if (library.presented == null) {
-                val availableIds = library.books.asSequence().filter { it.available }.map { it.id }.toSet()
-                app.yuyue.me.General.bookToReopen(
-                    reopenLast = Prefs.bool(app.yuyue.me.General.REOPEN_LAST, app.yuyue.me.General.REOPEN_LAST_DEFAULT),
-                    lastBook = lastBook,
-                    availableIds = availableIds,
-                )?.let { library.presented = it }
-            }
+        if (library.presented == null) {
+            val availableIds = library.books.asSequence().filter { it.available }.map { it.id }.toSet()
+            app.yuyue.me.General.bookToReopen(
+                reopenLast = Prefs.bool(app.yuyue.me.General.REOPEN_LAST, app.yuyue.me.General.REOPEN_LAST_DEFAULT),
+                lastBook = lastBook,
+                availableIds = availableIds,
+            )?.let { library.presented = it }
         }
     }
     val haze = rememberHazeState()
@@ -356,7 +352,8 @@ fun Root(library: Library) {
     }
     val density = LocalDensity.current
     var barHeight by remember { mutableStateOf(0.dp) }
-    val presentedBook = library.presented?.let { id -> library.books.firstOrNull { it.id == id } }
+    val requestedBook = library.presented
+    val presentedBook = requestedBook?.let { id -> library.books.firstOrNull { it.id == id } }
     val openPodcastID = if (library.hasPodcastHub) library.podcastHub.requestedOpenIssueID else null
     val activeScreen: String? = when {
         openPodcastID != null -> "Podcasts"
@@ -449,8 +446,9 @@ fun Root(library: Library) {
             shownBook = presentedBook.id
             shownFormat = presentedBook.format
         }
-        LaunchedEffect(library.presented, presentedBook) {
-            if (library.presented != null && presentedBook == null) {
+        LaunchedEffect(requestedBook, presentedBook) {
+            // A newly restored book is resolved by the next composition.
+            if (requestedBook != null && presentedBook == null && library.presented == requestedBook) {
                 library.presented = null
                 lastBook = ""
             }
