@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -98,25 +99,27 @@ fun ReadingShelf(library: Library, books: List<BookSummary>, open: (BookSummary,
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     val current = books.firstOrNull { it.id == picked } ?: books.firstOrNull()
     fun playing(b: BookSummary) = library.listening == b.id
+    fun downloading(b: BookSummary) = !b.available && b.id in library.sync.downloadingBooks
     fun read(b: BookSummary) = open(b, null)
     fun listen(b: BookSummary) = open(b, if (playing(b)) null else Library.OpenIntent.Listen)
 
     when {
         books.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            StripRow(books, null) {}
+            StripRow(books, null, emptySet()) {}
             ReadingLine(LineIcons.book, t("还没有在读的书"), t("在下面点一本，它就会立在这里"), 0.0)
         }
-        books.size == 1 -> One(books[0], playing(books[0]), read = { read(books[0]) }, listen = { listen(books[0]) })
+        books.size == 1 -> One(books[0], playing(books[0]), downloading(books[0]), read = { read(books[0]) }, listen = { listen(books[0]) })
         current != null -> Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            StripRow(books, current.id) { b -> if (b.id == current.id) open(b, null) else picked = b.id }
+            StripRow(books, current.id, library.sync.downloadingBooks) { b -> if (b.id == current.id) open(b, null) else picked = b.id }
             AnimatedContent(current, transitionSpec = { fadeIn(YYMotion.standard()) togetherWith fadeOut(YYMotion.exit()) }, contentKey = { it.id }, label = "reading") { b ->
+                val isDownloading = downloading(b)
                 ReadingLine(
                     when {
                         !b.available -> Icons.cloudDownload
                         playing(b) -> Icons.waveform
                         else -> LineIcons.headset
                     },
-                    b.title, meta(b), b.progress,
+                    b.title, meta(b, isDownloading), b.progress,
                     percent = b.percent, listen = { listen(b) }, read = { read(b) },
                 )
             }
@@ -126,7 +129,7 @@ fun ReadingShelf(library: Library, books: List<BookSummary>, open: (BookSummary,
 
 /** The strips, then as many empty ones as the row has room for. */
 @Composable
-private fun StripRow(books: List<BookSummary>, on: String?, tap: (BookSummary) -> Unit) {
+private fun StripRow(books: List<BookSummary>, on: String?, downloadingIds: Set<String>, tap: (BookSummary) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val used = if (books.isEmpty()) 0.dp else CoverW + (StripW + Gap) * (books.size - 1)
         val room = ((maxWidth - used + if (books.isEmpty()) Gap else 0.dp) / (StripW + Gap)).toInt().coerceAtLeast(0)
@@ -135,7 +138,7 @@ private fun StripRow(books: List<BookSummary>, on: String?, tap: (BookSummary) -
         Row(Modifier.horizontalScroll(rememberScrollState(), enabled = used > maxWidth), horizontalArrangement = Arrangement.spacedBy(Gap)) {
             books.forEachIndexed { idx, b ->
                 key(b.id) {
-                    Strip(b, b.id == on, idx, onIndex, opens) { tap(b) }
+                    Strip(b, b.id == on, !b.available && b.id in downloadingIds, idx, onIndex, opens) { tap(b) }
                 }
             }
             for (i in 0 until room) {
@@ -148,7 +151,7 @@ private fun StripRow(books: List<BookSummary>, on: String?, tap: (BookSummary) -
 
 /** One book in the row: a strip of its cover's colour with the title down it, or opened to the cover. */
 @Composable
-private fun Strip(book: BookSummary, on: Boolean, index: Int, onIndex: Int, opens: List<State<Float>>, tap: () -> Unit) {
+private fun Strip(book: BookSummary, on: Boolean, downloading: Boolean, index: Int, onIndex: Int, opens: List<State<Float>>, tap: () -> Unit) {
     val open = opens[index]
     val showCover by remember(open) { derivedStateOf { open.value > 0.001f } }
     val borderColor = if (YY.dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
@@ -188,7 +191,7 @@ private fun Strip(book: BookSummary, on: Boolean, index: Int, onIndex: Int, open
                     .graphicsLayer { alpha = open.value }.align(Alignment.TopStart),
             ) {
                 Box(Modifier.fillMaxSize().alpha(if (book.available) 1f else 0.45f)) { CoverFill(book) }
-                if (!book.available) UnavailableBadge(Modifier.align(Alignment.BottomEnd))
+                if (!book.available) UnavailableBadge(downloading, Modifier.align(Alignment.BottomEnd))
             }
         }
     }
@@ -279,19 +282,19 @@ private fun SpineTitle(title: String, ink: Color, glow: Shadow, width: androidx.
 
 /** One book: the cover, its name and author at the top beside it, how far at the bottom. */
 @Composable
-private fun One(book: BookSummary, playing: Boolean, read: () -> Unit, listen: () -> Unit) {
+private fun One(book: BookSummary, playing: Boolean, downloading: Boolean, read: () -> Unit, listen: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         val shape = RoundedCornerShape(9.dp)
         val borderColor = if (YY.dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
         Box(Modifier.size(CoverW, RowH).clip(shape).border(0.5.dp, borderColor, shape).clickable(onClick = read)) {
             Box(Modifier.fillMaxSize().alpha(if (book.available) 1f else 0.45f)) { CoverFill(book) }
-            if (!book.available) UnavailableBadge(Modifier.align(Alignment.BottomEnd))
+            if (!book.available) UnavailableBadge(downloading, Modifier.align(Alignment.BottomEnd))
         }
         Column(Modifier.weight(1f).height(RowH).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = read).padding(top = 4.dp)) {
             Text(book.title, fontFamily = YY.serif, fontWeight = FontWeight.Medium, fontSize = 21.sp, lineHeight = 27.sp, letterSpacing = 0.5.sp, color = YY.c.t1, maxLines = 3, overflow = TextOverflow.Ellipsis)
             book.author?.let { Text(it, fontSize = 13.sp, color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp)) }
             Spacer(Modifier.weight(1f))
-            Text(meta(book), fontSize = 12.5.sp, color = YY.c.t3, style = YY.tnum, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 14.dp))
+            Text(meta(book, downloading), fontSize = 12.5.sp, color = if (downloading) YY.tint.accent else YY.c.t3, style = YY.tnum, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 14.dp))
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Mark(
                     when {
@@ -348,9 +351,13 @@ private fun Mark(icon: androidx.compose.ui.graphics.vector.ImageVector, action: 
 }
 
 @Composable
-private fun UnavailableBadge(modifier: Modifier = Modifier) {
+private fun UnavailableBadge(downloading: Boolean, modifier: Modifier = Modifier) {
     Box(modifier.padding(6.dp).size(24.dp).clip(CircleShape).background(YY.c.card), contentAlignment = Alignment.Center) {
-        Icon(Icons.cloudDownload, null, tint = YY.c.t2, modifier = Modifier.size(13.dp))
+        if (downloading) {
+            CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.8.dp, color = YY.tint.accent)
+        } else {
+            Icon(Icons.cloudDownload, null, tint = YY.c.t2, modifier = Modifier.size(13.dp))
+        }
     }
 }
 
@@ -369,8 +376,9 @@ private fun Rule(value: Double) {
     })
 }
 
-private fun meta(book: BookSummary): String =
-    if (book.format == BookFormat.PDF && book.page > 0u) listOfNotNull(book.author, t("第 %lld 页", book.page.toInt())).joinToString(" · ")
+private fun meta(book: BookSummary, downloading: Boolean = false): String =
+    if (downloading) listOfNotNull(book.author, t("正在下载…")).joinToString(" · ")
+    else if (book.format == BookFormat.PDF && book.page > 0u) listOfNotNull(book.author, t("第 %lld 页", book.page.toInt())).joinToString(" · ")
     else listOfNotNull(book.author, book.remaining).joinToString(" · ")
 
 /** 在读's thin drawings: the headphones (a band, two rounded cups) and

@@ -1302,12 +1302,21 @@ struct MacShelfView: View {
                     }
                     .overlay(alignment: .bottomTrailing) {
                         if !book.available {
-                            Image(systemName: "icloud.and.arrow.down")
-                                .font(.yy(size: 11, weight: .semibold))
-                                .foregroundStyle(YYColor.t2)
-                                .padding(6)
-                                .background(YYColor.card, in: .circle)
-                                .padding(6)
+                            Group {
+                                if library.sync.downloadingBooks.contains(book.id) {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                        .tint(tint.accent)
+                                        .frame(width: 13, height: 13)
+                                } else {
+                                    Image(systemName: "icloud.and.arrow.down")
+                                        .font(.yy(size: 11, weight: .semibold))
+                                        .foregroundStyle(YYColor.t2)
+                                }
+                            }
+                            .padding(6)
+                            .background(YYColor.card, in: .circle)
+                            .padding(6)
                         } else if library.hasAudio(book) {
                             AudioBadge()
                         }
@@ -1336,7 +1345,11 @@ struct MacShelfView: View {
     }
 
     @ViewBuilder private func note(_ book: BookSummary) -> some View {
-        if library.listening == book.id {
+        if !book.available && library.sync.downloadingBooks.contains(book.id) {
+            Text("正在下载…")
+                .font(.yy(size: 10.5))
+                .foregroundStyle(tint.accent)
+        } else if library.listening == book.id {
             Label("正在听 · \(book.percent)", systemImage: "headphones")
                 .labelStyle(TightLabel())
                 .font(.yy(size: 10.5))
@@ -1444,7 +1457,26 @@ struct MacShelfView: View {
 
     private func open(_ book: BookSummary, _ intent: Library.OpenIntent?) {
         guard book.available else {
-            library.note(icon: "icloud.and.arrow.down", String(localized: "《\(book.title)》在别的设备上"), String(localized: "把同一个文件拖进来，进度和笔记就接上了"))
+            guard library.sync.isOn else {
+                library.note(icon: "icloud.and.arrow.down", String(localized: "《\(book.title)》在别的设备上"), String(localized: "把同一个文件拖进来，进度和笔记就接上了"))
+                return
+            }
+            guard !library.sync.downloadingBooks.contains(book.id) else { return }
+            Task {
+                let result = await library.sync.downloadBook(book)
+                switch result {
+                case .downloaded:
+                    library.note(icon: "checkmark", String(localized: "已下载《\(book.title)》"), String(localized: "点一下即可打开"))
+                case .notFoundOnRemote:
+                    library.note(icon: "icloud.and.arrow.down", String(localized: "网盘里还没有《\(book.title)》的文件"), String(localized: "请先在有这本书的设备上开启「书文件」同步，或手动导入文件"))
+                case .downloadingInICloud:
+                    library.note(icon: "icloud.and.arrow.down", String(localized: "正在从 iCloud 获取《\(book.title)》"), String(localized: "稍后再点一下即可打开"))
+                case .failed(let reason):
+                    library.note(icon: "exclamationmark.triangle", String(localized: "下载《\(book.title)》失败"), reason)
+                case .alreadyDownloading, .notConfigured, .cancelled:
+                    break
+                }
+            }
             return
         }
         guard library.open(book, intent) else { return }

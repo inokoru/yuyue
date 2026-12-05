@@ -59,13 +59,24 @@ struct PhoneSync: View {
                 included(String(localized: "进度和书签"), .reading)
                 included(String(localized: "笔记和生词"), .notes)
                 included(String(localized: "设置和替换规则"), .settings)
-                described(String(localized: "书文件"), String(localized: "仅在 Wi‑Fi 下传输，占用你的网盘空间；播客单集体积很小，始终同步")) {
+                described(
+                    String(localized: "书文件"),
+                    sync.syncsFilesOnCellular
+                        ? String(localized: "在 Wi‑Fi 与移动网络下传输，占用你的网盘空间；播客单集体积很小，始终同步")
+                        : String(localized: "仅在 Wi‑Fi 下传输，占用你的网盘空间；播客单集体积很小，始终同步")
+                ) {
                     YYSwitch(isOn: Binding(get: { sync.syncsFiles }, set: { sync.syncFiles($0) }), label: String(localized: "书文件"))
+                }
+                if sync.syncsFiles {
+                    described(String(localized: "允许使用移动网络"), String(localized: "用手机流量自动同步书文件，关闭时点书也能单独下载")) {
+                        YYSwitch(isOn: Binding(get: { sync.syncsFilesOnCellular }, set: { sync.syncFilesOnCellular($0) }), label: String(localized: "允许使用移动网络"))
+                    }
                 }
                 described(String(localized: "有声书录音"), String(localized: "仅在 Wi‑Fi 下同步完整音频文件；关闭时仅同步句级对齐信息，其他设备导入同名音频即可直接跟读")) {
                     YYSwitch(isOn: Binding(get: { sync.syncsRecordings }, set: { sync.syncRecordings($0) }), label: String(localized: "有声书录音"))
                 }
             }
+            .animation(YYMotion.standard, value: sync.syncsFiles)
             .padding(.bottom, YYUI.s(14))
             if sync.isOn {
                 YYGroup {

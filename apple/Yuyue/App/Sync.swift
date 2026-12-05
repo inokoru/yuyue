@@ -32,6 +32,16 @@ final class Sync {
         }
     }
 
+    nonisolated enum BookDownloadResult: Equatable, Sendable {
+        case downloaded
+        case alreadyDownloading
+        case notConfigured
+        case notFoundOnRemote
+        case downloadingInICloud
+        case cancelled
+        case failed(String)
+    }
+
     enum State: Equatable {
         case idle
         case syncing
@@ -41,6 +51,8 @@ final class Sync {
     private(set) var state = State.idle
     private(set) var lastSynced: Date?
     private(set) var devices: [DeviceInfo] = []
+    /// Book IDs currently being downloaded on demand from the sync folder.
+    private(set) var downloadingBooks: Set<String> = []
     /// Bumped whenever the sync target changes so views observing computed settings (`webdav`, `chosenFolder`) refresh.
     private(set) var targetRevision = 0
     var method: Method {
@@ -51,6 +63,7 @@ final class Sync {
     /// Changes from other devices arrived.
     @ObservationIgnored var changed: (() -> Void)?
     @ObservationIgnored private var running: Task<Void, Never>?
+    @ObservationIgnored private var bookDownloadTasks: [String: Task<BookDownloadResult, Never>] = [:]
     #if os(iOS)
     /// 书文件 only go over Wi-Fi on the phone.
     @ObservationIgnored private let network = NWPathMonitor()
@@ -91,6 +104,15 @@ final class Sync {
         now()
     }
 
+    /// 允许使用移动网络: when on, book files (and podcast clips) also auto-sync over cellular on iOS.
+    private(set) var syncsFilesOnCellular = UserDefaults.standard.bool(forKey: Keys.filesCellular)
+
+    func syncFilesOnCellular(_ on: Bool) {
+        syncsFilesOnCellular = on
+        UserDefaults.standard.set(on, forKey: Keys.filesCellular)
+        if on && syncsFiles { now() }
+    }
+
     /// 有声书录音: the recordings made into 听读书 here, whole (hundreds of MB each). Off by
     /// default: where each sentence is goes with 进度和书签 anyway, so a device that brings in
     /// its own copy of the recording listens straight away.
@@ -102,7 +124,7 @@ final class Sync {
         now()
     }
 
-    /// Big files go on the phone only over Wi-Fi.
+    /// Big files go on the phone only over Wi-Fi (unless `syncsFilesOnCellular` is on for books).
     private var bigFilesNow: Bool {
         #if os(iOS)
         let path = network.currentPath
@@ -110,6 +132,52 @@ final class Sync {
         #else
         return true
         #endif
+    }
+
+    var isOnCellular: Bool {
+        #if os(iOS)
+        let path = network.currentPath
+        return path.status == .satisfied && (path.isExpensive || path.usesInterfaceType(.cellular))
+        #else
+        return false
+        #endif
+    }
+
+    var needsCellularConfirm: Bool {
+        Self.shouldConfirmCellularDownload(allowCellular: syncsFilesOnCellular, onCellular: isOnCellular)
+    }
+
+    nonisolated static func shouldSyncBookFiles(syncsFiles: Bool, allowCellular: Bool, onWifi: Bool) -> Bool {
+        syncsFiles && (onWifi || allowCellular)
+    }
+
+    nonisolated static func shouldSyncRecordings(syncsRecordings: Bool, onWifi: Bool) -> Bool {
+        syncsRecordings && onWifi
+    }
+
+    nonisolated static func shouldConfirmCellularDownload(allowCellular: Bool, onCellular: Bool) -> Bool {
+        !allowCellular && onCellular
+    }
+
+    nonisolated static func remoteBookFileName(bookID: String, isMarkdown: Bool, in remoteNames: Set<String>) -> String? {
+        if isMarkdown {
+            return remoteNames.first(where: { $0.hasPrefix(bookID + ".mdbook.") })
+                ?? remoteNames.first(where: { $0.hasPrefix(bookID + ".book.") })
+        }
+        return remoteNames.first(where: { $0.hasPrefix(bookID + ".book.") })
+    }
+
+    nonisolated static func localBookFileName(title: String, remoteName: String, isMarkdown: Bool) -> String {
+        let rawExt = (remoteName as NSString).pathExtension
+        let ext = isMarkdown && rawExt.lowercased() != "md" && rawExt.lowercased() != "markdown" ? "md" : rawExt
+        let base = fileName(title)
+        return ext.isEmpty ? base : "\(base).\(ext)"
+    }
+
+    private func cancelBookDownloads() {
+        for task in bookDownloadTasks.values { task.cancel() }
+        bookDownloadTasks.removeAll()
+        downloadingBooks.removeAll()
     }
 
     /// What the book files would take in the folder.
@@ -174,8 +242,9 @@ final class Sync {
         guard running == nil, let folder else { return }
         state = .syncing
         let core = core
-        let audio = syncsRecordings && bigFilesNow ? Audiobooks.shared?.dir : nil
-        let books = syncsFiles && bigFilesNow
+        let onWifi = bigFilesNow
+        let audio = Self.shouldSyncRecordings(syncsRecordings: syncsRecordings, onWifi: onWifi) ? Audiobooks.shared?.dir : nil
+        let books = Self.shouldSyncBookFiles(syncsFiles: syncsFiles, allowCellular: syncsFilesOnCellular, onWifi: onWifi)
         running = Task {
             do {
                 var applied = try await Self.exchange(core: core, folder: folder)
@@ -195,6 +264,70 @@ final class Sync {
             loadDevices()
             running = nil
         }
+    }
+
+    /// Downloads one unavailable synced book on demand over the active network (Wi-Fi or cellular).
+    func downloadBook(_ book: BookSummary) async -> BookDownloadResult {
+        guard let folder else { return .notConfigured }
+        guard !downloadingBooks.contains(book.id) else { return .alreadyDownloading }
+        downloadingBooks.insert(book.id)
+        let core = core
+        let task = Task { @MainActor () -> BookDownloadResult in
+            defer {
+                downloadingBooks.remove(book.id)
+                bookDownloadTasks.removeValue(forKey: book.id)
+            }
+            do {
+                let outcome = try await Self.downloadBookFromFolder(book: book, folder: folder) { path in
+                    _ = try await Library.importBook(core, path: path)
+                }
+                if outcome == .downloaded {
+                    changed?()
+                }
+                return outcome
+            } catch is CancellationError {
+                return .cancelled
+            } catch {
+                return .failed(Self.message(for: error))
+            }
+        }
+        bookDownloadTasks[book.id] = task
+        return await task.value
+    }
+
+    @concurrent nonisolated static func downloadBookFromFolder(
+        book: BookSummary,
+        folder: any SyncFolder,
+        importBook: @Sendable (String) async throws -> Void
+    ) async throws -> BookDownloadResult {
+        let isMd = book.format == .markdown
+        var files = try await folder.list()
+        var remoteName = remoteBookFileName(bookID: book.id, isMarkdown: isMd, in: Set(files.keys))
+        if remoteName == nil, let local = folder as? LocalFolder,
+           let pendingName = await local.startUbiquitousBookDownload(bookID: book.id, isMarkdown: isMd) {
+            for _ in 0 ..< 30 {
+                try await Task.sleep(for: .milliseconds(500))
+                files = try await folder.list()
+                if files[pendingName] != nil {
+                    remoteName = pendingName
+                    break
+                }
+            }
+            if remoteName == nil {
+                return .downloadingInICloud
+            }
+        }
+        guard let remoteName else { return .notFoundOnRemote }
+        try Task.checkCancellation()
+        let fm = FileManager.default
+        let temp = fm.temporaryDirectory.appending(path: "yuyue-sync-book-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: temp) }
+        let url = temp.appending(path: localBookFileName(title: book.title, remoteName: remoteName, isMarkdown: isMd))
+        try await folder.download(remoteName, to: url)
+        try Task.checkCancellation()
+        try await importBook(url.path(percentEncoded: false))
+        return .downloaded
     }
 
     /// Syncs every few minutes while the app is open.
@@ -236,6 +369,7 @@ final class Sync {
         UserDefaults.standard.set(await folder.email(), forKey: Keys.googleEmail)
         running?.cancel()
         running = nil
+        cancelBookDownloads()
         resetRemoteCache()
         method = .googleDrive
         targetRevision &+= 1
@@ -284,6 +418,7 @@ final class Sync {
         if targetChanged {
             running?.cancel()
             running = nil
+            cancelBookDownloads()
             resetRemoteCache()
         }
         method = .webdav
@@ -374,6 +509,7 @@ final class Sync {
         if targetChanged {
             running?.cancel()
             running = nil
+            cancelBookDownloads()
             resetRemoteCache()
         }
         method = .s3
@@ -436,6 +572,7 @@ final class Sync {
         if targetChanged {
             running?.cancel()
             running = nil
+            cancelBookDownloads()
             resetRemoteCache()
         }
         method = .icloud
@@ -446,6 +583,7 @@ final class Sync {
     func stop() {
         running?.cancel()
         running = nil
+        cancelBookDownloads()
         if method == .googleDrive {
             // 停止同步 signs out too; the files stay in the Drive for the other devices.
             Keychain.delete(Self.googleRefreshKey)
@@ -486,6 +624,7 @@ final class Sync {
         static let googleEmail = "sync.google.email"
         static let leftOut = "sync.leftOut"
         static let files = "sync.files"
+        static let filesCellular = "sync.files.cellular"
         static let recordings = "sync.recordings"
     }
 
@@ -552,17 +691,11 @@ final class Sync {
         try? fm.createDirectory(at: temp, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: temp) }
         for book in books where !book.available {
-            let name: String? = if book.format == .markdown {
-                files.keys.first(where: { $0.hasPrefix(book.id + ".mdbook.") })
-                    ?? files.keys.first(where: { $0.hasPrefix(book.id + ".book.") })
-            } else {
-                files.keys.first(where: { $0.hasPrefix(book.id + ".book.") })
-            }
+            let isMd = book.format == .markdown
+            let name = remoteBookFileName(bookID: book.id, isMarkdown: isMd, in: Set(files.keys))
             guard !Task.isCancelled, let name else { continue }
             // Named as the book is, so a TXT/Markdown title (taken from its file name) comes out the same.
-            let rawExt = (name as NSString).pathExtension
-            let ext = book.format == .markdown && rawExt.lowercased() != "md" && rawExt.lowercased() != "markdown" ? "md" : rawExt
-            let url = temp.appending(path: fileName(book.title) + "." + ext)
+            let url = temp.appending(path: localBookFileName(title: book.title, remoteName: name, isMarkdown: isMd))
             do {
                 try await folder.download(name, to: url)
                 _ = try await Library.importBook(core, path: url.path(percentEncoded: false))
@@ -1098,6 +1231,21 @@ nonisolated struct LocalFolder: SyncFolder {
             }
             return out
         }
+    }
+
+    @concurrent func startUbiquitousBookDownload(bookID: String, isMarkdown: Bool) async -> String? {
+        (try? scoped {
+            let names = try FileManager.default.contentsOfDirectory(atPath: url.path(percentEncoded: false))
+            let stubNames = names.compactMap { raw -> (stub: String, real: String)? in
+                guard raw.hasPrefix("."), raw.hasSuffix(".icloud") else { return nil }
+                let real = String(raw.dropFirst().dropLast(".icloud".count))
+                return (raw, real)
+            }
+            guard let target = Sync.remoteBookFileName(bookID: bookID, isMarkdown: isMarkdown, in: Set(stubNames.map(\.real))),
+                  let match = stubNames.first(where: { $0.real == target }) else { return nil }
+            try? FileManager.default.startDownloadingUbiquitousItem(at: url.appending(path: match.stub))
+            return match.real
+        }) ?? nil
     }
 
     @concurrent func read(_ name: String) async throws -> Data {

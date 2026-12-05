@@ -82,6 +82,7 @@
   "Key 只存在这台设备上，加密保存。费用走你自己的 %@ 账号，语阅不经手，也看不到。": "The key stays on this device, encrypted. Costs go to your own %@ account; Yuyue never touches or sees it.",
   "Kokoro-82M v1.1 Int8 用于离线自然旁白；声音克隆模型（ZipVoice）用于本机克隆声音与多语气角色演绎，均无需联网。": "Kokoro-82M v1.1 Int8 powers offline natural narration; the voice cloning model (ZipVoice) powers local cloned voices and expressive cast acting, both fully offline.",
   "S3 对象存储": "S3 Object Storage",
+  "Wi‑Fi 和移动网络下都会自动传，占你自己网盘的空间": "Synced over Wi-Fi and cellular using your own cloud storage",
   "fish.audio › API Keys 新建密钥，支持 OpenAudio S1 高表现力中英音色与社区声音库。": "Create a key at fish.audio › API Keys for OpenAudio S1 expressive Chinese/English and community voices.",
   "· 未保存": "· Unsaved",
   "“%@”读不出来": "Can’t read “%@”",

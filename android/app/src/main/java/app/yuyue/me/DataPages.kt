@@ -147,7 +147,23 @@ fun SyncPage(sync: Sync) {
             row { DetailSwitch(t("进度和书签"), null, sync.includes(SyncPart.READING)) { sync.include(SyncPart.READING, it) } }
             row { DetailSwitch(t("笔记和生词"), null, sync.includes(SyncPart.NOTES)) { sync.include(SyncPart.NOTES, it) } }
             row { DetailSwitch(t("设置和替换规则"), null, sync.includes(SyncPart.SETTINGS)) { sync.include(SyncPart.SETTINGS, it) } }
-            row { DetailSwitch(t("书文件"), t("只在 Wi‑Fi 下传，占你自己网盘的空间"), sync.syncsFiles) { sync.syncFiles(it) } }
+            row {
+                DetailSwitch(
+                    t("书文件"),
+                    if (sync.syncsFilesOnCellular) t("Wi‑Fi 和移动网络下都会自动传，占你自己网盘的空间")
+                    else t("只在 Wi‑Fi 下传，占你自己网盘的空间"),
+                    sync.syncsFiles,
+                ) { sync.syncFiles(it) }
+            }
+            if (sync.syncsFiles) {
+                row {
+                    DetailSwitch(
+                        t("允许使用移动网络"),
+                        t("用手机流量自动同步书文件，关闭时点书也能单独下载"),
+                        sync.syncsFilesOnCellular,
+                    ) { sync.syncFilesOnCellular(it) }
+                }
+            }
         }
         var stopping by remember { mutableStateOf(false) }
         if (sync.on) DestructiveCard(t("停止同步")) { stopping = true }

@@ -59,6 +59,14 @@ import java.util.concurrent.TimeUnit
  * folder's layout is the same as Apple's, so phones, Macs and iPhones meet in the same one.
  */
 class Sync(private val context: Context, private val core: YuyueCore, private val library: Library) {
+    sealed interface BookDownloadResult {
+        data object Downloaded : BookDownloadResult
+        data object AlreadyDownloading : BookDownloadResult
+        data object NotConfigured : BookDownloadResult
+        data object NotFoundOnRemote : BookDownloadResult
+        data class Failed(val message: String) : BookDownloadResult
+    }
+
     sealed interface State {
         data object Idle : State
         data object Syncing : State
@@ -106,13 +114,20 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     /** The Google account's address, to show. */
     var driveEmail by mutableStateOf(Prefs.string(DriveAuth.EMAIL).ifEmpty { null })
         private set
-    /** 书文件: each book's own file goes into the folder too. On the phone only over Wi‑Fi. */
+    /** 书文件: each book's own file goes into the folder too. On the phone only over Wi‑Fi unless allowed. */
     var syncsFiles by mutableStateOf(Prefs.bool(FILES, true))
+        private set
+    /** 允许使用移动网络: when on, book files and podcast clips also auto-sync over cellular/metered networks. */
+    var syncsFilesOnCellular by mutableStateOf(Prefs.bool(FILES_CELLULAR, false))
+        private set
+    /** Book IDs currently being downloaded on demand from the sync folder. */
+    var downloadingBooks by mutableStateOf<Set<String>>(emptySet())
         private set
     /** 同步这些: what this device neither sends nor takes. */
     var leftOut by mutableStateOf(Prefs.string(LEFT_OUT).split(',').filter { it.isNotEmpty() }.toSet())
         private set
     private var running: Job? = null
+    private val bookDownloadJobs = mutableMapOf<String, Job>()
     private var pendingSync = false
     private var pendingForce = false
     private val _revision = MutableStateFlow(0L)
@@ -182,6 +197,18 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         now()
     }
 
+    fun syncFilesOnCellular(yes: Boolean) {
+        syncsFilesOnCellular = yes
+        Prefs.set(FILES_CELLULAR, yes)
+        if (yes && syncsFiles) now()
+    }
+
+    private fun cancelBookDownloads() {
+        bookDownloadJobs.values.forEach { it.cancel() }
+        bookDownloadJobs.clear()
+        downloadingBooks = emptySet()
+    }
+
     /** Checks the account can be reached and written, then keeps it and syncs. */
     suspend fun connect(account: WebDAVAccount) {
         val normalizedUrl = account.url.trim().trimEnd('/') + "/"
@@ -205,6 +232,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             if (targetChanged) {
                 running?.cancel()
                 running = null
+                cancelBookDownloads()
                 pendingSync = false
                 pendingForce = false
                 resetRemoteCache()
@@ -248,6 +276,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             if (targetChanged) {
                 running?.cancel()
                 running = null
+                cancelBookDownloads()
                 pendingSync = false
                 pendingForce = false
                 resetRemoteCache()
@@ -270,6 +299,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             driveEmail = email
             running?.cancel()
             running = null
+            cancelBookDownloads()
             pendingSync = false
             pendingForce = false
             resetRemoteCache()
@@ -297,6 +327,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     fun stop() {
         running?.cancel()
         running = null
+        cancelBookDownloads()
         pendingSync = false
         pendingForce = false
         Prefs.set(METHOD, "none")
@@ -347,14 +378,15 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         state = State.Syncing
         running = library.scope.launch {
             try {
+                val canSyncFiles = shouldSyncBookFiles(syncsFiles, syncsFilesOnCellular, onWifi())
                 var applied = withContext(Dispatchers.IO) {
                     var n = exchange(folder, force = force)
-                    n += exchangePodcastFiles(folder, includeClips = syncsFiles && onWifi())
+                    n += exchangePodcastFiles(folder, includeClips = canSyncFiles)
                     n += exchangeCompanionCaches(folder)
                     n
                 }
                 var missed = 0
-                if (syncsFiles && onWifi()) withContext(Dispatchers.IO) { exchangeFiles(folder) }.let { (took, notGot) -> applied += took; missed = notGot }
+                if (canSyncFiles) withContext(Dispatchers.IO) { exchangeFiles(folder) }.let { (took, notGot) -> applied += took; missed = notGot }
                 lastSynced = System.currentTimeMillis()
                 Prefs.set(LAST, lastSynced!!)
                 // Notes and progress went across; a book file that didn't come down isn't 已同步.
@@ -402,6 +434,50 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    fun isOnCellular(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    fun needsCellularConfirm(): Boolean = shouldConfirmCellularDownload(syncsFilesOnCellular, isOnCellular())
+
+    /** Downloads one unavailable synced book on demand over the active network (Wi‑Fi or cellular). */
+    fun downloadBook(book: uniffi.yuyue_core.BookSummary, onComplete: (BookDownloadResult) -> Unit) {
+        val folder = folder()
+        if (folder == null) {
+            onComplete(BookDownloadResult.NotConfigured)
+            return
+        }
+        if (book.id in downloadingBooks) {
+            onComplete(BookDownloadResult.AlreadyDownloading)
+            return
+        }
+        downloadingBooks = downloadingBooks + book.id
+        val job = library.scope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    downloadBookFromFolder(book, folder, context.cacheDir) { path ->
+                        library.importPath(path)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                BookDownloadResult.Failed(message(e))
+            } finally {
+                downloadingBooks = downloadingBooks - book.id
+                bookDownloadJobs.remove(book.id)
+            }
+            if (result == BookDownloadResult.Downloaded) {
+                library.reload()
+                _revision.value += 1
+            }
+            onComplete(result)
+        }
+        bookDownloadJobs[book.id] = job
     }
 
     /** Reads every other device's file that changed since last time, then writes this device's
@@ -461,17 +537,10 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         try {
             for (b in books.filter { !it.available }) {
                 val isMd = b.format == uniffi.yuyue_core.BookFormat.MARKDOWN
-                val name = if (isMd) {
-                    files.keys.firstOrNull { it.startsWith(b.id + ".mdbook.") }
-                        ?: files.keys.firstOrNull { it.startsWith(b.id + ".book.") }
-                } else {
-                    files.keys.firstOrNull { it.startsWith(b.id + ".book.") }
-                } ?: continue
+                val name = remoteBookFileName(b.id, isMd, files.keys) ?: continue
                 coroutineContext.ensureActive()
                 // Named as the book is, so a TXT/Markdown title (taken from its file name) comes out the same.
-                val rawExt = name.substringAfterLast('.')
-                val ext = if (isMd && !rawExt.equals("md", ignoreCase = true) && !rawExt.equals("markdown", ignoreCase = true)) "md" else rawExt
-                val file = File(temp, b.title.replace(Regex("""[/\\:?*"<>|]"""), "-") + "." + ext)
+                val file = File(temp, localBookFileName(b.title, name, isMd))
                 runCatching {
                     folder.download(name, file)
                     library.importPath(file.path)
@@ -636,10 +705,60 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         private const val S3_ADDRESSING = "sync.s3.addressing"
         private const val S3_USER_AGENT = "sync.s3.userAgent"
         private const val FILES = "sync.files"
+        private const val FILES_CELLULAR = "sync.files.cellular"
         private const val LEFT_OUT = "sync.leftOut"
         private const val LEFT_OUT_DONE = "sync.leftOut.done"
         private const val SEEN = "sync.seen"
         private const val WRITTEN = "sync.written"
+
+        internal fun shouldSyncBookFiles(syncsFiles: Boolean, allowCellular: Boolean, onWifi: Boolean): Boolean =
+            syncsFiles && (onWifi || allowCellular)
+
+        internal fun shouldConfirmCellularDownload(allowCellular: Boolean, onCellular: Boolean): Boolean =
+            !allowCellular && onCellular
+
+        internal fun remoteBookFileName(bookId: String, isMarkdown: Boolean, remoteNames: Set<String>): String? =
+            if (isMarkdown) {
+                remoteNames.firstOrNull { it.startsWith("$bookId.mdbook.") }
+                    ?: remoteNames.firstOrNull { it.startsWith("$bookId.book.") }
+            } else {
+                remoteNames.firstOrNull { it.startsWith("$bookId.book.") }
+            }
+
+        internal fun localBookFileName(title: String, remoteName: String, isMarkdown: Boolean): String {
+            val rawExt = remoteName.substringAfterLast('.', "")
+            val ext = if (isMarkdown && !rawExt.equals("md", ignoreCase = true) && !rawExt.equals("markdown", ignoreCase = true)) "md" else rawExt
+            val base = title
+                .replace(Regex("""[/\\:?*"<>|\u0000-\u001F]"""), "-")
+                .trim()
+                .take(80)
+                .trim('.', ' ')
+                .ifEmpty { "book" }
+            return if (ext.isEmpty()) base else "$base.$ext"
+        }
+
+        internal suspend fun downloadBookFromFolder(
+            book: uniffi.yuyue_core.BookSummary,
+            folder: SyncFolder,
+            tempRoot: File,
+            importPath: (String) -> Unit,
+        ): BookDownloadResult {
+            val files = folder.list()
+            val isMd = book.format == uniffi.yuyue_core.BookFormat.MARKDOWN
+            val remoteName = remoteBookFileName(book.id, isMd, files.keys)
+                ?: return BookDownloadResult.NotFoundOnRemote
+            coroutineContext.ensureActive()
+            val temp = File(tempRoot, "sync-book-${System.nanoTime()}").apply { mkdirs() }
+            try {
+                val file = File(temp, localBookFileName(book.title, remoteName, isMd))
+                folder.download(remoteName, file)
+                coroutineContext.ensureActive()
+                importPath(file.path)
+                return BookDownloadResult.Downloaded
+            } finally {
+                temp.deleteRecursively()
+            }
+        }
 
         /** Whether a remote listing tag carries enough change-detection metadata to cache-skip
          *  peer sync logs. For `etag|modified|length` tags (WebDAV / S3), content length alone can

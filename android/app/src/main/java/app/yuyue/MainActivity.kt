@@ -523,6 +523,17 @@ fun Root(library: Library) {
     library.openedSnapshot?.let { (file, info) -> app.yuyue.me.SnapshotImportSheet(library, file, info) { library.openedSnapshot = null } }
     library.pendingRecording?.let { app.yuyue.shelf.AudiobookImportSheet(library, it) }
 
+    library.pendingCellularDownload?.let { book ->
+        AlertDialog(
+            onDismissRequest = { library.dismissCellularDownload() },
+            containerColor = YY.c.card,
+            title = { Text(t("使用移动网络下载？"), color = YY.c.t1) },
+            text = { Text(t("当前未连接 Wi‑Fi，将使用移动网络下载《%@》。", book.title), color = YY.c.t2) },
+            confirmButton = { TextButton({ library.confirmCellularDownload() }) { Text(t("下载"), color = YY.tint.accent) } },
+            dismissButton = { TextButton({ library.dismissCellularDownload() }) { Text(t("取消"), color = YY.c.t2) } },
+        )
+    }
+
     library.currentAlert?.let { alert ->
         AlertDialog(
             onDismissRequest = { library.alert = null },

@@ -84000,6 +84000,214 @@
           }
         }
       }
+    },
+    "下载《%@》失败" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't download “%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載《%@》失敗"
+          }
+        }
+      }
+    },
+    "使用移动网络下载？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download over cellular?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用移動網路下載？"
+          }
+        }
+      }
+    },
+    "允许使用移动网络" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Cellular Data"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許使用移動網路"
+          }
+        }
+      }
+    },
+    "在 Wi‑Fi 与移动网络下传输，占用你的网盘空间；播客单集体积很小，始终同步" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synced over Wi-Fi and cellular using your cloud storage; podcast episodes are tiny and always sync."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Wi‑Fi 與移動網路下傳輸，佔用你的網盤空間；播客單集體積很小，始終同步"
+          }
+        }
+      }
+    },
+    "已下载《%@》" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downloaded “%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已下載《%@》"
+          }
+        }
+      }
+    },
+    "当前未连接 Wi‑Fi，将使用移动网络下载《%@》。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You're not on Wi-Fi. Download “%@” using cellular data?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "當前未連接 Wi‑Fi，將使用移動網路下載《%@》。"
+          }
+        }
+      }
+    },
+    "正在下载…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downloading…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下載…"
+          }
+        }
+      }
+    },
+    "正在从 iCloud 获取《%@》" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fetching “%@” from iCloud"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在從 iCloud 獲取《%@》"
+          }
+        }
+      }
+    },
+    "点一下即可打开" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap to open"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點一下即可打開"
+          }
+        }
+      }
+    },
+    "用手机流量自动同步书文件，关闭时点书也能单独下载" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-sync book files over cellular. When off, tap any book to download it individually."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用手機流量自動同步書文件，關閉時點書也能單獨下載"
+          }
+        }
+      }
+    },
+    "稍后再点一下即可打开" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap again in a moment to open"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "稍後再點一下即可打開"
+          }
+        }
+      }
+    },
+    "网盘里还没有《%@》的文件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” isn't in cloud storage yet"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "網盤裡還沒有《%@》的文件"
+          }
+        }
+      }
+    },
+    "请先在有这本书的设备上开启「书文件」同步，或手动导入文件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn on Book Files sync on the device that has this book, or import the file manually."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先在有這本書的裝置上開啟「書文件」同步，或手動匯入文件"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

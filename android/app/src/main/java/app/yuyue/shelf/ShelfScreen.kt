@@ -745,6 +745,7 @@ private fun Cell(
                 onLongClick = if (selecting) null else ({ haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }),
             ),
         ) {
+            val downloading = !book.available && book.id in library.sync.downloadingBooks
             Box(Modifier.padding(bottom = 8.dp)) {
                 BookCover(book, Modifier.fillMaxWidth().alpha(if (book.available) 1f else 0.45f))
                 when {
@@ -756,14 +757,20 @@ private fun Cell(
                         )
                     }
                     !book.available -> Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(24.dp).clip(CircleShape).background(YY.c.card), contentAlignment = Alignment.Center) {
-                        Icon(Icons.cloudDownload, null, tint = YY.c.t2, modifier = Modifier.size(13.dp))
+                        if (downloading) {
+                            CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.8.dp, color = tint.accent)
+                        } else {
+                            Icon(Icons.cloudDownload, null, tint = YY.c.t2, modifier = Modifier.size(13.dp))
+                        }
                     }
                     book.format == BookFormat.AUDIO -> AudioBadge(Modifier.align(Alignment.BottomEnd))
                 }
             }
             Text(book.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 2.dp))
             if (showProgress) {
-                if (library.listening == book.id) {
+                if (downloading) {
+                    Text(t("正在下载…"), fontSize = 11.sp, color = tint.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else if (library.listening == book.id) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         Icon(Icons.headphones, null, tint = tint.accent, modifier = Modifier.size(11.dp))
                         Text(t("听中 · %@", book.percent), fontSize = 11.sp, color = tint.accent, style = YY.tnum)
