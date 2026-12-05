@@ -306,4 +306,79 @@ public sealed class Win11RebuildTests : IDisposable
         Assert.Null(none.ExactOrContained);
         Assert.Null(none.Overlapping);
     }
+
+    [Fact]
+    public void GlobalMarkIndex_EndToEndQueryBooksSearchAndHelpers_WorkThroughCore()
+    {
+        // Locate fixtures/books relative to repo root
+        string? repoRoot = Directory.GetCurrentDirectory();
+        while (repoRoot is not null && !Directory.Exists(Path.Combine(repoRoot, "fixtures", "books")))
+            repoRoot = Directory.GetParent(repoRoot)?.FullName;
+        Assert.NotNull(repoRoot);
+        string epubPath = Path.Combine(repoRoot!, "fixtures", "books", "pride-and-prejudice.epub");
+        string txtPath = Path.Combine(repoRoot!, "fixtures", "books", "beiying.txt");
+
+        using (var lib = new LibraryService(_tempDir))
+        {
+            Assert.Equal("book", lib.Prefs.NotesViewMode);
+            lib.Prefs.NotesViewMode = "timeline";
+            lib.SavePrefs();
+
+            var epub = lib.Core.ImportBook(epubPath);
+            var txt = lib.Core.ImportBook(txtPath);
+            var detail = lib.GetBookDetail(epub.Id);
+            var ch1 = detail.Toc.First(t => t.Title == "Chapter I").Section;
+
+            var m1 = lib.AddMark(epub.Id, ch1, new TextPoint(1, 0), new TextPoint(1, 18), "It is a truth universally", MarkStyle.Underline, "Opening line");
+            Thread.Sleep(5);
+            var m2 = lib.AddMark(txt.Id, 0, new TextPoint(5, 0), new TextPoint(5, 8), "我买几个橘子去", MarkStyle.Dotted, "月台背影");
+
+            // Global query returns real chapter title and totals
+            var all = lib.QueryMarkIndex(sort: MarkIndexSort.Recent);
+            Assert.Equal(2u, all.TotalCount);
+            Assert.Equal(2u, all.BookCount);
+            Assert.Equal(2u, all.ThoughtCount);
+            Assert.Equal(m2.Id, all.Items[0].Mark.Id);
+            Assert.Equal("Chapter I", all.Items[1].ChapterTitle);
+
+            // Multi-token search across chapter title + note
+            var hit = lib.QueryMarkIndex(query: "chapter opening", sort: MarkIndexSort.Recent);
+            Assert.Single(hit.Items);
+            Assert.Equal(m1.Id, hit.Items[0].Mark.Id);
+
+            // Filter by Underline / Dotted styles
+            var dotted = lib.QueryMarkIndex(style: MarkStyle.Dotted, sort: MarkIndexSort.Recent);
+            Assert.Single(dotted.Items);
+            Assert.Equal(m2.Id, dotted.Items[0].Mark.Id);
+
+            // Per-book summary aggregation
+            var books = lib.GetMarkIndexBooks();
+            Assert.Equal(2, books.Count);
+            Assert.Equal(txt.Id, books[0].BookId);
+            Assert.Equal(1u, books[0].TotalMarks);
+            Assert.Equal(1u, books[0].ThoughtCount);
+
+            // Delete & restore & explicit rebuild
+            lib.DeleteMark(txt.Id, m2.Id);
+            Assert.Equal(1u, lib.QueryMarkIndex().TotalCount);
+            lib.RestoreMark(txt.Id, m2.Id);
+            Assert.Equal(2u, lib.RebuildMarkIndex());
+        }
+
+        // NotesViewMode persisted cleanly
+        using var reloaded = new LibraryService(_tempDir);
+        Assert.Equal("timeline", reloaded.Prefs.NotesViewMode);
+
+        // Helper tests (all 6 styles + location formatting + multi-token match mask)
+        Assert.Equal((MarkStyle.Underline, false), global::Yuyue.Reader.FluentNoteUI.ParseStyleFilter("underline"));
+        Assert.Equal((MarkStyle.Dotted, false), global::Yuyue.Reader.FluentNoteUI.ParseStyleFilter("dotted"));
+        Assert.Equal(((MarkStyle?)null, true), global::Yuyue.Reader.FluentNoteUI.ParseStyleFilter("thought"));
+        Assert.Equal("第一章", global::Yuyue.Reader.FluentNoteUI.FormatLocationLabel(" 第一章 ", BookFormat.Epub, 2, 0));
+        Assert.Equal("第 6 页", global::Yuyue.Reader.FluentNoteUI.FormatLocationLabel(null, BookFormat.Pdf, 0, 5));
+        Assert.Equal("第 3 节", global::Yuyue.Reader.FluentNoteUI.FormatLocationLabel(null, BookFormat.Epub, 2, 0));
+
+        var mask = global::Yuyue.Shelf.QuickSearchDialog.ComputeMatchMask("背影里的橘子真甜", "背影 橘子");
+        Assert.NotNull(mask);
+        Assert.True(mask![0] && mask[1] && !mask[2] && mask[4] && mask[5]);
+    }
 }

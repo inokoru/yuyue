@@ -31,7 +31,33 @@ internal static class FluentNoteUI
         return norm.Length > 120 || norm.Count(c => c == '\n') >= 3;
     }
 
-    public static string FormatQuoteAndNote(string quote, string? note, string? bookTitle = null, uint? section = null)
+    public static string FormatLocationLabel(string? chapterTitle, BookFormat? format, uint section, uint startSentence = 0)
+    {
+        if (!string.IsNullOrWhiteSpace(chapterTitle))
+            return chapterTitle.Trim();
+        if (format == BookFormat.Pdf)
+            return L10n.T($"第 {startSentence + 1} 页");
+        return L10n.T($"第 {section + 1} 节");
+    }
+
+    public static (MarkStyle? Style, bool OnlyWithNote) ParseStyleFilter(string? filterKey) => filterKey switch
+    {
+        "thought" => (null, true),
+        "yellow" => (MarkStyle.Yellow, false),
+        "blue" => (MarkStyle.Blue, false),
+        "pink" => (MarkStyle.Pink, false),
+        "wave" => (MarkStyle.Wave, false),
+        "underline" => (MarkStyle.Underline, false),
+        "dotted" => (MarkStyle.Dotted, false),
+        _ => (null, false),
+    };
+
+    public static string FormatQuoteAndNote(
+        string quote,
+        string? note,
+        string? bookTitle = null,
+        uint? section = null,
+        string? chapterTitle = null)
     {
         var sb = new System.Text.StringBuilder();
         sb.Append("> ").Append(quote);
@@ -40,7 +66,10 @@ internal static class FluentNoteUI
         if (!string.IsNullOrWhiteSpace(bookTitle))
         {
             sb.Append("\n\n——《").Append(bookTitle).Append('》');
-            if (section.HasValue) sb.Append(L10n.T($"第 {section.Value + 1} 节"));
+            if (!string.IsNullOrWhiteSpace(chapterTitle))
+                sb.Append(" · ").Append(chapterTitle.Trim());
+            else if (section.HasValue)
+                sb.Append(L10n.T($"第 {section.Value + 1} 节"));
         }
         return sb.ToString();
     }
@@ -51,6 +80,8 @@ internal static class FluentNoteUI
         MarkStyle.Blue => Color.FromArgb(255, 79, 143, 194),
         MarkStyle.Pink => Color.FromArgb(255, 212, 107, 110),
         MarkStyle.Wave => Color.FromArgb(255, 222, 114, 98),
+        MarkStyle.Underline => tc.Accent,
+        MarkStyle.Dotted => Color.FromArgb(255, 132, 114, 168),
         _ => tc.Accent,
     };
 
@@ -58,17 +89,32 @@ internal static class FluentNoteUI
         style is MarkStyle.Wave or MarkStyle.Underline or MarkStyle.Dotted;
 
     /// <summary>
-    /// Crisp Windows 11 Fluent mark-style indicator (vertical 3px bar for fill marks, horizontal bar for line marks).
+    /// Crisp Windows 11 Fluent mark-style indicator (vertical 3px bar for fill marks, tailored line/dot glyphs for line marks).
     /// </summary>
-    public static Border BuildMarkStyleIndicator(MarkStyle style, YYTintColors tc)
+    public static UIElement BuildMarkStyleIndicator(MarkStyle style, YYTintColors tc)
     {
+        var brush = ThemeHelper.Brush(MarkStyleColor(style, tc));
+        if (style == MarkStyle.Dotted)
+        {
+            var dots = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            for (int i = 0; i < 3; i++)
+                dots.Children.Add(new Ellipse { Width = 3, Height = 3, Fill = brush });
+            return dots;
+        }
+        if (style == MarkStyle.Underline)
+        {
+            var lines = new StackPanel { Spacing = 1.5, VerticalAlignment = VerticalAlignment.Center };
+            lines.Children.Add(new Border { Width = 12, Height = 1.6, CornerRadius = new CornerRadius(0.8), Background = brush });
+            lines.Children.Add(new Border { Width = 10, Height = 1.0, CornerRadius = new CornerRadius(0.5), Background = brush, Opacity = 0.55, HorizontalAlignment = HorizontalAlignment.Center });
+            return lines;
+        }
         bool line = IsLineMarkStyle(style);
         return new Border
         {
             Width = line ? 11 : 3,
             Height = line ? 2.5 : 12,
             CornerRadius = new CornerRadius(line ? 1.25 : 1.5),
-            Background = ThemeHelper.Brush(MarkStyleColor(style, tc)),
+            Background = brush,
             VerticalAlignment = VerticalAlignment.Center,
         };
     }
@@ -80,7 +126,77 @@ internal static class FluentNoteUI
         var today = DateTimeOffset.Now.Date;
         if (dt == today) return L10n.T("今天");
         if (dt == today.AddDays(-1)) return L10n.T("昨天");
+        if (dt.Year != today.Year) return L10n.T($"{dt.Year} 年 {dt.Month} 月 {dt.Day} 日");
         return L10n.T($"{dt.Month} 月 {dt.Day} 日");
+    }
+
+    public static string FormatMarkGroupDayKey(long unixMs)
+    {
+        if (unixMs <= 0) return "unknown";
+        return DateTimeOffset.FromUnixTimeMilliseconds(unixMs).ToLocalTime().ToString("yyyy-MM-dd");
+    }
+
+    public static string FormatMarkGroupDayHeader(long unixMs)
+    {
+        if (unixMs <= 0) return L10n.T("更早");
+        return FormatMarkShortDay(unixMs);
+    }
+
+    /// <summary>
+    /// Renders a highlighted quote with optional search-keyword emphasis (when searching the global or in-book index).
+    /// </summary>
+    public static UIElement BuildSearchHighlightedQuote(
+        Mark mark,
+        string? query,
+        YYPalette p,
+        YYTintColors tc,
+        bool dark,
+        double fontSize = 13.5)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+            return BookVisuals.BuildHighlightedQuote(mark, p, dark, fontSize);
+
+        var tb = global::Yuyue.Shelf.QuickSearchDialog.BuildHighlightedBlock(
+            mark.Text,
+            query,
+            fontSize,
+            FontWeights.Normal,
+            p.T1,
+            tc.Accent);
+        tb.FontFamily = new FontFamily(YYFontFamily.Serif.WindowsFamily());
+        tb.LineHeight = Math.Round(fontSize * 1.65);
+        tb.MaxLines = 0;
+        tb.TextTrimming = TextTrimming.None;
+        L10n.Skip(tb);
+
+        if (IsLineMarkStyle(mark.Style))
+        {
+            Color lineColor = MarkStyleColor(mark.Style, tc);
+            return new Border
+            {
+                BorderBrush = ThemeHelper.Brush(Color.FromArgb(175, lineColor.R, lineColor.G, lineColor.B)),
+                BorderThickness = new Thickness(0, 0, 0, 2),
+                Padding = new Thickness(0, 0, 0, 3),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Child = tb,
+            };
+        }
+
+        Color hlColor = mark.Style switch
+        {
+            MarkStyle.Blue => p.MkB,
+            MarkStyle.Pink => p.MkP,
+            _ => p.MkY,
+        };
+        if (!dark) hlColor = Color.FromArgb(145, hlColor.R, hlColor.G, hlColor.B);
+        return new Border
+        {
+            Background = ThemeHelper.Brush(hlColor),
+            CornerRadius = new CornerRadius(3),
+            Padding = new Thickness(4, 1.5, 4, 1.5),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Child = tb,
+        };
     }
 
     public static UIElement BuildMarkLineGlyph(
@@ -1008,7 +1124,7 @@ internal static class FluentNoteUI
         return grid;
     }
 
-    public static MenuFlyout BuildCopyFlyout(string quote, string? note, Action<string, string> onCopy, string? bookTitle = null, uint? section = null)
+    public static MenuFlyout BuildCopyFlyout(string quote, string? note, Action<string, string> onCopy, string? bookTitle = null, uint? section = null, string? chapterTitle = null)
     {
         var menu = new MenuFlyout();
         if (!string.IsNullOrWhiteSpace(note))
@@ -1027,7 +1143,7 @@ internal static class FluentNoteUI
         {
             menu.Items.Add(new MenuFlyoutSeparator());
             var copyBoth = new MenuFlyoutItem { Text = L10n.T("原文 + 想法") };
-            copyBoth.Click += (_, _) => onCopy(FormatQuoteAndNote(quote, note, bookTitle, section), "已复制原文与想法");
+            copyBoth.Click += (_, _) => onCopy(FormatQuoteAndNote(quote, note, bookTitle, section, chapterTitle), "已复制原文与想法");
             menu.Items.Add(copyBoth);
         }
         UiTypography.ApplyFlyout(menu);
@@ -1048,7 +1164,8 @@ internal static class FluentNoteUI
         Action onDelete,
         string? bookTitle = null,
         Action? onJumpToBook = null,
-        Action? onAdjustRange = null)
+        Action? onAdjustRange = null,
+        string? chapterTitle = null)
     {
         var p = ThemeHelper.Palette(dark);
         var menu = new MenuFlyout();
@@ -1089,7 +1206,7 @@ internal static class FluentNoteUI
             menu.Items.Add(copyNote);
 
             var copyBoth = new MenuFlyoutItem { Text = L10n.T("原文 + 想法") };
-            copyBoth.Click += (_, _) => onCopy(FormatQuoteAndNote(mark.Text, mark.Note, bookTitle, mark.Section), "已复制原文与想法");
+            copyBoth.Click += (_, _) => onCopy(FormatQuoteAndNote(mark.Text, mark.Note, bookTitle, mark.Section, chapterTitle), "已复制原文与想法");
             menu.Items.Add(copyBoth);
         }
 

@@ -106,6 +106,7 @@ public sealed class DevicePrefs
     public double ReaderPanelWidth { get; set; } = 320.0;
     public string BooksSort { get; set; } = "recent";
     public string CollectionSort { get; set; } = "custom";
+    public string NotesViewMode { get; set; } = "book"; // book | timeline
     public double AudiobookRate { get; set; } = 1.0;
     public string QuoteShareLook { get; set; } = "cover";
     public string QuoteShareShape { get; set; } = "tall";
@@ -790,6 +791,31 @@ public sealed class LibraryService : IDisposable
 
     // Marks, Bookmarks, Daily Review, Search, Footnotes
     public IReadOnlyList<Mark> GetMarks(string bookId) => Core.Marks(bookId);
+    public MarkIndexPage QueryMarkIndex(
+        string? query = null,
+        string? bookId = null,
+        MarkStyle? style = null,
+        bool onlyWithNote = false,
+        MarkIndexSort sort = MarkIndexSort.Recent,
+        uint limit = 0,
+        uint offset = 0) =>
+        Core.QueryMarkIndex(new MarkIndexFilter(
+            Sort: sort,
+            Query: string.IsNullOrWhiteSpace(query) ? null : query.Trim(),
+            BookId: string.IsNullOrWhiteSpace(bookId) ? null : bookId,
+            Style: style,
+            OnlyWithNote: onlyWithNote,
+            Limit: limit,
+            Offset: offset));
+    public IReadOnlyList<MarkIndexBookSummary> GetMarkIndexBooks(
+        string? query = null,
+        MarkStyle? style = null,
+        bool onlyWithNote = false) =>
+        Core.MarkIndexBooks(
+            string.IsNullOrWhiteSpace(query) ? null : query.Trim(),
+            style,
+            onlyWithNote);
+    public uint RebuildMarkIndex() => Core.RebuildMarkIndex();
     public Mark AddMark(string bookId, uint section, TextPoint start, TextPoint end, string text, MarkStyle style, string? note = null) =>
         Core.AddMark(bookId, section, start, end, text, style, note);
     public void SetMarkNote(string bookId, string markId, string? note) => Core.SetMarkNote(bookId, markId, note);

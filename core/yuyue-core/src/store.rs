@@ -54,6 +54,8 @@ pub struct Store {
     now: Box<dyn Fn() -> u64 + Send>,
 }
 
+pub(crate) const MARK_INDEX_READY_STATE: &str = "ready:v1";
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ops (
@@ -72,6 +74,27 @@ CREATE TABLE IF NOT EXISTS conflicts (
 CREATE TABLE IF NOT EXISTS local_kv (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS mark_index (
+    book_id TEXT NOT NULL,
+    mark_id TEXT NOT NULL,
+    book_title TEXT NOT NULL DEFAULT '',
+    book_authors_json TEXT NOT NULL DEFAULT '[]',
+    section INTEGER NOT NULL,
+    chapter_title TEXT NOT NULL DEFAULT '',
+    start_sentence INTEGER NOT NULL,
+    start_offset INTEGER NOT NULL,
+    end_sentence INTEGER NOT NULL,
+    end_offset INTEGER NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    note TEXT,
+    style TEXT NOT NULL DEFAULT 'yellow',
+    at INTEGER NOT NULL DEFAULT 0,
+    heard INTEGER NOT NULL DEFAULT 0,
+    search_text TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (book_id, mark_id));
+CREATE INDEX IF NOT EXISTS mark_index_at ON mark_index (at DESC, book_id, mark_id);
+CREATE INDEX IF NOT EXISTS mark_index_book_pos ON mark_index (book_id, section, start_sentence, start_offset, at);
+CREATE INDEX IF NOT EXISTS mark_index_style ON mark_index (style, at DESC);
 ";
 
 /// Two values of one register written on two devices, neither knowing of the other. The newer
@@ -141,6 +164,22 @@ impl Store {
 
     pub fn device(&self) -> &str {
         &self.device
+    }
+
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    pub(crate) fn conn_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+
+    pub(crate) fn meta_get(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+    }
+
+    pub(crate) fn mark_index_is_ready(&self) -> Result<bool> {
+        Ok(self.meta_get("mark_index_state")?.as_deref() == Some(MARK_INDEX_READY_STATE))
     }
 
     /// Sets one field.
@@ -454,6 +493,23 @@ fn bump_clock(conn: &Connection, device: &str, seq: u64) -> Result<()> {
     Ok(())
 }
 
+/// Whether a winning register write can change any row in the local derived `mark_index`.
+fn affects_mark_index(entity: &str, field: &str) -> bool {
+    if entity.starts_with("mark/") {
+        return matches!(
+            field,
+            "section" | "start" | "end" | "text" | "note" | "style" | "at" | "heard" | "deleted"
+        );
+    }
+    if entity.starts_with("book/") {
+        return !matches!(
+            field,
+            "openedAt" | "startedAt" | "finishedAt" | "status" | "rating" | "comment" | "manual"
+        );
+    }
+    entity == "settings/script" && field == "default"
+}
+
 /// Records an operation and makes it the register's value if its stamp is the highest.
 /// Returns whether it won. Operations that lose, or were already seen, are only counted.
 fn apply(conn: &Connection, op: &Op) -> Result<bool> {
@@ -471,6 +527,12 @@ fn apply(conn: &Connection, op: &Op) -> Result<bool> {
             "INSERT OR REPLACE INTO ops (device, seq, hlc, entity, field, value) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![op.device, op.seq as i64, op.hlc, op.entity, op.field, value],
         )?;
+        if affects_mark_index(&op.entity, &op.field) {
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('mark_index_state', 'dirty')",
+                [],
+            )?;
+        }
     }
     Ok(won)
 }
