@@ -425,7 +425,7 @@ test('pending highlight follows each active inkStyle instead of flashing a gray 
   expect(focus.pending).toBe(true);
   expect(focus.bg).toBe('rgba(0, 0, 0, 0)');
   expect(focus.opacity).toBeCloseTo(1, 2);
-  await page.waitForTimeout(240);
-  const focusOtherOpacity = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.s[data-s="2"]') as HTMLElement).opacity));
-  expect(focusOtherOpacity).toBeLessThan(0.5);
+  await expect.poll(() =>
+    page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.s[data-s="2"]') as HTMLElement).opacity)),
+  ).toBeLessThan(0.5);
 });
