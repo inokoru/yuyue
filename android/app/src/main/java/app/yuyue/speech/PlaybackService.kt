@@ -47,6 +47,7 @@ object Session {
         if (prev !== p) prev?.stop()
         prevAudio?.pause()
         prevPodcast?.pause()
+        app.yuyue.YuyueApp.instance.library.stopOtherShelfPlayback(p.detail.summary.id)
         if (switched) onPlayerChanged?.invoke()
         player.refresh()
         p.startService()
@@ -98,6 +99,7 @@ object Session {
         prev?.stop()
         prevPodcast?.pause()
         if (prevAudio !== p) prevAudio?.pause()
+        app.yuyue.YuyueApp.instance.library.stopOtherShelfPlayback(p.bookID)
         onPlayerChanged?.invoke()
         p.startService()
     }

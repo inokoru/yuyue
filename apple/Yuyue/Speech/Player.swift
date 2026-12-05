@@ -168,6 +168,9 @@ final class Player {
     /// The ink line: the sentence, its length and how much of it has been read (both in ms at
     /// the current speed), and whether it is moving.
     @ObservationIgnored var onSentence: ((Spot, Double, Double, Bool) -> Void)?
+    #if os(iOS)
+    @ObservationIgnored var onStartPlayback: (() -> Void)?
+    #endif
     /// Fires strictly when a sentence buffer finishes playing through (never on seek or pause).
     @ObservationIgnored var onSentenceCompleted: ((Spot) -> Void)?
     @ObservationIgnored var onStop: (() -> Void)?
@@ -1472,6 +1475,7 @@ final class Player {
 
     private func startEngine() -> Bool {
         #if os(iOS)
+        onStartPlayback?()
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)

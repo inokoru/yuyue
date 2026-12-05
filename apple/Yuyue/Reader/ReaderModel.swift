@@ -360,6 +360,9 @@ final class ReaderModel {
         pager.delegate = self
         if let player {
             player.recording = Audiobooks.shared?.recording(for: bookID)
+            #if os(iOS)
+            player.onStartPlayback = { [weak library] in library?.stopOtherShelfPlayback(bookID: bookID) }
+            #endif
             loadFlags()
             let rate = UserDefaults.standard.float(forKey: Self.rateKey)
             if rate > 0 { player.rate = rate }

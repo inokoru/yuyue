@@ -97,10 +97,6 @@ struct ReaderScreen: View {
                 if let held = held as? ReaderModel { model = held; held.consumeIntent() } else if let held = held as? PdfModel { pdf = held } else if let held = held as? AudiobookPlayer { audio = held }
                 library.nowPlaying = nil
                 if model != nil || pdf != nil || audio != nil { return }
-            } else if let held = library.nowPlaying {
-                // Another book: one voice at a time.
-                held.stopAndClose()
-                library.nowPlaying = nil
             }
             #else
             // 播客: the episode the 播放条 is playing opens on the voice as it is, and stays the

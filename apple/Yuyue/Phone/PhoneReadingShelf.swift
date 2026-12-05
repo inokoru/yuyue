@@ -194,9 +194,8 @@ struct PhoneReadingShelf<Menu: View>: View {
             .padding(6)
     }
 
-    /// The line: an 有声书's tap listens; while it plays, back to it.
     private func read(_ book: BookSummary) {
-        open(book, book.format == .audio && !playing(book) ? .listen : nil)
+        open(book, nil)
     }
 
     private func listen(_ book: BookSummary) {

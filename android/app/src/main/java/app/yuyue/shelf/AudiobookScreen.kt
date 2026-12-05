@@ -88,9 +88,6 @@ fun AudiobookScreen(library: Library, bookID: String, close: () -> Unit) {
             }
         } ?: run {
             val book = library.books.firstOrNull { it.id == bookID } ?: return@run null
-            (library.nowPlaying as? AudiobookPlayer)?.close()
-            (library.nowPlaying as? app.yuyue.reader.ReaderModel)?.close()
-            library.nowPlaying = null
             AudiobookPlayer(context, library, book).also { p ->
                 when (library.takeIntent(bookID)) {
                     Library.OpenIntent.Listen -> p.play()

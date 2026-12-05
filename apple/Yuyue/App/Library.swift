@@ -318,6 +318,14 @@ final class Library {
             oldValue.stopAndClose()
         }
     }
+    #if os(iOS)
+    /// Keep shelf audio playing through navigation. Release it when another book begins to play.
+    func stopOtherShelfPlayback(bookID: String) {
+        guard let held = nowPlaying, held.bookID != bookID else { return }
+        nowPlaying = nil
+        held.stopAndClose()
+    }
+    #endif
     #if os(macOS)
     /// Each open book window's model.
     @ObservationIgnored let openModels = NSHashTable<ReaderModel>.weakObjects()

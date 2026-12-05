@@ -509,8 +509,8 @@ final class AudiobookPlayer {
         ticker = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
+        if Self.remoteOwner === self { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil }
         releaseRemote()
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         queue.removeAllItems()
         items = []
         itemsStart = 0
@@ -531,8 +531,8 @@ final class AudiobookPlayer {
         ticker = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
+        if Self.remoteOwner === self { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil }
         releaseRemote()
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         queue.removeAllItems()
         items = []
         itemsStart = 0

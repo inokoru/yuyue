@@ -516,6 +516,7 @@ extension WKWebViewConfiguration {
         #if os(iOS)
         configuration.dataDetectorTypes = []
         configuration.allowsInlineMediaPlayback = true
+        configuration.mediaTypesRequiringUserActionForPlayback = .all
         #endif
         return configuration
     }

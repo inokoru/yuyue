@@ -98,7 +98,7 @@ fun ReadingShelf(library: Library, books: List<BookSummary>, open: (BookSummary,
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     val current = books.firstOrNull { it.id == picked } ?: books.firstOrNull()
     fun playing(b: BookSummary) = library.listening == b.id
-    fun read(b: BookSummary) = open(b, if (b.format == BookFormat.AUDIO && !playing(b)) Library.OpenIntent.Listen else null)
+    fun read(b: BookSummary) = open(b, null)
     fun listen(b: BookSummary) = open(b, if (playing(b)) null else Library.OpenIntent.Listen)
 
     when {

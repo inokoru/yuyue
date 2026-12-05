@@ -59,6 +59,20 @@ class Library(private val context: Context) {
     /** A book still being read aloud after its pages were closed (a ReaderModel): the 播放条
      *  over the tabs plays and pauses it, and opening the book again picks it up as it is. */
     var nowPlaying by mutableStateOf<Any?>(null)
+
+    /** Keep shelf audio playing through navigation. Release it when another book claims playback. */
+    internal fun stopOtherShelfPlayback(bookID: String) {
+        when (val held = nowPlaying) {
+            is app.yuyue.reader.ReaderModel -> if (held.bookID != bookID) {
+                nowPlaying = null
+                held.close()
+            }
+            is app.yuyue.speech.AudiobookPlayer -> if (held.bookID != bookID) {
+                nowPlaying = null
+                held.close()
+            }
+        }
+    }
     private val intents = mutableMapOf<String, OpenIntent>()
     val sync = app.yuyue.sync.Sync(context, core, this)
     /** 远程书库 filled in under 书库来源. */

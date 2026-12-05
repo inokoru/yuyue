@@ -429,6 +429,12 @@ final class PdfModel {
 
     private func setUpPlayer() {
         guard let player else { return }
+        #if os(iOS)
+        player.onStartPlayback = { [weak self] in
+            guard let self else { return }
+            library?.stopOtherShelfPlayback(bookID: bookID)
+        }
+        #endif
         let rate = UserDefaults.standard.float(forKey: "player.rate")
         if rate > 0 { player.rate = rate }
         player.onSentence = { [weak self] spot, durationMs, elapsedMs, playing in

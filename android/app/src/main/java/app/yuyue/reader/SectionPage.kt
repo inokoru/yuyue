@@ -153,7 +153,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
             setSupportZoom(false)
             builtInZoomControls = false
             displayZoomControls = false
-            mediaPlaybackRequiresUserGesture = false
+            mediaPlaybackRequiresUserGesture = true
             cacheMode = WebSettings.LOAD_DEFAULT
             textZoom = 100
         }
