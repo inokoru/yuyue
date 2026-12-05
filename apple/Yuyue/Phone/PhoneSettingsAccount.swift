@@ -297,9 +297,21 @@ private struct PhoneWebDAV: View {
     @State private var user = ""
     @State private var password = ""
     @State private var folder = "yuyue"
+    @State private var trustedCertSha256 = ""
+    @State private var trustedCertHost = ""
     @State private var showPassword = false
     @State private var check: WebDAVCheck?
     @State private var checking = false
+
+    private var activePin: PinnedCert? {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let u = URL(string: trimmed),
+              u.scheme?.lowercased() == "https",
+              let hostPort = PinnedTLS.canonicalHostPort(u),
+              let pin = PinnedTLS.pinnedCert(hostPort: trustedCertHost, sha256: trustedCertSha256),
+              pin.hostPort.lowercased() == hostPort.lowercased() else { return nil }
+        return pin
+    }
 
     private var account: Sync.WebDAVAccount? {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -307,10 +319,13 @@ private struct PhoneWebDAV: View {
               let scheme = u.scheme?.lowercased(),
               (scheme == "http" || scheme == "https"),
               let host = u.host(), !host.isEmpty else { return nil }
+        let pin = activePin
         return Sync.WebDAVAccount(url: WebDAVFolder.normalizeBase(u),
                                   user: user.trimmingCharacters(in: .whitespacesAndNewlines),
                                   password: password,
-                                  folder: folder.trimmingCharacters(in: CharacterSet(charactersIn: "/ \t\n\r")))
+                                  folder: folder.trimmingCharacters(in: CharacterSet(charactersIn: "/ \t\n\r")),
+                                  trustedCertSha256: pin?.sha256 ?? "",
+                                  trustedCertHost: pin?.hostPort ?? "")
     }
 
     var body: some View {
@@ -350,15 +365,36 @@ private struct PhoneWebDAV: View {
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
                 }
+                if let pin = activePin {
+                    HStack(spacing: YYUI.s(8)) {
+                        Image(systemName: "checkmark.shield").font(YYUI.font(12, .medium)).foregroundStyle(YYColor.ok)
+                        VStack(alignment: .leading, spacing: YYUI.s(1)) {
+                            Text("已信任自定义证书").font(YYUI.font(11, .medium)).foregroundStyle(YYColor.t1)
+                            Text(verbatim: pin.shortFingerprint).font(YYUI.font(9.5, design: .monospaced)).foregroundStyle(YYColor.t3).lineLimit(1)
+                        }
+                        Spacer(minLength: YYUI.s(6))
+                        Button("移除") {
+                            trustedCertSha256 = ""
+                            trustedCertHost = ""
+                            if !checking { check = nil }
+                        }
+                        .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
+                    }
+                    .padding(.vertical, YYUI.s(8))
+                }
             }
             .foregroundStyle(YYColor.t1)
             .padding(.top, YYUI.s(10))
             Group {
                 if let check {
                     YYLabel(String(localized: "连接检查"), check.summary).padding(.top, -YYUI.s(4))
-                    WebDAVCheckCard(check: check)
+                    WebDAVCheckCard(check: check) { cert in
+                        trustedCertSha256 = cert.sha256
+                        trustedCertHost = cert.hostPort
+                        run()
+                    }
                 } else {
-                    YYNote(String(localized: "密码存在这台设备的钥匙串里。点连接会一项一项查：服务器、证书、账号密码、文件夹读写。"))
+                    YYNote(String(localized: "密码存在这台设备的钥匙串里。支持局域网 http:// 与 https://；OpenList / AList 地址需填到具体网盘目录（如 http://地址:5244/dav/百度网盘/），并开启「WebDAV 管理」权限。"))
                 }
             }
             .transition(.opacity)
@@ -378,10 +414,19 @@ private struct PhoneWebDAV: View {
                 user = a.user
                 password = a.password
                 folder = a.folder
+                trustedCertSha256 = a.trustedCertSha256
+                trustedCertHost = a.trustedCertHost
                 if checkNow, check == nil { run() }
             }
         }
-        .onChange(of: [url, user, password, folder]) { if !checking, check?.passed == true { check = nil } }
+        .onChange(of: url) { _, next in
+            let nextHostPort = URL(string: next.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap(PinnedTLS.canonicalHostPort)
+            if !trustedCertHost.isEmpty, nextHostPort?.lowercased() != trustedCertHost.lowercased() {
+                trustedCertSha256 = ""
+                trustedCertHost = ""
+            }
+        }
+        .onChange(of: [url, user, password, folder, trustedCertSha256]) { if !checking, check?.passed == true { check = nil } }
     }
 
     private var buttonTitle: String {

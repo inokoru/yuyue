@@ -84544,6 +84544,1158 @@
           }
         }
       }
+    },
+    " 虚拟根目录）；② 后台账号需开启「WebDAV 管理」和上传权限；③ 若后端为百度网盘等网盘，查看 OpenList 日志确认是否底层写入失败；④ 若有反代，请放行 PUT。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : " virtual root); (2) enable WebDAV Management and Upload permissions for this account; (3) if backed by Baidu Netdisk or another cloud drive, check OpenList logs for upstream write errors; (4) ensure any reverse proxy allows PUT."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : " 虛擬根目錄）；② 後台帳號需開啟「WebDAV 管理」和上傳權限；③ 若後端為百度網盤等網盤，查看 OpenList 日誌確認是否底層寫入失敗；④ 若有反代，請放行 PUT。"
+          }
+        }
+      }
+    },
+    "OpenList / AList / 其他" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenList / AList / Other"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenList / AList / 其他"
+          }
+        }
+      }
+    },
+    "iOS / macOS 仅允许局域网地址使用 http://。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS / macOS only permits http:// for local network addresses."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS / macOS 僅允許局域網地址使用 http://。"
+          }
+        }
+      }
+    },
+    "…/dav/百度网盘/" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "…/dav/BaiduNetdisk/"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "…/dav/百度網盤/"
+          }
+        }
+      }
+    },
+    "…/dav/网盘挂载名/" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "…/dav/mount-name/"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "…/dav/網盤掛載名/"
+          }
+        }
+      }
+    },
+    "上级目录不存在" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parent folder does not exist"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上級目錄不存在"
+          }
+        }
+      }
+    },
+    "主机" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主機"
+          }
+        }
+      }
+    },
+    "主题" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subject"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主題"
+          }
+        }
+      }
+    },
+    "书库回了一个错误（%lld）：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Library returned error (%1$lld): %2$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書庫回了一個錯誤（%lld）：%@"
+          }
+        }
+      }
+    },
+    "信任这张证书并重试" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trust this certificate and retry"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "信任這張證書並重試"
+          }
+        }
+      }
+    },
+    "先在网盘里建好上级目录，或者把“文件夹”改成单层名字（如 yuyue）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create the parent folder on your server first, or use a single folder name such as yuyue."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先在網盤裡建好上級目錄，或者把「資料夾」改成單層名字（如 yuyue）。"
+          }
+        }
+      }
+    },
+    "公网 http:// 受系统限制，局域网可用 http://，公网请用 https://" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain http:// to public addresses is blocked by the system; use http:// on LAN or https:// over the internet."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公網 http:// 受系統限制，局域網可用 http://，公網請用 https://"
+          }
+        }
+      }
+    },
+    "公网地址需要用 https:// 开头（局域网地址支持 http://）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Public addresses require https:// (local network addresses support http://)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公網地址需要用 https:// 開頭（局域網地址支持 http://）"
+          }
+        }
+      }
+    },
+    "再核对一遍账号、密码和权限。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Double-check the username, password, and permissions."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再核對一遍帳號、密碼和權限。"
+          }
+        }
+      }
+    },
+    "写入测试文件失败（HTTP %lld）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed to write probe file (HTTP %lld)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "寫入測試文件失敗（HTTP %lld）。"
+          }
+        }
+      }
+    },
+    "到期" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expires"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "到期"
+          }
+        }
+      }
+    },
+    "匿名" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anonymous"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匿名"
+          }
+        }
+      }
+    },
+    "在网盘或 OpenList / AList 后台给该账号开启「WebDAV 管理」和创建目录权限，或者先手动建好目标目录。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enable WebDAV Management and Create Directory permissions for this account in your server or OpenList / AList admin, or create the folder manually first."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在網盤或 OpenList / AList 後台給該帳號開啟「WebDAV 管理」和創建目錄權限，或者先手動建好目標目錄。"
+          }
+        }
+      }
+    },
+    "地址最后那段多半不对，或服务器拦截了 WebDAV 请求。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The path at the end of the URL is likely wrong, or the server blocked WebDAV requests."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "地址最後那段多半不對，或服務器攔截了 WebDAV 請求。"
+          }
+        }
+      }
+    },
+    "坚果云填 …/dav/；OpenList / AList 填 " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nutstore uses …/dav/; OpenList / AList uses "
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "堅果雲填 …/dav/；OpenList / AList 填 "
+          }
+        }
+      }
+    },
+    "填到放书的那个文件夹（OpenList / AList 如 http://地址:5244/dav/百度网盘/）。坚果云的密码要在网页版“安全选项”里生成应用密码。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Point to the folder containing your books (for OpenList / AList, e.g. http://host:5244/dav/BaiduNetdisk/). For Nutstore, generate an app password under Security Options."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "填到放書的那個資料夾（OpenList / AList 如 http://地址:5244/dav/百度網盤/）。堅果雲的密碼要在網頁版「安全選項」裡生成應用密碼。"
+          }
+        }
+      }
+    },
+    "密码存在这台设备的钥匙串里。支持局域网 http:// 与 https://；OpenList / AList 地址需填到具体网盘目录（如 http://地址:5244/dav/百度网盘/），并开启「WebDAV 管理」权限。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your password is stored in this device's Keychain. Local http:// and https:// are supported; for OpenList / AList, include the mounted drive path (e.g. http://host:5244/dav/BaiduNetdisk/) and enable WebDAV Management."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密碼存在這台裝置的鑰匙串裡。支持局域網 http:// 與 https://；OpenList / AList 地址需填到具體網盤目錄（如 http://地址:5244/dav/百度網盤/），並開啟「WebDAV 管理」權限。"
+          }
+        }
+      }
+    },
+    "局域网内请使用内网 IP（如 192.168.x.x）或 .local 域名；公网域名或公网 IP 请配置 " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On your local network, use a LAN IP (e.g. 192.168.x.x) or .local hostname; for public domains or IPs, configure "
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "局域網內請使用內網 IP（如 192.168.x.x）或 .local 域名；公網域名或公網 IP 請配置 "
+          }
+        }
+      }
+    },
+    "局域网可用 · 明文传输" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LAN ok · unencrypted"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "局域網可用 · 明文傳輸"
+          }
+        }
+      }
+    },
+    "已信任自定义证书" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trusted custom certificate"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已信任自定義證書"
+          }
+        }
+      }
+    },
+    "已信任自定义证书 · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trusted custom certificate · %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已信任自定義證書 · %@"
+          }
+        }
+      }
+    },
+    "已过期" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expired"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已過期"
+          }
+        }
+      }
+    },
+    "已钉扎" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pinned"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已釘扎"
+          }
+        }
+      }
+    },
+    "指纹不一致" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fingerprint mismatch"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指紋不一致"
+          }
+        }
+      }
+    },
+    "换一个能写的文件夹，或者在网盘 / OpenList 后台给这个账号开启写入与「WebDAV 管理」权限。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a writable folder, or enable write and WebDAV Management permissions for this account."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "換一個能寫的資料夾，或者在網盤 / OpenList 後台給這個帳號開啟寫入與「WebDAV 管理」權限。"
+          }
+        }
+      }
+    },
+    "支持任意标准 WebDAV 服务（支持局域网 http://）。OpenList / AList 地址需填到具体网盘目录（如 http://地址:5244/dav/百度网盘/），并开启「WebDAV 管理」权限。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Works with any standard WebDAV server (local http:// supported). For OpenList / AList, point to a mounted drive subfolder (e.g. http://host:5244/dav/BaiduNetdisk/) and enable WebDAV Management."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "支持任意標準 WebDAV 服務（支持局域網 http://）。OpenList / AList 地址需填到具體網盤目錄（如 http://地址:5244/dav/百度網盤/），並開啟「WebDAV 管理」權限。"
+          }
+        }
+      }
+    },
+    "文件夹没有写入权限" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No write permission for folder"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "資料夾沒有寫入權限"
+          }
+        }
+      }
+    },
+    "无法写入文件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cannot write file"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法寫入文件"
+          }
+        }
+      }
+    },
+    "无法创建同步文件夹" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cannot create sync folder"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法創建同步資料夾"
+          }
+        }
+      }
+    },
+    "无法逐级创建这个文件夹路径。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to create nested folders at this path."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法逐級創建這個資料夾路徑。"
+          }
+        }
+      }
+    },
+    "服务器拒绝写入（HTTP 405），检查目录路径与 WebDAV 写入权限" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server rejected write (HTTP 405). Check the folder path and WebDAV write permissions."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服務器拒絕寫入（HTTP 405），檢查目錄路徑與 WebDAV 寫入權限"
+          }
+        }
+      }
+    },
+    "服务器拒绝创建文件夹（HTTP %lld）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server rejected creating folder (HTTP %lld)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服務器拒絕創建資料夾（HTTP %lld）。"
+          }
+        }
+      }
+    },
+    "服务器拒绝向此目录写入文件（HTTP 405）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server rejected writing to this folder (HTTP 405)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服務器拒絕向此目錄寫入文件（HTTP 405）。"
+          }
+        }
+      }
+    },
+    "服务器拒绝在此路径创建文件夹（HTTP 405）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server rejected creating a folder at this path (HTTP 405)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服務器拒絕在此路徑創建資料夾（HTTP 405）。"
+          }
+        }
+      }
+    },
+    "服务器拒绝此操作（HTTP 405），检查 WebDAV 路径与权限" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server rejected this operation (HTTP 405). Check the WebDAV path and permissions."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服務器拒絕此操作（HTTP 405），檢查 WebDAV 路徑與權限"
+          }
+        }
+      }
+    },
+    "服务器证书不受信任，点「查一查」查看证书指纹" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server certificate is not trusted. Tap Inspect to verify its fingerprint."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服務器證書不受信任，點「查一查」查看證書指紋"
+          }
+        }
+      }
+    },
+    "服务器证书不受系统信任" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server certificate is not trusted by the system"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服務器證書不受系統信任"
+          }
+        }
+      }
+    },
+    "服务器证书已变更" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server certificate changed"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服務器證書已變更"
+          }
+        }
+      }
+    },
+    "未加密（http）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unencrypted (http)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未加密（http）"
+          }
+        }
+      }
+    },
+    "未生效" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not yet valid"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未生效"
+          }
+        }
+      }
+    },
+    "核对证书指纹后，可仅对 %@ 信任这张证书" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After verifying the fingerprint, you can trust this certificate only for %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "核對證書指紋後，可僅對 %@ 信任這張證書"
+          }
+        }
+      }
+    },
+    "来填；OpenList / AList 需在后台给该账号勾选「WebDAV 读取」和「WebDAV 管理」。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "; for OpenList / AList, enable both WebDAV Read and WebDAV Management for this account."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "來填；OpenList / AList 需在後台給該帳號勾選「WebDAV 讀取」和「WebDAV 管理」。"
+          }
+        }
+      }
+    },
+    "检查地址是否指向可写目录，以及服务端日志。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check that the URL points to a writable directory and inspect the server logs."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "檢查地址是否指向可寫目錄，以及服務端日誌。"
+          }
+        }
+      }
+    },
+    "检查目标目录是否可写，或查看服务器日志排查原因。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check that the destination folder is writable, or review the server logs."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "檢查目標目錄是否可寫，或查看服務器日誌排查原因。"
+          }
+        }
+      }
+    },
+    "此服务器的 HTTPS 证书不受系统信任。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This server's HTTPS certificate is not trusted by the system."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此服務器的 HTTPS 證書不受系統信任。"
+          }
+        }
+      }
+    },
+    "没有创建文件夹的权限" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No permission to create folder"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有創建資料夾的權限"
+          }
+        }
+      }
+    },
+    "系统拦截了公网 http://" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Public http:// blocked by system"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系統攔截了公網 http://"
+          }
+        }
+      }
+    },
+    "网盘空间不足（HTTP 507）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Insufficient storage space (HTTP 507)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "網盤空間不足（HTTP 507）"
+          }
+        }
+      }
+    },
+    "群晖、Nextcloud 这类自己搭的服务器，装一张受信任的证书（如 Let's Encrypt），或在局域网使用 http:// 地址。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For self-hosted servers like Synology or Nextcloud, install a trusted certificate (such as Let's Encrypt) or use http:// on your local network."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "群暉、Nextcloud 這類自己搭的服務器，裝一張受信任的證書（如 Let's Encrypt），或在局域網使用 http:// 地址。"
+          }
+        }
+      }
+    },
+    "自签名或未知机构" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Self-signed or unknown CA"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自簽名或未知機構"
+          }
+        }
+      }
+    },
+    "若使用 OpenList / AList，不能直接建在虚拟根目录 /dav/ 下，请把地址填到已挂载的具体网盘目录（如 " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For OpenList / AList, folders cannot be created directly under the virtual /dav/ root. Point the URL to a mounted drive subfolder (e.g. "
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若使用 OpenList / AList，不能直接建在虛擬根目錄 /dav/ 下，請把地址填到已掛載的具體網盤目錄（如 "
+          }
+        }
+      }
+    },
+    "若用 OpenList / AList：① 地址需指向具体挂载的网盘子目录（不能直接写进 " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For OpenList / AList: (1) point the URL to a mounted drive subfolder (cannot write directly to the "
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若用 OpenList / AList：① 地址需指向具體掛載的網盤子目錄（不能直接寫進 "
+          }
+        }
+      }
+    },
+    "若这是你自己部署的内网服务，核对下方 SHA-256 指纹后，可以仅对 %@ 信任这张证书；以后证书更换时会再次拦截确认。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If this is your own self-hosted server, verify the SHA-256 fingerprint below to trust this specific certificate only for %@. If the certificate changes later, you will be asked again."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若這是你自己部署的內網服務，核對下方 SHA-256 指紋後，可以僅對 %@ 信任這張證書；以後證書更換時會再次攔截確認。"
+          }
+        }
+      }
+    },
+    "证书已经过期" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certificate expired"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "證書已經過期"
+          }
+        }
+      }
+    },
+    "证书还没生效" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certificate not yet valid"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "證書還沒生效"
+          }
+        }
+      }
+    },
+    "这个地址不是 WebDAV 入口" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not a WebDAV endpoint"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個地址不是 WebDAV 入口"
+          }
+        }
+      }
+    },
+    "这个地址不是 WebDAV 入口（HTTP 405）。请确认路径包含 /dav/（OpenList / AList 需填到具体网盘目录）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not a WebDAV endpoint (HTTP 405). Make sure the path includes /dav/ (for OpenList / AList, include the mounted drive folder)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個地址不是 WebDAV 入口（HTTP 405）。請確認路徑包含 /dav/（OpenList / AList 需填到具體網盤目錄）"
+          }
+        }
+      }
+    },
+    "这个地址不是 WebDAV 入口（HTTP 405）：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not a WebDAV endpoint (HTTP 405): %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個地址不是 WebDAV 入口（HTTP 405）：%@"
+          }
+        }
+      }
+    },
+    "这个地址不是 WebDAV 入口（HTTP 405），检查路径末尾如 /dav/" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not a WebDAV endpoint (HTTP 405). Check the path suffix such as /dav/."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個地址不是 WebDAV 入口（HTTP 405），檢查路徑末尾如 /dav/"
+          }
+        }
+      }
+    },
+    "这个账号不能在这里新建文件夹。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This account cannot create folders here."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個帳號不能在這裡新建資料夾。"
+          }
+        }
+      }
+    },
+    "这台服务器的证书和之前信任的不一致。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This server's certificate does not match the previously trusted fingerprint."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台服務器的證書和之前信任的不一致。"
+          }
+        }
+      }
+    },
+    "需带上 /dav/ 并指向具体挂载的网盘目录，账号开启「WebDAV 读取」" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Include /dav/ and the mounted drive folder, with WebDAV Read enabled for the account."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需帶上 /dav/ 並指向具體掛載的網盤目錄，帳號開啟「WebDAV 讀取」"
+          }
+        }
+      }
+    },
+    "颁发者" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Issuer"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "頒發者"
+          }
+        }
+      }
+    },
+    "（不能直接填网页首页）；Nextcloud 填 …/remote.php/dav/files/账号/；若有 Nginx/宝塔反代，请放行 PROPFIND / MKCOL / PUT。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : " (do not use the web homepage); Nextcloud uses …/remote.php/dav/files/user/; if using a reverse proxy like Nginx, allow PROPFIND / MKCOL / PUT."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "（不能直接填網頁首頁）；Nextcloud 填 …/remote.php/dav/files/帳號/；若有 Nginx/寶塔反代，請放行 PROPFIND / MKCOL / PUT。"
+          }
+        }
+      }
+    },
+    "（自签名证书可在下方核对指纹后单主机信任）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : " (self-signed certificates can be trusted per host by verifying their fingerprint below)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "（自簽名證書可在下方核對指紋後單主機信任）。"
+          }
+        }
+      }
+    },
+    "），并在后台给账号开启「WebDAV 管理」和「创建目录」权限。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "), and enable WebDAV Management and Create Directory permissions for the account."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "），並在後台給帳號開啟「WebDAV 管理」和「創建目錄」權限。"
+          }
+        }
+      }
+    },
+    "；局域网服务支持 http://（OpenList / AList 填到具体网盘目录，如 http://地址:5244/dav/百度网盘/），出门在外要用外网能到的地址。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "; local servers support http:// (for OpenList / AList, use http://host:5244/dav/BaiduNetdisk/). For remote access, use an externally reachable address."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "；局域網服務支持 http://（OpenList / AList 填到具體網盤目錄，如 http://地址:5244/dav/百度網盤/），出門在外要用外網能到的地址。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

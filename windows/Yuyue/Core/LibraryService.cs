@@ -162,6 +162,8 @@ public sealed class DevicePrefs
     public string WebDavUrl { get; set; } = "https://dav.jianguoyun.com/dav/";
     public string WebDavUser { get; set; } = "";
     public string WebDavFolder { get; set; } = "yuyue";
+    public string WebDavCertSha256 { get; set; } = "";
+    public string WebDavCertHost { get; set; } = "";
     public string S3Endpoint { get; set; } = "";
     public string S3Bucket { get; set; } = "";
     public string S3AccessKeyId { get; set; } = "";

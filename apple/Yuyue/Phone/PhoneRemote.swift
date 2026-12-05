@@ -78,8 +78,11 @@ struct PhoneSourceForm: View {
     @State private var address = ""
     @State private var user = ""
     @State private var password = ""
+    @State private var trustedCertSha256 = ""
+    @State private var trustedCertHost = ""
     @State private var checking = false
     @State private var problem: String?
+    @State private var untrustedCert: CertInfo?
     @Environment(\.dismiss) private var dismiss
 
     init(library: Library, source: RemoteSource?) {
@@ -91,7 +94,20 @@ struct PhoneSourceForm: View {
             _address = State(initialValue: source.url.absoluteString)
             _user = State(initialValue: source.user)
             _password = State(initialValue: source.password)
+            _trustedCertSha256 = State(initialValue: source.trustedCertSha256 ?? "")
+            _trustedCertHost = State(initialValue: source.trustedCertHost ?? "")
         }
+    }
+
+    private var activePin: PinnedCert? {
+        var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.contains("://") { text = "http://" + text }
+        guard let u = URL(string: text),
+              u.scheme?.lowercased() == "https",
+              let hostPort = PinnedTLS.canonicalHostPort(u),
+              let pin = PinnedTLS.pinnedCert(hostPort: trustedCertHost, sha256: trustedCertSha256),
+              pin.hostPort.lowercased() == hostPort.lowercased() else { return nil }
+        return pin
     }
 
     var body: some View {
@@ -114,10 +130,27 @@ struct PhoneSourceForm: View {
                         .textContentType(.username)
                 }
                 YYField(label: String(localized: "密码")) { SecureField("", text: $password, prompt: Text(kind == .webdav ? String(localized: "坚果云填应用密码") : String(localized: "没有就空着"))).textContentType(.password) }
+                if let pin = activePin {
+                    HStack(spacing: YYUI.s(8)) {
+                        Image(systemName: "checkmark.shield").font(YYUI.font(12, .medium)).foregroundStyle(YYColor.ok)
+                        VStack(alignment: .leading, spacing: YYUI.s(1)) {
+                            Text("已信任自定义证书").font(YYUI.font(11, .medium)).foregroundStyle(YYColor.t1)
+                            Text(verbatim: pin.shortFingerprint).font(YYUI.font(9.5, design: .monospaced)).foregroundStyle(YYColor.t3).lineLimit(1)
+                        }
+                        Spacer(minLength: YYUI.s(6))
+                        Button("移除") {
+                            trustedCertSha256 = ""
+                            trustedCertHost = ""
+                            untrustedCert = nil
+                        }
+                        .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
+                    }
+                    .padding(.vertical, YYUI.s(8))
+                }
             }
             YYNote(kind == .opds
                    ? String(localized: "Calibre：http://电脑地址:8080/opds\nKavita：设置里的 OPDS 地址，带着 API 密钥\nKomga：http://地址:25600/opds/v1.2/catalog")
-                   : String(localized: "填到放书的那个文件夹。坚果云的密码要在网页版“安全选项”里生成应用密码。"))
+                   : String(localized: "填到放书的那个文件夹（OpenList / AList 如 http://地址:5244/dav/百度网盘/）。坚果云的密码要在网页版“安全选项”里生成应用密码。"))
             if let problem {
                 Label(problem, systemImage: "exclamationmark.circle")
                     .font(YYUI.font(11)).foregroundStyle(YYColor.danger)
@@ -125,6 +158,15 @@ struct PhoneSourceForm: View {
                     .padding(.horizontal, YYUI.s(4))
                     .padding(.top, YYUI.s(12))
                     .transition(.opacity)
+            }
+            if let cert = untrustedCert {
+                UntrustedCertBox(cert: cert) { trusted in
+                    trustedCertSha256 = trusted.sha256
+                    trustedCertHost = trusted.hostPort
+                    Task { await connect() }
+                }
+                .padding(.top, YYUI.s(10))
+                .transition(.opacity)
             }
             Button {
                 Task { await connect() }
@@ -137,6 +179,16 @@ struct PhoneSourceForm: View {
         }
         .navigationTitle(source == nil ? String(localized: "添加书库") : String(localized: "修改书库"))
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: address) { _, next in
+            var text = next.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.contains("://") { text = "http://" + text }
+            let nextHostPort = URL(string: text).flatMap(PinnedTLS.canonicalHostPort)
+            if !trustedCertHost.isEmpty, nextHostPort?.lowercased() != trustedCertHost.lowercased() {
+                trustedCertSha256 = ""
+                trustedCertHost = ""
+            }
+            untrustedCert = nil
+        }
     }
 
     private func connect() async {
@@ -147,18 +199,25 @@ struct PhoneSourceForm: View {
             problem = String(localized: "地址不对，像这样：http://192.168.1.8:8080/opds")
             return
         }
+        let pin = activePin
         var made = source ?? RemoteSource(name: "", kind: kind, url: url)
         made.kind = kind
         made.url = url
         made.user = user.trimmingCharacters(in: .whitespaces)
         made.name = name.trimmingCharacters(in: .whitespaces).isEmpty ? (url.host() ?? String(localized: "书库")) : name.trimmingCharacters(in: .whitespaces)
+        made.trustedCertSha256 = pin?.sha256
+        made.trustedCertHost = pin?.hostPort
         checking = true
         problem = nil
+        untrustedCert = nil
         defer { checking = false }
         do {
             _ = try await RemoteClient(made, password: password).feed()
             library.sources.save(made, password: password)
             dismiss()
+        } catch RemoteError.certificate(let cert) {
+            problem = RemoteError.certificate(cert).localizedDescription
+            untrustedCert = cert
         } catch {
             problem = remoteErrorMessage(error)
         }

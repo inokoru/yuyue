@@ -73,7 +73,17 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         data class Failed(val message: String) : State
     }
 
-    data class WebDAVAccount(val url: String, val user: String, val password: String, val folder: String = "yuyue")
+    data class WebDAVAccount(
+        val url: String,
+        val user: String,
+        val password: String,
+        val folder: String = "yuyue",
+        val trustedCertSha256: String = "",
+        val trustedCertHost: String = "",
+    ) {
+        val pinnedCert: PinnedCert?
+            get() = PinnedTls.pinnedCert(trustedCertHost, trustedCertSha256)
+    }
 
     data class S3Account(
         val endpoint: String,
@@ -164,7 +174,14 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     val webdav: WebDAVAccount?
         get() {
             val url = Prefs.string(URL_KEY).takeIf { it.isNotEmpty() } ?: return null
-            return WebDAVAccount(url, Prefs.string(USER), Keys.read(PASSWORD) ?: "", Prefs.string(FOLDER, "yuyue"))
+            return WebDAVAccount(
+                url = url,
+                user = Prefs.string(USER),
+                password = Keys.read(PASSWORD) ?: "",
+                folder = Prefs.string(FOLDER, "yuyue"),
+                trustedCertSha256 = Prefs.string(CERT_SHA256),
+                trustedCertHost = Prefs.string(CERT_HOST),
+            )
         }
 
     val s3: S3Account?
@@ -209,15 +226,35 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         downloadingBooks = emptySet()
     }
 
-    /** Checks the account can be reached and written, then keeps it and syncs. */
-    suspend fun connect(account: WebDAVAccount) {
+    private fun normalizeWebDAVAccount(account: WebDAVAccount): WebDAVAccount {
         val normalizedUrl = account.url.trim().trimEnd('/') + "/"
-        val normalized = account.copy(
+        val hostPort = PinnedTls.canonicalHostPort(normalizedUrl)
+        val validPin = account.pinnedCert?.takeIf { pin ->
+            normalizedUrl.startsWith("https:", ignoreCase = true) &&
+                hostPort != null &&
+                pin.hostPort.equals(hostPort, ignoreCase = true)
+        }
+        return account.copy(
             url = normalizedUrl,
             user = account.user.trim(),
             folder = account.folder.trim('/', ' ', '\t', '\n', '\r'),
+            trustedCertSha256 = validPin?.sha256 ?: "",
+            trustedCertHost = validPin?.hostPort ?: "",
         )
-        WebDAVFolder(normalized).prepare()
+    }
+
+    /** Checks the account can be reached and listed, then keeps it and syncs. */
+    suspend fun connect(account: WebDAVAccount) {
+        val normalized = normalizeWebDAVAccount(account)
+        val dav = WebDAVFolder(normalized)
+        dav.prepare()
+        dav.list()
+        keep(normalized)
+    }
+
+    /** Keeps a WebDAV account that has passed connection checks and syncs with it. */
+    suspend fun keep(account: WebDAVAccount) {
+        val normalized = normalizeWebDAVAccount(account)
         val previous = webdav
         val targetChanged = method != "webdav" ||
             previous == null ||
@@ -227,6 +264,8 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         Prefs.set(URL_KEY, normalized.url)
         Prefs.set(USER, normalized.user)
         Prefs.set(FOLDER, normalized.folder)
+        Prefs.set(CERT_SHA256, normalized.trustedCertSha256)
+        Prefs.set(CERT_HOST, normalized.trustedCertHost)
         Keys.write(PASSWORD, normalized.password)
         withContext(Dispatchers.Main) {
             if (targetChanged) {
@@ -680,7 +719,17 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         return took
     }
 
-    class Status(val code: Int) : IOException("HTTP $code")
+    class Status(
+        val code: Int,
+        val method: WebDAVMethod? = null,
+        val detail: String? = null,
+    ) : IOException(
+        buildString {
+            if (method != null) append("${method.name} ")
+            append("HTTP $code")
+            if (!detail.isNullOrBlank()) append(": $detail")
+        },
+    )
 
     class S3Error(val status: Int, val code: String?, val detail: String?) : IOException(code ?: "HTTP $status")
 
@@ -696,6 +745,8 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         private const val USER = "sync.webdav.user"
         private const val PASSWORD = "sync.webdav.password"
         private const val FOLDER = "sync.webdav.folder"
+        private const val CERT_SHA256 = "sync.webdav.certSha256"
+        private const val CERT_HOST = "sync.webdav.certHost"
         private const val S3_ENDPOINT = "sync.s3.endpoint"
         private const val S3_BUCKET = "sync.s3.bucket"
         private const val S3_ACCESS_KEY_ID = "sync.s3.accessKeyId"
@@ -799,7 +850,19 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             }
             e is Status && (e.code == 401 || e.code == 403) -> t("账号或密码不对")
             e is Status && e.code == 404 -> t("服务器上没有这个地址")
-            e is Status -> t("服务器回了 %lld", e.code)
+            e is Status && e.code == 405 -> when (e.method) {
+                WebDAVMethod.PROPFIND -> t("这个地址不是 WebDAV 入口（HTTP 405），检查路径末尾如 /dav/")
+                WebDAVMethod.MKCOL, WebDAVMethod.PUT -> t("服务器拒绝写入（HTTP 405），检查目录路径与 WebDAV 写入权限")
+                else -> t("服务器拒绝此操作（HTTP 405），检查 WebDAV 路径与权限")
+            }
+            e is Status && e.code == 507 -> t("网盘空间不足（HTTP 507）")
+            e is Status -> if (!e.detail.isNullOrBlank()) t("服务器回了 %lld：%@", e.code, e.detail) else t("服务器回了 %lld", e.code)
+            PinnedTls.classifySslFailure(e) != null -> when (PinnedTls.classifySslFailure(e)) {
+                CertFailureKind.EXPIRED -> t("服务器证书已过期，点「查一查」查看证书")
+                CertFailureKind.NOT_YET_VALID -> t("服务器证书尚未生效，点「查一查」查看证书")
+                CertFailureKind.HOSTNAME_MISMATCH -> t("服务器证书域名不匹配，点「查一查」查看证书指纹")
+                else -> t("服务器证书不受信任，点「查一查」查看证书指纹")
+            }
             e is UnknownHostException || e is ConnectException -> t("连不上服务器")
             e is SocketTimeoutException -> t("连接超时")
             else -> Library.message(e)
@@ -809,6 +872,9 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
 
 /** A folder on a WebDAV share: file name → a tag that changes when the file does. */
 class WebDAVFolder(private val account: Sync.WebDAVAccount) : SyncFolder {
+    private val client: OkHttpClient = PinnedTls.clientFor(http, account.url, account.pinnedCert)
+    private val slowClient: OkHttpClient = PinnedTls.clientFor(slow, account.url, account.pinnedCert)
+
     private val baseUrl: String
         get() = account.url.trim().trimEnd('/')
 
@@ -823,17 +889,27 @@ class WebDAVFolder(private val account: Sync.WebDAVAccount) : SyncFolder {
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
-    private fun request(url: String, method: String, body: RequestBody? = null): Request {
-        val b = Request.Builder().url(url).method(method, body).header("Cache-Control", "no-cache")
+    private fun request(url: String, method: WebDAVMethod, body: RequestBody? = null): Request {
+        val b = Request.Builder().url(url).method(method.name, body).header("Cache-Control", "no-cache")
         if (account.user.isNotEmpty()) b.header("Authorization", Credentials.basic(account.user, account.password))
         return b.build()
     }
 
-    private fun send(r: Request, client: OkHttpClient = http, ok: (Int) -> Boolean = { it in 200..299 }): Response {
-        val response = client.newCall(r).execute()
+    private fun send(
+        r: Request,
+        method: WebDAVMethod,
+        httpClient: OkHttpClient = client,
+        ok: (Int) -> Boolean = { it in 200..299 },
+    ): Response {
+        val response = httpClient.newCall(r).execute()
         if (!ok(response.code)) {
+            val code = response.code
+            val detail = PinnedTls.extractServerDetail(
+                runCatching { response.body?.string() }.getOrNull(),
+                response.header("Content-Type"),
+            )
             response.close()
-            throw Sync.Status(response.code)
+            throw Sync.Status(code, method, detail)
         }
         return response
     }
@@ -845,8 +921,9 @@ class WebDAVFolder(private val account: Sync.WebDAVAccount) : SyncFolder {
         for ((index, seg) in segs.withIndex()) {
             current = "$current/${enc(seg)}"
             val isLast = index == segs.lastIndex
-            // 405: collection already exists; non-final parent mounts may answer 301/403.
-            send(request("$current/", "MKCOL")) { code ->
+            // 405: collection already exists (or path rejects MKCOL, caught by subsequent PROPFIND/PUT);
+            // non-final parent mounts may answer 301/403.
+            send(request("$current/", WebDAVMethod.MKCOL), WebDAVMethod.MKCOL) { code ->
                 code in 200..299 || code == 405 || (!isLast && (code == 301 || code == 403))
             }.close()
         }
@@ -856,25 +933,28 @@ class WebDAVFolder(private val account: Sync.WebDAVAccount) : SyncFolder {
         val body = """<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getetag/><d:getlastmodified/><d:getcontentlength/></d:prop></d:propfind>"""
             .toRequestBody("application/xml".toMediaType())
         val dirUrl = dir
-        val r = request(dirUrl, "PROPFIND", body).newBuilder().header("Depth", "1").build()
+        val r = request(dirUrl, WebDAVMethod.PROPFIND, body).newBuilder().header("Depth", "1").build()
         val basePath = resolvedPath(dirUrl)
-        return send(r).use { parse(it.body!!.byteStream(), basePath) }
+        return send(r, WebDAVMethod.PROPFIND).use { parse(it.body!!.byteStream(), basePath) }
     }
 
-    override fun read(name: String): ByteArray = send(request(dir + enc(name), "GET")).use { it.body!!.bytes() }
+    override fun read(name: String): ByteArray =
+        send(request(dir + enc(name), WebDAVMethod.GET), WebDAVMethod.GET).use { it.body!!.bytes() }
 
     override fun write(name: String, data: ByteArray) {
         val mediaType = if (name.endsWith(".json")) "application/json" else "application/octet-stream"
-        send(request(dir + enc(name), "PUT", data.toRequestBody(mediaType.toMediaType()))).close()
+        send(request(dir + enc(name), WebDAVMethod.PUT, data.toRequestBody(mediaType.toMediaType())), WebDAVMethod.PUT).close()
     }
 
     override fun upload(name: String, file: File) {
-        send(request(dir + enc(name), "PUT", file.asRequestBody("application/octet-stream".toMediaType())), slow).close()
+        send(request(dir + enc(name), WebDAVMethod.PUT, file.asRequestBody("application/octet-stream".toMediaType())), WebDAVMethod.PUT, slowClient).close()
     }
 
     override fun download(name: String, to: File) {
         val part = File(to.path + ".download")
-        send(request(dir + enc(name), "GET"), slow).use { r -> r.body!!.byteStream().use { input -> part.outputStream().use { input.copyTo(it) } } }
+        send(request(dir + enc(name), WebDAVMethod.GET), WebDAVMethod.GET, slowClient).use { r ->
+            r.body!!.byteStream().use { input -> part.outputStream().use { input.copyTo(it) } }
+        }
         if (!part.renameTo(to)) throw IOException("rename")
     }
 

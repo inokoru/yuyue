@@ -384,29 +384,53 @@ final class Sync {
         var password: String
         /// The folder on the share the devices meet in.
         var folder = "yuyue"
+        var trustedCertSha256 = ""
+        var trustedCertHost = ""
+
+        var pinnedCert: PinnedCert? {
+            PinnedTLS.pinnedCert(hostPort: trustedCertHost, sha256: trustedCertSha256)
+        }
     }
 
     var webdav: WebDAVAccount? {
         _ = targetRevision
         let d = UserDefaults.standard
         guard let s = d.string(forKey: Keys.webdavURL), let url = URL(string: s) else { return nil }
-        return WebDAVAccount(url: url, user: d.string(forKey: Keys.webdavUser) ?? "", password: Keychain.read(Keys.webdavPassword) ?? "",
-                             folder: d.string(forKey: Keys.webdavFolder) ?? "yuyue")
+        return WebDAVAccount(
+            url: url,
+            user: d.string(forKey: Keys.webdavUser) ?? "",
+            password: Keychain.read(Keys.webdavPassword) ?? "",
+            folder: d.string(forKey: Keys.webdavFolder) ?? "yuyue",
+            trustedCertSha256: d.string(forKey: Keys.webdavCertSha256) ?? "",
+            trustedCertHost: d.string(forKey: Keys.webdavCertHost) ?? ""
+        )
     }
 
-    /// Checks the account can be reached and written, then keeps it.
+    /// Checks the account can be reached and listed, then keeps it.
     func connect(_ account: WebDAVAccount) async throws {
-        try await WebDAVFolder(account).prepare()
+        let dav = WebDAVFolder(account)
+        try await dav.prepare()
+        _ = try await dav.list()
         keep(account)
     }
 
     /// Keeps an account 连接检查 has passed, and syncs with it.
     func keep(_ account: WebDAVAccount) {
+        let normalizedURL = WebDAVFolder.normalizeBase(account.url)
+        let hostPort = PinnedTLS.canonicalHostPort(normalizedURL)
+        let validPin = account.pinnedCert.flatMap { pin -> PinnedCert? in
+            guard normalizedURL.scheme?.lowercased() == "https",
+                  let hostPort,
+                  pin.hostPort.lowercased() == hostPort.lowercased() else { return nil }
+            return pin
+        }
         let normalized = WebDAVAccount(
-            url: WebDAVFolder.normalizeBase(account.url),
+            url: normalizedURL,
             user: account.user,
             password: account.password,
-            folder: account.folder
+            folder: account.folder,
+            trustedCertSha256: validPin?.sha256 ?? "",
+            trustedCertHost: validPin?.hostPort ?? ""
         )
         let previous = webdav
         let targetChanged = method != .webdav
@@ -414,6 +438,8 @@ final class Sync {
         UserDefaults.standard.set(normalized.url.absoluteString, forKey: Keys.webdavURL)
         UserDefaults.standard.set(normalized.user, forKey: Keys.webdavUser)
         UserDefaults.standard.set(normalized.folder, forKey: Keys.webdavFolder)
+        UserDefaults.standard.set(normalized.trustedCertSha256, forKey: Keys.webdavCertSha256)
+        UserDefaults.standard.set(normalized.trustedCertHost, forKey: Keys.webdavCertHost)
         Keychain.write(Keys.webdavPassword, normalized.password)
         if targetChanged {
             running?.cancel()
@@ -612,6 +638,8 @@ final class Sync {
         static let webdavUser = "sync.webdav.user"
         static let webdavPassword = "sync.webdav.password"
         static let webdavFolder = "sync.webdav.folder"
+        static let webdavCertSha256 = "sync.webdav.certSha256"
+        static let webdavCertHost = "sync.webdav.certHost"
         static let s3Endpoint = "sync.s3.endpoint"
         static let s3Bucket = "sync.s3.bucket"
         static let s3AccessKeyID = "sync.s3.accessKeyId"
@@ -952,8 +980,23 @@ final class Sync {
 
     static func message(for error: Error) -> String {
         switch error {
-        case SyncError.status(401), SyncError.status(403): String(localized: "账号或密码不对")
-        case SyncError.status(404): String(localized: "服务器上没有这个地址")
+        case SyncError.status(401), SyncError.status(403), SyncError.webdavStatus(401, _, _), SyncError.webdavStatus(403, _, _):
+            String(localized: "账号或密码不对")
+        case SyncError.status(404), SyncError.webdavStatus(404, _, _):
+            String(localized: "服务器上没有这个地址")
+        case SyncError.webdavStatus(405, let method, _):
+            switch method {
+            case .propfind: String(localized: "这个地址不是 WebDAV 入口（HTTP 405），检查路径末尾如 /dav/")
+            case .mkcol, .put: String(localized: "服务器拒绝写入（HTTP 405），检查目录路径与 WebDAV 写入权限")
+            default: String(localized: "服务器拒绝此操作（HTTP 405），检查 WebDAV 路径与权限")
+            }
+        case SyncError.status(405):
+            String(localized: "服务器拒绝此操作（HTTP 405），检查 WebDAV 路径与权限")
+        case SyncError.status(507), SyncError.webdavStatus(507, _, _):
+            String(localized: "网盘空间不足（HTTP 507）")
+        case SyncError.webdavStatus(let code, _, let detail):
+            if let detail, !detail.isEmpty { String(localized: "服务器回了 \(code)：\(detail)") }
+            else { String(localized: "服务器回了 \(code)") }
         case SyncError.status(let code): String(localized: "服务器回了 \(code)")
         case SyncError.s3(let status, let code, _):
             switch code {
@@ -970,6 +1013,10 @@ final class Sync {
         case SyncError.notRegistered: String(localized: "这个版本还没开通 Google Drive")
         case let e as ASWebAuthenticationSessionError where e.code == .canceledLogin: String(localized: "没有登录")
         case is CancellationError: String(localized: "没有登录")
+        case let e as URLError where e.code == .appTransportSecurityRequiresSecureConnection:
+            String(localized: "公网 http:// 受系统限制，局域网可用 http://，公网请用 https://")
+        case let e as URLError where WebDAVCheck.certificateCodes.contains(e.code):
+            String(localized: "服务器证书不受信任，点「查一查」查看证书指纹")
         case let e as URLError where e.code == .notConnectedToInternet: String(localized: "没有联网")
         case let e as URLError where e.code == .timedOut: String(localized: "连接超时")
         case let e as URLError where e.code == .cannotFindHost || e.code == .cannotConnectToHost: String(localized: "连不上服务器")
@@ -980,6 +1027,7 @@ final class Sync {
 
 nonisolated enum SyncError: Error {
     case status(Int)
+    case webdavStatus(Int, method: WebDAVMethod, detail: String?)
     case s3(status: Int, code: String?, message: String?)
     case noFolder
     /// Google took the sign-in back, or it ran out.
@@ -1022,12 +1070,18 @@ nonisolated struct WebDAVFolder: SyncFolder {
     let user: String
     let password: String
     var folder = "yuyue"
+    let pinnedCert: PinnedCert?
 
     init(_ account: Sync.WebDAVAccount) {
         base = account.url
         user = account.user
         password = account.password
         folder = account.folder
+        pinnedCert = account.pinnedCert
+    }
+
+    private func trustDelegate() -> TrustPeek? {
+        pinnedCert.map { TrustPeek(pinned: $0) }
     }
 
     /// Guarantees a trailing slash on a WebDAV base URL so collection requests don't hit 301 redirects that drop auth.
@@ -1055,18 +1109,19 @@ nonisolated struct WebDAVFolder: SyncFolder {
         let segments = folderSegments
         guard !segments.isEmpty else { return }
         var current = normalizedBase
+        let delegate = trustDelegate()
         for (index, seg) in segments.enumerated() {
             current = current.appending(path: seg, directoryHint: .isDirectory)
             var r = request(current, "MKCOL")
             r.timeoutInterval = 20
-            let (_, response) = try await URLSession.shared.data(for: r)
+            let (data, response) = try await URLSession.shared.data(for: r, delegate: delegate)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            // 405: collection already exists.
+            // 405: collection already exists (or path rejects MKCOL, caught by subsequent PROPFIND/PUT).
             if (200 ..< 300).contains(code) || code == 405 { continue }
             // Read-only parent mounts may answer 301/403 even when the parent already exists; let the final segment decide.
             let isLast = index == segments.count - 1
             if !isLast && (code == 301 || code == 403) { continue }
-            throw SyncError.status(code)
+            throw SyncError.webdavStatus(code, method: .mkcol, detail: PinnedTLS.extractServerDetail(data, response: response))
         }
     }
 
@@ -1078,40 +1133,43 @@ nonisolated struct WebDAVFolder: SyncFolder {
         <?xml version="1.0" encoding="utf-8"?>
         <d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getetag/><d:getlastmodified/><d:getcontentlength/></d:prop></d:propfind>
         """.utf8)
-        let data = try await send(r)
+        let data = try await send(r, method: .propfind)
         return PropfindParser.parse(data, baseDir: dir)
     }
 
     func read(_ name: String) async throws -> Data {
-        try await send(request(dir.appending(path: name, directoryHint: .notDirectory), "GET"))
+        try await send(request(dir.appending(path: name, directoryHint: .notDirectory), "GET"), method: .get)
     }
 
     func write(_ name: String, _ data: Data) async throws {
         var r = request(dir.appending(path: name, directoryHint: .notDirectory), "PUT")
         r.setValue(Self.type(of: name), forHTTPHeaderField: "Content-Type")
         r.httpBody = data
-        _ = try await send(r)
+        _ = try await send(r, method: .put)
     }
 
     func upload(_ name: String, from file: URL) async throws {
         var r = request(dir.appending(path: name, directoryHint: .notDirectory), "PUT")
         r.setValue(Self.type(of: name), forHTTPHeaderField: "Content-Type")
         r.timeoutInterval = 600
-        let (_, response) = try await URLSession.shared.upload(for: r, fromFile: file)
-        try Self.check(response)
+        let (data, response) = try await URLSession.shared.upload(for: r, fromFile: file, delegate: trustDelegate())
+        try Self.check(response, method: .put, data: data)
     }
 
     func download(_ name: String, to file: URL) async throws {
         var r = request(dir.appending(path: name, directoryHint: .notDirectory), "GET")
         r.timeoutInterval = 600
-        let (temp, response) = try await URLSession.shared.download(for: r)
-        try Self.check(response)
+        let (temp, response) = try await URLSession.shared.download(for: r, delegate: trustDelegate())
+        try Self.check(response, method: .get, data: nil)
         try Self.place(temp, at: file)
     }
 
-    private static func check(_ response: URLResponse) throws {
+    private static func check(_ response: URLResponse, method: WebDAVMethod, data: Data?) throws {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200 ..< 300).contains(code) else { throw SyncError.status(code) }
+        guard (200 ..< 300).contains(code) else {
+            let detail = data.flatMap { PinnedTLS.extractServerDetail($0, response: response) }
+            throw SyncError.webdavStatus(code, method: method, detail: detail)
+        }
     }
 
     func request(_ url: URL, _ method: String) -> URLRequest {
@@ -1124,10 +1182,12 @@ nonisolated struct WebDAVFolder: SyncFolder {
         return r
     }
 
-    private func send(_ r: URLRequest) async throws -> Data {
-        let (data, response) = try await URLSession.shared.data(for: r)
+    private func send(_ r: URLRequest, method: WebDAVMethod) async throws -> Data {
+        let (data, response) = try await URLSession.shared.data(for: r, delegate: trustDelegate())
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200 ..< 300).contains(code) else { throw SyncError.status(code) }
+        guard (200 ..< 300).contains(code) else {
+            throw SyncError.webdavStatus(code, method: method, detail: PinnedTLS.extractServerDetail(data, response: response))
+        }
         return data
     }
 }

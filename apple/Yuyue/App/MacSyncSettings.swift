@@ -59,7 +59,7 @@ enum WebDAVProvider: String, CaseIterable, Identifiable {
         case .jianguoyun: "dav.jianguoyun.com"
         case .synology: "NAS / DSM"
         case .nextcloud: String(localized: "自建云盘")
-        case .custom: String(localized: "Alist / 其他")
+        case .custom: String(localized: "OpenList / AList / 其他")
         }
     }
 
@@ -102,7 +102,7 @@ enum WebDAVProvider: String, CaseIterable, Identifiable {
         case .jianguoyun: String(localized: "坚果云请使用第三方「应用密码」，而非登录密码。")
         case .synology: String(localized: "请先在群晖套件中心启用 WebDAV Server，默认 HTTPS 端口 5006。")
         case .nextcloud: String(localized: "路径需以 /remote.php/dav/files/用户名/ 结尾；开启两步验证请用应用密码。")
-        case .custom: String(localized: "支持任意标准 WebDAV 服务（Alist、InfiniCLOUD 等）。")
+        case .custom: String(localized: "支持任意标准 WebDAV 服务（支持局域网 http://）。OpenList / AList 地址需填到具体网盘目录（如 http://地址:5244/dav/百度网盘/），并开启「WebDAV 管理」权限。")
         }
     }
 
@@ -471,6 +471,8 @@ private struct WebDAVInspector: View {
     @State private var user = ""
     @State private var password = ""
     @State private var folder = "yuyue"
+    @State private var trustedCertSha256 = ""
+    @State private var trustedCertHost = ""
     @State private var check: WebDAVCheck?
     @State private var checking = false
     @State private var checkTask: Task<Void, Never>?
@@ -479,17 +481,30 @@ private struct WebDAVInspector: View {
 
     private var tint: YYTint { YYTint.all.first { $0.id == tintID } ?? .byDefault }
 
+    private var activePin: PinnedCert? {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let u = URL(string: trimmed),
+              u.scheme?.lowercased() == "https",
+              let hostPort = PinnedTLS.canonicalHostPort(u),
+              let pin = PinnedTLS.pinnedCert(hostPort: trustedCertHost, sha256: trustedCertSha256),
+              pin.hostPort.lowercased() == hostPort.lowercased() else { return nil }
+        return pin
+    }
+
     private var account: Sync.WebDAVAccount? {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let u = URL(string: trimmed),
               let scheme = u.scheme?.lowercased(),
               (scheme == "http" || scheme == "https"),
               let host = u.host(), !host.isEmpty else { return nil }
+        let pin = activePin
         return Sync.WebDAVAccount(
             url: WebDAVFolder.normalizeBase(u),
             user: user.trimmingCharacters(in: .whitespacesAndNewlines),
             password: password,
-            folder: folder.trimmingCharacters(in: CharacterSet(charactersIn: "/ \t\n\r"))
+            folder: folder.trimmingCharacters(in: CharacterSet(charactersIn: "/ \t\n\r")),
+            trustedCertSha256: pin?.sha256 ?? "",
+            trustedCertHost: pin?.hostPort ?? ""
         )
     }
 
@@ -499,6 +514,7 @@ private struct WebDAVInspector: View {
             && saved.user == draft.user
             && saved.password == draft.password
             && saved.folder == draft.folder
+            && saved.trustedCertSha256 == draft.trustedCertSha256
     }
 
     private var addressAtFault: Bool {
@@ -506,7 +522,7 @@ private struct WebDAVInspector: View {
         if check.fixAfter == 0 || check.fixAfter == 1 { return true }
         if check.fixAfter == 2 {
             let note = check.steps[2].note
-            return note == "HTTP 404" || note == "HTTP 405"
+            return note == "HTTP 404" || note == "HTTP 405" || note == "PROPFIND 404" || note == "PROPFIND 405"
         }
         return false
     }
@@ -553,6 +569,33 @@ private struct WebDAVInspector: View {
                 PanelField(label: String(localized: "账号"), text: $user, prompt: provider.userPlaceholder, mono: false, bad: authAtFault, submit: run)
                 PanelField(label: String(localized: "密码"), text: $password, prompt: provider.passwordPlaceholder, secure: true, revealable: true, mono: true, bad: authAtFault, submit: run)
                 PanelField(label: String(localized: "文件夹"), text: $folder, prompt: "yuyue", mono: true, bad: folderAtFault, submit: run)
+                if let pin = activePin {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.shield")
+                            .font(.yy(size: PanelScale.k * 12, weight: .medium))
+                            .foregroundStyle(YYColor.ok)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("已信任自定义证书")
+                                .font(.yy(size: PanelScale.k * 11, weight: .medium))
+                                .foregroundStyle(YYColor.t1)
+                            Text(verbatim: pin.shortFingerprint)
+                                .font(.yy(size: PanelScale.k * 9.5, design: .monospaced))
+                                .foregroundStyle(YYColor.t3)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
+                        Button("移除") {
+                            trustedCertSha256 = ""
+                            trustedCertHost = ""
+                            if !checking { check = nil }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.yy(size: PanelScale.k * 11, weight: .medium))
+                        .foregroundStyle(tint.accent)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                }
             }
 
             // Primary action card
@@ -587,7 +630,11 @@ private struct WebDAVInspector: View {
             }
 
             if let check {
-                WebDAVCheckCard(check: check)
+                WebDAVCheckCard(check: check) { cert in
+                    trustedCertSha256 = cert.sha256
+                    trustedCertHost = cert.hostPort
+                    run()
+                }
                 if check.passed {
                     HStack(spacing: 7) {
                         Image(systemName: "checkmark")
@@ -645,15 +692,26 @@ private struct WebDAVInspector: View {
                 user = saved.user
                 password = saved.password
                 folder = saved.folder
+                trustedCertSha256 = saved.trustedCertSha256
+                trustedCertHost = saved.trustedCertHost
             } else {
                 provider = .jianguoyun
                 url = WebDAVProvider.jianguoyun.defaultURL
                 user = ""
                 password = ""
                 folder = "yuyue"
+                trustedCertSha256 = ""
+                trustedCertHost = ""
             }
         }
-        .onChange(of: [url, user, password, folder]) {
+        .onChange(of: url) { _, next in
+            let nextHostPort = URL(string: next.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap(PinnedTLS.canonicalHostPort)
+            if !trustedCertHost.isEmpty, nextHostPort?.lowercased() != trustedCertHost.lowercased() {
+                trustedCertSha256 = ""
+                trustedCertHost = ""
+            }
+        }
+        .onChange(of: [url, user, password, folder, trustedCertSha256]) {
             if !checking, check?.passed == true {
                 withAnimation(YYMotion.exit) { check = nil }
             }

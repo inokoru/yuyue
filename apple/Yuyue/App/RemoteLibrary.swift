@@ -11,9 +11,12 @@ nonisolated struct RemoteSource: Codable, Identifiable, Hashable, Sendable {
     var kind: Kind
     var url: URL
     var user = ""
+    var trustedCertSha256: String?
+    var trustedCertHost: String?
 
     var password: String { Keychain.read(Self.passwordKey(id)) ?? "" }
     var host: String { url.host() ?? url.absoluteString }
+    var pinnedCert: PinnedCert? { PinnedTLS.pinnedCert(hostPort: trustedCertHost, sha256: trustedCertSha256) }
     /// `OPDS · 192.168.1.8`.
     var line: String { "\(kind == .opds ? "OPDS" : "WebDAV") · \(host)" }
 
@@ -54,7 +57,9 @@ nonisolated enum RemoteError: LocalizedError {
     case notFound(RemoteSource.Kind)
     case notCatalogue
     case insecure
-    case status(Int)
+    case certificate(CertInfo?)
+    case webdavNotAllowed(String?)
+    case status(Int, String?)
 
     var errorDescription: String? {
         switch self {
@@ -67,8 +72,20 @@ nonisolated enum RemoteError: LocalizedError {
         case .notFound(.opds): String(localized: "连上了，但这个地址上没有书库。OPDS 地址一般以 /opds 结尾")
         case .notFound(.webdav): String(localized: "连上了，但没有这个文件夹")
         case .notCatalogue: String(localized: "连上了，但这个地址不是 OPDS 书库")
-        case .insecure: String(localized: "这个地址要用 https 开头")
-        case .status(let code): String(localized: "书库回了一个错误（\(code)），过一会儿再试")
+        case .insecure: String(localized: "公网地址需要用 https:// 开头（局域网地址支持 http://）")
+        case .certificate: String(localized: "服务器证书不受系统信任")
+        case .webdavNotAllowed(let detail):
+            if let detail, !detail.isEmpty {
+                String(localized: "这个地址不是 WebDAV 入口（HTTP 405）：\(detail)")
+            } else {
+                String(localized: "这个地址不是 WebDAV 入口（HTTP 405）。请确认路径包含 /dav/（OpenList / AList 需填到具体网盘目录）")
+            }
+        case .status(let code, let detail):
+            if let detail, !detail.isEmpty {
+                String(localized: "书库回了一个错误（\(code)）：\(detail)")
+            } else {
+                String(localized: "书库回了一个错误（\(code)），过一会儿再试")
+            }
         }
     }
 }
@@ -240,7 +257,7 @@ nonisolated struct RemoteClient: Sendable {
 
     /// A file of the share saved to `to`, `progress` hearing 0–1.
     func save(_ url: URL, to: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
-        let delegate = RemoteDelegate(user: source.user, password: password)
+        let delegate = RemoteDelegate(user: source.user, password: password, pinned: source.pinnedCert)
         let watch = Task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(300))
@@ -252,20 +269,20 @@ nonisolated struct RemoteClient: Sendable {
         defer { watch.cancel() }
         do {
             let (temp, response) = try await URLSession.shared.download(for: request(url), delegate: delegate)
-            try Self.check(response, source)
+            try Self.check(response, source, data: nil)
             try? FileManager.default.removeItem(at: to)
             try FileManager.default.moveItem(at: temp, to: to)
         } catch let error as RemoteError {
             throw error
         } catch {
-            throw Self.explain(error, source)
+            throw Self.explain(error, source, cert: delegate.leafInfo)
         }
     }
 
     /// The file, under a name that says what it is, in a folder of its own.
     func download(_ entry: RemoteEntry, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         guard case .book(let url, let type) = entry.kind else { throw RemoteError.notCatalogue }
-        let delegate = RemoteDelegate(user: source.user, password: password)
+        let delegate = RemoteDelegate(user: source.user, password: password, pinned: source.pinnedCert)
         let watch = Task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
@@ -279,9 +296,9 @@ nonisolated struct RemoteClient: Sendable {
         do {
             (temp, response) = try await URLSession.shared.download(for: request(url), delegate: delegate)
         } catch {
-            throw Self.explain(error, source)
+            throw Self.explain(error, source, cert: delegate.leafInfo)
         }
-        try Self.check(response, source)
+        try Self.check(response, source, data: nil)
         let folder = FileManager.default.temporaryDirectory.appending(path: "remote-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appending(path: Self.name(entry, url: url, type: type ?? response.mimeType, suggested: response.suggestedFilename))
@@ -314,32 +331,39 @@ nonisolated struct RemoteClient: Sendable {
     }
 
     private func fetch(_ r: URLRequest) async throws -> Data {
-        let delegate = RemoteDelegate(user: source.user, password: password)
+        let delegate = RemoteDelegate(user: source.user, password: password, pinned: source.pinnedCert)
+        let session = source.pinnedCert != nil ? URLSession(configuration: .ephemeral) : URLSession.shared
+        defer { if session !== URLSession.shared { session.finishTasksAndInvalidate() } }
         do {
-            let (data, response) = try await URLSession.shared.data(for: r, delegate: delegate)
-            try Self.check(response, source)
+            let (data, response) = try await session.data(for: r, delegate: delegate)
+            try Self.check(response, source, data: data)
             return data
         } catch let error as RemoteError {
             throw error
         } catch {
-            throw Self.explain(error, source)
+            throw Self.explain(error, source, cert: delegate.leafInfo)
         }
     }
 
-    private static func check(_ response: URLResponse, _ source: RemoteSource) throws {
+    private static func check(_ response: URLResponse, _ source: RemoteSource, data: Data?) throws {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 200
+        let detail = data.flatMap { PinnedTLS.extractServerDetail($0, response: response) }
         switch code {
         case 200 ..< 300: return
         case 401, 403: throw RemoteError.login
         case 404: throw RemoteError.notFound(source.kind)
-        default: throw RemoteError.status(code)
+        case 405 where source.kind == .webdav: throw RemoteError.webdavNotAllowed(detail)
+        default: throw RemoteError.status(code, detail)
         }
     }
 
-    private static func explain(_ error: Error, _ source: RemoteSource) -> Error {
+    private static func explain(_ error: Error, _ source: RemoteSource, cert: CertInfo?) -> Error {
         guard let e = error as? URLError else { return error }
+        if WebDAVCheck.certificateCodes.contains(e.code) || (e.code == .cancelled && cert != nil) {
+            return RemoteError.certificate(cert)
+        }
         switch e.code {
-        case .appTransportSecurityRequiresSecureConnection, .secureConnectionFailed: return RemoteError.insecure
+        case .appTransportSecurityRequiresSecureConnection: return RemoteError.insecure
         case .userAuthenticationRequired, .userCancelledAuthentication: return RemoteError.login
         case .cancelled: return CancellationError()
         default: return RemoteError.unreachable(source.host)
@@ -347,18 +371,22 @@ nonisolated struct RemoteClient: Sendable {
     }
 }
 
-/// Answers the server's request for a login — Basic or Digest, Calibre uses the latter — and
-/// keeps hold of the task so a download can say how far it is.
+/// Answers the server's request for a login — Basic or Digest, Calibre uses the latter — validates
+/// optional single-host TLS certificate pins, and keeps hold of the task so a download can say how far it is.
 nonisolated private final class RemoteDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     let user: String
     let password: String
+    let pinned: PinnedCert?
     private let lock = NSLock()
     private var made: URLSessionTask?
+    private var capturedInfo: CertInfo?
     var task: URLSessionTask? { lock.withLock { made } }
+    var leafInfo: CertInfo? { lock.withLock { capturedInfo } }
 
-    init(user: String, password: String) {
+    init(user: String, password: String, pinned: PinnedCert? = nil) {
         self.user = user
         self.password = password
+        self.pinned = pinned
     }
 
     func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
@@ -367,6 +395,12 @@ nonisolated private final class RemoteDelegate: NSObject, URLSessionTaskDelegate
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         let method = challenge.protectionSpace.authenticationMethod
+        if method == NSURLAuthenticationMethodServerTrust {
+            return PinnedTLS.evaluateServerTrust(challenge, pinned: pinned) { leaf, hostPort, _ in
+                let info = PinnedTLS.certInfo(of: leaf, hostPort: hostPort)
+                lock.withLock { capturedInfo = info }
+            }
+        }
         guard [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodDefault].contains(method) else {
             return (.performDefaultHandling, nil)
         }

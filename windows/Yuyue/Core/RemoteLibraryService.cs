@@ -18,7 +18,9 @@ public sealed record RemoteSourceConfig(
     string Name,
     string Kind, // "opds" | "webdav"
     string Url,
-    string Username);
+    string Username,
+    string? TrustedCertSha256 = null,
+    string? TrustedCertHost = null);
 
 public sealed record RemoteEntryItem(
     string Title,
@@ -109,6 +111,14 @@ public sealed class RemoteLibraryService
             AutomaticDecompression = DecompressionMethods.All,
             PreAuthenticate = false,
         };
+        if (Uri.TryCreate(src.Url, UriKind.Absolute, out var srcUri)
+            && string.Equals(srcUri.Scheme, "https", StringComparison.OrdinalIgnoreCase)
+            && WebDavCheckService.NormalizeSha256(src.TrustedCertSha256) is not null
+            && !string.IsNullOrWhiteSpace(src.TrustedCertHost))
+        {
+            inner.ServerCertificateCustomValidationCallback = (_, cert, _, errors) =>
+                WebDavCheckService.ValidateCertificate(cert, errors, srcUri, src.TrustedCertHost, src.TrustedCertSha256, out _);
+        }
         bool hasCreds = !string.IsNullOrEmpty(src.Username) || !string.IsNullOrEmpty(pwd);
         if (hasCreds)
         {
@@ -203,6 +213,10 @@ public sealed class RemoteLibraryService
             using var req = new HttpRequestMessage(new HttpMethod("PROPFIND"), baseUri);
             req.Headers.Add("Depth", "1");
             using var resp = await client.SendAsync(req, ct);
+            if (resp.StatusCode == HttpStatusCode.MethodNotAllowed)
+            {
+                throw new InvalidOperationException("这个地址不是 WebDAV 入口（HTTP 405），请确认路径包含 /dav/（OpenList / AList 需填到具体网盘目录）。");
+            }
             resp.EnsureSuccessStatusCode();
 
             string xml = await resp.Content.ReadAsStringAsync(ct);
