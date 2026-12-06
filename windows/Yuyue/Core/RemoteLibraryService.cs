@@ -456,7 +456,7 @@ public sealed class RemoteLibraryService
         {
             ct.ThrowIfCancellationRequested();
             var tr = audioTracks[i];
-            onStatus?.Invoke($"正在计算第 {i + 1}/{audioTracks.Count} 轨指纹…");
+            onStatus?.Invoke($"正在校验第 {i + 1}/{audioTracks.Count} 轨音频…");
 
             long size = tr.SizeBytes ?? 0;
             if (size <= 0)
@@ -809,79 +809,231 @@ public sealed class RemoteLibraryService
         var p = ThemeHelper.Palette(dark);
         var tint = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
 
+        static Style? TryStyle(string key) =>
+            Application.Current?.Resources?.TryGetValue(key, out var val) == true ? val as Style : null;
+
+        var singleLineBoxStyle = TryStyle("YYSingleLineTextBoxStyle");
+        var passwordBoxStyle = TryStyle("YYCompactPasswordBoxStyle");
+        var iconBtnStyle = TryStyle("YYToolbarIconButtonStyle");
+
+        Windows.UI.Color sidebarBg = dark ? Windows.UI.Color.FromArgb(255, 25, 24, 22) : Windows.UI.Color.FromArgb(255, 244, 241, 236);
+        Windows.UI.Color footerBg = dark ? Windows.UI.Color.FromArgb(255, 25, 24, 22) : Windows.UI.Color.FromArgb(255, 242, 239, 234);
+        Windows.UI.Color selectedRowBg = dark ? Windows.UI.Color.FromArgb(28, 255, 255, 255) : Windows.UI.Color.FromArgb(18, 42, 43, 46);
+
         var sources = GetSources();
         RemoteSourceConfig? activeSrc = sources.FirstOrDefault();
         var navStack = new Stack<string>();
         string? currentSearchTpl = null;
         string? editingSourceId = null;
-
-        var root = new Grid { Height = 450, ColumnSpacing = 14 };
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190) });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        var leftList = new StackPanel { Spacing = 4 };
-        var rightStack = new Grid { RowSpacing = 8 };
-        rightStack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        rightStack.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        rightStack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-        var topBar = new Grid { ColumnSpacing = 6 };
-        topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var backBtn = new Button
-        {
-            Content = L10n.T("‹ 上级"),
-            Height = 28,
-            MinHeight = 28,
-            Padding = new Thickness(10, 0, 10, 0),
-            CornerRadius = new CornerRadius(14),
-            Background = ThemeHelper.Brush(p.Card),
-            Foreground = ThemeHelper.Brush(p.T1),
-            BorderBrush = ThemeHelper.Brush(p.Line),
-            BorderThickness = new Thickness(0.5),
-            FontSize = 12,
-            UseSystemFocusVisuals = false,
-            Visibility = Visibility.Collapsed,
-        };
-        var searchBox = new TextBox { PlaceholderText = "搜索 OPDS 书目（回车）…", Visibility = Visibility.Collapsed };
-        var streamAllBtn = new Button
-        {
-            Content = L10n.T("边下边听整本"),
-            Height = 26,
-            MinHeight = 26,
-            Padding = new Thickness(12, 0, 12, 0),
-            CornerRadius = new CornerRadius(13),
-            Background = ThemeHelper.Brush(tint.Soft),
-            Foreground = ThemeHelper.Brush(tint.Accent),
-            BorderBrush = ThemeHelper.Brush(tint.Edge),
-            BorderThickness = new Thickness(0.5),
-            FontSize = 11.5,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            UseSystemFocusVisuals = false,
-            Visibility = Visibility.Collapsed,
-        };
-        topBar.Children.Add(backBtn);
-        Grid.SetColumn(searchBox, 1);
-        topBar.Children.Add(searchBox);
-        Grid.SetColumn(streamAllBtn, 2);
-        topBar.Children.Add(streamAllBtn);
-        rightStack.Children.Add(topBar);
-
-        var entriesPanel = new StackPanel { Spacing = 4 };
-        var scroll = new ScrollViewer { Content = entriesPanel };
-        Grid.SetRow(scroll, 1);
-        rightStack.Children.Add(scroll);
-
-        var statusText = new TextBlock { FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T3), TextWrapping = TextWrapping.Wrap };
-        Grid.SetRow(statusText, 2);
-        rightStack.Children.Add(statusText);
+        bool isFormOpen = sources.Count == 0;
 
         IReadOnlyList<RemoteEntryItem> currentAudioItems = [];
         string currentFolderTitle = L10n.T("有声书");
+        string? currentLoadedUrl = null;
         CancellationTokenSource? loadCts = null;
         int loadSeq = 0;
         bool modalClosed = false;
+
+        // Shared footer status line
+        var footerStatusText = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = ThemeHelper.Brush(p.T3),
+            VerticalAlignment = VerticalAlignment.Center,
+            MaxLines = 1,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+
+        void SetFooterStatus(string text, Windows.UI.Color? color = null)
+        {
+            footerStatusText.Text = L10n.T(text);
+            footerStatusText.Foreground = ThemeHelper.Brush(color ?? p.T3);
+        }
+
+        // Left navigation pane controls
+        var sidebarCountBadge = L10n.Skip(new TextBlock
+        {
+            FontSize = 11,
+            Foreground = ThemeHelper.Brush(p.T3),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var leftSourceList = new StackPanel { Spacing = 3, Padding = new Thickness(8, 0, 8, 8) };
+
+        // Right workspace host (switches cleanly between Add/Edit Form and Browse View)
+        var rightWorkspaceHost = new ContentControl
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Stretch,
+        };
+
+        // Browse view reusable parts
+        var browseBackBtn = new Button
+        {
+            Height = 30,
+            MinHeight = 30,
+            Padding = new Thickness(9, 0, 10, 0),
+            CornerRadius = new CornerRadius(6),
+            Background = ThemeHelper.Brush(p.Card),
+            Foreground = ThemeHelper.Brush(p.T1),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(1),
+            FontSize = 12,
+            UseSystemFocusVisuals = false,
+            Visibility = Visibility.Collapsed,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    YYIcons.Make("chevron-left", 11, ThemeHelper.Brush(p.T2)),
+                    new TextBlock { Text = L10n.T("上级"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+                },
+            },
+        };
+
+        var browseTitleText = L10n.Skip(new TextBlock
+        {
+            FontSize = 14.5,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T1),
+            VerticalAlignment = VerticalAlignment.Center,
+            MaxLines = 1,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+
+        var browseKindText = L10n.Skip(new TextBlock
+        {
+            FontSize = 10.5,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T2),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var browseKindBadge = new Border
+        {
+            CornerRadius = new CornerRadius(4),
+            Background = ThemeHelper.Brush(p.Inset),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(6, 2, 6, 2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = browseKindText,
+        };
+
+        var streamAllBtn = new Button
+        {
+            Height = 30,
+            MinHeight = 30,
+            Padding = new Thickness(10, 0, 10, 0),
+            CornerRadius = new CornerRadius(6),
+            Background = ThemeHelper.Brush(tint.Soft),
+            Foreground = ThemeHelper.Brush(tint.Accent),
+            BorderBrush = ThemeHelper.Brush(tint.Edge),
+            BorderThickness = new Thickness(1),
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            UseSystemFocusVisuals = false,
+            Visibility = Visibility.Collapsed,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    YYIcons.Make("headphones", 12, ThemeHelper.Brush(tint.Accent)),
+                    new TextBlock { Text = L10n.T("边下边听整本"), FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center },
+                },
+            },
+        };
+
+        Button MakeSubtleToolbarBtn(string iconName, string tooltip, Action onClick)
+        {
+            var b = new Button();
+            if (iconBtnStyle is not null) b.Style = iconBtnStyle;
+            b.Width = 30;
+            b.Height = 30;
+            b.MinWidth = 30;
+            b.MinHeight = 30;
+            b.Padding = new Thickness(0);
+            b.CornerRadius = new CornerRadius(6);
+            b.UseSystemFocusVisuals = false;
+            b.Content = YYIcons.Make(iconName, 13, ThemeHelper.Brush(p.T2));
+            ToolTipService.SetToolTip(b, L10n.T(tooltip));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, L10n.T(tooltip));
+            b.Click += (_, _) => onClick();
+            return b;
+        }
+
+        var searchBox = YYChrome.MakeSearchBox("搜索 OPDS 书目（回车）…", height: 30, fontSize: 12);
+        searchBox.Visibility = Visibility.Collapsed;
+
+        var entriesPanel = new StackPanel { Spacing = 6 };
+        var entriesScroll = new ScrollViewer
+        {
+            Content = entriesPanel,
+            Padding = new Thickness(0, 0, 4, 0),
+        };
+
+        var browseHeaderLeft = new Grid { ColumnSpacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        browseHeaderLeft.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        browseHeaderLeft.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        browseHeaderLeft.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        browseHeaderLeft.Children.Add(browseBackBtn);
+        Grid.SetColumn(browseTitleText, 1);
+        browseHeaderLeft.Children.Add(browseTitleText);
+        Grid.SetColumn(browseKindBadge, 2);
+        browseHeaderLeft.Children.Add(browseKindBadge);
+
+        var browseHeaderRight = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        var browseHeaderRow = new Grid { ColumnSpacing = 8 };
+        browseHeaderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        browseHeaderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        browseHeaderRow.Children.Add(browseHeaderLeft);
+        Grid.SetColumn(browseHeaderRight, 1);
+        browseHeaderRow.Children.Add(browseHeaderRight);
+
+        var browseView = new Grid
+        {
+            Padding = new Thickness(20, 14, 16, 12),
+            RowSpacing = 10,
+        };
+        browseView.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        browseView.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        browseView.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        browseView.Children.Add(browseHeaderRow);
+        Grid.SetRow(searchBox, 1);
+        browseView.Children.Add(searchBox);
+        Grid.SetRow(entriesScroll, 2);
+        browseView.Children.Add(entriesScroll);
+
+        Action? showAddOrEditFormAction = null;
+        Func<string?, string?, Task>? loadUrlAsyncRef = null;
+
+        var refreshBtn = MakeSubtleToolbarBtn("refresh", "刷新当前目录", () =>
+        {
+            if (activeSrc is not null && loadUrlAsyncRef is not null)
+                _ = loadUrlAsyncRef(currentLoadedUrl, null);
+        });
+        var editActiveBtn = MakeSubtleToolbarBtn("pencil", "编辑当前书库源", () =>
+        {
+            if (activeSrc is null) return;
+            editingSourceId = activeSrc.Id;
+            isFormOpen = true;
+            showAddOrEditFormAction?.Invoke();
+        });
+        browseHeaderRight.Children.Add(streamAllBtn);
+        browseHeaderRight.Children.Add(refreshBtn);
+        browseHeaderRight.Children.Add(editActiveBtn);
 
         streamAllBtn.Click += async (_, _) =>
         {
@@ -891,18 +1043,79 @@ public sealed class RemoteLibraryService
             {
                 var b = await ReserveWebDavAudiobookStreamAsync(activeSrc, currentFolderTitle, currentAudioItems, s =>
                 {
-                    if (!modalClosed) statusText.Text = L10n.T(s);
+                    if (!modalClosed) SetFooterStatus(s);
                 });
                 if (modalClosed) return;
-                statusText.Text = L10n.T($"✓ 已加入《{b.Title}》（边下边听，已缓存首轨）");
+                SetFooterStatus($"已加入《{b.Title}》（边下边听，已缓存首轨）", p.Ok);
                 onImported();
             }
             catch (Exception ex)
             {
-                if (!modalClosed) statusText.Text = L10n.T($"边下边听准备失败：{ex.Message}");
+                if (!modalClosed) SetFooterStatus($"边下边听准备失败：{ex.Message}", p.Danger);
             }
             finally { if (!modalClosed) streamAllBtn.IsEnabled = true; }
         };
+
+        Border BuildWorkspaceStateCard(string iconName, Windows.UI.Color iconColor, string title, string? detail, Button? primaryAct = null, Button? secondaryAct = null)
+        {
+            var stack = new StackPanel
+            {
+                Spacing = 8,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxWidth = 360,
+            };
+            stack.Children.Add(new Border
+            {
+                Width = 40,
+                Height = 40,
+                CornerRadius = new CornerRadius(8),
+                Background = ThemeHelper.Brush(p.Inset),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Child = YYIcons.Make(iconName, 18, ThemeHelper.Brush(iconColor)),
+            });
+            stack.Children.Add(new TextBlock
+            {
+                Text = L10n.T(title),
+                FontSize = 13.5,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = ThemeHelper.Brush(p.T1),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            if (!string.IsNullOrWhiteSpace(detail))
+            {
+                stack.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = detail,
+                    FontSize = 12,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    TextAlignment = TextAlignment.Center,
+                    TextWrapping = TextWrapping.Wrap,
+                }));
+            }
+            if (primaryAct is not null || secondaryAct is not null)
+            {
+                var btnRow = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, 4, 0, 0),
+                };
+                if (primaryAct is not null) btnRow.Children.Add(primaryAct);
+                if (secondaryAct is not null) btnRow.Children.Add(secondaryAct);
+                stack.Children.Add(btnRow);
+            }
+            return new Border
+            {
+                MinHeight = 320,
+                Padding = new Thickness(16),
+                Child = stack,
+            };
+        }
 
         async Task LoadUrlAsync(string? url = null, string? folderTitle = null)
         {
@@ -912,22 +1125,35 @@ public sealed class RemoteLibraryService
             int mySeq = ++loadSeq;
             try { prevCts?.Cancel(); prevCts?.Dispose(); } catch { }
 
+            currentLoadedUrl = url;
             entriesPanel.Children.Clear();
             currentAudioItems = [];
             streamAllBtn.Visibility = Visibility.Collapsed;
             if (!string.IsNullOrWhiteSpace(folderTitle)) currentFolderTitle = folderTitle;
-            backBtn.Visibility = navStack.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            browseBackBtn.Visibility = navStack.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             searchBox.Visibility = currentSearchTpl is not null ? Visibility.Visible : Visibility.Collapsed;
 
             if (activeSrc is null)
             {
-                statusText.Text = L10n.T("先在左侧添加一个 Calibre-Web (OPDS) 或 WebDAV 书库源。");
+                isFormOpen = true;
+                showAddOrEditFormAction?.Invoke();
                 return;
             }
 
             var reqSrc = activeSrc;
-            statusText.Text = L10n.T($"正在读取 {reqSrc.Name}…");
-            statusText.Foreground = ThemeHelper.Brush(p.T3);
+            browseTitleText.Text = navStack.Count > 0 && !string.IsNullOrWhiteSpace(folderTitle)
+                ? folderTitle
+                : reqSrc.Name;
+            browseKindText.Text = reqSrc.Kind == "webdav" ? "WebDAV" : "OPDS";
+
+            SetFooterStatus($"正在读取 {reqSrc.Name}…");
+            entriesPanel.Children.Add(BuildWorkspaceStateCard(
+                "cloud",
+                tint.Accent,
+                $"正在读取 {reqSrc.Name}…",
+                reqSrc.Url));
+            L10n.ApplyTree(entriesPanel);
+
             try
             {
                 var (items, searchTpl, nextUrl) = await FetchPageAsync(reqSrc, url, myCts.Token);
@@ -936,7 +1162,7 @@ public sealed class RemoteLibraryService
                 entriesPanel.Children.Clear();
                 if (!string.IsNullOrEmpty(searchTpl)) currentSearchTpl = searchTpl;
                 searchBox.Visibility = currentSearchTpl is not null ? Visibility.Visible : Visibility.Collapsed;
-                statusText.Text = L10n.T($"共 {items.Count} 项");
+                SetFooterStatus($"{reqSrc.Name} · 共 {items.Count} 项");
 
                 if (reqSrc.Kind == "webdav")
                 {
@@ -948,25 +1174,46 @@ public sealed class RemoteLibraryService
                     }
                 }
 
+                if (items.Count == 0)
+                {
+                    entriesPanel.Children.Add(BuildWorkspaceStateCard(
+                        "folder",
+                        p.T3,
+                        "这个目录下没有可导入的书籍",
+                        navStack.Count > 0 ? L10n.T("可以返回上一级目录或切换其他书库源。") : reqSrc.Url));
+                    L10n.ApplyTree(entriesPanel);
+                    return;
+                }
+
                 var shelfBooks = _library.GetShelfBooks();
                 foreach (var it in items)
                 {
                     var entry = it;
                     bool alreadyOwned = IsAlreadyOwned(entry, shelfBooks, _library.Prefs.RemoteAcquiredBooks);
 
-                    var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(10, 7, 10, 7) };
-                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
+                    var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(12, 8, 12, 8) };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                     if (!string.IsNullOrEmpty(entry.CoverUrl))
                     {
-                        var thumb = new Border { Width = 24, Height = 34, CornerRadius = new CornerRadius(3), Background = ThemeHelper.Brush(p.Inset) };
+                        var thumb = new Border
+                        {
+                            Width = 26,
+                            Height = 36,
+                            CornerRadius = new CornerRadius(3),
+                            Background = ThemeHelper.Brush(p.Inset),
+                            BorderBrush = ThemeHelper.Brush(p.Line),
+                            BorderThickness = new Thickness(0.5),
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center,
+                        };
                         try
                         {
                             var bmp = new BitmapImage
                             {
-                                DecodePixelWidth = 48,
+                                DecodePixelWidth = 52,
                                 UriSource = new Uri(entry.CoverUrl),
                             };
                             thumb.Child = new Image { Source = bmp, Stretch = Stretch.UniformToFill };
@@ -976,29 +1223,57 @@ public sealed class RemoteLibraryService
                     }
                     else
                     {
-                        row.Children.Add(YYIcons.Make(entry.IsFolder ? "folder" : "book", 13.5, ThemeHelper.Brush(entry.IsFolder ? tint.Accent : p.T2)));
+                        row.Children.Add(new Border
+                        {
+                            Width = 28,
+                            Height = 28,
+                            CornerRadius = new CornerRadius(6),
+                            Background = ThemeHelper.Brush(entry.IsFolder ? tint.Soft : p.Inset),
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Child = YYIcons.Make(entry.IsFolder ? "folder" : "book", 13.5, ThemeHelper.Brush(entry.IsFolder ? tint.Accent : p.T2)),
+                        });
                     }
 
-                    var meta = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-                    meta.Children.Add(L10n.Skip(new TextBlock { Text = entry.Title, FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.Medium, Foreground = ThemeHelper.Brush(p.T1), MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis }));
-                    meta.Children.Add(L10n.Skip(new TextBlock { Text = entry.Subtitle, FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis }));
+                    var meta = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+                    meta.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = entry.Title,
+                        FontSize = 13,
+                        FontWeight = Microsoft.UI.Text.FontWeights.Medium,
+                        Foreground = ThemeHelper.Brush(p.T1),
+                        MaxLines = 1,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                    }));
+                    if (!string.IsNullOrWhiteSpace(entry.Subtitle))
+                    {
+                        meta.Children.Add(L10n.Skip(new TextBlock
+                        {
+                            Text = entry.Subtitle,
+                            FontSize = 11.5,
+                            Foreground = ThemeHelper.Brush(p.T3),
+                            MaxLines = 1,
+                            TextTrimming = TextTrimming.CharacterEllipsis,
+                        }));
+                    }
                     Grid.SetColumn(meta, 1);
                     row.Children.Add(meta);
 
                     bool primaryEntryAction = !entry.IsFolder && !alreadyOwned;
                     var actBtn = new Button
                     {
-                        Content = L10n.T(entry.IsFolder ? "打开 ›" : (alreadyOwned ? "✓ 已在书架" : "放入书架")),
-                        Height = 25,
-                        MinHeight = 25,
-                        Padding = new Thickness(10, 0, 10, 0),
-                        CornerRadius = new CornerRadius(12.5),
-                        Background = ThemeHelper.Brush(primaryEntryAction ? tint.Soft : p.Inset),
-                        Foreground = ThemeHelper.Brush(primaryEntryAction ? tint.Accent : p.T2),
+                        Content = L10n.T(entry.IsFolder ? "打开" : (alreadyOwned ? "✓ 已在书架" : "放入书架")),
+                        Height = 28,
+                        MinHeight = 28,
+                        Padding = new Thickness(12, 0, 12, 0),
+                        CornerRadius = new CornerRadius(6),
+                        Background = ThemeHelper.Brush(primaryEntryAction ? tint.Soft : (entry.IsFolder ? p.Card : p.Inset)),
+                        Foreground = ThemeHelper.Brush(primaryEntryAction ? tint.Accent : (entry.IsFolder ? p.T1 : p.T2)),
                         BorderBrush = ThemeHelper.Brush(primaryEntryAction ? tint.Edge : p.Line),
-                        BorderThickness = new Thickness(0.5),
-                        FontSize = 11,
+                        BorderThickness = new Thickness(1),
+                        FontSize = 12,
                         FontWeight = primaryEntryAction ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                        VerticalAlignment = VerticalAlignment.Center,
                         UseSystemFocusVisuals = false,
                         IsEnabled = !alreadyOwned,
                     };
@@ -1029,7 +1304,7 @@ public sealed class RemoteLibraryService
                                 actBtn.Background = ThemeHelper.Brush(p.Inset);
                                 actBtn.Foreground = ThemeHelper.Brush(p.T2);
                                 actBtn.BorderBrush = ThemeHelper.Brush(p.Line);
-                                statusText.Text = L10n.T($"已导入《{b.Title}》");
+                                SetFooterStatus($"已导入《{b.Title}》", p.Ok);
                                 onImported();
                             }
                             catch (Exception ex)
@@ -1037,7 +1312,7 @@ public sealed class RemoteLibraryService
                                 if (modalClosed) return;
                                 actBtn.IsEnabled = true;
                                 actBtn.Content = L10n.T("重试");
-                                statusText.Text = L10n.T($"下载失败：{ex.Message}");
+                                SetFooterStatus($"下载失败：{ex.Message}", p.Danger);
                             }
                         }
                     };
@@ -1046,10 +1321,10 @@ public sealed class RemoteLibraryService
 
                     entriesPanel.Children.Add(new Border
                     {
-                        CornerRadius = new CornerRadius(8),
+                        CornerRadius = new CornerRadius(6),
                         Background = ThemeHelper.Brush(p.Card),
                         BorderBrush = ThemeHelper.Brush(p.Line),
-                        BorderThickness = new Thickness(0.5),
+                        BorderThickness = new Thickness(1),
                         Child = row,
                     });
                 }
@@ -1057,8 +1332,9 @@ public sealed class RemoteLibraryService
                 if (!string.IsNullOrEmpty(nextUrl))
                 {
                     string nu = nextUrl!;
-                    var moreBtn = YYChrome.MakeDialogButton("下一页 ›", () => { navStack.Push(url ?? reqSrc.Url); _ = LoadUrlAsync(nu); }, dark, _library.Prefs.Tint, "secondary", height: 28, horizontalPadding: 14);
+                    var moreBtn = YYChrome.MakeDialogButton("下一页 ›", () => { navStack.Push(url ?? reqSrc.Url); _ = LoadUrlAsync(nu); }, dark, _library.Prefs.Tint, "secondary", height: 30, horizontalPadding: 16);
                     moreBtn.HorizontalAlignment = HorizontalAlignment.Center;
+                    moreBtn.Margin = new Thickness(0, 6, 0, 2);
                     entriesPanel.Children.Add(moreBtn);
                 }
 
@@ -1073,141 +1349,518 @@ public sealed class RemoteLibraryService
                 if (modalClosed || mySeq != loadSeq) return;
                 // Keep discovered `currentSearchTpl` intact on transient network failure (#24)
                 searchBox.Visibility = currentSearchTpl is not null ? Visibility.Visible : Visibility.Collapsed;
-                statusText.Text = L10n.T($"读取失败：{ex.Message}");
-                statusText.Foreground = ThemeHelper.Brush(p.Danger);
+                SetFooterStatus($"读取失败：{ex.Message}", p.Danger);
+
+                var retryBtn = YYChrome.MakeDialogButton("重试", () => _ = LoadUrlAsync(url, folderTitle), dark, _library.Prefs.Tint, "primary", height: 30, horizontalPadding: 16);
+                var editBtn = YYChrome.MakeDialogButton("编辑连接", () =>
+                {
+                    editingSourceId = reqSrc.Id;
+                    isFormOpen = true;
+                    showAddOrEditFormAction?.Invoke();
+                }, dark, _library.Prefs.Tint, "secondary", height: 30, horizontalPadding: 14);
+                entriesPanel.Children.Clear();
+                entriesPanel.Children.Add(BuildWorkspaceStateCard("alert-triangle", p.Danger, "无法连接到该远程书库", ex.Message, retryBtn, editBtn));
+                L10n.ApplyTree(entriesPanel);
             }
         }
+        loadUrlAsyncRef = LoadUrlAsync;
 
         void RebuildSourcesSidebar()
         {
-            leftList.Children.Clear();
-            leftList.Children.Add(new TextBlock { Text = "远程书库", FontSize = 11.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T3), Margin = new Thickness(4, 0, 0, 4) });
+            sidebarCountBadge.Text = sources.Count > 0 ? sources.Count.ToString() : "";
+            leftSourceList.Children.Clear();
+
+            if (sources.Count == 0)
+            {
+                leftSourceList.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(12, 20, 12, 20),
+                    Child = new StackPanel
+                    {
+                        Spacing = 6,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        Children =
+                        {
+                            YYIcons.Make("cloud", 20, ThemeHelper.Brush(p.T3)),
+                            new TextBlock
+                            {
+                                Text = L10n.T("暂无远程书库"),
+                                FontSize = 12.5,
+                                FontWeight = Microsoft.UI.Text.FontWeights.Medium,
+                                Foreground = ThemeHelper.Brush(p.T2),
+                                HorizontalAlignment = HorizontalAlignment.Center,
+                            },
+                            new TextBlock
+                            {
+                                Text = L10n.T("在右侧填写地址并检测连接"),
+                                FontSize = 11.5,
+                                Foreground = ThemeHelper.Brush(p.T3),
+                                HorizontalAlignment = HorizontalAlignment.Center,
+                                TextAlignment = TextAlignment.Center,
+                                TextWrapping = TextWrapping.Wrap,
+                            },
+                        },
+                    },
+                });
+                L10n.ApplyTree(leftSourceList);
+                return;
+            }
+
             foreach (var s in sources)
             {
                 var src = s;
-                bool sel = activeSrc?.Id == src.Id;
-                var b = new Button
+                bool sel = !isFormOpen && activeSrc?.Id == src.Id;
+                bool isBeingEdited = isFormOpen && editingSourceId == src.Id;
+                bool highlightRow = sel || isBeingEdited;
+
+                MenuFlyout MakeSourceFlyout()
+                {
+                    var ctx = new MenuFlyout();
+                    var editMi = new MenuFlyoutItem { Text = L10n.T("编辑此书库源") };
+                    editMi.Click += (_, _) =>
+                    {
+                        editingSourceId = src.Id;
+                        isFormOpen = true;
+                        showAddOrEditFormAction?.Invoke();
+                    };
+                    var delMi = new MenuFlyoutItem { Text = L10n.T("移除此书库源"), Foreground = ThemeHelper.Brush(p.Danger) };
+                    delMi.Click += (_, _) =>
+                    {
+                        RemoveSource(src.Id);
+                        sources = GetSources();
+                        if (activeSrc?.Id == src.Id) activeSrc = sources.FirstOrDefault();
+                        navStack.Clear();
+                        currentSearchTpl = null;
+                        if (editingSourceId == src.Id) editingSourceId = null;
+                        if (sources.Count == 0)
+                        {
+                            isFormOpen = true;
+                            showAddOrEditFormAction?.Invoke();
+                        }
+                        else if (!isFormOpen)
+                        {
+                            RebuildSourcesSidebar();
+                            _ = LoadUrlAsync();
+                        }
+                        else
+                        {
+                            RebuildSourcesSidebar();
+                        }
+                    };
+                    ctx.Items.Add(editMi);
+                    ctx.Items.Add(delMi);
+                    return ctx;
+                }
+
+                var rowGrid = new Grid { ColumnSpacing = 8 };
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3) });
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                var indicator = new Border
+                {
+                    Width = 3,
+                    Height = 18,
+                    CornerRadius = new CornerRadius(1.5),
+                    Background = ThemeHelper.Brush(tint.Accent),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Opacity = highlightRow ? 1.0 : 0.0,
+                };
+                rowGrid.Children.Add(indicator);
+
+                var srcIcon = YYIcons.Make(
+                    src.Kind == "webdav" ? "folder" : "globe",
+                    13.5,
+                    ThemeHelper.Brush(highlightRow ? tint.Accent : p.T2));
+                srcIcon.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(srcIcon, 1);
+                rowGrid.Children.Add(srcIcon);
+
+                var labelStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+                labelStack.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = src.Name,
+                    FontSize = 12.5,
+                    FontWeight = highlightRow ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                    Foreground = ThemeHelper.Brush(p.T1),
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                }));
+                labelStack.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = src.Kind == "webdav" ? "WebDAV" : "OPDS",
+                    FontSize = 10.5,
+                    Foreground = ThemeHelper.Brush(highlightRow ? tint.Accent : p.T3),
+                }));
+                Grid.SetColumn(labelStack, 2);
+                rowGrid.Children.Add(labelStack);
+
+                var moreBtn = new Button();
+                if (iconBtnStyle is not null) moreBtn.Style = iconBtnStyle;
+                moreBtn.Width = 24;
+                moreBtn.Height = 24;
+                moreBtn.MinWidth = 24;
+                moreBtn.MinHeight = 24;
+                moreBtn.Padding = new Thickness(0);
+                moreBtn.CornerRadius = new CornerRadius(5);
+                moreBtn.UseSystemFocusVisuals = false;
+                moreBtn.VerticalAlignment = VerticalAlignment.Center;
+                moreBtn.Content = YYIcons.Make("ellipsis", 12, ThemeHelper.Brush(p.T3));
+                ToolTipService.SetToolTip(moreBtn, L10n.T("更多操作"));
+                moreBtn.Flyout = MakeSourceFlyout();
+
+                var navBtn = new Button
                 {
                     HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Left,
-                    CornerRadius = new CornerRadius(8),
-                    Background = sel ? ThemeHelper.Brush(tint.Soft) : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    CornerRadius = new CornerRadius(6),
+                    Background = highlightRow ? ThemeHelper.Brush(selectedRowBg) : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                     BorderThickness = new Thickness(0),
-                    Padding = new Thickness(10, 7, 10, 7),
-                    Content = new StackPanel
-                    {
-                        Spacing = 1,
-                        Children =
-                        {
-                            L10n.Skip(new TextBlock { Text = src.Name, FontSize = 12.5, FontWeight = sel ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal, Foreground = ThemeHelper.Brush(sel ? tint.Accent : p.T1) }),
-                            L10n.Skip(new TextBlock { Text = src.Kind.ToUpperInvariant(), FontSize = 10, Foreground = ThemeHelper.Brush(p.T3) }),
-                        },
-                    },
+                    Padding = new Thickness(6, 7, 34, 7),
+                    UseSystemFocusVisuals = false,
+                    Content = rowGrid,
+                    ContextFlyout = MakeSourceFlyout(),
                 };
-                var ctx = new MenuFlyout();
-                var editMi = new MenuFlyoutItem { Text = L10n.T("编辑此书库源") };
-                editMi.Click += (_, _) => { editingSourceId = src.Id; RebuildSourcesSidebar(); };
-                var delMi = new MenuFlyoutItem { Text = L10n.T("移除此书库源"), Foreground = ThemeHelper.Brush(p.Danger) };
-                delMi.Click += (_, _) =>
-                {
-                    RemoveSource(src.Id);
-                    sources = GetSources();
-                    activeSrc = sources.FirstOrDefault();
-                    navStack.Clear();
-                    currentSearchTpl = null;
-                    if (editingSourceId == src.Id) editingSourceId = null;
-                    RebuildSourcesSidebar();
-                    _ = LoadUrlAsync();
-                };
-                ctx.Items.Add(editMi);
-                ctx.Items.Add(delMi);
-                b.ContextFlyout = ctx;
-                b.Click += async (_, _) =>
+                navBtn.Click += async (_, _) =>
                 {
                     activeSrc = src;
+                    editingSourceId = null;
+                    isFormOpen = false;
                     navStack.Clear();
                     currentSearchTpl = null;
+                    rightWorkspaceHost.Content = browseView;
                     RebuildSourcesSidebar();
                     await LoadUrlAsync();
                 };
-                leftList.Children.Add(b);
+
+                var rowWrap = new Grid();
+                rowWrap.Children.Add(navBtn);
+                moreBtn.HorizontalAlignment = HorizontalAlignment.Right;
+                moreBtn.Margin = new Thickness(0, 0, 6, 0);
+                rowWrap.Children.Add(moreBtn);
+                leftSourceList.Children.Add(rowWrap);
             }
 
-            // Inline add / edit source card
-            var editing = editingSourceId is not null ? sources.FirstOrDefault(x => x.Id == editingSourceId) : null;
-            var nameIn = new TextBox { PlaceholderText = "名称（如 Calibre 书库）", Text = editing?.Name ?? "", FontSize = 11.5 };
-            var urlIn = new TextBox { PlaceholderText = "OPDS 或 WebDAV 地址", Text = editing?.Url ?? "", FontSize = 11.5 };
-            var userIn = new TextBox { PlaceholderText = "账号（可选）", Text = editing?.Username ?? "", FontSize = 11.5 };
-            var pwdIn = new PasswordBox { PlaceholderText = "密码（可选）", Password = editing is not null ? _library.Secrets.Get($"source.{editing.Id}.password") : "", FontSize = 11.5 };
-            var kindCombo = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, FontSize = 11.5 };
-            kindCombo.Items.Add(new ComboBoxItem { Content = L10n.T("OPDS 目录 (Calibre / Komga)"), Tag = "opds" });
-            kindCombo.Items.Add(new ComboBoxItem { Content = L10n.T("WebDAV 文件夹"), Tag = "webdav" });
-            kindCombo.SelectedIndex = editing?.Kind == "webdav" ? 1 : 0;
+            L10n.ApplyTree(leftSourceList);
+        }
 
-            var addSrcBtn = new Button
+        StackPanel MakeFormField(string label, FrameworkElement input)
+        {
+            return new StackPanel
             {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                Content = editing is not null ? "保存修改" : "＋ 检测并添加",
-                Height = 28,
-                MinHeight = 28,
-                CornerRadius = new CornerRadius(14),
-                Background = ThemeHelper.Brush(tint.Soft),
-                Foreground = ThemeHelper.Brush(tint.Accent),
-                BorderBrush = ThemeHelper.Brush(tint.Edge),
-                BorderThickness = new Thickness(0.5),
-                FontSize = 11.5,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                UseSystemFocusVisuals = false,
+                Spacing = 5,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = L10n.T(label),
+                        FontSize = 12,
+                        FontWeight = Microsoft.UI.Text.FontWeights.Medium,
+                        Foreground = ThemeHelper.Brush(p.T2),
+                    },
+                    input,
+                },
             };
-            addSrcBtn.Click += async (_, _) =>
+        }
+
+        void ShowAddOrEditForm()
+        {
+            var editing = editingSourceId is not null ? sources.FirstOrDefault(x => x.Id == editingSourceId) : null;
+            string selectedKind = editing?.Kind == "webdav" ? "webdav" : "opds";
+
+            var nameIn = new TextBox
+            {
+                PlaceholderText = L10n.T("如 Calibre 书库（留空自动使用域名）"),
+                Text = editing?.Name ?? "",
+            };
+            if (singleLineBoxStyle is not null) nameIn.Style = singleLineBoxStyle;
+
+            var urlIn = new TextBox
+            {
+                PlaceholderText = selectedKind == "webdav"
+                    ? "https://dav.example.com/dav/Books"
+                    : "https://books.example.com/opds",
+                Text = editing?.Url ?? "",
+            };
+            if (singleLineBoxStyle is not null) urlIn.Style = singleLineBoxStyle;
+            L10n.Skip(urlIn);
+
+            var userIn = new TextBox
+            {
+                PlaceholderText = L10n.T("需要登录时填写"),
+                Text = editing?.Username ?? "",
+            };
+            if (singleLineBoxStyle is not null) userIn.Style = singleLineBoxStyle;
+
+            var pwdIn = new PasswordBox
+            {
+                PlaceholderText = L10n.T("密码或应用专用密码"),
+                Password = editing is not null ? _library.Secrets.Get($"source.{editing.Id}.password") : "",
+            };
+            if (passwordBoxStyle is not null) pwdIn.Style = passwordBoxStyle;
+
+            var kindSegment = YYChrome.MakeSegmentedBar(
+                [("opds", "OPDS 目录 (Calibre / Komga)"), ("webdav", "WebDAV 文件夹")],
+                selectedKind,
+                kind =>
+                {
+                    selectedKind = kind;
+                    urlIn.PlaceholderText = kind == "webdav"
+                        ? "https://dav.example.com/dav/Books"
+                        : "https://books.example.com/opds";
+                },
+                dark,
+                fontSize: 12,
+                height: 34,
+                stretch: true);
+
+            // Inline Fluent InfoBar for validation & probe status
+            var formInfoIcon = new ContentPresenter { VerticalAlignment = VerticalAlignment.Center };
+            var formInfoText = L10n.Skip(new TextBlock
+            {
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            var formInfoRow = new Grid { ColumnSpacing = 8 };
+            formInfoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            formInfoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            formInfoRow.Children.Add(formInfoIcon);
+            Grid.SetColumn(formInfoText, 1);
+            formInfoRow.Children.Add(formInfoText);
+
+            var formInfoBar = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 8, 12, 8),
+                Visibility = Visibility.Collapsed,
+                Child = formInfoRow,
+            };
+
+            void ShowFormInfo(string message, string severity)
+            {
+                Windows.UI.Color fg, bg, edge;
+                string icon;
+                if (severity == "error")
+                {
+                    fg = p.Danger;
+                    bg = dark ? Windows.UI.Color.FromArgb(40, 229, 128, 111) : Windows.UI.Color.FromArgb(24, 194, 71, 58);
+                    edge = dark ? Windows.UI.Color.FromArgb(95, 229, 128, 111) : Windows.UI.Color.FromArgb(72, 194, 71, 58);
+                    icon = "alert-triangle";
+                }
+                else if (severity == "ok")
+                {
+                    fg = p.Ok;
+                    bg = dark ? Windows.UI.Color.FromArgb(40, 93, 187, 136) : Windows.UI.Color.FromArgb(24, 62, 155, 106);
+                    edge = dark ? Windows.UI.Color.FromArgb(95, 93, 187, 136) : Windows.UI.Color.FromArgb(72, 62, 155, 106);
+                    icon = "check-circle";
+                }
+                else
+                {
+                    fg = p.T2;
+                    bg = p.Inset;
+                    edge = p.Line;
+                    icon = "cloud";
+                }
+                formInfoIcon.Content = YYIcons.Make(icon, 14, ThemeHelper.Brush(fg));
+                formInfoText.Text = message;
+                formInfoText.Foreground = ThemeHelper.Brush(fg);
+                formInfoBar.Background = ThemeHelper.Brush(bg);
+                formInfoBar.BorderBrush = ThemeHelper.Brush(edge);
+                formInfoBar.Visibility = Visibility.Visible;
+            }
+
+            Button? submitBtn = null;
+            async Task SubmitFormAsync()
             {
                 string rawUrl = urlIn.Text.Trim();
-                if (string.IsNullOrWhiteSpace(rawUrl)) return;
+                if (string.IsNullOrWhiteSpace(rawUrl))
+                {
+                    ShowFormInfo(L10n.T("请输入 OPDS 或 WebDAV 服务器地址。"), "error");
+                    urlIn.Focus(FocusState.Programmatic);
+                    return;
+                }
                 if (!rawUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
                     !rawUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                     rawUrl = "https://" + rawUrl;
                 if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var parsedUri) || string.IsNullOrEmpty(parsedUri.Host))
                 {
-                    statusText.Text = L10n.T("地址格式不正确，请输入完整的 http(s) 链接");
-                    statusText.Foreground = ThemeHelper.Brush(p.Danger);
+                    ShowFormInfo(L10n.T("地址格式不正确，请输入完整的 http(s) 链接。"), "error");
                     return;
                 }
-                string id = editing?.Id ?? Guid.NewGuid().ToString("N")[..10];
-                string kind = (kindCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "opds";
-                string nm = string.IsNullOrWhiteSpace(nameIn.Text) ? parsedUri.Host : nameIn.Text.Trim();
-                var cfg = new RemoteSourceConfig(id, nm, kind, parsedUri.ToString(), userIn.Text.Trim());
 
-                addSrcBtn.IsEnabled = false;
-                statusText.Text = L10n.T($"正在探测 {nm}…");
-                statusText.Foreground = ThemeHelper.Brush(p.T3);
+                string id = editing?.Id ?? Guid.NewGuid().ToString("N")[..10];
+                string nm = string.IsNullOrWhiteSpace(nameIn.Text) ? parsedUri.Host : nameIn.Text.Trim();
+                var cfg = new RemoteSourceConfig(id, nm, selectedKind, parsedUri.ToString(), userIn.Text.Trim());
+
+                if (submitBtn is not null) submitBtn.IsEnabled = false;
+                ShowFormInfo(L10n.T($"正在探测 {nm}…"), "info");
+                SetFooterStatus($"正在探测 {nm}…");
+
                 var (ok, msg) = await SaveSourceAsync(cfg, pwdIn.Password);
                 if (modalClosed) return;
-                statusText.Text = L10n.T(msg);
-                statusText.Foreground = ThemeHelper.Brush(ok ? p.Ok : p.Danger);
-                addSrcBtn.IsEnabled = true;
-                if (!ok) return;
+                if (submitBtn is not null) submitBtn.IsEnabled = true;
 
+                if (!ok)
+                {
+                    ShowFormInfo(L10n.T(msg), "error");
+                    SetFooterStatus(msg, p.Danger);
+                    return;
+                }
+
+                SetFooterStatus(msg, p.Ok);
                 sources = GetSources();
                 editingSourceId = null;
                 activeSrc = cfg;
+                isFormOpen = false;
                 navStack.Clear();
                 currentSearchTpl = null;
+                rightWorkspaceHost.Content = browseView;
                 RebuildSourcesSidebar();
                 await LoadUrlAsync();
+            }
+
+            submitBtn = YYChrome.MakeDialogButton(
+                editing is not null ? "保存修改" : "检测并添加",
+                () => _ = SubmitFormAsync(),
+                dark,
+                _library.Prefs.Tint,
+                "primary",
+                height: 32,
+                horizontalPadding: 18);
+
+            urlIn.KeyDown += (_, e) =>
+            {
+                if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; _ = SubmitFormAsync(); }
+            };
+            pwdIn.KeyDown += (_, e) =>
+            {
+                if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; _ = SubmitFormAsync(); }
             };
 
-            leftList.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(9),
-                Background = ThemeHelper.Brush(p.Inset),
-                Padding = new Thickness(8),
-                Margin = new Thickness(0, 8, 0, 0),
-                Child = new StackPanel { Spacing = 5, Children = { kindCombo, nameIn, urlIn, userIn, pwdIn, addSrcBtn } },
-            });
-            L10n.ApplyTree(leftList);
-        }
+            var credGrid = new Grid { ColumnSpacing = 12 };
+            credGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            credGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            credGrid.Children.Add(MakeFormField("账号（可选）", userIn));
+            var pwdField = MakeFormField("密码（可选）", pwdIn);
+            Grid.SetColumn(pwdField, 1);
+            credGrid.Children.Add(pwdField);
 
-        backBtn.Click += async (_, _) =>
+            var formCard = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Background = ThemeHelper.Brush(p.Card),
+                BorderBrush = ThemeHelper.Brush(p.Line),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(18, 16, 18, 16),
+                Child = new StackPanel
+                {
+                    Spacing = 12,
+                    Children =
+                    {
+                        MakeFormField("书库类型", kindSegment),
+                        MakeFormField("服务器地址", urlIn),
+                        MakeFormField("书库名称（可选）", nameIn),
+                        credGrid,
+                    },
+                },
+            };
+
+            var formHeaderIcon = new Border
+            {
+                Width = 36,
+                Height = 36,
+                CornerRadius = new CornerRadius(8),
+                Background = ThemeHelper.Brush(tint.Soft),
+                BorderBrush = ThemeHelper.Brush(tint.Edge),
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = YYIcons.Make(editing is not null ? "pencil" : "server", 16, ThemeHelper.Brush(tint.Accent)),
+            };
+            var formHeaderText = new StackPanel
+            {
+                Spacing = 2,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    editing is not null
+                        ? L10n.Skip(new TextBlock
+                        {
+                            Text = $"{L10n.T("编辑书库源")} · {editing.Name}",
+                            FontSize = 14.5,
+                            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                            Foreground = ThemeHelper.Brush(p.T1),
+                            MaxLines = 1,
+                            TextTrimming = TextTrimming.CharacterEllipsis,
+                        })
+                        : new TextBlock
+                        {
+                            Text = L10n.T("添加远程书库"),
+                            FontSize = 14.5,
+                            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                            Foreground = ThemeHelper.Brush(p.T1),
+                        },
+                    new TextBlock
+                    {
+                        Text = L10n.T("支持 Calibre-Web、Komga 等 OPDS 目录，或坚果云、群晖、Nextcloud 等 WebDAV 服务"),
+                        FontSize = 12,
+                        Foreground = ThemeHelper.Brush(p.T3),
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                },
+            };
+            var formHeader = new Grid { ColumnSpacing = 12 };
+            formHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            formHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            formHeader.Children.Add(formHeaderIcon);
+            Grid.SetColumn(formHeaderText, 1);
+            formHeader.Children.Add(formHeaderText);
+
+            var actionRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                HorizontalAlignment = HorizontalAlignment.Right,
+            };
+            if (sources.Count > 0)
+            {
+                actionRow.Children.Add(YYChrome.MakeDialogButton("取消", () =>
+                {
+                    editingSourceId = null;
+                    isFormOpen = false;
+                    activeSrc ??= sources.FirstOrDefault();
+                    rightWorkspaceHost.Content = browseView;
+                    RebuildSourcesSidebar();
+                    _ = LoadUrlAsync();
+                }, dark, _library.Prefs.Tint, "secondary", height: 32, horizontalPadding: 16));
+            }
+            actionRow.Children.Add(submitBtn);
+
+            var formStack = new StackPanel
+            {
+                Spacing = 14,
+                Padding = new Thickness(24, 20, 24, 20),
+                Children =
+                {
+                    formHeader,
+                    formCard,
+                    formInfoBar,
+                    actionRow,
+                },
+            };
+
+            rightWorkspaceHost.Content = new ScrollViewer { Content = formStack };
+            SetFooterStatus(sources.Count == 0
+                ? "添加后即可直接浏览并下载书籍到书架"
+                : $"已连接 {sources.Count} 个远程书库");
+            RebuildSourcesSidebar();
+            L10n.ApplyTree(rightWorkspaceHost);
+        }
+        showAddOrEditFormAction = ShowAddOrEditForm;
+
+        browseBackBtn.Click += async (_, _) =>
         {
             if (navStack.Count > 0) await LoadUrlAsync(navStack.Pop());
         };
@@ -1220,33 +1873,162 @@ public sealed class RemoteLibraryService
             }
         };
 
-        RebuildSourcesSidebar();
-        _ = LoadUrlAsync();
+        // Left sidebar header & footer button
+        var sidebarAddIconBtn = MakeSubtleToolbarBtn("plus", "添加书库源", () =>
+        {
+            editingSourceId = null;
+            isFormOpen = true;
+            ShowAddOrEditForm();
+        });
+        sidebarAddIconBtn.Width = 26;
+        sidebarAddIconBtn.Height = 26;
+        sidebarAddIconBtn.MinWidth = 26;
+        sidebarAddIconBtn.MinHeight = 26;
 
-        root.Children.Add(new ScrollViewer { Content = leftList });
-        Grid.SetColumn(rightStack, 1);
-        root.Children.Add(rightStack);
+        var sidebarHeader = new Grid { Padding = new Thickness(14, 12, 10, 8) };
+        sidebarHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        sidebarHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        sidebarHeader.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = L10n.T("远程书库"),
+                    FontSize = 11.5,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+                sidebarCountBadge,
+            },
+        });
+        Grid.SetColumn(sidebarAddIconBtn, 1);
+        sidebarHeader.Children.Add(sidebarAddIconBtn);
+
+        var addBottomBtn = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Height = 32,
+            MinHeight = 32,
+            CornerRadius = new CornerRadius(6),
+            Background = ThemeHelper.Brush(p.Card),
+            Foreground = ThemeHelper.Brush(p.T1),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(10, 8, 10, 12),
+            UseSystemFocusVisuals = false,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    YYIcons.Make("plus", 12, ThemeHelper.Brush(tint.Accent)),
+                    new TextBlock { Text = L10n.T("添加书库源"), FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center },
+                },
+            },
+        };
+        addBottomBtn.Click += (_, _) =>
+        {
+            editingSourceId = null;
+            isFormOpen = true;
+            ShowAddOrEditForm();
+        };
+
+        var sidebarGrid = new Grid();
+        sidebarGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        sidebarGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        sidebarGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        sidebarGrid.Children.Add(sidebarHeader);
+        var leftScroll = new ScrollViewer { Content = leftSourceList };
+        Grid.SetRow(leftScroll, 1);
+        sidebarGrid.Children.Add(leftScroll);
+        Grid.SetRow(addBottomBtn, 2);
+        sidebarGrid.Children.Add(addBottomBtn);
+
+        var sidebarSurface = new Border
+        {
+            Background = ThemeHelper.Brush(sidebarBg),
+            Child = sidebarGrid,
+        };
+
+        var splitWorkspace = new Grid { Height = 468 };
+        splitWorkspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(224) });
+        splitWorkspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
+        splitWorkspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        splitWorkspace.Children.Add(sidebarSurface);
+        var splitDivider = new Border { Width = 1, Background = ThemeHelper.Brush(p.Line) };
+        Grid.SetColumn(splitDivider, 1);
+        splitWorkspace.Children.Add(splitDivider);
+        Grid.SetColumn(rightWorkspaceHost, 2);
+        splitWorkspace.Children.Add(rightWorkspaceHost);
+
+        if (isFormOpen)
+        {
+            ShowAddOrEditForm();
+        }
+        else
+        {
+            rightWorkspaceHost.Content = browseView;
+            RebuildSourcesSidebar();
+            _ = LoadUrlAsync();
+        }
 
         ContentDialog? dlgRef = null;
-        var doneBtn = YYChrome.MakeDialogButton("完成", () => dlgRef?.Hide(), dark, _library.Prefs.Tint, "dark", height: 34, horizontalPadding: 20);
+        var doneBtn = YYChrome.MakeDialogButton("完成", () => dlgRef?.Hide(), dark, _library.Prefs.Tint, "secondary", height: 32, horizontalPadding: 20);
+        doneBtn.MinWidth = 84;
         doneBtn.HorizontalAlignment = HorizontalAlignment.Right;
+
+        var footerGrid = new Grid { ColumnSpacing = 12 };
+        footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footerGrid.Children.Add(footerStatusText);
+        Grid.SetColumn(doneBtn, 1);
+        footerGrid.Children.Add(doneBtn);
+
+        var footerBand = new Border
+        {
+            Background = ThemeHelper.Brush(footerBg),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            CornerRadius = new CornerRadius(0, 0, 10, 10),
+            Padding = new Thickness(22, 12, 22, 12),
+            Child = footerGrid,
+        };
+
+        var headerWrap = new Border
+        {
+            Padding = new Thickness(22, 18, 22, 14),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = YYChrome.MakeDialogHeader(
+                "OPDS 与 WebDAV 远程书库",
+                "连接 Calibre-Web、Komga 或 WebDAV 云端书库",
+                () => dlgRef?.Hide(),
+                dark,
+                titleSize: 17),
+        };
 
         var sheetBody = new StackPanel
         {
-            Spacing = 14,
-            Padding = new Thickness(22, 18, 22, 18),
+            Spacing = 0,
             Children =
             {
-                YYChrome.MakeDialogHeader("OPDS 与 WebDAV 远程书库", "连接 Calibre-Web、Komga 或 WebDAV 云端书库", () => dlgRef?.Hide(), dark, titleSize: 17),
-                new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line) },
-                root,
-                doneBtn,
+                headerWrap,
+                splitWorkspace,
+                footerBand,
             },
         };
 
         try
         {
-            dlgRef = YYChrome.CreateFluentDialog(xamlRoot, dark, 668, sheetBody, maxHeight: 740, tint: _library.Prefs.Tint);
+            dlgRef = YYChrome.CreateFluentDialog(xamlRoot, dark, 760, sheetBody, maxHeight: 740, tint: _library.Prefs.Tint);
             await dlgRef.ShowSafeAsync(_library.Prefs.Tint);
         }
         finally
