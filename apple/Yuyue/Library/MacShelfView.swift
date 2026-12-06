@@ -549,10 +549,10 @@ struct MacShelfView: View {
         }
     }
 
-    /// “合集 14 ›”: the 合集墙. A book held over it a moment brings up every 合集 to drop it on.
+    /// “合集 14”: the 合集墙. A book held over it a moment brings up every 合集 to drop it on.
     private var allCollectionsRow: some View {
         Button { filter = .collections } label: {
-            SidebarRow(symbol: "square.stack", trailing: "\(library.collections.count) ›",
+            SidebarRow(symbol: "square.stack", count: library.collections.count,
                        on: filter == .collections || (currentCollection.map { id in !pinnedCollections.contains { $0.id == id } } ?? false),
                        drop: dropOverAll, tint: tint) {
                 Text("合集")
@@ -1727,7 +1727,7 @@ private struct SidebarGroupTitle: View {
 private struct SidebarRow<Title: View>: View {
     let symbol: String
     var count: Int?
-    /// In place of the count: “14 ›”.
+    /// In place of the count (e.g. “OPDS” or “DAV”).
     var trailing: String?
     var on = false
     var drop = false
