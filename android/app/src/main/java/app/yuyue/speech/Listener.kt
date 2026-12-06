@@ -18,7 +18,7 @@ import kotlin.coroutines.coroutineContext
  * (FunAudioLLM; Chinese, English, Japanese, Korean, Cantonese; about 240 MB, int8), run here with
  * ONNX Runtime. The core makes its input and reads its output (`SenseVoice`).
  *
- * 回听 asks it what a 广播剧 clip said; 转成文字 asks it for a whole recording, punctuated. Fetched
+ * 回听 asks it what a 声剧 clip said; 转成文字 asks it for a whole recording, punctuated. Fetched
  * from 语阅's own release the first time either needs it, checked against its BLAKE3, kept beside
  * the library. Debug builds can copy one in with `-e asrDir <folder with both files>`.
  */

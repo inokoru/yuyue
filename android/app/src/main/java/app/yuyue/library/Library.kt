@@ -88,7 +88,7 @@ class Library(private val context: Context) {
     val shareStream by lazy { app.yuyue.speech.ShareStream(context, this).also { it.resume() } }
     /** 局域网传录音: Macs nearby offering recordings. */
     val recordingFetch by lazy { app.yuyue.speech.RecordingFetch(context, this).also { it.browse() } }
-    /** 广播剧's clips, made in the background. */
+    /** 声剧's clips, made in the background. */
     val dramaSynth by lazy { app.yuyue.speech.DramaSynth(context, this) }
     /** 播客与书房电台: initialized lazily when first visited or synced so cold start stays instant. */
     private var _podcastHub: app.yuyue.podcast.PodcastHub? = null

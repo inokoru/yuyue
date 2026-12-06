@@ -240,7 +240,7 @@ private final class ShareExchange {
         }
     }
 
-    /// 手机正在听某本书的广播剧时，翻章立即发一次 `/want` 并每 60 秒轮询一次附近 Mac。
+    /// 手机正在听某本书的声剧时，翻章立即发一次 `/want` 并每 60 秒轮询一次附近 Mac。
     func readingDrama(bookID: String, section: UInt32, core: YuyueCore) {
         let changed = activeDramaState?.bookID != bookID || activeDramaState?.section != section
         activeDramaState = (bookID, section)

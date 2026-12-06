@@ -215,7 +215,7 @@ class AppActivity : ComponentActivity() {
         if (BuildConfig.DEBUG) intent.getStringExtra("liveVoicePath")?.let { app.yuyue.speech.LiveVoiceModel.installDebug(library.core, library.dataDir, java.io.File(it)) }
         if (BuildConfig.DEBUG) intent.getStringExtra("voicePackPath")?.let { app.yuyue.speech.VoicePack.installDebug(library.core, library.dataDir, java.io.File(it)) }
         if (BuildConfig.DEBUG) intent.getStringExtra("importPath")?.let { library.importUris(listOf(Uri.fromFile(java.io.File(it)))) }
-        // Debug builds: `-e dramaSynth <book id>,<section>` makes that section's 广播剧 clips with the
+        // Debug builds: `-e dramaSynth <book id>,<section>` makes that section's 声剧 clips with the
         // system voices, then writes it mixed to the app's cache as drama-<section>.wav.
         if (BuildConfig.DEBUG) intent.getStringExtra("dramaSynth")?.split(',')?.takeIf { it.size == 2 }?.let { (b, n) ->
             val lang = runCatching { library.core.book(b).summary.language }.getOrDefault("zh-Hans")

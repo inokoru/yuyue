@@ -83,7 +83,7 @@ struct LiveVoicePrepBanner: View {
 }
 
 /// 严格四分组声音列表（推荐 · 我的 · 云端 · 系统自带），
-/// 供朗读浮卡、手机选声音抽屉、以及广播剧人物选声共用。
+/// 供朗读浮卡、手机选声音抽屉、以及声剧人物选声共用。
 struct VoiceCatalogSections: View {
     let language: String
     let bookID: String?

@@ -110,7 +110,7 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
                     stepModifier,
                 ) { player.stepMode = !player.stepMode }
                 if (model.hasDialogue) {
-                    // 分角色 / 广播剧: 人物声音.
+                    // 分角色 / 声剧: 人物声音.
                     var own by remember { mutableStateOf(0) }
                     var dramaOn by remember { mutableStateOf(false) }
                     LaunchedEffect(model.castShown) {
@@ -118,7 +118,7 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
                         dramaOn = model.library.dramaSynth.isDramaActive(model.bookID)
                     }
                     val detail = when {
-                        dramaOn -> t("广播剧开")
+                        dramaOn -> t("声剧开")
                         own == 0 -> t("都跟旁白")
                         else -> t("%lld 人单独设", own)
                     }

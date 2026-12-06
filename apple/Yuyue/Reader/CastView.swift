@@ -492,7 +492,7 @@ private struct VoiceChoiceView: View {
                 let fallbackVoice = auto?.voice ?? narratorVoice
                 let title = context.dramaEnabled ? String(localized: "自动选角") : String(localized: "跟旁白")
                 let detail: String = if context.dramaEnabled, let auto, !auto.isFallback {
-                    String(localized: "广播剧自动分配为「\(auto.voice.name)」，也可手动改选")
+                    String(localized: "声剧自动分配为「\(auto.voice.name)」，也可手动改选")
                 } else if context.dramaEnabled {
                     String(localized: "性别未定或暂无可用音色时先跟旁白，设为男/女后自动分声")
                 } else {
@@ -576,7 +576,7 @@ private struct VoiceChoiceView: View {
         let previewVoice = auto?.voice ?? narratorVoice
         let title = context.dramaEnabled ? String(localized: "自动选角") : String(localized: "跟旁白")
         let detail: String = if context.dramaEnabled, let auto, !auto.isFallback {
-            String(localized: "广播剧自动分配为「\(auto.voice.name)」，也可手动改选")
+            String(localized: "声剧自动分配为「\(auto.voice.name)」，也可手动改选")
         } else if context.dramaEnabled {
             String(localized: "性别未定或暂无可用音色时先跟旁白，设为男/女后自动分声")
         } else {
@@ -678,7 +678,7 @@ struct DramaListenGroup: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
-                        Text("广播剧模式").font(.yy(size: 12, weight: .bold))
+                        Text("声剧模式").font(.yy(size: 12, weight: .bold))
                         Text("实验性")
                             .font(.yy(size: 9.5, weight: .semibold))
                             .foregroundStyle(YYColor.t2)
@@ -690,7 +690,7 @@ struct DramaListenGroup: View {
                         .font(.yy(size: 10)).foregroundStyle(YYColor.t3).lineLimit(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                YYSwitch(isOn: Binding(get: { dramaEnabled }, set: { setDramaEnabled($0) }), label: String(localized: "广播剧模式"))
+                YYSwitch(isOn: Binding(get: { dramaEnabled }, set: { setDramaEnabled($0) }), label: String(localized: "声剧模式"))
             }
             .padding(.vertical, 8)
             if dramaEnabled {
@@ -817,7 +817,7 @@ struct DramaListenGroup: View {
     }
 
     private func export() {
-        let name = ((try? core.book(id: bookID).summary.title) ?? String(localized: "广播剧")) + ".m4b"
+        let name = ((try? core.book(id: bookID).summary.title) ?? String(localized: "声剧")) + ".m4b"
         #if os(macOS)
         let panel = NSSavePanel()
         panel.nameFieldStringValue = name

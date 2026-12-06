@@ -27061,7 +27061,7 @@
         }
       }
     },
-    "在这台 Mac 上精做广播剧 · 占 %@" : {
+    "在这台 Mac 上精做声剧 · 占 %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -27072,7 +27072,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在這台 Mac 上精做廣播劇 · 佔 %@"
+            "value" : "在這台 Mac 上精做聲劇 · 佔 %@"
           }
         }
       }
@@ -27599,6 +27599,166 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "墨線"
+          }
+        }
+      }
+    },
+    "声剧" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio Drama"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聲劇"
+          }
+        }
+      }
+    },
+    "声剧工坊" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drama Workshop"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聲劇工坊"
+          }
+        }
+      }
+    },
+    "声剧开" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drama on"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聲劇開"
+          }
+        }
+      }
+    },
+    "声剧模式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio Drama"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聲劇模式"
+          }
+        }
+      }
+    },
+    "声剧演到激烈处更自然" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More natural emotion in full-cast drama"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聲劇演到激烈處更自然"
+          }
+        }
+      }
+    },
+    "声剧自动分配为「%@」，也可手动改选" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-cast as \"%@\"; tap another voice to override"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聲劇自動分配為「%@」，也可手動改選"
+          }
+        }
+      }
+    },
+    "声剧角色声音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drama character voices"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聲劇角色聲音"
+          }
+        }
+      }
+    },
+    "声剧认人" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drama casting"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聲劇認人"
+          }
+        }
+      }
+    },
+    "声剧这一句预制音频缺失，请重试或换一个声音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pre-rendered drama audio is missing for this line. Retry or switch voices."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聲劇這一句預製音訊缺失，請重試或換一個聲音"
+          }
+        }
+      }
+    },
+    "声剧里角色的声音当前不可用，请检查离线模型或在人物声音中重选" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A character voice in this drama isn't available right now. Check the offline model or pick another voice in Cast."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聲劇裡角色的聲音目前無法使用，請檢查離線模型或在人物聲音中重選"
           }
         }
       }
@@ -33780,7 +33940,7 @@
         }
       }
     },
-    "平时点朗读或广播剧，**即时层**（%lld MB）马上出声。" : {
+    "平时点朗读或声剧，**即时层**（%lld MB）马上出声。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -33791,7 +33951,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "平時點朗讀或廣播劇，**即時層**（%lld MB）馬上出聲。"
+            "value" : "平時點朗讀或聲劇，**即時層**（%lld MB）馬上出聲。"
           }
         }
       }
@@ -33840,166 +34000,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "並非人物（移除）"
-          }
-        }
-      }
-    },
-    "广播剧" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Audio Drama"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "廣播劇"
-          }
-        }
-      }
-    },
-    "广播剧工坊" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Drama Workshop"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "廣播劇工坊"
-          }
-        }
-      }
-    },
-    "广播剧开" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Drama on"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "廣播劇開"
-          }
-        }
-      }
-    },
-    "广播剧模式" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Audio Drama"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "廣播劇模式"
-          }
-        }
-      }
-    },
-    "广播剧演到激烈处更自然" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "More natural emotion in full-cast drama"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "廣播劇演到激烈處更自然"
-          }
-        }
-      }
-    },
-    "广播剧自动分配为「%@」，也可手动改选" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Auto-cast as \"%@\"; tap another voice to override"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "廣播劇自動分配為「%@」，也可手動改選"
-          }
-        }
-      }
-    },
-    "广播剧角色声音" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Drama character voices"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "廣播劇角色聲音"
-          }
-        }
-      }
-    },
-    "广播剧认人" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Drama casting"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "廣播劇認人"
-          }
-        }
-      }
-    },
-    "广播剧这一句预制音频缺失，请重试或换一个声音" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pre-rendered drama audio is missing for this line. Retry or switch voices."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "廣播劇這一句預製音訊缺失，請重試或換一個聲音"
-          }
-        }
-      }
-    },
-    "广播剧里角色的声音当前不可用，请检查离线模型或在人物声音中重选" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A character voice in this drama isn't available right now. Check the offline model or pick another voice in Cast."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "廣播劇裡角色的聲音目前無法使用，請檢查離線模型或在人物聲音中重選"
           }
         }
       }
@@ -34453,18 +34453,18 @@
         }
       }
     },
-    "开启广播剧、给书里的人物换声音、调快慢高低" : {
+    "开启声剧、给书里的人物换声音、调快慢高低" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toggle radio drama, change character voices, adjust pace and pitch"
+            "value" : "Toggle audio drama, change character voices, adjust pace and pitch"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "開啟廣播劇、給書裡的人物換聲音、調快慢高低"
+            "value" : "開啟聲劇、給書裡的人物換聲音、調快慢高低"
           }
         }
       }
@@ -48766,7 +48766,7 @@
         }
       }
     },
-    "模型文件会从这台 Mac 上删掉，已经做好并存下的广播剧章节不受影响。" : {
+    "模型文件会从这台 Mac 上删掉，已经做好并存下的声剧章节不受影响。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -48777,7 +48777,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "模型檔案會從這台 Mac 上刪掉，已經做好並存下的廣播劇章節不受影響。"
+            "value" : "模型檔案會從這台 Mac 上刪掉，已經做好並存下的聲劇章節不受影響。"
           }
         }
       }
@@ -48895,7 +48895,7 @@
         }
       }
     },
-    "正在下载 %@ / %@（%lld%%）· 未下完前广播剧照常用即时层" : {
+    "正在下载 %@ / %@（%lld%%）· 未下完前声剧照常用即时层" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -48906,7 +48906,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在下載 %@ / %@（%lld%%）· 未下完前廣播劇照常用即時層"
+            "value" : "正在下載 %@ / %@（%lld%%）· 未下完前聲劇照常用即時層"
           }
         }
       }
@@ -60457,7 +60457,7 @@
         }
       }
     },
-    "约 %@ · 装好后可在 Mac 上提前细做广播剧语气、为人物造专属声音" : {
+    "约 %@ · 装好后可在 Mac 上提前细做声剧语气、为人物造专属声音" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -60468,7 +60468,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "約 %@ · 裝好後可在 Mac 上提前細調廣播劇語氣、為人物打造專屬聲音"
+            "value" : "約 %@ · 裝好後可在 Mac 上提前細調聲劇語氣、為人物打造專屬聲音"
           }
         }
       }

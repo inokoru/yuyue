@@ -512,7 +512,7 @@ features:
         tests:
           - manual:testing.md#二.4
 
-  # ==================== 三、分角色与广播剧 ====================
+  # ==================== 三、分角色与声剧 ====================
   - id: drama.bubbles_and_cast
     title: 分角色认人、气泡模式与角色换声
     owner_layer: core+reader+native
@@ -535,7 +535,7 @@ features:
           - rust:yuyue-core/src/roles.rs::roles_default_back_to_nothing
       windows:
         status: partial
-        note: 核心认人与气泡已接通，广播剧混音与 M4B 导出仍在真机验收
+        note: 核心认人与气泡已接通，声剧混音与 M4B 导出仍在真机验收
         tests:
           - reader:bubbles.spec.ts
           - windows:Yuyue.Tests/SpeechAndDramaTests.cs::SpeechAndDramaTests

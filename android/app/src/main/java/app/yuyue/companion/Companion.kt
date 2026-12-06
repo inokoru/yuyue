@@ -255,7 +255,7 @@ object CompanionUsage {
         Other("other");
 
         val title: String get() = when (this) {
-            Drama -> t("广播剧认人")
+            Drama -> t("声剧认人")
             Chat -> t("书伴问答")
             Polish -> t("错字整理")
             Recap -> t("前情提要")

@@ -382,7 +382,7 @@ struct MacReaderMorePopover: View {
                 MacPopoverActionRow(
                     asset: "cast",
                     iconColor: ink2,
-                    title: String(localized: "广播剧"),
+                    title: String(localized: "声剧"),
                     ink: ink,
                     hoverBg: rowHover
                 ) {

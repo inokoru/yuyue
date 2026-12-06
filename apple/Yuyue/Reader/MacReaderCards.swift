@@ -1053,9 +1053,9 @@ struct ListenCard: View {
     @ViewBuilder private func tiles(_ player: Player) -> some View {
         let items = Group {
             if castBook != nil {
-                // 分角色 / 广播剧
+                // 分角色 / 声剧
                 let detailText: String = if dramaOn {
-                    String(localized: "广播剧开")
+                    String(localized: "声剧开")
                 } else if ownVoices == 0 {
                     String(localized: "都跟旁白")
                 } else {
@@ -1065,7 +1065,7 @@ struct ListenCard: View {
                      detail: detailText, on: dramaOn || ownVoices > 0) {
                     presentCast()
                 }
-                .help("开启广播剧、给书里的人物换声音、调快慢高低")
+                .help("开启声剧、给书里的人物换声音、调快慢高低")
             }
             Tile(
                 icon: "arrow.down.to.line",

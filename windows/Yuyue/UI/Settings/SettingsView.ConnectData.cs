@@ -2220,7 +2220,7 @@ public sealed partial class SettingsView
         };
         PageBodyStack.Children.Add(new FluentSettingsCard(
             "缓存与清理",
-            cacheBytes > 0 ? $"当前占用 {cacheMb}（云端朗读缓存与广播剧临时片段，不影响书架里的书和笔记）" : "当前没有可清理的朗读缓存",
+            cacheBytes > 0 ? $"当前占用 {cacheMb}（云端朗读缓存与声剧临时片段，不影响书架里的书和笔记）" : "当前没有可清理的朗读缓存",
             "trash",
             cleanBtn,
             dark: dark));

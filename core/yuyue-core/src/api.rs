@@ -287,7 +287,7 @@ pub struct YuyueCore {
     pub(crate) word_index: Mutex<Option<crate::words::BookWordIndex>>,
     /// Each book's 剧本 cast, read once from the whole book.
     pub(crate) casts: Mutex<HashMap<String, Arc<crate::script::Cast>>>,
-    /// 广播剧: each book's rules work, this device's abilities, the tasks out.
+    /// 声剧: each book's rules work, this device's abilities, the tasks out.
     pub(crate) drama: crate::drama::api::DramaState,
     /// 有声书: tasks out.
     pub(crate) audiobook: crate::audiobook::api::AudiobookState,

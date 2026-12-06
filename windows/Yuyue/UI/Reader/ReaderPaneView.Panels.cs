@@ -6160,7 +6160,7 @@ public sealed partial class ReaderPaneView
         }
 
         topCardStack.Children.Add(MakeToggleRow(
-            "广播剧模式",
+            "声剧模式",
             "实验性功能 · 按人物自动分声，带语气与场景音效",
             _dramaModeOn,
             on =>
@@ -6768,7 +6768,7 @@ public sealed partial class ReaderPaneView
                     DispatcherQueue.TryEnqueue(() => { if (!_disposed) exportBtn.Content = L10n.T($"正在导出（{cur}/{tot}）…"); }));
                 if (_disposed) return;
                 exportBtn.IsEnabled = true;
-                ShowReaderAlert(ok ? "导出好了" : "当前还没有可导出的章节，请先开启广播剧模式或预合成");
+                ShowReaderAlert(ok ? "导出好了" : "当前还没有可导出的章节，请先开启声剧模式或预合成");
                 if (_rightPaneOpen && _rightPaneTab == "cast") RenderRightPane();
             };
             studioStack.Children.Add(exportBtn);

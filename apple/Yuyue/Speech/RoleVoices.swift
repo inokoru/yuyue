@@ -64,7 +64,7 @@ import YuyueCore
         return try? voiceForRole(who, language: language, narrator: narrator)
     }
 
-    /// Segment-level plan for manual role reading (used when 广播剧模式 is off): splits
+    /// Segment-level plan for manual role reading (used when 声剧模式 is off): splits
     /// `"宝玉笑道：「你好。」"` into narrator + character speech so narration tags stay in the
     /// narrator's voice and two speakers in one sentence don't overwrite each other.
     /// Returns nil when the whole sentence uses a single narrator voice.

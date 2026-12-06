@@ -558,7 +558,7 @@
             <!-- 右侧栏拖拽分割线 -->
             <controls:PaneSplitter x:Name="RightSplitter" Grid.Column="1" Visibility="Collapsed" />
 
-            <!-- 右侧停靠栏：本书笔记 / AI 书伴 / 演播与广播剧 -->
+            <!-- 右侧停靠栏：本书笔记 / AI 书伴 / 演播与声剧 -->
             <Grid
                 x:Name="RightPaneHost"
                 Grid.Column="2"

@@ -43,13 +43,13 @@ const USAGE: &str = "usage:
                                     model's output, raw little-endian f32, 28 a frame)
   yuyue digest <file>              (BLAKE3, as the apps check a downloaded model)
   yuyue marks <m4b>                (an M4B's chapter marks: start in seconds, title)
-  yuyue drama <library> <book> <section>       (广播剧: each stretch, who, how sure, acting)
-  yuyue drama-cast <library> <book>            (广播剧: the cast, most lines first)
-  yuyue drama-sounds <dir>                     (广播剧: the built-in room tones and sounds, as WAV to listen to)
-  yuyue drama-eval <library> <book> <answers.jsonl>…   (广播剧: score against answer sheets)
+  yuyue drama <library> <book> <section>       (声剧: each stretch, who, how sure, acting)
+  yuyue drama-cast <library> <book>            (声剧: the cast, most lines first)
+  yuyue drama-sounds <dir>                     (声剧: the built-in room tones and sounds, as WAV to listen to)
+  yuyue drama-eval <library> <book> <answers.jsonl>…   (声剧: score against answer sheets)
   yuyue audiobook-eval <library> <book> <first> <last> (有声书: a made-up reading, aligned and scored)
   yuyue drama-llm <library> <book> <first> <last> <base url> <model> [<verify model>]
-                                   (广播剧: 认人 for sections first–last through an OpenAI-style chat
+                                   (声剧: 认人 for sections first–last through an OpenAI-style chat
                                     endpoint — the whole book's cast, then each scene; answers are
                                     kept by their question in <library>/llm-cache, asked once)
   yuyue audiobook-letters <library> <book> <emissions.f32> <seconds>

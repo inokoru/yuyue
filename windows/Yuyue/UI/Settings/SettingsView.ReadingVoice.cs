@@ -1290,7 +1290,7 @@ public sealed partial class SettingsView
                 try
                 {
                     uint cnt = await SoundLibraryService.ImportLocalZipAsync(_library.Core, _library.DataDir, zip);
-                    _ownerWindow.ShowToast($"已导入广播剧音效库（{cnt} 条音效）");
+                    _ownerWindow.ShowToast($"已导入声剧音效库（{cnt} 条音效）");
                     RenderActivePage();
                 }
                 catch (Exception ex) { _ownerWindow.ShowToast($"导入音效包失败：{ex.Message}"); }
@@ -1304,8 +1304,8 @@ public sealed partial class SettingsView
             sfxPanel.Children.Add(sfxDelBtn);
         }
         PageBodyStack.Children.Add(new FluentSettingsCard(
-            "广播剧环境音效库",
-            sfxOk ? "已安装环境拟音库，多人演播时自动配声" : "可选扩展包：为广播剧演播提供翻书、雨声、风声等拟音",
+            "声剧环境音效库",
+            sfxOk ? "已安装环境拟音库，多人演播时自动配声" : "可选扩展包：为声剧演播提供翻书、雨声、风声等拟音",
             "cast",
             sfxPanel,
             dark: dark));

@@ -23,7 +23,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * 广播剧's voices on Android, as on Apple: the core casts the book with the voices this phone
+ * 声剧's voices on Android, as on Apple: the core casts the book with the voices this phone
  * has, then hands out each clip to make (a stretch in one voice); this renders it, keeps it at
  * the mixer's rate beside the book, and hands back how it measured. There's no transcriber that
  * takes a file here, so 回听 checks only what the sound itself shows (quiet ends, clipping,
@@ -39,7 +39,7 @@ class DramaSynth(private val context: android.content.Context, private val libra
 
     /** A section's clips are all made (the book's id). */
     val sectionMade = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
-    /** 广播剧开关 / 旁白提示词 / 情感语气 / 环境音 / 音效 / 后台预合成 changed (the book's id). */
+    /** 声剧开关 / 旁白提示词 / 情感语气 / 环境音 / 音效 / 后台预合成 changed (the book's id). */
     val settingsChanged = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
 
     private val planCacheLock = Any()
@@ -50,7 +50,7 @@ class DramaSynth(private val context: android.content.Context, private val libra
     fun preparing(book: String) = prefs.getBoolean("prepare.$book", false)
     fun setPreparing(book: String, on: Boolean) = prefs.edit().putBoolean("prepare.$book", on).apply()
 
-    /** 广播剧是否对该书启用：以同步存储的 `dramaEnabled` 为唯一真源；若已关掉广播剧但本机残留预合成标记，自动清理停止。 */
+    /** 声剧是否对该书启用：以同步存储的 `dramaEnabled` 为唯一真源；若已关掉声剧但本机残留预合成标记，自动清理停止。 */
     fun isDramaActive(book: String): Boolean {
         val enabled = runCatching { library.core.dramaEnabled(book) }.getOrDefault(false)
         if (!enabled && preparing(book)) {
@@ -477,7 +477,7 @@ class DramaSynth(private val context: android.content.Context, private val libra
     }
 
     /**
-     * 即时层广播剧: 若本机已做好该句精做/预合成混音则直接播，否则按分角选声、
+     * 即时层声剧: 若本机已做好该句精做/预合成混音则直接播，否则按分角选声、
      * 读音标注、情感语气、快慢高低与 `DramaMixer`（带环境音/音效/声场/混响）即时合成并落盘缓存。
      */
     suspend fun liveSentence(
@@ -551,7 +551,7 @@ class DramaSynth(private val context: android.content.Context, private val libra
         for (ask in asks) {
             if (!isActive) return@withContext null
             val voice = Voices.find(ask.voice, book)
-                ?: throw IllegalStateException(t("广播剧里角色的声音当前不可用，请检查离线模型或在人物声音中重选"))
+                ?: throw IllegalStateException(t("声剧里角色的声音当前不可用，请检查离线模型或在人物声音中重选"))
             val parts = library.core.dramaSpokenParts(ask.text)
             val plain = parts.joinToString("") { it.text }
             val rendered = when (voice) {

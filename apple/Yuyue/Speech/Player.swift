@@ -290,7 +290,7 @@ final class Player {
     @ObservationIgnored private var voices: [String: (any Voice)?] = [:]
     /// 上一次因朗读出错而停下时的位置，供「重试」或「换成系统声音」后从原地续播。
     @ObservationIgnored private var failedSpot: Spot?
-    /// 整章锁定的广播剧音质层（`Studio` vs `Live`），绝不在章内句间切换音质。
+    /// 整章锁定的声剧音质层（`Studio` vs `Live`），绝不在章内句间切换音质。
     @ObservationIgnored private var sectionLayers: [UInt32: DramaLayer] = [:]
     @ObservationIgnored private var thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
     @ObservationIgnored private var fetchingAhead: (section: UInt32, sentence: Int, voice: String, task: Task<Void, Never>)?

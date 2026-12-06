@@ -1037,7 +1037,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                             uniffi.yuyue_core.DramaLayer.STUDIO -> {
                                 val studio = kotlinx.coroutines.withContext(Dispatchers.IO) { synth.sentence(detail.summary.id, s.section, s.sentence) }
                                 if (studio == null && text(s).any { it.isLetterOrDigit() }) {
-                                    throw IllegalStateException(t("广播剧这一句预制音频缺失，请重试或换一个声音"))
+                                    throw IllegalStateException(t("声剧这一句预制音频缺失，请重试或换一个声音"))
                                 }
                                 studio
                             }

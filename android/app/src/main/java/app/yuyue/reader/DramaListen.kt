@@ -83,7 +83,7 @@ fun DramaListenGroup(library: Library, bookID: String, section: UInt, language: 
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(YY.s(6)),
                 ) {
-                    Text(t("广播剧模式"), style = YY.font(12f, FontWeight.Bold), color = YY.c.t1)
+                    Text(t("声剧模式"), style = YY.font(12f, FontWeight.Bold), color = YY.c.t1)
                     Text(
                         t("实验性"),
                         style = YY.font(9.5f, FontWeight.SemiBold),

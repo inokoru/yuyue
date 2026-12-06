@@ -281,7 +281,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
     /// The provider's id for it.
     let voiceID: String
 
-    /// "male" / "female" and "young" / "middle_aged" / "old", where the provider says (广播剧's
+    /// "male" / "female" and "young" / "middle_aged" / "old", where the provider says (声剧's
     /// casting goes by them).
     let gender: String?
     let age: String?

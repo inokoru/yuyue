@@ -28,7 +28,7 @@ public sealed record AiProviderPreset(
 /// <summary>
 /// 1:1 port of <c>apple/Yuyue/App/Companion.swift</c>, <c>CompanionProviders.swift</c>,
 /// <c>OpenRouterSignIn.swift</c> &amp; <c>Reader/BookCompanion.swift</c>:
-/// unified LLM client for 书伴, 广播剧认人, 错字整理, 前情提要 &amp; 播客编辑部 with:
+/// unified LLM client for 书伴, 声剧认人, 错字整理, 前情提要 &amp; 播客编辑部 with:
 /// <list type="bullet">
 /// <item>OpenRouter PKCE OAuth sign-in, Anthropic native <c>/v1/messages</c>, and OpenAI-compatible <c>/chat/completions</c></item>
 /// <item>Fast-tier model routing with automatic HTTP 400/404 fallback to primary model</item>
