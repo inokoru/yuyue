@@ -147,7 +147,7 @@ struct PhoneFontTiles: View {
         .sensoryFeedback(.selection, trigger: on)
         .contextMenu {
             if !builtInIDs.contains(id) {
-                Button(String(localized: "从格子里拿掉"), systemImage: "minus.circle") {
+                Button(String(localized: "从列表中移除"), systemImage: "minus.circle") {
                     if isUIFont { UIFontRow.remove(id) } else { FontRow.remove(id) }
                     row = loadRow()
                     if on { choose(fallback(id)) }
@@ -208,7 +208,7 @@ struct PhoneFontTiles: View {
         let size = shelf.info(id).map { "\(Int((Double($0.totalBytes) / 1_000_000).rounded())) MB" }
         confirming = YYConfirm(
             title: String(localized: "删除\(name)？"),
-            message: size.map { String(localized: "这台手机上的 \($0) 字体文件会删掉；以后要用再下载。") } ?? String(localized: "拷进语阅的字体文件会删掉。"),
+            message: size.map { String(localized: "本机上的 \($0) 字体文件将被删除，需要时可重新下载。") } ?? String(localized: "导入语阅的字体文件将被删除。"),
             button: String(localized: "删除")
         ) {
             let was = selected == id
@@ -240,7 +240,7 @@ struct PhoneMoreFonts: View {
             case .song: String(localized: "宋体")
             case .kai: String(localized: "楷体")
             case .hei: String(localized: "黑体")
-            case .mine: String(localized: "你自己的")
+            case .mine: String(localized: "自定义导入")
             }
         }
         /// The one character each chip shows in its own kind of face.

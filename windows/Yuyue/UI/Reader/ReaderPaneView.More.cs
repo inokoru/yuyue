@@ -342,7 +342,7 @@ public sealed partial class ReaderPaneView
         int pct = (int)Math.Round(Math.Clamp(CalculateBookFraction(_currentSection, CurrentReadingSentence()), 0, 1) * 100);
         string formatName = _detail.Summary.Format.ToString().ToUpperInvariant();
 
-        root.Children.Add(ActionRow("bookmark", "加书签 / 拿掉书签", "Ctrl+D", ToggleBookmarkAtCurrentPosition));
+        root.Children.Add(ActionRow("bookmark", "添加 / 取消书签", "Ctrl+D", ToggleBookmarkAtCurrentPosition));
         root.Children.Add(ActionRow("list", "跳转章节与页码…", "Ctrl+G", () => StatusProgress_Click(StatusProgressBtn, new RoutedEventArgs())));
         root.Children.Add(ActionRow("clock-history", "前情提要", null, () => _ = ShowRecapDialogAsync()));
         root.Children.Add(ActionRow("filter", "替换规则…", activeRules > 0 ? L10n.T($"{activeRules} 条生效") : null, async () =>
@@ -380,7 +380,7 @@ public sealed partial class ReaderPaneView
         if (!_isSecondarySplitPane)
         {
             root.Children.Add(Divider());
-            root.Children.Add(ActionRow("detach", "撕出到独立窗口", null, () => RequestDetachWindow?.Invoke()));
+            root.Children.Add(ActionRow("detach", "移至独立窗口", null, () => RequestDetachWindow?.Invoke()));
             root.Children.Add(ActionRow("gear", "阅读设置…", "Ctrl+,", () => _ownerWindow.ShowSettings("reading")));
         }
 
@@ -413,7 +413,7 @@ public sealed partial class ReaderPaneView
         try
         {
             await _library.NoteExports.ExportAnnotatedEpubAsync(_bookId, path);
-            ShowReaderAlert("导出好了");
+            ShowReaderAlert("导出成功");
         }
         catch (Exception ex) { ShowReaderAlert($"导出失败：{ex.Message}"); }
     }

@@ -117,8 +117,8 @@ extension BookSummary {
         if !available { return String(localized: "在别的设备上") }
         let audio = format == .audio
         switch status {
-        case .finished: return audio ? String(localized: "听完了") : String(localized: "读完了")
-        case .want where progress == 0: return audio ? String(localized: "还没听") : String(localized: "还没读")
+        case .finished: return audio ? String(localized: "已听完") : String(localized: "已读完")
+        case .want where progress == 0: return audio ? String(localized: "未开始") : String(localized: "未开始")
         default:
             let minutes = max(1, Int((Double(audio ? listenMinutes : readMinutes) * (1 - progress)).rounded()))
             let h = minutes / 60, m = minutes % 60
@@ -168,7 +168,7 @@ struct CollectionIconMenu: View {
                 }
             }
             Divider()
-            Button("按名字自动选") { library.setCollectionIcon(collection.id, nil) }
+            Button("按名称自动匹配") { library.setCollectionIcon(collection.id, nil) }
         } label: {
             Label("换图标", systemImage: CollectionIcon.symbol(for: collection))
         }

@@ -185,7 +185,7 @@ struct SettingsHistoryButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(Text("最近改过（⌘Z 改回最近一条）"))
+        .help(Text("修改记录（⌘Z 撤销最近一条）"))
         .popover(isPresented: $open, arrowEdge: .bottom) {
             SettingsHistoryCard { open = false }
                 .presentationBackground(YYColor.bg)
@@ -248,7 +248,7 @@ private struct SettingsHistoryCard: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 7) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Text("最近改过")
+                    Text("修改记录")
                         .font(.yy(size: 14, weight: .semibold))
                         .foregroundStyle(YYColor.t1)
                     Text(log.entries.isEmpty ? String(localized: "暂无记录") : String(localized: "\(log.entries.count) 项记录"))
@@ -325,7 +325,7 @@ private struct SettingsHistoryCard: View {
             Text("还没有修改记录")
                 .font(.yy(size: 13, weight: .semibold))
                 .foregroundStyle(YYColor.t1)
-            Text("调整过的设置会记在这里，\n每一项都能随时改回去。")
+            Text("调整过的设置会记录在这里，\n每一项都能随时撤销。")
                 .font(.yy(size: 11.5))
                 .foregroundStyle(YYColor.t3)
                 .multilineTextAlignment(.center)
@@ -476,7 +476,7 @@ private struct SettingsHistoryCard: View {
                             .padding(.vertical, 2)
                             .background(YYColor.card, in: .rect(cornerRadius: 4.5))
                             .overlay(RoundedRectangle(cornerRadius: 4.5).strokeBorder(YYColor.line, lineWidth: 0.5))
-                        Text(latest.map { String(localized: "改回「\($0.title)」") } ?? String(localized: "无可改回项"))
+                        Text(latest.map { String(localized: "撤销「\($0.title)」") } ?? String(localized: "无可撤销项"))
                             .font(.yy(size: 11.5))
                             .foregroundStyle(hoveringCmdZ && latest != nil ? YYColor.t1 : YYColor.t2)
                             .lineLimit(1)
@@ -523,7 +523,7 @@ private struct SettingsHistoryCard: View {
     private func performUndo(_ entry: SettingsLog.Entry) {
         withAnimation(.snappy(duration: 0.2)) {
             log.undo(entry)
-            feedback = FeedbackNote(text: String(localized: "已改回「\(entry.from)」"))
+            feedback = FeedbackNote(text: String(localized: "已撤销「\(entry.from)」"))
         }
     }
 
@@ -686,7 +686,7 @@ private struct HistoryRow: View {
                 HStack(spacing: 3.5) {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.system(size: 9.5, weight: .semibold))
-                    Text("改回")
+                    Text("撤销")
                         .font(.yy(size: 11.5, weight: previewingUndo ? .semibold : .medium))
                 }
                 .foregroundStyle(previewingUndo ? tint.accent : (hoveringRow ? YYColor.t1 : YYColor.t2))
@@ -697,7 +697,7 @@ private struct HistoryRow: View {
             }
             .buttonStyle(HistoryPressStyle())
             .onHover { previewingUndo = $0 }
-            .help(Text("改回 \(entry.from)"))
+            .help(Text("恢复为 \(entry.from)"))
         }
     }
 }

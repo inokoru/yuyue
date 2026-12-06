@@ -383,7 +383,7 @@ private final class ShareExchange {
                 Audiobooks.shared?.reload()
             } catch {
                 taking[id] = nil
-                problem[id] = String(localized: "没传完，回到同一个 Wi‑Fi 再点一次接着传")
+                problem[id] = String(localized: "传输中断，连接同一 Wi‑Fi 后点击即可继续传输")
             }
         }
     }

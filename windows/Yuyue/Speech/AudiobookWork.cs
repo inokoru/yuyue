@@ -150,14 +150,14 @@ public sealed class AudiobookWork : IDisposable
 
         if (autoDownloadModel && !Aligner.IsInstalled(_dataDir))
         {
-            Publish(new AudiobookWorkStatus(recordingId, AudiobookWorkPhase.DownloadingModel, 0, "正在下载强制对齐模型（约 303 MB）…"));
+            Publish(new AudiobookWorkStatus(recordingId, AudiobookWorkPhase.DownloadingModel, 0, "正在下载听读对齐模型（约 303 MB）…"));
             await Aligner.EnsureAsync(_dataDir, frac =>
             {
                 Publish(new AudiobookWorkStatus(
                     recordingId,
                     AudiobookWorkPhase.DownloadingModel,
                     frac,
-                    $"正在下载强制对齐模型… {Math.Round(frac * 100)}%"));
+                    $"正在下载听读对齐模型… {Math.Round(frac * 100)}%"));
             }, ct);
         }
 
@@ -195,7 +195,7 @@ public sealed class AudiobookWork : IDisposable
                         recordingId,
                         AudiobookWorkPhase.Idle,
                         ComputeProgressFraction(curProg),
-                        modelInstalled ? "对齐暂告一段落" : "需要下载强制对齐模型（约 303 MB）后继续",
+                        modelInstalled ? "对齐暂告一段落" : "需要下载听读对齐模型（约 303 MB）后继续",
                         curProg));
                 }
                 break;
@@ -207,7 +207,7 @@ public sealed class AudiobookWork : IDisposable
             {
                 case AudiobookTask.Vad vadTask:
                     taskId = vadTask.Id;
-                    Publish(new AudiobookWorkStatus(recordingId, AudiobookWorkPhase.DecodingAudio, 0.1, $"正在检测人声分段（第 {vadTask.File + 1} 轨）…", SafeProgress(recordingId)));
+                    Publish(new AudiobookWorkStatus(recordingId, AudiobookWorkPhase.DecodingAudio, 0.1, $"正在识别人声段落（第 {vadTask.File + 1} 轨）…", SafeProgress(recordingId)));
                     result = await RunVadAsync(rec, folder, (int)vadTask.File, vadTask.From, vadTask.To, vadTask.FileOffset, ct);
                     break;
 
@@ -243,7 +243,7 @@ public sealed class AudiobookWork : IDisposable
             }
 
             string summary = progress.Sentences > 0
-                ? $"正在本地强制对齐… 精确 {progress.Exact} / {progress.Sentences} 句"
+                ? $"正在进行句级对齐… 已对齐 {progress.Exact} / {progress.Sentences} 句"
                 : $"正在分析音频并匹配电子书… {Math.Round(frac * 100)}%";
             Publish(new AudiobookWorkStatus(recordingId, AudiobookWorkPhase.RunningAlignment, frac, summary, progress));
         }
@@ -314,7 +314,7 @@ public sealed class AudiobookWork : IDisposable
             var refined = _core.AudiobookAlignWindowSaved(sentences, lang, emPath, fileSec, offset, from, to);
             return refined is not null
                 ? new AudiobookResult.Align(refined)
-                : new AudiobookResult.Failed("缺少该音频轨的模型发射概率缓存");
+                : new AudiobookResult.Failed("该音频轨尚未完成分析，请重新对齐");
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { return new AudiobookResult.Failed(ex.Message); }
@@ -369,7 +369,7 @@ public sealed class AudiobookWork : IDisposable
                     recordingId,
                     AudiobookWorkPhase.RunningAlignment,
                     f,
-                    $"正在推理声学特征（第 {safeIdx + 1}/{rec.Files.Length} 轨 · {Math.Round(f * 100)}%）…",
+                    $"正在分析音频内容（第 {safeIdx + 1}/{rec.Files.Length} 轨 · {Math.Round(f * 100)}%）…",
                     SafeProgress(recordingId)));
             },
             ct);

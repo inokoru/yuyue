@@ -329,7 +329,7 @@ class Library(private val context: Context) {
             return
         }
         notesChanged()
-        show(Toast(Toast.Icon.Delete, t("已删除“%@”", word), t("从生词本里拿掉了"), danger = true) {
+        show(Toast(Toast.Icon.Delete, t("已删除“%@”", word), t("已移出生词本"), danger = true) {
             runCatching { core.restoreWord(word) }
             notesChanged()
         })
@@ -785,19 +785,19 @@ class Library(private val context: Context) {
         const val UNDO_SETTLE_MS = 900L
 
         fun message(e: Throwable): String = when (e) {
-            is PdfInfoReader.Locked -> t("这个 PDF 设了密码，打不开")
-            is PdfInfoReader.Unreadable -> t("这个 PDF 读不出来")
+            is PdfInfoReader.Locked -> t("此 PDF 受密码保护，无法打开")
+            is PdfInfoReader.Unreadable -> t("无法读取此 PDF 文件")
             is CoreException.Unsupported -> t("不支持这种文件，目前能打开 EPUB、PDF、MOBI、AZW3、TXT 和 MD")
-            is CoreException.Protected -> t("这本书有版权保护（DRM），打不开")
+            is CoreException.Protected -> t("此书受 DRM 版权保护，暂无法打开")
             is CoreException.BadBook -> when {
                 e.detail == "empty" -> t("这个文件是空的，里面没有内容")
-                e.detail.contains("password", ignoreCase = true) -> t("这个压缩包设了密码，打不开")
+                e.detail.contains("password", ignoreCase = true) -> t("此压缩包受密码保护，无法打开")
                 e.detail.contains("too large") -> t("这本书太大了，读不进来")
-                else -> t("这本书读不出来，文件可能坏了，或者不是它看起来的格式")
+                else -> t("无法读取此书，文件可能已损坏或格式不匹配")
             }
-            is CoreException.NotFound -> t("找不到这本书的文件，可能被移走或删掉了。从书架上删掉，再导入一次就好")
+            is CoreException.NotFound -> t("找不到此书文件，可能已被移动或删除。请从书架移除后重新导入。")
             is CoreException.Io -> when {
-                e.detail.contains("os error 28)") -> t("磁盘满了，腾点地方再导入")
+                e.detail.contains("os error 28)") -> t("磁盘空间不足，请清理空间后重新导入")
                 else -> t("出错了（%@）", e.detail)
             }
             is CoreException.Db -> t("出错了（%@）", e.detail)
@@ -805,7 +805,7 @@ class Library(private val context: Context) {
             is java.net.UnknownHostException -> t("没有联网，连上网再试")
             is java.net.SocketTimeoutException, is java.net.SocketException -> t("网断了，下载停在半路。连好网再点一次，会重新下")
             is java.io.IOException -> when {
-                outOfSpace(e) -> t("存储空间不够了，腾出一些地方再试")
+                outOfSpace(e) -> t("存储空间不足，请清理空间后重试")
                 else -> t("读写文件时出了问题，再试一次")
             }
             else -> e.localizedMessage ?: e.toString()

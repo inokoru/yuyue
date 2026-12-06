@@ -1481,7 +1481,7 @@ final class Player {
             try session.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
             try session.setActive(true)
         } catch {
-            failed(String(localized: "没法播放声音（\(error.localizedDescription)）"))
+            failed(String(localized: "无法播放音频（\(error.localizedDescription)）"))
             return false
         }
         #endif
@@ -1491,7 +1491,7 @@ final class Player {
             try engine.start()
             return true
         } catch {
-            failed(String(localized: "没法播放声音（\(error.localizedDescription)）"))
+            failed(String(localized: "无法播放音频（\(error.localizedDescription)）"))
             return false
         }
     }

@@ -431,7 +431,11 @@ public static partial class L10n
         if (m.Success) return $"Downloaded {m.Groups[1].Value} / {m.Groups[2].Value}";
 
         m = RxEpisodeDownloadingWait().Match(s);
-        if (m.Success) return $"Downloading Ep. {m.Groups[1].Value} — playback will resume automatically";
+        if (m.Success)
+        {
+            string ep = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            return $"Downloading Ep. {ep} — playback will resume automatically";
+        }
 
         m = RxTrackSwitchedSeamless().Match(s);
         if (m.Success) return $"Switched track seamlessly: {T(m.Groups[1].Value)}";
@@ -440,7 +444,11 @@ public static partial class L10n
         if (m.Success) return $"Skipped intro ({m.Groups[1].Value}s)";
 
         m = RxUnreadSentencesCount().Match(s);
-        if (m.Success) return $"Narrator skipped {m.Groups[1].Value} sentences";
+        if (m.Success)
+        {
+            string cnt = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            return $"Narrator skipped {cnt} sentences";
+        }
 
         m = RxSavedPauseTime().Match(s);
         if (m.Success) return $"Saved {T(m.Groups[1].Value)} on this book";
@@ -449,13 +457,21 @@ public static partial class L10n
         if (m.Success) return $"Recording skipped {m.Groups[1].Value} sentences";
 
         m = RxAllChaptersReady().Match(s);
-        if (m.Success) return $"All {m.Groups[1].Value} chapters ready";
+        if (m.Success)
+        {
+            string cnt = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            return $"All {cnt} chapters ready";
+        }
 
         m = RxListenReadyChapters().Match(s);
         if (m.Success) return $"Listen to {m.Groups[1].Value} ready chapters";
 
         m = RxChaptersAlreadyReady().Match(s);
-        if (m.Success) return $"{m.Groups[1].Value} chapters ready";
+        if (m.Success)
+        {
+            string cnt = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            return $"{cnt} chapters ready";
+        }
 
         m = RxChaptersCount().Match(s);
         if (m.Success) return m.Groups[1].Value == "1" ? "1 chapter" : $"{m.Groups[1].Value} chapters";
@@ -991,13 +1007,13 @@ public static partial class L10n
         if (m.Success) return $"{m.Groups[1].Value} 台裝置";
 
         m = RxKeptItems().Match(s);
-        if (m.Success) return $"留下 {m.Groups[1].Value} 條";
+        if (m.Success) return s.StartsWith("保留", StringComparison.Ordinal) ? $"保留回顧 {m.Groups[1].Value} 條" : $"留下 {m.Groups[1].Value} 條";
 
         m = RxAddedToCollection().Match(s);
-        if (m.Success) return $"已放進合集「{m.Groups[1].Value}」";
+        if (m.Success) return s.StartsWith("已加入", StringComparison.Ordinal) ? $"已加入「{m.Groups[1].Value}」" : $"已放進合集「{m.Groups[1].Value}」";
 
         m = RxPutIntoCollection().Match(s);
-        if (m.Success) return $"放進「{m.Groups[1].Value}」";
+        if (m.Success) return s.StartsWith("加入", StringComparison.Ordinal) ? $"加入「{m.Groups[1].Value}」" : $"放進「{m.Groups[1].Value}」";
 
         m = RxImportedBooks().Match(s);
         if (m.Success) return $"已匯入 {m.Groups[1].Value} 本";
@@ -1063,7 +1079,13 @@ public static partial class L10n
         if (m.Success) return $"含書籍檔案 · 約 {m.Groups[1].Value}";
 
         m = RxEpisodeDownloadingWait().Match(s);
-        if (m.Success) return $"第 {m.Groups[1].Value} 集還在下，下好就接著放";
+        if (m.Success)
+        {
+            string ep = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            return s.StartsWith("正在下载", StringComparison.Ordinal)
+                ? $"正在下載第 {ep} 集，完成後自動繼續播放"
+                : $"第 {ep} 集還在下，下好就接著放";
+        }
 
         m = RxTrackSwitchedSeamless().Match(s);
         if (m.Success) return $"同句無縫切換：{ToHant(m.Groups[1].Value)}";
@@ -1072,22 +1094,46 @@ public static partial class L10n
         if (m.Success) return $"跳過了片頭（{m.Groups[1].Value} 秒）";
 
         m = RxUnreadSentencesCount().Match(s);
-        if (m.Success) return $"這本有 {m.Groups[1].Value} 句沒唸";
+        if (m.Success)
+        {
+            string cnt = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            return s.StartsWith("本书", StringComparison.Ordinal)
+                ? $"本書有 {cnt} 句錄音跳過"
+                : $"這本有 {cnt} 句沒唸";
+        }
 
         m = RxSavedPauseTime().Match(s);
-        if (m.Success) return $"這本已經省了 {ToHant(m.Groups[1].Value)}";
+        if (m.Success) return s.StartsWith("本书", StringComparison.Ordinal)
+            ? $"本書已累計節省 {ToHant(m.Groups[1].Value)}"
+            : $"這本已經省了 {ToHant(m.Groups[1].Value)}";
 
         m = RxRecordingSkippedSentences().Match(s);
-        if (m.Success) return $"錄音裡跳過了 {m.Groups[1].Value} 句";
+        if (m.Success) return s.Contains("略过", StringComparison.Ordinal)
+            ? $"錄音略過了 {m.Groups[1].Value} 句"
+            : $"錄音裡跳過了 {m.Groups[1].Value} 句";
 
         m = RxAllChaptersReady().Match(s);
-        if (m.Success) return $"{m.Groups[1].Value} 章都準備好了";
+        if (m.Success)
+        {
+            string cnt = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            return s.StartsWith("全部", StringComparison.Ordinal)
+                ? $"全部 {cnt} 章已就緒"
+                : $"{cnt} 章都準備好了";
+        }
 
         m = RxListenReadyChapters().Match(s);
-        if (m.Success) return $"先聽對好的 {m.Groups[1].Value} 章";
+        if (m.Success) return s.Contains("已就绪", StringComparison.Ordinal)
+            ? $"先聽已就緒的 {m.Groups[1].Value} 章"
+            : $"先聽對好的 {m.Groups[1].Value} 章";
 
         m = RxChaptersAlreadyReady().Match(s);
-        if (m.Success) return $"{m.Groups[1].Value} 章已經能聽";
+        if (m.Success)
+        {
+            string cnt = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            return s.StartsWith("已有", StringComparison.Ordinal)
+                ? $"已有 {cnt} 章可聽"
+                : $"{cnt} 章已經能聽";
+        }
 
         m = RxHerePct().Match(s);
         if (m.Success) return $"這台在 {m.Groups[1].Value}%";
@@ -1337,13 +1383,13 @@ public static partial class L10n
     [GeneratedRegex(@"^(\d+)\s*台设备$")]
     private static partial Regex RxDevicesCount();
 
-    [GeneratedRegex(@"^留下\s*(\d+)\s*条$")]
+    [GeneratedRegex(@"^(?:留下|保留回顾)\s*(\d+)\s*条$")]
     private static partial Regex RxKeptItems();
 
-    [GeneratedRegex(@"^已放进合集[“""「](.+?)[”""」]$")]
+    [GeneratedRegex(@"^已(?:放进合集|加入)[“""「](.+?)[”""」]$")]
     private static partial Regex RxAddedToCollection();
 
-    [GeneratedRegex(@"^放进[「“""](.+?)[」”""]$")]
+    [GeneratedRegex(@"^(?:放进|加入)[「“""](.+?)[」”""]$")]
     private static partial Regex RxPutIntoCollection();
 
     [GeneratedRegex(@"^已导入\s*(\d+)\s*本$")]
@@ -1427,7 +1473,7 @@ public static partial class L10n
     [GeneratedRegex(@"^已下\s*(\d+)\s*/\s*(\d+)\s*集$")]
     private static partial Regex RxDownloadedEpisodes();
 
-    [GeneratedRegex(@"^第\s*(\d+)\s*集还在下，下好就接着放$")]
+    [GeneratedRegex(@"^(?:第\s*(\d+)\s*集还在下，下好就接着放|正在下载第\s*(\d+)\s*集，完成后自动继续播放)$")]
     private static partial Regex RxEpisodeDownloadingWait();
 
     [GeneratedRegex(@"^同句无缝切换：(.+)$")]
@@ -1436,22 +1482,22 @@ public static partial class L10n
     [GeneratedRegex(@"^跳过了片头（(\d+)\s*秒）$")]
     private static partial Regex RxSkippedIntroSec();
 
-    [GeneratedRegex(@"^这本有\s*(\d+)\s*句没念$")]
+    [GeneratedRegex(@"^(?:这本有\s*(\d+)\s*句没念|本书有\s*(\d+)\s*句录音跳过)$")]
     private static partial Regex RxUnreadSentencesCount();
 
-    [GeneratedRegex(@"^这本已经省了\s*(.+)$")]
+    [GeneratedRegex(@"^(?:这本已经省了|本书已累计节省)\s*(.+)$")]
     private static partial Regex RxSavedPauseTime();
 
-    [GeneratedRegex(@"^录音里跳过了\s*(\d+)\s*句$")]
+    [GeneratedRegex(@"^录音(?:里跳过了|略过了)\s*(\d+)\s*句$")]
     private static partial Regex RxRecordingSkippedSentences();
 
-    [GeneratedRegex(@"^(\d+)\s*章都准备好了$")]
+    [GeneratedRegex(@"^(?:(\d+)\s*章都准备好了|全部\s*(\d+)\s*章已就绪)$")]
     private static partial Regex RxAllChaptersReady();
 
-    [GeneratedRegex(@"^先听对好的\s*(\d+)\s*章$")]
+    [GeneratedRegex(@"^先听(?:对好的|已就绪的)\s*(\d+)\s*章$")]
     private static partial Regex RxListenReadyChapters();
 
-    [GeneratedRegex(@"^(\d+)\s*章已经能听$")]
+    [GeneratedRegex(@"^(?:(\d+)\s*章已经能听|已有\s*(\d+)\s*章可听)$")]
     private static partial Regex RxChaptersAlreadyReady();
 
     [GeneratedRegex(@"^(\d+)\s*章$")]

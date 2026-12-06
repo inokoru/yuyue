@@ -200,7 +200,7 @@ public sealed class BookRecordPageBuilder
             });
             if (ActiveStatus is ReadingStatus.Reading or ReadingStatus.Want)
             {
-                var addBtn = MakeRecordButton("加一本书", main: true, p, tint);
+                var addBtn = MakeRecordButton("添加书籍", main: true, p, tint);
                 addBtn.HorizontalAlignment = HorizontalAlignment.Center;
                 addBtn.Click += async (_, _) => await _shelf.PromptAddRecordBookAsync(ActiveStatus);
                 empty.Children.Add(addBtn);
@@ -417,7 +417,7 @@ public sealed class BookRecordPageBuilder
             string meta = book.Record
                 ? $"{RelativeAgo(book.AddedAt)}加的"
                 : string.Join(" · ", new[] { sectionCount > 1 ? $"共 {sectionCount} 章" : null, mins >= 60 ? $"约 {Math.Max(1, mins / 60)} 小时" : (mins > 0 ? $"约 {mins} 分钟" : null) }.Where(s => s is not null));
-            if (string.IsNullOrEmpty(meta)) meta = "还没读";
+            if (string.IsNullOrEmpty(meta)) meta = "未开始";
             mid.Children.Add(new TextBlock { Text = meta, FontSize = 11, Foreground = ThemeHelper.Brush(p.T3), Margin = new Thickness(0, 2, 0, 0) });
         }
 
@@ -1324,7 +1324,7 @@ public sealed class BookRecordPageBuilder
                 var ctx = new MenuFlyout();
                 if (!book.Record)
                 {
-                    var openMi = new MenuFlyoutItem { Text = L10n.T("回到书里这一页") };
+                    var openMi = new MenuFlyoutItem { Text = L10n.T("跳转至原书页面") };
                     openMi.Click += (_, _) => _shelf.TryOpenBook(book, section: mk.Section, sentence: (int)mk.Start.Sentence);
                     ctx.Items.Add(openMi);
                 }
@@ -1342,7 +1342,7 @@ public sealed class BookRecordPageBuilder
                 };
                 ctx.Items.Add(editNoteMi);
 
-                var styleSub = new MenuFlyoutSubItem { Text = L10n.T("换个样子") };
+                var styleSub = new MenuFlyoutSubItem { Text = L10n.T("更改样式") };
                 foreach (var (st, stName) in new[]
                 {
                     (MarkStyle.Yellow, "黄色"),
@@ -1422,7 +1422,7 @@ public sealed class BookRecordPageBuilder
     private FrameworkElement BuildRecordTimelineTab(BookSummary book, IReadOnlyList<Mark> marks, uint curSection, int chapterCount, YYPalette p, YYTintColors tint)
     {
         var events = new List<(long At, string Label)>();
-        events.Add((book.AddedAt, "加进来"));
+        events.Add((book.AddedAt, "加入书架"));
         if (book.StartedAt is long sa && sa > 0) events.Add((sa, "开始读"));
         // Per-day mark clusters matching BookRecordPage.swift timeline
         foreach (var dayGrp in marks.GroupBy(m => DateTimeOffset.FromUnixTimeMilliseconds(m.At).LocalDateTime.Date))
@@ -1549,7 +1549,7 @@ public sealed class BookRecordPageBuilder
                 ? $"相关节目与片段 · {mentions.Length} 处提及 · 防剧透锁"
                 : "相关节目与片段";
             head.Children.Add(new TextBlock { Text = headLabel, FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T2), VerticalAlignment = VerticalAlignment.Center });
-            var brewMoreBtn = MakeCompactCardButton("+ 酿一期", main: false, p, tint);
+            var brewMoreBtn = MakeCompactCardButton("+ 生成一期", main: false, p, tint);
             brewMoreBtn.HorizontalAlignment = HorizontalAlignment.Right;
             brewMoreBtn.Click += async (_, _) => await _shelf.OpenStudioSheetForBookAsync(book.Id);
             head.Children.Add(brewMoreBtn);
@@ -1582,7 +1582,7 @@ public sealed class BookRecordPageBuilder
         }
         else
         {
-            stack.Children.Add(new TextBlock { Text = $"围绕《{book.Title}》酿一期私人书房电台", FontFamily = serif, FontSize = 14.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
+            stack.Children.Add(new TextBlock { Text = $"围绕《{book.Title}》生成一期书房电台", FontFamily = serif, FontSize = 14.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
             stack.Children.Add(new TextBlock { Text = "严格遵循防剧透范围，只读取你已读过的章节与划线想法。", FontSize = 12, Foreground = ThemeHelper.Brush(p.T2), TextWrapping = TextWrapping.Wrap });
             foreach (var (sk, title, desc) in new[]
             {
@@ -1667,7 +1667,7 @@ public sealed class BookRecordPageBuilder
 
         menu.Items.Add(new MenuFlyoutSeparator());
 
-        var colItem = new MenuFlyoutItem { Text = L10n.T("放进合集…") };
+        var colItem = new MenuFlyoutItem { Text = L10n.T("加入合集…") };
         colItem.Click += (_, _) => _shelf.OpenPickCollectionForBook(book);
         menu.Items.Add(colItem);
 
@@ -1718,7 +1718,7 @@ public sealed class BookRecordPageBuilder
                 VerticalAlignment = VerticalAlignment.Center,
                 UseSystemFocusVisuals = false,
             });
-            ToolTipService.SetToolTip(chip, L10n.T("点一下拿掉"));
+            ToolTipService.SetToolTip(chip, L10n.T("点击移除"));
             chip.Click += (_, _) => { try { _library.Core.SetTag(book.Id, t, false); _shelf.RefreshBooks(); } catch { } };
             row.Children.Add(chip);
         }

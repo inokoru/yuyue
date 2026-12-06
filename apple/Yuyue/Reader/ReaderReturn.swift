@@ -37,13 +37,13 @@ struct ElsewhereCard: View {
                     .font(.yy(size: 10.5)).monospacedDigit().foregroundStyle(YYColor.t3)
                     .lineLimit(1)
                 Spacer()
-                Button("留在这里", action: stay)
+                Button("保持当前位置", action: stay)
                     .buttonStyle(.plain)
                     .font(.yy(size: 11.5))
                     .foregroundStyle(YYColor.t2)
                     .padding(.horizontal, 10).frame(height: 28)
                 Button(action: jump) {
-                    Text("跳过去")
+                    Text("跳转至最新进度")
                         .font(.yy(size: 11.5, weight: .semibold))
                         .foregroundStyle(tint.onBlack)
                         .padding(.horizontal, 14).frame(height: 28)
@@ -80,7 +80,7 @@ struct DoubtPill: View {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(YYColor.warn)
                     Text(doubt).foregroundStyle(paper.ink).lineLimit(1)
-                    Text("去看看").foregroundStyle(paper.ink.opacity(0.6))
+                    Text("查看详情").foregroundStyle(paper.ink.opacity(0.6))
                 }
                 .padding(.leading, 14)
                 .padding(.trailing, 6)
@@ -94,7 +94,7 @@ struct DoubtPill: View {
                     .frame(width: 30, height: 34)
                     .contentShape(.rect)
             }
-            .accessibilityLabel("不用提示了")
+            .accessibilityLabel("不再提示")
         }
         .font(.yy(size: 12.5, weight: .semibold))
         .yyGlass(Capsule(), fill: paper.glass, line: paper.line, shadow: paper.isDark ? 0.35 : 0.08, radius: 10, y: 3,

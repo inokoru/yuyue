@@ -590,10 +590,10 @@ public sealed partial class LibraryView
         AddExp("复制 Markdown", () => CopyFilteredNotesMarkdownAsync(bookId: null));
         AddExp("Markdown…", () => SaveFilteredNotesMarkdownAsync(bookId: null, defaultName: "全部笔记"));
         expMenu.Items.Add(new MenuFlyoutSeparator());
-        AddExp("发到 Obsidian", async () => await RunNoteExportAsync("Obsidian", () => _library.NoteExports.ExportToObsidianAsync()));
-        AddExp("发到 Notion", async () => await RunNoteExportAsync("Notion", () => _library.NoteExports.ExportToNotionAsync()));
-        AddExp("发到 flomo", async () => await RunNoteExportAsync("flomo", () => _library.NoteExports.ExportToFlomoAsync()));
-        AddExp("发到新枝", async () => await RunNoteExportAsync("新枝", () => _library.NoteExports.ExportToXinzhiAsync()));
+        AddExp("导出到 Obsidian", async () => await RunNoteExportAsync("Obsidian", () => _library.NoteExports.ExportToObsidianAsync()));
+        AddExp("导出到 Notion", async () => await RunNoteExportAsync("Notion", () => _library.NoteExports.ExportToNotionAsync()));
+        AddExp("发送到 flomo", async () => await RunNoteExportAsync("flomo", () => _library.NoteExports.ExportToFlomoAsync()));
+        AddExp("发送到新枝", async () => await RunNoteExportAsync("新枝", () => _library.NoteExports.ExportToXinzhiAsync()));
         exportBtn.Flyout = expMenu;
 
         HeaderRightExtras.Children.Add(searchBox);
@@ -971,7 +971,7 @@ public sealed partial class LibraryView
                     var openBtn = new Button
                     {
                         Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                        Content = L10n.T("回到书里这一页"),
+                        Content = L10n.T("跳转至原书页面"),
                         FontSize = 11.5,
                         MinHeight = 24,
                         CornerRadius = new CornerRadius(6),
@@ -1059,7 +1059,7 @@ public sealed partial class LibraryView
                     Padding = new Thickness(0),
                     UseSystemFocusVisuals = false,
                 };
-                ToolTipService.SetToolTip(quoteBtn, L10n.T("点击回到书里这一页"));
+                ToolTipService.SetToolTip(quoteBtn, L10n.T("点击跳转至原书页面"));
                 quoteBtn.Click += (_, _) =>
                 {
                     if (IsCtrlOrShiftPressed(out bool shift))
@@ -1209,7 +1209,7 @@ public sealed partial class LibraryView
             bool anyMarkExists = _markCounts.Values.Any(c => c > 0);
             resultsHost.Children.Add(anyMarkExists
                 ? BuildSubPageEmptyCard("没有匹配的笔记", "换个关键词或筛选条件试试。", dark)
-                : BuildSubPageEmptyCard("还没有笔记", "读书时选中文字，按 1–4 就划上；所有书的划线和想法都会自动建立索引并汇总在这里", dark));
+                : BuildSubPageEmptyCard("还没有笔记", "读书时选中文字，按 1–4 即可划线；所有书的划线和想法都会自动汇总到这里", dark));
             return;
         }
 
@@ -1692,7 +1692,7 @@ public sealed partial class LibraryView
             bool anyMarkExists = _markCounts.Values.Any(c => c > 0);
             resultsHost.Children.Add(anyMarkExists
                 ? BuildSubPageEmptyCard("没有匹配的笔记", "换个关键词或筛选条件试试。", dark)
-                : BuildSubPageEmptyCard("还没有笔记", "读书时选中文字，按 1–4 就划上；所有书的划线和想法都会自动建立索引并汇总在这里", dark));
+                : BuildSubPageEmptyCard("还没有笔记", "读书时选中文字，按 1–4 即可划线；所有书的划线和想法都会自动汇总到这里", dark));
             return;
         }
 
@@ -1735,7 +1735,7 @@ public sealed partial class LibraryView
                 leftCol.Children.Add(new TextBlock
                 {
                     Text = reviewItems.Count == 0
-                        ? L10n.T("看完了")
+                        ? L10n.T("已完成")
                         : L10n.T($"{reviewItems.Count} 条 · 约 {estMin} 分钟"),
                     FontSize = 10.5,
                     Foreground = ThemeHelper.Brush(p.T3),
@@ -1809,7 +1809,7 @@ public sealed partial class LibraryView
                 {
                     var doneTb = new TextBlock
                     {
-                        Text = L10n.T($"今天的 {doneToday} 条看完了。留下的以后还会再出现。"),
+                        Text = L10n.T($"今日 {doneToday} 条回顾已完成，保留的条目之后会继续安排回顾。"),
                         FontSize = 12.5,
                         Foreground = ThemeHelper.Brush(p.T2),
                         VerticalAlignment = VerticalAlignment.Center,
@@ -2008,7 +2008,7 @@ public sealed partial class LibraryView
             string? path = await NativePickerHelper.PickSaveFileAsync(_ownerWindow, safeName, [("Markdown", [".md"])]);
             if (string.IsNullOrEmpty(path)) return;
             await File.WriteAllTextAsync(path, BuildFilteredNotesMarkdown(bookId), Encoding.UTF8);
-            ShowToast("导出好了", detail: Path.GetFileName(path));
+            ShowToast("导出成功", detail: Path.GetFileName(path));
         }
         catch (Exception ex)
         {
@@ -2021,7 +2021,7 @@ public sealed partial class LibraryView
         try
         {
             var (_, mCnt) = await exportFunc();
-            ShowToast(mCnt > 0 ? $"发到了 {name}" : "没有新的划线", detail: mCnt > 0 ? $"{mCnt} 条划线" : null);
+            ShowToast(mCnt > 0 ? $"已发送到 {name}" : "没有新的划线", detail: mCnt > 0 ? $"{mCnt} 条划线" : null);
         }
         catch (Exception ex)
         {
@@ -2296,7 +2296,7 @@ public sealed partial class LibraryView
             }
             await File.WriteAllTextAsync(path, sb.ToString(), Encoding.UTF8);
             ShowToast(
-                "导出好了",
+                "导出成功",
                 detail: asCsv ? $"{exportList.Count} 个词" : $"{exportList.Count} 个词。在 Anki 里选“文件 › 导入”打开它");
         }
         catch (Exception ex)
@@ -2377,7 +2377,7 @@ public sealed partial class LibraryView
         var iconSub = new MenuFlyoutSubItem { Text = L10n.T("换图标") };
         foreach (var (icId, icLbl) in new (string?, string)[]
         {
-            (null, "按名字自动选"), ("book", "书"), ("stack", "书摞"), ("star", "最爱"),
+            (null, "按名称自动匹配"), ("book", "书"), ("stack", "书堆"), ("star", "最爱"),
             ("heart", "喜欢"), ("bookmark", "书签"), ("sparkle", "精选"), ("globe", "外文"),
         })
         {
@@ -2395,9 +2395,9 @@ public sealed partial class LibraryView
         if (_library.Prefs.CollectionSort == "custom" && totalCount > 1)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
-            var upMi = new MenuFlyoutItem { Text = L10n.T("往前挪"), IsEnabled = indexInList > 0 };
+            var upMi = new MenuFlyoutItem { Text = L10n.T("前移"), IsEnabled = indexInList > 0 };
             upMi.Click += (_, _) => MoveCollectionOrder(col.Id, -1);
-            var dnMi = new MenuFlyoutItem { Text = L10n.T("往后挪"), IsEnabled = indexInList + 1 < totalCount };
+            var dnMi = new MenuFlyoutItem { Text = L10n.T("后移"), IsEnabled = indexInList + 1 < totalCount };
             dnMi.Click += (_, _) => MoveCollectionOrder(col.Id, +1);
             menu.Items.Add(upMi);
             menu.Items.Add(dnMi);
@@ -2436,7 +2436,7 @@ public sealed partial class LibraryView
     private void RenderCollectionsSubView(bool dark)
     {
         var sortSeg = YYChrome.MakeSegmentedBar(
-            [("custom", "自己排的"), ("count", "书的多少"), ("name", "名字")],
+            [("custom", "自定义排序"), ("count", "书籍数量"), ("name", "名称")],
             string.IsNullOrWhiteSpace(_library.Prefs.CollectionSort) ? "custom" : _library.Prefs.CollectionSort,
             val =>
             {
@@ -2462,7 +2462,7 @@ public sealed partial class LibraryView
 
         if (ordered.Count == 0)
         {
-            MainContentStack.Children.Add(BuildSubPageEmptyCard("还没有合集", "按主题、心境或阅读计划建几个书匣，把书放进去慢慢读。", dark));
+            MainContentStack.Children.Add(BuildSubPageEmptyCard("还没有合集", "按主题、心境或阅读计划创建合集，整理你的书籍。", dark));
             return;
         }
 
@@ -2666,9 +2666,9 @@ public sealed partial class LibraryView
             xr,
             dark,
             "重命名",
-            placeholder: "合集的名字",
+            placeholder: "合集名称",
             initialText: col.Name,
-            confirmText: "好",
+            confirmText: "确定",
             cancelText: "取消",
             subtitle: null,
             tint: _library.Prefs.Tint);
@@ -2770,7 +2770,7 @@ public sealed partial class LibraryView
             if (queue.Count == 0)
             {
                 dlgRef?.Hide();
-                ShowToast($"今天的 {totalCount} 条看完了");
+                ShowToast($"今日 {totalCount} 条回顾已完成");
                 return;
             }
             RenderCard();
@@ -2779,7 +2779,7 @@ public sealed partial class LibraryView
         RenderCard();
 
         var root = new StackPanel { Spacing = 14, Padding = new Thickness(22, 18, 22, 18) };
-        root.Children.Add(YYChrome.MakeDialogHeader("今天回顾", "留下的以后还会再出现。不要了的只是不再回顾，笔记还在。", () => dlgRef?.Hide(), dark));
+        root.Children.Add(YYChrome.MakeDialogHeader("今天回顾", "选择「继续回顾」的条目之后还会出现；选择「不再回顾」仅移出回顾计划，原笔记不会删除。", () => dlgRef?.Hide(), dark));
         root.Children.Add(bodyHost);
 
         var foot = new Grid { ColumnSpacing = 8 };
@@ -2788,8 +2788,8 @@ public sealed partial class LibraryView
         Grid.SetColumn(counterTb, 0);
         foot.Children.Add(counterTb);
         var navBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        navBtns.Children.Add(YYChrome.MakeDialogButton("不要了", () => MarkReviewed(keep: false), dark, _library.Prefs.Tint, "secondary", height: 32, horizontalPadding: 14));
-        navBtns.Children.Add(YYChrome.MakeDialogButton("留下", () => MarkReviewed(keep: true), dark, _library.Prefs.Tint, "primary", height: 32, horizontalPadding: 16));
+        navBtns.Children.Add(YYChrome.MakeDialogButton("不再回顾", () => MarkReviewed(keep: false), dark, _library.Prefs.Tint, "secondary", height: 32, horizontalPadding: 14));
+        navBtns.Children.Add(YYChrome.MakeDialogButton("继续回顾", () => MarkReviewed(keep: true), dark, _library.Prefs.Tint, "primary", height: 32, horizontalPadding: 16));
         Grid.SetColumn(navBtns, 1);
         foot.Children.Add(navBtns);
         root.Children.Add(foot);
@@ -2872,7 +2872,7 @@ public sealed partial class LibraryView
             DateOnly shownEnd = isCurrent && today < end ? today : end;
             if (period == "week")
             {
-                periodWord = isCurrent ? L10n.T("这周") : L10n.T("那一周");
+                periodWord = isCurrent ? L10n.T("本周") : L10n.T("该周");
                 periodTitle = periodWord;
                 periodRange = start.Month == end.Month
                     ? $"{start.Month} 月 {start.Day} 日 – {end.Day} 日"
@@ -2880,13 +2880,13 @@ public sealed partial class LibraryView
             }
             else if (period == "month")
             {
-                periodWord = isCurrent ? L10n.T("这个月") : L10n.T("那个月");
+                periodWord = isCurrent ? L10n.T("本月") : L10n.T("该月");
                 periodTitle = $"{start.Month} 月";
                 periodRange = $"1 日 – {shownEnd.Day} 日";
             }
             else
             {
-                periodWord = isCurrent ? L10n.T("今年") : L10n.T("那年");
+                periodWord = isCurrent ? L10n.T("今年") : L10n.T("该年");
                 periodTitle = $"{start.Year} 年";
                 periodRange = $"1 – {shownEnd.Month} 月";
             }
@@ -3084,7 +3084,7 @@ public sealed partial class LibraryView
                 var secHead = new Grid { Margin = new Thickness(4, 2, 4, 0) };
                 secHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 secHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                secHead.Children.Add(new TextBlock { Text = L10n.T("每本书"), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T2) });
+                secHead.Children.Add(new TextBlock { Text = L10n.T("各书统计"), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T2) });
                 var sub = L10n.Skip(new TextBlock { Text = $"{periodWord} · {L10n.T("按时长")}", FontSize = 11, Foreground = ThemeHelper.Brush(p.T3) });
                 Grid.SetColumn(sub, 1);
                 secHead.Children.Add(sub);
@@ -3110,7 +3110,7 @@ public sealed partial class LibraryView
                     bRow.Children.Add(left);
 
                     string rightText = book.Status == ReadingStatus.Finished
-                        ? L10n.T("读完了")
+                        ? L10n.T("已读完")
                         : $"{(int)Math.Round(Math.Clamp(book.Progress, 0f, 1f) * 100)}%";
                     var rTb = new TextBlock { Text = rightText, FontSize = 11, Foreground = ThemeHelper.Brush(p.T2), VerticalAlignment = VerticalAlignment.Center };
                     Grid.SetColumn(rTb, 1);

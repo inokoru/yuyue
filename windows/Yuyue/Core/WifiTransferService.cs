@@ -375,16 +375,16 @@ public sealed class WifiTransferService : IDisposable
             .Replace("{{lang}}", en ? "en" : "zh-Hans")
             .Replace("{{title}}", en ? "Yuyue · Wi-Fi Transfer" : "语阅 · Wi‑Fi 传书")
             .Replace("{{heading}}", en ? $"Send books to {dev}" : $"传书到「{dev}」")
-            .Replace("{{formats}}", en ? "EPUB, PDF, TXT, MD, MOBI, AZW3, M4B, MP3. Added straight to your shelf." : "EPUB、PDF、TXT、MD、MOBI、AZW3、M4B、MP3。传完直接放进书架。")
-            .Replace("{{drop}}", en ? "Drop books here, or click to choose files" : "把书拖到这里，或者点这里选文件")
-            .Replace("{{many}}", en ? "You can pick several files at once" : "一次可以放很多本")
-            .Replace("{{sending}}", en ? "Sending" : "正在传")
+            .Replace("{{formats}}", en ? "EPUB, PDF, TXT, MD, MOBI, AZW3, M4B, MP3. Added straight to your shelf." : "支持 EPUB、PDF、TXT、MD、MOBI、AZW3、M4B、MP3，传输完成后自动加入书架。")
+            .Replace("{{drop}}", en ? "Drop books here, or click to choose files" : "将文件拖拽到此处，或点击选择文件")
+            .Replace("{{many}}", en ? "You can pick several files at once" : "支持一次选择多个文件")
+            .Replace("{{sending}}", en ? "Sending" : "正在传输")
             .Replace("{{files}}", en ? "\"%d files\"" : "\"%d 个文件\"")
-            .Replace("{{done}}", en ? "\"Added to shelf\"" : "\"已经放进书架\"")
+            .Replace("{{done}}", en ? "\"Added to shelf\"" : "\"已加入书架\"")
             .Replace("{{queued}}", en ? "\"Queued\"" : "\"排队中\"")
-            .Replace("{{importing}}", en ? "\"Adding to shelf…\"" : "\"正在放进书架…\"")
-            .Replace("{{gone}}", en ? $"Lost connection to {dev}. Return to Wi-Fi Transfer in Yuyue to resume." : $"连不上 {dev} 了。回到语阅的“Wi‑Fi 传书”页面，这里会从断的地方接着传。")
-            .Replace("{{awake}}", en ? $"Keep the Wi-Fi Transfer window open on {dev} while sending." : $"传的时候让 {dev} 那一页亮着。");
+            .Replace("{{importing}}", en ? "\"Adding to shelf…\"" : "\"正在加入书架…\"")
+            .Replace("{{gone}}", en ? $"Lost connection to {dev}. Return to Wi-Fi Transfer in Yuyue to resume." : $"与 {dev} 的连接已断开。请回到语阅的「Wi‑Fi 传书」页面，传输将自动从断点继续。")
+            .Replace("{{awake}}", en ? $"Keep the Wi-Fi Transfer window open on {dev} while sending." : $"传输过程中请保持 {dev} 上的传书页面处于打开状态。");
     }
 
     private static async Task<(string Method, string Target, long ContentLength, bool BadContentLength, byte[] BodyPrefix)> ReadHttpHeaderAsync(

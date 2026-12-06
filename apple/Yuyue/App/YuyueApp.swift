@@ -84,7 +84,7 @@ struct YuyueApp: App {
                 }
             #endif
         case .failure(let error):
-            ContentUnavailableView("打不开书库", systemImage: "exclamationmark.triangle", description: Text(Library.message(for: error)))
+            ContentUnavailableView("无法打开书库", systemImage: "exclamationmark.triangle", description: Text(Library.message(for: error)))
         }
     }
 }

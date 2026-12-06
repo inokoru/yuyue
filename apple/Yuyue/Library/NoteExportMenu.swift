@@ -20,7 +20,7 @@ final class NoteSender {
 
     func send(_ books: [NoteExport.Book], to target: NoteExport.Target) {
         guard NoteExport.isSetUp(target) else {
-            tell("exclamationmark.circle", String(localized: "还没设置 \(target.title)"), String(localized: "在设置 · 笔记导出里填好"))
+            tell("exclamationmark.circle", String(localized: "尚未配置 \(target.title)"), String(localized: "在设置 · 笔记导出里填好"))
             return
         }
         sending = target
@@ -29,9 +29,9 @@ final class NoteSender {
             do {
                 let n = try await NoteExport.send(books, to: target)
                 NoteExport.noteSent(target, books: books, count: n)
-                tell("checkmark.circle", String(localized: "发到了 \(target.title)"), n == 0 ? String(localized: "没有新的划线") : String(localized: "\(n) 条划线"))
+                tell("checkmark.circle", String(localized: "已发送到 \(target.title)"), n == 0 ? String(localized: "没有新的划线") : String(localized: "\(n) 条划线"))
             } catch {
-                tell("exclamationmark.circle", String(localized: "没发出去"), Self.message(error))
+                tell("exclamationmark.circle", String(localized: "发送失败"), Self.message(error))
             }
         }
     }
@@ -44,13 +44,13 @@ final class NoteSender {
                 epub = try await NoteExport.epub(core: core, book: book)
                 moving = true
             } catch {
-                tell("exclamationmark.circle", String(localized: "没导出来"), Self.message(error))
+                tell("exclamationmark.circle", String(localized: "导出失败"), Self.message(error))
             }
         }
     }
 
     func saved(_ result: Result<URL, Error>) {
-        if case .success(let url) = result { tell("square.and.arrow.up", String(localized: "导出好了"), url.lastPathComponent) }
+        if case .success(let url) = result { tell("square.and.arrow.up", String(localized: "导出成功"), url.lastPathComponent) }
         epub = nil
     }
 
@@ -86,7 +86,7 @@ struct NoteSendItems: View {
             Button {
                 sender.send(books(), to: t)
             } label: {
-                Label(String(localized: "发到 \(t.title)") + (sender.sending == t ? " …" : ""), systemImage: t.symbol)
+                Label(String(localized: "发送到 \(t.title)") + (sender.sending == t ? " …" : ""), systemImage: t.symbol)
             }
             .disabled(sender.sending != nil)
         }

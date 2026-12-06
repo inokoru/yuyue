@@ -102,7 +102,7 @@ struct CollectionPicker: View {
             Image(systemName: "magnifyingglass")
                 .font(.yy(size: Self.phone ? 15 : 12, weight: .medium))
                 .foregroundStyle(YYColor.t2)
-            TextField("找合集，或打个新名字", text: $query)
+            TextField("搜索或新建合集", text: $query)
                 .textFieldStyle(.plain)
                 .font(.yy(size: Self.phone ? 16 : 13))
                 .focused($focus, equals: .field)
@@ -204,7 +204,7 @@ struct CollectionPicker: View {
                 .buttonStyle(.plain)
                 .background(YYColor.card, in: .rect(cornerRadius: YYRadius.block))
             } else if found.isEmpty {
-                Text("打个名字就能建一个合集")
+                Text("输入名称即可新建合集")
                     .font(.yy(size: 12))
                     .foregroundStyle(YYColor.t3)
                     .frame(maxWidth: .infinity, minHeight: 60)
@@ -258,7 +258,7 @@ struct CollectionPicker: View {
         .buttonStyle(.plain)
         .onHover { hovered = $0 ? c.id : (hovered == c.id ? nil : hovered) }
         .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityHint(on ? String(localized: "点一下从这个合集拿出来") : String(localized: "点一下放进这个合集"))
+        .accessibilityHint(on ? String(localized: "点击从此合集移除") : String(localized: "点击加入此合集"))
     }
 
     private func tile(_ symbol: String, background: Color, color: Color) -> some View {

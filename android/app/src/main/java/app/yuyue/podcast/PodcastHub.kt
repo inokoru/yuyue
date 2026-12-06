@@ -1736,7 +1736,7 @@ class PodcastHub(
         )
         withContext(Dispatchers.Main) {
             reload()
-            lastNotice = t("已将《%@》放上书桌", issue.title)
+            lastNotice = t("已将《%@》放入收听台", issue.title)
         }
         app.yuyue.analytics.AirTraffic.trackAudioFeatureUsed("podcast_added")
         issue
@@ -1880,7 +1880,7 @@ class PodcastHub(
             highlightCache.remove(issue.id)
             reload()
             ensureTranscriptLoaded(issue.id)
-            lastNotice = t("《%@》已酿好", issue.title)
+            lastNotice = t("《%@》已生成", issue.title)
             app.yuyue.analytics.AirTraffic.trackAudioFeatureUsed("podcast_added")
             issue
         } catch (e: CancellationException) {

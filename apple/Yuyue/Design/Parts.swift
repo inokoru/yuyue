@@ -1486,7 +1486,7 @@ struct YYSheetHeader: View {
                 }
                 .buttonStyle(YYPressStyle(scale: 0.94))
                 .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("关上")
+                .accessibilityLabel("关闭")
             } else if let back {
                 Button("", action: back).keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0)
             }
@@ -2090,7 +2090,7 @@ private struct BookBlockedModifier: ViewModifier {
                             icon: blocked.reimport ? .docPlus : .docX,
                             title: blocked.title,
                             message: blocked.message,
-                            secondaryTitle: blocked.reimport ? String(localized: "先放着") : nil,
+                            secondaryTitle: blocked.reimport ? String(localized: "暂不处理") : nil,
                             primaryTitle: blocked.reimport ? String(localized: "重新导入…") : String(localized: "回到书架"),
                             onSecondary: { library.blocked = nil },
                             onPrimary: {

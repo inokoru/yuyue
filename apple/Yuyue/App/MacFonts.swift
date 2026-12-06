@@ -120,7 +120,7 @@ struct FontTile: View {
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .contextMenu {
-            if let remove { Button("从格子里拿掉", action: remove) }
+            if let remove { Button("从列表中移除", action: remove) }
         }
         .accessibilityLabel(Text(shelf.name(id)))
         .accessibilityValue(Text(shelf.progress[id].map { "\(Int($0 * 100))%" } ?? ""))
@@ -135,7 +135,7 @@ struct FontTile: View {
                         .frame(width: compact ? 13 : 15, height: compact ? 13 : 15).background(YYColor.inset, in: .circle)
                 }
                 .buttonStyle(.plain)
-                .help(Text("停下"))
+                .help(Text("停止"))
             } else if !compact {
                 Text("\(Int(p * 100))%").font(.yy(size: 10).monospacedDigit()).foregroundStyle(YYColor.t3)
             }
@@ -328,7 +328,7 @@ struct FontBook: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if group == .all {
                     section(String(localized: "可以下载"), shelf.catalog.map(\.id), inRow: inRow)
-                    section(String(localized: "你添加的"), shelf.files.map { "file:\($0)" }, inRow: inRow)
+                    section(String(localized: "手动导入"), shelf.files.map { "file:\($0)" }, inRow: inRow)
                     section(String(localized: "这台 Mac"), macFaces, inRow: inRow)
                     section(String(localized: "自带"), FontShelf.builtIn, inRow: inRow)
                 } else {
@@ -383,7 +383,7 @@ struct FontBook: View {
         } else if inRow.contains(id) || rowBuiltIn.contains(id), shelf.isReady(id) {
             Image(systemName: "checkmark").font(.yy(size: 10, weight: .semibold)).foregroundStyle(YYTint.standard.accent)
         } else if shelf.failure[id] != nil {
-            Text("没下完").font(.yy(size: 10.5)).foregroundStyle(YYColor.danger)
+            Text("下载未完成").font(.yy(size: 10.5)).foregroundStyle(YYColor.danger)
         } else if let size = shelf.size(id) {
             HStack(spacing: 3) { Image(systemName: "arrow.down").font(.yy(size: 9)); Text(size) }
                 .font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
@@ -393,7 +393,7 @@ struct FontBook: View {
     private func meta(_ id: String) -> String {
         let kind = Self.kindName(shelf.kind(id))
         if shelf.info(id) != nil { return String(localized: "开源 · \(kind)") }
-        if id.fileName != nil { return String(localized: "你添加的 · \(kind)") }
+        if id.fileName != nil { return String(localized: "手动导入 · \(kind)") }
         if id.localFamily != nil { return String(localized: "这台 Mac · \(kind)") }
         return String(localized: "自带 · \(kind)")
     }
@@ -439,7 +439,7 @@ struct FontBook: View {
                     FontPreview.shared.load(id, text: text)
                 }
             Text("春眠不觉晓 · 天地玄黄 · 0123456789 · Aa Bb").font(face(13, "春眠不觉晓 · 天地玄黄 · 0123456789 · Aa Bb")).foregroundStyle(Self.ink2).padding(.top, 6)
-            Text("点上面这段字可以改成你想看的；换字体时它跟着走").font(.yy(size: 10.5)).foregroundStyle(Self.ink2.opacity(0.75)).padding(.top, 6)
+            Text("点击上方文字可自定义预览内容，切换字体时将实时更新").font(.yy(size: 10.5)).foregroundStyle(Self.ink2.opacity(0.75)).padding(.top, 6)
         }
         .padding(.horizontal, 26).padding(.top, 24).padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -459,7 +459,7 @@ struct FontBook: View {
             let mb = "\(Int((Double(info.totalBytes) / 1_000_000).rounded())) MB"
             return String(localized: "\(kind) · 开源（\(info.license)） · \(mb)")
         }
-        if id.fileName != nil { return String(localized: "\(kind) · 你添加的") }
+        if id.fileName != nil { return String(localized: "\(kind) · 手动导入") }
         if id.localFamily != nil { return String(localized: "\(kind) · 这台 Mac 上的") }
         return String(localized: "\(kind) · 语阅自带")
     }

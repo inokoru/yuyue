@@ -22,12 +22,12 @@ public static class SettingsSearchIndex
         new("general", "通用", "朗读时防止系统休眠", "朗读或播放有声书期间保持系统唤醒", "awake sleep power 休眠 常亮"),
         new("general", "通用", "语言", "跟随系统 / 简体中文 / 繁體中文 / English", "language zh en 语言 英文 中文 简体 繁體 繁体"),
         new("reading", "阅读", "书籍的简繁", "已有的书和新加入的书都会按此显示", "script 简繁 书籍的简繁 简体 繁體 繁体 转换"),
-        new("general", "通用", "监听一个文件夹", "放进这个文件夹的书，下次打开语阅时自动导入", "watch folder import 监听 监视 文件夹 导入"),
+        new("general", "通用", "自动导入文件夹", "放进这个文件夹的书，下次打开语阅时自动导入", "watch folder import auto 自动导入 监听 监视 文件夹 导入"),
         new("general", "通用", "Wi‑Fi 传书", "手机或平板浏览器扫码/输入地址传书", "wifi transfer lan 传书 局域网"),
 
         // 外观
         new("appearance", "外观", "界面", "浅色、深色或跟随 Windows 系统外观", "theme light dark system 主题 浅色 深色 外观"),
-        new("appearance", "外观", "Warm Mica 暖云母材质", "开启或关闭 Windows 11 原生云母透光窗口外壳", "mica acrylic backdrop 云母 材质 透明"),
+        new("appearance", "外观", "窗口云母质感", "开启或关闭 Windows 11 暖调云母半透明窗口效果", "mica acrylic backdrop 窗口云母质感 云母 材质 透明 半透明"),
         new("appearance", "外观", "主题色", "暖纸、草木、烟雨、海棠及 Windows 系统蓝", "tint accent color winblue 暖纸 草木 烟雨 海棠 系统蓝 主题色 强调色"),
         new("appearance", "外观", "界面字体", "调整书架、设置与控制栏所使用的字体，支持字样册与本机字体", "ui font interface font fontbook hanrounded rounded 界面字体 应用字体 字體 字体 字样册 资源圆体 圆体 宋体 楷体 文楷"),
         new("appearance", "外观", "文字大小", "调整书架、设置、弹窗与控制栏的文字大小（偏小 · 标准 · 偏大 · 大号 · 特大）", "text size font size ui scale zoom 文字大小 界面字号 界面文字 字号 放大 缩小 大字 标准"),
@@ -56,7 +56,7 @@ public static class SettingsSearchIndex
 
         // 书伴
         new("companion", "书伴", "模型服务", "支持 DeepSeek、OpenAI、Claude、Gemini、OpenRouter、Ollama 等 18 家", "ai llm companion deepseek openai claude gemini ollama 书伴 模型 密钥"),
-        new("companion", "书伴", "全局 Prompt", "自动附在每次书伴对话的系统指令后，统一回答风格与约束", "global prompt system prompt instruction persona 全局 提示词 系统提示词 风格 约束"),
+        new("companion", "书伴", "全局提示词", "自动附在每次书伴对话的系统指令后，统一回答风格与约束", "global prompt system prompt instruction persona 全局 提示词 系统提示词 风格 约束"),
         new("companion", "书伴", "划词点「问书伴」", "选择先放入输入框或绑定一条常用提问一键发送", "selection ask companion default prompt 划词 选区 问书伴 默认提问 一键"),
         new("companion", "书伴", "常用提问", "自定义最多 8 条快捷提问、短名称与 / 指令名（正文不限字数）", "prompt quick slash command 常用提问 快捷指令 提问 短名称"),
         new("companion", "书伴", "省费与用量", "轻量任务自动走快速模型并统计 30 天用量", "tier budget token usage 路由 用量 限额 省费"),
@@ -73,7 +73,7 @@ public static class SettingsSearchIndex
 
         // 数据
         new("data", "数据", "生成与导入 .yuyue 快照", "打包备份全部书、笔记与进度，随时迁移新电脑", "snapshot backup restore export csv 快照 备份 恢复 迁移"),
-        new("data", "数据", "最近改过", "查看最近的设置改动并一键改回或还原", "history undo redo 历史 撤销 最近改过"),
+        new("data", "数据", "修改记录", "查看最近的设置修改，支持一键撤销或还原", "history undo redo 历史 撤销 修改记录 最近改过"),
 
         // 关于
         new("about", "关于", "版本、更新和作者", "查看当前版本、更新日志、问题与建议、隐私说明", "about version update changelog feedback privacy 关于 更新 反馈 隐私"),

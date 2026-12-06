@@ -28,7 +28,7 @@ public sealed partial class SettingsView
 
         var openInTabSw = new ToggleSwitch { IsOn = _library.Prefs.OpenBookInTab };
         openInTabSw.Toggled += (_, _) => { _library.Prefs.OpenBookInTab = openInTabSw.IsOn; _library.SavePrefs(); };
-        winExp.AddKeyValueRow("默认在新标签页中打开书籍", "关闭则每次新开独立窗口（也随时支持拖拽标签撕出独立窗口）", openInTabSw);
+        winExp.AddKeyValueRow("默认在新标签页中打开书籍", "关闭则每次在独立窗口打开（也随时支持拖拽标签移至独立窗口）", openInTabSw);
 
         var restoreTabsSw = new ToggleSwitch { IsOn = _library.Prefs.RestoreLastTabs };
         restoreTabsSw.Toggled += (_, _) => { _library.Prefs.RestoreLastTabs = restoreTabsSw.IsOn; _library.SavePrefs(); };
@@ -152,7 +152,7 @@ public sealed partial class SettingsView
         };
         PageBodyStack.Children.Add(new FluentSettingsCard(
             "登录 Windows 时静默启动",
-            "开机后自动在系统托盘后台运行并保持同步与监视目录",
+            "开机后自动在系统托盘后台运行，并保持同步与文件夹自动导入",
             "laptop",
             autoStartSw,
             dark: dark));
@@ -192,7 +192,7 @@ public sealed partial class SettingsView
         var watchBtn = new Button
         {
             Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
-            Content = !hasWatchedFolder ? L10n.T("选一个文件夹") : Path.GetFileName(_library.Prefs.WatchedFolder),
+            Content = !hasWatchedFolder ? L10n.T("选择文件夹") : Path.GetFileName(_library.Prefs.WatchedFolder),
         };
         watchBtn.Click += async (_, _) =>
         {
@@ -211,7 +211,7 @@ public sealed partial class SettingsView
             var clearWatchBtn = new Button
             {
                 Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                Content = L10n.T("停止监听"),
+                Content = L10n.T("停止自动导入"),
                 Foreground = ThemeHelper.Brush(p.Danger),
             };
             clearWatchBtn.Click += (_, _) =>
@@ -224,7 +224,7 @@ public sealed partial class SettingsView
             watchActs.Children.Add(clearWatchBtn);
         }
         PageBodyStack.Children.Add(new FluentSettingsCard(
-            "监听一个文件夹",
+            "自动导入文件夹",
             !hasWatchedFolder ? "放进这个文件夹的书，下次打开语阅时自动导入" : _library.Prefs.WatchedFolder,
             "folder-plus",
             watchActs,
@@ -283,8 +283,8 @@ public sealed partial class SettingsView
             App.CurrentApp.BroadcastAppearanceChanged();
         };
         PageBodyStack.Children.Add(new FluentSettingsCard(
-            "Warm Mica 暖云母外壳材质",
-            "在标题栏与左侧导航栏叠加 Windows 11 原生暖调云母质感",
+            "窗口云母质感",
+            "在标题栏与左侧导航栏叠加 Windows 11 暖调云母半透明效果",
             "circles-venn",
             micaSw,
             dark: dark));

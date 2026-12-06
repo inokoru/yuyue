@@ -380,7 +380,7 @@ struct PhoneNotes: View {
 
     private var picker: some View {
         HStack(spacing: 10) {
-            Picker("看什么", selection: $kind) {
+            Picker("筛选", selection: $kind) {
                 Text("全部").tag(Kind.all)
                 Text("仅划线").tag(Kind.plain)
                 Text("想法").tag(Kind.thoughts)
@@ -388,7 +388,7 @@ struct PhoneNotes: View {
             }
             .pickerStyle(.segmented)
             // 生词 too: by the day they were looked up, or by book.
-            Picker("排法", selection: $byBook) {
+            Picker("排序", selection: $byBook) {
                 Text("按时间").tag(false)
                 Text("按书").tag(true)
             }
@@ -1216,7 +1216,7 @@ struct NoteRow<Footer: View>: View {
 
     @ViewBuilder
     private var noteMenuItems: some View {
-        Button("回到书里这一页", systemImage: "book") { act(.open) }
+        Button("跳转至原书页面", systemImage: "book") { act(.open) }
         if let onStartSelect {
             Button("多选…", systemImage: "checkmark.circle") { onStartSelect() }
         }
@@ -1510,7 +1510,7 @@ struct PhoneDeckCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("今天回顾").font(.yy(size: 15, weight: .bold)).foregroundStyle(YYColor.t1)
-                Text(review.items.isEmpty ? String(localized: "看完了") : String(localized: "\(review.items.count) 条 · 约 \(review.minutes) 分钟"))
+                Text(review.items.isEmpty ? String(localized: "已完成") : String(localized: "\(review.items.count) 条 · 约 \(review.minutes) 分钟"))
                     .font(.yy(size: 12)).monospacedDigit().foregroundStyle(YYColor.t3)
             }
             if let first = review.items.first {
@@ -1534,7 +1534,7 @@ struct PhoneDeckCard: View {
                     .buttonStyle(YYPillChrome(role: .primary))
                 }
             } else {
-                Text("今天的 \(review.doneToday) 条看完了。留下的以后还会再出现。")
+                Text("今日 \(review.doneToday) 条回顾已完成，保留的条目之后会继续安排回顾。")
                     .font(.yy(size: 13)).foregroundStyle(YYColor.t2)
             }
         }
@@ -1724,7 +1724,7 @@ struct PhoneWords: View {
                     Section {
                         // 导出 beside 在学 / 掌握了: the page's bar is gone, its title is the page's own.
                         HStack(spacing: 10) {
-                            Picker("哪些词", selection: $showKnown) {
+                            Picker("词汇状态", selection: $showKnown) {
                                 Text("在学 \(learning.count)").tag(false)
                                 Text("已掌握 \(known.count)").tag(true)
                             }
@@ -1849,7 +1849,7 @@ struct PhoneWords: View {
             .tint(YYColor.swipeDanger)
         }
         .contextMenu {
-            Button("回到书里这一句", systemImage: "book") { open(w) }
+            Button("跳转至原书句子", systemImage: "book") { open(w) }
                 .disabled(!library.books.contains { $0.id == w.book && $0.available })
             Button("读一遍", systemImage: "speaker.wave.2") { say(w) }
             Button(w.known ? String(localized: "再学一遍") : String(localized: "已掌握"), systemImage: w.known ? "arrow.uturn.backward" : "checkmark") { setKnown(w, !w.known) }

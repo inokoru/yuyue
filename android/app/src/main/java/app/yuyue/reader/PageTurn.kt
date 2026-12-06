@@ -264,7 +264,7 @@ class CustomSoundException(val kind: Kind) : Exception(kind.name) {
     enum class Kind { UNREADABLE, SILENT_OR_EMPTY, TOO_SHORT, SAVE_FAILED }
 
     fun localizedMessageText(): String = when (kind) {
-        Kind.UNREADABLE -> t("这段音频读不出来，换一个试试")
+        Kind.UNREADABLE -> t("无法解析该音频文件，请更换其他音频重试")
         Kind.SILENT_OR_EMPTY -> t("没有检测到明显声音，再试一次")
         Kind.TOO_SHORT -> t("声音太短了，换一段试试")
         Kind.SAVE_FAILED -> t("保存自定义音效失败，请重试")
@@ -1693,7 +1693,7 @@ private fun CustomPageTurnSoundSheet(
                 pageFlipping = false
                 flipAndAudition(processed, animatePage = false)
             }.onFailure { e ->
-                errorMsg = (e as? CustomSoundException)?.localizedMessageText() ?: t("这段音频读不出来，换一个试试")
+                errorMsg = (e as? CustomSoundException)?.localizedMessageText() ?: t("无法解析该音频文件，请更换其他音频重试")
             }
         }
     }
@@ -2096,7 +2096,7 @@ private fun CustomPageTurnDraftContent(
         Text(t("音效名"), fontSize = 12.5.sp, color = YY.c.t3)
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (draftName.isEmpty()) {
-                Text(t("给音效起个名字"), fontSize = 14.sp, color = YY.c.t3)
+                Text(t("输入音效名称"), fontSize = 14.sp, color = YY.c.t3)
             }
             BasicTextField(
                 value = draftName,

@@ -247,7 +247,7 @@ struct SelectionCard: View {
                     model.readFromSelection()
                 }
                 if Self.touch, current == nil, model.contextLine != nil {
-                    action(String(localized: "谁说的"), "person.crop.circle") { model.pickSpeakerFromMenu() }
+                    action(String(localized: "说话人"), "person.crop.circle") { model.pickSpeakerFromMenu() }
                 }
                 if current == nil, let sel = model.selection, model.canPin {
                     action(String(localized: "对准"), "scope") { model.pinHere(section: sel.section, sentence: sel.start.s) }
@@ -1884,7 +1884,7 @@ struct PhoneThoughtSheet: View {
                             .contentShape(Circle().inset(by: -6))
                     }
                     .buttonStyle(YYPressStyle(scale: 0.94))
-                    .accessibilityLabel("关上")
+                    .accessibilityLabel("关闭")
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -1995,7 +1995,7 @@ struct PhoneThoughtSheet: View {
                         .buttonStyle(.plain)
                     }
                     if mark.note != nil {
-                        Button("删掉想法", role: .destructive) { confirming = YYConfirm(title: String(localized: "删掉这条想法？"), message: String(localized: "划线还在，只删写下的想法。"), button: String(localized: "删掉")) { save(nil) } }
+                        Button("删除想法", role: .destructive) { confirming = YYConfirm(title: String(localized: "删除这条想法？"), message: String(localized: "划线还在，只删写下的想法。"), button: String(localized: "删除")) { save(nil) } }
                             .font(YYUI.font(12, .medium))
                             .foregroundStyle(YYColor.danger)
                             .buttonStyle(.plain)

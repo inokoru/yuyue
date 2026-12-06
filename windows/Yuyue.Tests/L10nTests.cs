@@ -56,6 +56,16 @@ public sealed class L10nTests : IDisposable
     [InlineData("没有匹配的笔记", "No matching notes")]
     [InlineData("录音里没念这里，朗读补上", "Narrator skipped this passage — reading aloud with TTS")]
     [InlineData("重新录一段", "Re-record Sample")]
+    [InlineData("自定义排序", "Custom Order")]
+    [InlineData("书籍数量", "Book Count")]
+    [InlineData("自动导入文件夹", "Auto-Import Folder")]
+    [InlineData("全局提示词", "Global Prompt")]
+    [InlineData("不再回顾", "Skip Review")]
+    [InlineData("继续回顾", "Keep Reviewing")]
+    [InlineData("窗口云母质感", "Window Mica Material")]
+    [InlineData("生成一期", "New Episode")]
+    [InlineData("移至独立窗口", "Move to New Window")]
+    [InlineData("悬停试听 · 点击切换", "Hover to preview · Click to choose")]
     public void Translate_StaticKeys_MatchExpectedEnglish(string zh, string expectedEn)
     {
         L10n.IsEnglish = true;
@@ -87,6 +97,7 @@ public sealed class L10nTests : IDisposable
     [InlineData("WebDAV · 待同步", "WebDAV · Pending sync")]
     [InlineData("3 台设备", "3 devices")]
     [InlineData("留下 8 条", "Kept 8")]
+    [InlineData("保留回顾 8 条", "Kept 8")]
     [InlineData("正在导入 2 / 5…", "Importing 2 / 5…")]
     [InlineData("松开即可导入这 4 个文件", "Drop to import 4 files")]
     [InlineData("读了 12 天", "Read 12 days")]
@@ -95,6 +106,11 @@ public sealed class L10nTests : IDisposable
     [InlineData("取消下载 (65%)", "Cancel (65%)")]
     [InlineData("已下 4 / 12 集", "Downloaded 4 / 12")]
     [InlineData("第 3 集还在下，下好就接着放", "Downloading Ep. 3 — playback will resume automatically")]
+    [InlineData("正在下载第 3 集，完成后自动继续播放", "Downloading Ep. 3 — playback will resume automatically")]
+    [InlineData("本书有 4 句录音跳过", "Narrator skipped 4 sentences")]
+    [InlineData("全部 12 章已就绪", "All 12 chapters ready")]
+    [InlineData("先听已就绪的 5 章", "Listen to 5 ready chapters")]
+    [InlineData("已有 5 章可听", "5 chapters ready")]
     [InlineData("2026年11月25日", "Nov 25, 2026")]
     [InlineData("星期三", "Wednesday")]
     [InlineData("星期六", "Saturday")]
@@ -137,5 +153,11 @@ public sealed class L10nTests : IDisposable
         Assert.Equal("第 2 頁 · 這一頁", L10n.T("第 2 页 · 这一页"));
         Assert.Equal("45% · 本章還剩 12 分鐘", L10n.T("45% · 本章还剩 12 分钟"));
         Assert.Equal("發現《简体原书名》電子書", L10n.T("发现《简体原书名》电子书"));
+        Assert.Equal("自訂排序", L10n.T("自定义排序"));
+        Assert.Equal("自動匯入資料夾", L10n.T("自动导入文件夹"));
+        Assert.Equal("視窗雲母質感", L10n.T("窗口云母质感"));
+        Assert.Equal("保留回顧 8 條", L10n.T("保留回顾 8 条"));
+        Assert.Equal("正在下載第 3 集，完成後自動繼續播放", L10n.T("正在下载第 3 集，完成后自动继续播放"));
+        Assert.Equal("全部 12 章已就緒", L10n.T("全部 12 章已就绪"));
     }
 }

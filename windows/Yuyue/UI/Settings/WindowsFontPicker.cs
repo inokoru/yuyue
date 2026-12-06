@@ -528,7 +528,7 @@ internal static class WindowsFontPicker
                 UseSystemFocusVisuals = false,
                 Visibility = Visibility.Collapsed,
             };
-            ToolTipService.SetToolTip(cancelBadgeBtn, L10n.T("停下"));
+            ToolTipService.SetToolTip(cancelBadgeBtn, L10n.T("停止"));
             cancelBadgeBtn.Click += (_, _) => library.Fonts.CancelDownload(faceId);
             dlBadgeHost.Children.Add(pctBadge);
             dlBadgeHost.Children.Add(cancelBadgeBtn);
@@ -630,7 +630,7 @@ internal static class WindowsFontPicker
             var menu = new MenuFlyout();
             if (onRemove is not null)
             {
-                var rmItem = new MenuFlyoutItem { Text = L10n.T("从格子里拿掉") };
+                var rmItem = new MenuFlyoutItem { Text = L10n.T("从列表中移除") };
                 rmItem.Click += (_, _) => onRemove();
                 menu.Items.Add(rmItem);
             }
@@ -1083,7 +1083,7 @@ internal static class WindowsFontPicker
 
             var hintLine = UiTypography.PreserveFont(new TextBlock
             {
-                Text = L10n.T("点上面这段字可以改成你想看的；换字体时它跟着走"),
+                Text = L10n.T("点击上方文字可自定义预览内容，切换字体时将实时更新"),
                 FontSize = 10.5,
                 Foreground = ThemeHelper.Brush(paperInk2),
                 Opacity = 0.78,
@@ -1297,7 +1297,7 @@ internal static class WindowsFontPicker
                     {
                         statusEl = new TextBlock
                         {
-                            Text = L10n.T("没下完"),
+                            Text = L10n.T("下载未完成"),
                             FontSize = 10.5,
                             Foreground = ThemeHelper.Brush(p.Danger),
                             VerticalAlignment = VerticalAlignment.Center,
@@ -1400,7 +1400,7 @@ internal static class WindowsFontPicker
             if (activeGroup == FontGroup.All && string.IsNullOrEmpty(q))
             {
                 AddSection("可以下载", library.Fonts.Catalog.Select(pk => pk.Id));
-                AddSection("你添加的", library.Fonts.GetCustomFontFiles().Select(fn => $"file:{fn}"));
+                AddSection("手动导入", library.Fonts.GetCustomFontFiles().Select(fn => $"file:{fn}"));
                 AddSection("这台电脑", localFaces);
                 AddSection("自带", FontShelfService.BuiltInIds);
             }

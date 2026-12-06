@@ -459,7 +459,7 @@ struct PodcastReaderView: View {
             }
             showToast(
                 listenOnly
-                    ? String(localized: "已开启盲听 · 悬停或轻点句子可偷看")
+                    ? String(localized: "已开启盲听模式 · 悬停或轻点句子可查看原文")
                     : String(localized: "已退出盲听")
             )
         }

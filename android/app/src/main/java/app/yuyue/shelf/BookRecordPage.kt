@@ -171,13 +171,13 @@ private fun Record(library: Library, book: BookSummary, pick: () -> Unit, delete
                 RecordTab.Podcast -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            if (mentions.isEmpty()) t("可以把这本书已读的部分酿成一期防剧透导读或圆桌。")
+                            if (mentions.isEmpty()) t("可将本书已读内容生成一期防剧透导读或圆桌对谈。")
                             else t("提到这本书的播客与书房电台"),
                             fontSize = 12.5.sp,
                             color = YY.c.t2,
                             modifier = Modifier.weight(1f),
                         )
-                        app.yuyue.podcast.PodcastPaperPill(t("+ 酿一期"), accent = true, height = 26.dp) {
+                        app.yuyue.podcast.PodcastPaperPill(t("+ 生成一期"), accent = true, height = 26.dp) {
                             brewingStudio = true
                         }
                     }
@@ -358,7 +358,7 @@ private fun Tags(library: Library, book: BookSummary) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (tag in book.tags) {
             Box(Modifier.height(26.dp).clip(RoundedCornerShape(7.dp)).background(YY.c.pill).border(0.5.dp, YY.c.pillLine, RoundedCornerShape(7.dp))
-                .clickable(onClickLabel = t("点一下拿掉")) { library.setTag(book, tag, false) }.padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
+                .clickable(onClickLabel = t("点击移除")) { library.setTag(book, tag, false) }.padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
                 Text(tag, fontSize = 12.sp, color = YY.c.t1)
             }
         }
@@ -409,7 +409,7 @@ private fun Notes(library: Library, book: BookSummary, marks: List<Mark>, open: 
 
 /** 记录: what happened to this book, newest first. */
 private fun log(library: Library, book: BookSummary, marks: List<Mark>, current: ChapterRow?): List<Triple<Long, String, String>> {
-    val out = mutableListOf(Triple(book.addedAt, t("加进来"), ""))
+    val out = mutableListOf(Triple(book.addedAt, t("加入书架"), ""))
     book.startedAt?.let { out += Triple(it, t("开始读"), "") }
     val p = if (book.record) null else runCatching { library.core.latestProgress(book.id) }.getOrNull()
     if (p != null && current != null) out += Triple(p.at, t("读到 "), t("第 %lld 章", current.number) + " · " + current.title)

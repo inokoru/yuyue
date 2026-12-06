@@ -138,7 +138,7 @@ public static class WindowsTranscriber
     {
         string wavPath = await Aligner.EnsurePcm16kWavAsync(audioPath, scratchDir, fileIndex, ct);
         if (!Aligner.TryReadWavInfo(wavPath, out var info) || info.SampleCount <= 0)
-            throw new InvalidOperationException("无法解码音频文件为 16 kHz WAV。");
+            throw new InvalidOperationException("无法解析该音频文件，请尝试常见音频格式（如 MP3 / M4B）。");
 
         double actualDur = Math.Max(durationSec, info.SampleCount / (double)Aligner.SampleRate);
         if (SenseVoiceListener.IsInstalled(library.DataDir))
@@ -416,7 +416,7 @@ public static class WindowsTranscriber
                 var ctxType = Type.GetTypeFromProgID("SAPI.SpInProcRecoContext");
                 var streamType = Type.GetTypeFromProgID("SAPI.SpFileStream");
                 if (ctxType is null || streamType is null)
-                    throw new InvalidOperationException("当前系统未安装 Windows 离线语音识别组件（SAPI 5），也未配置 Whisper API。");
+                    throw new InvalidOperationException("当前系统未安装离线语音识别组件，也未配置语音转写服务。");
 
                 dynamic recoContext = Activator.CreateInstance(ctxType)!;
                 dynamic recognizer = recoContext.Recognizer;
@@ -434,7 +434,7 @@ public static class WindowsTranscriber
                 Guid iidEv = IidSpEventSource;
                 int qiHr = Marshal.QueryInterface(pUnkContext, ref iidEv, out pEventSource);
                 if (qiHr < 0 || pEventSource == IntPtr.Zero)
-                    throw new InvalidOperationException("无法绑定 SAPI 5 离线事件源（ISpEventSource）。");
+                    throw new InvalidOperationException("系统离线语音识别组件初始化失败。");
 
                 ConfigureSpEventSource(pEventSource);
 

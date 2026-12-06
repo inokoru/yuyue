@@ -161,7 +161,7 @@ private struct AudiobookPair: View {
                     places
                 }
                 YYGroup {
-                    YYRow(title: String(localized: "以后同名的书都这样配")) { YYSwitch(isOn: $autoPair, label: String(localized: "以后同名的书都这样配")) }
+                    YYRow(title: String(localized: "以后自动配对同名书籍")) { YYSwitch(isOn: $autoPair, label: String(localized: "以后自动配对同名书籍")) }
                 }
                 VStack(spacing: YYUI.s(4)) {
                     Button("开始合成", action: start)
@@ -174,7 +174,7 @@ private struct AudiobookPair: View {
                 VStack(spacing: YYUI.s(4)) {
                     Button("从书架上选一本") { picking = true }
                         .buttonStyle(YYButtonStyle(kind: .main, size: .large, wide: true))
-                    Button("不导入了") { library.audiobooks.dismiss() }
+                    Button("取消导入") { library.audiobooks.dismiss() }
                         .buttonStyle(TextButtonStyle())
                 }
             }
@@ -531,11 +531,11 @@ private struct AudiobookPage: View {
                         YYGroup {
                             step(String(localized: "读取章节"), p.downloaded.map { String(localized: "下载对齐模型 \(Int($0 * 100))%") } ?? String(localized: "\(states.count) 章 · \(Audiobook.length(audiobook.total))"), p.step.rawValue > Job.Step.reading.rawValue ? .done : .now)
                             step(String(localized: "找出每集念的是哪一段"), transcribeValue(p), p.step.rawValue > Job.Step.transcribing.rawValue && p.heard >= audiobook.total - 1 ? .done : p.step.rawValue >= Job.Step.transcribing.rawValue && p.step != .done && p.step != .checking ? .now : p.step.rawValue > Job.Step.transcribing.rawValue ? .done : .todo)
-                            step(String(localized: "逐句对齐"), p.step == .done || p.step == .checking ? String(localized: "\(states.count) 章") : ready > 0 ? String(localized: "第 \(min(ready + 1, states.count)) / \(states.count) 章") : String(localized: "一集一集来"),
+                            step(String(localized: "逐句对齐"), p.step == .done || p.step == .checking ? String(localized: "\(states.count) 章") : ready > 0 ? String(localized: "第 \(min(ready + 1, states.count)) / \(states.count) 章") : String(localized: "逐集处理"),
                                  p.step.rawValue >= Job.Step.checking.rawValue ? .done : ready > 0 ? .now : .todo)
                             step(String(localized: "检查"), String(localized: "最后一步"), p.step == .done ? .done : p.step == .checking ? .now : .todo)
                         }
-                        YYLabel(String(localized: "\(states.count) 章"), String(localized: "\(ready) 章已经能听"))
+                        YYLabel(String(localized: "\(states.count) 章"), String(localized: "已有 \(ready) 章可听"))
                         grid(states)
                             .animation(YYMotion.quick, value: states)
                         if let problem = p.problem {
@@ -558,7 +558,7 @@ private struct AudiobookPage: View {
         }
         .overlay(alignment: .bottom) {
             if p.running {
-                foot(ready == 0 ? String(localized: "对好一章就能先听") : String(localized: "先听对好的 \(ready) 章"), icon: "headphones", action: listen)
+                foot(ready == 0 ? String(localized: "对好一章就能先听") : String(localized: "先听已就绪的 \(ready) 章"), icon: "headphones", action: listen)
                     .disabled(ready == 0)
             } else {
                 foot(p.problem == nil ? String(localized: "接着合成") : String(localized: "再试一次"), icon: "arrow.clockwise", action: resume)
@@ -648,9 +648,9 @@ private struct AudiobookPage: View {
                 }
             }
             HStack(spacing: YYUI.s(12)) {
-                legend(.done, String(localized: "对好了"))
-                legend(.now, String(localized: "正在对"))
-                legend(.todo, String(localized: "还没到"))
+                legend(.done, String(localized: "已对齐"))
+                legend(.now, String(localized: "对齐中"))
+                legend(.todo, String(localized: "等待中"))
             }
             .padding(.top, YYUI.s(10))
         }
@@ -695,7 +695,7 @@ private struct AudiobookPage: View {
         let missing = t.sentences.count { $0.start < 0 && $0.heard < 1 }
         let took = audiobook.took.map { $0 < 60 ? String(localized: "用了不到 1 分钟") : String(localized: "用了 \(Int($0 / 60)) 分钟") }
         return VStack(spacing: 0) {
-            nav(icon: "xmark", title: String(localized: "合成好了"), subtitle: [book?.title ?? audiobook.title, took].compactMap(\.self).joined(separator: " · "), running: false)
+            nav(icon: "xmark", title: String(localized: "合成完成"), subtitle: [book?.title ?? audiobook.title, took].compactMap(\.self).joined(separator: " · "), running: false)
             ScrollView {
                 VStack(spacing: 0) {
                     VStack(spacing: 0) {
@@ -713,7 +713,7 @@ private struct AudiobookPage: View {
                                 .overlay(Circle().stroke(YYColor.bg, lineWidth: 2.5))
                                 .offset(x: YYUI.s(8), y: YYUI.s(6))
                         }
-                        Text("\(t.sections.count) 章都准备好了")
+                        Text("全部 \(t.sections.count) 章已就绪")
                             .font(YYUI.font(17, .bold))
                             .lineSpacing(YYUI.s(17) * 0.45)
                             .multilineTextAlignment(.center)
@@ -747,8 +747,8 @@ private struct AudiobookPage: View {
 
     private func introCard(_ duration: Double) -> some View {
         let title = duration < 60
-            ? String(localized: "片头多出 \(Int(duration)) 秒")
-            : String(localized: "片头多出 \(Int(duration / 60)) 分钟")
+            ? String(localized: "检测到 \(Int(duration)) 秒片头音频")
+            : String(localized: "检测到 \(Int(duration / 60)) 分钟片头音频")
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: YYUI.s(7)) {
                 Circle().fill(YYColor.warn).frame(width: 6, height: 6)
@@ -784,7 +784,7 @@ private struct AudiobookPage: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: YYUI.s(7)) {
                 Circle().fill(YYColor.ok).frame(width: 6, height: 6)
-                Text("录音里跳过了 \(count) 句").font(YYUI.font(12, .semibold)).foregroundStyle(YYColor.t1).lineLimit(1)
+                Text("录音略过了 \(count) 句").font(YYUI.font(12, .semibold)).foregroundStyle(YYColor.t1).lineLimit(1)
                 Spacer(minLength: 6)
                 Label("已用朗读补上", systemImage: "checkmark")
                     .font(YYUI.font(10, .semibold))
@@ -838,8 +838,8 @@ private struct AudiobookPage: View {
                 } else if audiobook.made != nil, book != nil {
                     Button("重新合成", systemImage: "arrow.clockwise", action: resume)
                 }
-                Button("删掉这本有声书…", systemImage: "trash", role: .destructive) {
-                    confirming = YYConfirm(title: String(localized: "删掉这本有声书？"), message: String(localized: "合成好的音频会删掉，要听得重新合成。书和笔记不受影响。"), button: String(localized: "删掉")) { books.remove(audiobook); books.dismiss() }
+                Button("删除此有声书…", systemImage: "trash", role: .destructive) {
+                    confirming = YYConfirm(title: String(localized: "删除此有声书？"), message: String(localized: "已合成的有声书音频将被删除，书架上的书籍与笔记不受影响。"), button: String(localized: "删除")) { books.remove(audiobook); books.dismiss() }
                 }
             } label: {
                 RoundIcon(icon: "ellipsis")

@@ -75,7 +75,7 @@ struct MacUpdateDialog: View {
             Text("已是最新版本").font(YYUI.serif(YYUI.s(22), .semibold))
             Text("正在用 \(center.currentLabel)。\n\(center.lastSuccess.map { String(localized: "\(UpdateWhen.phrase($0)) 检查过。") } ?? "")")
                 .font(YYUI.font(12.5)).foregroundStyle(YYColor.t2).multilineTextAlignment(.center).padding(.top, 8)
-            UpdateButton(title: String(localized: "好"), kind: .main) { center.dialog = .none }
+            UpdateButton(title: String(localized: "确定"), kind: .main) { center.dialog = .none }
                 .padding(.top, 16)
         }
         .frame(maxWidth: .infinity)
@@ -555,7 +555,7 @@ struct MacUpdateSettings: View {
         switch kind {
         case .changelog:
             AboutPaperSheet(title: String(localized: "更新日志"),
-                            subtitle: String(localized: "每一版改了什么"),
+                            subtitle: String(localized: "查看各版本更新内容"),
                             close: { activeSheet = nil }) {
                 ChangelogSheetContent(releases: releases, offer: center.offer, tint: tint, releasesURL: Self.releasesURL)
             }

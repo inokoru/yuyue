@@ -553,7 +553,7 @@ public static class QuickSearchDialog
             {
                 resultsPanel.Children.Add(new TextBlock
                 {
-                    Text = L10n.T("书里和笔记里都没找到。按 Ctrl+↵ 问书伴试试"),
+                    Text = L10n.T("书籍和笔记中未找到相关内容，按 Ctrl+↵ 可向书伴提问"),
                     FontSize = 12,
                     Foreground = ThemeHelper.Brush(p.T3),
                     HorizontalAlignment = HorizontalAlignment.Center,

@@ -717,7 +717,7 @@ struct MacNotesView: View {
             if !selecting { open(n, mark) }
         }
         .contextMenu {
-            Button("回到书里这一页") { open(n, mark) }
+            Button("跳转至原书页面") { open(n, mark) }
             Button("多选…") { toggleSelection(key) }
             Button(mark.note == nil ? String(localized: "写想法…") : String(localized: "改想法…")) {
                 writing = EditingMark(id: "\(n.book.id)/\(mark.id)", bookID: n.book.id, mark: mark)

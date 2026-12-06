@@ -139,7 +139,7 @@ fun DeckCard(review: Review, library: Library, start: () -> Unit) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(t("今天回顾"), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = YY.c.t1)
-                Text(if (review.items.isEmpty()) t("看完了") else t("%lld 条 · 约 %lld 分钟", review.items.size, review.minutes), fontSize = 12.sp, color = YY.c.t3, style = YY.tnum)
+                Text(if (review.items.isEmpty()) t("已完成") else t("%lld 条 · 约 %lld 分钟", review.items.size, review.minutes), fontSize = 12.sp, color = YY.c.t3, style = YY.tnum)
             }
             val first = review.items.firstOrNull()
             if (first != null) {
@@ -152,7 +152,7 @@ fun DeckCard(review: Review, library: Library, start: () -> Unit) {
                     }
                 }
             } else {
-                Text(t("今天的 %u 条看完了。留下的以后还会再出现。", review.doneToday), fontSize = 13.sp, color = YY.c.t2, style = YY.tnum)
+                Text(t("今日 %u 条回顾已完成，保留的条目之后会继续安排回顾。", review.doneToday), fontSize = 13.sp, color = YY.c.t2, style = YY.tnum)
             }
         }
     }
@@ -188,8 +188,8 @@ fun ReviewSheet(review: Review, library: Library, open: (ReviewItem) -> Unit, on
             Spacer(Modifier.height(28.dp))
             if (review.current != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Pill(t("不要了"), Icons.close, false, Modifier.weight(1f)) { review.choose(false) }
-                    Pill(t("留下"), Icons.check, true, Modifier.weight(1f)) { review.choose(true) }
+                    Pill(t("不再回顾"), Icons.close, false, Modifier.weight(1f)) { review.choose(false) }
+                    Pill(t("继续回顾"), Icons.check, true, Modifier.weight(1f)) { review.choose(true) }
                 }
             } else {
                 Pill(t("完成"), null, true, Modifier.fillMaxWidth(), dismiss)
@@ -265,9 +265,9 @@ private fun Summary(review: Review, library: Library, only: (BookSummary) -> Uni
     val dropped = review.items.size - kept
     var picking by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(start = 22.dp, end = 22.dp, top = 24.dp, bottom = 18.dp)) {
-        Text(if (review.book == null) t("今天的 %lld 条看完了", review.items.size) else t("这本书的 %lld 条看完了", review.items.size),
+        Text(if (review.book == null) t("今日 %lld 条回顾已完成", review.items.size) else t("本书 %lld 条回顾已完成", review.items.size),
             fontFamily = YY.serif, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, letterSpacing = 0.4.sp, color = YY.c.t1, style = YY.tnum)
-        Text(t("留下 %lld 条", kept) + if (dropped > 0) t(" · 不要了 %lld 条", dropped) else "", fontSize = 11.5.sp, color = YY.c.t2, style = YY.tnum, modifier = Modifier.padding(top = 6.dp))
+        Text(t("保留回顾 %lld 条", kept) + if (dropped > 0) t(" · 不再回顾 %lld 条", dropped) else "", fontSize = 11.5.sp, color = YY.c.t2, style = YY.tnum, modifier = Modifier.padding(top = 6.dp))
         Column(Modifier.padding(top = 18.dp)) {
             review.items.forEachIndexed { i, item ->
                 if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(YY.c.line))
@@ -277,11 +277,11 @@ private fun Summary(review: Review, library: Library, only: (BookSummary) -> Uni
                     if (book != null) BookCover(book, Modifier.width(14.dp).alpha(if (keep) 1f else 0.45f))
                     Text(item.mark.text, fontFamily = YY.serif, fontSize = 12.5.sp, color = if (keep) YY.c.t1 else YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     if (keep) Icon(Icons.check, null, tint = YY.c.t2, modifier = Modifier.size(13.dp))
-                    else Text(t("不要了"), fontSize = 10.5.sp, color = YY.c.t3)
+                    else Text(t("不再回顾"), fontSize = 10.5.sp, color = YY.c.t3)
                 }
             }
         }
-        Text(t("留下的以后还会再出现。不要了的只是不再回顾，笔记还在；点一条可以改主意。"), fontSize = 11.sp, lineHeight = 17.sp, color = YY.c.t3, modifier = Modifier.padding(top = 14.dp))
+        Text(t("选择「继续回顾」的条目之后还会出现；「不再回顾」仅移出回顾计划，原笔记不会删除，点击条目可随时更改。"), fontSize = 11.sp, lineHeight = 17.sp, color = YY.c.t3, modifier = Modifier.padding(top = 14.dp))
         Spacer(Modifier.weight(1f).height(12.dp))
         Box(Modifier.fillMaxWidth().height(1.dp).background(YY.c.line))
         Box {

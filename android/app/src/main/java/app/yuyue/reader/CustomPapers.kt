@@ -538,7 +538,7 @@ fun PaperRow(model: ReaderModel, edit: (CustomPaper) -> Unit) {
                         DropdownMenu(menu, { menu = false }, containerColor = YY.c.card) {
                             DropdownMenuItem({ Text(t("调整颜色")) }, { menu = false; edit(mine) })
                             DropdownMenuItem({ Text(t("重命名")) }, { menu = false; renaming = mine })
-                            DropdownMenuItem({ Text(t("复制一张")) }, { menu = false; model.duplicatePaper(mine) })
+                            DropdownMenuItem({ Text(t("复制纸张")) }, { menu = false; model.duplicatePaper(mine) })
                             DropdownMenuItem({ Text(t("删除"), color = YY.c.danger) }, {
                                 menu = false
                                 asking = app.yuyue.me.Confirm(t("删除“%@”？", mine.name), t("正在使用这张纸的书将恢复为相近的预设纸色。"), t("删除")) { model.deletePaper(mine) }
@@ -549,7 +549,7 @@ fun PaperRow(model: ReaderModel, edit: (CustomPaper) -> Unit) {
             }
             Box(Modifier.padding(start = 6.dp).width(0.5.dp).height(44.dp).background(YY.c.line))
             Column(
-                Modifier.padding(start = 6.dp).width(52.dp).clickable(enabled = !einkOn) { edit(model.newPaper()) }.semantics { contentDescription = t("自己调一张纸") },
+                Modifier.padding(start = 6.dp).width(52.dp).clickable(enabled = !einkOn) { edit(model.newPaper()) }.semantics { contentDescription = t("自定义纸张") },
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Box(Modifier.fillMaxWidth().height(44.dp).background(YY.c.inset, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
@@ -566,7 +566,7 @@ fun PaperRow(model: ReaderModel, edit: (CustomPaper) -> Unit) {
             containerColor = YY.c.card,
             title = { Text(t("重命名"), color = YY.c.t1) },
             text = { OutlinedTextField(name, { name = it.take(20) }, singleLine = true) },
-            confirmButton = { TextButton({ Papers.rename(paper, name); renaming = null }) { Text(t("好"), color = YY.tint.accent) } },
+            confirmButton = { TextButton({ Papers.rename(paper, name); renaming = null }) { Text(t("确定"), color = YY.tint.accent) } },
             dismissButton = { TextButton({ renaming = null }) { Text(t("取消"), color = YY.c.t2) } },
         )
     }
@@ -672,7 +672,7 @@ fun PaperEditor(
             Text(backTitle, fontSize = 13.sp, color = YY.c.t2, maxLines = 1, softWrap = false)
         }
         Text(
-            if (draft.id.isEmpty()) t("调纸") else t("调整“%@”", draft.name),
+            if (draft.id.isEmpty()) t("自定义纸张") else t("调整“%@”", draft.name),
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             color = YY.c.t1,

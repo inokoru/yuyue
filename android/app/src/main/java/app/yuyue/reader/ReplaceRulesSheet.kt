@@ -116,7 +116,7 @@ private fun ReplaceRule.friendlyTitle(presets: List<CommonRule>): String {
     return if (clean.length > 22) clean.take(20) + "…" else clean
 }
 
-private fun ReplaceRule.targetSummary(): String = if (replace.isEmpty()) t("删掉") else replace
+private fun ReplaceRule.targetSummary(): String = if (replace.isEmpty()) t("删除") else replace
 
 /** 替换规则, aligned with ColorRulesSheet: single-sheet directional transitions across
  *  List / Edit / Common presets — never stacking nested ModalBottomSheets — with delete
@@ -535,7 +535,7 @@ private fun ReplaceRuleEditorSubpage(
                     if (first != null) {
                         Text(
                             buildAnnotatedString {
-                                withStyle(SpanStyle(color = YY.c.t3, fontSize = 10.sp)) { append(t("改前") + "  ") }
+                                withStyle(SpanStyle(color = YY.c.t3, fontSize = 10.sp)) { append(t("替换前") + "  ") }
                                 append(first.lead)
                                 withStyle(
                                     SpanStyle(
@@ -553,7 +553,7 @@ private fun ReplaceRuleEditorSubpage(
                         )
                         Text(
                             buildAnnotatedString {
-                                withStyle(SpanStyle(color = YY.c.t3, fontSize = 10.sp)) { append(t("改后") + "  ") }
+                                withStyle(SpanStyle(color = YY.c.t3, fontSize = 10.sp)) { append(t("替换后") + "  ") }
                                 append(first.lead)
                                 withStyle(
                                     SpanStyle(
@@ -583,8 +583,8 @@ private fun ReplaceRuleEditorSubpage(
 
             // 2. Find & Replace
             YYGroup {
-                row { YYField(t("查找"), 50f) { Field(rule.find, t("要换掉的字")) { rule = rule.copy(find = it) } } }
-                row { YYField(t("替换为"), 50f) { Field(rule.replace, t("留空就是删掉")) { rule = rule.copy(replace = it) } } }
+                row { YYField(t("查找"), 50f) { Field(rule.find, t("查找内容")) { rule = rule.copy(find = it) } } }
+                row { YYField(t("替换为"), 50f) { Field(rule.replace, t("留空表示删除匹配内容")) { rule = rule.copy(replace = it) } } }
             }
 
             // 3. Options & Scope
@@ -592,13 +592,13 @@ private fun ReplaceRuleEditorSubpage(
                 row { SwitchRow(t("正则表达式"), rule.regex) { rule = rule.copy(regex = it) } }
                 row {
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(t("改哪里"), style = YY.font(11.5f), color = YY.c.t1, modifier = Modifier.weight(1f))
+                        Text(t("生效范围"), style = YY.font(11.5f), color = YY.c.t1, modifier = Modifier.weight(1f))
                         YYSegments(listOf(false to t("显示和朗读"), true to t("只改朗读")), rule.speechOnly, { rule = rule.copy(speechOnly = it) }, small = true)
                     }
                 }
                 row {
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(t("用于"), style = YY.font(11.5f), color = YY.c.t1, modifier = Modifier.weight(1f))
+                        Text(t("适用书籍"), style = YY.font(11.5f), color = YY.c.t1, modifier = Modifier.weight(1f))
                         YYSegments(listOf(true to t("这本书"), false to t("全部书")), rule.book != null, { rule = rule.copy(book = if (it) bookID else null) }, small = true)
                     }
                 }
@@ -618,7 +618,7 @@ private fun ReplaceRuleEditorSubpage(
             if (!isNew) {
                 var asking by remember { mutableStateOf(false) }
                 Text(
-                    t("删掉"),
+                    t("删除"),
                     style = YY.font(12.5f, FontWeight.Medium),
                     color = YY.c.danger,
                     modifier = Modifier
@@ -628,9 +628,9 @@ private fun ReplaceRuleEditorSubpage(
                 )
                 if (asking) {
                     app.yuyue.me.ConfirmDialog(
-                        t("删掉“%@”？", rule.friendlyTitle(presets)),
-                        t("删掉后书里的文字和朗读都会恢复原样。"),
-                        t("删掉"),
+                        t("删除「%@」？", rule.friendlyTitle(presets)),
+                        t("删除后，正文显示与朗读内容将恢复原样。"),
+                        t("删除"),
                         {
                             asking = false
                             runCatching { core.deleteReplaceRule(rule.id) }

@@ -626,7 +626,7 @@ struct PhoneReaderChrome: View {
             let on = model.bookmarkHere != nil
             return ToolVisual(
                 symbol: on ? "bookmark.fill" : "bookmark",
-                label: on ? String(localized: "拿掉书签") : String(localized: "加书签"),
+                label: on ? String(localized: "取消书签") : String(localized: "加书签"),
                 tint: on ? activeTint : paper.ink
             )
         case .companion:
@@ -1117,7 +1117,7 @@ struct PhoneReaderChrome: View {
             try Data(NotedBook.markdown(noted, title: title).utf8).write(to: url)
             exported = url
         } catch {
-            model.failure = String(localized: "没导出来，再试一次")
+            model.failure = String(localized: "导出失败，请重试")
         }
     }
 }
@@ -1175,7 +1175,7 @@ struct PhoneReaderTopBar<More: View>: View {
                         .animation(YYMotion.quick, value: bookmarked)
                 }
                 .buttonStyle(YYPressStyle(scale: 0.92))
-                .accessibilityLabel(bookmarked ? String(localized: "拿掉书签") : String(localized: "加书签"))
+                .accessibilityLabel(bookmarked ? String(localized: "取消书签") : String(localized: "加书签"))
                 more()
             }
             .padding(.horizontal, 3)

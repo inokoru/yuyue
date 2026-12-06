@@ -239,11 +239,11 @@ private fun Header(model: ReaderModel, chapters: List<TocChapter>, current: Int?
             )
         }
         Box(
-            Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = if (here == null) t("加书签") else t("拿掉书签")) { model.toggleBookmark() },
+            Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = if (here == null) t("加书签") else t("取消书签")) { model.toggleBookmark() },
             contentAlignment = Alignment.Center,
         ) {
             Box(Modifier.size(YY.s(26)).background(if (here != null) YY.tint.accentSoft else YY.c.inset, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(if (here == null) Icons.bookmarkOutline else Icons.bookmark, if (here == null) t("加书签") else t("拿掉书签"), tint = if (here == null) YY.c.t1 else YY.tint.accent, modifier = Modifier.size(YY.s(13)))
+                Icon(if (here == null) Icons.bookmarkOutline else Icons.bookmark, if (here == null) t("加书签") else t("取消书签"), tint = if (here == null) YY.c.t1 else YY.tint.accent, modifier = Modifier.size(YY.s(13)))
             }
         }
         Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = t("关闭"), onClick = dismiss), contentAlignment = Alignment.CenterEnd) {
@@ -392,7 +392,7 @@ private fun Bookmarks(model: ReaderModel, dismiss: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(8)),
             ) {
                 Icon(if (here == null) Icons.bookmarkOutline else Icons.bookmark, null, tint = YY.tint.accent, modifier = Modifier.size(YY.s(14)))
-                Text(if (here == null) t("给这一页加书签") else t("拿掉这一页的书签"), style = YY.font(11.5f, FontWeight.SemiBold), color = YY.tint.accent)
+                Text(if (here == null) t("给这一页加书签") else t("取消本页书签"), style = YY.font(11.5f, FontWeight.SemiBold), color = YY.tint.accent)
             }
         }
         itemsIndexed(model.bookmarks, key = { _, b -> b.id }) { _, b ->
@@ -743,7 +743,7 @@ private fun NoteActions(
                 )
             }
             HorizontalDivider(color = YY.c.line)
-            Text(t("换个样子"), style = YY.font(11f), color = YY.c.t3, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+            Text(t("更改样式"), style = YY.font(11f), color = YY.c.t3, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             for ((style, label) in noteStyles) {
                 DropdownMenuItem(
                     text = { Text(t(label)) },

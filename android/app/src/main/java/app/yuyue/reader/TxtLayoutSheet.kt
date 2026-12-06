@@ -78,7 +78,7 @@ fun TxtLayoutSheet(library: Library, bookID: String, title: String, rebuilt: () 
             YYLabel(t("编码"), l?.let { t("自动识别为 %@", it.detected) })
             YYSegments(listOf<Pair<String?, String>>(null to t("自动"), "UTF-8" to "UTF-8", "GB18030" to "GB18030", "Big5" to "Big5"), encoding, { encoding = it }, modifier = Modifier.fillMaxWidth())
             Column(Modifier.padding(top = 10.dp).fillMaxWidth().background(YY.c.card, RoundedCornerShape(14.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (l == null || l.preview.isEmpty()) Text(if (l?.error == null) t("正在读…") else t("这种编码读不出字"), style = YY.font(11.5f), color = YY.c.t3)
+                if (l == null || l.preview.isEmpty()) Text(if (l?.error == null) t("正在读…") else t("当前编码无法正常解析文字"), style = YY.font(11.5f), color = YY.c.t3)
                 l?.previewTitle?.let { Text(it, style = YY.font(12.5f, FontWeight.SemiBold, YY.serif), color = YY.c.t1) }
                 l?.preview?.take(3)?.forEach { Text("　　" + it, style = YY.font(11.5f, family = YY.serif), color = YY.c.t1, maxLines = 3) }
             }
@@ -92,7 +92,7 @@ fun TxtLayoutSheet(library: Library, bookID: String, title: String, rebuilt: () 
             YYNote(t("每一行从头比对规则，对上的就是一章的标题。自动识别还认得序章、楔子、Chapter 1 这些。"))
             val longIdx = l?.long?.toInt()?.takeIf { it in l.chapters.indices }
             if (longIdx != null) {
-                YYNote(t("第 %lld 章之后有 %@字，可能漏了几章", longIdx + 1, "%,d ".format(l.chapters[longIdx].chars.toInt())), YY.c.warn)
+                YYNote(t("第 %lld 章之后约有 %@字，可能遗漏了分章", longIdx + 1, "%,d ".format(l.chapters[longIdx].chars.toInt())), YY.c.warn)
             } else {
                 l?.doubt?.takeIf { l.unreadable == 0u }?.let { YYNote(it, YY.c.warn) }
             }

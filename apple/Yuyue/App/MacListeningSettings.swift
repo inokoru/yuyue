@@ -477,11 +477,11 @@ extension CloudVoice.Provider {
              URL(string: "https://platform.minimaxi.com/user-center/basic-information/interface-key")!)
         case .openai:
             (String(localized: "获取 OpenAI Key"),
-             String(localized: "platform.openai.com › API keys › 新建，拷下来"),
+             String(localized: "前往 platform.openai.com › API keys 新建并复制密钥"),
              URL(string: "https://platform.openai.com/api-keys")!)
         case .azure:
             (String(localized: "创建 Azure 语音资源"),
-             String(localized: "Azure 门户 › 创建资源 › 语音服务；打开它的“密钥和终结点”，拷“密钥 1”"),
+             String(localized: "前往 Azure 门户 › 创建资源 › 语音服务，在「密钥和终结点」中复制「密钥 1」"),
              URL(string: "https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices")!)
         case .elevenlabs:
             (String(localized: "获取 ElevenLabs Key"),
@@ -493,19 +493,19 @@ extension CloudVoice.Provider {
              URL(string: "https://console.deepgram.com")!)
         case .voicestudio:
             (String(localized: "打开 VoiceStudio 官网"),
-             String(localized: "在本机打开 VoiceStudio 后会自动监听 127.0.0.1:3900，无需填写 Key"),
+             String(localized: "在本机打开 VoiceStudio 后会自动运行在 127.0.0.1:3900，无需填写密钥"),
              URL(string: "https://voicestudio.sh")!)
         case .voicebox:
             (String(localized: "打开 Voicebox 主页"),
-             String(localized: "在本机打开 Voicebox 后会自动监听 127.0.0.1:17493，无需填写 Key"),
+             String(localized: "在本机打开 Voicebox 后会自动运行在 127.0.0.1:17493，无需填写密钥"),
              URL(string: "https://github.com/jamiepine/voicebox")!)
         case .mlxaudio:
             (String(localized: "打开 mlx-audio 主页"),
-             String(localized: "运行 mlx_audio.server 后默认监听 127.0.0.1:8000，无需填写 Key"),
+             String(localized: "运行 mlx_audio.server 后默认使用 127.0.0.1:8000，无需填写密钥"),
              URL(string: "https://github.com/Blaizzy/mlx-audio")!)
         case .speaches:
             (String(localized: "打开 Speaches 官网"),
-             String(localized: "Docker 启动 Speaches 后默认监听 8000 端口，支持本机或局域网连接"),
+             String(localized: "Docker 启动 Speaches 后默认使用 8000 端口，支持本机或局域网连接"),
              URL(string: "https://speaches.ai")!)
         case .local:
             (String(localized: "了解兼容语音接口"),
@@ -518,7 +518,7 @@ extension CloudVoice.Provider {
         #if os(macOS)
         String(localized: "直接点语音条试听选择")
         #else
-        String(localized: "在“声音”里挑")
+        String(localized: "在「声音」列表中选择")
         #endif
     }
 
@@ -604,7 +604,7 @@ extension CloudVoice.Provider {
                 : Self.pickWhere
             return .init(
                 ticks: [
-                    .init(title: String(localized: "连得上 \(endpointHost)")),
+                    .init(title: String(localized: "已连接 \(endpointHost)")),
                     .init(title: String(localized: "Key 有效")),
                     .init(title: String(localized: "找到 \(n) 个音色"), detail: voiceDetail),
                 ],
@@ -633,7 +633,7 @@ extension CloudVoice.Provider {
         let n = try await CloudVoice.refresh(self)
         return .init(
             ticks: [
-                .init(title: String(localized: "连得上 \(endpointHost)")),
+                .init(title: String(localized: "已连接 \(endpointHost)")),
                 .init(title: String(localized: "免 Key 在线合成正常")),
                 .init(title: String(localized: "可用 \(n) 个音色"), detail: Self.pickWhere),
             ],
@@ -671,7 +671,7 @@ extension CloudVoice.Provider {
             let n = try await CloudVoice.refresh(self)
             return .init(
                 ticks: [
-                    .init(title: String(localized: "连得上 \(endpointHost)")),
+                    .init(title: String(localized: "已连接 \(endpointHost)")),
                     .init(title: String(localized: "语音接口响应正常")),
                     .init(title: String(localized: "可用 \(n) 个音色"), detail: Self.pickWhere),
                 ],
@@ -1031,7 +1031,7 @@ private struct MacVoiceProviderForm: View {
                                 if connect.busy {
                                     ProgressView().controlSize(.mini)
                                 } else if !localFilled {
-                                    Text("还没填好").font(.yy(size: 11)).foregroundStyle(YYColor.t3)
+                                    Text("未填写完整").font(.yy(size: 11)).foregroundStyle(YYColor.t3)
                                 }
                             } action: {
                                 guard localFilled, !connect.busy else { return }
@@ -1077,7 +1077,7 @@ private struct MacVoiceProviderForm: View {
                                 } else if !cloudFilled {
                                     Text(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                          ? String(localized: "先填 Key")
-                                         : String(localized: "还没填好"))
+                                         : String(localized: "未填写完整"))
                                         .font(.yy(size: 11)).foregroundStyle(YYColor.t3)
                                 }
                             } action: {
@@ -1325,7 +1325,7 @@ struct CloudVoicePanel: View {
                             PanelField(label: "AppID", text: $appID, prompt: String(localized: "应用 AppID"), submit: { attempt(now: true) }, cancel: stopEditing)
                         }
                         PanelField(label: provider == .volcengine ? "Token" : "Key",
-                                   text: $key, prompt: String(localized: "贴上新的 Key"), secure: true, bad: connect.failed,
+                                   text: $key, prompt: String(localized: "粘贴新密钥"), secure: true, bad: connect.failed,
                                    autofocus: true, submit: { attempt(now: true) }, cancel: stopEditing,
                                    blur: { if key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { stopEditing() } })
                     } else {
@@ -1341,7 +1341,7 @@ struct CloudVoicePanel: View {
                                 .font(.yy(size: 12, design: .monospaced)).foregroundStyle(YYColor.t2).lineLimit(1)
                             Image(systemName: "chevron.right").font(.yy(size: 9.5, weight: .semibold)).foregroundStyle(YYColor.t3)
                         } action: { editing = true }
-                        .help(Text("换一个 Key"))
+                        .help(Text("更换密钥"))
                     }
                     if provider == .azure { RegionRow(region: $region) }
                     if provider == .fish {
@@ -1435,7 +1435,7 @@ struct CloudVoicePanel: View {
         let r: String? = provider == .azure ? region : nil
         let a: String? = provider == .volcengine ? appID : nil
         let m: String? = provider == .fish ? model : nil
-        connect.start(String(localized: "正在试新的 Key…"), delay: now ? .zero : .milliseconds(600)) {
+        connect.start(String(localized: "正在验证新密钥…"), delay: now ? .zero : .milliseconds(600)) {
             try await p.tryKey(k, region: r, appID: a, model: m)
         } done: {
             stopEditing()

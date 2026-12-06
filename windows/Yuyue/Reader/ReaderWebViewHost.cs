@@ -207,8 +207,8 @@ public sealed class ReaderWebViewHost : IDisposable
         if (ex is null)
         {
             return string.IsNullOrWhiteSpace(runtimeVersion)
-                ? "CoreWebView2 未完成初始化"
-                : $"CoreWebView2 未完成初始化 (WebView2 {runtimeVersion})";
+                ? "阅读组件未完成初始化"
+                : $"阅读组件未完成初始化 (WebView2 {runtimeVersion})";
         }
         string hr = $"0x{ex.HResult:X8}";
         string msg = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message.Trim();
@@ -267,7 +267,7 @@ public sealed class ReaderWebViewHost : IDisposable
         if (!IsWebView2RuntimeAvailable(out string? runtimeVersion))
         {
             throw new WebView2InitException(
-                L10n.Tr("未检测到 Microsoft Edge WebView2 运行时，安装后即可显示正文",
+                L10n.Tr("未检测到系统阅读组件（WebView2），安装后即可显示正文",
                         "Microsoft Edge WebView2 Runtime is missing. Install it to display book text."),
                 isMissingRuntime: true);
         }
@@ -364,7 +364,7 @@ public sealed class ReaderWebViewHost : IDisposable
         if (IsMissingRuntimeException(lastEx) || !IsWebView2RuntimeAvailable(out runtimeVersion))
         {
             throw new WebView2InitException(
-                L10n.Tr("未检测到可用的 Microsoft Edge WebView2 运行时，安装或修复后即可显示正文",
+                L10n.Tr("未检测到可用的系统阅读组件（WebView2），安装或修复后即可显示正文",
                         "Microsoft Edge WebView2 Runtime is unavailable. Install or repair it to display book text."),
                 isMissingRuntime: true,
                 runtimeVersion: runtimeVersion,

@@ -428,7 +428,7 @@ private struct PdfNotes: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button(mark.note == nil ? String(localized: "写想法…") : String(localized: "改想法…")) { model.writing = mark }
-            Menu("换个样子") {
+            Menu("更改样式") {
                 ForEach(MarkStyle.colours + MarkStyle.lines, id: \.self) { style in
                     Button(style.name) { model.setStyle(style, of: mark) }
                 }
@@ -814,7 +814,7 @@ final class MarkingPDFView: PDFView {
     }
 
     private func styles(current: MarkStyle?, pick: @escaping (MarkStyle) -> Void) -> NSMenuItem {
-        let item = NSMenuItem(title: current == nil ? String(localized: "划线样式") : String(localized: "换个样子"), action: nil, keyEquivalent: "")
+        let item = NSMenuItem(title: current == nil ? String(localized: "划线样式") : String(localized: "更改样式"), action: nil, keyEquivalent: "")
         item.image = NSImage(systemSymbolName: "paintpalette", accessibilityDescription: nil)
         let menu = NSMenu()
         for (i, style) in (MarkStyle.colours + MarkStyle.lines).enumerated() {

@@ -132,7 +132,7 @@ struct SpeakerCard: View {
     private let tint = YYTint.standard
 
     var body: some View {
-        DramaMenuCard(title: String(localized: "这句是谁说的")) {
+        DramaMenuCard(title: String(localized: "选择这句话的说话人")) {
             DramaMenuGroup {
                 ForEach(pick.people.prefix(6), id: \.name) { p in
                     let on = p.name == pick.line.who
@@ -142,7 +142,7 @@ struct SpeakerCard: View {
                 }
             }
             DramaMenuGroup {
-                DramaMenuRow(title: String(localized: "别的人物…"), symbol: "magnifyingglass", action: others)
+                DramaMenuRow(title: String(localized: "其他角色…"), symbol: "magnifyingglass", action: others)
                 DramaMenuRow(title: String(localized: "众人"), symbol: "person.2") { choose(.group(name: String(localized: "众人"))) }
                 DramaMenuRow(title: String(localized: "不是台词"), symbol: "text.alignleft") { choose(.notSpeech) }
             }
@@ -162,7 +162,7 @@ struct PeoplePicker: View {
     let core: YuyueCore
     let bookID: String
     let section: UInt32
-    var title = String(localized: "是谁说的")
+    var title = String(localized: "角色台词")
     var except: String?
     let pick: (String) -> Void
     let close: () -> Void
@@ -181,7 +181,7 @@ struct PeoplePicker: View {
             YYSheetHeader(title: title, close: close)
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").font(YYUI.font(12)).foregroundStyle(YYColor.t3)
-                TextField(String(localized: "名字"), text: $query)
+                TextField(String(localized: "名称"), text: $query)
                     .textFieldStyle(.plain)
                     .font(YYUI.font(13))
                     .focused($focused)
@@ -297,7 +297,7 @@ struct DramaStatusBlock: View {
                 Color.clear.frame(height: 0)
             } else if progress?.castReady == true, book.state != .running {
                 Text(unsureSoFar == 0
-                     ? String(localized: "读到这里的台词都认好了")
+                     ? String(localized: "当前进度内的台词已全部识别")
                      : String(localized: "角色已识别 · 未写明说话人的句子由旁白自然衔接"))
                     .font(YYUI.font(10.5)).foregroundStyle(YYColor.t3)
                     .padding(.horizontal, 4)
@@ -369,13 +369,13 @@ struct DramaStatusBlock: View {
             if chapterDone {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("这一章 \(lines) 句台词已认全")
+                        Text("本章 \(lines) 句台词已全部识别")
                             .font(YYUI.font(12.5, .medium)).monospacedDigit().foregroundStyle(YYColor.t1)
                         Text(bookCostLabel)
                             .font(YYUI.font(10.5)).monospacedDigit().foregroundStyle(YYColor.t3)
                     }
                     Spacer(minLength: 8)
-                    hairlinePillButton(String(localized: "+ 认全书")) {
+                    hairlinePillButton(String(localized: "+ 识别全书")) {
                         work.start(core: core, bookID: bookID, section: section, scope: .wholeBook)
                     }
                 }
@@ -399,7 +399,7 @@ struct DramaStatusBlock: View {
                         }
                         Spacer(minLength: 6)
                         if p?.castReady != true, DramaWork.config != nil {
-                            hairlinePillButton(scopeChoice == .chapter ? String(localized: "开始认本章") : String(localized: "开始认全书")) {
+                            hairlinePillButton(scopeChoice == .chapter ? String(localized: "识别本章角色") : String(localized: "识别全书角色")) {
                                 work.start(
                                     core: core,
                                     bookID: bookID,
@@ -434,7 +434,7 @@ struct DramaStatusBlock: View {
         if p?.castReady == true {
             return unsureSoFar > 0
                 ? String(localized: "未写明说话人的句子由旁白自然衔接")
-                : String(localized: "读到这里的台词都认好了")
+                : String(localized: "当前进度内的台词已全部识别")
         }
         if DramaWork.config == nil {
             return String(localized: "在「设置 › 书伴」中配置大模型后可自动补全")
@@ -491,7 +491,7 @@ struct DramaStatusBlock: View {
                         .frame(width: YYUI.s(30), height: YYUI.s(30))
                         .background(YYColor.t1, in: .rect(cornerRadius: 9))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(onlySection ? String(localized: "正在认本章") : String(localized: "正在认全书"))
+                        Text(onlySection ? String(localized: "正在识别本章角色") : String(localized: "正在识别全书角色"))
                             .font(YYUI.font(12.5, .semibold)).foregroundStyle(YYColor.t1)
                         if onlySection {
                             Text(CompanionUsage.tierRoutingEnabled
@@ -530,14 +530,14 @@ struct DramaStatusBlock: View {
         cardChrome {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("停下了")
+                    Text("已暂停")
                         .font(YYUI.font(12.5, .semibold)).foregroundStyle(YYColor.t1)
                     Text(why)
                         .font(YYUI.font(10.5)).foregroundStyle(YYColor.t3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
-                hairlinePillButton(String(localized: "接着认")) {
+                hairlinePillButton(String(localized: "继续识别")) {
                     work.start(
                         core: core,
                         bookID: bookID,
@@ -640,7 +640,7 @@ struct UnsureView: View {
             if let undo {
                 HStack(spacing: 8) {
                     Text("✓ \(undo.name)").font(YYUI.font(11.5, .semibold)).foregroundStyle(tint.accent)
-                    if undo.freed > 0 { Text("也定了 \(undo.freed) 句").font(YYUI.font(10.5)).foregroundStyle(YYColor.t3) }
+                    if undo.freed > 0 { Text("联动确认 \(undo.freed) 句").font(YYUI.font(10.5)).foregroundStyle(YYColor.t3) }
                     Spacer()
                     Button(String(localized: "撤销")) { takeBack() }
                         .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
@@ -652,14 +652,14 @@ struct UnsureView: View {
             if let line = items.first {
                 card(line)
                 if line.frees > 0 {
-                    Text("定了这句，后面 \(line.frees) 句也跟着定。")
+                    Text("确认此句后，后续 \(line.frees) 句也将自动归属。")
                         .font(YYUI.font(10)).foregroundStyle(YYColor.t3).padding(.horizontal, 2)
                 }
             } else if loaded {
                 VStack(spacing: 4) {
                     Image(systemName: "checkmark").font(YYUI.font(20, .semibold)).foregroundStyle(tint.accent)
-                    Text("读到这里的台词都认好了").font(YYUI.font(12.5, .semibold))
-                    if picks > 0 { Text("点了 \(picks) 下，带走 \(settled) 句").font(YYUI.font(10.5)).foregroundStyle(YYColor.t3) }
+                    Text("当前进度内的台词已全部识别").font(YYUI.font(12.5, .semibold))
+                    if picks > 0 { Text("已确认 \(picks) 处，联动识别 \(settled) 句").font(YYUI.font(10.5)).foregroundStyle(YYColor.t3) }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 22)
@@ -703,7 +703,7 @@ struct UnsureView: View {
                 .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 10)
             Rectangle().fill(YYColor.line).frame(height: 0.5)
             VStack(alignment: .leading, spacing: 6) {
-                Text("这句是谁说的？").font(YYUI.font(11)).foregroundStyle(YYColor.t3).padding(.bottom, 2)
+                Text("选择这句话的说话人").font(YYUI.font(11)).foregroundStyle(YYColor.t3).padding(.bottom, 2)
                 ForEach(Array(line.names.prefix(2).enumerated()), id: \.offset) { i, name in
                     Button { choose(line, .person(name: name), name: name) } label: {
                         HStack(spacing: 9) {
@@ -726,7 +726,7 @@ struct UnsureView: View {
                     .buttonStyle(.plain)
                 }
                 HStack(spacing: 6) {
-                    Button(String(localized: "别人…")) { picking = line }
+                    Button(String(localized: "其他角色…")) { picking = line }
                         .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
                     Button(String(localized: "不是台词")) { choose(line, .notSpeech, name: String(localized: "不是台词")) }
                         .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
@@ -846,7 +846,7 @@ struct SameSuggestionRow: View {
                 Text("可能是同一个人").font(YYUI.font(10)).foregroundStyle(YYColor.t3).lineLimit(1)
             }
             HStack(spacing: 6) {
-                Button(String(localized: "合成一个")) { edit(.merge(into: suggestion.a, from: suggestion.b)) }
+                Button(String(localized: "合并为同一角色")) { edit(.merge(into: suggestion.a, from: suggestion.b)) }
                     .buttonStyle(YYButtonStyle(kind: .main, size: .small))
                 Button(String(localized: "不是")) { edit(.notSame(a: suggestion.a, b: suggestion.b)) }
                     .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
@@ -888,7 +888,7 @@ struct RoleNamesSection: View {
     var body: some View {
         YYGroup {
             VStack(alignment: .leading, spacing: 8) {
-                Text("书里怎么叫").font(YYUI.font(11)).foregroundStyle(YYColor.t3)
+                Text("角色别名").font(YYUI.font(11)).foregroundStyle(YYColor.t3)
                 Flow(spacing: 5) {
                     ForEach(Array(names.enumerated()), id: \.element) { i, n in chip(n, main: i == 0) }
                     Button { adding = true } label: {
@@ -897,13 +897,13 @@ struct RoleNamesSection: View {
                             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(YYColor.line, lineWidth: 0.5))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("加一个叫法")
+                    .accessibilityLabel("添加别名")
                 }
                 .animation(YYMotion.standard, value: names)
             }
             .padding(.vertical, YYUI.s(10))
             let genderSegments = YYSegments(
-                items: [(CharacterGender.m, String(localized: "男")), (.f, String(localized: "女")), (.unknown, String(localized: "不知道"))],
+                items: [(CharacterGender.m, String(localized: "男")), (.f, String(localized: "女")), (.unknown, String(localized: "未知"))],
                 selection: Binding(get: { gender }, set: { g in gender = g; edit(.setGender(name: name, gender: g)) }),
                 small: true
             )
@@ -926,8 +926,8 @@ struct RoleNamesSection: View {
             }
         }
         .task { await load() }
-        .yyPrompt(String(localized: "书里还怎么叫\(name)"), text: $newName, prompt: String(localized: "名字"),
-                  isPresented: $adding, confirm: String(localized: "加上")) {
+        .yyPrompt(String(localized: "添加\(name)的其他称呼"), text: $newName, prompt: String(localized: "名称"),
+                  isPresented: $adding, confirm: String(localized: "添加")) {
             let n = newName.trimmingCharacters(in: .whitespaces)
             newName = ""
             adding = false
@@ -947,7 +947,7 @@ struct RoleNamesSection: View {
                     Image(systemName: "xmark").font(YYUI.font(7.5, .semibold)).foregroundStyle(YYColor.t3).frame(width: 14, height: 14)
                 }
                 .buttonStyle(.plain)
-                .help(String(localized: "这不是\(name)：拆出去成另一个人"))
+                .help(String(localized: "拆分为独立角色（与\(name)区分）"))
             }
         }
         .padding(.leading, 9).padding(.trailing, main ? 9 : 4)

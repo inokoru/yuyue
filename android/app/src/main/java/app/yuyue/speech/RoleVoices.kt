@@ -293,7 +293,7 @@ object ClonedVoices {
 
     /** ElevenLabs' 即时克隆: the recording goes to the reader's own account. */
     private fun elevenLabs(name: String, sample: File): String {
-        val key = CloudVoice.Provider.ElevenLabs.apiKey ?: throw CloudVoice.Failure(t("还没填 %@ 的 Key", "ElevenLabs"))
+        val key = CloudVoice.Provider.ElevenLabs.apiKey ?: throw CloudVoice.Failure(t("尚未填写 %@ 的密钥", "ElevenLabs"))
         val boundary = "yuyue-" + UUID.randomUUID()
         val c = URL("https://api.elevenlabs.io/v1/voices/add").openConnection() as HttpURLConnection
         c.requestMethod = "POST"

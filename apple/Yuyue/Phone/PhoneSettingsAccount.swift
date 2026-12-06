@@ -113,10 +113,10 @@ struct PhoneSync: View {
                 Spacer(minLength: 0)
                 if sync.isOn {
                     if failed, sync.method == .webdav {
-                        NavigationLink { PhoneWebDAV(sync: sync, checkNow: true) } label: { Text("查一查") }
+                        NavigationLink { PhoneWebDAV(sync: sync, checkNow: true) } label: { Text("立即检查") }
                             .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
                     } else if failed, sync.method == .s3 {
-                        NavigationLink { PhoneS3(sync: sync, checkNow: true) } label: { Text("查一查") }
+                        NavigationLink { PhoneS3(sync: sync, checkNow: true) } label: { Text("立即检查") }
                             .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
                     } else {
                         Button("立即同步") { sync.now() }
@@ -270,7 +270,7 @@ struct PhoneSync: View {
 
     private func detail(of d: DeviceInfo) -> String {
         if d.thisDevice { return String(localized: "刚刚") }
-        guard let at = d.lastAt else { return String(localized: "还没同步过") }
+        guard let at = d.lastAt else { return String(localized: "尚未同步") }
         return Sync.ago(Date(timeIntervalSince1970: Double(at) / 1000))
     }
 }
@@ -328,7 +328,7 @@ private struct PhoneWebDAV: View {
                             Image(systemName: showPassword ? "eye.slash" : "eye").font(YYUI.font(12)).foregroundStyle(YYColor.t3)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(showPassword ? String(localized: "藏起密码") : String(localized: "显示密码"))
+                        .accessibilityLabel(showPassword ? String(localized: "隐藏密码") : String(localized: "显示密码"))
                     }
                 }
                 YYField(label: String(localized: "文件夹"), labelWidth: 44) {
@@ -376,7 +376,7 @@ private struct PhoneWebDAV: View {
     private var buttonTitle: String {
         if checking { return String(localized: "正在检查…") }
         guard let check else { return sync.method == .webdav ? String(localized: "重新连接") : String(localized: "连接") }
-        return check.passed ? String(localized: "好了") : String(localized: "重试")
+        return check.passed ? String(localized: "完成") : String(localized: "重试")
     }
 
     private func run() {
@@ -456,7 +456,7 @@ private struct PhoneS3: View {
                             Image(systemName: showSecret ? "eye.slash" : "eye").font(YYUI.font(12)).foregroundStyle(YYColor.t3)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(showSecret ? String(localized: "藏起密钥") : String(localized: "显示密钥"))
+                        .accessibilityLabel(showSecret ? String(localized: "隐藏密钥") : String(localized: "显示密钥"))
                     }
                 }
             }
@@ -534,7 +534,7 @@ private struct PhoneS3: View {
     private var buttonTitle: String {
         if checking { return String(localized: "正在检查…") }
         guard let check else { return sync.method == .s3 ? String(localized: "重新连接") : String(localized: "连接") }
-        return check.passed ? String(localized: "好了") : String(localized: "重试")
+        return check.passed ? String(localized: "完成") : String(localized: "重试")
     }
 
     private func run() {
@@ -1026,7 +1026,7 @@ struct PhoneSettingsHistory: View {
                 YYGroup {
                     Button(role: .destructive) {
                         confirming = YYConfirm(
-                            title: String(localized: "清空最近改过的记录？"),
+                            title: String(localized: "清空修改记录？"),
                             message: String(localized: "设置本身不变，只是不能再从这里一条条撤销。"),
                             button: String(localized: "清空")
                         ) {
@@ -1045,7 +1045,7 @@ struct PhoneSettingsHistory: View {
                 .padding(.top, YYUI.s(20))
             }
         }
-        .navigationTitle("最近改过")
+        .navigationTitle("修改记录")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $destinationPage) { page in
             destination(for: page)
@@ -1073,7 +1073,7 @@ struct PhoneSettingsHistory: View {
             Text("还没有修改记录")
                 .font(YYUI.font(12, .semibold))
                 .foregroundStyle(YYColor.t1)
-            Text("调整过的设置会记在这里，\n每一项都能随时改回去。")
+            Text("调整过的设置会记录在这里，\n每一项都能随时撤销。")
                 .font(YYUI.font(10.5))
                 .foregroundStyle(YYColor.t3)
                 .multilineTextAlignment(.center)
@@ -1093,7 +1093,7 @@ struct PhoneSettingsHistory: View {
                     HStack(spacing: YYUI.s(5)) {
                         Image(systemName: "arrow.uturn.backward")
                             .font(.system(size: YYUI.s(9.5), weight: .semibold))
-                        Text(latest.map { String(localized: "改回「\($0.title)」") } ?? String(localized: "无可改回项"))
+                        Text(latest.map { String(localized: "撤销「\($0.title)」") } ?? String(localized: "无可撤销项"))
                             .font(YYUI.font(10.5, .medium))
                             .lineLimit(1)
                     }
@@ -1292,7 +1292,7 @@ struct PhoneSettingsHistory: View {
                 HStack(spacing: 3) {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.system(size: YYUI.s(8.5), weight: .semibold))
-                    Text("改回")
+                    Text("撤销")
                         .font(YYUI.font(10, .medium))
                 }
                 .foregroundStyle(YYColor.t1)
@@ -1302,14 +1302,14 @@ struct PhoneSettingsHistory: View {
                 .contentShape(.capsule)
             }
             .buttonStyle(HistoryPressStyle())
-            .accessibilityLabel(Text("改回 \(entry.from)"))
+            .accessibilityLabel(Text("恢复为 \(entry.from)"))
         }
     }
 
     private func performUndo(_ entry: SettingsLog.Entry) {
         withAnimation(.snappy(duration: 0.2)) {
             log.undo(entry)
-            feedback = FeedbackNote(text: String(localized: "已改回「\(entry.from)」"))
+            feedback = FeedbackNote(text: String(localized: "已撤销「\(entry.from)」"))
         }
     }
 

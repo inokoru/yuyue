@@ -14,7 +14,7 @@ struct ReaderCommands: Commands {
     var body: some Commands {
         CommandMenu("阅读") {
             // In the shelf window too.
-            Button("搜索 · 问") {
+            Button("搜索 / 问书伴") {
                 if let model { model.quickSearchShown = true } else { NotificationCenter.default.post(name: .quickSearch, object: nil) }
             }
             .keyboardShortcut("k")
@@ -51,7 +51,7 @@ struct ReaderCommands: Commands {
             .keyboardShortcut("g", modifiers: [.command, .shift])
             .disabled(model?.hits.isEmpty ?? true)
         Divider()
-        Button(model?.bookmarkHere != nil ? String(localized: "拿掉书签") : String(localized: "加书签")) { model?.toggleBookmark() }
+        Button(model?.bookmarkHere != nil ? String(localized: "取消书签") : String(localized: "加书签")) { model?.toggleBookmark() }
             .keyboardShortcut("d")
         Button("上一章") { model?.goToChapter(forward: false) }
             .keyboardShortcut(.upArrow, modifiers: [.command, .option])

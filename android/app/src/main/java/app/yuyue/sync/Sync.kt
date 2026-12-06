@@ -358,7 +358,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
                 lastSynced = System.currentTimeMillis()
                 Prefs.set(LAST, lastSynced!!)
                 // Notes and progress went across; a book file that didn't come down isn't 已同步.
-                state = if (missed > 0) State.Failed(t("有 %lld 本书的文件没下载下来，下次同步再试", missed)) else State.Idle
+                state = if (missed > 0) State.Failed(t("有 %lld 本书的文件未下载完成，将在下次同步时重试", missed)) else State.Idle
                 if (applied > 0) {
                     library.reload()
                     library.recordings.adopt()
@@ -675,13 +675,13 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
                 else -> when (e.status) {
                     401 -> t("AccessKey 或权限不对（若服务端校验客户端标识，请填写 User-Agent）")
                     403 -> t("AccessKey 或权限不对")
-                    else -> t("服务器回了 %lld", e.status)
+                    else -> t("服务器返回错误（%lld）", e.status)
                 }
             }
             e is Status && (e.code == 401 || e.code == 403) -> t("账号或密码不对")
             e is Status && e.code == 404 -> t("服务器上没有这个地址")
-            e is Status -> t("服务器回了 %lld", e.code)
-            e is UnknownHostException || e is ConnectException -> t("连不上服务器")
+            e is Status -> t("服务器返回错误（%lld）", e.code)
+            e is UnknownHostException || e is ConnectException -> t("无法连接服务器")
             e is SocketTimeoutException -> t("连接超时")
             else -> Library.message(e)
         }

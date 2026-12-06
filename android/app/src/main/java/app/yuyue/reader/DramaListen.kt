@@ -170,7 +170,7 @@ fun DramaListenGroup(library: Library, bookID: String, section: UInt, language: 
                     exporting = t("正在混音和压缩，一章要几十秒")
                     scope.launch {
                         val file = synth.exportM4B(bookID)
-                        exporting = if (file == null) t("没导出来，再试一次") else null
+                        exporting = if (file == null) t("导出失败，请重试") else null
                         file?.let { synth.share(it) }
                     }
                 }

@@ -502,7 +502,7 @@ private struct PhoneCloudConnected: View {
                     }
                 } else {
                     if editing {
-                        PanelField(label: "Key", text: $key, prompt: String(localized: "贴上新的 Key"), secure: true, bad: connect.failed,
+                        PanelField(label: "Key", text: $key, prompt: String(localized: "粘贴新密钥"), secure: true, bad: connect.failed,
                                    autofocus: true, submit: { attempt(now: true) }, cancel: stop)
                     } else {
                         PanelButton {
@@ -591,7 +591,7 @@ private struct PhoneCloudConnected: View {
         let p = provider
         let r: String? = provider == .azure ? region : nil
         let m: String? = provider == .fish ? model : nil
-        connect.start(String(localized: "正在试新的 Key…"), delay: now ? .zero : .milliseconds(600)) {
+        connect.start(String(localized: "正在验证新密钥…"), delay: now ? .zero : .milliseconds(600)) {
             try await p.tryKey(k, region: r, model: m)
         } done: {
             stop()

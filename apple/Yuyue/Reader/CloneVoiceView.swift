@@ -149,7 +149,7 @@ struct CloneVoiceView: View {
             }
         }
         .yyNotice(
-            String(localized: "没存下"),
+            String(localized: "保存失败"),
             message: failure ?? "",
             isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
         )
@@ -180,7 +180,7 @@ struct CloneVoiceView: View {
     private var header: some View {
         HStack {
             Text(checkResult?.ok == true
-                 ? String(localized: "听听像不像")
+                 ? String(localized: "试听克隆效果")
                  : existingID != nil ? String(localized: "重新录一段") : String(localized: "克隆一个声音"))
                 .font(YYUI.font(15, .semibold))
                 .foregroundStyle(YYColor.t1)
@@ -247,7 +247,7 @@ struct CloneVoiceView: View {
     private var promptCard: some View {
         VStack(alignment: .leading, spacing: YYUI.s(6)) {
             if imported && decodedPCM != nil {
-                YYLabel(String(localized: "录音里念的字"))
+                YYLabel(String(localized: "录音对应文本"))
                 YYGroup {
                     TextField(String(localized: "把这段录音对应的原话填准，合成更稳"), text: $transcript, axis: .vertical)
                         .lineLimit(2 ... 5)
@@ -307,7 +307,7 @@ struct CloneVoiceView: View {
                 .buttonStyle(YYPressStyle())
                 .disabled(!consent)
                 .opacity(consent ? 1 : 0.38)
-                .accessibilityLabel(Text(recorder.recording ? "停下" : "开始录"))
+                .accessibilityLabel(Text(recorder.recording ? "停止" : "开始录"))
 
                 HStack(spacing: 3) {
                     let levels = Array(recorder.levels.suffix(9))
@@ -365,7 +365,7 @@ struct CloneVoiceView: View {
     private var checkingCard: some View {
         HStack(spacing: YYUI.s(10)) {
             ProgressView().controlSize(.small)
-            Text("正在听清不清楚…")
+            Text("正在检测录音质量…")
                 .font(YYUI.font(12))
                 .foregroundStyle(YYColor.t2)
             Spacer()
@@ -400,7 +400,7 @@ struct CloneVoiceView: View {
             HStack(spacing: YYUI.s(8)) {
                 Spacer(minLength: 0)
                 if imported {
-                    Button(String(localized: "改好文字再检一次")) { recheckImportedTranscript() }
+                    Button(String(localized: "修改文本后重新检测")) { recheckImportedTranscript() }
                         .buttonStyle(YYButtonStyle(kind: .plain, size: .regular, height: 28))
                 }
                 Button(action: redo) { Text("再录一次").fontWeight(.semibold) }
@@ -414,19 +414,19 @@ struct CloneVoiceView: View {
         check.faults.map { fault in
             switch fault {
             case .tooShort:
-                String(localized: "只录了 \(String(format: "%.1f", check.seconds)) 秒 · 念完上面那句话（6–15 秒）会更稳")
+                String(localized: "录音仅 \(String(format: "%.1f", check.seconds)) 秒 · 请完整朗读上方例句（6–15 秒效果更佳）")
             case .tooLong:
-                String(localized: "录了 \(String(format: "%.1f", check.seconds)) 秒 · 15 秒以内就够")
+                String(localized: "录音时长 \(String(format: "%.1f", check.seconds)) 秒 · 建议控制在 15 秒以内")
             case .tooQuiet:
-                String(localized: "说话音量 \(Int(check.speechDb.rounded())) dBFS · 离麦克风近一点再念")
+                String(localized: "音量偏小 · 请离麦克风近一点再念")
             case .tooLoud:
-                String(localized: "说话音量 \(Int(check.speechDb.rounded())) dBFS · 稍微拿远一点")
+                String(localized: "音量偏大 · 请稍微离麦克风远一点")
             case .clipped:
-                String(localized: "有 \(String(format: "%.1f", check.clippedRatio * 100))% 的采样削波 · 稍微拿远一点")
+                String(localized: "音量过大出现破音 · 请稍微离麦克风远一点")
             case .noisy:
-                String(localized: "信噪比 \(Int(check.snrDb.rounded())) dB（需 ≥ 20 dB）")
+                String(localized: "背景噪音偏大 · 建议在更安静的环境录制")
             case .wrongWords:
-                String(localized: "听写核对错字率 \(Int(((check.cer ?? 0) * 100).rounded()))% · 照着卡片上的字念即可")
+                String(localized: "内容与示例句有出入 · 请照着卡片上的文字清晰朗读")
             }
         }
     }
@@ -465,7 +465,7 @@ struct CloneVoiceView: View {
             .help(String(localized: "再听一遍"))
 
             HStack(spacing: YYUI.s(8)) {
-                Text("名字").font(YYUI.font(11.5)).foregroundStyle(YYColor.t3)
+                Text("名称").font(YYUI.font(11.5)).foregroundStyle(YYColor.t3)
                 TextField(String(localized: "我的声音"), text: $name)
                     .textFieldStyle(.plain)
                     .font(YYUI.font(13, .medium))
@@ -502,7 +502,7 @@ struct CloneVoiceView: View {
                 .foregroundStyle(YYColor.t2)
             HStack(spacing: YYUI.s(8)) {
                 Spacer(minLength: 0)
-                Button(String(localized: "先放着")) { finishCastFlow() }
+                Button(String(localized: "暂不处理")) { finishCastFlow() }
                     .buttonStyle(YYButtonStyle(kind: .plain, size: .regular, height: 28))
                 Button(String(localized: "全书（旁白）")) {
                     let voice = ClonedVoices.resolveVoice(card.id, bookID: ctx.bookID) ?? CardVoice(card: card, bookID: ctx.bookID)
@@ -612,7 +612,7 @@ struct CloneVoiceView: View {
                     clippedRatio: 0,
                     cer: nil,
                     faults: [],
-                    messages: [String(localized: "请先在上方填上这段录音里说的原话，再点“改好文字再检一次”")]
+                    messages: [String(localized: "请先在上方填写录音对应的原文，再点击「修改文本后重新检测」")]
                 )
                 return
             }
@@ -852,7 +852,7 @@ struct ClonedCardDetailView: View {
                     Button(String(localized: "删除")) {
                         confirmingDelete = YYConfirm(
                             title: String(localized: "删除“\(entry.name)”？"),
-                            message: String(localized: "这台设备上的参考录音会一并删掉。"),
+                            message: String(localized: "本机保存的参考录音将一并删除。"),
                             button: String(localized: "删除")
                         ) {
                             ClonedVoices.deleteCard(id: entry.id, core: core)
@@ -886,7 +886,7 @@ struct ClonedCardDetailView: View {
         .yyPrompt(
             String(localized: "重命名"),
             text: $newName,
-            prompt: String(localized: "名字"),
+            prompt: String(localized: "名称"),
             isPresented: $renaming,
             confirm: String(localized: "保存")
         ) {
@@ -1154,7 +1154,7 @@ private struct StyleClipRecordSheet: View {
         Task {
             guard let decoded = ClonedVoices.decodeAudioFile(url) else {
                 checking = false
-                faultMessages = [String(localized: "没录清楚，再试一次")]
+                faultMessages = [String(localized: "录音不够清晰，请重新录制")]
                 return
             }
             let secs = Double(decoded.samples.count) / Double(max(1, decoded.rate))

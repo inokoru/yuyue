@@ -157,10 +157,10 @@ nonisolated struct S3Folder: SyncFolder {
 enum S3Check {
     static func run(_ account: Sync.S3Account, update: (WebDAVCheck) -> Void) async -> WebDAVCheck {
         var c = WebDAVCheck(steps: [
-            .init(id: 0, title: String(localized: "能连上接入点")),
+            .init(id: 0, title: String(localized: "接入点连接")),
             .init(id: 1, title: String(localized: "证书有效")),
             .init(id: 2, title: String(localized: "凭证和存储桶有效")),
-            .init(id: 3, title: String(localized: "目录能读写")),
+            .init(id: 3, title: String(localized: "目录读写权限")),
         ])
         let clock = ContinuousClock()
         let started = clock.now
@@ -179,7 +179,7 @@ enum S3Check {
             c.fixAfter = i
             c.fix = fix
             for j in (i + 1) ..< c.steps.count {
-                c.steps[j].note = i == 0 ? String(localized: "没测，要先连上") : i == 2 ? String(localized: "没测，要先通过校验") : String(localized: "没测")
+                c.steps[j].note = i == 0 ? String(localized: "跳过（需先连接服务器）") : i == 2 ? String(localized: "跳过（需先通过校验）") : String(localized: "待检测")
             }
             return done()
         }
@@ -222,15 +222,15 @@ enum S3Check {
         } catch let e as URLError {
             let (title, note): (String, String) = switch e.code {
             case .notConnectedToInternet: (String(localized: "没有联网"), "")
-            case .timedOut: (String(localized: "连不上接入点"), String(localized: "超时"))
+            case .timedOut: (String(localized: "无法连接接入点"), String(localized: "超时"))
             case .cannotFindHost, .dnsLookupFailed: (String(localized: "找不到这个接入点"), resolved.host)
-            default: (String(localized: "连不上接入点"), "")
+            default: (String(localized: "无法连接接入点"), "")
             }
             return stop(at: 0, title, note, .init(
                 headline: e.code == .notConnectedToInternet ? String(localized: "联上网再试。") : String(localized: "看看接入点地址和寻址风格对不对。"),
                 before: String(localized: "自建 MinIO、Cloudflare R2 通常用路径风格；阿里云 OSS、腾讯云 COS、AWS S3 通常用虚拟主机风格。")))
         } catch {
-            return stop(at: 0, String(localized: "连不上接入点"), "", .init(
+            return stop(at: 0, String(localized: "无法连接接入点"), "", .init(
                 headline: String(localized: "看看接入点地址对不对。"),
                 before: Library.message(for: error)))
         }
@@ -284,7 +284,7 @@ enum S3Check {
                     headline: String(localized: "密钥缺少列出和读写对象的权限。"),
                     before: String(localized: "请为这组 AccessKey 授予目标存储桶的 ListBucket、GetObject、PutObject、DeleteObject 权限。")))
             default:
-                (status == 403 || status == 401 ? String(localized: "凭证或权限不对") : String(localized: "服务器回了 \(status)"), .init(
+                (status == 403 || status == 401 ? String(localized: "凭证或权限不对") : String(localized: "服务器返回错误（\(status)）"), .init(
                     headline: String(localized: "请核对密钥、存储桶名与接入点。"),
                     before: status == 401
                         ? String(localized: "确认服务商支持 AWS Signature V4，且存储桶与接入点所在地域一致；若服务端校验客户端标识，请在下方填写 User-Agent 后重试。")
@@ -307,11 +307,11 @@ enum S3Check {
             try await folder.write(probeName, Data("ok".utf8))
             try? await folder.delete(probeName)
         } catch SyncError.s3(let status, let errCode, _) {
-            return stop(at: 3, String(localized: "目录写不进去"), errCode ?? "HTTP \(status)", code: true, .init(
+            return stop(at: 3, String(localized: "目录无写入权限"), errCode ?? "HTTP \(status)", code: true, .init(
                 headline: String(localized: "这组密钥没有写入权限。"),
                 before: String(localized: "请在云存储控制台为该密钥开启 PutObject 与 DeleteObject 权限。")))
         } catch {
-            return stop(at: 3, String(localized: "目录写不进去"), Sync.message(for: error), .init(
+            return stop(at: 3, String(localized: "目录无写入权限"), Sync.message(for: error), .init(
                 headline: String(localized: "网络不稳，再试一次。"), before: ""))
         }
 

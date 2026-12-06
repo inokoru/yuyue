@@ -50,9 +50,9 @@ struct CollectionWall: View {
         var title: String {
             switch self {
             case .recent: String(localized: "最近用过")
-            case .name: String(localized: "名字")
-            case .count: String(localized: "书的多少")
-            case .own: String(localized: "自己排的")
+            case .name: String(localized: "名称")
+            case .count: String(localized: "书籍数量")
+            case .own: String(localized: "自定义排序")
             }
         }
     }
@@ -154,10 +154,10 @@ struct CollectionWall: View {
             if n == 0, scope == .pinned { scope = .all }
         }
         .yyPrompt(naming?.collection == nil ? String(localized: "新建合集") : String(localized: "重命名合集"),
-                  message: naming?.collection == nil ? String(localized: "起个名字，之后可以把书拖进去。") : "",
-                  text: $name, prompt: String(localized: "合集的名字"),
+                  message: naming?.collection == nil ? String(localized: "输入合集名称，创建后可直接拖入书籍。") : "",
+                  text: $name, prompt: String(localized: "合集名称"),
                   isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }),
-                  confirm: naming?.collection == nil ? String(localized: "建好了") : String(localized: "保存"),
+                  confirm: naming?.collection == nil ? String(localized: "创建") : String(localized: "保存"),
                   onConfirm: finishNaming)
         .yyConfirm($confirming)
     }
@@ -297,7 +297,7 @@ struct CollectionWall: View {
                 Text("还没有合集")
                     .font(PodcastStyle.songti(17))
                     .foregroundStyle(YYColor.t1)
-                Text("按主题、心境或阅读计划建几个书匣，把书放进去慢慢读。")
+                Text("按主题、心境或阅读计划创建合集，整理你的书籍。")
                     .font(.yy(size: 12))
                     .foregroundStyle(YYColor.t3)
                     .multilineTextAlignment(.center)
@@ -528,14 +528,14 @@ struct CollectionWall: View {
         }
         CollectionIconMenu(collection: c, library: library)
         if sort == .own {
-            Button("往前挪") { move(c.id, by: -1) }
-            Button("往后挪") { move(c.id, by: 1) }
+            Button("前移") { move(c.id, by: -1) }
+            Button("后移") { move(c.id, by: 1) }
         }
         Divider()
         Button("删除合集…", role: .destructive) {
             confirming = YYConfirm(
                 title: String(localized: "删除合集“\(c.name)”？"),
-                message: String(localized: "这个合集删掉，里面的书还在书架上。"),
+                message: String(localized: "仅删除此合集，书架上的书籍不受影响。"),
                 button: String(localized: "删除")
             ) {
                 pinnedRaw = PinnedCollections.raw(pinned.filter { $0 != c.id })
@@ -886,7 +886,7 @@ struct CollectionDropList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            TextField("", text: $query, prompt: Text("放进哪个合集… 打字找"))
+            TextField("", text: $query, prompt: Text("搜索或选择合集…"))
                 .textFieldStyle(.plain)
                 .font(.yy(size: 11.5))
                 .padding(.horizontal, 9)

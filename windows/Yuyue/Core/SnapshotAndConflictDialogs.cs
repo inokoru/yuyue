@@ -36,7 +36,7 @@ public static class SnapshotAndConflictDialogs
         }
         catch (Exception ex)
         {
-            await YYChrome.ShowNoticeAsync(xamlRoot, dark, "无法读取快照文件", ex.Message, "好", tint: library.Prefs.Tint);
+            await YYChrome.ShowNoticeAsync(xamlRoot, dark, "无法读取快照文件", ex.Message, "确定", tint: library.Prefs.Tint);
             return false;
         }
 
@@ -157,7 +157,7 @@ public static class SnapshotAndConflictDialogs
             return border;
         }
 
-        var mergeCard = BuildModeCard("合并", "保留这台设备上的书和笔记，把快照里更新的部分合进来。", mergeCheck, out var mergeBtn);
+        var mergeCard = BuildModeCard("合并", "保留本机现有书籍与笔记，并合并快照中的新增与更新内容。", mergeCheck, out var mergeBtn);
         var replaceCard = BuildModeCard("覆盖", "用快照里的内容替换现在的数据，覆盖前会自动先留一份备份。", replaceCheck, out var replaceBtn);
 
         var modeGrid = new Grid { ColumnSpacing = 10 };
@@ -273,7 +273,7 @@ public static class SnapshotAndConflictDialogs
         }
         catch (Exception ex)
         {
-            await YYChrome.ShowNoticeAsync(xamlRoot, dark, "恢复快照失败", ex.Message, "好", tint: library.Prefs.Tint);
+            await YYChrome.ShowNoticeAsync(xamlRoot, dark, "恢复快照失败", ex.Message, "确定", tint: library.Prefs.Tint);
             return false;
         }
     }
@@ -476,7 +476,7 @@ public static class SnapshotAndConflictDialogs
 
             host.Children.Add(new TextBlock
             {
-                Text = L10n.T("两台设备上的这条笔记不一样"),
+                Text = L10n.T("此笔记在多台设备上有不同修改"),
                 FontSize = 17,
                 FontWeight = Microsoft.UI.Text.FontWeights.Bold,
                 Foreground = ThemeHelper.Brush(p.T1),
@@ -579,7 +579,7 @@ public static class SnapshotAndConflictDialogs
                 }
                 head.Children.Add(devLabel);
 
-                var keepBtn = YYChrome.MakeDialogButton("留这份", () =>
+                var keepBtn = YYChrome.MakeDialogButton("保留此版本", () =>
                 {
                     try { library.Core.ResolveNoteConflict(c.Book, c.Mark, choice); } catch { }
                     onResolved();
@@ -639,13 +639,13 @@ public static class SnapshotAndConflictDialogs
             bottomActions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             bottomActions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            var bothBtn = YYChrome.MakeDialogButton("两份都留", () =>
+            var bothBtn = YYChrome.MakeDialogButton("同时保留两个版本", () =>
             {
                 try { library.Core.ResolveNoteConflict(c.Book, c.Mark, ConflictChoice.Both); } catch { }
                 onResolved();
                 RebuildConflicts();
             }, dark, library.Prefs.Tint, "secondary", height: 38, stretch: true);
-            var newerBtn = YYChrome.MakeDialogButton("用较新的", () =>
+            var newerBtn = YYChrome.MakeDialogButton("采用较新版本", () =>
             {
                 try { library.Core.ResolveNoteConflict(c.Book, c.Mark, ConflictChoice.Newer); } catch { }
                 onResolved();

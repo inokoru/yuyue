@@ -113,7 +113,7 @@ final class Snapshots {
         NotificationCenter.default.post(name: .vocabChanged, object: nil)
         await load()
         NotificationCenter.default.post(name: .snapshotsChanged, object: self)
-        library.note(icon: "checkmark", String(localized: "快照导入好了"), "")
+        library.note(icon: "checkmark", String(localized: "快照导入完成"), "")
     }
 
     @concurrent nonisolated private static func writeSnapshot(_ core: YuyueCore, path: String, parts: SnapshotParts) async throws {
@@ -183,7 +183,7 @@ final class Snapshots {
     /// What 合并 or 覆盖 would do to the counts that change, in a line.
     static func change(_ info: SnapshotInfo, replace: Bool) -> String {
         let after = replace ? info.replaced : info.merged
-        if after == info.now, !replace { return String(localized: "这份快照里的，这台设备上都已经有了") }
+        if after == info.now, !replace { return String(localized: "快照中的内容均已存在于本机，无需重复导入") }
         var parts: [String] = []
         if info.parts.notes { parts.append(String(localized: "笔记 \(number(info.now.notes)) → \(number(after.notes)) 条")) }
         if info.parts.words { parts.append(String(localized: "生词 \(number(info.now.words)) → \(number(after.words)) 个")) }

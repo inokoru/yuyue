@@ -114,7 +114,7 @@ public static class PageTurnSoundUi
                         xr,
                         dark,
                         "重命名",
-                        placeholder: "名字",
+                        placeholder: "名称",
                         initialText: capCustom.Name,
                         confirmText: "保存",
                         cancelText: "取消",

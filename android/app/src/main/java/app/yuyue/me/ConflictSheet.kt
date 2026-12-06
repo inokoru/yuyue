@@ -102,14 +102,14 @@ fun ConflictsBanner(sync: Sync, modifier: Modifier = Modifier) {
                 Icon(Icons.copy, null, tint = YY.c.warn, modifier = Modifier.size(YY.s(13)))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YY.s(1))) {
-                Text(t("%lld 处笔记两边不一样", count), style = YY.font(11.5f, FontWeight.SemiBold), color = YY.c.t1)
+                Text(t("发现 %lld 处笔记同步冲突", count), style = YY.font(11.5f, FontWeight.SemiBold), color = YY.c.t1)
                 Text(t("两份都留着，等你来选"), style = YY.font(10f), color = YY.c.t3)
             }
             Box(
                 Modifier.clip(CircleShape).background(YY.c.inset).padding(horizontal = YY.s(10), vertical = YY.s(5)),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(t("去选"), style = YY.font(10.5f, FontWeight.SemiBold), color = YY.c.t1)
+                Text(t("处理冲突"), style = YY.font(10.5f, FontWeight.SemiBold), color = YY.c.t1)
             }
         }
     }
@@ -161,12 +161,12 @@ fun NoteConflictsSheet(sync: Sync, dismiss: () -> Unit) {
                     Modifier.size(YY.s(30)).clip(CircleShape).background(YY.c.card).clickable(onClick = dismiss),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.close, t("关上"), tint = YY.c.t1, modifier = Modifier.size(YY.s(13)))
+                    Icon(Icons.close, t("关闭"), tint = YY.c.t1, modifier = Modifier.size(YY.s(13)))
                 }
             }
 
             Spacer(Modifier.height(YY.s(14)))
-            Text(t("两台设备上的这条笔记不一样"), style = YY.font(16f, FontWeight.Bold), color = YY.c.t1)
+            Text(t("此笔记在多台设备上有不同修改"), style = YY.font(16f, FontWeight.Bold), color = YY.c.t1)
             Row(
                 Modifier.padding(top = YY.s(6)),
                 verticalAlignment = Alignment.CenterVertically,
@@ -216,22 +216,22 @@ fun NoteConflictsSheet(sync: Sync, dismiss: () -> Unit) {
                 )
             }
 
-            YYNote(t("标了底色的是两份不一样的字。"))
+            YYNote(t("高亮部分为两份内容的差异。"))
             problem?.let { YYNote(it, YY.c.danger) }
 
             Spacer(Modifier.height(YY.s(16)))
             Text(
-                t("你选之前，两份都留着，不会偷偷覆盖"),
+                t("在你确认前，两个版本都会保留，不会被覆盖"),
                 style = YY.font(10f),
                 color = YY.c.t3,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             )
             Spacer(Modifier.height(YY.s(10)))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(YY.s(10))) {
-                YYButton(t("两份都留"), ButtonKind.Raised, ButtonSize.Large, wide = true, modifier = Modifier.weight(1f)) {
+                YYButton(t("同时保留两个版本"), ButtonKind.Raised, ButtonSize.Large, wide = true, modifier = Modifier.weight(1f)) {
                     choose(ConflictChoice.BOTH)
                 }
-                YYButton(t("用较新的"), ButtonKind.Main, ButtonSize.Large, wide = true, modifier = Modifier.weight(1f)) {
+                YYButton(t("采用较新版本"), ButtonKind.Main, ButtonSize.Large, wide = true, modifier = Modifier.weight(1f)) {
                     choose(ConflictChoice.NEWER)
                 }
             }
@@ -261,7 +261,7 @@ private fun ConflictSideCard(side: ConflictSide, text: AnnotatedString, newer: B
                 }
                 Text(t("%@ 改的", conflictWhen(side.at)), style = YY.font(9.5f, tnum = true), color = YY.c.t3)
             }
-            YYButton(t("留这份"), ButtonKind.Plain, ButtonSize.Small, onClick = onKeep)
+            YYButton(t("保留此版本"), ButtonKind.Plain, ButtonSize.Small, onClick = onKeep)
         }
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             Box(Modifier.width(1.5.dp).fillMaxHeight().background(tint.accent, RoundedCornerShape(1.dp)))

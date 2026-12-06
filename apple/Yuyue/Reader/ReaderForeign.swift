@@ -312,7 +312,7 @@ final class Translator {
                 break
             }
         }
-        return String(localized: "翻译没成功：要先在系统设置里下载这种语言")
+        return String(localized: "翻译失败：请先在系统设置中下载该语言包")
     }
 }
 
@@ -349,7 +349,7 @@ fileprivate final class SystemTranslator {
                 return
             }
             guard await LanguageAvailability().status(from: source, to: Translator.target) == .installed else {
-                failAll(String(localized: "翻译没成功：要先在系统设置里下载这种语言"))
+                failAll(String(localized: "翻译失败：请先在系统设置中下载该语言包"))
                 return
             }
         }
@@ -601,7 +601,7 @@ extension ReaderModel {
             guard let self else { return }
             self.setTranslateShown(false)
             let fallback = self.isForeign
-                ? String(localized: "翻译没成功：要先在系统设置里下载这种语言，或在「设置 · 书伴」配好模型")
+                ? String(localized: "翻译失败：请先在系统设置中下载该语言包，或在「设置 · 书伴」中配置模型")
                 : String(localized: "先在「设置 · 书伴」里配好模型，才能译文对照")
             let msg = self.translator.failure ?? fallback
             self.show(Library.Toast(icon: "exclamationmark.circle", title: msg, detail: ""))
@@ -836,7 +836,7 @@ extension ReaderModel {
             if let out {
                 sentenceTranslation?.translated = out
             } else {
-                sentenceTranslation?.failed = errMsg ?? translator.failure ?? String(localized: "翻译没成功")
+                sentenceTranslation?.failed = errMsg ?? translator.failure ?? String(localized: "翻译失败")
             }
         }
     }

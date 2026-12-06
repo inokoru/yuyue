@@ -267,7 +267,7 @@ struct ServicePanel: View {
                 if !apple {
                     PanelDestructive(String(localized: "移除 \(provider.title)")) {
                         confirming = YYConfirm(title: String(localized: "移除 \(provider.title)？"),
-                                               message: String(localized: "它的 Key 也一起删掉。"),
+                                               message: String(localized: "对应的 API 密钥也将一并删除。"),
                                                button: String(localized: "移除")) {
                             CompanionConfig.remove(provider)
                             focus.page = nil
@@ -298,7 +298,7 @@ struct ServicePanel: View {
                     Text(Companion.message(for: e)).font(.yy(size: PanelScale.k * 11)).foregroundStyle(YYColor.danger)
                         .lineLimit(2).multilineTextAlignment(.trailing)
                 case nil:
-                    Text(config.isReady ? "" : config.isConnected ? String(localized: "先选模型") : String(localized: "还没填好"))
+                    Text(config.isReady ? "" : config.isConnected ? String(localized: "先选模型") : String(localized: "未填写完整"))
                         .font(.yy(size: PanelScale.k * 11)).foregroundStyle(YYColor.t3)
                 }
             }
@@ -1856,7 +1856,7 @@ struct CompanionQuickPromptsSection: View {
             }
             .settingsAnchor(.companionSelectionAction)
         }
-        SettingsNote(String(localized: "全局 Prompt 会自动附在每次书伴对话的系统指令后，不占聊天气泡版面。"))
+        SettingsNote(String(localized: "全局提示词会自动附在每次书伴对话的系统指令后，不占聊天气泡版面。"))
 
         HStack(alignment: .firstTextBaseline) {
             Text(String(localized: "常用提问"))
@@ -1918,7 +1918,7 @@ struct CompanionQuickPromptsSection: View {
                         .frame(width: YYUI.s(26), height: YYUI.s(26))
                         .background(tint.accentSoft, in: .rect(cornerRadius: YYUI.s(7)))
                     VStack(alignment: .leading, spacing: YYUI.s(2)) {
-                        Text(String(localized: "全局 Prompt"))
+                        Text(String(localized: "全局提示词"))
                             .font(YYUI.font(11.5, .medium))
                             .foregroundStyle(YYColor.t1)
                         Text(gpSummary)
@@ -1980,7 +1980,7 @@ struct CompanionQuickPromptsSection: View {
             }
             .padding(.vertical, YYUI.s(9))
         }
-        YYNote(String(localized: "全局 Prompt 会自动附在每次书伴对话的系统指令后，不占聊天气泡版面。"))
+        YYNote(String(localized: "全局提示词会自动附在每次书伴对话的系统指令后，不占聊天气泡版面。"))
 
         HStack(alignment: .firstTextBaseline) {
             Text(String(localized: "常用提问"))
@@ -2094,7 +2094,7 @@ private struct GlobalPromptListRow: View {
                     .frame(width: 24, height: 24)
                     .background(accentSoft, in: .rect(cornerRadius: 6))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(String(localized: "全局 Prompt"))
+                    Text(String(localized: "全局提示词"))
                         .font(.yy(size: 13, weight: .medium))
                         .foregroundStyle(YYColor.t1)
                     Text(summary)
@@ -2199,7 +2199,7 @@ struct PhoneCompanionGlobalPromptPage: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(YYColor.bg)
-        .navigationTitle(String(localized: "全局 Prompt"))
+        .navigationTitle(String(localized: "全局提示词"))
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -2244,7 +2244,7 @@ struct CompanionGlobalPromptPanel: View {
         let estTokens = count > 0 ? Companion.estimateTokens(trimmed) : 0
         VStack(alignment: .leading, spacing: 10) {
             PanelHeader(
-                title: String(localized: "全局 Prompt"),
+                title: String(localized: "全局提示词"),
                 detail: String(localized: "自动附在每次书伴对话的系统指令后")
             ) {
                 Image(systemName: "slider.horizontal.3")
@@ -2297,7 +2297,7 @@ struct CompanionGlobalPromptPanel: View {
 
             PanelCard {
                 PanelButton(systemImage: "checkmark", tint: YYColor.ok) {
-                    Text(String(localized: "保存全局 Prompt"))
+                    Text(String(localized: "保存全局提示词"))
                         .foregroundStyle(YYColor.ok)
                     Spacer(minLength: 8)
                     switch saveFeedback.phase {
@@ -2329,7 +2329,7 @@ struct CompanionGlobalPromptPanel: View {
             }
 
             if !CompanionPrompts.globalPrompt.isEmpty {
-                PanelDestructive(String(localized: "清空全局 Prompt")) {
+                PanelDestructive(String(localized: "清空全局提示词")) {
                     text = ""
                     CompanionPrompts.globalPrompt = ""
                     focus.reload()
@@ -2522,7 +2522,7 @@ struct CompanionPromptPanel: View {
             } else if count > 2000 {
                 PanelHint(String(localized: "内容较长，触发时会按完整内容计入输入 Token；气泡默认只显示短名称。"))
             } else {
-                PanelHint(String(localized: "在书伴输入框输入 /\(resolvedCommand) 回车即可触发；填了短名称后，长 Prompt 也不会撑爆对话界面。"))
+                PanelHint(String(localized: "在书伴输入框输入 /\(resolvedCommand) 回车即可触发；填了短名称后，长提示词也不会占满对话界面。"))
             }
 
             PanelCard {
@@ -2537,7 +2537,7 @@ struct CompanionPromptPanel: View {
                         SettingsPill(String(localized: "已保存"), tone: .ok)
                     case .idle:
                         if trimmedPrompt.isEmpty {
-                            Text(String(localized: "还没填好"))
+                            Text(String(localized: "未填写完整"))
                                 .font(.yy(size: PanelScale.k * 11))
                                 .foregroundStyle(YYColor.t3)
                         } else if !isNew, !hasChanges {
@@ -3064,7 +3064,7 @@ private struct CompanionModelPicker: View {
                     .foregroundStyle(tint.accent)
                     .frame(width: 38, height: 38)
                     .background(tint.accentSoft, in: .rect(cornerRadius: 11))
-                Text("还没添加 AI 服务商")
+                Text("尚未添加 AI 服务商")
                     .font(.yy(size: 12.5, weight: .semibold))
                     .foregroundStyle(YYColor.t1)
                 Text("支持 DeepSeek、通义千问、Claude、OpenAI、Ollama 等")
@@ -3215,7 +3215,7 @@ private struct CompanionModelPicker: View {
             ServiceTile(mark: provider.kind == .apple ? .thisMac : .provider(provider), size: 32)
             Text(provider.kind == .apple
                  ? (Companion.appleAvailability ?? String(localized: "Apple 智能暂不可用"))
-                 : String(localized: "还没填好 \(provider.title) 的 Key"))
+                 : String(localized: "尚未填写 \(provider.title) 的密钥"))
                 .font(.yy(size: 12))
                 .foregroundStyle(YYColor.t2)
                 .multilineTextAlignment(.center)

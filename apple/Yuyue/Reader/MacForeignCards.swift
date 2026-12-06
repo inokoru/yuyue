@@ -152,7 +152,7 @@ struct SentenceCard: View {
                 Text("系统翻译 · 在这台 Mac 上").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
                 Spacer()
                 if let t = item.translated {
-                    Button("拷贝") {
+                    Button("复制") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(t, forType: .string)
                     }

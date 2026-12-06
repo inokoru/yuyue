@@ -1443,7 +1443,7 @@ private struct ReadingSettings: View {
                                 newPaperName = mine.name
                                 renamingPaper = mine
                             }
-                            Button(String(localized: "复制一张"), systemImage: "plus.square.on.square") {
+                            Button(String(localized: "复制纸张"), systemImage: "plus.square.on.square") {
                                 if let saved = Papers.shared.duplicate(mine) { choosePaper(saved) }
                             }
                             Divider()
@@ -1517,7 +1517,7 @@ private struct ReadingSettings: View {
                 }
                 .settingsAnchor(.readingScript)
                 SettingsRow(String(localized: "行距"), stackWhenNarrow: true) {
-                    YYSegments(items: [(Double?.some(1.6), String(localized: "紧")), (nil, String(localized: "适中")), (.some(2.2), String(localized: "松"))],
+                    YYSegments(items: [(Double?.some(1.6), String(localized: "紧凑")), (nil, String(localized: "适中")), (.some(2.2), String(localized: "宽松"))],
                                selection: Binding(get: { settings.lineHeight }, set: { v in change { $0.lineHeight = v } }), small: true)
                         .frame(minWidth: 160).fixedSize()
                 }
@@ -1668,9 +1668,9 @@ private struct ReadingSettings: View {
             .frame(width: 340)
             .paperWindow()
         }
-        .yyPrompt(String(localized: "重命名"), text: $newPaperName, prompt: String(localized: "名字"),
+        .yyPrompt(String(localized: "重命名"), text: $newPaperName, prompt: String(localized: "名称"),
                   isPresented: Binding(get: { renamingPaper != nil }, set: { if !$0 { renamingPaper = nil } }),
-                  confirm: String(localized: "好")) {
+                  confirm: String(localized: "确定")) {
             if let mine = renamingPaper { Papers.shared.rename(mine, to: newPaperName) }
             renamingPaper = nil
         }
@@ -1843,7 +1843,7 @@ private struct DataSettings: View {
                             Divider()
                             Button("删除…", role: .destructive) {
                                 confirming = YYConfirm(title: String(localized: "删除这份快照？"),
-                                                       message: String(localized: "\(Snapshots.when(s.about.madeAt)) 生成的快照文件会删掉。书库里的东西不受影响。"),
+                                                       message: String(localized: "\(Snapshots.when(s.about.madeAt)) 生成的快照文件将被删除，当前书库数据不受影响。"),
                                                        button: String(localized: "删除")) { snapshots.delete(s) }
                             }
                         }

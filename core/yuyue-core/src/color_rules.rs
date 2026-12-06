@@ -323,20 +323,20 @@ fn compile_rule(rule: &ColorRule) -> std::result::Result<CompiledRule, String> {
         }
         ColorRuleKind::Keyword => {
             if rule.pattern.is_empty() {
-                return Err(crate::i18n::tr("要着色的词是空的", "Type the text to color"));
+                return Err(crate::i18n::tr("请输入要着色的词句", "Type the text to color"));
             }
             let re = Regex::new(&regex::escape(&rule.pattern))
-                .map_err(|_| crate::i18n::tr("规则用不了", "This rule can't be used"))?;
+                .map_err(|_| crate::i18n::tr("规则无效", "This rule can't be used"))?;
             Ok(CompiledRule::Regex { re, capture_inner: false })
         }
         ColorRuleKind::Regex => {
             if rule.pattern.is_empty() {
-                return Err(crate::i18n::tr("正则表达式是空的", "Type a regular expression"));
+                return Err(crate::i18n::tr("请输入正则表达式", "Type a regular expression"));
             }
             let re = Regex::new(&rule.pattern).map_err(|e| match e {
-                regex::Error::Syntax(_) => crate::i18n::tr("正则表达式写得不对", "The regular expression isn't valid"),
-                regex::Error::CompiledTooBig(_) => crate::i18n::tr("正则表达式太复杂了", "The regular expression is too complex"),
-                _ => crate::i18n::tr("正则表达式用不了", "The regular expression can't be used"),
+                regex::Error::Syntax(_) => crate::i18n::tr("正则表达式语法有误", "The regular expression isn't valid"),
+                regex::Error::CompiledTooBig(_) => crate::i18n::tr("正则表达式过于复杂", "The regular expression is too complex"),
+                _ => crate::i18n::tr("无法解析该正则表达式", "The regular expression can't be used"),
             })?;
             Ok(CompiledRule::Regex {
                 capture_inner: !rule.include_delimiters && re.captures_len() > 1,

@@ -211,7 +211,7 @@ final class PodcastHub {
     func toggleSavedLater(_ issue: PodcastIssue) {
         if issue.placement == .archive {
             move(issue, to: .desk)
-            lastNotice = String(localized: "已移回在听书桌")
+            lastNotice = String(localized: "已移回收听台")
         } else {
             move(issue, to: .archive)
             lastNotice = String(localized: "已存入稍后听")
@@ -606,7 +606,7 @@ final class PodcastHub {
             let issue = try core.podcastImportSingleIssue(
                 title: title,
                 showTitle: String(localized: "本地音频"),
-                summary: String(localized: "已放入书桌 · 可随时听读与摘录"),
+                summary: String(localized: "已放入收听台 · 可随时听读与摘录"),
                 shownotes: "",
                 audioUrl: nil,
                 localAudioPath: dest.path(percentEncoded: false),

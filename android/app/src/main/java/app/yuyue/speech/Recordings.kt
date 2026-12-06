@@ -187,12 +187,12 @@ class Recordings(private val context: Context, private val library: Library) {
                 making = null
                 // The new lay-out (听写 by the model's letters → 粗对齐 → 精修), from what was just saved.
                 work.start(audio.id, ebook.id, null)
-                library.note(Library.Toast.Icon.Check, t("《%@》的有声书合成好了", ebook.title), t("打开书，点朗读就是主播的声音"))
+                library.note(Library.Toast.Icon.Check, t("《%@》有声书合成完成", ebook.title), t("打开书，点朗读就是主播的声音"))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                m.problem = if (Library.outOfSpace(e)) t("存储空间不够：对齐用的模型要约 800 MB 空间才装得下")
-                    else if (e is java.io.IOException) t("对齐用的模型没下载下来，连上网再试一次")
+                m.problem = if (Library.outOfSpace(e)) t("存储空间不足，下载听读对齐模型需要约 800 MB 可用空间")
+                    else if (e is java.io.IOException) t("听读对齐模型下载失败，请检查网络后重试")
                     else t("合成没做完（%@）", e.message ?: e.toString())
             }
         }

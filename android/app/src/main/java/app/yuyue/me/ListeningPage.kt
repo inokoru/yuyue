@@ -696,7 +696,7 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
                             .padding(horizontal = YY.s(6), vertical = YY.s(2)),
                     )
                 } else {
-                    Text(t("点一下听，再点“选择”"), style = YY.font(10f), color = YY.c.t3, maxLines = 1)
+                    Text(t("点击试听，满意后点击「选择」"), style = YY.font(10f), color = YY.c.t3, maxLines = 1)
                 }
             }
             if (id == NEURAL) {
@@ -1148,21 +1148,21 @@ private fun Composer(book: VoiceBook, draft: String, change: (String) -> Unit, l
             .border(0.5.dp, YY.c.line, RoundedCornerShape(50)).padding(horizontal = YY.s(4)),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(4)),
     ) {
-        Box(Modifier.size(38.dp).clip(CircleShape).clickable(onClickLabel = t("换一句现成的")) { openLines(!linesOpen) }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(38.dp).clip(CircleShape).clickable(onClickLabel = t("换一段示例")) { openLines(!linesOpen) }, contentAlignment = Alignment.Center) {
             Box(Modifier.size(YY.s(28)).background(if (linesOpen) YY.c.inset else Color.Transparent, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Icons.quote, t("换一句现成的"), tint = if (linesOpen) YY.c.t1 else YY.c.t2, modifier = Modifier.size(YY.s(16)))
+                Icon(Icons.quote, t("换一段示例"), tint = if (linesOpen) YY.c.t1 else YY.c.t2, modifier = Modifier.size(YY.s(16)))
             }
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (draft.isEmpty()) Text(if (book == VoiceBook.ZH) t("想听他们念什么，写一句") else "Type a line for them to read", style = YY.font(11f), color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (draft.isEmpty()) Text(if (book == VoiceBook.ZH) t("输入任意文字进行试听对比") else "Type a line for them to read", style = YY.font(11f), color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(draft, change, singleLine = true, textStyle = YY.font(12f).copy(color = YY.c.t1, fontFamily = FontFamily.Serif),
                 cursorBrush = SolidColor(YY.tint.accent), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { send(draft) }), modifier = Modifier.fillMaxWidth())
         }
         if (draft.isNotEmpty()) Text("${draft.length} / 120", style = YY.font(10f, tnum = true), color = YY.c.t3)
-        Box(Modifier.size(38.dp).clip(CircleShape).clickable(enabled = ready, onClickLabel = t("发给大家")) { send(draft) }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(38.dp).clip(CircleShape).clickable(enabled = ready, onClickLabel = t("应用到全部音色")) { send(draft) }, contentAlignment = Alignment.Center) {
             Box(Modifier.size(YY.s(28)).alpha(if (ready) 1f else 0.25f).background(YY.c.t1, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Icons.send, t("发给大家"), tint = YY.c.card, modifier = Modifier.size(YY.s(14)))
+                Icon(Icons.send, t("应用到全部音色"), tint = YY.c.card, modifier = Modifier.size(YY.s(14)))
             }
         }
     }
@@ -1643,7 +1643,7 @@ private fun KeyCard(p: CloudVoice.Provider, connected: Boolean, changed: () -> U
             }
             row {
                 YYField(if (p == CloudVoice.Provider.Volcengine) "Token" else "Key", 44f) {
-                    if (editing) Secret(key, if (connected) t("贴上新的 Key") else p.keyHint) { key = it }
+                    if (editing) Secret(key, if (connected) t("粘贴新密钥") else p.keyHint) { key = it }
                     else Row(verticalAlignment = Alignment.CenterVertically) {
                         val saved = Keys.read(p.keyName).orEmpty()
                         Text(if (saved.length <= 8) "•".repeat(saved.length) else "…" + saved.takeLast(4), style = YY.font(11.5f), color = YY.c.t2, modifier = Modifier.weight(1f))

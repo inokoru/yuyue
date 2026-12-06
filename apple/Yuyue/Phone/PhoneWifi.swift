@@ -36,7 +36,7 @@ struct PhoneWifi: View {
                     .transition(.opacity)
                 }
                 if stuck, transfer.client == nil, transfer.problem == nil { stuckCard.padding(.top, YYUI.s(12)) }
-                YYNote(String(localized: "传的时候让这一页亮着；锁屏会断开，回来后从断的地方接着传。"))
+                YYNote(String(localized: "传输过程中请保持本页常亮；若锁屏中断，返回后将自动断点续传。"))
             }
             .padding(.horizontal, YYUI.s(16))
             .padding(.bottom, YYUI.s(24))
@@ -66,7 +66,7 @@ struct PhoneWifi: View {
     /// The computer can't open the address: the two things it usually is, and the way to the switch.
     private var stuckCard: some View {
         VStack(alignment: .leading, spacing: YYUI.s(6)) {
-            Text("电脑打不开这个地址？").font(YYUI.font(12.5, .semibold)).foregroundStyle(YYColor.t1)
+            Text("电脑无法访问此地址？").font(YYUI.font(12.5, .semibold)).foregroundStyle(YYColor.t1)
             Text("看看电脑和 iPhone 是不是连的同一个 Wi‑Fi。都对的话，多半是没让语阅用“本地网络”：在设置 › 语阅 里把它打开，再回来。")
                 .font(YYUI.font(10.5)).lineSpacing(YYUI.s(10.5) * 0.4).foregroundStyle(YYColor.t2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -145,7 +145,7 @@ struct PhoneWifi: View {
             .background(YYColor.inset)
             HStack(spacing: YYUI.s(6)) {
                 Image(systemName: "square.and.arrow.up").font(YYUI.font(12))
-                Text("把书拖到这里，或者点这里选文件").font(YYUI.font(10.5))
+                Text("将文件拖拽到此处，或点击选择文件").font(YYUI.font(10.5))
             }
             .foregroundStyle(YYColor.t2)
             .frame(maxWidth: .infinity)
@@ -209,8 +209,8 @@ struct PhoneWifi: View {
         switch item.state {
         case .queued: item.received > 0 ? String(localized: "停在 \(Int(Double(item.received) / Double(max(item.size, 1)) * 100))%，等电脑接着传") : String(localized: "排队中")
         case .receiving: WifiTransfer.progress(item)
-        case .importing: String(localized: "正在放进书架…")
-        case .done: String(localized: "已经放进书架")
+        case .importing: String(localized: "正在加入书架…")
+        case .done: String(localized: "已加入书架")
         case .failed(let why): why
         }
     }
@@ -234,7 +234,7 @@ struct PhoneImportSheet: View {
                 way("folder", String(localized: "从文件导入"), String(localized: "EPUB、PDF、TXT、MD、MOBI"), fromFiles)
                 way("wifi", String(localized: "Wi‑Fi 传书"), String(localized: "电脑和手机连同一个 Wi‑Fi，用浏览器传"), overWifi)
                 way("server.rack", String(localized: "远程书库"), String(localized: "OPDS、WebDAV：Calibre、Kavita、Komga、坚果云"), remote)
-                way("folder.badge.gearshape", String(localized: "监听一个文件夹"), watching.map { String(localized: "正在监听“\($0)”") } ?? String(localized: "放进这个文件夹的书，下次打开语阅时自动导入"), watch)
+                way("folder.badge.gearshape", String(localized: "自动导入文件夹"), watching.map { String(localized: "自动导入：「\($0)」") } ?? String(localized: "放进这个文件夹的书，下次打开语阅时自动导入"), watch)
             }
             YYNote(String(localized: "同一个文件不会重复导入。"))
             Spacer(minLength: 0)
@@ -287,24 +287,24 @@ struct PhoneWatchedFolder: View {
                 .padding(.top, YYUI.s(10))
                 .padding(.bottom, YYUI.s(14))
             YYGroup {
-                YYRow(String(localized: "文件夹"), icon: "folder", value: library.watched.name ?? String(localized: "还没选"))
+                YYRow(String(localized: "文件夹"), icon: "folder", value: library.watched.name ?? String(localized: "未选择"))
             }
             Button {
                 picking = true
             } label: {
-                if working { ProgressView().controlSize(.small).tint(YYTint.standard.onBlack) } else { Text(library.watched.name == nil ? String(localized: "选一个文件夹") : String(localized: "换一个文件夹")) }
+                if working { ProgressView().controlSize(.small).tint(YYTint.standard.onBlack) } else { Text(library.watched.name == nil ? String(localized: "选择文件夹") : String(localized: "更换文件夹")) }
             }
             .buttonStyle(YYButtonStyle(kind: .main, size: .large, wide: true))
             .disabled(working)
             .padding(.top, YYUI.s(14))
             if library.watched.name != nil {
-                Button("停止监听") { library.watched.stop() }
+                Button("停止自动导入") { library.watched.stop() }
                     .buttonStyle(YYButtonStyle(kind: .plain, size: .large, wide: true))
                     .padding(.top, YYUI.s(6))
             }
-            YYNote(String(localized: "从书架删掉的书不会再导入；文件改过以后会当成新的一本。"))
+            YYNote(String(localized: "从书架删除的书籍不会重复导入；若文件内容有更新，将作为新书导入。"))
         }
-        .navigationTitle("监听一个文件夹")
+        .navigationTitle("自动导入文件夹")
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
             guard case .success(let url) = result else { return }

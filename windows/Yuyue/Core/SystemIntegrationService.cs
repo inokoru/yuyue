@@ -678,15 +678,15 @@ public sealed class SystemIntegrationService : IDisposable
         {
             if (!string.IsNullOrEmpty(ActivePlaybackTitle))
             {
-                string statePrefix = IsAudioPlaying ? L10n.Tr("正在放：", "Playing: ") : L10n.Tr("暂停在：", "Paused: ");
+                string statePrefix = IsAudioPlaying ? L10n.Tr("正在播放：", "Playing: ") : L10n.Tr("已暂停：", "Paused: ");
                 AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, statePrefix + ActivePlaybackTitle);
-                AppendMenuW(menu, MF_STRING, 1, IsAudioPlaying ? L10n.Tr("暂停", "Pause") : L10n.Tr("接着放", "Resume"));
+                AppendMenuW(menu, MF_STRING, 1, IsAudioPlaying ? L10n.Tr("暂停", "Pause") : L10n.Tr("继续播放", "Resume"));
                 AppendMenuW(menu, MF_SEPARATOR, 0, null);
             }
 
             if (deskIssues.Length > 0)
             {
-                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L10n.Tr("书桌待听", "On Your Desk"));
+                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L10n.Tr("收听台待听", "On Your Desk"));
                 for (int i = 0; i < deskIssues.Length; i++)
                 {
                     string t = deskIssues[i].Title;

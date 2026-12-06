@@ -648,7 +648,7 @@ enum SettingsSearchIndex {
             SettingsSearchItem(
                 anchor: .listeningCloneVoice,
                 title: String(localized: "克隆一个声音"),
-                detail: String(localized: "念 8 秒录制专属音色，声音不出本机"),
+                detail: String(localized: "录制 8 秒生成专属音色，全程本地处理"),
                 section: String(localized: "声音来源"),
                 keywords: ["clone voice", "custom voice", "record", "克隆", "克隆声音", "音色克隆", "录制声音"],
                 isPopular: false
@@ -697,7 +697,7 @@ enum SettingsSearchIndex {
             ),
             SettingsSearchItem(
                 anchor: .companionGlobalPrompt,
-                title: String(localized: "全局 Prompt"),
+                title: String(localized: "全局提示词"),
                 detail: String(localized: "附加到每次书伴对话的系统回答约束与风格要求"),
                 section: nil,
                 keywords: ["global prompt", "system prompt", "instruction", "persona", "全局", "全局提示词", "系统提示词", "回答风格", "约束", "人设"],
@@ -884,7 +884,7 @@ enum SettingsSearchIndex {
             SettingsSearchItem(
                 anchor: .aboutChangelog,
                 title: String(localized: "更新日志"),
-                detail: String(localized: "查看每一版改了什么"),
+                detail: String(localized: "查看各版本更新内容"),
                 section: nil,
                 keywords: ["changelog", "release notes", "history", "更新日志", "版本记录", "改动"],
                 isPopular: false

@@ -164,7 +164,7 @@ struct BookRecordPage: View {
             if pct > 0 && book.status != .finished {
                 return String(localized: "已读 \(pct)% · 防剧透锁")
             }
-            return String(localized: "由这本书与你的笔记酿制")
+            return String(localized: "由本书与你的笔记生成")
         }()
 
         PodcastStationeryCard(cornerRadius: 13) {
@@ -184,7 +184,7 @@ struct BookRecordPage: View {
 
                     Spacer(minLength: 8)
 
-                    PodcastPaperPill(title: String(localized: "+ 酿一期"), accent: true) {
+                    PodcastPaperPill(title: String(localized: "+ 生成一期"), accent: true) {
                         brewingKind = marks.isEmpty ? .bookGuide : .weeklyDigest
                     }
                 }
@@ -624,7 +624,7 @@ struct BookRecordPage: View {
     /// 记录: what happened to this book, newest first — added, begun, how far, marks by the
     /// day, put aside, finished — from what the library already keeps.
     private func log(_ book: BookSummary) -> [LogLine] {
-        var out: [LogLine] = [LogLine(id: "added", at: book.addedAt, text: String(localized: "加进来"))]
+        var out: [LogLine] = [LogLine(id: "added", at: book.addedAt, text: String(localized: "加入书架"))]
         if let s = book.startedAt { out.append(LogLine(id: "started", at: s, text: String(localized: "开始读"))) }
         if !book.record, let at = latestProgressAt, let current {
             out.append(LogLine(id: "at", at: at, text: String(localized: "读到 "), bold: String(localized: "第 \(current.number) 章 · \(current.title)")))
@@ -713,7 +713,7 @@ struct BookRecordPage: View {
                         .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(YYColor.pillLine, lineWidth: 0.5))
                 }
                 .buttonStyle(.plain)
-                .help(String(localized: "点一下拿掉"))
+                .help(String(localized: "点击移除"))
             }
             HStack(spacing: 3) {
                 Image(systemName: "plus").font(.yy(size: 10, weight: .semibold))

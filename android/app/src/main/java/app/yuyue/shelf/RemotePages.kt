@@ -471,7 +471,7 @@ private fun AudiobookRow(library: Library, source: RemoteSource, e: RemoteEntry,
                     } catch (x: CancellationException) {
                         throw x
                     } catch (x: Exception) {
-                        library.alert = t("《%@》没拿下来：%@", e.title, x.message ?: "")
+                        library.alert = t("《%@》下载失败：%@", e.title, x.message ?: "")
                     }
                     taking = false
                 }

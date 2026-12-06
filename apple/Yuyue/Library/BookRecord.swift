@@ -30,7 +30,7 @@ extension BookSummary {
             if let s = startedAt, status == .reading { return String(localized: "\(Self.day(s))开始") }
             return status.name
         }
-        if progress <= 0 { return readMinutes > 0 ? String(localized: "约 \(Self.hours(readMinutes))") : String(localized: "还没读") }
+        if progress <= 0 { return readMinutes > 0 ? String(localized: "约 \(Self.hours(readMinutes))") : String(localized: "未开始") }
         return "\(String(localized: "读到 \(percent)")) · \(remaining)"
     }
 
@@ -314,7 +314,7 @@ struct StatusMenuItems: View {
         }
         if pickCollection != nil || delete != nil { Divider() }
         if let pickCollection {
-            Button(String(localized: "放进合集…"), systemImage: "tray", action: pickCollection)
+            Button(String(localized: "加入合集…"), systemImage: "tray", action: pickCollection)
         }
         if let delete {
             Button(String(localized: "删除…"), systemImage: "trash", role: .destructive, action: delete)
@@ -332,12 +332,12 @@ extension View {
             presenting: book.wrappedValue
         ) { b in
             if !b.record {
-                Button(String(localized: "只删文件，留下记录")) { library.keepRecordOnly(b) }
+                Button(String(localized: "仅删除文件，保留阅读记录")) { library.keepRecordOnly(b) }
             }
-            Button(String(localized: "连记录一起删"), role: .destructive) { library.delete(b) }
+            Button(String(localized: "彻底删除（含阅读记录）"), role: .destructive) { library.delete(b) }
             Button(String(localized: "取消"), role: .cancel) {}
         } message: { b in
-            Text(b.record ? String(localized: "评分、短评和读书记录都会一起删掉。") : String(localized: "留下记录的话，评分、短评和读到哪都还在“书”里。"))
+            Text(b.record ? String(localized: "评分、短评与阅读记录将一并删除。") : String(localized: "留下记录的话，评分、短评和读到哪都还在“书”里。"))
         }
     }
 }
@@ -595,7 +595,7 @@ struct BookRecordCard: View {
         var parts: [String] = []
         if !rows.isEmpty { parts.append(String(localized: "共 \(rows.count) 章")) }
         if book.readMinutes > 0 { parts.append(String(localized: "约 \(BookSummary.hours(book.readMinutes))")) }
-        return parts.isEmpty ? String(localized: "还没读") : parts.joined(separator: " · ")
+        return parts.isEmpty ? String(localized: "未开始") : parts.joined(separator: " · ")
     }
 
     // MARK: Compact bottom-right quick actions: ebooks get 目录 + 接着读; paper books get the 5-status switcher pill
@@ -1283,7 +1283,7 @@ struct ChapterGrid: View {
             HStack(spacing: 16) {
                 key(String(localized: "读过"), fill: tint.black, edge: tint.edge)
                 key(String(localized: "读到"), fill: tint.fill, edge: .clear)
-                key(String(localized: "没读"), fill: YYColor.card, edge: YYColor.line)
+                key(String(localized: "未读"), fill: YYColor.card, edge: YYColor.line)
             }
         }
     }

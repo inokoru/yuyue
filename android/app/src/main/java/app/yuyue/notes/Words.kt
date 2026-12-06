@@ -283,7 +283,7 @@ private fun WordRow(w: VocabWord, source: String, detail: BookDetail?, library: 
             Text(source, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t3, maxLines = 1, modifier = Modifier.padding(top = 10.dp))
         }
         DropdownMenu(menu, { menu = false }, containerColor = YY.c.card) {
-            if (available) Item(t("回到书里这一句"), Icons.book) { menu = false; open() }
+            if (available) Item(t("跳转至原书句子"), Icons.book) { menu = false; open() }
             Item(t("读一遍"), Icons.speakerWave) { menu = false; say() }
             Item(if (w.known) t("再学一遍") else t("已掌握"), if (w.known) Icons.undo else Icons.check) { menu = false; setKnown(!w.known) }
             Item(t("复制"), Icons.copy) {

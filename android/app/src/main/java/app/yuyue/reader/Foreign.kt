@@ -1151,7 +1151,7 @@ fun TranslateSheet(model: ReaderModel, text: String, recheck: Int, openSettings:
                             Text(r.source, fontSize = 11.sp, color = YY.c.t3, modifier = Modifier.weight(1f))
                             YYButton(t("复制"), ButtonKind.Raised, ButtonSize.Small) {
                                 (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("", r.text))
-                                model.show(Library.Toast(Library.Toast.Icon.Check, t("复制好了"), ""))
+                                model.show(Library.Toast(Library.Toast.Icon.Check, t("已复制"), ""))
                             }
                         }
                     }
@@ -1175,7 +1175,7 @@ fun TranslateSheet(model: ReaderModel, text: String, recheck: Int, openSettings:
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            if (cfg == null) t("还没添加翻译用的模型") else t("还没填好 %@ 的 Key", cfg.provider.title),
+                            if (cfg == null) t("尚未配置翻译模型") else t("尚未填写 %@ 的密钥", cfg.provider.title),
                             fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1,
                         )
                         Text(t("在“书伴”里填好模型就能直接翻译整句和段落。"), fontSize = 13.sp, lineHeight = 19.sp, color = YY.c.t2)
@@ -1194,7 +1194,7 @@ fun TranslateSheet(model: ReaderModel, text: String, recheck: Int, openSettings:
                         .putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
                         .setClassName(info.activityInfo.packageName, info.activityInfo.name)
                     runCatching { context.startActivity(intent) }
-                        .onFailure { model.show(Library.Toast(Library.Toast.Icon.Error, t("翻译没成功"), "", danger = true)) }
+                        .onFailure { model.show(Library.Toast(Library.Toast.Icon.Error, t("翻译失败"), "", danger = true)) }
                 }
             }
         }

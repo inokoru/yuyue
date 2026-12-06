@@ -56,8 +56,8 @@ val BookSummary.remaining: String
         if (!available) return t("在别的设备上")
         val audio = format == uniffi.yuyue_core.BookFormat.AUDIO
         return when {
-            status == ReadingStatus.FINISHED -> if (audio) t("听完了") else t("读完了")
-            status == ReadingStatus.WANT && progress == 0.0 -> if (audio) t("还没听") else t("还没读")
+            status == ReadingStatus.FINISHED -> if (audio) t("已听完") else t("已读完")
+            status == ReadingStatus.WANT && progress == 0.0 -> if (audio) t("未开始") else t("未开始")
             else -> {
                 val minutes = maxOf(1, ((if (audio) listenMinutes else readMinutes).toDouble() * (1 - progress)).roundToInt())
                 val h = minutes / 60

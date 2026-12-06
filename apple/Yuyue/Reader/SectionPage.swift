@@ -326,14 +326,14 @@ final class SectionPage: NSObject, WKNavigationDelegate {
         if response.isForMainFrame,
            let http = response.response as? HTTPURLResponse, http.statusCode >= 400,
            isCurrentDocument(http.url) {
-            onLoadFailure?(self, String(localized: "这本书读不出来，文件可能坏了"))
+            onLoadFailure?(self, String(localized: "无法读取此书，文件可能已损坏"))
         }
         return .allow
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard section != nil else { return }
-        onLoadFailure?(self, String(localized: "这本书打不开"))
+        onLoadFailure?(self, String(localized: "无法打开此书"))
     }
 
     /// Takes the pages a `ready` or `layout` message describes, as the message arrives: a `page`

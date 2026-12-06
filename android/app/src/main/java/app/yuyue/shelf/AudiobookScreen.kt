@@ -186,7 +186,7 @@ fun AudiobookScreen(library: Library, bookID: String, close: () -> Unit) {
         NoticeLine(player)
         Controls(player, Modifier.padding(vertical = YY.s(14)))
         player.waitingFor?.let { w ->
-            Text(player.stream.problem[player.bookID] ?: t("第 %lld 集还在下，下好就接着放", (w + 1).toLong()),
+            Text(player.stream.problem[player.bookID] ?: t("正在下载第 %lld 集，完成后自动继续播放", (w + 1).toLong()),
                 style = YY.font(11f), color = YY.c.t3, modifier = Modifier.padding(top = 0.dp, bottom = YY.s(8)))
         }
         Tiles(player, { settingsShown = true }) { list = it }
@@ -214,8 +214,8 @@ fun AudiobookScreen(library: Library, bookID: String, close: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(6)),
             ) {
                 Text(t("%@定时从 %@ 开始，之后睡着了？", whenText, place), style = YY.font(12.5f), color = YY.c.t1, modifier = Modifier.weight(1f))
-                app.yuyue.design.YYButton(t("回到那里"), kind = app.yuyue.design.ButtonKind.Main, size = app.yuyue.design.ButtonSize.Small) { player.answerSleepReturn(true) }
-                app.yuyue.design.YYButton(t("不用"), size = app.yuyue.design.ButtonSize.Small) { player.answerSleepReturn(false) }
+                app.yuyue.design.YYButton(t("回到上次位置"), kind = app.yuyue.design.ButtonKind.Main, size = app.yuyue.design.ButtonSize.Small) { player.answerSleepReturn(true) }
+                app.yuyue.design.YYButton(t("忽略"), size = app.yuyue.design.ButtonSize.Small) { player.answerSleepReturn(false) }
             }
         }
     }
@@ -251,17 +251,17 @@ private fun RecordingSheet(player: AudiobookPlayer, dismiss: () -> Unit) {
             Text(t("这本录音"), style = YY.font(12f, FontWeight.Bold), color = YY.c.t1, modifier = Modifier.padding(top = YY.s(10), bottom = YY.s(4)))
             val s = player.settings
             SettingRow(t("片头片尾"), null) {
-                YYSegments(listOf(true to t("跳过"), false to t("照放")), s.headTail, { player.set(s.copy(headTail = it)) }, small = true, modifier = Modifier.widthIn(min = YY.s(128)))
+                YYSegments(listOf(true to t("跳过"), false to t("正常播放")), s.headTail, { player.set(s.copy(headTail = it)) }, small = true, modifier = Modifier.widthIn(min = YY.s(128)))
             }
             SettingRow(t("章间音乐"), t("压到 1.5 秒")) { Toggle(s.shortenChapterGaps) { player.set(s.copy(shortenChapterGaps = it)) } }
-            SettingRow(t("人声清楚一点"), t("压低底噪，人声提一点")) { Toggle(s.clearerVoice) { player.set(s.copy(clearerVoice = it)) } }
-            SettingRow(t("缩短停顿"), if (player.saved >= 60) t("这本已经省了 %@", length(player.saved)) else t("长停顿压短一些")) { Toggle(s.shortenPauses) { player.set(s.copy(shortenPauses = it)) } }
-            SettingRow(t("没念的用朗读补上"), if (player.unreadCount > 0) t("这本有 %lld 句没念", player.unreadCount) else t("录音每句都念了")) { Toggle(s.fillUnread) { player.set(s.copy(fillUnread = it)) } }
-            SettingRow(t("逐词跟读"), t("念到哪个词，哪个词下面一道线")) { Toggle(s.wordFollow) { player.set(s.copy(wordFollow = it)) } }
+            SettingRow(t("人声增强"), t("降低背景底噪，让人声更清晰")) { Toggle(s.clearerVoice) { player.set(s.copy(clearerVoice = it)) } }
+            SettingRow(t("缩短停顿"), if (player.saved >= 60) t("本书已累计节省 %@", length(player.saved)) else t("自动缩短音频中的过长静音停顿")) { Toggle(s.shortenPauses) { player.set(s.copy(shortenPauses = it)) } }
+            SettingRow(t("缺失内容自动补读"), if (player.unreadCount > 0) t("本书有 %lld 句录音跳过", player.unreadCount) else t("录音完整覆盖全书正文")) { Toggle(s.fillUnread) { player.set(s.copy(fillUnread = it)) } }
+            SettingRow(t("逐词跟读"), t("播放时同步高亮当前朗读的词语")) { Toggle(s.wordFollow) { player.set(s.copy(wordFollow = it)) } }
             if (player.streaming) {
                 val context = androidx.compose.ui.platform.LocalContext.current
                 val bytes = remember(player.clearsListened, player.recording) { player.stream.bytesHere(player.bookID) }
-                SettingRow(t("听过的自动清掉"), t("网盘上的不动 · 这台设备上占 %@", android.text.format.Formatter.formatShortFileSize(context, bytes))) {
+                SettingRow(t("自动清理已听缓存"), t("云盘原文件不受影响 · 本机占用 %@", android.text.format.Formatter.formatShortFileSize(context, bytes))) {
                     Toggle(player.clearsListened) { player.changeClearsListened(it) }
                 }
             }
@@ -273,7 +273,7 @@ private fun RecordingSheet(player: AudiobookPlayer, dismiss: () -> Unit) {
                         exporting = t("正在打包，录音大的要一会儿")
                         scope.launch {
                             val file = player.exportEpub()
-                            exporting = if (file == null) t("没导出来，再试一次") else null
+                            exporting = if (file == null) t("导出失败，请重试") else null
                             file?.let { player.share(it) }
                         }
                     }
@@ -657,7 +657,7 @@ private fun Tiles(player: AudiobookPlayer, settings: () -> Unit, open: (Int) -> 
         Box(Modifier.weight(1f)) { TileFace(Icons.bookmarkOutline, t("书签"), t("%lld 个书签", player.bookmarks.size)) { open(1) } }
         Box(Modifier.weight(1f)) { SleepButton(player, tile = true) }
         if (player.hasMap) Box(Modifier.weight(1f)) {
-            TileFace(Icons.general, t("这本录音"), if (player.settings.headTail) t("跳过片头") else t("照放片头"), settings)
+            TileFace(Icons.general, t("这本录音"), if (player.settings.headTail) t("跳过片头") else t("播放片头"), settings)
         }
     }
 }
@@ -703,14 +703,14 @@ private fun ChapterSheet(player: AudiobookPlayer, page: Int, select: (Int) -> Un
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { renaming = null },
             containerColor = YY.c.card,
-            title = { Text(t("给这一集起个名字"), color = YY.c.t1) },
+            title = { Text(t("重命名本集"), color = YY.c.t1) },
             text = {
                 Column {
                     androidx.compose.material3.OutlinedTextField(newName, { newName = it }, singleLine = true, placeholder = { Text(t("第 %lld 集", i + 1)) })
-                    Text(t("留空就叫“第几集”"), style = YY.font(10f), color = YY.c.t3, modifier = Modifier.padding(top = 6.dp))
+                    Text(t("留空则恢复默认集数名称"), style = YY.font(10f), color = YY.c.t3, modifier = Modifier.padding(top = 6.dp))
                 }
             },
-            confirmButton = { androidx.compose.material3.TextButton({ player.renameChapter(i, newName); renaming = null }) { Text(t("好"), color = YY.tint.accent) } },
+            confirmButton = { androidx.compose.material3.TextButton({ player.renameChapter(i, newName); renaming = null }) { Text(t("确定"), color = YY.tint.accent) } },
             dismissButton = { androidx.compose.material3.TextButton({ renaming = null }) { Text(t("取消"), color = YY.c.t2) } },
         )
     }
@@ -724,7 +724,7 @@ private fun ChapterSheet(player: AudiobookPlayer, page: Int, select: (Int) -> Un
                     itemsIndexed(player.chapters) { i, c ->
                         Row(
                             Modifier.fillMaxWidth()
-                                .combinedClickable(onLongClickLabel = t("改名"), onLongClick = { renaming = i; newName = c.title ?: "" }) { player.goToChapter(i); dismiss() }
+                                .combinedClickable(onLongClickLabel = t("重命名"), onLongClick = { renaming = i; newName = c.title ?: "" }) { player.goToChapter(i); dismiss() }
                                 .padding(horizontal = YY.s(14)).height(YY.s(40)),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -782,8 +782,8 @@ private fun ElsewhereCard(player: AudiobookPlayer, e: uniffi.yuyue_core.Progress
         }
         Row(Modifier.padding(top = YY.s(8)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(6))) {
             Text(place, style = YY.font(10.5f), color = YY.c.t3, maxLines = 1, modifier = Modifier.weight(1f))
-            app.yuyue.design.YYButton(t("留在这里"), size = app.yuyue.design.ButtonSize.Small) { player.dismissElsewhere() }
-            app.yuyue.design.YYButton(t("跳过去"), kind = app.yuyue.design.ButtonKind.Main, size = app.yuyue.design.ButtonSize.Small) { player.jumpElsewhere() }
+            app.yuyue.design.YYButton(t("保持当前位置"), size = app.yuyue.design.ButtonSize.Small) { player.dismissElsewhere() }
+            app.yuyue.design.YYButton(t("跳转至最新进度"), kind = app.yuyue.design.ButtonKind.Main, size = app.yuyue.design.ButtonSize.Small) { player.jumpElsewhere() }
         }
     }
 }

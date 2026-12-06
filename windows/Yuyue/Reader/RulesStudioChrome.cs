@@ -486,7 +486,7 @@ internal static class RulesStudioChrome
             ctx.Items.Add(downMi);
         }
         ctx.Items.Add(new MenuFlyoutSeparator());
-        var delMi = new MenuFlyoutItem { Text = L10n.T("删掉"), Foreground = ThemeHelper.Brush(p.Danger) };
+        var delMi = new MenuFlyoutItem { Text = L10n.T("删除"), Foreground = ThemeHelper.Brush(p.Danger) };
         delMi.Click += (_, _) => onDelete();
         ctx.Items.Add(delMi);
         card.ContextFlyout = ctx;
@@ -733,7 +733,7 @@ internal static class RulesStudioChrome
             badgeInner.Children.Add(chkIcon);
             badgeInner.Children.Add(new TextBlock
             {
-                Text = L10n.T("已加上"),
+                Text = L10n.T("已添加"),
                 FontSize = 12,
                 FontWeight = FontWeights.Medium,
                 Foreground = ThemeHelper.Brush(p.T2),
@@ -768,7 +768,7 @@ internal static class RulesStudioChrome
             addInner.Children.Add(plusIcon);
             addInner.Children.Add(new TextBlock
             {
-                Text = L10n.T("加上"),
+                Text = L10n.T("添加"),
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeHelper.Brush(tc.Accent),
@@ -792,7 +792,7 @@ internal static class RulesStudioChrome
                 UseSystemFocusVisuals = false,
                 Content = addInner,
             };
-            AutomationProperties.SetName(addBtn, L10n.T("加上"));
+            AutomationProperties.SetName(addBtn, L10n.T("添加"));
             addBtn.Click += (_, _) => onAddDirect();
             Grid.SetColumn(addBtn, 1);
             actions.Children.Add(addBtn);

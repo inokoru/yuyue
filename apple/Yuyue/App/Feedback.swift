@@ -38,8 +38,8 @@ final class Feedback {
                     : String(localized: "「\(name)」太大，压缩后仍超过 8 MB。")
             case .unreadable(let name):
                 name.isEmpty
-                    ? String(localized: "这张图片读不出来。")
-                    : String(localized: "「\(name)」读不出来。")
+                    ? String(localized: "无法读取该图片。")
+                    : String(localized: "无法读取「\(name)」。")
             }
         }
     }
@@ -444,7 +444,7 @@ struct FeedbackForm: View {
             VStack(alignment: .leading, spacing: YYUI.s(3)) {
                 YYSheetHeader(title: String(localized: "反馈"), close: close)
                 if !done {
-                    Text("语阅还在早期，哪里不对、想要什么，直接写。")
+                    Text("欢迎反馈使用中遇到的问题或功能建议。")
                         .font(YYUI.font(12))
                         .foregroundStyle(YYColor.t3)
                 }

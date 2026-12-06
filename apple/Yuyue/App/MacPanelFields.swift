@@ -141,8 +141,8 @@ struct PanelField: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .help(revealed ? String(localized: "藏起密码") : String(localized: "显示密码"))
-                .accessibilityLabel(revealed ? String(localized: "藏起密码") : String(localized: "显示密码"))
+                .help(revealed ? String(localized: "隐藏密码") : String(localized: "显示密码"))
+                .accessibilityLabel(revealed ? String(localized: "隐藏密码") : String(localized: "显示密码"))
             }
         }
         .padding(.horizontal, 10)

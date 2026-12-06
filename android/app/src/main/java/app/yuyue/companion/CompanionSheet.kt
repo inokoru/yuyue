@@ -1611,7 +1611,7 @@ private fun CompanionModelPickerSheet(
                 ) {
                     Icon(Icons.sparkle, null, tint = YY.c.t3, modifier = Modifier.size(32.dp))
                     Spacer(Modifier.height(10.dp))
-                    Text(t("还没添加模型服务商"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
+                    Text(t("尚未添加模型服务商"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
                     Spacer(Modifier.height(4.dp))
                     Text(t("添加 OpenAI、Claude、DeepSeek、Kimi、通义或本机 Ollama 后即可在这里一键切换模型。"), fontSize = 13.sp, color = YY.c.t3, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(14.dp))
@@ -1695,7 +1695,7 @@ private fun CompanionModelPickerSheet(
                 ) {
                     ProviderLogo(activeProvider, 32.dp)
                     Spacer(Modifier.height(10.dp))
-                    Text(t("还没填好 %@ 的 Key", activeProvider.title), fontSize = 14.sp, color = YY.c.t2)
+                    Text(t("尚未填写 %@ 的密钥", activeProvider.title), fontSize = 14.sp, color = YY.c.t2)
                     Spacer(Modifier.height(12.dp))
                     YYButton(t("去设置 · 书伴"), ButtonKind.Main, ButtonSize.Small, onClick = openSettings)
                 }
@@ -1910,7 +1910,7 @@ private fun Welcome(
             Text(t("读到哪儿问到哪儿"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
             Text(t("回答标着出处，点一下就翻到那句；输入 @ 对照书架上的其他书，/ 使用快捷指令，也可将回答存进想法。"), fontSize = 14.sp, lineHeight = 21.sp, color = YY.c.t2)
             if (config?.isReady != true) {
-                Text(if (config == null) t("还没添加服务商") else t("还没填好 %@ 的 Key", config.provider.title), fontSize = 13.sp, color = YY.c.t3)
+                Text(if (config == null) t("尚未添加服务商") else t("尚未填写 %@ 的密钥", config.provider.title), fontSize = 13.sp, color = YY.c.t3)
                 YYButton(t("去设置 · 书伴"), ButtonKind.Raised, ButtonSize.Small, onClick = settings)
             }
         }
@@ -2082,7 +2082,7 @@ private fun Reply(
                     SaveThoughtChip(saved = turn.savedMarkID != null) { companion.saveThought(turn.id) }
                     CopyAnswerChip {
                         clipboard.setText(AnnotatedString(BookCompanion.noteText(answer.text)))
-                        model.show(app.yuyue.library.Library.Toast(app.yuyue.library.Library.Toast.Icon.Check, t("复制好了"), ""))
+                        model.show(app.yuyue.library.Library.Toast(app.yuyue.library.Library.Toast.Icon.Check, t("已复制"), ""))
                     }
                     MultiPickChip(onClick = onStartPicking)
                 }
@@ -2213,7 +2213,7 @@ private fun ContextDisclosure(
                 if (context.excerptCount > 0) add(t("原文 %lld 段 / %lld 字", context.excerptCount, context.excerptChars))
                 if (context.quoteChars > 0) add(t("选文 %lld 字", context.quoteChars))
                 if (context.historyTurns > 0) add(t("对话历史 %lld 轮", context.historyTurns))
-                if (context.hasGlobalPrompt) add(t("已附全局 Prompt"))
+                if (context.hasGlobalPrompt) add(t("已附全局提示词"))
                 if (context.cachedTokens > 0) add(t("提示词缓存命中 %@", CompanionUsage.formatCount(context.cachedTokens)))
             }
             Column(

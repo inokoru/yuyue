@@ -206,7 +206,7 @@ fun VoiceClonePanel(
                 }
                 val decoded = ClonedVoices.decodeAudioFile(core, tmp)
                 if (decoded == null || decoded.first.isEmpty()) {
-                    errorMsg = t("这段音频读不出来，换一个试试")
+                    errorMsg = t("无法解析该音频文件，请更换其他音频重试")
                     return@launch
                 }
                 val (samples, rate) = decoded
@@ -227,7 +227,7 @@ fun VoiceClonePanel(
     ) {
         val s = step
         Text(
-            if (s is CloneStep.Ready) t("听听像不像") else t("克隆一个声音"),
+            if (s is CloneStep.Ready) t("试听克隆效果") else t("克隆一个声音"),
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
             color = YY.c.t1,
@@ -479,10 +479,10 @@ fun VoiceClonePanel(
                         .padding(horizontal = 13.dp, vertical = 11.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    val msg = s.check.messages.joinToString("；").ifEmpty { t("录音还没达标，再试一次") }
+                    val msg = s.check.messages.joinToString("；").ifEmpty { t("录音未达到克隆要求，请重试") }
                     Text(msg, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.danger)
                     Text(
-                        t("时长 %@ 秒 · 音量 %@ dBFS · 信噪比 %@ dB", "%.1f".format(s.check.seconds), "%.0f".format(s.check.speechDb), "%.0f".format(s.check.snrDb)),
+                        t("录音时长 %@ 秒 · 请在安静环境下清晰朗读", "%.1f".format(s.check.seconds)),
                         fontSize = 11.sp,
                         color = YY.c.t2,
                         style = YY.tnum,
@@ -569,7 +569,7 @@ fun VoiceClonePanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(t("名字"), fontSize = 11.5.sp, color = YY.c.t3)
+                    Text(t("名称"), fontSize = 11.5.sp, color = YY.c.t3)
                     BasicTextField(
                         value = name,
                         onValueChange = { name = it },

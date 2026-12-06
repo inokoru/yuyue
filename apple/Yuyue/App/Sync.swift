@@ -187,7 +187,7 @@ final class Sync {
                 lastSynced = Date()
                 UserDefaults.standard.set(lastSynced, forKey: Keys.last)
                 // Notes and progress went across; a book file that didn't come down isn't 已同步.
-                state = missed > 0 ? .failed(String(localized: "有 \(missed) 本书的文件没下载下来，下次同步再试")) : .idle
+                state = missed > 0 ? .failed(String(localized: "有 \(missed) 本书的文件未下载完成，将在下次同步时重试")) : .idle
                 if applied > 0 { changed?() }
             } catch {
                 state = .failed(Self.message(for: error))
@@ -821,7 +821,7 @@ final class Sync {
         switch error {
         case SyncError.status(401), SyncError.status(403): String(localized: "账号或密码不对")
         case SyncError.status(404): String(localized: "服务器上没有这个地址")
-        case SyncError.status(let code): String(localized: "服务器回了 \(code)")
+        case SyncError.status(let code): String(localized: "服务器返回错误（\(code)）")
         case SyncError.s3(let status, let code, _):
             switch code {
             case "InvalidAccessKeyId", "SignatureDoesNotMatch": String(localized: "AccessKey 不正确或签名不匹配")
@@ -829,7 +829,7 @@ final class Sync {
             case "AccessDenied": String(localized: "没有这个存储桶的访问权限")
             case "RequestTimeTooSkewed": String(localized: "设备时间偏差过大，请校准系统时间")
             case "PermanentRedirect", "AuthorizationHeaderMalformed": String(localized: "区域或寻址方式不匹配")
-            default: status == 401 || status == 403 ? String(localized: "AccessKey 或权限不对") : String(localized: "服务器回了 \(status)")
+            default: status == 401 || status == 403 ? String(localized: "AccessKey 或权限不对") : String(localized: "服务器返回错误（\(status)）")
             }
         case SyncError.noFolder: String(localized: "找不到同步用的文件夹，重新选一下")
         case SyncError.signedOut: String(localized: "Google 账号要重新登录一下")
@@ -839,7 +839,7 @@ final class Sync {
         case is CancellationError: String(localized: "没有登录")
         case let e as URLError where e.code == .notConnectedToInternet: String(localized: "没有联网")
         case let e as URLError where e.code == .timedOut: String(localized: "连接超时")
-        case let e as URLError where e.code == .cannotFindHost || e.code == .cannotConnectToHost: String(localized: "连不上服务器")
+        case let e as URLError where e.code == .cannotFindHost || e.code == .cannotConnectToHost: String(localized: "无法连接服务器")
         default: Library.message(for: error)
         }
     }

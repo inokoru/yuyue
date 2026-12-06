@@ -787,11 +787,11 @@ fun YYSheetHeader(title: String, subtitle: String? = null, close: () -> Unit) {
             }
         }
         Box(
-            Modifier.size(44.dp).pressable(label = t("关上"), scale = 0.9f, onClick = close),
+            Modifier.size(44.dp).pressable(label = t("关闭"), scale = 0.9f, onClick = close),
             contentAlignment = Alignment.CenterEnd,
         ) {
             Box(Modifier.size(YY.s(28)).clip(CircleShape).background(YY.c.inset), contentAlignment = Alignment.Center) {
-                Icon(Icons.close, t("关上"), tint = YY.c.t2, modifier = Modifier.size(YY.s(11)))
+                Icon(Icons.close, t("关闭"), tint = YY.c.t2, modifier = Modifier.size(YY.s(11)))
             }
         }
     }

@@ -428,8 +428,8 @@ private fun MDictList(core: uniffi.yuyue_core.YuyueCore) {
                         Toggle(d.enabled, { on -> runCatching { core.setDictionary(d.id, on) }; reload() })
                     })
                     androidx.compose.material3.DropdownMenu(menuFor == d.id, { menuFor = null }, containerColor = YY.c.card) {
-                        if (n > 0) app.yuyue.shelf.Item(t("往上挪"), Icons.arrowUp) { menuFor = null; move(d.id, -1) }
-                        if (n < list.size - 1) app.yuyue.shelf.Item(t("往下挪"), Icons.arrowDown) { menuFor = null; move(d.id, 1) }
+                        if (n > 0) app.yuyue.shelf.Item(t("上移"), Icons.arrowUp) { menuFor = null; move(d.id, -1) }
+                        if (n < list.size - 1) app.yuyue.shelf.Item(t("下移"), Icons.arrowDown) { menuFor = null; move(d.id, 1) }
                         app.yuyue.shelf.Item(t("移除"), Icons.delete, danger = true) { menuFor = null; removing = d }
                     }
                 }

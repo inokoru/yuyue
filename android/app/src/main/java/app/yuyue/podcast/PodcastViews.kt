@@ -454,7 +454,7 @@ fun PodcastShelfContent(
                 }
                 DropdownMenu(plusMenu, { plusMenu = false }, containerColor = YY.c.card, shape = RoundedCornerShape(14.dp)) {
                     DropdownMenuItem(
-                        text = { Text(t("酿一期书房电台"), color = YY.c.t1) },
+                        text = { Text(t("生成一期书房电台"), color = YY.c.t1) },
                         leadingIcon = { Icon(Icons.sparkles, null, tint = tint.accent, modifier = Modifier.size(18.dp)) },
                         onClick = { plusMenu = false; studioKind = StudioKind.WEEKLY_DIGEST },
                     )
@@ -574,7 +574,7 @@ fun PodcastShelfContent(
                             style = YY.tnum,
                         )
                         Spacer(Modifier.weight(1f))
-                        PodcastPaperPill(t("+ 酿一期"), accent = true, height = 24.dp, horizontalPadding = 10.dp) {
+                        PodcastPaperPill(t("+ 生成一期"), accent = true, height = 24.dp, horizontalPadding = 10.dp) {
                             studioKind = StudioKind.WEEKLY_DIGEST
                         }
                     }
@@ -891,12 +891,12 @@ private fun ReadyTabletopCard(
 ) {
     val tint = YY.tint
     val readingBook = library.keptBooks.firstOrNull { it.status == ReadingStatus.READING } ?: library.keptBooks.firstOrNull()
-    val title = if (readingBook != null) t("《%@》· 导读待酿制", readingBook.title) else t("书房电台 · 准备就绪")
+    val title = if (readingBook != null) t("《%@》· 导读待生成", readingBook.title) else t("书房电台 · 准备就绪")
     val meta = if (readingBook != null) t("书房电台 · 仅依已读进度 · 防剧透") else t("书房电台 · 本机整理")
     val preview = if (readingBook != null) {
-        t("轻点右侧播放键或「酿一期」，把《%@》酿成一期 8 分钟读前导读，绝不剧透后文。", readingBook.title)
+        t("轻点右侧播放键或「生成一期」，将《%@》生成一期 8 分钟读前导读，绝不剧透后文。", readingBook.title)
     } else {
-        t("在上方搜公开播客、粘贴单集链接直听，或点「酿一期」把你的书架酿成私人电台。")
+        t("在上方搜索公开播客、粘贴单集链接收听，或点「生成一期」将书架生成私人电台。")
     }
     val targetKind = if (readingBook != null) StudioKind.BOOK_GUIDE else StudioKind.WEEKLY_DIGEST
     val leafBg = if (YY.dark) Color.White.copy(alpha = 0.035f) else Color(0xFFFAF8F4)
@@ -920,7 +920,7 @@ private fun ReadyTabletopCard(
                         .size(32.dp)
                         .clip(CircleShape)
                         .background(YY.c.t1)
-                        .pressable(label = t("酿一期"), scale = 0.93f) { onStartBrew(targetKind) },
+                        .pressable(label = t("生成一期"), scale = 0.93f) { onStartBrew(targetKind) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.play, null, tint = YY.c.card, modifier = Modifier.size(16.dp))
@@ -963,7 +963,7 @@ private fun ReadyTabletopCard(
         ) {
             Text(t("防剧透锁 · 仅基于已读进度"), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = tint.accent)
             Spacer(Modifier.weight(1f))
-            PodcastPaperPill(t("酿一期"), accent = true, height = 24.dp, horizontalPadding = 10.dp) {
+            PodcastPaperPill(t("生成一期"), accent = true, height = 24.dp, horizontalPadding = 10.dp) {
                 onStartBrew(targetKind)
             }
         }
@@ -1368,7 +1368,7 @@ fun PodcastAddSheet(
         if (uri != null) {
             scope.launch {
                 val n = hub.importOPML(uri)
-                statusLine = t("已导入 %lld 档播客到报刊栏", n)
+                statusLine = t("已导入 %lld 档播客订阅", n)
             }
         }
     }
@@ -1377,7 +1377,7 @@ fun PodcastAddSheet(
         if (uri != null) {
             scope.launch {
                 val ep = hub.importLocalAudio(uri)
-                if (ep != null) statusLine = t("已将《%@》放上书桌", ep.title)
+                if (ep != null) statusLine = t("已将《%@》放入收听台", ep.title)
             }
         }
     }
@@ -1654,7 +1654,7 @@ fun PodcastStudioSheet(
             // Header
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(t("酿一期书房电台"), fontFamily = YY.serif, fontWeight = FontWeight.Medium, fontSize = 19.sp, color = YY.c.t1)
+                    Text(t("生成一期书房电台"), fontFamily = YY.serif, fontWeight = FontWeight.Medium, fontSize = 19.sp, color = YY.c.t1)
                     Text(kind.subtitle, fontSize = 12.sp, color = YY.c.t3)
                 }
                 PodcastCircleIconButton(Icons.close, t("关闭"), size = 28.dp, iconSize = 14.dp, onClick = onDismiss)
@@ -1895,7 +1895,7 @@ fun PodcastStudioSheet(
                     .height(44.dp)
                     .clip(CircleShape)
                     .background(if (canStart) YY.c.t1 else YY.c.inset)
-                    .pressable(label = t("开始酿制"), enabled = canStart, scale = 0.98f) {
+                    .pressable(label = t("开始生成"), enabled = canStart, scale = 0.98f) {
                         scope.launch {
                             val created = hub.generateStudioEpisode(
                                 kind = kind,
@@ -1916,10 +1916,10 @@ fun PodcastStudioSheet(
                 if (hub.isGeneratingStudio) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp, color = YY.c.t2)
-                        Text(hub.studioStatus ?: t("正在酿制…"), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = YY.c.t2)
+                        Text(hub.studioStatus ?: t("正在生成…"), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = YY.c.t2)
                     }
                 } else {
-                    Text(t("开始酿制并收听"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (canStart) YY.c.card else YY.c.t3)
+                    Text(t("生成并收听"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (canStart) YY.c.card else YY.c.t3)
                 }
             }
         }
@@ -2055,7 +2055,7 @@ fun PodcastDrawerSheet(
                             val queue = hub.newsstandIssues + hub.archiveIssues
                             if (queue.isEmpty()) {
                                 Text(
-                                    t("报刊栏与归档目前是空的。订阅节目新到的单集会安静停在这里，不弹红点催促。"),
+                                    t("订阅列表与归档目前为空。已订阅节目的更新会安静显示在这里，不弹红点打扰。"),
                                     fontSize = 12.5.sp,
                                     lineHeight = 19.sp,
                                     color = YY.c.t3,
@@ -2074,7 +2074,7 @@ fun PodcastDrawerSheet(
                                             Text(ep.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text("${ep.showTitle} · ${PodcastFormat.compactDuration(ep.durationSec)}", fontSize = 11.sp, color = YY.c.t3, style = YY.tnum, maxLines = 1)
                                         }
-                                        PodcastPaperPill(t("放上桌"), accent = true, height = 24.dp) {
+                                        PodcastPaperPill(t("放入收听台"), accent = true, height = 24.dp) {
                                             hub.setPlacement(ep.id, PodcastPlacement.DESK)
                                         }
                                     }

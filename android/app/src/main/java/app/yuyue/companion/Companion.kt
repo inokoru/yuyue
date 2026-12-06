@@ -507,7 +507,7 @@ object Companion {
         onStream: ((String) -> Unit)? = null,
         onUsage: ((input: Int, output: Int, cached: Int, estimated: Boolean) -> Unit)? = null,
     ): String = withContext(Dispatchers.IO) {
-        if (!config.isReady) throw CompanionError(t("书伴还没接上：在设置 · 书伴里添加一个服务商"))
+        if (!config.isReady) throw CompanionError(t("尚未配置书伴服务，请在「设置 · 书伴」中添加服务商"))
         CompanionUsage.checkLlmBudget(config)
         val effective = config.routed(fast)
         val cancelHook = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
@@ -819,19 +819,19 @@ object Companion {
         val errorCode = error?.optString("code")?.lowercase()
         val (msg, errorKind) = when {
             code == 401 || code == 403 -> t("Key 不对，去设置 · 书伴里重新填") to CompanionError.Kind.BadKey
-            code == 402 -> t("账号余额不够了") to CompanionError.Kind.NoCredit
-            code == 429 && errorCode == "insufficient_quota" -> t("账号余额不够了") to CompanionError.Kind.NoCredit
-            code == 429 || code == 529 -> t("问得太快了，等一会儿再问") to CompanionError.Kind.RateLimited
-            message != null -> t("服务器回了 %lld：%@", code, message) to CompanionError.Kind.Other
-            else -> t("服务器回了 %lld", code) to CompanionError.Kind.Other
+            code == 402 -> t("账户余额不足，请检查服务商余额") to CompanionError.Kind.NoCredit
+            code == 429 && errorCode == "insufficient_quota" -> t("账户余额不足，请检查服务商余额") to CompanionError.Kind.NoCredit
+            code == 429 || code == 529 -> t("请求过于频繁，请稍后再试") to CompanionError.Kind.RateLimited
+            message != null -> t("服务器返回错误（%lld）：%@", code, message) to CompanionError.Kind.Other
+            else -> t("服务器返回错误（%lld）", code) to CompanionError.Kind.Other
         }
         throw CompanionError(msg, httpCode = code, kind = errorKind)
     }
 
     fun message(e: Throwable): String = when (e) {
         is CompanionError -> e.message ?: t("出错了")
-        is UnknownHostException, is ConnectException -> t("连不上服务器，看看接口地址")
-        is SocketTimeoutException -> t("等太久没回答，再问一次")
+        is UnknownHostException, is ConnectException -> t("无法连接服务器，请检查接口地址与网络")
+        is SocketTimeoutException -> t("请求超时，请稍后重试")
         else -> e.localizedMessage ?: e.toString()
     }
 

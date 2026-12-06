@@ -85,8 +85,8 @@ fun StatsPage(library: Library) {
                     Text(title, style = YY.font(13f, FontWeight.Bold, tnum = true), color = YY.c.t1, modifier = Modifier.alignByBaseline())
                     Text(range, style = YY.font(10f, tnum = true), color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.alignByBaseline())
                 }
-                Step(Icons.chevronLeft, t("往前"), true) { anchor = period.move(anchor, -1) }
-                Step(Icons.chevronRight, t("往后"), !current) { anchor = period.move(anchor, 1) }
+                Step(Icons.chevronLeft, t("上一期"), true) { anchor = period.move(anchor, -1) }
+                Step(Icons.chevronRight, t("下一期"), !current) { anchor = period.move(anchor, 1) }
             }
             Row(Modifier.padding(top = YY.s(4), end = YY.s(6)), horizontalArrangement = Arrangement.spacedBy(YY.s(20))) {
                 PeriodTotal(t("读"), times.sumOf { it.readSeconds.toInt() }, YY.tint.fill)
@@ -117,7 +117,7 @@ fun StatsPage(library: Library) {
             }
         }
         if (perBook.isNotEmpty()) {
-            YYLabel(t("每本书"), t("%@ · 按时长", word))
+            YYLabel(t("各书统计"), t("%@ · 按时长", word))
             YYGroup {
                 for ((b, read, listen) in perBook) row { BookTime(b, read, listen) }
             }
@@ -148,16 +148,16 @@ enum class Period {
     }
 
     fun word(current: Boolean): String = when (this) {
-        Week -> if (current) t("这周") else t("那一周")
-        Month -> if (current) t("这个月") else t("那个月")
-        Year -> if (current) t("今年") else t("那年")
+        Week -> if (current) t("本周") else t("该周")
+        Month -> if (current) t("本月") else t("该月")
+        Year -> if (current) t("今年") else t("该年")
     }
 }
 
 private fun finishedHeading(period: Period, current: Boolean, count: Int): String = when (period) {
-    Period.Week -> if (current) t("这周读完 %lld 本", count) else t("那一周读完 %lld 本", count)
-    Period.Month -> if (current) t("这个月读完 %lld 本", count) else t("那个月读完 %lld 本", count)
-    Period.Year -> if (current) t("今年读完 %lld 本", count) else t("那年读完 %lld 本", count)
+    Period.Week -> if (current) t("本周读完 %lld 本", count) else t("该周读完 %lld 本", count)
+    Period.Month -> if (current) t("本月读完 %lld 本", count) else t("该月读完 %lld 本", count)
+    Period.Year -> if (current) t("今年读完 %lld 本", count) else t("该年读完 %lld 本", count)
 }
 
 private fun date(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
@@ -247,7 +247,7 @@ private fun BookTime(book: BookSummary, read: Int, listen: Int) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YY.s(2))) {
             Row(horizontalArrangement = Arrangement.spacedBy(YY.s(8)), verticalAlignment = Alignment.CenterVertically) {
                 Text(book.title, style = YY.font(11.5f, FontWeight.SemiBold), color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                val line = if (book.status == ReadingStatus.FINISHED) book.finishedAt?.let { t("%@读完", monthDay(date(it))) } ?: t("读完了")
+                val line = if (book.status == ReadingStatus.FINISHED) book.finishedAt?.let { t("%@读完", monthDay(date(it))) } ?: t("已读完")
                 else t("%@ · %@", book.percent, book.remaining.replace(t("还剩"), t("还要")))
                 Text(line, style = YY.font(10.5f, tnum = true), color = YY.c.t2, maxLines = 1)
             }
@@ -272,7 +272,7 @@ private fun How(modifier: Modifier) {
     Column(modifier.fillMaxWidth().background(YY.c.inset, RoundedCornerShape(YY.s(14))).padding(start = YY.s(13), end = YY.s(13), top = YY.s(11), bottom = YY.s(12))) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(6)), modifier = Modifier.padding(bottom = YY.s(3))) {
             Icon(Icons.info, null, tint = YY.c.t1, modifier = Modifier.size(YY.s(13)))
-            Text(t("怎么算的"), style = YY.font(11.5f, FontWeight.SemiBold), color = YY.c.t1)
+            Text(t("统计说明"), style = YY.font(11.5f, FontWeight.SemiBold), color = YY.c.t1)
         }
         for (line in listOf(t("只在翻页、滚动或朗读的时候计时。"), t("一页停了 5 分钟没翻，或者锁屏又没在听，就停表。"), t("倍速按实际时间算：1.5× 听 1 小时，记 1 小时。"))) {
             Row(Modifier.padding(vertical = YY.s(2)), horizontalArrangement = Arrangement.spacedBy(YY.s(6))) {

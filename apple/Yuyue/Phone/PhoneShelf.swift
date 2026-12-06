@@ -265,14 +265,14 @@ struct PhoneShelf: View {
             }
         }
         .overlay { placesLayer }
-        .yyPrompt(String(localized: "新建合集"), message: String(localized: "起个名字，之后可以把书放进去。"),
-                  text: $newName, prompt: String(localized: "合集的名字"), isPresented: $naming,
-                  confirm: String(localized: "建好了")) {
+        .yyPrompt(String(localized: "新建合集"), message: String(localized: "输入合集名称，创建后可把书籍加入合集。"),
+                  text: $newName, prompt: String(localized: "合集名称"), isPresented: $naming,
+                  confirm: String(localized: "创建")) {
             let name = newName.trimmingCharacters(in: .whitespaces)
             if !name.isEmpty, let id = library.createCollection(name) { go(.collection(id)) }
             naming = false
         }
-        .yyPrompt(String(localized: "重命名合集"), text: $newName, prompt: String(localized: "合集的名字"),
+        .yyPrompt(String(localized: "重命名合集"), text: $newName, prompt: String(localized: "合集名称"),
                   isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
                   confirm: String(localized: "保存")) {
             let name = newName.trimmingCharacters(in: .whitespaces)
@@ -783,7 +783,7 @@ struct PhoneShelf: View {
                 if library.importing > 0 {
                     ProgressView().frame(width: 40, height: 40)
                 } else {
-                    TopButton(title: kind == .books ? "加书" : "导入", symbol: "plus") {
+                    TopButton(title: kind == .books ? "添加书籍" : "导入", symbol: "plus") {
                         if kind == .books { addingBook = true } else { importShown = true }
                     }
                 }

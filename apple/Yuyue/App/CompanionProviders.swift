@@ -141,7 +141,7 @@ struct CompanionProviderSheet: View {
                         }
                     }
                     if matches.isEmpty {
-                        Text("没找到。在下面自己添加，填上接口地址就行")
+                        Text("未找到匹配服务商，可在下方自定义添加并填写接口地址")
                             .font(YYUI.font(11)).foregroundStyle(YYColor.t3)
                             .frame(maxWidth: .infinity).padding(.vertical, YYUI.s(36))
                     }
@@ -154,7 +154,7 @@ struct CompanionProviderSheet: View {
                     Image(systemName: "plus").font(YYUI.font(12, .medium)).foregroundStyle(YYColor.t2)
                         .frame(width: YYUI.s(22), height: YYUI.s(22))
                     VStack(alignment: .leading, spacing: YYUI.s(1)) {
-                        Text("自己添加").font(YYUI.font(11.5)).foregroundStyle(YYColor.t1)
+                        Text("自定义添加").font(YYUI.font(11.5)).foregroundStyle(YYColor.t1)
                         Text("任何 OpenAI 兼容接口").font(YYUI.font(10)).foregroundStyle(YYColor.t3).lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -190,7 +190,7 @@ struct CompanionProviderSheet: View {
         return VStack(alignment: .leading, spacing: YYUI.s(10)) {
             SheetTitle(title: String(localized: "管理服务商"), back: nil) { dismiss() }
             if added.isEmpty {
-                Text("还没添加服务商").font(YYUI.font(11)).foregroundStyle(YYColor.t3)
+                Text("尚未添加服务商").font(YYUI.font(11)).foregroundStyle(YYColor.t3)
                     .frame(maxWidth: .infinity).padding(.vertical, YYUI.s(30))
             } else {
                 ScrollView {

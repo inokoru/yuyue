@@ -261,7 +261,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             case .minimax: String(localized: "platform.minimaxi.com › 接口密钥新建。支持高拟真呼吸感与情绪朗读。")
             case .fish: String(localized: "fish.audio › API Keys 新建密钥，默认使用最新 S3 Pro 引擎（可切 Drama 3 / S2.1 Pro 等），自动拉取自建音色、社区声音库与最新模型。")
             case .openai: String(localized: "platform.openai.com › API keys 里建一个。费用按字数算，走你的账号。")
-            case .azure: String(localized: "Azure 门户里建一个“语音”资源，拷它的密钥和区域（比如 eastasia）。有免费额度。")
+            case .azure: String(localized: "在 Azure 门户创建「语音」资源，复制密钥和区域（如 eastasia），含免费额度。")
             case .elevenlabs: String(localized: "elevenlabs.io › 个人资料 › API Keys。额度按字数算。")
             case .deepgram: String(localized: "console.deepgram.com 新建 API Key，Aura-2 英文极速低延迟，注册含免费体验金。")
             case .voicestudio: String(localized: "在电脑上启动 VoiceStudio（默认端口 3900），语阅会自动连上你在里面保存的克隆音色。")
@@ -627,15 +627,15 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .noKey(let p): String(localized: "还没填 \(p.title) 的 Key")
-            case .noURL(let p): String(localized: "还没填 \(p.title) 的服务地址")
+            case .noKey(let p): String(localized: "尚未填写 \(p.title) 的密钥")
+            case .noURL(let p): String(localized: "尚未填写 \(p.title) 的服务地址")
             case .badKey(let p): String(localized: "\(p.title) 的 Key 不对")
             case .noCredit(let p): String(localized: "\(p.title) 的额度用完了")
             case .budgetExceeded(let detail): String(localized: "已达到今日云端朗读上限（\(detail)），已自动暂停。可在「设置 · 书伴」中调整。")
-            case .busy(let p): String(localized: "\(p.title) 说太忙，等一会儿再试")
-            case .unreachable(let p): String(localized: "连不上 \(p.title)，请确认本地语音服务已启动")
+            case .busy(let p): String(localized: "\(p.title) 当前服务繁忙，请稍后重试")
+            case .unreachable(let p): String(localized: "无法连接 \(p.title)，请确认本地语音服务已启动")
             case .server(let p, let code, let message): message.map { "\(p.title) \(code): \($0)" } ?? "\(p.title) \(code)"
-            case .unreadable: String(localized: "声音数据读不出来")
+            case .unreadable: String(localized: "无法解析音频数据")
             }
         }
     }

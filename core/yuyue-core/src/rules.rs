@@ -316,9 +316,9 @@ fn unescape(raw: &str) -> String {
 fn compile(rule: &ReplaceRule) -> std::result::Result<Regex, String> {
     let pattern = if rule.regex { rule.find.clone() } else { regex::escape(&rule.find) };
     Regex::new(&pattern).map_err(|e| match e {
-        regex::Error::Syntax(_) => crate::i18n::tr("正则表达式写得不对", "The regular expression isn't valid"),
-        regex::Error::CompiledTooBig(_) => crate::i18n::tr("正则表达式太复杂了", "The regular expression is too complex"),
-        _ => crate::i18n::tr("正则表达式用不了", "The regular expression can't be used"),
+        regex::Error::Syntax(_) => crate::i18n::tr("正则表达式语法有误", "The regular expression isn't valid"),
+        regex::Error::CompiledTooBig(_) => crate::i18n::tr("正则表达式过于复杂", "The regular expression is too complex"),
+        _ => crate::i18n::tr("无法解析该正则表达式", "The regular expression can't be used"),
     })
 }
 
@@ -371,7 +371,7 @@ impl YuyueCore {
     /// parse.
     pub fn save_replace_rule(&self, rule: ReplaceRule) -> Result<ReplaceRule> {
         if rule.find.is_empty() {
-            return Err(CoreError::Invalid { detail: crate::i18n::tr("要查找的字是空的", "Type what to find") });
+            return Err(CoreError::Invalid { detail: crate::i18n::tr("请输入要查找的内容", "Type what to find") });
         }
         compile(&rule).map_err(|detail| CoreError::Invalid { detail })?;
         if let Some(b) = &rule.book {

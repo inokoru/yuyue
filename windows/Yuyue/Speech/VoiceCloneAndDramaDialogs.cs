@@ -379,7 +379,7 @@ public static class VoiceCloneAndDramaDialogs
                             ClippedRatio: 0f,
                             Cer: null,
                             Faults: [],
-                            Messages: ["请先在上方填上这段录音里说的原话，再点“改好文字再检一次”"]);
+                            Messages: ["请先在上方填写录音对应的原文，再点击「修改文本后重新检测」"]);
                         step = "fault";
                         RebuildSheet();
                         return;
@@ -587,8 +587,8 @@ public static class VoiceCloneAndDramaDialogs
 
             string hdrTitle = step switch
             {
-                "ready" => "听听像不像",
-                "use" => "存好了",
+                "ready" => "试听克隆效果",
+                "use" => "已保存",
                 _ => existingCard is not null ? "重新录一段" : "克隆一个声音",
             };
             hdr.Children.Add(new TextBlock
@@ -888,7 +888,7 @@ public static class VoiceCloneAndDramaDialogs
                 chkRow.Children.Add(new ProgressRing { Width = 16, Height = 16, IsActive = true });
                 chkRow.Children.Add(new TextBlock
                 {
-                    Text = L10n.T("正在听清不清楚…"),
+                    Text = L10n.T("正在检测录音质量…"),
                     FontSize = 12.5,
                     Foreground = ThemeHelper.Brush(p.T2),
                     VerticalAlignment = VerticalAlignment.Center,
@@ -910,7 +910,7 @@ public static class VoiceCloneAndDramaDialogs
                 {
                     outerRoot.Children.Add(new TextBlock
                     {
-                        Text = L10n.T("录音里念的字"),
+                        Text = L10n.T("录音对应文本"),
                         FontSize = 11,
                         Foreground = ThemeHelper.Brush(p.T3),
                     });
@@ -982,7 +982,7 @@ public static class VoiceCloneAndDramaDialogs
                 var actRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
                 if (importedFile)
                 {
-                    actRow.Children.Add(YYChrome.MakeDialogButton("改好文字再检一次", () =>
+                    actRow.Children.Add(YYChrome.MakeDialogButton("修改文本后重新检测", () =>
                     {
                         if (capturedSamples24k is null || string.IsNullOrWhiteSpace(transcriptText)) return;
                         var chk = library.Core.CardCheck(capturedSamples24k, 24_000, transcriptText.Trim(), null);
@@ -1095,7 +1095,7 @@ public static class VoiceCloneAndDramaDialogs
                 nameRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 nameRow.Children.Add(new TextBlock
                 {
-                    Text = L10n.T("名字"),
+                    Text = L10n.T("名称"),
                     FontSize = 11.5,
                     Foreground = ThemeHelper.Brush(p.T3),
                     VerticalAlignment = VerticalAlignment.Center,
@@ -1211,7 +1211,7 @@ public static class VoiceCloneAndDramaDialogs
                     }));
                 }
 
-                cardsCol.Children.Add(MakeChoiceCard("bookmark", "先放着", "保存在「我的声音」里，随时在换声音里选用", highlight: false, () =>
+                cardsCol.Children.Add(MakeChoiceCard("bookmark", "暂不处理", "保存在「我的声音」里，随时在换声音里选用", highlight: false, () =>
                 {
                     dlgRef?.Hide();
                 }));
@@ -1268,25 +1268,25 @@ public static class VoiceCloneAndDramaDialogs
             switch (fault)
             {
                 case CardFault.TooShort:
-                    lines.Add($"只录了 {check.Seconds:0.0} 秒 · 念完上面那句话（6–15 秒）会更稳");
+                    lines.Add($"录音仅 {check.Seconds:0.0} 秒 · 请完整朗读上方例句（6–15 秒效果更佳）");
                     break;
                 case CardFault.TooLong:
-                    lines.Add($"录了 {check.Seconds:0.0} 秒 · 15 秒以内就够");
+                    lines.Add($"录音时长 {check.Seconds:0.0} 秒 · 建议控制在 15 秒以内");
                     break;
                 case CardFault.TooQuiet:
-                    lines.Add($"说话音量 {(int)Math.Round(check.SpeechDb)} dBFS · 离麦克风近一点再念");
+                    lines.Add($"音量偏小 · 请离麦克风近一点再念");
                     break;
                 case CardFault.TooLoud:
-                    lines.Add($"说话音量 {(int)Math.Round(check.SpeechDb)} dBFS · 稍微拿远一点");
+                    lines.Add($"音量偏大 · 请稍微离麦克风远一点");
                     break;
                 case CardFault.Clipped:
-                    lines.Add($"有 {check.ClippedRatio * 100:0.0}% 的采样削波 · 稍微拿远一点");
+                    lines.Add($"音量过大出现破音 · 请稍微离麦克风远一点");
                     break;
                 case CardFault.Noisy:
-                    lines.Add($"信噪比 {(int)Math.Round(check.SnrDb)} dB（需 ≥ 20 dB）");
+                    lines.Add($"背景噪音偏大 · 建议在更安静的环境录制");
                     break;
                 case CardFault.WrongWords:
-                    lines.Add($"听写核对错字率 {(int)Math.Round((check.Cer ?? 0f) * 100)}% · 照着卡片上的字念即可");
+                    lines.Add($"内容与示例句有出入 · 请照着卡片上的文字清晰朗读");
                     break;
             }
         }
@@ -1582,7 +1582,7 @@ public static class VoiceCloneAndDramaDialogs
             if (pendingRename)
             {
                 string? nextName = await YYChrome.ShowPromptAsync(
-                    xamlRoot, dark, "重命名", placeholder: "名字", initialText: latestCard.Name, confirmText: "保存", tint: useTint);
+                    xamlRoot, dark, "重命名", placeholder: "名称", initialText: latestCard.Name, confirmText: "保存", tint: useTint);
                 if (!string.IsNullOrWhiteSpace(nextName) && nextName.Trim() != latestCard.Name)
                 {
                     try
@@ -1604,7 +1604,7 @@ public static class VoiceCloneAndDramaDialogs
                     xamlRoot,
                     dark,
                     $"删除“{latestCard.Name}”？",
-                    "这台设备上的参考录音会一并删掉。",
+                    "本机保存的参考录音将一并删除。",
                     confirmText: "删除",
                     cancelText: "取消",
                     destructive: true,
@@ -1768,7 +1768,7 @@ public static class VoiceCloneAndDramaDialogs
                 {
                     AcceptsReturn = true,
                     TextWrapping = TextWrapping.Wrap,
-                    Header = L10n.T("录音里念的字"),
+                    Header = L10n.T("录音对应文本"),
                     Text = YYChrome.NormalizeNewlines(transcript),
                     FontFamily = serifFont,
                     FontSize = 13.5,
@@ -2738,7 +2738,7 @@ public static class VoiceCloneAndDramaDialogs
                 {
                     undoLeft.Children.Add(new TextBlock
                     {
-                        Text = $"也定了 {lFreed} 句",
+                        Text = $"联动确认 {lFreed} 句",
                         FontSize = 11,
                         Foreground = ThemeHelper.Brush(p.T3),
                         VerticalAlignment = VerticalAlignment.Center,
@@ -2786,7 +2786,7 @@ public static class VoiceCloneAndDramaDialogs
                 doneStack.Children.Add(checkIcon);
                 doneStack.Children.Add(new TextBlock
                 {
-                    Text = L10n.T("读到这里的台词都认好了"),
+                    Text = L10n.T("当前进度内的台词已全部识别"),
                     FontSize = 13.5,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = ThemeHelper.Brush(p.T1),
@@ -2796,7 +2796,7 @@ public static class VoiceCloneAndDramaDialogs
                 {
                     doneStack.Children.Add(new TextBlock
                     {
-                        Text = $"点了 {resolvedCount} 下，带走 {settledTotal} 句",
+                        Text = $"已确认 {resolvedCount} 处，联动识别 {settledTotal} 句",
                         FontSize = 11,
                         Foreground = ThemeHelper.Brush(p.T3),
                         HorizontalAlignment = HorizontalAlignment.Center,
@@ -2880,7 +2880,7 @@ public static class VoiceCloneAndDramaDialogs
             var pickZone = new StackPanel { Spacing = 6, Padding = new Thickness(12, 10, 12, 12) };
             pickZone.Children.Add(new TextBlock
             {
-                Text = L10n.T("这句是谁说的？"),
+                Text = L10n.T("选择这句话的说话人"),
                 FontSize = 11,
                 Foreground = ThemeHelper.Brush(p.T3),
                 Margin = new Thickness(2, 0, 0, 2),
@@ -2951,7 +2951,7 @@ public static class VoiceCloneAndDramaDialogs
             subActions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             subActions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var otherBtn = YYChrome.MakeDialogButton("别人…", () => { openPickerNext = true; dlgRef?.Hide(); }, dark, useTint, kind: "secondary", height: 26, horizontalPadding: 11);
+            var otherBtn = YYChrome.MakeDialogButton("其他角色…", () => { openPickerNext = true; dlgRef?.Hide(); }, dark, useTint, kind: "secondary", height: 26, horizontalPadding: 11);
             var notSpeechBtn = YYChrome.MakeDialogButton("不是台词", () => CommitChoice(cur, new UserChoice.NotSpeech(), "不是台词"), dark, useTint, kind: "secondary", height: 26, horizontalPadding: 11);
             var grpBtn = YYChrome.MakeDialogButton("众人", () => CommitChoice(cur, new UserChoice.Group("众人"), "众人"), dark, useTint, kind: "secondary", height: 26, horizontalPadding: 11);
             Grid.SetColumn(notSpeechBtn, 1);
@@ -2994,7 +2994,7 @@ public static class VoiceCloneAndDramaDialogs
             {
                 outer.Children.Add(new TextBlock
                 {
-                    Text = $"定了这句，后面 {cur.Frees} 句也跟着定。",
+                    Text = $"确认此句后，后续 {cur.Frees} 句也将自动归属。",
                     FontSize = 10.5,
                     Foreground = ThemeHelper.Brush(p.T3),
                     Margin = new Thickness(2, 0, 0, 0),
@@ -3036,7 +3036,7 @@ public static class VoiceCloneAndDramaDialogs
             if (openPickerNext && activeLine is not null)
             {
                 var targetLine = activeLine;
-                var chosen = await ShowPeoplePickerDialogAsync(xamlRoot, library, bookId, currentSection, "是谁说的");
+                var chosen = await ShowPeoplePickerDialogAsync(xamlRoot, library, bookId, currentSection, "角色台词");
                 if (chosen is not null)
                 {
                     string lbl = chosen switch
@@ -3201,7 +3201,7 @@ public static class VoiceCloneAndDramaDialogs
 
             // 1. Names & Gender card (1:1 RoleNamesSection)
             var namesCard = new StackPanel { Spacing = 8 };
-            namesCard.Children.Add(new TextBlock { Text = L10n.T("书里怎么叫"), FontSize = 11, Foreground = ThemeHelper.Brush(p.T3) });
+            namesCard.Children.Add(new TextBlock { Text = L10n.T("角色别名"), FontSize = 11, Foreground = ThemeHelper.Brush(p.T3) });
 
             var chipsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
             for (int i = 0; i < aliases.Length; i++)
@@ -3308,7 +3308,7 @@ public static class VoiceCloneAndDramaDialogs
             genderGrid.Children.Add(new TextBlock { Text = L10n.T("角色性别"), FontSize = 12, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center });
             string gActive = gender switch { CharacterGender.M => "m", CharacterGender.F => "f", _ => "u" };
             var gSeg = YYChrome.MakeSegmentedBar(
-                [("m", L10n.T("男")), ("f", L10n.T("女")), ("u", L10n.T("不知道"))],
+                [("m", L10n.T("男")), ("f", L10n.T("女")), ("u", L10n.T("未知"))],
                 gActive,
                 sel =>
                 {
@@ -3336,7 +3336,7 @@ public static class VoiceCloneAndDramaDialogs
             });
 
             // 2. Voice & Bubble Side card
-            string voiceDisplay = L10n.T(dramaOn ? "自动选角" : "跟旁白");
+            string voiceDisplay = L10n.T(dramaOn ? "自动选角" : "跟随旁白");
             if (!string.IsNullOrEmpty(curVid))
             {
                 voiceDisplay = allV.FirstOrDefault(v => v.Id == curVid)?.Label.Split('（')[0].Trim('✦', '☁', ' ') ?? curVid;
@@ -3364,7 +3364,7 @@ public static class VoiceCloneAndDramaDialogs
             voiceCard.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line) });
 
             var sideRow = new Grid();
-            sideRow.Children.Add(new TextBlock { Text = L10n.T("气泡放在"), FontSize = 12, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center });
+            sideRow.Children.Add(new TextBlock { Text = L10n.T("气泡位置"), FontSize = 12, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center });
             var sideSeg = YYChrome.MakeSegmentedBar(
                 [("left", L10n.T("左边")), ("right", L10n.T("右边"))],
                 curRight ? "right" : "left",
@@ -3497,7 +3497,7 @@ public static class VoiceCloneAndDramaDialogs
 
             if (!string.IsNullOrEmpty(curVid) || Math.Abs(curRate - 1.0) > 0.02 || Math.Abs(curPitch) > 0.05 || curRight)
             {
-                var resetBtn = YYChrome.MakeDialogButton(dramaOn ? "恢复自动选角" : "改回跟旁白", () =>
+                var resetBtn = YYChrome.MakeDialogButton(dramaOn ? "恢复自动选角" : "恢复跟随旁白", () =>
                 {
                     saveDebounce.Stop();
                     dirtySliders = false;
@@ -3533,7 +3533,7 @@ public static class VoiceCloneAndDramaDialogs
             if (pendingAction == "add-alias")
             {
                 string? added = await YYChrome.ShowPromptAsync(
-                    xamlRoot, dark, $"书里还怎么叫{currentRole}", placeholder: "名字", confirmText: "加上", tint: useTint);
+                    xamlRoot, dark, $"添加{currentRole}的其他称呼", placeholder: "名称", confirmText: "添加", tint: useTint);
                 if (!string.IsNullOrWhiteSpace(added))
                 {
                     try

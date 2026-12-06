@@ -150,7 +150,7 @@ struct PhoneRoot: View {
             Task { await library.importFiles([url], source: "share_in") }
         }
         // One place for every tab: 书架, 我的 › 书库来源, 数据快照….
-        .yyNotice(String(localized: "出了点问题"), message: library.alert ?? "", tone: .warn,
+        .yyNotice(String(localized: "操作遇到问题"), message: library.alert ?? "", tone: .warn,
                   isPresented: Binding(get: { library.alert != nil }, set: { if !$0 { library.alert = nil } }))
         // Background read-aloud / audiobook failure while the reader is closed and playing in 播放条.
         .yyNotice(String(localized: "朗读停下了"),
@@ -159,10 +159,10 @@ struct PhoneRoot: View {
                       get: { library.presented == nil && library.nowPlaying?.player?.failure != nil },
                       set: { if !$0 { library.nowPlaying?.player?.failure = nil } }
                   ),
-                  secondaryTitle: String(localized: "关上"),
+                  secondaryTitle: String(localized: "关闭"),
                   primaryTitle: String(localized: "换成系统声音"),
                   onPrimary: { library.nowPlaying?.player?.useSystemVoice() })
-        .yyNotice(String(localized: "出了点问题"),
+        .yyNotice(String(localized: "操作遇到问题"),
                   message: (library.nowPlaying as? AudiobookPlayer)?.failure ?? "",
                   tone: .warn,
                   isPresented: Binding(

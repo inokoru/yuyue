@@ -220,7 +220,7 @@ object DramaWork {
             }
             val c = config
             if (c == null) {
-                stop(id, t("书伴还没接上大模型：在设置 · 书伴里添加一个服务商"))
+                stop(id, t("尚未配置大模型，请在「设置 · 书伴」中添加服务商"))
                 withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { core.dramaSubmit(id, llm.id, DramaResult.Returned) } }
                 return
             }
@@ -354,7 +354,7 @@ fun DramaStatus(core: YuyueCore, bookID: String, section: UInt, version: Int, op
     val b = DramaWork.book(bookID)
     if (!loaded || (lines == 0 && b.state != DramaWork.State.Running)) return
     if (unsureSoFar == 0 && b.progress?.castReady == true && b.state != DramaWork.State.Running) {
-        Text(t("读到这里的台词都认好了"), fontSize = 10.5.sp, color = YY.c.t3, modifier = Modifier.padding(top = 8.dp, start = 4.dp))
+        Text(t("当前进度内的台词已全部识别"), fontSize = 10.5.sp, color = YY.c.t3, modifier = Modifier.padding(top = 8.dp, start = 4.dp))
         return
     }
 
@@ -453,7 +453,7 @@ fun DramaStatus(core: YuyueCore, bookID: String, section: UInt, version: Int, op
                             }
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    if (onlySection) t("正在认本章") else t("正在认全书"),
+                                    if (onlySection) t("正在识别本章角色") else t("正在识别全书角色"),
                                     fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
@@ -492,10 +492,10 @@ fun DramaStatus(core: YuyueCore, bookID: String, section: UInt, version: Int, op
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(t("停下了"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
+                            Text(t("已暂停"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
                             Text(s.why, fontSize = 10.5.sp, lineHeight = 15.sp, color = YY.c.t3)
                         }
-                        HairlinePillButton(t("接着认")) {
+                        HairlinePillButton(t("继续识别")) {
                             DramaWork.start(core, bookID, section, if (chapterOnly) DramaWork.Scope.SectionOnly(section) else DramaWork.Scope.WholeBook)
                         }
                     }
@@ -510,10 +510,10 @@ fun DramaStatus(core: YuyueCore, bookID: String, section: UInt, version: Int, op
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(t("这一章 %lld 句台词已认全", lines), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t1, style = YY.tnum)
+                                Text(t("本章 %lld 句台词已全部识别", lines), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t1, style = YY.tnum)
                                 Text(bookCostLabel, fontSize = 10.5.sp, color = YY.c.t3, style = YY.tnum)
                             }
-                            HairlinePillButton(t("+ 认全书")) {
+                            HairlinePillButton(t("+ 识别全书")) {
                                 DramaWork.start(core, bookID, section, DramaWork.Scope.WholeBook)
                             }
                         }
@@ -529,7 +529,7 @@ fun DramaStatus(core: YuyueCore, bookID: String, section: UInt, version: Int, op
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(t("本章台词 · %lld / %lld", known, lines), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, style = YY.tnum, maxLines = 1)
                                     val sub = when {
-                                        b.progress?.castReady == true -> if (unsureSoFar > 0) t("截至当前共有 %lld 句待确认", unsureSoFar) else t("读到这里的台词都认好了")
+                                        b.progress?.castReady == true -> if (unsureSoFar > 0) t("截至当前共有 %lld 句待确认", unsureSoFar) else t("当前进度内的台词已全部识别")
                                         DramaWork.config == null -> t("在「设置 › 书伴」中配置大模型后可自动补全")
                                         missing > 0 -> t("余 %lld 句未写明说话人", missing)
                                         else -> t("本章台词已全部识别")
@@ -537,7 +537,7 @@ fun DramaStatus(core: YuyueCore, bookID: String, section: UInt, version: Int, op
                                     Text(sub, fontSize = 10.5.sp, lineHeight = 14.5.sp, color = YY.c.t3, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                                 if (b.progress?.castReady != true && DramaWork.config != null) {
-                                    HairlinePillButton(if (chapterOnly) t("开始认本章") else t("开始认全书")) {
+                                    HairlinePillButton(if (chapterOnly) t("识别本章角色") else t("识别全书角色")) {
                                         DramaWork.start(core, bookID, section, if (chapterOnly) DramaWork.Scope.SectionOnly(section) else DramaWork.Scope.WholeBook)
                                     }
                                 }
@@ -585,7 +585,7 @@ fun SameSuggestions(core: YuyueCore, bookID: String, list: List<SameSuggestion>,
                     Text(t("可能是同一个人"), fontSize = 10.sp, color = YY.c.t3, maxLines = 1)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    YYButton(t("合成一个"), kind = ButtonKind.Main, size = ButtonSize.Small) { edit(CastEdit.Merge(s.a, s.b)) }
+                    YYButton(t("合并为同一角色"), kind = ButtonKind.Main, size = ButtonSize.Small) { edit(CastEdit.Merge(s.a, s.b)) }
                     YYButton(t("不是"), size = ButtonSize.Small) { edit(CastEdit.NotSame(s.a, s.b)) }
                 }
             }
@@ -629,7 +629,7 @@ fun UnsureList(core: YuyueCore, bookID: String, section: UInt, chapter: (UInt) -
         Row(Modifier.padding(top = 8.dp).fillMaxWidth().background(YY.c.card, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("✓ $name", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = YY.tint.accent)
-            if (freed > 0) Text(t("也定了 %lld 句", freed), fontSize = 10.5.sp, color = YY.c.t3, style = YY.tnum)
+            if (freed > 0) Text(t("联动确认 %lld 句", freed), fontSize = 10.5.sp, color = YY.c.t3, style = YY.tnum)
             Spacer(Modifier.weight(1f))
             YYButton(t("撤销"), size = ButtonSize.Small) {
                 undo = null
@@ -646,8 +646,8 @@ fun UnsureList(core: YuyueCore, bookID: String, section: UInt, chapter: (UInt) -
     if (line == null) {
         if (loaded) Column(Modifier.padding(top = 10.dp).fillMaxWidth().background(YY.c.card, RoundedCornerShape(16.dp)).padding(vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Icons.check, null, tint = YY.tint.accent, modifier = Modifier.size(22.dp))
-            Text(t("读到这里的台词都认好了"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
-            if (picks > 0) Text(t("点了 %lld 下，带走 %lld 句", picks, settled), fontSize = 10.5.sp, color = YY.c.t3, style = YY.tnum)
+            Text(t("当前进度内的台词已全部识别"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
+            if (picks > 0) Text(t("已确认 %lld 处，联动识别 %lld 句", picks, settled), fontSize = 10.5.sp, color = YY.c.t3, style = YY.tnum)
         }
     } else {
         Column(Modifier.padding(top = 10.dp).fillMaxWidth().background(YY.c.card, RoundedCornerShape(16.dp))) {
@@ -666,7 +666,7 @@ fun UnsureList(core: YuyueCore, bookID: String, section: UInt, chapter: (UInt) -
             }, fontFamily = YY.serif, fontSize = 14.5.sp, lineHeight = 25.sp, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp))
             Box(Modifier.fillMaxWidth().height(0.5.dp).background(YY.c.line))
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(t("这句是谁说的？"), fontSize = 11.sp, color = YY.c.t3)
+                Text(t("选择这句话的说话人"), fontSize = 11.sp, color = YY.c.t3)
                 for ((i, name) in line.names.take(2).withIndex()) {
                     val look = looks[name]
                     Row(
@@ -681,17 +681,17 @@ fun UnsureList(core: YuyueCore, bookID: String, section: UInt, chapter: (UInt) -
                     }
                 }
                 Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    YYButton(t("别人…"), size = ButtonSize.Small) { picking = line }
+                    YYButton(t("其他角色…"), size = ButtonSize.Small) { picking = line }
                     YYButton(t("不是台词"), size = ButtonSize.Small) { choose(line, UserChoice.NotSpeech, t("不是台词")) }
                     Spacer(Modifier.weight(1f))
                     Text(t("跳过 →"), fontSize = 10.5.sp, color = YY.c.t3, modifier = Modifier.clickable { undo = null; items = items.drop(1) + items.take(1) }.padding(vertical = 6.dp, horizontal = 6.dp))
                 }
             }
         }
-        if (line.frees > 0u) Text(t("定了这句，后面 %u 句也跟着定。", line.frees.toInt()), fontSize = 10.sp, color = YY.c.t3, style = YY.tnum, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
+        if (line.frees > 0u) Text(t("确认此句后，后续 %u 句也将自动归属。", line.frees.toInt()), fontSize = 10.sp, color = YY.c.t3, style = YY.tnum, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
     }
     picking?.let { p ->
-        PeoplePicker(core, bookID, section, t("是谁说的"), null, { picking = null }) { name -> picking = null; choose(p, UserChoice.Person(name), name) }
+        PeoplePicker(core, bookID, section, t("角色台词"), null, { picking = null }) { name -> picking = null; choose(p, UserChoice.Person(name), name) }
     }
 }
 
@@ -748,14 +748,14 @@ fun NamesSection(core: YuyueCore, bookID: String, name: String, changed: () -> U
     YYGroup(Modifier.padding(bottom = 10.dp)) {
         row {
             Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(t("书里怎么叫"), fontSize = 11.sp, color = YY.c.t3)
+                Text(t("角色别名"), fontSize = 11.sp, color = YY.c.t3)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     for ((i, n) in names.withIndex()) {
                         Row(Modifier.heightIn(min = 26.dp).background(YY.c.bg, RoundedCornerShape(7.dp)).border(0.5.dp, YY.c.line, RoundedCornerShape(7.dp))
                             .padding(start = 9.dp, end = if (i == 0) 9.dp else 3.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(n, fontSize = 11.sp, fontWeight = if (i == 0) FontWeight.SemiBold else FontWeight.Normal, color = YY.c.t1,
                                 modifier = Modifier.clickable(enabled = i > 0) { edit(CastEdit.Show(n)) })
-                            if (i > 0) Icon(Icons.close, t("拆出去成另一个人"), tint = YY.c.t3, modifier = Modifier.size(20.dp).clickable { edit(CastEdit.Split(n)) }.padding(4.dp))
+                            if (i > 0) Icon(Icons.close, t("拆分为独立角色"), tint = YY.c.t3, modifier = Modifier.size(20.dp).clickable { edit(CastEdit.Split(n)) }.padding(4.dp))
                         }
                     }
                     Box(Modifier.heightIn(min = 26.dp).border(0.5.dp, YY.c.line, RoundedCornerShape(7.dp)).clickable { adding = true }.padding(horizontal = 9.dp, vertical = 3.dp), contentAlignment = Alignment.Center) {
@@ -765,7 +765,7 @@ fun NamesSection(core: YuyueCore, bookID: String, name: String, changed: () -> U
                 if (adding) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     BasicTextField(newName, { newName = it }, singleLine = true, textStyle = TextStyle(fontSize = 12.sp, color = YY.c.t1),
                         modifier = Modifier.weight(1f).background(YY.c.inset, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 6.dp))
-                    YYButton(t("加上"), size = ButtonSize.Small) {
+                    YYButton(t("添加"), size = ButtonSize.Small) {
                         val n = newName.trim()
                         newName = ""; adding = false
                         if (n.isNotEmpty()) edit(CastEdit.AddName(name, n))
@@ -776,7 +776,7 @@ fun NamesSection(core: YuyueCore, bookID: String, name: String, changed: () -> U
         row {
             Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(t("是"), fontSize = 11.5.sp, color = YY.c.t1, modifier = Modifier.weight(1f))
-                YYSegments(listOf(CharacterGender.M to t("男"), CharacterGender.F to t("女"), CharacterGender.UNKNOWN to t("不知道")), gender,
+                YYSegments(listOf(CharacterGender.M to t("男"), CharacterGender.F to t("女"), CharacterGender.UNKNOWN to t("未知")), gender,
                     { gender = it; edit(CastEdit.SetGender(name, it)) }, small = true, modifier = Modifier.widthIn(min = 148.dp))
             }
         }
@@ -807,7 +807,7 @@ private fun MenuGroup(content: @Composable () -> Unit) {
 fun SpeakerCard(pick: SpeakerPick, modifier: Modifier, choose: (UserChoice) -> Unit, others: () -> Unit) {
     Column(modifier.width(230.dp).shadow(16.dp, RoundedCornerShape(14.dp), ambientColor = Color.Black.copy(alpha = 0.14f), spotColor = Color.Black.copy(alpha = 0.2f))
         .clip(RoundedCornerShape(14.dp)).background(YY.c.card).padding(bottom = 4.dp)) {
-        Text(t("这句是谁说的"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = YY.c.t1, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 11.dp, bottom = 6.dp))
+        Text(t("选择这句话的说话人"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = YY.c.t1, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 11.dp, bottom = 6.dp))
         MenuGroup {
             for (p in pick.people.take(6)) {
                 val on = p.name == pick.line.who
@@ -815,7 +815,7 @@ fun SpeakerCard(pick: SpeakerPick, modifier: Modifier, choose: (UserChoice) -> U
             }
         }
         MenuGroup {
-            MenuRow(t("别的人物…"), Icons.search, onClick = others)
+            MenuRow(t("其他角色…"), Icons.search, onClick = others)
             MenuRow(t("众人"), Icons.personTwo) { choose(UserChoice.Group(t("众人"))) }
             MenuRow(t("不是台词"), Icons.list) { choose(UserChoice.NotSpeech) }
         }
@@ -836,7 +836,7 @@ fun CastPersonMenu(core: YuyueCore, bookID: String, member: uniffi.yuyue_core.Ca
             MenuGroup { MenuRow(t("%@的人物页…", member.name), Icons.personCircle) { close(); open() } }
             MenuGroup {
                 member.maybeSame?.let { other -> MenuRow(t("合并到 %@", other), Icons.merge) { edit(CastEdit.Merge(other, member.name)) } }
-                MenuRow(t("合并到别人…"), Icons.search) { close(); mergeOther() }
+                MenuRow(t("合并到其他角色…"), Icons.search) { close(); mergeOther() }
             }
             MenuGroup {
                 val f = member.gender == CharacterGender.F

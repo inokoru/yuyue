@@ -207,7 +207,7 @@ import YuyueCore
             asking[bookID, default: 0] += 1
             defer { asking[bookID, default: 1] -= 1 }
             guard let config = Self.config else {
-                stop(bookID, String(localized: "书伴还没接上大模型：在设置 · 书伴里添加一个服务商"))
+                stop(bookID, String(localized: "尚未配置大模型，请在「设置 · 书伴」中添加服务商"))
                 _ = await Self.submit(core, bookID: bookID, taskID: id, result: .returned)
                 return
             }
@@ -224,7 +224,7 @@ import YuyueCore
                 // Not the scene's fault: it's given out again once the key is fixed.
                 result = .returned
             } catch CompanionError.noCredit {
-                stop(bookID, String(localized: "账号余额不够了"))
+                stop(bookID, String(localized: "账户余额不足，请检查服务商余额"))
                 result = .returned
             } catch CompanionError.budgetExceeded(let detail) {
                 stop(bookID, CompanionError.budgetExceeded(detail).errorDescription ?? String(localized: "已达到今日用量上限"))

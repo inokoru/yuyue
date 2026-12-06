@@ -200,8 +200,8 @@ fun ShelfScreen(
             val total = desk.size + news.size
             PlaceInfo(
                 p, t("播客"), PlaceIcons.podcasts,
-                if (desk.isNotEmpty()) t("桌上 %lld", desk.size) else t("%lld 期", total),
-                listOf(t("桌上 %lld 期", desk.size), t("报刊栏 %lld", news.size)),
+                if (desk.isNotEmpty()) t("收听台 %lld", desk.size) else t("%lld 期", total),
+                listOf(t("收听台 %lld 期", desk.size), t("订阅 %lld", news.size)),
                 fresh = news.isNotEmpty(),
             )
         }
@@ -417,7 +417,7 @@ fun ShelfScreen(
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = YY.c.t2)
                         } else TopButton(
                             Icons.add,
-                            if (place == ShelfPlace.Progress) t("加书") else t("导入"),
+                            if (place == ShelfPlace.Progress) t("添加书籍") else t("导入"),
                         ) {
                             if (place == ShelfPlace.Progress) addingBook = true else importShown = true
                         }
@@ -476,7 +476,7 @@ fun ShelfScreen(
                         icon = { panel = null; iconFor = it },
                         delete = { c ->
                             panel = null
-                            asking = app.yuyue.me.Confirm(t("删除合集“%@”？", c.name), t("这个合集删掉，里面的书还在书架上。"), t("删除")) {
+                            asking = app.yuyue.me.Confirm(t("删除合集“%@”？", c.name), t("仅删除此合集，书架上的书籍不受影响。"), t("删除")) {
                                 if (place == ShelfPlace.Collection(c.id)) go(ShelfPlace.Books)
                                 library.deleteCollection(c)
                             }
@@ -923,8 +923,8 @@ internal fun ImportChoices(watching: String?, files: () -> Unit, wifi: () -> Uni
             row { app.yuyue.design.YYRow(t("从文件导入"), Icons.folder, t("本机或云盘里的"), chevron = true, onClick = files) }
             row { app.yuyue.design.YYRow(t("Wi‑Fi 传书"), Icons.wifi, t("用电脑浏览器传"), chevron = true, onClick = wifi) }
             row { app.yuyue.design.YYRow(t("远程书库"), Icons.server, "OPDS · WebDAV", chevron = true, onClick = remote) }
-            row { app.yuyue.design.YYRow(t("监听一个文件夹"), Icons.folderGear, watching ?: t("还没选"), chevron = true, onClick = watch) }
+            row { app.yuyue.design.YYRow(t("自动导入文件夹"), Icons.folderGear, watching ?: t("未选择"), chevron = true, onClick = watch) }
         }
-        app.yuyue.design.YYNote(t("同一个文件只导入一次：按内容认，改过名字也认得出来"))
+        app.yuyue.design.YYNote(t("按文件内容自动去重，重命名后也不会重复导入"))
     }
 }

@@ -227,10 +227,10 @@ final class FontShelf {
                 progress[id] = nil
             } catch {
                 progress[id] = nil
-                failure[id] = Library.isOutOfSpace(error) ? String(localized: "存储空间不够")
+                failure[id] = Library.isOutOfSpace(error) ? String(localized: "存储空间不足")
                     : (error as? URLError)?.code == .notConnectedToInternet ? String(localized: "没有联网")
-                    : Library.offline(error) != nil ? String(localized: "网断了，没下完")
-                    : String(localized: "没下载下来")
+                    : Library.offline(error) != nil ? String(localized: "网络中断，下载未完成")
+                    : String(localized: "下载失败")
             }
         }
     }

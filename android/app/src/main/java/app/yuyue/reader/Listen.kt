@@ -111,7 +111,7 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
                     }
                     val detail = when {
                         dramaOn -> t("广播剧开")
-                        own == 0 -> t("都跟旁白")
+                        own == 0 -> t("全部跟随旁白")
                         else -> t("%lld 人单独设", own)
                     }
                     Tile(Icons.personTwo, t("人物声音"), detail, dramaOn || own > 0, Modifier.weight(1f)) {

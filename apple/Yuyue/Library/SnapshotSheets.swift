@@ -19,8 +19,8 @@ struct SnapshotImportSheet: View {
                 .padding(.bottom, YYUI.s(12))
             fileCard
             HStack(spacing: YYUI.s(8)) {
-                choice(false, String(localized: "合并"), String(localized: "这台设备上的都留着，加上快照里没有的；同一条取较新的。"))
-                choice(true, String(localized: "覆盖"), String(localized: "这台设备上的全部换成快照里的。换之前先自动备份一份。"))
+                choice(false, String(localized: "合并"), String(localized: "保留本机现有数据，并合并快照中的新增与更新内容。"))
+                choice(true, String(localized: "覆盖"), String(localized: "用快照内容覆盖本机数据，覆盖前将自动备份当前数据。"))
             }
             .padding(.top, YYUI.s(10))
             Text(problem ?? Snapshots.change(info, replace: replace))

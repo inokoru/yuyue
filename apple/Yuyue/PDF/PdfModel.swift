@@ -138,26 +138,26 @@ final class PdfModel {
         lastStyle = d.string(forKey: "reader.markStyle").flatMap(MarkStyle.init(css:)) ?? .yellow
         language = summary?.language ?? ""
         if url == nil {
-            failure = String(localized: "找不到这本书的文件，可能被移走或删掉了。从书架上删掉，再导入一次就好")
+            failure = String(localized: "找不到此书文件，可能已被移动或删除。请从书架移除后重新导入。")
             openBlocked = BlockedBook(
                 bookID: bookID,
                 title: String(localized: "找不到这本书的文件"),
-                message: String(localized: "可能被移走或删掉了。从书架上删掉，再导入一次就好。"),
+                message: String(localized: "文件可能已被移动或删除，请从书架移除后重新导入。"),
                 reimport: true
             )
         } else if document == nil {
-            failure = String(localized: "这个 PDF 读不出来，文件可能坏了")
+            failure = String(localized: "无法读取此 PDF，文件可能已损坏")
             openBlocked = BlockedBook(
                 bookID: bookID,
-                title: String(localized: "这本书打不开"),
-                message: String(localized: "这个 PDF 读不出来，文件可能坏了。"),
+                title: String(localized: "无法打开此书"),
+                message: String(localized: "无法读取此 PDF，文件可能已损坏。"),
                 reimport: false
             )
         } else if document?.isLocked == true {
-            failure = String(localized: "这个 PDF 设了密码，打不开")
+            failure = String(localized: "此 PDF 受密码保护，无法打开")
             openBlocked = BlockedBook(
                 bookID: bookID,
-                title: String(localized: "这本书打不开"),
+                title: String(localized: "无法打开此书"),
                 message: String(localized: "这个 PDF 设了密码。解开之后再导入一次。"),
                 reimport: false
             )
@@ -201,14 +201,14 @@ final class PdfModel {
     static func refusal(_ bookID: String, url: URL?) -> BlockedBook? {
         guard let url else {
             return BlockedBook(bookID: bookID, title: String(localized: "找不到这本书的文件"),
-                               message: String(localized: "可能被移走或删掉了。从书架上删掉，再导入一次就好。"), reimport: true)
+                               message: String(localized: "文件可能已被移动或删除，请从书架移除后重新导入。"), reimport: true)
         }
         guard let document = PDFDocument(url: url) else {
-            return BlockedBook(bookID: bookID, title: String(localized: "这本书打不开"),
-                               message: String(localized: "这个 PDF 读不出来，文件可能坏了。"), reimport: false)
+            return BlockedBook(bookID: bookID, title: String(localized: "无法打开此书"),
+                               message: String(localized: "无法读取此 PDF，文件可能已损坏。"), reimport: false)
         }
         if document.isLocked, !document.unlock(withPassword: "") {
-            return BlockedBook(bookID: bookID, title: String(localized: "这本书打不开"),
+            return BlockedBook(bookID: bookID, title: String(localized: "无法打开此书"),
                                message: String(localized: "这个 PDF 设了密码。解开之后再导入一次。"), reimport: false)
         }
         primed = (bookID, document, Date())
@@ -450,7 +450,7 @@ final class PdfModel {
             guard let self else { return }
             self.listened(playing: false)
             _ = try? self.core.addBookmark(book: self.bookID, section: 0, sentence: UInt32(spot.section))
-            self.show(Library.Toast(icon: "moon.zzz", title: String(localized: "睡眠定时停了"), detail: String(localized: "在第 \(self.label(of: Int(spot.section))) 页加了书签")))
+            self.show(Library.Toast(icon: "moon.zzz", title: String(localized: "睡眠定时停了"), detail: String(localized: "已在第 \(self.label(of: Int(spot.section))) 页添加书签")))
         }
         player.onMarkHeard = { [weak self] spot in self?.markHeard(spot) }
     }
@@ -482,7 +482,7 @@ final class PdfModel {
         guard let player else { return }
         player.play(from: Position(section: UInt32(page), sentence: UInt32(sentence)))
         if player.state == .stopped {
-            failure = String(localized: "从这里往后没有能读的字。扫描成图片的 PDF 读不出来。")
+            failure = String(localized: "此后无可提取文本，暂不支持朗读纯图片扫描版 PDF。")
         }
     }
 
@@ -638,7 +638,7 @@ final class PdfModel {
                                              end: TextPoint(sentence: UInt32(page), offset: s.end), text: s.text, style: $0.lastStyle) }
         guard let made else { return }
         let new = !known.contains(made.id)
-        show(Library.Toast(icon: "headphones", title: new ? String(localized: "划下了刚听到的这句") : String(localized: "这句已经划过了"), detail: "“\(s.text.prefix(16))”",
+        show(Library.Toast(icon: "headphones", title: new ? String(localized: "已标注刚听到的句子") : String(localized: "该句已有划线"), detail: "“\(s.text.prefix(16))”",
                            undo: new ? { [weak self] in self?.run { try $0.core.deleteMark(book: $0.bookID, id: made.id) } } : nil))
     }
 

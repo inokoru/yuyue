@@ -566,7 +566,7 @@ public sealed class CompanionClient
             rawKey = preset.DefaultKey;
 
         if (string.IsNullOrEmpty(baseUrl))
-            throw new InvalidOperationException("书伴还没接上：在设置 · 书伴里添加一个服务商");
+            throw new InvalidOperationException("尚未配置书伴服务，请在「设置 · 书伴」中添加服务商");
         if (string.IsNullOrEmpty(primaryModel))
             throw new InvalidOperationException("未选择模型");
 
@@ -1234,22 +1234,22 @@ public sealed class CompanionClient
         throw code switch
         {
             401 or 403 => new HttpStatusException(code, "Key 不对，去设置 · 书伴里重新填", CompanionErrorKind.BadKey),
-            402 => new HttpStatusException(code, "账号余额不够了", CompanionErrorKind.NoCredit),
+            402 => new HttpStatusException(code, "账户余额不足，请检查服务商余额", CompanionErrorKind.NoCredit),
             429 when string.Equals(errorCode, "insufficient_quota", StringComparison.OrdinalIgnoreCase) =>
-                new HttpStatusException(code, "账号余额不够了", CompanionErrorKind.NoCredit),
-            429 or 529 => new HttpStatusException(code, "问得太快了，等一会儿再问", CompanionErrorKind.RateLimited),
+                new HttpStatusException(code, "账户余额不足，请检查服务商余额", CompanionErrorKind.NoCredit),
+            429 or 529 => new HttpStatusException(code, "请求过于频繁，请稍后再试", CompanionErrorKind.RateLimited),
             _ => new HttpStatusException(
                 code,
                 string.IsNullOrWhiteSpace(msg)
-                    ? $"服务器回了 {code}"
-                    : $"服务器回了 {code}：{(msg.Length > 180 ? msg[..180] : msg)}"),
+                    ? $"服务器返回错误（{code}）"
+                    : $"服务器返回错误（{code}）：{(msg.Length > 180 ? msg[..180] : msg)}"),
         };
     }
 
     public static string FormatErrorMessage(Exception ex) => ex switch
     {
-        TaskCanceledException => "等太久没回答，再问一次",
-        HttpRequestException => "连不上服务器，看看接口地址",
+        TaskCanceledException => "请求超时，请稍后重试",
+        HttpRequestException => "无法连接服务器，请检查接口地址与网络",
         _ => ex.Message,
     };
 
@@ -1606,7 +1606,7 @@ public sealed class CompanionClient
         if (string.IsNullOrWhiteSpace(apiKey) && preset is { DefaultKey.Length: > 0 })
             apiKey = preset.DefaultKey;
         if (string.IsNullOrEmpty(baseUrl) || string.IsNullOrEmpty(model))
-            throw new InvalidOperationException("书伴还没接上：在设置 · 书伴里添加一个服务商");
+            throw new InvalidOperationException("尚未配置书伴服务，请在「设置 · 书伴」中添加服务商");
 
         bool isAnthropic = preset?.Kind == "anthropic" || baseUrl.Contains("api.anthropic.com", StringComparison.OrdinalIgnoreCase);
         string promptEstText = string.Join("\n", messages.Select(m => m.Content));

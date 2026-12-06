@@ -1090,7 +1090,7 @@ public sealed class AudioPlayer : IDisposable
             {
                 _pairedSkippedHeadUntilUtc = DateTime.MinValue;
                 _pairedHasActiveExtraNotice = true;
-                ExtraNoticeChanged?.Invoke("这段不在书里", "跳过", SkipExtraNow);
+                ExtraNoticeChanged?.Invoke("非正文片段", "跳过", SkipExtraNow);
             }
             else if (_pairedHasActiveExtraNotice && DateTime.UtcNow >= _pairedSkippedHeadUntilUtc)
             {

@@ -56,7 +56,7 @@
                 <Button
                     x:Name="DetachBtn"
                     Style="{StaticResource YYToolbarIconButtonStyle}"
-                    ToolTipService.ToolTip="撕出到独立窗口"
+                    ToolTipService.ToolTip="移至独立窗口"
                     Click="Detach_Click" />
             </StackPanel>
         </Grid>

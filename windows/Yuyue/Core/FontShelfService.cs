@@ -1118,7 +1118,7 @@ public sealed class FontShelfService
         catch (Exception)
         {
             if (token.IsCancellationRequested) throw;
-            lock (_gate) _failures[packId] = L10n.T("没下载下来");
+            lock (_gate) _failures[packId] = L10n.T("下载失败");
         }
         finally
         {

@@ -34,9 +34,9 @@ struct TypesetCard: View {
     private static let spacings: [Double?] = [1.6, nil, 2.2]
     private static var spacingItems: [(Int, String)] {
         [
-            (0, String(localized: "紧")),
+            (0, String(localized: "紧凑")),
             (1, String(localized: "适中")),
-            (2, String(localized: "松")),
+            (2, String(localized: "宽松")),
         ]
     }
     /// 窄 · 适中 · 宽: `bodyWidth` 1.0 = narrow margin (wide text), 0.5 = balanced, 0.0 = wide margin.
@@ -106,7 +106,7 @@ struct TypesetCard: View {
         .animation(YYMotion.layout, value: more)
         .animation(YYMotion.layout, value: all)
         .animation(YYMotion.layout, value: editing == nil)
-        .yyPrompt(String(localized: "重命名"), text: $newName, prompt: String(localized: "名字"),
+        .yyPrompt(String(localized: "重命名"), text: $newName, prompt: String(localized: "名称"),
                   isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
                   confirm: String(localized: "保存")) {
             if let renaming { Papers.shared.rename(renaming, to: String(newName.prefix(20))) }
@@ -312,11 +312,11 @@ struct TypesetCard: View {
                     .frame(width: 170)
             }
             row(String(localized: "首行缩进")) {
-                Segments(items: [(Bool?.none, String(localized: "跟书")), (.some(true), String(localized: "缩进")), (.some(false), String(localized: "不缩"))], selection: binding(\.indent)) { _, t in Text(t) }
+                Segments(items: [(Bool?.none, String(localized: "跟随原书")), (.some(true), String(localized: "缩进")), (.some(false), String(localized: "不缩进"))], selection: binding(\.indent)) { _, t in Text(t) }
                     .frame(width: 170)
             }
             row(String(localized: "两端对齐")) {
-                Segments(items: [(Bool?.none, String(localized: "跟书")), (.some(true), String(localized: "对齐")), (.some(false), String(localized: "靠左"))], selection: binding(\.justify)) { _, t in Text(t) }
+                Segments(items: [(Bool?.none, String(localized: "跟随原书")), (.some(true), String(localized: "两端对齐")), (.some(false), String(localized: "左对齐"))], selection: binding(\.justify)) { _, t in Text(t) }
                     .frame(width: 170)
             }
             switchRow(String(localized: "中文标点挤压"), binding(\.compress))
@@ -486,7 +486,7 @@ struct TypesetCard: View {
                                     .contextMenu {
                                         Button(String(localized: "调整颜色"), systemImage: "paintpalette") { editing = mine }
                                         Button(String(localized: "重命名"), systemImage: "pencil") { newName = mine.name; renaming = mine }
-                                        Button(String(localized: "复制一张"), systemImage: "plus.square.on.square") { duplicate(mine) }
+                                        Button(String(localized: "复制纸张"), systemImage: "plus.square.on.square") { duplicate(mine) }
                                         Divider()
                                         Button(String(localized: "删除…"), systemImage: "trash", role: .destructive) { confirming = YYConfirm(title: String(localized: "删除“\(mine.name)”？"), message: String(localized: "正在使用这张纸的书将恢复为相近的预设纸色。"), button: String(localized: "删除")) { delete(mine) } }
                                     }
@@ -520,8 +520,8 @@ struct TypesetCard: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .help(Text("自己调一张纸"))
-                .accessibilityLabel(Text("自己调一张纸"))
+                .help(Text("自定义纸张"))
+                .accessibilityLabel(Text("自定义纸张"))
             }
             .padding(.leading, -16)
             .opacity(einkOn ? 0.45 : 1)
@@ -554,7 +554,7 @@ struct TypesetCard: View {
                         HStack {
                             Text("我的纸").font(.yy(size: 10.5, weight: .semibold)).foregroundStyle(YYColor.t2)
                             Spacer()
-                            Label("自己调一张", systemImage: "plus").labelStyle(TightLabel())
+                            Label("自定义纸张", systemImage: "plus").labelStyle(TightLabel())
                                 .font(.yy(size: 10.5)).foregroundStyle(YYColor.t2)
                         }
                         .padding(.horizontal, 8)
@@ -564,7 +564,7 @@ struct TypesetCard: View {
                     }
                     .buttonStyle(.plain)
                     .onHover { hoverNew = $0 }
-                    .help(Text("自己调一张纸"))
+                    .help(Text("自定义纸张"))
                     .padding(.horizontal, -6)
                     .padding(.vertical, -4)
                 } else {
@@ -681,14 +681,14 @@ struct TypesetCard: View {
             .contextMenu {
                 Button(String(localized: "调整颜色"), systemImage: "paintpalette") { editing = mine }
                 Button(String(localized: "重命名"), systemImage: "pencil") { newName = mine.name; renaming = mine }
-                Button(String(localized: "复制一张"), systemImage: "plus.square.on.square") { duplicate(mine) }
+                Button(String(localized: "复制纸张"), systemImage: "plus.square.on.square") { duplicate(mine) }
                 Divider()
                 Button(String(localized: "删除…"), systemImage: "trash", role: .destructive) { confirming = YYConfirm(title: String(localized: "删除“\(mine.name)”？"), message: String(localized: "正在使用这张纸的书将恢复为相近的预设纸色。"), button: String(localized: "删除")) { delete(mine) } }
             }
     }
 
     private var addTile: some View {
-        cellButton(String(localized: "新建"), help: String(localized: "自己调一张纸")) { editing = newPaper() } face: {
+        cellButton(String(localized: "新建"), help: String(localized: "自定义纸张")) { editing = newPaper() } face: {
             Image(systemName: "plus").font(.yy(size: 15, weight: .medium)).foregroundStyle(YYColor.t2)
         }
     }
@@ -1050,7 +1050,7 @@ struct ListenCard: View {
                 let detailText: String = if dramaOn {
                     String(localized: "广播剧开")
                 } else if ownVoices == 0 {
-                    String(localized: "都跟旁白")
+                    String(localized: "全部跟随旁白")
                 } else {
                     String(localized: "\(ownVoices) 人单独设")
                 }
@@ -2944,7 +2944,7 @@ struct CompanionPanel: View {
             let clean = BookCompanion.noteText(from: answer.text)
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(clean, forType: .string)
-            model.show(Library.Toast(icon: "checkmark", title: String(localized: "复制好了"), detail: ""))
+            model.show(Library.Toast(icon: "checkmark", title: String(localized: "已复制"), detail: ""))
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "doc.on.doc")
@@ -3083,7 +3083,7 @@ struct CompanionPanel: View {
         if context.excerptCount > 0 { detailParts.append(String(localized: "原文 \(context.excerptCount) 段 / \(context.excerptChars) 字")) }
         if context.quoteChars > 0 { detailParts.append(String(localized: "选文 \(context.quoteChars) 字")) }
         if context.historyTurns > 0 { detailParts.append(String(localized: "对话历史 \(context.historyTurns) 轮")) }
-        if context.hasGlobalPrompt { detailParts.append(String(localized: "已附全局 Prompt")) }
+        if context.hasGlobalPrompt { detailParts.append(String(localized: "已附全局提示词")) }
         if context.cachedTokens > 0 { detailParts.append(String(localized: "提示词缓存命中 \(CompanionUsage.formatCount(context.cachedTokens))")) }
         let detailSummary = detailParts.joined(separator: " · ")
 
@@ -3335,7 +3335,7 @@ struct CompanionPanel: View {
             .padding(.top, 2)
 
             if companion.needsCloudDisclosure {
-                Text(String(localized: "首次使用云端模型说明：发送时会将问题、合规对话和本轮用到的书中段落发给所选服务商。"))
+                Text(String(localized: "首次使用云端模型说明：发送时会将问题、当前对话记录和本轮引用的原文片段发给所选服务商。"))
                     .font(.yy(size: 9.5))
                     .foregroundStyle(YYColor.t3)
                     .padding(.horizontal, 10)

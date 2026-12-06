@@ -608,7 +608,7 @@ public sealed class CloudVoiceService
         CloudTtsProvider.DashScope => "阿里云百炼控制台获取 API-KEY，千问3-TTS 按字计费，新开通含免费体验包。",
         CloudTtsProvider.MiniMax => "platform.minimaxi.com › 接口密钥新建。支持高拟真呼吸感与情绪朗读。",
         CloudTtsProvider.OpenAi => "platform.openai.com › API keys 里建一个。费用按字数算，走你的账号。",
-        CloudTtsProvider.Azure => "Azure 门户里建一个「语音」资源，拷贝密钥和区域（如 eastasia），有免费额度。",
+        CloudTtsProvider.Azure => "在 Azure 门户创建「语音」资源，复制密钥和区域（如 eastasia），含免费额度。",
         CloudTtsProvider.ElevenLabs => "elevenlabs.io › 个人资料 › API Keys。额度按字数算。",
         CloudTtsProvider.Deepgram => "console.deepgram.com 新建 API Key，Aura-2 英文极速低延迟，注册含免费体验金。",
         CloudTtsProvider.VoiceStudio => "在本机启动 VoiceStudio（默认端口 3900），语阅会自动连上你在里面保存的克隆音色。",
@@ -1591,7 +1591,7 @@ public sealed class CloudVoiceService
         }
 
         if (!anyReachable)
-            return (false, rows, [], lastError ?? $"连不上 {providerName}");
+            return (false, rows, [], lastError ?? $"无法连接 {providerName}");
 
         return (true, rows, MergedFishModels(discoveredModels), "");
     }
@@ -2006,7 +2006,7 @@ public sealed class CloudVoiceService
                 string rawUrl = GetSavedUrl(provider);
                 string? endpoint = SpeechEndpoint(rawUrl);
                 if (string.IsNullOrEmpty(endpoint))
-                    throw new InvalidOperationException($"还没填 {name} 的服务地址");
+                    throw new InvalidOperationException($"尚未填写 {name} 的服务地址");
 
                 if (IsFishTtsEndpoint(rawUrl))
                 {
@@ -2037,7 +2037,7 @@ public sealed class CloudVoiceService
 
                 HttpResponseMessage resp;
                 try { resp = await LocalHttp.SendAsync(req, ct); }
-                catch { throw new InvalidOperationException($"连不上 {name}，请确认本地语音服务已启动"); }
+                catch { throw new InvalidOperationException($"无法连接 {name}，请确认本地语音服务已启动"); }
                 using (resp)
                 {
                     if (!resp.IsSuccessStatusCode) throw new InvalidOperationException(await FormatHttpErrorAsync(name, resp));
@@ -2072,7 +2072,7 @@ public sealed class CloudVoiceService
         }
         catch when (isLocal)
         {
-            throw new InvalidOperationException($"连不上 {providerName}，请确认语音服务已启动");
+            throw new InvalidOperationException($"无法连接 {providerName}，请确认语音服务已启动");
         }
         using (resp)
         {

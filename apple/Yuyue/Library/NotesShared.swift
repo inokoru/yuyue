@@ -71,7 +71,7 @@ struct NoteStamp: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            if mark.heard { Image(systemName: "headphones").font(.yy(size: size - 1.5)).accessibilityLabel("听书时划的") }
+            if mark.heard { Image(systemName: "headphones").font(.yy(size: size - 1.5)).accessibilityLabel("听书时标注") }
             Text(text).font(.yy(size: size)).monospacedDigit()
         }
         .foregroundStyle(YYColor.t3)

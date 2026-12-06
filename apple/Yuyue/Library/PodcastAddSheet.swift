@@ -213,7 +213,7 @@ struct PodcastAddSheet: View {
             if case .success(let url) = res {
                 Task {
                     let count = await hub.importOPML(from: url)
-                    statusLine = String(localized: "已导入 \(count) 档播客到报刊栏")
+                    statusLine = String(localized: "已导入 \(count) 档播客订阅")
                 }
             }
         }
@@ -221,7 +221,7 @@ struct PodcastAddSheet: View {
             if case .success(let url) = res {
                 Task {
                     if let issue = await hub.importLocalAudio(from: url) {
-                        statusLine = String(localized: "已将《\(issue.title)》放上书桌")
+                        statusLine = String(localized: "已将《\(issue.title)》放入收听台")
                     }
                 }
             }

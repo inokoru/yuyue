@@ -224,8 +224,8 @@ fun CastSheet(model: ReaderModel, dismiss: () -> Unit) {
                     NamesSection(core, model.bookID, route.name, ::changed)
                     val auto = if (dramaEnabled) autoVoices[route.name] else null
                     val autoDisplay = auto?.let { a ->
-                        if (a.isDialogueFallback) t("自动 · 跟旁白")
-                        else roleVoiceName(core, model.bookID, a.voice)?.let { t("%@ · 自动", it) } ?: t("自动 · 跟旁白")
+                        if (a.isDialogueFallback) t("自动 · 跟随旁白")
+                        else roleVoiceName(core, model.bookID, a.voice)?.let { t("%@ · 自动", it) } ?: t("自动 · 跟随旁白")
                     }
                     PersonPage(
                         route.name,
@@ -397,10 +397,10 @@ private fun CastList(
                     manual != null -> manual
                     auto != null && !auto.isDialogueFallback -> {
                         val vn = all.firstOrNull { a -> a.id == auto.voice }?.name ?: roleVoiceName(model.core, model.bookID, auto.voice)
-                        if (vn != null) t("%@ · 自动", vn) else t("自动 · 跟旁白")
+                        if (vn != null) t("%@ · 自动", vn) else t("自动 · 跟随旁白")
                     }
-                    auto != null -> t("自动 · 跟旁白")
-                    else -> t("跟旁白")
+                    auto != null -> t("自动 · 跟随旁白")
+                    else -> t("跟随旁白")
                 }
                 val detail = (listOfNotNull(m.aliases.take(2).joinToString(t("、")).ifEmpty { null }, t("%u 句", m.linesSoFar.toInt())) +
                     listOfNotNull(if (role?.right == true) t("右边") else null)).joinToString(" · ")
@@ -432,20 +432,20 @@ private fun PersonPage(
                 Icon(Icons.waveform, null, tint = YY.c.t2, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(t("声音"), fontSize = 11.5.sp, color = YY.c.t1, modifier = Modifier.weight(1f))
-                Text(voiceName(v.voice) ?: autoVoiceLabel ?: t("跟旁白"), fontSize = 10.5.sp, color = YY.c.t3)
+                Text(voiceName(v.voice) ?: autoVoiceLabel ?: t("跟随旁白"), fontSize = 10.5.sp, color = YY.c.t3)
                 Icon(Icons.chevronRight, null, tint = YY.c.t3, modifier = Modifier.size(11.dp))
             }
         }
         row {
             Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(t("气泡放在"), fontSize = 11.5.sp, color = YY.c.t1, modifier = Modifier.weight(1f))
+                Text(t("气泡位置"), fontSize = 11.5.sp, color = YY.c.t1, modifier = Modifier.weight(1f))
                 YYSegments(listOf(false to t("左边"), true to t("右边")), v.right, { v = v.copy(right = it); set(v) }, small = true, modifier = Modifier.widthIn(min = 120.dp))
             }
         }
     }
     Column(Modifier.padding(top = 12.dp).fillMaxWidth().background(YY.c.card, RoundedCornerShape(16.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Tune(t("快慢 %@×", "%.1f".format(v.rate)), t("在全书速度上再快或慢一点"), v.rate.toFloat(), 0.7f..1.4f) { v = v.copy(rate = it.toDouble()) ; set(v) }
-        Tune(t("高低 %@", if (v.pitch == 0.0) "0" else "%+.0f".format(v.pitch)), t("声音高一点或低一点"), v.pitch.toFloat(), -6f..6f, steps = 11) { v = v.copy(pitch = it.toDouble()); set(v) }
+        Tune(t("语速 %@×", "%.1f".format(v.rate)), t("在全书速度上再快或慢一点"), v.rate.toFloat(), 0.7f..1.4f) { v = v.copy(rate = it.toDouble()) ; set(v) }
+        Tune(t("音调 %@", if (v.pitch == 0.0) "0" else "%+.0f".format(v.pitch)), t("声音高一点或低一点"), v.pitch.toFloat(), -6f..6f, steps = 11) { v = v.copy(pitch = it.toDouble()); set(v) }
     }
     Row(
         Modifier.padding(top = 12.dp).fillMaxWidth().background(YY.c.card, RoundedCornerShape(16.dp)).clickable { preview(v) }.padding(12.dp),
@@ -458,7 +458,7 @@ private fun PersonPage(
         }
     }
     if (v != plain) {
-        Text(if (dramaEnabled) t("恢复自动选角") else t("改回跟旁白"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1,
+        Text(if (dramaEnabled) t("恢复自动选角") else t("恢复跟随旁白"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1,
             modifier = Modifier.padding(top = 12.dp).background(YY.c.inset, CircleShape).clickable { v = plain; set(plain) }.padding(horizontal = 14.dp, vertical = 8.dp))
     }
 }
@@ -505,7 +505,7 @@ private fun VoicePage(
         autoVoice != null && !autoVoice.isDialogueFallback && resolvedAuto != null ->
             t("广播剧自动分配为「%@」，也可手动改选", resolvedAuto!!.name)
         else ->
-            t("性别未定或暂无可用音色时先跟旁白，设为男/女后自动分声")
+            t("性别未定或暂无可用音色时默认跟随旁白，设为男/女后自动分配声线")
     }
     VoiceGroupsContent(
         core = model.core,

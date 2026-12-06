@@ -88,7 +88,7 @@ extension ReaderModel {
         }
         guard let player, player.narrated else { return nil }
         if let e = player.extraPlaying {
-            let what = e.place == .head ? String(localized: "片头") : e.place == .tail ? String(localized: "片尾") : String(localized: "不在书里的话")
+            let what = e.place == .head ? String(localized: "片头") : e.place == .tail ? String(localized: "片尾") : String(localized: "非正文片段")
             return CapsuleAlert(title: "\(what) · \(AudiobookPlayer.clock(e.t1 - e.t0))", note: String(localized: "跳过")) { [weak player] in player?.skipExtra() }
         }
         if let h = player.skippedHead, player.state == .playing || player.state == .loading {
@@ -207,8 +207,8 @@ struct SleepReturnCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 #endif
                 .padding(.trailing, 4)
-            Button("回到那里") { answer(true) }.buttonStyle(YYButtonStyle(kind: .main, size: .small))
-            Button("不用") { answer(false) }.buttonStyle(YYButtonStyle(kind: .plain, size: .small))
+            Button("回到上次位置") { answer(true) }.buttonStyle(YYButtonStyle(kind: .main, size: .small))
+            Button("忽略") { answer(false) }.buttonStyle(YYButtonStyle(kind: .plain, size: .small))
         }
         .padding(.leading, 14)
         .padding(.trailing, 6)
@@ -238,7 +238,7 @@ struct TextVersionBanner: View {
             // 整理错字: only with a model connected (书伴).
             if case .running = polish.state(book) {
                 Spacer(minLength: 4)
-                Button("停") { polish.stop(book) }.buttonStyle(YYButtonStyle(kind: .plain, size: .small))
+                Button("停止") { polish.stop(book) }.buttonStyle(YYButtonStyle(kind: .plain, size: .small))
             } else if DramaWork.config != nil, polish.fixed(book) == nil {
                 Spacer(minLength: 4)
                 Button("整理错字") { polish.start(core: core, book: book) }.buttonStyle(YYButtonStyle(kind: .plain, size: .small))

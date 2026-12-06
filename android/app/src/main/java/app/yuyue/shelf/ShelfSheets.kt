@@ -94,7 +94,7 @@ internal fun IconPicker(c: uniffi.yuyue_core.BookCollection, dismiss: () -> Unit
                 }
             }
         },
-        confirmButton = { androidx.compose.material3.TextButton({ pick(null) }) { Text(t("按名字自动选"), color = YY.tint.accent) } },
+        confirmButton = { androidx.compose.material3.TextButton({ pick(null) }) { Text(t("按名称自动匹配"), color = YY.tint.accent) } },
         dismissButton = { androidx.compose.material3.TextButton(dismiss) { Text(t("取消"), color = YY.c.t2) } },
     )
 }
@@ -122,8 +122,8 @@ fun NameDialog(title: String, initial: String, done: (String?) -> Unit) {
         onDismissRequest = { done(null) },
         containerColor = YY.c.card,
         title = { Text(title, color = YY.c.t1) },
-        text = { OutlinedTextField(name, { name = it }, singleLine = true, placeholder = { Text(t("合集的名字")) }) },
-        confirmButton = { TextButton({ done(name.trim().ifEmpty { null }) }) { Text(t("好"), color = YY.tint.accent) } },
+        text = { OutlinedTextField(name, { name = it }, singleLine = true, placeholder = { Text(t("合集名称")) }) },
+        confirmButton = { TextButton({ done(name.trim().ifEmpty { null }) }) { Text(t("确定"), color = YY.tint.accent) } },
         // 取消 beside a name being typed is red, as the phone's own prompts have it.
         dismissButton = { TextButton({ done(null) }) { Text(t("取消"), color = YY.c.danger) } },
     )
@@ -168,7 +168,7 @@ fun BookInfoSheet(library: Library, book: uniffi.yuyue_core.BookSummary, dismiss
             }
             Spacer(Modifier.size(14.dp))
             YYGroup {
-                row { YYField(t("书名"), 44f) { Field(title, t("留空就用文件里的")) { title = it } } }
+                row { YYField(t("书名"), 44f) { Field(title, t("留空则使用文件自带信息")) { title = it } } }
                 row { YYField(t("作者"), 44f) { Field(author, t("几位作者用顿号隔开")) { author = it } } }
             }
             YYLabel(t("这本书"))
@@ -201,7 +201,7 @@ fun BookInfoSheet(library: Library, book: uniffi.yuyue_core.BookSummary, dismiss
                 if (current.readMinutes > 0u) row { YYRow(t("全书阅读"), value = t("约 %@", app.yuyue.library.hoursText(current.readMinutes.toInt()))) }
                 if (current.listenMinutes > 0u) row { YYRow(t("全书听书"), value = t("约 %@", app.yuyue.library.hoursText(current.listenMinutes.toInt()))) }
             }
-            YYNote(t("书名和作者只改书架上显示的，书的文件不动。"))
+            YYNote(t("仅修改书架显示信息，不会改动原文件。"))
         }
     }
     if (picking) CollectionPickerSheet(library, current.id) { picking = false }
@@ -233,7 +233,7 @@ fun CollectionPickerSheet(library: Library, bookID: String, dismiss: () -> Unit)
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
             Text(t("加入合集"), style = YY.font(14f, FontWeight.Bold), color = YY.c.t1, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
             YYGroup {
-                row { YYField(t("找合集"), 44f) { Field(query, t("找合集，或打个新名字")) { query = it } } }
+                row { YYField(t("找合集"), 44f) { Field(query, t("搜索或新建合集")) { query = it } } }
             }
             Spacer(Modifier.size(12.dp))
             val shown = library.collections.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
@@ -252,7 +252,7 @@ fun CollectionPickerSheet(library: Library, bookID: String, dismiss: () -> Unit)
                         }
                     }
                 }
-                if (shown.isEmpty() && query.isBlank()) row { YYRow(t("打个名字就能建一个合集")) }
+                if (shown.isEmpty() && query.isBlank()) row { YYRow(t("输入名称即可新建合集")) }
             }
         }
     }

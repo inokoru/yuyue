@@ -15,7 +15,7 @@ extension Companion {
     static func formMessage(for error: Error) -> String {
         switch error as? CompanionError {
         case .badKey?: String(localized: "Key 不对，换一个再试")
-        case .notReady?: String(localized: "还没填好")
+        case .notReady?: String(localized: "未填写完整")
         default: message(for: error)
         }
     }
@@ -53,12 +53,12 @@ extension CompanionConfig {
         }
         guard !c.model.isEmpty else { throw CompanionError.noModel }
         let host = (url.isEmpty ? provider.defaultURL : URL(string: url))?.host() ?? provider.title
-        var ticks: [AutoConnect.Tick] = [.init(title: String(localized: "连得上 \(host)"))]
+        var ticks: [AutoConnect.Tick] = [.init(title: String(localized: "已连接 \(host)"))]
         if !key.isEmpty { ticks.append(.init(title: String(localized: "Key 有效"))) }
         if !models.isEmpty { ticks.append(.init(title: String(localized: "找到 \(models.count) 个模型"))) }
         switch await CompanionTest.run(c) {
         case .success(let t):
-            ticks.append(.init(title: String(localized: "\(ModelNames.name(c.model)) 答上来了"),
+            ticks.append(.init(title: String(localized: "\(ModelNames.name(c.model)) 响应正常"),
                                detail: String(localized: "用了 \(t.formatted(.number.precision(.fractionLength(1)))) 秒，之后能换模型")))
         case .failure(let e):
             throw e
@@ -91,21 +91,21 @@ struct ServiceKeyCard<Extra: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             PanelCard {
                 if editingKey {
-                    PanelField(label: "Key", text: $key, prompt: provider.needsKey ? String(localized: "贴上新的 Key") : String(localized: "可不填"),
+                    PanelField(label: "Key", text: $key, prompt: provider.needsKey ? String(localized: "粘贴新密钥") : String(localized: "可不填"),
                                secure: true, bad: connect.keyAtFault, autofocus: true, submit: { attempt(now: true) }, cancel: stopKey,
                                blur: { if key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { stopKey() } })
                 } else {
                     PanelButton {
                         Text(verbatim: "Key")
                         Spacer(minLength: 8)
-                        Text(config.key.isEmpty ? (provider.needsKey ? String(localized: "还没填") : String(localized: "没填")) : config.maskedKey)
+                        Text(config.key.isEmpty ? (provider.needsKey ? String(localized: "未填写") : String(localized: "没填")) : config.maskedKey)
                             .font(.yy(size: PanelScale.k * 12, design: .monospaced)).foregroundStyle(YYColor.t2).lineLimit(1)
                         Image(systemName: "chevron.right").font(.yy(size: PanelScale.k * 9.5, weight: .semibold)).foregroundStyle(YYColor.t3)
                     } action: {
                         key = ""
                         editingKey = true
                     }
-                    .help(Text("换一个 Key"))
+                    .help(Text("更换密钥"))
                 }
                 if provider.hasAddress {
                     PanelField(label: String(localized: "接口地址"), text: $url, prompt: provider.urlHint, bad: connect.addressAtFault && !editingKey,
@@ -119,13 +119,13 @@ struct ServiceKeyCard<Extra: View>: View {
                 if editingKey {
                     PanelHint(String(localized: "粘贴后自动验证，有效才会替换；按 Esc 取消"))
                 } else if provider.hasAddress && url != savedURL {
-                    PanelHint(String(localized: "回车去试这个地址，能连上才换。Esc 改回去。"))
+                    PanelHint(String(localized: "按回车测试此地址，连接成功后自动替换；按 Esc 取消。"))
                 }
                 #else
                 if editingKey {
                     PanelHint(String(localized: "粘贴后自动验证，有效才会替换。"))
                 } else if provider.hasAddress && url != savedURL {
-                    PanelHint(String(localized: "换行去试这个地址，能连上才换。"))
+                    PanelHint(String(localized: "按确认键测试此地址，连接成功后自动替换。"))
                 }
                 #endif
             }
@@ -162,7 +162,7 @@ struct ServiceKeyCard<Extra: View>: View {
             if c.url != saved.url && !AutoConnect.looksLikeAddress(c.url.isEmpty ? savedURL : c.url) { connect.reset(); return }
         }
         var answered = c
-        connect.start(String(localized: "正在试…"), delay: now ? .zero : .milliseconds(900), describe: Companion.formMessage(for:)) {
+        connect.start(String(localized: "正在测试…"), delay: now ? .zero : .milliseconds(900), describe: Companion.formMessage(for:)) {
             let r = try await c.tryIt()
             answered = r.config
             return r.outcome
@@ -226,7 +226,7 @@ struct MacProviderForm: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SheetTitle(title: provider.isCustom && adding ? String(localized: "自己添加") : provider.title,
+            SheetTitle(title: provider.isCustom && adding ? String(localized: "自定义添加") : provider.title,
                        logo: provider.isCustom ? nil : provider, back: back, close: close)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -260,7 +260,7 @@ struct MacProviderForm: View {
                                 ProgressView().controlSize(.mini)
                             } else if !filled {
                                 Text(provider.needsKey && draft.key.isEmpty ? String(localized: "先填 Key")
-                                     : draft.model.isEmpty ? String(localized: "先选模型") : String(localized: "还没填好"))
+                                     : draft.model.isEmpty ? String(localized: "先选模型") : String(localized: "未填写完整"))
                                     .font(.yy(size: PanelScale.k * 11)).foregroundStyle(YYColor.t3)
                             }
                         } action: {

@@ -327,7 +327,7 @@ struct PhoneRemoteBrowser: View {
                             _ = library.open(book, nil)
                         } catch is CancellationError {
                         } catch {
-                            library.alert = String(localized: "《\(entry.title)》没拿下来：\(remoteErrorMessage(error))")
+                            library.alert = String(localized: "《\(entry.title)》下载失败：\(remoteErrorMessage(error))")
                         }
                     }
                 }

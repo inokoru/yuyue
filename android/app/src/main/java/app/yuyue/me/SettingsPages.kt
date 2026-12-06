@@ -637,7 +637,7 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
                                         DropdownMenu(menu, { menu = false }, containerColor = YY.c.card) {
                                             DropdownMenuItem({ Text(t("调整颜色")) }, { menu = false; editingPaper = custom })
                                             DropdownMenuItem({ Text(t("重命名")) }, { menu = false; renamingPaper = custom })
-                                            DropdownMenuItem({ Text(t("复制一张")) }, {
+                                            DropdownMenuItem({ Text(t("复制纸张")) }, {
                                                 menu = false
                                                 Papers.duplicate(custom)?.let { choosePaper(it) }
                                             })
@@ -696,7 +696,7 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
             }
             row {
                 YYRow(t("行距"), trailing = {
-                    YYSegments(spacings.mapIndexed { i, v -> v to listOf(t("紧"), t("适中"), t("松"))[i] }, s.lineHeight.takeIf { it in spacings },
+                    YYSegments(spacings.mapIndexed { i, v -> v to listOf(t("紧凑"), t("适中"), t("宽松"))[i] }, s.lineHeight.takeIf { it in spacings },
                         { v -> change { it.copy(lineHeight = v) } }, small = true)
                 })
             }
@@ -884,7 +884,7 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
             containerColor = YY.c.card,
             title = { Text(t("重命名"), color = YY.c.t1) },
             text = { OutlinedTextField(name, { name = it.take(20) }, singleLine = true) },
-            confirmButton = { TextButton({ Papers.rename(paper, name); renamingPaper = null }) { Text(t("好"), color = YY.tint.accent) } },
+            confirmButton = { TextButton({ Papers.rename(paper, name); renamingPaper = null }) { Text(t("确定"), color = YY.tint.accent) } },
             dismissButton = { TextButton({ renamingPaper = null }) { Text(t("取消"), color = YY.c.t2) } },
         )
     }
@@ -965,7 +965,7 @@ private fun NewPaperChoice(modifier: Modifier, onClick: () -> Unit) {
         modifier
             .settingsTile(false, YY.c.line, YY.tint.accent)
             .clickable(onClick = onClick)
-            .semantics { contentDescription = t("自己调一张纸") }
+            .semantics { contentDescription = t("自定义纸张") }
             .padding(start = YY.s(6), end = YY.s(6), top = YY.s(9), bottom = YY.s(7)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(YY.s(6)),
@@ -1155,7 +1155,7 @@ object SettingsLog {
             FONT -> fontName(Font.entries.firstOrNull { it.name == v })
             SIZE -> v
             WEIGHT -> when (v) { "300" -> t("细"); "500" -> t("中"); "600" -> t("偏粗"); "700" -> t("粗"); "" -> t("常规"); else -> v }
-            LINE_HEIGHT -> when (v) { "1.6" -> t("紧"); "2.2" -> t("松"); "" -> t("适中"); else -> v }
+            LINE_HEIGHT -> when (v) { "1.6" -> t("紧凑"); "2.2" -> t("宽松"); "" -> t("适中"); else -> v }
             BODY_WIDTH -> when (v) { "1.0" -> t("窄"); "0.0" -> t("宽"); else -> t("适中") }
             MODE -> if (v == LayoutMode.SCROLLED.name) t("上下滚动") else t("左右翻页")
             JUSTIFY, INDENT, COMPRESS -> if (v == "1") t("开") else t("关")
@@ -1406,7 +1406,7 @@ fun HistoryPage(push: (MePage) -> Unit) {
 
     fun doUndo(e: SettingsLog.Entry) {
         SettingsLog.undo(e)
-        feedback = System.currentTimeMillis() to t("已改回「%@」", e.from)
+        feedback = System.currentTimeMillis() to t("已撤销「%@」", e.from)
     }
 
     fun doRedo(e: SettingsLog.Entry) {
@@ -1446,7 +1446,7 @@ fun HistoryPage(push: (MePage) -> Unit) {
                 }
                 Text(t("还没有修改记录"), style = YY.font(12f, FontWeight.SemiBold), color = YY.c.t1)
                 Text(
-                    t("调整过的设置会记在这里，\n每一项都能随时改回去。"),
+                    t("调整过的设置会记录在这里，\n每一项都能随时撤销。"),
                     style = YY.font(10.5f),
                     color = YY.c.t3,
                     textAlign = TextAlign.Center,
@@ -1473,7 +1473,7 @@ fun HistoryPage(push: (MePage) -> Unit) {
                 ) {
                     Icon(Icons.undo, null, tint = if (canUndo) YY.c.t1 else YY.c.t3, modifier = Modifier.size(YY.s(11)))
                     Text(
-                        if (latestUndoable != null) t("改回「%@」", latestUndoable.title) else t("无可改回项"),
+                        if (latestUndoable != null) t("撤销「%@」", latestUndoable.title) else t("无可撤销项"),
                         style = YY.font(10.5f, FontWeight.Medium),
                         color = if (canUndo) YY.c.t1 else YY.c.t3,
                         maxLines = 1,
@@ -1577,8 +1577,8 @@ fun HistoryPage(push: (MePage) -> Unit) {
         DestructiveCard(t("清空记录")) { clearing = true }
         if (clearing) {
             ConfirmDialog(
-                t("清空最近改过？"),
-                t("只清掉这些记录，设置本身不变；清掉后就不能一条条改回了。"),
+                t("清空修改记录？"),
+                t("仅清空修改记录，当前设置不变；清空后无法逐条撤销。"),
                 t("清空"),
                 {
                     playJob?.cancel()
@@ -1751,7 +1751,7 @@ private fun HistoryRow(
                         horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
                     ) {
                         Icon(Icons.undo, null, tint = YY.c.t1, modifier = Modifier.size(YY.s(10)))
-                        Text(t("改回"), style = YY.font(10f, FontWeight.Medium), color = YY.c.t1, maxLines = 1)
+                        Text(t("撤销"), style = YY.font(10f, FontWeight.Medium), color = YY.c.t1, maxLines = 1)
                     }
                 }
             }

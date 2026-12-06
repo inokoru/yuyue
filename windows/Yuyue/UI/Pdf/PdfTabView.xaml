@@ -75,7 +75,7 @@
                         <Button x:Name="NightBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="夜间" Click="ToggleNight_Click" />
                         <Button x:Name="ListenBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="朗读这一页" Click="ToggleListen_Click" />
                         <Button x:Name="NotesPaneBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="笔记" Click="RightPaneBtn_Click" />
-                        <Button x:Name="DetachBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="撕出到独立窗口" Click="Detach_Click" />
+                        <Button x:Name="DetachBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="移至独立窗口" Click="Detach_Click" />
                     </StackPanel>
                 </Grid>
 

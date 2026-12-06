@@ -50,13 +50,13 @@ fun WatchedPage(library: Library) {
             t("放进这个文件夹的书，下次打开语阅时自动导入。可以是手机里的任何文件夹，比如“下载”或者网盘 App 同步下来的文件夹。"),
             style = YY.font(10.5f), color = YY.c.t2, modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = YY.s(10), bottom = YY.s(14)),
         )
-        YYGroup { row { YYRow(t("文件夹"), Icons.folder, watched.name ?: t("还没选")) } }
+        YYGroup { row { YYRow(t("文件夹"), Icons.folder, watched.name ?: t("未选择")) } }
         Spacer(Modifier.height(YY.s(14)))
-        YYButton(if (working) "…" else if (watched.name == null) t("选一个文件夹") else t("换一个文件夹"), ButtonKind.Main, ButtonSize.Large, wide = true, enabled = !working) { picker.launch(null) }
+        YYButton(if (working) "…" else if (watched.name == null) t("选择文件夹") else t("更换文件夹"), ButtonKind.Main, ButtonSize.Large, wide = true, enabled = !working) { picker.launch(null) }
         if (watched.name != null) {
             Spacer(Modifier.height(YY.s(6)))
-            YYButton(t("停止监听"), ButtonKind.Plain, ButtonSize.Large, wide = true) { watched.stop() }
+            YYButton(t("停止自动导入"), ButtonKind.Plain, ButtonSize.Large, wide = true) { watched.stop() }
         }
-        YYNote(t("从书架删掉的书不会再导入；文件改过以后会当成新的一本。"))
+        YYNote(t("从书架删除的书籍不会重复导入；若文件内容有更新，将作为新书导入。"))
     }
 }

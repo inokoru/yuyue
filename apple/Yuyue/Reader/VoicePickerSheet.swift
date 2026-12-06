@@ -116,7 +116,7 @@ struct VoiceCatalogSections: View {
                 switch recommended {
                 case .unsupported:
                     YYGroup {
-                        Text("这台设备带不动离线语音，可使用云端「在线自然语音（免 Key）」")
+                        Text("设备性能受限，暂不支持离线语音，可使用「在线自然语音（免 Key）」")
                             .font(YYUI.font(10.5))
                             .foregroundStyle(YYColor.t3)
                             .padding(.vertical, YYUI.s(10))
@@ -733,7 +733,7 @@ struct ReadyOfflineVoiceOrb: View {
                     }
                     if expanded {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("离线声音「\(voiceName)」好了")
+                            Text("离线声音「\(voiceName)」已就绪")
                                 .font(.yy(size: 12, weight: .semibold))
                                 .foregroundStyle(paper.ink)
                             Text("点此选择声音")

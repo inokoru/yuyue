@@ -318,13 +318,13 @@ enum CompanionError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notReady: String(localized: "书伴还没接上：在设置 · 书伴里添加一个服务商")
+        case .notReady: String(localized: "尚未配置书伴服务，请在「设置 · 书伴」中添加服务商")
         case .unavailable(let why): why
         case .badKey: String(localized: "Key 不对，去设置 · 书伴里重新填")
-        case .noCredit: String(localized: "账号余额不够了")
+        case .noCredit: String(localized: "账户余额不足，请检查服务商余额")
         case .budgetExceeded(let detail): String(localized: "已达到今日用量上限（\(detail)），已自动暂停。可在「设置 · 书伴」中调整。")
-        case .busy: String(localized: "问得太快了，等一会儿再问")
-        case .status(let code, let message): message.map { String(localized: "服务器回了 \(code)：\($0)") } ?? String(localized: "服务器回了 \(code)")
+        case .busy: String(localized: "请求过于频繁，请稍后再试")
+        case .status(let code, let message): message.map { String(localized: "服务器返回错误（\(code)）：\($0)") } ?? String(localized: "服务器返回错误（\(code)）")
         case .empty: String(localized: "没有回答，换个问法试试")
         case .noModel: String(localized: "未选择模型")
         case .toolsUnsupported(let detail): detail ?? String(localized: "当前模型不支持工具调用，已切换为纯文本方式")
@@ -1062,8 +1062,8 @@ enum Companion {
         switch error {
         case let e as CompanionError: e.errorDescription ?? String(localized: "出错了")
         case let e as URLError where e.code == .notConnectedToInternet: String(localized: "没有联网")
-        case let e as URLError where e.code == .timedOut: String(localized: "等太久没回答，再问一次")
-        case let e as URLError where e.code == .cannotFindHost || e.code == .cannotConnectToHost: String(localized: "连不上服务器，看看接口地址")
+        case let e as URLError where e.code == .timedOut: String(localized: "请求超时，请稍后重试")
+        case let e as URLError where e.code == .cannotFindHost || e.code == .cannotConnectToHost: String(localized: "无法连接服务器，请检查接口地址与网络")
         default: error.localizedDescription
         }
     }

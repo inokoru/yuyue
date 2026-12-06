@@ -328,7 +328,7 @@ struct QuickSearchPanel: View {
                         }
                     }
                     if !search.query.isEmpty && rows.count == 1 {
-                        Text("书里和笔记里都没找到。按 ⌘↩ 问书伴试试")
+                        Text("书籍和笔记中未找到相关内容，按 ⌘↩ 可向书伴提问")
                             .font(.yy(size: 12)).foregroundStyle(YYColor.t3)
                             .padding(.leading, 52).padding(.trailing, 10).padding(.vertical, 14)
                     }

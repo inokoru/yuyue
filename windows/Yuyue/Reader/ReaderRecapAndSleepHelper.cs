@@ -91,7 +91,7 @@ public static class ReaderRecapAndSleepHelper
 
         var goBtn = new Button
         {
-            Content = "回到那里",
+            Content = "回到上次位置",
             Height = 25,
             MinHeight = 25,
             Padding = new Thickness(11, 0, 11, 0),
@@ -107,7 +107,7 @@ public static class ReaderRecapAndSleepHelper
 
         var dismissBtn = new Button
         {
-            Content = "不用",
+            Content = "忽略",
             Height = 25,
             MinHeight = 25,
             Padding = new Thickness(9, 0, 9, 0),
@@ -189,7 +189,7 @@ public static class ReaderRecapAndSleepHelper
         }
         catch (CoreException.Unsupported)
         {
-            title = "这种文件打不开";
+            title = "暂不支持此文件格式";
             detail = "暂不支持该电子书的内部封装格式，建议转换为标准 EPUB 或 PDF 后重新导入。";
             return false;
         }
@@ -202,7 +202,7 @@ public static class ReaderRecapAndSleepHelper
         }
         catch (Exception ex)
         {
-            title = "这本书打不开";
+            title = "无法打开此书";
             detail = ex.Message;
             return false;
         }
@@ -225,7 +225,7 @@ public static class ReaderRecapAndSleepHelper
         var foot = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 6, 0, 0) };
         foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var stayBtn = YYChrome.MakeDialogButton(L10n.T("先放着"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, "secondary", height: 36, stretch: true);
+        var stayBtn = YYChrome.MakeDialogButton(L10n.T("暂不处理"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, "secondary", height: 36, stretch: true);
         var reimportBtn = YYChrome.MakeDialogButton(L10n.T("重新导入…"), () => { wantReimport = true; dlgRef?.Hide(); }, dark, library.Prefs.Tint, "warm", height: 36, stretch: true);
         Grid.SetColumn(stayBtn, 0);
         Grid.SetColumn(reimportBtn, 1);
@@ -272,7 +272,7 @@ public static class ReaderRecapAndSleepHelper
         }
         catch (Exception ex)
         {
-            await YYChrome.ShowNoticeAsync(xamlRoot, dark, L10n.T("导入没成功"), ex.Message, L10n.T("知道了"), library.Prefs.Tint);
+            await YYChrome.ShowNoticeAsync(xamlRoot, dark, L10n.T("导入失败"), ex.Message, L10n.T("知道了"), library.Prefs.Tint);
         }
     }
 
@@ -361,7 +361,7 @@ public static class ReaderRecapAndSleepHelper
         var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
         var stayBtn = new Button
         {
-            Content = "留在这里",
+            Content = "保持当前位置",
             Height = 28,
             MinHeight = 28,
             Padding = new Thickness(10, 0, 10, 0),
@@ -376,7 +376,7 @@ public static class ReaderRecapAndSleepHelper
 
         var jumpBtn = new Button
         {
-            Content = "跳过去",
+            Content = "跳转至最新进度",
             Height = 28,
             MinHeight = 28,
             Padding = new Thickness(14, 0, 14, 0),
@@ -418,7 +418,7 @@ public static class ReaderRecapAndSleepHelper
         var openSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         openSp.Children.Add(new TextBlock { Text = "⚠", FontSize = 11.5, Foreground = ThemeHelper.Brush(Windows.UI.Color.FromArgb(255, 217, 148, 38)) });
         openSp.Children.Add(new TextBlock { Text = doubt, FontSize = 11.5, FontWeight = FontWeights.Medium, Foreground = ThemeHelper.Brush(inkCol), MaxWidth = 260, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis });
-        openSp.Children.Add(new TextBlock { Text = L10n.T("去看看"), FontSize = 11.5, Foreground = ThemeHelper.Brush(subCol) });
+        openSp.Children.Add(new TextBlock { Text = L10n.T("查看详情"), FontSize = 11.5, Foreground = ThemeHelper.Brush(subCol) });
 
         var openBtn = new Button
         {

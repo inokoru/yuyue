@@ -22,7 +22,7 @@ struct NoteConflictsSheet: View {
             if let c = conflicts[safe: index] {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("两台设备上的这条笔记不一样").font(YYUI.font(17, .bold)).foregroundStyle(YYColor.t1)
+                        Text("此笔记在多台设备上有不同修改").font(YYUI.font(17, .bold)).foregroundStyle(YYColor.t1)
                         HStack(spacing: YYUI.s(6)) {
                             if let book = library.books.first(where: { $0.id == c.book }) {
                                 BookCover(book: book).frame(width: YYUI.s(12), height: YYUI.s(17))
@@ -41,17 +41,17 @@ struct NoteConflictsSheet: View {
                             side(c.newer.thisDevice ? c.older : c.newer, c.newer.thisDevice ? older : newer, newer: !c.newer.thisDevice, choice: c.newer.thisDevice ? .older : .newer)
                         }
                         .padding(.top, YYUI.s(18))
-                        YYNote(String(localized: "标了底色的是两份不一样的字。"))
+                        YYNote(String(localized: "高亮部分为两份内容的差异。"))
                     }
                     .padding(.horizontal, YYUI.s(18))
                     .padding(.bottom, YYUI.s(16))
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 VStack(spacing: YYUI.s(10)) {
-                    Text("你选之前，两份都留着，不会偷偷覆盖").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
+                    Text("在你确认前，两个版本都会保留，不会被覆盖").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
                     HStack(spacing: YYUI.s(10)) {
-                        Button("两份都留") { choose(.both) }.buttonStyle(YYButtonStyle(kind: .raised, size: .large, wide: true))
-                        Button("用较新的") { choose(.newer) }.buttonStyle(YYButtonStyle(kind: .main, size: .large, wide: true))
+                        Button("同时保留两个版本") { choose(.both) }.buttonStyle(YYButtonStyle(kind: .raised, size: .large, wide: true))
+                        Button("采用较新版本") { choose(.newer) }.buttonStyle(YYButtonStyle(kind: .main, size: .large, wide: true))
                     }
                 }
                 .padding(.horizontal, YYUI.s(16))
@@ -81,7 +81,7 @@ struct NoteConflictsSheet: View {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("关上")
+                .accessibilityLabel("关闭")
                 Spacer()
             }
         }
@@ -113,7 +113,7 @@ struct NoteConflictsSheet: View {
                     Text("\(Self.when(s.at)) 改的").font(YYUI.font(9.5).monospacedDigit()).foregroundStyle(YYColor.t3)
                 }
                 Spacer(minLength: 0)
-                Button("留这份") { choose(choice) }.buttonStyle(YYButtonStyle(kind: .plain, size: .small))
+                Button("保留此版本") { choose(choice) }.buttonStyle(YYButtonStyle(kind: .plain, size: .small))
             }
             Text(s.note == nil ? AttributedString(String(localized: "（没写想法）")) : text)
                 .font(.custom("Kaiti SC", size: YYUI.s(12.5)))
@@ -204,11 +204,11 @@ struct ConflictsBanner: View {
                             .frame(width: YYUI.s(28), height: YYUI.s(28))
                             .background(YYColor.warn.opacity(0.13), in: .circle)
                         VStack(alignment: .leading, spacing: YYUI.s(1)) {
-                            Text("\(conflicts.count) 处笔记两边不一样").font(YYUI.font(11.5, .semibold)).foregroundStyle(YYColor.t1)
+                            Text("发现 \(conflicts.count) 处笔记同步冲突").font(YYUI.font(11.5, .semibold)).foregroundStyle(YYColor.t1)
                             Text("两份都留着，等你来选").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
                         }
                         Spacer(minLength: 0)
-                        Text("去选").font(YYUI.font(10.5, .semibold)).foregroundStyle(YYColor.t1)
+                        Text("处理冲突").font(YYUI.font(10.5, .semibold)).foregroundStyle(YYColor.t1)
                             .padding(.horizontal, YYUI.s(10)).frame(height: YYUI.s(26))
                             .background(YYColor.inset, in: .capsule)
                     }

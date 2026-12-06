@@ -306,7 +306,7 @@ fun MarkText(
 @Composable
 fun NoteStamp(mark: Mark, text: String, size: Float = 11.5f) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        if (mark.heard) Icon(Icons.headphones, t("听书时划的"), tint = YY.c.t3, modifier = Modifier.size((size - 1.5f).dp))
+        if (mark.heard) Icon(Icons.headphones, t("听书时标注"), tint = YY.c.t3, modifier = Modifier.size((size - 1.5f).dp))
         Text(text, fontSize = size.sp, color = YY.c.t3, style = YY.tnum)
     }
 }

@@ -418,7 +418,7 @@ class BookCompanion(private val model: ReaderModel) {
         if ((config == null || !config.isReady) && customTransport == null) {
             val idx = turns.indexOfFirst { it.id == turnIdKey }
             if (idx >= 0) {
-                turns[idx] = turns[idx].copy(failed = t("书伴还没接上：在设置 · 书伴里添加一个服务商"))
+                turns[idx] = turns[idx].copy(failed = t("尚未配置书伴服务，请在「设置 · 书伴」中添加服务商"))
             }
             return
         }

@@ -107,16 +107,16 @@ final class MacMenuBar: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         if let active = podcastHub.activeIssue {
-            menu.addItem(.sectionHeader(title: podcastHub.isPlaying ? String(localized: "正在放") : String(localized: "暂停在")))
+            menu.addItem(.sectionHeader(title: podcastHub.isPlaying ? String(localized: "正在播放") : String(localized: "已暂停")))
             menu.addItem(NSMenuItem(title: active.title, action: nil, keyEquivalent: ""))
-            menu.addItem(action(podcastHub.isPlaying ? String(localized: "暂停") : String(localized: "接着放")) { [weak self] in
+            menu.addItem(action(podcastHub.isPlaying ? String(localized: "暂停") : String(localized: "继续播放")) { [weak self] in
                 self?.podcastHub.togglePlay()
             })
             menu.addItem(.separator())
         }
         let desk = podcastHub.deskIssues.filter { $0.id != podcastHub.activeIssueID }.prefix(5)
         if !desk.isEmpty {
-            menu.addItem(.sectionHeader(title: String(localized: "书桌待听")))
+            menu.addItem(.sectionHeader(title: String(localized: "收听台待听")))
             for issue in desk {
                 menu.addItem(action(issue.title) { [weak self] in self?.podcastHub.selectAndPlay(issue) })
             }

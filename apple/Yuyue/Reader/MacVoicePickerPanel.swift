@@ -28,7 +28,7 @@ struct MacVoicePickerPanel: View {
     var keepCurrentLabel: String? = nil
 
     struct Follow {
-        var title: String = String(localized: "跟旁白")
+        var title: String = String(localized: "跟随旁白")
         let narrator: (any Voice)?
         let detail: String
         let selected: Bool
@@ -311,7 +311,7 @@ struct MacVoicePickerPanel: View {
                 .padding(.horizontal, 4)
                 .padding(.vertical, 2)
         case (.recommended, .unsupported?):
-            Text("这台设备带不动离线语音，可使用在线自然语音（免 Key）")
+            Text("设备性能受限，暂不支持离线语音，可使用在线自然语音（免 Key）")
                 .font(.yy(size: 11))
                 .foregroundStyle(YYColor.t3)
                 .padding(.horizontal, 8)
@@ -495,7 +495,7 @@ struct MacVoicePickerPanel: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                Text("指着试听 · 点一下换")
+                Text("悬停试听 · 点击切换")
             }
         }
         .font(.yy(size: 11))

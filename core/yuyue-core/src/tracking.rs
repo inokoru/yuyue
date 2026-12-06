@@ -123,7 +123,7 @@ fn clean_line(text: &str, max: usize) -> String {
 fn clean_tag(tag: &str) -> Result<String> {
     let tag = clean_line(&tag.replace('/', " "), 20);
     if tag.is_empty() {
-        return Err(CoreError::Invalid { detail: crate::i18n::tr("标签要有字", "A tag needs a word") });
+        return Err(CoreError::Invalid { detail: crate::i18n::tr("请输入标签名称", "A tag needs a word") });
     }
     Ok(tag)
 }
@@ -140,7 +140,7 @@ impl YuyueCore {
     pub fn add_record_book(&self, title: String, authors: Vec<String>, status: ReadingStatus) -> Result<BookSummary> {
         let title = clean_line(&title, 200);
         if title.is_empty() {
-            return Err(CoreError::Invalid { detail: crate::i18n::tr("书要有名字", "A book needs a title") });
+            return Err(CoreError::Invalid { detail: crate::i18n::tr("请输入书名", "A book needs a title") });
         }
         let authors: Vec<String> = authors.iter().map(|a| clean_line(a, 100)).filter(|a| !a.is_empty()).collect();
         let id = record_id();

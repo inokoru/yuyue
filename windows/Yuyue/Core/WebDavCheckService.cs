@@ -55,10 +55,10 @@ public static class WebDavCheckService
         var sw = Stopwatch.StartNew();
         var steps = new WebDavCheckStep[4]
         {
-            new("能连上服务器", WebDavStepState.Untested, "没测…"),
-            new("证书有效", WebDavStepState.Untested, "没测…"),
-            new("账号和密码对", WebDavStepState.Untested, "没测…"),
-            new("文件夹能读写", WebDavStepState.Untested, "没测…"),
+            new("服务器连接", WebDavStepState.Untested, "待检测…"),
+            new("证书有效", WebDavStepState.Untested, "待检测…"),
+            new("账号验证", WebDavStepState.Untested, "待检测…"),
+            new("目录读写权限", WebDavStepState.Untested, "待检测…"),
         };
 
         void Emit() => onProgress?.Invoke((WebDavCheckStep[])steps.Clone());
@@ -68,10 +68,10 @@ public static class WebDavCheckService
         if (!Uri.TryCreate(url, UriKind.Absolute, out var baseUri) ||
             (baseUri.Scheme != "https" && baseUri.Scheme != "http"))
         {
-            steps[0] = new("能连上服务器", WebDavStepState.Bad, "地址格式不正确", "请填写完整的 https:// 或 http:// WebDAV 服务器地址。");
-            steps[1] = steps[1] with { Detail = "没测，要先连上" };
-            steps[2] = steps[2] with { Detail = "没测，要先连上" };
-            steps[3] = steps[3] with { Detail = "没测，要先连上" };
+            steps[0] = new("服务器连接", WebDavStepState.Bad, "地址格式不正确", "请填写完整的 https:// 或 http:// WebDAV 服务器地址。");
+            steps[1] = steps[1] with { Detail = "跳过（需先连接服务器）" };
+            steps[2] = steps[2] with { Detail = "跳过（需先连接服务器）" };
+            steps[3] = steps[3] with { Detail = "跳过（需先连接服务器）" };
             Emit();
             return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
         }
@@ -99,7 +99,7 @@ public static class WebDavCheckService
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Yuyue/0.1");
 
             // Step 1 & 2: OPTIONS + TLS Certificate
-            steps[0] = new("能连上服务器", WebDavStepState.Running, "正在连接…");
+            steps[0] = new("服务器连接", WebDavStepState.Running, "正在连接…");
             Emit();
 
             var stepSw = Stopwatch.StartNew();
@@ -107,50 +107,50 @@ public static class WebDavCheckService
             {
                 using var optReq = new HttpRequestMessage(HttpMethod.Options, baseUri);
                 using var optResp = await client.SendAsync(optReq, ct);
-                steps[0] = new("能连上服务器", WebDavStepState.Ok, $"{Math.Max(1, stepSw.ElapsedMilliseconds)} ms");
+                steps[0] = new("服务器连接", WebDavStepState.Ok, $"{Math.Max(1, stepSw.ElapsedMilliseconds)} ms");
                 Emit();
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                steps[0] = new("能连上服务器", WebDavStepState.Untested, "已取消");
+                steps[0] = new("服务器连接", WebDavStepState.Untested, "已取消");
                 Emit();
                 throw;
             }
             catch (HttpRequestException) when (sslErrors != System.Net.Security.SslPolicyErrors.None)
             {
-                steps[0] = new("能连上服务器", WebDavStepState.Ok, $"{Math.Max(1, stepSw.ElapsedMilliseconds)} ms");
+                steps[0] = new("服务器连接", WebDavStepState.Ok, $"{Math.Max(1, stepSw.ElapsedMilliseconds)} ms");
                 steps[1] = new(
                     "证书有效",
                     WebDavStepState.Bad,
                     "证书不受信任",
                     "服务器的 HTTPS 证书过期或为自签名证书；建议使用 Let's Encrypt 等受系统信任的证书。");
-                steps[2] = steps[2] with { Detail = "没测，要先连上" };
-                steps[3] = steps[3] with { Detail = "没测，要先连上" };
+                steps[2] = steps[2] with { Detail = "跳过（需先连接服务器）" };
+                steps[3] = steps[3] with { Detail = "跳过（需先连接服务器）" };
                 Emit();
                 return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
             }
             catch (TaskCanceledException)
             {
-                steps[0] = new("能连上服务器", WebDavStepState.Bad, "连接超时", "15 秒内没有收到响应，请检查服务器地址、端口或网络连接。");
-                steps[1] = steps[1] with { Detail = "没测，要先连上" };
-                steps[2] = steps[2] with { Detail = "没测，要先连上" };
-                steps[3] = steps[3] with { Detail = "没测，要先连上" };
+                steps[0] = new("服务器连接", WebDavStepState.Bad, "连接超时", "15 秒内没有收到响应，请检查服务器地址、端口或网络连接。");
+                steps[1] = steps[1] with { Detail = "跳过（需先连接服务器）" };
+                steps[2] = steps[2] with { Detail = "跳过（需先连接服务器）" };
+                steps[3] = steps[3] with { Detail = "跳过（需先连接服务器）" };
                 Emit();
                 return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
             }
             catch (Exception ex)
             {
-                steps[0] = new("能连上服务器", WebDavStepState.Bad, "无法连接", $"未能连上 {baseUri.Host}：{ex.Message}");
-                steps[1] = steps[1] with { Detail = "没测，要先连上" };
-                steps[2] = steps[2] with { Detail = "没测，要先连上" };
-                steps[3] = steps[3] with { Detail = "没测，要先连上" };
+                steps[0] = new("服务器连接", WebDavStepState.Bad, "无法连接", $"无法连接 {baseUri.Host}：{ex.Message}");
+                steps[1] = steps[1] with { Detail = "跳过（需先连接服务器）" };
+                steps[2] = steps[2] with { Detail = "跳过（需先连接服务器）" };
+                steps[3] = steps[3] with { Detail = "跳过（需先连接服务器）" };
                 Emit();
                 return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
             }
 
             if (baseUri.Scheme == "http")
             {
-                steps[1] = new("证书有效", WebDavStepState.Warn, "没有加密 · http，密码明着传");
+                steps[1] = new("证书有效", WebDavStepState.Warn, "未加密（HTTP 明文传输，存在安全风险）");
             }
             else
             {
@@ -159,7 +159,7 @@ public static class WebDavCheckService
                     : "已验证";
                 steps[1] = new("证书有效", WebDavStepState.Ok, expiry);
             }
-            steps[2] = new("账号和密码对", WebDavStepState.Running, "正在验证…");
+            steps[2] = new("账号验证", WebDavStepState.Running, "正在验证…");
             Emit();
 
             // Prepare Basic Auth
@@ -178,7 +178,7 @@ public static class WebDavCheckService
                 {
                     bool jgy = baseUri.Host.Contains("jianguoyun", StringComparison.OrdinalIgnoreCase);
                     steps[2] = new(
-                        "账号和密码对",
+                        "账号验证",
                         WebDavStepState.Bad,
                         $"认证被拒绝 ({code})",
                         jgy
@@ -186,50 +186,50 @@ public static class WebDavCheckService
                             : "请检查用户名与密码；若开启了两步验证，请生成专用「应用密码」。",
                         jgy ? "打开坚果云安全设置 ↗" : null,
                         jgy ? "https://www.jianguoyun.com/d/account#safe" : null);
-                    steps[3] = steps[3] with { Detail = "没测，要先登录" };
+                    steps[3] = steps[3] with { Detail = "跳过（需先验证账号）" };
                     Emit();
                     return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
                 }
                 if (code is 404 or 405)
                 {
                     steps[2] = new(
-                        "账号和密码对",
+                        "账号验证",
                         WebDavStepState.Bad,
                         $"路径不是 WebDAV 入口 ({code})",
                         "请确认地址末尾包含正确的 WebDAV 根路径（如坚果云为 /dav/，Nextcloud 为 /remote.php/dav/files/用户名/）。");
-                    steps[3] = steps[3] with { Detail = "没测，要先登录" };
+                    steps[3] = steps[3] with { Detail = "跳过（需先验证账号）" };
                     Emit();
                     return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
                 }
                 if (code >= 400)
                 {
-                    steps[2] = new("账号和密码对", WebDavStepState.Bad, $"服务器返回 HTTP {code}", "请检查服务器 WebDAV 服务是否正常运行。");
-                    steps[3] = steps[3] with { Detail = "没测，要先登录" };
+                    steps[2] = new("账号验证", WebDavStepState.Bad, $"服务器返回 HTTP {code}", "请检查服务器 WebDAV 服务是否正常运行。");
+                    steps[3] = steps[3] with { Detail = "跳过（需先验证账号）" };
                     Emit();
                     return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
                 }
 
-                steps[2] = new("账号和密码对", WebDavStepState.Ok, "已通过");
-                steps[3] = new("文件夹能读写", WebDavStepState.Running, "正在测试读写…");
+                steps[2] = new("账号验证", WebDavStepState.Ok, "已通过");
+                steps[3] = new("目录读写权限", WebDavStepState.Running, "正在测试读写…");
                 Emit();
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                steps[2] = new("账号和密码对", WebDavStepState.Untested, "已取消");
+                steps[2] = new("账号验证", WebDavStepState.Untested, "已取消");
                 Emit();
                 throw;
             }
             catch (TaskCanceledException)
             {
-                steps[2] = new("账号和密码对", WebDavStepState.Bad, "验证超时", "服务器在验证账号时响应超时，请稍后再试。");
-                steps[3] = steps[3] with { Detail = "没测，要先登录" };
+                steps[2] = new("账号验证", WebDavStepState.Bad, "验证超时", "服务器在验证账号时响应超时，请稍后再试。");
+                steps[3] = steps[3] with { Detail = "跳过（需先验证账号）" };
                 Emit();
                 return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
             }
             catch (Exception ex)
             {
-                steps[2] = new("账号和密码对", WebDavStepState.Bad, "校验出错", ex.Message);
-                steps[3] = steps[3] with { Detail = "没测，要先登录" };
+                steps[2] = new("账号验证", WebDavStepState.Bad, "校验出错", ex.Message);
+                steps[3] = steps[3] with { Detail = "跳过（需先验证账号）" };
                 Emit();
                 return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
             }
@@ -255,19 +255,19 @@ public static class WebDavCheckService
                     int mkCode = (int)mkResp.StatusCode;
                     if (mkCode == 507)
                     {
-                        steps[3] = new("文件夹能读写", WebDavStepState.Bad, "网盘满了 (507)", "云盘剩余空间不足，请清理后再开启同步。");
+                        steps[3] = new("目录读写权限", WebDavStepState.Bad, "网盘空间不足 (507)", "云盘剩余空间不足，请清理后再开启同步。");
                         Emit();
                         return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
                     }
                     if (mkCode == 409)
                     {
-                        steps[3] = new("文件夹能读写", WebDavStepState.Bad, "上级路径不存在 (409)", $"无法创建目录「/{folderName}/」，请检查文件夹层级。");
+                        steps[3] = new("目录读写权限", WebDavStepState.Bad, "上级路径不存在 (409)", $"无法创建目录「/{folderName}/」，请检查文件夹层级。");
                         Emit();
                         return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
                     }
                     if (mkCode >= 500)
                     {
-                        steps[3] = new("文件夹能读写", WebDavStepState.Bad, $"服务器异常 ({mkCode})", "WebDAV 服务器返回 5xx 错误，请稍后重试。");
+                        steps[3] = new("目录读写权限", WebDavStepState.Bad, $"服务器异常 ({mkCode})", "WebDAV 服务器返回 5xx 错误，请稍后重试。");
                         Emit();
                         return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
                     }
@@ -281,13 +281,13 @@ public static class WebDavCheckService
                     int pCode = (int)putResp.StatusCode;
                     if (pCode == 507)
                     {
-                        steps[3] = new("文件夹能读写", WebDavStepState.Bad, "网盘满了 (507)", "云盘剩余空间不足，请清理后再试。");
+                        steps[3] = new("目录读写权限", WebDavStepState.Bad, "网盘空间不足 (507)", "云盘剩余空间不足，请清理后再试。");
                         Emit();
                         return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
                     }
                     if (pCode < 200 || pCode >= 300)
                     {
-                        steps[3] = new("文件夹能读写", WebDavStepState.Bad, $"无法写入 ({pCode})", $"账号对「/{folderName}/」没有写入权限，请在网盘后台开启读写权限或先手动创建该目录。");
+                        steps[3] = new("目录读写权限", WebDavStepState.Bad, $"无法写入 ({pCode})", $"账号对「/{folderName}/」没有写入权限，请在网盘后台开启读写权限或先手动创建该目录。");
                         Emit();
                         return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
                     }
@@ -299,25 +299,25 @@ public static class WebDavCheckService
                     using var _ = await client.SendAsync(delReq, ct);
                 }
 
-                steps[3] = new("文件夹能读写", WebDavStepState.Ok, $"/{folderName}/ 可正常读写");
+                steps[3] = new("目录读写权限", WebDavStepState.Ok, $"/{folderName}/ 可正常读写");
                 Emit();
                 return new WebDavCheckReport(true, sw.Elapsed.TotalSeconds, steps);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                steps[3] = new("文件夹能读写", WebDavStepState.Untested, "已取消");
+                steps[3] = new("目录读写权限", WebDavStepState.Untested, "已取消");
                 Emit();
                 throw;
             }
             catch (TaskCanceledException)
             {
-                steps[3] = new("文件夹能读写", WebDavStepState.Bad, "读写测试超时", "写入探测文件超时，请检查网络连接或服务器负载。");
+                steps[3] = new("目录读写权限", WebDavStepState.Bad, "读写测试超时", "写入探测文件超时，请检查网络连接或服务器负载。");
                 Emit();
                 return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
             }
             catch (Exception ex)
             {
-                steps[3] = new("文件夹能读写", WebDavStepState.Bad, "读写测试失败", ex.Message);
+                steps[3] = new("目录读写权限", WebDavStepState.Bad, "读写测试失败", ex.Message);
                 Emit();
                 return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
             }
@@ -336,10 +336,10 @@ public static class WebDavCheckService
         var sw = Stopwatch.StartNew();
         var steps = new WebDavCheckStep[4]
         {
-            new("能连上接入点", WebDavStepState.Untested, "没测…"),
-            new("证书有效", WebDavStepState.Untested, "没测…"),
-            new("凭证和存储桶有效", WebDavStepState.Untested, "没测…"),
-            new("目录能读写", WebDavStepState.Untested, "没测…"),
+            new("接入点连接", WebDavStepState.Untested, "待检测…"),
+            new("证书有效", WebDavStepState.Untested, "待检测…"),
+            new("凭证和存储桶有效", WebDavStepState.Untested, "待检测…"),
+            new("目录读写权限", WebDavStepState.Untested, "待检测…"),
         };
 
         void Emit() => onProgress?.Invoke((WebDavCheckStep[])steps.Clone());
@@ -351,10 +351,10 @@ public static class WebDavCheckService
         }
         catch (Exception ex)
         {
-            steps[0] = new("能连上接入点", WebDavStepState.Bad, "配置格式有误", $"请检查接入点地址（需以 https:// 或 http:// 开头）和存储桶名：{ex.Message}");
-            steps[1] = steps[1] with { Detail = "没测，要先连上" };
-            steps[2] = steps[2] with { Detail = "没测，要先连上" };
-            steps[3] = steps[3] with { Detail = "没测，要先连上" };
+            steps[0] = new("接入点连接", WebDavStepState.Bad, "配置格式有误", $"请检查接入点地址（需以 https:// 或 http:// 开头）和存储桶名：{ex.Message}");
+            steps[1] = steps[1] with { Detail = "跳过（需先连接服务器）" };
+            steps[2] = steps[2] with { Detail = "跳过（需先连接服务器）" };
+            steps[3] = steps[3] with { Detail = "跳过（需先连接服务器）" };
             Emit();
             return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
         }
@@ -384,7 +384,7 @@ public static class WebDavCheckService
             using var client = new HttpClient(handler) { Timeout = System.TimeSpan.FromSeconds(20) };
 
             // Step 1 & 2: HEAD reachability + TLS certificate
-            steps[0] = new("能连上接入点", WebDavStepState.Running, "正在连接…");
+            steps[0] = new("接入点连接", WebDavStepState.Running, "正在连接…");
             Emit();
 
             var stepSw = Stopwatch.StartNew();
@@ -393,39 +393,39 @@ public static class WebDavCheckService
                 using var headReq = new HttpRequestMessage(HttpMethod.Head, probeUri);
                 headReq.Headers.TryAddWithoutValidation("User-Agent", resolved.UserAgent);
                 using var headResp = await client.SendAsync(headReq, ct);
-                steps[0] = new("能连上接入点", WebDavStepState.Ok, $"{Math.Max(1, stepSw.ElapsedMilliseconds)} ms");
+                steps[0] = new("接入点连接", WebDavStepState.Ok, $"{Math.Max(1, stepSw.ElapsedMilliseconds)} ms");
                 Emit();
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                steps[0] = new("能连上接入点", WebDavStepState.Untested, "已取消");
+                steps[0] = new("接入点连接", WebDavStepState.Untested, "已取消");
                 Emit();
                 throw;
             }
             catch (HttpRequestException) when (sslErrors != System.Net.Security.SslPolicyErrors.None)
             {
-                steps[0] = new("能连上接入点", WebDavStepState.Ok, $"{Math.Max(1, stepSw.ElapsedMilliseconds)} ms");
+                steps[0] = new("接入点连接", WebDavStepState.Ok, $"{Math.Max(1, stepSw.ElapsedMilliseconds)} ms");
                 steps[1] = new("证书有效", WebDavStepState.Bad, "证书不受信任", "服务器的 HTTPS 证书过期或为自签名证书；建议使用受系统信任的证书，或局域网改用 http:// 地址。");
-                steps[2] = steps[2] with { Detail = "没测，要先连上" };
-                steps[3] = steps[3] with { Detail = "没测，要先连上" };
+                steps[2] = steps[2] with { Detail = "跳过（需先连接服务器）" };
+                steps[3] = steps[3] with { Detail = "跳过（需先连接服务器）" };
                 Emit();
                 return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
             }
             catch (TaskCanceledException)
             {
-                steps[0] = new("能连上接入点", WebDavStepState.Bad, "连接超时", "15 秒内没有收到响应，请检查接入点地址、端口或网络连接。");
-                steps[1] = steps[1] with { Detail = "没测，要先连上" };
-                steps[2] = steps[2] with { Detail = "没测，要先连上" };
-                steps[3] = steps[3] with { Detail = "没测，要先连上" };
+                steps[0] = new("接入点连接", WebDavStepState.Bad, "连接超时", "15 秒内没有收到响应，请检查接入点地址、端口或网络连接。");
+                steps[1] = steps[1] with { Detail = "跳过（需先连接服务器）" };
+                steps[2] = steps[2] with { Detail = "跳过（需先连接服务器）" };
+                steps[3] = steps[3] with { Detail = "跳过（需先连接服务器）" };
                 Emit();
                 return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
             }
             catch (Exception ex)
             {
-                steps[0] = new("能连上接入点", WebDavStepState.Bad, "无法连接", $"未能连上 {resolved.Host}：{ex.Message}");
-                steps[1] = steps[1] with { Detail = "没测，要先连上" };
-                steps[2] = steps[2] with { Detail = "没测，要先连上" };
-                steps[3] = steps[3] with { Detail = "没测，要先连上" };
+                steps[0] = new("接入点连接", WebDavStepState.Bad, "无法连接", $"无法连接 {resolved.Host}：{ex.Message}");
+                steps[1] = steps[1] with { Detail = "跳过（需先连接服务器）" };
+                steps[2] = steps[2] with { Detail = "跳过（需先连接服务器）" };
+                steps[3] = steps[3] with { Detail = "跳过（需先连接服务器）" };
                 Emit();
                 return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
             }
@@ -458,13 +458,13 @@ public static class WebDavCheckService
                         WebDavStepState.Bad,
                         s3Err?.Code ?? $"HTTP {code}",
                         SyncService.FormatS3Error(code, s3Err?.Code, s3Err?.Message));
-                    steps[3] = steps[3] with { Detail = "没测，要先通过校验" };
+                    steps[3] = steps[3] with { Detail = "跳过（需先通过校验）" };
                     Emit();
                     return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
                 }
 
                 steps[2] = new("凭证和存储桶有效", WebDavStepState.Ok, $"{config.Bucket} · {resolved.Region}");
-                steps[3] = new("目录能读写", WebDavStepState.Running, "正在测试读写…");
+                steps[3] = new("目录读写权限", WebDavStepState.Running, "正在测试读写…");
                 Emit();
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -476,7 +476,7 @@ public static class WebDavCheckService
             catch (Exception ex)
             {
                 steps[2] = new("凭证和存储桶有效", WebDavStepState.Bad, "校验出错", ex.Message);
-                steps[3] = steps[3] with { Detail = "没测，要先通过校验" };
+                steps[3] = steps[3] with { Detail = "跳过（需先通过校验）" };
                 Emit();
                 return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
             }
@@ -498,7 +498,7 @@ public static class WebDavCheckService
                     string errBody = await putResp.Content.ReadAsStringAsync(ct);
                     var s3Err = YuyueCoreMethods.S3ParseError(errBody);
                     steps[3] = new(
-                        "目录能读写",
+                        "目录读写权限",
                         WebDavStepState.Bad,
                         s3Err?.Code ?? $"无法写入 ({code})",
                         "密钥缺少 PutObject 写入权限，请在云存储控制台开启读写权限。");
@@ -515,19 +515,19 @@ public static class WebDavCheckService
                 catch { }
 
                 string pathLabel = string.IsNullOrEmpty(resolved.Prefix) ? $"/{config.Bucket}" : $"/{config.Bucket}/{resolved.Prefix}";
-                steps[3] = new("目录能读写", WebDavStepState.Ok, $"{pathLabel} 可正常读写");
+                steps[3] = new("目录读写权限", WebDavStepState.Ok, $"{pathLabel} 可正常读写");
                 Emit();
                 return new WebDavCheckReport(true, sw.Elapsed.TotalSeconds, steps);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                steps[3] = new("目录能读写", WebDavStepState.Untested, "已取消");
+                steps[3] = new("目录读写权限", WebDavStepState.Untested, "已取消");
                 Emit();
                 throw;
             }
             catch (Exception ex)
             {
-                steps[3] = new("目录能读写", WebDavStepState.Bad, "读写测试失败", ex.Message);
+                steps[3] = new("目录读写权限", WebDavStepState.Bad, "读写测试失败", ex.Message);
                 Emit();
                 return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
             }

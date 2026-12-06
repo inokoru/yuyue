@@ -106,7 +106,7 @@ fun AudiobookImportSheet(library: Library, pending: Library.PendingRecording) {
             }
             Spacer(Modifier.height(12.dp))
             YYGroup {
-                row { YYField(t("书名"), 44f) { Field(title, t("留空就用文件里的")) { title = it } } }
+                row { YYField(t("书名"), 44f) { Field(title, t("留空则使用文件自带信息")) { title = it } } }
                 row { YYField(t("作者"), 44f) { Field(author, t("几位作者用顿号隔开")) { author = it } } }
             }
             if (audio.marks.isNotEmpty()) {
@@ -121,7 +121,7 @@ fun AudiobookImportSheet(library: Library, pending: Library.PendingRecording) {
                         FileLine(i, n, AudiobookPlayer.clock(audio.files[i].seconds), if (names.size > 1) ({ by: Int -> move(i, by) }) else null)
                     }
                 }
-                if (names.size > 1) YYNote(t("“第 2 集”排在“第 10 集”前面。顺序不对，点箭头挪一挪。"))
+                if (names.size > 1) YYNote(t("“第 2 集”已排在“第 10 集”前面；若顺序不对，可点击箭头调整。"))
             }
         }
     }

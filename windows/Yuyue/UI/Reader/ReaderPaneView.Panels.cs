@@ -1831,7 +1831,7 @@ public sealed partial class ReaderPaneView
                             UseSystemFocusVisuals = true,
                         };
                         AutomationProperties.SetName(quote, captured.Text);
-                        AutomationProperties.SetHelpText(quote, L10n.T("回到书里这一页"));
+                        AutomationProperties.SetHelpText(quote, L10n.T("跳转至原书页面"));
                         quote.Click += (_, _) =>
                         {
                             if (IsNotesPaneCtrlOrShiftPressed(out bool shift))
@@ -3026,7 +3026,7 @@ public sealed partial class ReaderPaneView
                             var dp = new DataPackage();
                             dp.SetText(StripCompanionMarkdownForNote(msgCap.Text));
                             Clipboard.SetContent(dp);
-                            ShowReaderAlert("复制好了");
+                            ShowReaderAlert("已复制");
                         }
                         catch { }
                     };
@@ -3104,7 +3104,7 @@ public sealed partial class ReaderPaneView
                             if (ctx.ExcerptCount > 0) detailParts.Add(L10n.T($"原文 {ctx.ExcerptCount} 段 / {ctx.ExcerptChars} 字"));
                             if (ctx.QuoteChars > 0) detailParts.Add(L10n.T($"选文 {ctx.QuoteChars} 字"));
                             if (ctx.HistoryTurns > 0) detailParts.Add(L10n.T($"对话历史 {ctx.HistoryTurns} 轮"));
-                            if (ctx.HasGlobalPrompt) detailParts.Add(L10n.T("已附全局 Prompt"));
+                            if (ctx.HasGlobalPrompt) detailParts.Add(L10n.T("已附全局提示词"));
                             if (ctx.CachedTokens > 0) detailParts.Add(L10n.T($"提示词缓存命中 {CompanionUsageLedger.FormatCount(ctx.CachedTokens)}"));
 
                             var detailStack = new StackPanel { Spacing = 5 };
@@ -6311,10 +6311,10 @@ public sealed partial class ReaderPaneView
             if (RootGrid.XamlRoot is { } xr)
                 await VoiceCloneAndDramaDialogs.ShowUnsureSpeakerReviewAsync(xr, _library, _bookId, _currentSection, RefreshCastAndAudio);
         }));
-        stack.Children.Add(MakeCastAction("people", "是谁说的", "搜索并查看全书已识别的所有人物", false, async () =>
+        stack.Children.Add(MakeCastAction("people", "角色台词", "搜索并查看全书已识别的所有人物", false, async () =>
         {
             if (RootGrid.XamlRoot is { } xr)
-                await VoiceCloneAndDramaDialogs.ShowPeoplePickerDialogAsync(xr, _library, _bookId, _currentSection, "是谁说的");
+                await VoiceCloneAndDramaDialogs.ShowPeoplePickerDialogAsync(xr, _library, _bookId, _currentSection, "角色台词");
         }));
         stack.Children.Add(MakeCastAction("mic", "克隆一个声音", "录 10 秒自己的声音 · 不联网、不花钱", false, async () =>
         {
@@ -6414,7 +6414,7 @@ public sealed partial class ReaderPaneView
         string CleanVoiceName(string? rawId)
         {
             string? norm = DramaSynthService.NormalizeVoiceId(rawId);
-            if (string.IsNullOrEmpty(norm)) return L10n.T("跟旁白");
+            if (string.IsNullOrEmpty(norm)) return L10n.T("跟随旁白");
             var hit = snap.allVoices.FirstOrDefault(v => v.Id == norm || v.Id == "sys:" + norm);
             if (hit is not null)
                 return hit.Label.Replace("✦ ", "").Replace("☁ ", "").Split('（')[0].Trim();
@@ -6443,15 +6443,15 @@ public sealed partial class ReaderPaneView
 
             int missing = Math.Max(0, snap.secLines - snap.secKnown);
             string mainLine = running
-                ? L10n.T("正在认全书…")
-                : (!string.IsNullOrWhiteSpace(lastErr) ? L10n.T("停下了") : L10n.T($"本章台词 · {snap.secKnown} / {snap.secLines}"));
+                ? L10n.T("正在识别全书角色…")
+                : (!string.IsNullOrWhiteSpace(lastErr) ? L10n.T("已暂停") : L10n.T($"本章台词 · {snap.secKnown} / {snap.secLines}"));
             string subLine = running && snap.prog is { } pr
                 ? L10n.T($"第 {pr.SectionsDone} / {Math.Max(1u, pr.Sections)} 章")
                 : (!string.IsNullOrWhiteSpace(lastErr)
                     ? lastErr!
                     : (snap.unsureLines.Length > 0
                         ? L10n.T($"截至当前共有 {snap.unsureLines.Length} 句待确认")
-                        : (missing > 0 ? L10n.T($"余 {missing} 句未写明说话人") : L10n.T("读到这里的台词都认好了"))));
+                        : (missing > 0 ? L10n.T($"余 {missing} 句未写明说话人") : L10n.T("当前进度内的台词已全部识别"))));
 
             var meta = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
             meta.Children.Add(new TextBlock { Text = mainLine, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
@@ -6467,7 +6467,7 @@ public sealed partial class ReaderPaneView
                 Padding = new Thickness(10, 0, 10, 0),
                 FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center,
-                Content = L10n.T(running ? "暂停" : (_library.Companion.IsConfigured ? "开始认全书" : "去设置")),
+                Content = L10n.T(running ? "暂停" : (_library.Companion.IsConfigured ? "识别全书角色" : "去设置")),
             };
             workerBtn.Click += (_, _) =>
             {
@@ -6527,7 +6527,7 @@ public sealed partial class ReaderPaneView
                 TextWrapping = TextWrapping.Wrap,
             });
             var acts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-            var mergeBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentAccentButtonStyle"], Height = 24, MinHeight = 24, Padding = new Thickness(8, 0, 8, 0), FontSize = 10.5, Content = L10n.T("合成一个") };
+            var mergeBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentAccentButtonStyle"], Height = 24, MinHeight = 24, Padding = new Thickness(8, 0, 8, 0), FontSize = 10.5, Content = L10n.T("合并为同一角色") };
             mergeBtn.Click += (_, _) => { try { _library.Core.DramaEditCast(_bookId, new CastEdit.Merge(sg.A, sg.B)); } catch { } refreshCastAndAudio(); };
             var noBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Height = 24, MinHeight = 24, Padding = new Thickness(8, 0, 8, 0), FontSize = 10.5, Content = L10n.T("不是") };
             noBtn.Click += (_, _) => { try { _library.Core.DramaEditCast(_bookId, new CastEdit.NotSame(sg.A, sg.B)); } catch { } refreshCastAndAudio(); };
@@ -6560,8 +6560,8 @@ public sealed partial class ReaderPaneView
                 string badgeLabel = hasCustom
                     ? CleanVoiceName(customRole!.Voice!.Voice)
                     : (_dramaModeOn && autoMap.TryGetValue(member.Name, out var ai)
-                        ? (ai.IsFallback ? L10n.T("自动 · 跟旁白") : $"{CleanVoiceName(ai.Voice)} · {L10n.T("自动")}")
-                        : L10n.T("跟旁白"));
+                        ? (ai.IsFallback ? L10n.T("自动 · 跟随旁白") : $"{CleanVoiceName(ai.Voice)} · {L10n.T("自动")}")
+                        : L10n.T("跟随旁白"));
 
                 var parts = new List<string>();
                 if (member.Aliases is { Length: > 0 }) parts.Add(string.Join("、", member.Aliases.Take(2)));
@@ -6602,7 +6602,7 @@ public sealed partial class ReaderPaneView
 
                 string roleName = member.Name;
                 var ctx = new MenuFlyout();
-                var mergeMi = new MenuFlyoutItem { Text = L10n.T("合并到别人…") };
+                var mergeMi = new MenuFlyoutItem { Text = L10n.T("合并到其他角色…") };
                 mergeMi.Click += async (_, _) =>
                 {
                     if (RootGrid.XamlRoot is not { } xr) return;
@@ -6768,7 +6768,7 @@ public sealed partial class ReaderPaneView
                     DispatcherQueue.TryEnqueue(() => { if (!_disposed) exportBtn.Content = L10n.T($"正在导出（{cur}/{tot}）…"); }));
                 if (_disposed) return;
                 exportBtn.IsEnabled = true;
-                ShowReaderAlert(ok ? "导出好了" : "当前还没有可导出的章节，请先开启广播剧模式或预合成");
+                ShowReaderAlert(ok ? "导出成功" : "当前还没有可导出的章节，请先开启广播剧模式或预合成");
                 if (_rightPaneOpen && _rightPaneTab == "cast") RenderRightPane();
             };
             studioStack.Children.Add(exportBtn);

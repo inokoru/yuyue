@@ -324,7 +324,7 @@ fun PodcastReaderScreen(
                     ) {
                         listenOnly = !listenOnly
                         peekedSentenceID = null
-                        showToast(if (listenOnly) t("已开启盲听 · 轻点任意句子可偷看") else t("已退出盲听"))
+                        showToast(if (listenOnly) t("已开启盲听模式 · 轻点任意句子可查看原文") else t("已退出盲听"))
                     }
 
                     PodcastPaperPill(

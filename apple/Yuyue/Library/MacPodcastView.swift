@@ -507,17 +507,17 @@ struct MacPodcastView: View {
             let studioShown = studioRest.isEmpty && !studioAll.isEmpty ? [] : studioRest
             if studioAll.isEmpty || !studioShown.isEmpty {
                 let studioMeta: String = if studioAll.isEmpty {
-                    String(localized: "由你的书架酿制")
+                    String(localized: "由你的书架生成")
                 } else if studioShown.count < studioAll.count {
-                    String(localized: "其余 \(studioShown.count) 期 · 由你的书架酿制")
+                    String(localized: "其余 \(studioShown.count) 期 · 由你的书架生成")
                 } else {
-                    String(localized: "\(studioShown.count) 期 · 由你的书架酿制")
+                    String(localized: "\(studioShown.count) 期 · 由你的书架生成")
                 }
                 sections.append(GroupSection(
                     id: "studio",
                     title: String(localized: "书房电台"),
                     meta: studioMeta,
-                    actionTitle: String(localized: "+ 酿一期"),
+                    actionTitle: String(localized: "+ 生成一期"),
                     actionAccent: true,
                     action: { studioSheet = StudioLaunch(kind: .weeklyDigest) },
                     isNowPlayingGroup: false,
@@ -560,9 +560,9 @@ struct MacPodcastView: View {
                 id: "studio",
                 title: String(localized: "书房电台"),
                 meta: studioAll.isEmpty
-                    ? String(localized: "由你的书架酿制")
+                    ? String(localized: "由你的书架生成")
                     : String(localized: "\(studioAll.count) 期 · 防剧透锁"),
-                actionTitle: String(localized: "+ 酿一期"),
+                actionTitle: String(localized: "+ 生成一期"),
                 actionAccent: true,
                 action: { studioSheet = StudioLaunch(kind: .weeklyDigest) },
                 isNowPlayingGroup: false,
@@ -893,7 +893,7 @@ struct MacPodcastView: View {
                     ? String(localized: "本周书房周刊：重读《\(readingBook!.title)》与近期划线")
                     : String(localized: "本周书房周刊：串联本周阅读与夜间划线"),
                 String(localized: "不剧透锁"),
-                String(localized: "10 分 · 本机酿制")
+                String(localized: "10 分 · 本机生成")
             ),
             (
                 .roundtable,
@@ -1126,7 +1126,7 @@ struct MacPodcastView: View {
                             .font(.yy(size: 11.5))
                             .foregroundStyle(YYColor.t3))
                     } else {
-                        (Text("「把声音读成一本书，把书架酿成一档只属于你的私人电台。」")
+                        (Text("「把声音读成一本书，把书架变成一档只属于你的私人电台。」")
                             .font(PodcastStyle.songti(13.5))
                             .foregroundStyle(YYColor.t2)
                          + Text("  书房电台")
@@ -1382,7 +1382,7 @@ struct MacPodcastView: View {
         // Flush-aligned 5 circular quick buttons: first aligns cleanly under the search icon,
         // last aligns cleanly under the `/` keycap, with equal spacing between all 5 circles.
         HStack(alignment: .top, spacing: 0) {
-            quickCircleItem(glyph: .plus, title: String(localized: "酿一期"), accent: true) {
+            quickCircleItem(glyph: .plus, title: String(localized: "生成一期"), accent: true) {
                 studioSheet = StudioLaunch(kind: .weeklyDigest)
             }
             Spacer(minLength: 4)
@@ -1581,7 +1581,7 @@ struct MacPodcastView: View {
     private var tabletopReadyCard: some View {
         let readingBook = library.keptBooks.first(where: { $0.status == .reading }) ?? library.keptBooks.first
         let cardTitle = readingBook != nil
-            ? String(localized: "《\(readingBook!.title)》· 导读待酿制")
+            ? String(localized: "《\(readingBook!.title)》· 导读待生成")
             : String(localized: "书房电台 · 准备就绪")
         let cardMeta: String = {
             if let book = readingBook {
@@ -1593,8 +1593,8 @@ struct MacPodcastView: View {
             return String(localized: "书房电台 · 本机整理 · 防剧透")
         }()
         let previewLine = readingBook != nil
-            ? String(localized: "点右上角「酿一期」或下方播放键，把《\(readingBook!.title)》已读章节与划线酿成一期私人电台；或在上方粘贴任意单集链接直听。")
-            : String(localized: "在上方粘贴单集链接、搜索公开播客目录，或点「酿一期」把你的书架酿成不剧透的私人电台。")
+            ? String(localized: "点右上角「生成一期」或下方播放键，将《\(readingBook!.title)》已读章节与划线生成一期私人电台；或在上方粘贴任意单集链接收听。")
+            : String(localized: "在上方粘贴单集链接、搜索公开播客目录，或点「生成一期」把你的书架生成不剧透的私人电台。")
 
         let openBrew = {
             let ids = readingBook.map { [$0.id] } ?? []
@@ -1617,7 +1617,7 @@ struct MacPodcastView: View {
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 8)
-                        PodcastPaperPill(title: String(localized: "酿一期"), accent: true, action: openBrew)
+                        PodcastPaperPill(title: String(localized: "生成一期"), accent: true, action: openBrew)
                     }
 
                     Button(action: openBrew) {
@@ -1681,9 +1681,9 @@ struct MacPodcastView: View {
                     supportsTrackSwitch: false,
                     track: preferredTrack,
                     studioNote: String(localized: "防剧透锁 · 仅基于已读进度"),
-                    onSkipBack: { showToast(String(localized: "先酿一期或订阅节目即可收听")) },
+                    onSkipBack: { showToast(String(localized: "生成一期书房电台或订阅节目后即可收听")) },
                     onTogglePlay: openBrew,
-                    onSkipForward: { showToast(String(localized: "先酿一期或订阅节目即可收听")) },
+                    onSkipForward: { showToast(String(localized: "生成一期书房电台或订阅节目后即可收听")) },
                     onCycleRate: {
                         hub.cycleRate()
                         showToast(String(localized: "默认倍速 \(String(format: "%.1f×", hub.rate))"))

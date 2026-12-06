@@ -253,7 +253,7 @@ internal val MePage.title: String
         MePage.NoteExport, MePage.NoteTarget -> t("笔记导出")
         MePage.Storage -> t("存储")
         MePage.Snapshot -> t("数据")
-        MePage.History -> t("最近改过")
+        MePage.History -> t("修改记录")
         MePage.Stats -> t("阅读统计")
         MePage.About -> t("关于")
         MePage.Feedback -> t("反馈")
@@ -447,7 +447,7 @@ private fun WeekCard(library: Library) {
             .border(0.5.dp, YY.c.line, RoundedCornerShape(YY.s(16))).padding(horizontal = YY.s(14), vertical = YY.s(12)),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(t("这周"), style = YY.font(10.5f), color = YY.c.t3, modifier = Modifier.weight(1f))
+            Text(t("本周"), style = YY.font(10.5f), color = YY.c.t3, modifier = Modifier.weight(1f))
             Text(t("阅读统计"), style = YY.font(10.5f), color = YY.c.t2)
             Icon(Icons.chevronRight, null, tint = YY.c.t2, modifier = Modifier.size(YY.s(12)))
         }

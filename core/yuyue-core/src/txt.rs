@@ -339,11 +339,11 @@ pub fn analyze(bytes: &[u8], encoding: Option<&'static Encoding>, headings: &Hea
     let chars = decoded.text.chars().count();
     let titled = outline.iter().filter(|(t, _, _)| t.is_some()).count();
     let doubt = if decoded.errors >= 20 || decoded.errors * 1000 > chars {
-        Some(crate::i18n::tr("有些字没认出来，可能是编码不对", "Some characters weren't recognized; the encoding may be wrong"))
+        Some(crate::i18n::tr("部分文字无法识别，可能编码不正确", "Some characters weren't recognized; the encoding may be wrong"))
     } else if chars >= 50_000 && titled <= 1 {
-        Some(crate::i18n::tr("没认出章节，目录可能不对", "No chapters were found; the contents may be wrong"))
+        Some(crate::i18n::tr("未识别到章节，目录可能不准确", "No chapters were found; the contents may be wrong"))
     } else {
-        long.map(|_| crate::i18n::tr("有一章长得不正常，可能漏了章节", "One chapter is unusually long; some chapters may be missing"))
+        long.map(|_| crate::i18n::tr("存在异常偏长的章节，可能遗漏了分章", "One chapter is unusually long; some chapters may be missing"))
     };
     Analysis { decoded, book, outline, long, doubt }
 }

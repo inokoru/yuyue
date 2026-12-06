@@ -166,7 +166,7 @@ struct MacShelfView: View {
             Feedback.shared.requested = false
             feedbackShown = true
         }
-        .yyNotice(String(localized: "出了点问题"), message: library.alert ?? "", tone: .warn,
+        .yyNotice(String(localized: "操作遇到问题"), message: library.alert ?? "", tone: .warn,
                   isPresented: Binding(get: { library.alert != nil }, set: { if !$0 { library.alert = nil } }))
         .bookBlocked(library) { importerShown = true }
         .updateDialog()
@@ -245,10 +245,10 @@ struct MacShelfView: View {
             case "missing":
                 library.blocked = BlockedBook(
                     bookID: "", title: String(localized: "找不到这本书的文件"),
-                    message: String(localized: "可能被移走或删掉了。从书架上删掉，再导入一次就好。"), reimport: true)
+                    message: String(localized: "文件可能已被移动或删除，请从书架移除后重新导入。"), reimport: true)
             case "bad":
                 library.blocked = BlockedBook(
-                    bookID: "", title: String(localized: "这本书打不开"),
+                    bookID: "", title: String(localized: "无法打开此书"),
                     message: String(localized: "文件可能坏了，或者是不支持的格式。"), reimport: false)
             default: break
             }
@@ -305,7 +305,7 @@ struct MacShelfView: View {
             String(localized: "重命名合集"),
             message: "",
             text: $renamingPromptText,
-            prompt: String(localized: "合集的名字"),
+            prompt: String(localized: "合集名称"),
             isPresented: Binding(get: { renamingPromptID != nil }, set: { if !$0 { renamingPromptID = nil } }),
             confirm: String(localized: "保存")
         ) {
@@ -443,7 +443,7 @@ struct MacShelfView: View {
         Button { quick = "" } label: {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").font(.yy(size: 11.5))
-                Text("搜索 · 问").font(.yy(size: 12))
+                Text("搜索 / 问书伴").font(.yy(size: 12))
                 Spacer()
                 Text("⌘K").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
             }
@@ -664,7 +664,7 @@ struct MacShelfView: View {
         Group {
             if renaming == c.id {
                 SidebarRow(symbol: CollectionIcon.symbol(for: c)) {
-                    TextField("合集的名字", text: $newName)
+                    TextField("合集名称", text: $newName)
                         .textFieldStyle(.plain)
                         .focused($nameFocused)
                         .onSubmit { finishRenaming(c) }
@@ -715,7 +715,7 @@ struct MacShelfView: View {
             }
             CollectionIconMenu(collection: c, library: library)
             Button("删除合集…", role: .destructive) {
-                confirming = YYConfirm(title: String(localized: "删除合集“\(c.name)”？"), message: String(localized: "这个合集删掉，里面的书还在书架上。"), button: String(localized: "删除")) { if filter == .collection(c.id) { filter = .all }; pinnedRaw = PinnedCollections.raw(PinnedCollections.ids(pinnedRaw).filter { $0 != c.id }); library.deleteCollection(c) }
+                confirming = YYConfirm(title: String(localized: "删除合集“\(c.name)”？"), message: String(localized: "仅删除此合集，书架上的书籍不受影响。"), button: String(localized: "删除")) { if filter == .collection(c.id) { filter = .all }; pinnedRaw = PinnedCollections.raw(PinnedCollections.ids(pinnedRaw).filter { $0 != c.id }); library.deleteCollection(c) }
             }
         }
     }
@@ -834,7 +834,7 @@ struct MacShelfView: View {
             Button("删除合集…", role: .destructive) {
                 confirming = YYConfirm(
                     title: String(localized: "删除合集“\(c.name)”？"),
-                    message: String(localized: "这个合集删掉，里面的书还在书架上。"),
+                    message: String(localized: "仅删除此合集，书架上的书籍不受影响。"),
                     button: String(localized: "删除")
                 ) {
                     let backToWall = cameFromWall
@@ -1750,16 +1750,16 @@ struct EditInfoSheet: View {
             }
             YYGroup {
                 YYField(label: String(localized: "书名"), labelWidth: 44) {
-                    TextField("", text: $title, prompt: Text("留空就用文件里的")).textFieldStyle(.plain)
+                    TextField("", text: $title, prompt: Text("留空则使用文件自带信息")).textFieldStyle(.plain)
                 }
                 YYField(label: String(localized: "作者"), labelWidth: 44) {
                     TextField("", text: $author, prompt: Text("几位作者用顿号隔开")).textFieldStyle(.plain)
                 }
             }
             .foregroundStyle(YYColor.t1)
-            YYNote(String(localized: "只改书架上显示的名字，书的文件不动。封面也可以直接拖一张图到上面。"))
+            YYNote(String(localized: "仅修改书架显示信息，不会改动原文件；也可直接拖入图片更换封面。"))
                 .padding(.top, -YYUI.s(6))
-            Button("好") {
+            Button("确定") {
                 let authors = author.split(whereSeparator: { "、,，;；/".contains($0) }).map { $0.trimmingCharacters(in: .whitespaces) }
                 if title != book.title || authors != book.authors {
                     library.editInfo(book, title: title, authors: authors)

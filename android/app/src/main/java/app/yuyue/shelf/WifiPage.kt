@@ -104,7 +104,7 @@ fun WifiPage(library: Library) {
             }
             YYGroup { for (item in transfer.items) row { Item(item) } }
         }
-        YYNote(t("传的时候让这一页亮着；锁屏会断开，回来后从断的地方接着传。"))
+        YYNote(t("传输过程中请保持本页常亮；若锁屏中断，返回后将自动断点续传。"))
     }
 }
 
@@ -126,8 +126,8 @@ private fun Item(item: WifiTransfer.Item) {
             val detail = when (val s = item.state) {
                 WifiTransfer.Item.State.Queued -> if (item.received > 0) t("停在 %lld%%，等电脑接着传", (item.received * 100 / maxOf(item.size, 1)).toInt()) else t("排队中")
                 WifiTransfer.Item.State.Receiving -> WifiTransfer.progress(item)
-                WifiTransfer.Item.State.Importing -> t("正在放进书架…")
-                WifiTransfer.Item.State.Done -> t("已经放进书架")
+                WifiTransfer.Item.State.Importing -> t("正在加入书架…")
+                WifiTransfer.Item.State.Done -> t("已加入书架")
                 is WifiTransfer.Item.State.Failed -> s.message
             }
             Text(Formatter.formatShortFileSize(LocalContext.current, item.size) + " · " + detail, style = YY.font(10f, tnum = true), color = if (failed) YY.c.danger else YY.c.t3, maxLines = 2)

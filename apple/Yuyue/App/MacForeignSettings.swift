@@ -171,12 +171,12 @@ private struct MDictList: View {
                 .monospacedDigit()
                 .contextMenu {
                     if list.count > 1 {
-                        Button("往上挪") { move(d, by: -1) }.disabled(list.first?.id == d.id)
-                        Button("往下挪") { move(d, by: 1) }.disabled(list.last?.id == d.id)
+                        Button("上移") { move(d, by: -1) }.disabled(list.first?.id == d.id)
+                        Button("下移") { move(d, by: 1) }.disabled(list.last?.id == d.id)
                         Divider()
                     }
                     Button("移除…", role: .destructive) {
-                        confirming = YYConfirm(title: String(localized: "移除“\(d.title)”？"), message: String(localized: "词典文件会从语阅里删掉，要用得再导入一次。"), button: String(localized: "移除")) { try? core.removeDictionary(id: d.id); reload() }
+                        confirming = YYConfirm(title: String(localized: "移除“\(d.title)”？"), message: String(localized: "词典文件将从语阅中移除，需要时可重新导入。"), button: String(localized: "移除")) { try? core.removeDictionary(id: d.id); reload() }
                     }
                 }
             }

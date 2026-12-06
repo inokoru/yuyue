@@ -219,7 +219,7 @@ class CloudVoice(
                 DashScope -> t("阿里云百炼控制台获取 API-KEY，千问3-TTS 按字计费（约 0.1 元/千字），新开通含免费体验包。")
                 MiniMax -> t("platform.minimaxi.com › 接口密钥新建。支持高拟真呼吸感与情绪朗读。")
                 OpenAI -> t("platform.openai.com › API keys 里建一个。费用按字数算，走你的账号。")
-                Azure -> t("Azure 门户里建一个“语音”资源，拷它的密钥和区域（比如 eastasia）。有免费额度。")
+                Azure -> t("在 Azure 门户创建「语音」资源，复制密钥和区域（如 eastasia），含免费额度。")
                 ElevenLabs -> t("elevenlabs.io › 个人资料 › API Keys。额度按字数算。")
                 Deepgram -> t("console.deepgram.com 新建 API Key，Aura-2 英文极速低延迟，注册含免费体验金。")
                 VoiceStudio -> t("在电脑上启动 VoiceStudio 并开启局域网访问（端口 3900），手机即可直接用电脑克隆的声音听书。")
@@ -273,7 +273,7 @@ class CloudVoice(
             val (data, ext) = fetch(text, language, parts, acting)
             if (provider.isPaidCloud) app.yuyue.companion.CompanionUsage.recordTts(text.length, cached = false)
             val file = writeCached(data, cacheKey, ext)
-            decodeFile(file, ext) ?: throw Failure(t("声音数据读不出来"))
+            decodeFile(file, ext) ?: throw Failure(t("无法解析音频数据"))
         }
     }
 
@@ -362,13 +362,13 @@ class CloudVoice(
                     throw Failure("${provider.title} ($code)" + (if (msg.isNotEmpty()) ": $msg" else ""))
                 }
                 val b64 = json.optString("data")
-                if (b64.isEmpty()) throw Failure(t("声音数据读不出来"))
+                if (b64.isEmpty()) throw Failure(t("无法解析音频数据"))
                 val audio = Base64.decode(b64, Base64.DEFAULT)
                 audio to sniffExt(audio, "mp3")
             }
 
             Provider.Fish -> {
-                val key = provider.apiKey ?: throw Failure(t("还没填 %@ 的 Key", provider.title))
+                val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
                 fetchFishTTS(
                     endpoint = "https://api.fish.audio/v1/tts",
                     key = key,
@@ -378,7 +378,7 @@ class CloudVoice(
             }
 
             Provider.Xiaomi -> {
-                val key = provider.apiKey ?: throw Failure(t("还没填 %@ 的 Key", provider.title))
+                val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
                 val msgs = JSONArray()
                 acting?.instruction?.takeIf { it.isNotEmpty() }?.let {
                     msgs.put(JSONObject().put("role", "user").put("content", it))
@@ -392,13 +392,13 @@ class CloudVoice(
                 val b64 = JSONObject(String(resp))
                     .optJSONArray("choices")?.optJSONObject(0)
                     ?.optJSONObject("message")?.optJSONObject("audio")?.optString("data").orEmpty()
-                if (b64.isEmpty()) throw Failure(t("声音数据读不出来"))
+                if (b64.isEmpty()) throw Failure(t("无法解析音频数据"))
                 val audio = Base64.decode(b64, Base64.DEFAULT)
                 audio to sniffExt(audio, "mp3")
             }
 
             Provider.SiliconFlow -> {
-                val key = provider.apiKey ?: throw Failure(t("还没填 %@ 的 Key", provider.title))
+                val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
                 val (modelName, actualVoice) = splitSiliconFlowVoice(voiceID)
                 val payload = JSONObject()
                     .put("model", modelName)
@@ -410,25 +410,25 @@ class CloudVoice(
             }
 
             Provider.DashScope -> {
-                val key = provider.apiKey ?: throw Failure(t("还没填 %@ 的 Key", provider.title))
+                val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
                 val payload = JSONObject()
                     .put("model", "qwen3-tts-flash")
                     .put("input", JSONObject().put("text", text).put("voice", voiceID))
                 val resp = postJSON(provider, "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation", payload.toString().toByteArray(), "Authorization" to "Bearer $key")
-                val audioObj = JSONObject(String(resp)).optJSONObject("output")?.optJSONObject("audio") ?: throw Failure(t("声音数据读不出来"))
+                val audioObj = JSONObject(String(resp)).optJSONObject("output")?.optJSONObject("audio") ?: throw Failure(t("无法解析音频数据"))
                 val b64 = audioObj.optString("data")
                 if (b64.isNotEmpty()) {
                     val audio = Base64.decode(b64, Base64.DEFAULT)
                     return audio to sniffExt(audio, "wav")
                 }
                 val urlStr = audioObj.optString("url").replace("http://", "https://")
-                if (urlStr.isEmpty()) throw Failure(t("声音数据读不出来"))
+                if (urlStr.isEmpty()) throw Failure(t("无法解析音频数据"))
                 val audio = getBytes(provider, urlStr)
                 audio to sniffExt(audio, "wav")
             }
 
             Provider.MiniMax -> {
-                val key = provider.apiKey ?: throw Failure(t("还没填 %@ 的 Key", provider.title))
+                val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
                 val voiceSetting = JSONObject().put("voice_id", voiceID).put("speed", 1.0).put("vol", 1.0).put("pitch", 0)
                 acting?.emotion?.takeIf { it.isNotEmpty() }?.let { voiceSetting.put("emotion", it) }
                 val payload = JSONObject()
@@ -449,13 +449,13 @@ class CloudVoice(
                     throw Failure("${provider.title} $status" + (msg?.let { ": $it" } ?: ""))
                 }
                 val audioStr = json.optJSONObject("data")?.optString("audio").orEmpty()
-                if (audioStr.isEmpty()) throw Failure(t("声音数据读不出来"))
-                val audio = if (audioStr.startsWith("http")) getBytes(provider, audioStr) else decodeHex(audioStr) ?: throw Failure(t("声音数据读不出来"))
+                if (audioStr.isEmpty()) throw Failure(t("无法解析音频数据"))
+                val audio = if (audioStr.startsWith("http")) getBytes(provider, audioStr) else decodeHex(audioStr) ?: throw Failure(t("无法解析音频数据"))
                 audio to sniffExt(audio, "mp3")
             }
 
             Provider.OpenAI -> {
-                val key = provider.apiKey ?: throw Failure(t("还没填 %@ 的 Key", provider.title))
+                val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
                 val o = JSONObject().put("model", "gpt-4o-mini-tts").put("voice", voiceID).put("input", text).put("response_format", "mp3")
                 acting?.instruction?.takeIf { it.isNotEmpty() }?.let { o.put("instructions", it) }
                 val audio = postJSON(provider, "https://api.openai.com/v1/audio/speech", o.toString().toByteArray(), "Authorization" to "Bearer $key")
@@ -463,7 +463,7 @@ class CloudVoice(
             }
 
             Provider.Azure -> {
-                val key = provider.apiKey ?: throw Failure(t("还没填 %@ 的 Key", provider.title))
+                val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
                 val region = Prefs.string(Provider.REGION)
                 val c = URL("https://$region.tts.speech.microsoft.com/cognitiveservices/v1").openConnection() as HttpURLConnection
                 c.setRequestProperty("Ocp-Apim-Subscription-Key", key)
@@ -489,7 +489,7 @@ class CloudVoice(
             }
 
             Provider.ElevenLabs -> {
-                val key = provider.apiKey ?: throw Failure(t("还没填 %@ 的 Key", provider.title))
+                val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
                 val payload = if (acting != null && (acting.head.isNotEmpty() || acting.tail.isNotEmpty())) {
                     JSONObject().put("text", acting.head + text + acting.tail).put("model_id", "eleven_v3")
                 } else {
@@ -500,7 +500,7 @@ class CloudVoice(
             }
 
             Provider.Deepgram -> {
-                val key = provider.apiKey ?: throw Failure(t("还没填 %@ 的 Key", provider.title))
+                val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
                 val q = java.net.URLEncoder.encode(voiceID, "UTF-8")
                 val payload = JSONObject().put("text", text)
                 val audio = postJSON(provider, "https://api.deepgram.com/v1/speak?model=$q&encoding=mp3", payload.toString().toByteArray(), "Authorization" to "Token $key")
@@ -508,7 +508,7 @@ class CloudVoice(
             }
 
             Provider.VoiceStudio, Provider.Voicebox, Provider.MlxAudio, Provider.Speaches, Provider.Local -> {
-                val endpoint = speechEndpoint(provider.savedURL) ?: throw Failure(t("还没填 %@ 的服务地址", provider.title))
+                val endpoint = speechEndpoint(provider.savedURL) ?: throw Failure(t("尚未填写 %@ 的服务地址", provider.title))
                 if (isFishTtsEndpoint(provider.savedURL)) {
                     return fetchFishTTS(
                         endpoint = endpoint,
@@ -532,7 +532,7 @@ class CloudVoice(
                 } catch (e: Failure) {
                     throw e
                 } catch (_: Exception) {
-                    throw Failure(t("连不上 %@，请确认服务已启动且在同一局域网", provider.title))
+                    throw Failure(t("无法连接 %@，请确认服务已启动且位于同一局域网", provider.title))
                 }
                 audio to sniffExt(audio, "wav")
             }
@@ -561,8 +561,8 @@ class CloudVoice(
         } catch (e: Failure) {
             throw e
         } catch (_: Exception) {
-            if (provider.isLocal) throw Failure(t("连不上 %@，请确认服务已启动且在同一局域网", provider.title))
-            throw Failure(t("暂时连不上「%@」，请检查网络后重试", provider.title))
+            if (provider.isLocal) throw Failure(t("无法连接 %@，请确认服务已启动且位于同一局域网", provider.title))
+            throw Failure(t("暂时无法连接「%@」，请检查网络后重试", provider.title))
         }
         return audio to sniffExt(audio, "mp3")
     }
@@ -667,7 +667,7 @@ class CloudVoice(
                 when {
                     cur is java.net.UnknownHostException -> {
                         return if (p.isLocal) {
-                            Failure(t("连不上 %@，请确认服务已启动且在同一局域网", p.title))
+                            Failure(t("无法连接 %@，请确认服务已启动且位于同一局域网", p.title))
                         } else {
                             Failure(t("当前没有网络，「%@」需要联网才能朗读", p.title))
                         }
@@ -679,9 +679,9 @@ class CloudVoice(
                         cur is java.net.NoRouteToHostException ||
                         cur is java.net.SocketException -> {
                         return if (p.isLocal) {
-                            Failure(t("连不上 %@，请确认服务已启动且在同一局域网", p.title))
+                            Failure(t("无法连接 %@，请确认服务已启动且位于同一局域网", p.title))
                         } else {
-                            Failure(t("暂时连不上「%@」，请检查网络后重试", p.title))
+                            Failure(t("暂时无法连接「%@」，请检查网络后重试", p.title))
                         }
                     }
                 }
@@ -1161,7 +1161,7 @@ class CloudVoice(
 
         fun volcengineCredentials(): Pair<String, String> {
             val raw = Provider.Volcengine.apiKey?.trim().orEmpty()
-            if (raw.isEmpty()) throw Failure(t("还没填 %@ 的 Key", Provider.Volcengine.title))
+            if (raw.isEmpty()) throw Failure(t("尚未填写 %@ 的密钥", Provider.Volcengine.title))
             if ('|' in raw) {
                 val idx = raw.indexOf('|')
                 val a = raw.substring(0, idx).trim()
@@ -1215,9 +1215,9 @@ class CloudVoice(
                 throw Failure("${Provider.Edge.title} (${e.code})")
             } catch (e: Exception) {
                 friendlyNetworkFailure(Provider.Edge, e)?.let { throw it }
-                throw Failure(e.message?.let { "${Provider.Edge.title}: $it" } ?: t("微软 Edge 暂时连不上，请稍后再试"))
+                throw Failure(e.message?.let { "${Provider.Edge.title}: $it" } ?: t("微软 Edge 语音服务暂时不可用，请稍后重试"))
             }
-            if (!looksLikeAudio(audio)) throw Failure(t("声音数据读不出来"))
+            if (!looksLikeAudio(audio)) throw Failure(t("无法解析音频数据"))
             return audio to sniffExt(audio, "mp3")
         }
 
@@ -1237,7 +1237,7 @@ class CloudVoice(
             }
 
             val clean = text.trim()
-            if (clean.isEmpty()) throw Failure(t("声音数据读不出来"))
+            if (clean.isEmpty()) throw Failure(t("无法解析音频数据"))
             val chunks = splitFreeChunks(clean, 160)
             // 每个免费音色严格绑定单一线路，避免单句超时后静默切到另一家的不同声线。
             val route = freeOnlineRoute(voiceID, clean, language)
@@ -1275,7 +1275,7 @@ class CloudVoice(
                     return combined to sniffExt(combined, "mp3")
                 }
             }
-            throw Failure(t("在线自然语音当前连不上，可重试，或改用本机离线/系统声音"))
+            throw Failure(t("在线自然语音当前不可用，可重试或改用本机离线/系统声音"))
         }
 
         private fun splitFreeChunks(text: String, maxChars: Int): List<String> {
@@ -1386,7 +1386,7 @@ class CloudVoice(
             return Failure(when (code) {
                 401, 403 -> if (detailStatus == "quota_exceeded") t("%@ 的额度用完了", p.title) else t("%@ 的 Key 不对", p.title)
                 402 -> t("%@ 的额度用完了", p.title)
-                429 -> if (errorCode == "insufficient_quota") t("%@ 的额度用完了", p.title) else t("%@ 说太忙，等一会儿再试", p.title)
+                429 -> if (errorCode == "insufficient_quota") t("%@ 的额度用完了", p.title) else t("%@ 当前服务繁忙，请稍后重试", p.title)
                 else -> "${p.title} $code" + (message?.let { ": $it" } ?: "")
             })
         }
@@ -1519,7 +1519,7 @@ class CloudVoice(
             }
 
             if (!anyReachable) {
-                throw lastFailure ?: Failure(t("连不上 %@，请确认服务已启动", p.title))
+                throw lastFailure ?: Failure(t("无法连接 %@，请确认语音服务已启动", p.title))
             }
             return keep to mergedFishModels(discoveredModels)
         }
@@ -1561,24 +1561,24 @@ class CloudVoice(
                     volcengineVoices.size
                 }
                 Provider.Fish -> {
-                    val key = p.apiKey ?: throw Failure(t("还没填 %@ 的 Key", p.title))
+                    val key = p.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", p.title))
                     val (keep, models) = fetchFishCatalog(p, "https://api.fish.audio", key, requireAuth = true)
                     Prefs.set(p.voicesName, keep.toString())
                     Prefs.set(p.availableModelsName, JSONArray(models).toString())
                     keep.length()
                 }
                 Provider.OpenAI -> {
-                    val key = p.apiKey ?: throw Failure(t("还没填 %@ 的 Key", p.title))
+                    val key = p.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", p.title))
                     get("https://api.openai.com/v1/models/gpt-4o-mini-tts", "Authorization" to "Bearer $key")
                     openAIVoices.size
                 }
                 Provider.Xiaomi -> {
-                    val key = p.apiKey ?: throw Failure(t("还没填 %@ 的 Key", p.title))
+                    val key = p.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", p.title))
                     get("https://api.xiaomimimo.com/v1/models", "Authorization" to "Bearer $key")
                     xiaomiVoices.size
                 }
                 Provider.SiliconFlow -> {
-                    val key = p.apiKey ?: throw Failure(t("还没填 %@ 的 Key", p.title))
+                    val key = p.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", p.title))
                     val raw = get("https://api.siliconflow.cn/v1/audio/voice/list", "Authorization" to "Bearer $key")
                     val arr = JSONObject(raw).optJSONArray("results") ?: JSONArray()
                     val keep = JSONArray()
@@ -1594,12 +1594,12 @@ class CloudVoice(
                     siliconFlowPresets.size + keep.length()
                 }
                 Provider.DashScope -> {
-                    val key = p.apiKey ?: throw Failure(t("还没填 %@ 的 Key", p.title))
+                    val key = p.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", p.title))
                     get("https://dashscope.aliyuncs.com/compatible-mode/v1/models", "Authorization" to "Bearer $key")
                     dashScopeVoices.size
                 }
                 Provider.MiniMax -> {
-                    val key = p.apiKey ?: throw Failure(t("还没填 %@ 的 Key", p.title))
+                    val key = p.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", p.title))
                     val probe = JSONObject()
                         .put("model", "speech-02-turbo")
                         .put("text", "好")
@@ -1620,7 +1620,7 @@ class CloudVoice(
                     miniMaxPresets.size
                 }
                 Provider.Azure -> {
-                    val key = p.apiKey ?: throw Failure(t("还没填 %@ 的 Key", p.title))
+                    val key = p.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", p.title))
                     val list = JSONArray(get("https://${Prefs.string(Provider.REGION)}.tts.speech.microsoft.com/cognitiveservices/voices/list", "Ocp-Apim-Subscription-Key" to key))
                     val keep = JSONArray()
                     for (i in 0 until list.length()) {
@@ -1634,7 +1634,7 @@ class CloudVoice(
                     keep.length()
                 }
                 Provider.ElevenLabs -> {
-                    val key = p.apiKey ?: throw Failure(t("还没填 %@ 的 Key", p.title))
+                    val key = p.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", p.title))
                     val list = JSONObject(get("https://api.elevenlabs.io/v1/voices", "xi-api-key" to key)).optJSONArray("voices") ?: JSONArray()
                     val keep = JSONArray()
                     for (i in 0 until list.length()) {
@@ -1646,13 +1646,13 @@ class CloudVoice(
                     keep.length()
                 }
                 Provider.Deepgram -> {
-                    val key = p.apiKey ?: throw Failure(t("还没填 %@ 的 Key", p.title))
+                    val key = p.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", p.title))
                     get("https://api.deepgram.com/v1/projects", "Authorization" to "Token $key")
                     deepgramVoices.size
                 }
                 Provider.VoiceStudio, Provider.Voicebox, Provider.MlxAudio, Provider.Speaches, Provider.Local -> {
                     val base = normalizedBaseV1(p.savedURL)
-                    if (base.isEmpty()) throw Failure(t("还没填 %@ 的服务地址", p.title))
+                    if (base.isEmpty()) throw Failure(t("尚未填写 %@ 的服务地址", p.title))
                     if (isFishTtsEndpoint(base)) {
                         val (keep, models) = fetchFishCatalog(p, fishOrigin(base), p.apiKey, requireAuth = false)
                         Prefs.set(p.voicesName, keep.toString())
@@ -1700,7 +1700,7 @@ class CloudVoice(
                             if (firstModel.isNotEmpty()) Prefs.set(p.modelName, firstModel)
                         }
                     }
-                    if (!reachable) throw Failure(t("连不上 %@，请确认服务已启动", p.title))
+                    if (!reachable) throw Failure(t("无法连接 %@，请确认语音服务已启动", p.title))
                     Prefs.set(p.voicesName, keep.toString())
                     maxOf(keep.length(), defaultLocalVoices.size)
                 }

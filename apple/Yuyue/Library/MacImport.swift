@@ -208,7 +208,7 @@ struct MacDropHint: View {
                 .shadow(color: .black.opacity(0.04), radius: 8, y: 4)
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle").font(.yy(size: 13)).foregroundStyle(YYColor.ok)
-                    Text("同一个文件只导入一次：按内容认，改过名字也认得出来")
+                    Text("按文件内容自动去重，重命名后也不会重复导入")
                 }
                 .font(.yy(size: 11.5))
                 .foregroundStyle(YYColor.t2)

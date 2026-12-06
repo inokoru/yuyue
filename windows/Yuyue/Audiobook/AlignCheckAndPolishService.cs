@@ -310,7 +310,7 @@ public static class AlignCheckAndPolishService
             int unfixedStops = stops.Count(st => !Enumerable.Range(st.StartIdx, st.EndIdx - st.StartIdx + 1).Any(pinnedIndices.Contains));
             subTitleTb.Text = $"第 {cur.Section + 1} 章 · 第 {cur.Sentence + 1} 句{(unfixedStops > 0 ? $" · {unfixedStops} 处建议核对" : " · 已全部核对")}";
             stopCounterTb.Text = stops.Count == 0
-                ? "没有要看的地方"
+                ? "暂无需要校准的句子"
                 : $"第 {(activeStop is int a ? (a + 1).ToString() : "–")} / {stops.Count} 处";
             prevStopBtn.IsEnabled = stops.Count > 0 && (activeStop ?? stops.Count) > 0;
             nextStopBtn.IsEnabled = stops.Count > 0 && (activeStop ?? -1) + 1 < stops.Count;
@@ -350,7 +350,7 @@ public static class AlignCheckAndPolishService
                 {
                     rowSp.Children.Add(new TextBlock
                     {
-                        Text = wasPinned ? "✓ 调过了" : "⚠ 这一段对得不太准",
+                        Text = wasPinned ? "✓ 已校准" : "⚠ 此段对齐可能存在偏差",
                         FontSize = 10.5,
                         FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                         Foreground = ThemeHelper.Brush(wasPinned ? p.Ok : Color.FromArgb(255, 217, 148, 38)),
@@ -884,7 +884,7 @@ public static class AlignCheckAndPolishService
                 dark,
                 L10n.T("整理错字"),
                 L10n.T("这本书不是录音转写的「文字版」，或当前没有可整理的段落。"),
-                okText: L10n.T("好"),
+                okText: L10n.T("确定"),
                 tint: library.Prefs.Tint);
             return;
         }

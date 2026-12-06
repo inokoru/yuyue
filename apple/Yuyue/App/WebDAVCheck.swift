@@ -28,10 +28,10 @@ struct WebDAVCheck: Equatable {
     }
 
     var steps: [Step] = [
-        Step(id: 0, title: String(localized: "能连上服务器")),
+        Step(id: 0, title: String(localized: "服务器连接")),
         Step(id: 1, title: String(localized: "证书有效")),
-        Step(id: 2, title: String(localized: "账号和密码对")),
-        Step(id: 3, title: String(localized: "文件夹能读写")),
+        Step(id: 2, title: String(localized: "账号验证")),
+        Step(id: 3, title: String(localized: "目录读写权限")),
     ]
     /// After which step the fix goes.
     var fixAfter: Int?
@@ -66,7 +66,7 @@ struct WebDAVCheck: Equatable {
             c.fixAfter = i
             c.fix = fix
             for j in (i + 1) ..< c.steps.count {
-                c.steps[j].note = i == 0 ? String(localized: "没测，要先连上") : i == 2 ? String(localized: "没测，要先登录") : String(localized: "没测")
+                c.steps[j].note = i == 0 ? String(localized: "跳过（需先连接服务器）") : i == 2 ? String(localized: "跳过（需先验证账号）") : String(localized: "待检测")
             }
             return done()
         }
@@ -89,22 +89,22 @@ struct WebDAVCheck: Equatable {
         } catch let e as URLError {
             let (title, note): (String, String) = switch e.code {
             case .notConnectedToInternet: (String(localized: "没有联网"), "")
-            case .timedOut: (String(localized: "连不上服务器"), String(localized: "超时"))
+            case .timedOut: (String(localized: "无法连接服务器"), String(localized: "超时"))
             case .cannotFindHost, .dnsLookupFailed: (String(localized: "找不到这个服务器"), host)
-            default: (String(localized: "连不上服务器"), "")
+            default: (String(localized: "无法连接服务器"), "")
             }
             return stop(at: 0, title, note, Fix(
                 headline: e.code == .notConnectedToInternet ? String(localized: "联上网再试。") : String(localized: "看看地址对不对。"),
                 before: String(localized: "坚果云填 "), path: "https://dav.jianguoyun.com/dav/",
                 after: String(localized: "；群晖和 Nextcloud 填自己服务器的地址，出门在外要用外网能到的那个。")))
         } catch {
-            return stop(at: 0, String(localized: "连不上服务器"), "", Fix(headline: String(localized: "看看地址对不对。"), before: Library.message(for: error)))
+            return stop(at: 0, String(localized: "无法连接服务器"), "", Fix(headline: String(localized: "看看地址对不对。"), before: Library.message(for: error)))
         }
         c.steps[0].mark = .ok
         c.steps[0].note = "\(Self.ms(clock.now - t0)) ms"
         if baseURL.scheme?.lowercased() == "http" {
             c.steps[1].title = String(localized: "没有加密")
-            c.steps[1].note = String(localized: "http，密码明着传")
+            c.steps[1].note = String(localized: "HTTP 明文传输，存在安全风险")
             c.steps[1].mark = .warn
         } else {
             c.steps[1].mark = .ok
@@ -142,7 +142,7 @@ struct WebDAVCheck: Equatable {
                 before: String(localized: "坚果云是 …/dav/，Nextcloud 是 "), path: String(localized: "…/remote.php/dav/files/你的账号/"),
                 after: String(localized: "，群晖要先在套件中心装好 WebDAV Server。")))
         default:
-            return stop(at: 2, String(localized: "服务器回了 \(code)"), "HTTP \(code)", code: true, Fix(headline: String(localized: "服务器那边出了问题。"), before: String(localized: "过一会儿再试；一直这样的话，看看服务器的日志。")))
+            return stop(at: 2, String(localized: "服务器返回错误（\(code)）"), "HTTP \(code)", code: true, Fix(headline: String(localized: "服务器那边出了问题。"), before: String(localized: "过一会儿再试；一直这样的话，看看服务器的日志。")))
         }
         c.steps[3].mark = .running
         update(c)
@@ -154,11 +154,11 @@ struct WebDAVCheck: Equatable {
             try await folder.write(name, Data("ok".utf8))
             _ = try? await URLSession.shared.data(for: folder.request(folder.dir.appending(path: name, directoryHint: .notDirectory), "DELETE"))
         } catch SyncError.status(let code) {
-            return stop(at: 3, code == 507 ? String(localized: "网盘满了") : String(localized: "文件夹写不进去"), "HTTP \(code)", code: true, Fix(
+            return stop(at: 3, code == 507 ? String(localized: "网盘空间不足") : String(localized: "目录无写入权限"), "HTTP \(code)", code: true, Fix(
                 headline: code == 507 ? String(localized: "腾出点空间再试。") : String(localized: "这个账号对这个文件夹没有写的权限。"),
                 before: code == 507 ? String(localized: "语阅只放几个很小的同步文件，有几百 KB 就够。") : String(localized: "换一个能写的文件夹，或者在网盘那边给这个账号开写的权限。")))
         } catch {
-            return stop(at: 3, String(localized: "文件夹写不进去"), Sync.message(for: error), Fix(headline: String(localized: "网络不稳，再试一次。"), before: ""))
+            return stop(at: 3, String(localized: "目录无写入权限"), Sync.message(for: error), Fix(headline: String(localized: "网络不稳，再试一次。"), before: ""))
         }
         c.steps[3].mark = .ok
         c.steps[3].note = "/" + account.folder.split(separator: "/").joined(separator: "/")

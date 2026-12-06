@@ -452,7 +452,7 @@ public sealed class SyncService
             if (missedFiles > 0)
             {
                 State = SyncStateKind.Failed;
-                LastError = $"有 {missedFiles} 本书的文件没下载下来，下次同步再试";
+                LastError = $"有 {missedFiles} 本书的文件未下载完成，将在下次同步时重试";
             }
             else
             {

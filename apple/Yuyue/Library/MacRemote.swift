@@ -1091,7 +1091,7 @@ struct MacRemoteCanvasView: View {
                 openBook(book)
             } catch is CancellationError {
             } catch {
-                downloadError = String(localized: "《\(entry.title)》没拿下来：\(macRemoteErrorMessage(error))")
+                downloadError = String(localized: "《\(entry.title)》下载失败：\(macRemoteErrorMessage(error))")
             }
         }
     }
@@ -1580,7 +1580,7 @@ struct MacRemoteSourceSheet: View {
                 .buttonStyle(YYPressStyle(scale: 0.94))
                 .focusable(false)
                 .onHover { hoverClose = $0 }
-                .accessibilityLabel("关上")
+                .accessibilityLabel("关闭")
             }
             .padding(.horizontal, 20)
             .padding(.top, 16)
@@ -1764,7 +1764,7 @@ struct MacRemoteSourceSheet: View {
                                     }
                                     .buttonStyle(.plain)
                                     .focusable(false)
-                                    .help(showPassword ? String(localized: "藏起密码") : String(localized: "显示密码"))
+                                    .help(showPassword ? String(localized: "隐藏密码") : String(localized: "显示密码"))
                                 }
                             }
                         }
@@ -1777,7 +1777,7 @@ struct MacRemoteSourceSheet: View {
                     if checking {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.mini).frame(width: 14)
-                            Text("正在试…")
+                            Text("正在测试…")
                                 .font(.yy(size: 12))
                                 .foregroundStyle(YYColor.t3)
                         }

@@ -30,8 +30,8 @@ struct ReaderScreen: View {
                         library: library,
                         blocked: model.openBlocked ?? BlockedBook(
                             bookID: bookID,
-                            title: String(localized: "这本书打不开"),
-                            message: model.failure ?? String(localized: "这本书读不出来，文件可能坏了"),
+                            title: String(localized: "无法打开此书"),
+                            message: model.failure ?? String(localized: "无法读取此书，文件可能已损坏"),
                             reimport: false
                         )
                     )
@@ -49,8 +49,8 @@ struct ReaderScreen: View {
                         library: library,
                         blocked: pdf.openBlocked ?? BlockedBook(
                             bookID: bookID,
-                            title: String(localized: "这本书打不开"),
-                            message: pdf.failure ?? String(localized: "这本书读不出来，文件可能坏了"),
+                            title: String(localized: "无法打开此书"),
+                            message: pdf.failure ?? String(localized: "无法读取此书，文件可能已损坏"),
                             reimport: false
                         )
                     )
@@ -378,7 +378,7 @@ private struct ReaderContent: View {
             .yyNotice(String(localized: "朗读停下了"),
                       message: model.player?.failure ?? "",
                       isPresented: Binding(get: { model.player?.failure != nil }, set: { if !$0 { model.player?.failure = nil } }),
-                      secondaryTitle: String(localized: "关上"),
+                      secondaryTitle: String(localized: "关闭"),
                       primaryTitle: String(localized: "换成系统声音"),
                       onPrimary: { model.player?.useSystemVoice() })
     }
@@ -912,7 +912,7 @@ private struct TocList: View {
                     .animation(YYMotion.quick, value: model.bookmarkHere == nil)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(model.bookmarkHere == nil ? String(localized: "加书签") : String(localized: "拿掉书签"))
+            .accessibilityLabel(model.bookmarkHere == nil ? String(localized: "加书签") : String(localized: "取消书签"))
             Button { dismiss() } label: {
                 Image(systemName: "xmark").font(YYUI.font(10, .semibold)).foregroundStyle(YYColor.t1)
                     .frame(width: YYUI.s(26), height: YYUI.s(26))
@@ -1076,7 +1076,7 @@ private struct TocList: View {
                     HStack(spacing: YYUI.s(8)) {
                         Image(systemName: model.bookmarkHere == nil ? "bookmark" : "bookmark.fill")
                             .font(YYUI.font(12, .semibold))
-                        Text(model.bookmarkHere == nil ? String(localized: "给这一页加书签") : String(localized: "拿掉这一页的书签"))
+                        Text(model.bookmarkHere == nil ? String(localized: "给这一页加书签") : String(localized: "取消本页书签"))
                             .font(YYUI.font(12, .semibold))
                     }
                     .foregroundStyle(tint.accent)
@@ -1378,7 +1378,7 @@ private struct TocList: View {
                     Button("复制想法", systemImage: "doc.on.doc") { model.copyText(note) }
                     Button("复制原文 + 想法", systemImage: "doc.on.doc") { model.copyQuoteAndNote(mark) }
                 }
-                Menu("换个样子", systemImage: "paintpalette") {
+                Menu("更改样式", systemImage: "paintpalette") {
                     ForEach(MarkStyle.colours + MarkStyle.lines, id: \.self) { style in
                         Button(style.name) { model.setStyle(style, of: mark) }
                     }

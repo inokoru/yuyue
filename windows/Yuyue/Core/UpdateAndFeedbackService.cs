@@ -407,7 +407,7 @@ public sealed class UpdateAndFeedbackService
             new Release("0.1.0", "2026-11-23",
             [
                 "全新桌面端书架、在读封面取色横带与内联书籍档案页",
-                "双栏仿真暖纸电子书阅读器、自定义调纸与字样册",
+                "双栏仿真暖纸电子书阅读器、自定义纸张与字样册",
                 "本地离线 Kokoro / ZipVoice 24kHz 自然人声、多角色广播剧与声音克隆",
                 "书房电台双主播播客、有声书与电子书对齐",
                 "个人云盘 / WebDAV 无账号多端同步与本地快照备份",
@@ -437,7 +437,7 @@ public sealed class UpdateAndFeedbackService
             string releasesBtnText = Yuyue.Speech.ModelDownload.PrefersChinaMirror() ? "查看发布页 (CNB) ↗" : "查看 GitHub Releases ↗";
             var footRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0) };
             footRow.Children.Add(YYChrome.MakeDialogButton(releasesBtnText, () => { openReleases = true; upToDateDlg?.Hide(); }, dark, _library.Prefs.Tint, "secondary", height: 34, horizontalPadding: 14));
-            footRow.Children.Add(YYChrome.MakeDialogButton("好", () => upToDateDlg?.Hide(), dark, _library.Prefs.Tint, "dark", height: 34, horizontalPadding: 18));
+            footRow.Children.Add(YYChrome.MakeDialogButton("确定", () => upToDateDlg?.Hide(), dark, _library.Prefs.Tint, "dark", height: 34, horizontalPadding: 18));
 
             var body = new StackPanel
             {
@@ -677,7 +677,7 @@ public sealed class UpdateAndFeedbackService
                 "更新下载失败",
                 errorMsg,
                 confirmText: "改为打开下载页 ↗",
-                cancelText: "好",
+                cancelText: "确定",
                 tint: _library.Prefs.Tint);
             if (openPage)
             {
@@ -746,7 +746,7 @@ public sealed class UpdateAndFeedbackService
         var ghBtn = YYChrome.MakeSettingsActionButton(relLabel, () => _ = Launcher.LaunchUriAsync(new Uri(GetPreferredReleasesUrl())), dark);
         ghBtn.HorizontalAlignment = HorizontalAlignment.Left;
         foot.Children.Add(ghBtn);
-        var okBtn = YYChrome.MakeDialogButton("好", () => dlgRef?.Hide(), dark, _library.Prefs.Tint, "dark", height: 34, horizontalPadding: 20);
+        var okBtn = YYChrome.MakeDialogButton("确定", () => dlgRef?.Hide(), dark, _library.Prefs.Tint, "dark", height: 34, horizontalPadding: 20);
         okBtn.HorizontalAlignment = HorizontalAlignment.Right;
         foot.Children.Add(okBtn);
 
@@ -756,7 +756,7 @@ public sealed class UpdateAndFeedbackService
             Padding = new Thickness(24, 20, 24, 18),
             Children =
             {
-                YYChrome.MakeDialogHeader("更新日志", "每一版改了什么", () => dlgRef?.Hide(), dark, titleSize: 18, serifTitle: true),
+                YYChrome.MakeDialogHeader("更新日志", "查看各版本更新内容", () => dlgRef?.Hide(), dark, titleSize: 18, serifTitle: true),
                 new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line) },
                 new ScrollViewer { MaxHeight = 440, Content = stack },
                 foot,
@@ -777,7 +777,7 @@ public sealed class UpdateAndFeedbackService
         (string Title, string Body)[] items =
         [
             ("没有账号，也没有广告", "语阅没有注册登录、广告或跨应用追踪。你的书、进度、划线想法与生词全部保存在本机目录中。为了解功能使用情况，应用默认开启匿名使用统计，仅记录功能使用形态，不关联个人身份，绝不收集书名、笔记、划线或搜索词，可随时在「关于」页关闭。"),
-            ("连接外部服务时直连服务商", "使用免费在线语音时，当前要读的句子会直接发给在线语音服务；当你主动配置 WebDAV 云盘、书伴（DeepSeek / OpenAI / Claude / Ollama 等）、云端语音或 Notion / flomo / 新枝笔记导出时，客户端直接向你指定的服务地址发起请求，API Key 使用 Windows DPAPI 加密存储在本机，从不经过语阅中转，也从不写入跨端同步包。"),
+            ("连接外部服务时直连服务商", "使用免费在线语音时，当前要读的句子会直接发给在线语音服务；当你主动配置 WebDAV 云盘、书伴（DeepSeek / OpenAI / Claude / Ollama 等）、云端语音或 Notion / flomo / 新枝笔记导出时，客户端直接向你指定的服务地址发起请求，API Key 仅在本机加密存储，从不经过语阅中转，也从不写入跨端同步包。"),
             ("检查更新与模型下载", "检查更新与按需下载开源字体、离线语音模型、声音包时，仅向 GitHub Releases、魔搭（ModelScope）或 Hugging Face 发起普通 HTTPS GET 请求（字体预览按需访问 Google Fonts），不携带任何书库或设备标识。"),
             ("问题反馈", "只有在你主动提交反馈时才会联网，正文和截图仅发给开发者，不会公开，也不收集邮箱。"),
         ];
@@ -814,7 +814,7 @@ public sealed class UpdateAndFeedbackService
         }, dark, tint, "secondary", height: 34, horizontalPadding: 14);
         copyDiagBtn.HorizontalAlignment = HorizontalAlignment.Left;
 
-        var okBtn = YYChrome.MakeDialogButton("好", () => dlgRef?.Hide(), dark, tint, "dark", height: 34, horizontalPadding: 20);
+        var okBtn = YYChrome.MakeDialogButton("确定", () => dlgRef?.Hide(), dark, tint, "dark", height: 34, horizontalPadding: 20);
         okBtn.HorizontalAlignment = HorizontalAlignment.Right;
 
         var foot = new Grid { Margin = new Thickness(0, 2, 0, 0) };
@@ -920,7 +920,7 @@ public sealed class UpdateAndFeedbackService
         var srcBtn = YYChrome.MakeSettingsActionButton($"查看源代码 ({repoHost}) ↗", () => _ = Launcher.LaunchUriAsync(new Uri(repoUrl)), dark);
         srcBtn.HorizontalAlignment = HorizontalAlignment.Left;
         foot.Children.Add(srcBtn);
-        var okBtn = YYChrome.MakeDialogButton("好", () => dlgRef?.Hide(), dark, tint, "dark", height: 34, horizontalPadding: 20);
+        var okBtn = YYChrome.MakeDialogButton("确定", () => dlgRef?.Hide(), dark, tint, "dark", height: 34, horizontalPadding: 20);
         okBtn.HorizontalAlignment = HorizontalAlignment.Right;
         foot.Children.Add(okBtn);
 
@@ -1689,7 +1689,7 @@ public sealed class UpdateAndFeedbackService
             AllowDrop = true,
             Children =
             {
-                YYChrome.MakeDialogHeader("反馈", L10n.T("语阅还在早期，哪里不对、想要什么，直接写。"), () => { if (!isSending) { SaveDraftState(); activeDlg?.Hide(); } }, dark, titleSize: 17),
+                YYChrome.MakeDialogHeader("反馈", L10n.T("欢迎反馈使用中遇到的问题或功能建议。"), () => { if (!isSending) { SaveDraftState(); activeDlg?.Hide(); } }, dark, titleSize: 17),
                 bodyGroupCard,
                 errorBanner,
                 deviceCard,

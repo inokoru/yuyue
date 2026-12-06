@@ -79,7 +79,7 @@ struct ReviewDeckCard: View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("今天回顾").font(.yy(size: 13, weight: .bold)).foregroundStyle(YYColor.t1)
-                Text(review.items.isEmpty ? String(localized: "看完了") : String(localized: "\(review.items.count) 条 · 约 \(review.minutes) 分钟"))
+                Text(review.items.isEmpty ? String(localized: "已完成") : String(localized: "\(review.items.count) 条 · 约 \(review.minutes) 分钟"))
                     .font(.yy(size: 10.5)).monospacedDigit().foregroundStyle(YYColor.t3)
             }
             .padding(.trailing, 18)
@@ -103,7 +103,7 @@ struct ReviewDeckCard: View {
                 }
                 .buttonStyle(YYPillChrome(role: .primary))
             } else {
-                Text("今天的 \(review.doneToday) 条看完了。留下的以后还会再出现。")
+                Text("今日 \(review.doneToday) 条回顾已完成，保留的条目之后会继续安排回顾。")
                     .font(.yy(size: 12.5)).foregroundStyle(YYColor.t2)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -392,9 +392,9 @@ struct MacReviewSheet: View {
         let kept = review.items.count { review.kept[$0.mark.id] ?? true }
         let dropped = review.items.count - kept
         return VStack(alignment: .leading, spacing: 0) {
-            Text(review.book == nil ? String(localized: "今天的 \(review.items.count) 条看完了") : String(localized: "这本书的 \(review.items.count) 条看完了"))
+            Text(review.book == nil ? String(localized: "今日 \(review.items.count) 条回顾已完成") : String(localized: "本书 \(review.items.count) 条回顾已完成"))
                 .font(YYUI.serif(19, .semibold)).tracking(0.4).foregroundStyle(YYColor.t1)
-            Text(String(localized: "留下 \(kept) 条") + (dropped > 0 ? String(localized: " · 不要了 \(dropped) 条") : ""))
+            Text(String(localized: "保留回顾 \(kept) 条") + (dropped > 0 ? String(localized: " · 不再回顾 \(dropped) 条") : ""))
                 .font(.yy(size: 11.5)).monospacedDigit().foregroundStyle(YYColor.t2).padding(.top, 6)
             VStack(spacing: 0) {
                 ForEach(Array(review.items.enumerated()), id: \.element.mark.id) { i, item in
@@ -403,7 +403,7 @@ struct MacReviewSheet: View {
                 }
             }
             .padding(.top, 18)
-            Text("留下的以后还会再出现。不要了的只是不再回顾，笔记还在；点一条可以改主意。")
+            Text("选择「继续回顾」的条目之后还会出现；「不再回顾」仅移出回顾计划，原笔记不会删除，点击条目可随时更改。")
                 .font(.yy(size: 11)).lineSpacing(4).foregroundStyle(YYColor.t3).padding(.top, 14)
             Spacer(minLength: 12)
             Rectangle().fill(YYColor.line).frame(height: 1)
@@ -444,7 +444,7 @@ struct MacReviewSheet: View {
                 if keep {
                     Image(systemName: "checkmark").font(.yy(size: 11, weight: .semibold)).foregroundStyle(YYColor.t2)
                 } else {
-                    Text("不要了").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
+                    Text("不再回顾").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
                 }
             }
             .frame(height: 40)
@@ -464,14 +464,14 @@ struct MacReviewSheet: View {
         if review.current != nil {
             HStack(spacing: 10) {
                 Button { withAnimation(YYMotion.quick) { review.choose(false) } } label: {
-                    Label("不要了", systemImage: "xmark")
+                    Label("不再回顾", systemImage: "xmark")
                         .font(.yy(size: 13))
                         .frame(maxWidth: .infinity).frame(height: 36)
                         .foregroundStyle(YYColor.t1)
                 }
                 .buttonStyle(YYPillChrome())
                 Button { withAnimation(YYMotion.quick) { review.choose(true) } } label: {
-                    Label("留下", systemImage: "checkmark")
+                    Label("继续回顾", systemImage: "checkmark")
                         .font(.yy(size: 13, weight: .semibold))
                         .frame(maxWidth: .infinity).frame(height: 36)
                         .foregroundStyle(tint.onBlack)

@@ -614,7 +614,7 @@ public static class BookToolsDialogs
                     RenderStudio();
                 }, dark, library.Prefs.Tint, kind: "secondary", height: 32, horizontalPadding: 14));
             }
-            footBtns.Children.Add(YYChrome.MakeDialogButton(L10n.T("好了"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, kind: "primary", height: 32, horizontalPadding: 18));
+            footBtns.Children.Add(YYChrome.MakeDialogButton(L10n.T("完成"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, kind: "primary", height: 32, horizontalPadding: 18));
             Grid.SetColumn(footBtns, 1);
             footer.Children.Add(footBtns);
 
@@ -652,14 +652,14 @@ public static class BookToolsDialogs
             {
                 Header = L10n.T("查找"),
                 Text = draft.Find,
-                PlaceholderText = L10n.T("要换掉的字"),
+                PlaceholderText = L10n.T("查找内容"),
                 FontFamily = new FontFamily(draft.Regex ? YYFontFamily.Mono.WindowsFamily() : YYFontFamily.Sans.WindowsFamily()),
             };
             var replaceBox = new TextBox
             {
                 Header = L10n.T("替换为"),
                 Text = draft.Replace,
-                PlaceholderText = L10n.T("留空就是删掉"),
+                PlaceholderText = L10n.T("留空表示删除匹配内容"),
                 FontFamily = new FontFamily(draft.Regex ? YYFontFamily.Mono.WindowsFamily() : YYFontFamily.Sans.WindowsFamily()),
             };
 
@@ -673,7 +673,7 @@ public static class BookToolsDialogs
             var whereRow = new Grid { ColumnSpacing = 8 };
             whereRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             whereRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            whereRow.Children.Add(new TextBlock { Text = L10n.T("改哪里"), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeHelper.Brush(p.T1) });
+            whereRow.Children.Add(new TextBlock { Text = L10n.T("生效范围"), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeHelper.Brush(p.T1) });
             var whereHost = new Border();
             Grid.SetColumn(whereHost, 1);
             whereRow.Children.Add(whereHost);
@@ -685,7 +685,7 @@ public static class BookToolsDialogs
                 var scopeRow = new Grid { ColumnSpacing = 8 };
                 scopeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 scopeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                scopeRow.Children.Add(new TextBlock { Text = L10n.T("用于"), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeHelper.Brush(p.T1) });
+                scopeRow.Children.Add(new TextBlock { Text = L10n.T("适用书籍"), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeHelper.Brush(p.T1) });
                 Grid.SetColumn(scopeHost, 1);
                 scopeRow.Children.Add(scopeHost);
                 optStack.Children.Add(scopeRow);
@@ -806,7 +806,7 @@ public static class BookToolsDialogs
 
             if (!isNew)
             {
-                var delBtn = YYChrome.MakeSettingsActionButton("删掉这条规则", () => DeleteRule(draft), dark, destructive: true);
+                var delBtn = YYChrome.MakeSettingsActionButton("删除此规则", () => DeleteRule(draft), dark, destructive: true);
                 delBtn.HorizontalAlignment = HorizontalAlignment.Left;
                 footer.Children.Add(delBtn);
             }
@@ -968,8 +968,8 @@ public static class BookToolsDialogs
                         return g;
                     }
 
-                    previewHost.Children.Add(MakeSampleRow("改前", isBefore: true));
-                    previewHost.Children.Add(MakeSampleRow("改后", isBefore: false));
+                    previewHost.Children.Add(MakeSampleRow("替换前", isBefore: true));
+                    previewHost.Children.Add(MakeSampleRow("替换后", isBefore: false));
                     if (draft.SpeechOnly)
                     {
                         previewHost.Children.Add(new TextBlock
@@ -1201,7 +1201,7 @@ public static class BookToolsDialogs
             FontSize = 11,
             FontWeight = FontWeights.Medium,
             Foreground = ThemeHelper.Brush(tint.Accent),
-            Content = "用回自动识别",
+            Content = "恢复自动识别",
             Visibility = Visibility.Collapsed,
         };
         var warningHost = new ContentControl();
@@ -1357,7 +1357,7 @@ public static class BookToolsDialogs
             {
                 previewCardHost.Children.Add(new TextBlock
                 {
-                    Text = readFailure ?? (currentLayout?.Error is null ? "正在读…" : "这种编码读不出字"),
+                    Text = readFailure ?? (currentLayout?.Error is null ? "正在读…" : "当前编码无法正常解析文字"),
                     FontSize = 12,
                     Foreground = ThemeHelper.Brush(p.T3),
                 });
@@ -1365,7 +1365,7 @@ public static class BookToolsDialogs
 
             if (currentLayout is not null && currentLayout.Unreadable > 0)
             {
-                unreadableTb.Text = $"⚠ 有 {currentLayout.Unreadable} 处字认不出来，换一种编码试试";
+                unreadableTb.Text = $"⚠ 检测到 {currentLayout.Unreadable} 处乱码，请切换其他编码尝试";
                 unreadableTb.Visibility = Visibility.Visible;
             }
             else
@@ -1449,8 +1449,8 @@ public static class BookToolsDialogs
                 wStack.Children.Add(new TextBlock
                 {
                     Text = hasNext
-                        ? $"⚠ 第 {n} 和 {n + 1} 章之间有 {FormatWan(c.Chars)}字，可能漏了一章"
-                        : $"⚠ 第 {n} 章之后有 {FormatWan(c.Chars)}字，可能漏了几章",
+                        ? $"⚠ 第 {n} 与 {n + 1} 章之间约有 {FormatWan(c.Chars)}字，可能遗漏了分章"
+                        : $"⚠ 第 {n} 章之后约有 {FormatWan(c.Chars)}字，可能遗漏了分章",
                     FontSize = 11.5,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = ThemeHelper.Brush(p.T1),
@@ -1458,7 +1458,7 @@ public static class BookToolsDialogs
                 });
                 wStack.Children.Add(new TextBlock
                 {
-                    Text = $"别的章都在 {FormatRoughly(usual)}字上下，多半是这里有一章的标题写法不一样，没认出来。",
+                    Text = $"其他章节平均约 {FormatRoughly(usual)}字，此处可能因标题格式不同未能自动识别分章。",
                     FontSize = 11,
                     Foreground = ThemeHelper.Brush(p.T2),
                     TextWrapping = TextWrapping.Wrap,
@@ -1470,7 +1470,7 @@ public static class BookToolsDialogs
                     var goBtn = new Button
                     {
                         Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
-                        Content = $"去第 {n} 章看看",
+                        Content = $"查看第 {n} 章",
                         Height = 26,
                         MinHeight = 26,
                         FontSize = 11.5,
@@ -1485,7 +1485,7 @@ public static class BookToolsDialogs
                 }
                 else if (onJumpToSection is not null)
                 {
-                    wStack.Children.Add(new TextBlock { Text = "点保存后可以去这一章看看", FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3) });
+                    wStack.Children.Add(new TextBlock { Text = "保存后可跳转查看该章节", FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3) });
                 }
 
                 warningHost.Content = new Border

@@ -372,7 +372,7 @@ final class AudiobookPlayer {
             try session.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
             try session.setActive(true)
         } catch {
-            failure = String(localized: "没法播放声音（\(error.localizedDescription)）")
+            failure = String(localized: "无法播放音频（\(error.localizedDescription)）")
             return
         }
         #endif
@@ -574,7 +574,7 @@ final class AudiobookPlayer {
         guard hasMap, let s = (try? core.audiobookHeardSentence(bookId: bookID, seconds: time)) ?? nil,
               let all = try? core.sentences(bookId: s.book, section: s.section), all.indices.contains(Int(s.sentence)) else {
             addBookmark()
-            toast = Library.Toast(icon: "bookmark", title: String(localized: "记了一个书签"), detail: "\(title(chapter)) \(Self.clock(inChapter.at))")
+            toast = Library.Toast(icon: "bookmark", title: String(localized: "已添加书签"), detail: "\(title(chapter)) \(Self.clock(inChapter.at))")
             return
         }
         let raw = all[Int(s.sentence)]
@@ -586,7 +586,7 @@ final class AudiobookPlayer {
         guard let mark = try? core.markHeard(book: s.book, section: s.section, start: point(range.lowerBound), end: point(range.upperBound), text: text, style: style) else { return }
         let new = !known.contains(mark.id)
         let core = core
-        toast = Library.Toast(icon: "highlighter", title: new ? String(localized: "划了一句") : String(localized: "这句已经划过了"), detail: "“\(text.prefix(24))”",
+        toast = Library.Toast(icon: "highlighter", title: new ? String(localized: "已标注当前句") : String(localized: "该句已有划线"), detail: "“\(text.prefix(24))”",
                               undo: new ? { try? core.deleteMark(book: s.book, id: mark.id) } : nil)
     }
 
@@ -875,7 +875,7 @@ final class AudiobookPlayer {
             return true
         }
         if let e = m.extra, e.place == .middle {
-            let n = Notice(kind: .extra, text: String(localized: "不在书里的话 · \(Self.clock(e.t1 - e.t0))"), action: String(localized: "跳过"), extra: e)
+            let n = Notice(kind: .extra, text: String(localized: "非正文片段 · \(Self.clock(e.t1 - e.t0))"), action: String(localized: "跳过"), extra: e)
             if notice != n { notice = n }
         } else if notice?.kind == .extra {
             notice = nil
@@ -895,7 +895,7 @@ final class AudiobookPlayer {
     /// Reads what the recording leaves out with a voice, then on from where it picks up again.
     private func fill(_ run: UnreadRun) {
         queue.pause()
-        notice = Notice(kind: .filling, text: String(localized: "录音里没念这里，朗读补上"), action: nil)
+        notice = Notice(kind: .filling, text: String(localized: "录音略过此段，正用朗读补全"), action: nil)
         AirTraffic.trackTtsStarted(engine: "system", surface: "audiobook")
         let synth = AVSpeechSynthesizer()
         let done = SpokenDone { [weak self] in

@@ -416,7 +416,7 @@ fun Root(library: Library) {
                     }
                     Page.Wifi -> app.yuyue.me.SubPage(t("Wi‑Fi 传书"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.shelf.WifiPage(library) }
                     Page.Remote -> app.yuyue.shelf.RemotePage(library) { pages.removeAt(pages.lastIndex) }
-                    Page.Watched -> app.yuyue.me.SubPage(t("监听一个文件夹"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.shelf.WatchedPage(library) }
+                    Page.Watched -> app.yuyue.me.SubPage(t("自动导入文件夹"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.shelf.WatchedPage(library) }
                     Page.Feedback -> app.yuyue.me.SubPage(t("反馈"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.feedback.FeedbackPage { pages.removeAt(pages.lastIndex) } }
                     is Page.Record -> app.yuyue.shelf.BookRecordPage(library, page.book) { pages.removeAt(pages.lastIndex) }
                 }
@@ -527,9 +527,9 @@ fun Root(library: Library) {
         AlertDialog(
             onDismissRequest = { library.alert = null },
             containerColor = YY.c.card,
-            title = { Text(alert.title ?: t("出了点问题"), color = YY.c.t1) },
+            title = { Text(alert.title ?: t("操作遇到问题"), color = YY.c.t1) },
             text = { Text(alert.message, color = YY.c.t2) },
-            confirmButton = { TextButton({ library.alert = null }) { Text(t("好"), color = YY.tint.accent) } },
+            confirmButton = { TextButton({ library.alert = null }) { Text(t("确定"), color = YY.tint.accent) } },
         )
     }
 }

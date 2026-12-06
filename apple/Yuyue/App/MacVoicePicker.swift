@@ -69,7 +69,7 @@ struct ListeningPage: View {
     private var sources: some View {
         let shown = VoiceSource.active()
         return VStack(alignment: .leading, spacing: 12) {
-            SettingsHeading(String(localized: "声音来源"), note: String(localized: "点一个，进去听它的声音"))
+            SettingsHeading(String(localized: "声音来源"), note: String(localized: "选择声音来源以试听音色"))
                 .padding(.bottom, -2)
             FlatCard {
                 ForEach(Array(shown.enumerated()), id: \.element) { i, s in
@@ -698,9 +698,9 @@ struct VoiceSourcePage: View {
                 BookSegments(selection: book) { scrolled = false; focus.selectBook($0) }
                 Spacer(minLength: 8)
                 #if os(macOS)
-                Text("点语音听，指着点“选择”").font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1)
+                Text("点击试听，悬停后点击「选择」").font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1)
                 #else
-                Text("点一下听，再点“选择”").font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1).minimumScaleFactor(0.8)
+                Text("点击试听，满意后点击「选择」").font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1).minimumScaleFactor(0.8)
                 #endif
             }
             .padding(.top, 12).padding(.bottom, 8)
@@ -755,7 +755,7 @@ struct VoiceSourcePage: View {
                                     HStack(spacing: 6) {
                                         Image(systemName: "plus").font(.yy(size: 10.5, weight: .semibold))
                                         Text("克隆一个声音").font(.yy(size: 11.5, weight: .semibold))
-                                        Text("· 念 8 秒，声音不出本机").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
+                                        Text("· 录制 8 秒人声，全程本地处理").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
                                     }
                                     .foregroundStyle(YYColor.t1)
                                     .padding(.horizontal, 12)
@@ -1028,16 +1028,16 @@ private struct VoiceComposer: View {
     var typing: FocusState<Bool>.Binding
     private static let limit = 120
     #if os(macOS)
-    private static let prompt = String(localized: "想听他们念什么，写一句，或粘贴书里的一段")
+    private static let prompt = String(localized: "输入或粘贴任意文字进行试听对比")
     #else
-    private static let prompt = String(localized: "想听他们念什么，写一句")
+    private static let prompt = String(localized: "输入任意文字进行试听对比")
     #endif
     private var focus: ListeningFocus { .shared }
 
     var body: some View {
         let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         HStack(spacing: 8) {
-            ReadyLinesToggle(open: $linesOpen, help: Text("换一句现成的"))
+            ReadyLinesToggle(open: $linesOpen, help: Text("换一段示例"))
             TextField("", text: $draft, prompt: Text(book == .zh ? Self.prompt : "Type a line for them to read")
                 .font(.yy(size: 12)).foregroundStyle(YYColor.t3))
                 .textFieldStyle(.plain)
@@ -1049,14 +1049,14 @@ private struct VoiceComposer: View {
                 .padding(.leading, 2)
                 .offset(y: 2)
             #if os(macOS)
-            Text(draft.isEmpty ? String(localized: "回车发") : "\(draft.count) / \(Self.limit)")
+            Text(draft.isEmpty ? String(localized: "按回车应用") : "\(draft.count) / \(Self.limit)")
                 .font(.yy(size: 10.5).monospacedDigit()).foregroundStyle(YYColor.t3).fixedSize()
             #else
             if !draft.isEmpty {
                 Text("\(draft.count) / \(Self.limit)").font(.yy(size: 10.5).monospacedDigit()).foregroundStyle(YYColor.t3).fixedSize()
             }
             #endif
-            ComposerSendButton(ready: !empty, help: Text("发给大家"), action: send)
+            ComposerSendButton(ready: !empty, help: Text("应用到全部音色"), action: send)
         }
         .padding(.leading, 6).padding(.trailing, 6)
         .composerBox()
@@ -1647,7 +1647,7 @@ struct VoiceBubble: View {
             .contentShape(.rect(cornerRadius: 14))
         }
         .buttonStyle(.plain)
-        .help(Text(playing ? "停下" : "听\(voice.name)念"))
+        .help(Text(playing ? "停止" : "听\(voice.name)念"))
         .accessibilityLabel(Text("\(voice.name)，\(secs) 秒"))
     }
 
@@ -2027,7 +2027,7 @@ struct ListeningVoiceCard: View {
             if let last = log.entries.first, last.undone != true, case .defaults(let key, _)? = last.undo, key == book.key,
                Date.now.timeIntervalSince(last.date) < 600 {
                 HStack(spacing: 8) {
-                    Text("\(last.to) 换下了 \(last.from)").font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1)
+                    Text("已将 \(last.from) 切换为 \(last.to)").font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1)
                     Spacer(minLength: 4)
                     UndoButton { log.undo(last); focus.tick &+= 1 }
                 }
@@ -2115,8 +2115,8 @@ private struct VoicePlayer: View {
                             .frame(width: 30, height: 30).background(YYColor.t1, in: .circle).contentShape(.circle)
                     }
                     .buttonStyle(.plain)
-                    .help(Text(playing ? "停下" : "听\(voice.name)念"))
-                    .accessibilityLabel(Text(playing ? "停下" : "听\(voice.name)念"))
+                    .help(Text(playing ? "停止" : "听\(voice.name)念"))
+                    .accessibilityLabel(Text(playing ? "停止" : "听\(voice.name)念"))
                     HStack(spacing: 2) {
                         ForEach(Array(waveHeights(seed: voice.id, bars: Self.bars, tallest: 24, taper: 0.6).enumerated()), id: \.offset) { i, h in
                             RoundedRectangle(cornerRadius: 1)
@@ -2163,7 +2163,7 @@ private struct UndoButton: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.uturn.backward").font(.system(size: 10, weight: .semibold))
-                Text("换回").font(.yy(size: 11.5, weight: .medium))
+                Text("撤销切换").font(.yy(size: 11.5, weight: .medium))
                 Text("⌘Z").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
             }
             .foregroundStyle(YYColor.t1)

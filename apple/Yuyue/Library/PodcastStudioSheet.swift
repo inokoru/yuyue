@@ -159,7 +159,7 @@ struct PodcastStudioSheet: View {
                 .padding(16)
             }
             .background(YYColor.bg)
-            .navigationTitle(String(localized: "酿一期书房电台"))
+            .navigationTitle(String(localized: "生成一期书房电台"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -223,7 +223,7 @@ struct PodcastStudioSheet: View {
     private var unifiedTopBar: some View {
         HStack(alignment: .center, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 9) {
-                Text("酿一期书房电台")
+                Text("生成一期书房电台")
                     .font(PodcastStyle.songti(19))
                     .foregroundStyle(YYColor.t1)
                     .lineLimit(1)
@@ -346,7 +346,7 @@ struct PodcastStudioSheet: View {
             Button(action: generate) {
                 Text(
                     library.podcastHub.isGeneratingStudio
-                        ? String(localized: "正在酿制…")
+                        ? String(localized: "正在生成…")
                         : String(localized: "开始生成")
                 )
                 .font(.yy(size: 12, weight: .medium))
@@ -456,7 +456,7 @@ struct PodcastStudioSheet: View {
                 Button(action: generate) {
                     Text(
                         library.podcastHub.isGeneratingStudio
-                            ? String(localized: "正在酿制…")
+                            ? String(localized: "正在生成…")
                             : String(localized: "开始生成")
                     )
                     .font(.yy(size: 12.5, weight: .medium))

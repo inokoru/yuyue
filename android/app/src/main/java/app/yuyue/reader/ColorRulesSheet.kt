@@ -700,7 +700,7 @@ private fun ColorRuleEditorSubpage(
                                 }
                                 if (rule.pattern.contains("(")) {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(t("仅着色第 1 捕获组 ( )"), style = YY.font(11.5f), color = YY.c.t1, modifier = Modifier.weight(1f))
+                                        Text(t("仅着色括号内第 1 组 ( )"), style = YY.font(11.5f), color = YY.c.t1, modifier = Modifier.weight(1f))
                                         Switch(!rule.includeDelimiters, { rule = rule.copy(includeDelimiters = !it) })
                                     }
                                 }
@@ -747,7 +747,7 @@ private fun ColorRuleEditorSubpage(
                 if (bookID != null) {
                     row {
                         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(t("用于"), style = YY.font(11.5f), color = YY.c.t1, modifier = Modifier.weight(1f))
+                            Text(t("适用书籍"), style = YY.font(11.5f), color = YY.c.t1, modifier = Modifier.weight(1f))
                             YYSegments(
                                 listOf(true to t("这本书"), false to t("全部书")),
                                 rule.book != null,
@@ -773,7 +773,7 @@ private fun ColorRuleEditorSubpage(
             if (!isNew) {
                 var asking by remember { mutableStateOf(false) }
                 Text(
-                    t("删掉"),
+                    t("删除"),
                     style = YY.font(12.5f, FontWeight.Medium),
                     color = YY.c.danger,
                     modifier = Modifier
@@ -783,9 +783,9 @@ private fun ColorRuleEditorSubpage(
                 )
                 if (asking) {
                     app.yuyue.me.ConfirmDialog(
-                        t("删掉“%@”？", rule.displayTitle()),
-                        t("删掉后对应文字将恢复默认纸面墨色。"),
-                        t("删掉"),
+                        t("删除「%@」？", rule.displayTitle()),
+                        t("删除后，对应文字将恢复默认纸面墨色。"),
+                        t("删除"),
                         {
                             asking = false
                             runCatching { core.deleteColorRule(rule.id) }

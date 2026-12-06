@@ -721,13 +721,13 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
                     var addSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
                     addSp.Children.Add(YYIcons.Make("plus", 11, ThemeHelper.Brush(pCol.T1)));
-                    addSp.Children.Add(new TextBlock { Text = L10n.T("加书"), FontSize = 12, Foreground = ThemeHelper.Brush(pCol.T1), VerticalAlignment = VerticalAlignment.Center });
+                    addSp.Children.Add(new TextBlock { Text = L10n.T("添加书籍"), FontSize = 12, Foreground = ThemeHelper.Brush(pCol.T1), VerticalAlignment = VerticalAlignment.Center });
                     var addBookBtn = new Button
                     {
                         Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
                         Content = addSp,
                     };
-                    ToolTipService.SetToolTip(addBookBtn, L10n.T("加一本纸书或在别处读的书，打个书名就行"));
+                    ToolTipService.SetToolTip(addBookBtn, L10n.T("添加纸书或外部阅读记录，输入书名即可"));
                     addBookBtn.Click += (_, _) => _ = PromptAddRecordBookAsync(_recordBuilder.ActiveStatus);
 
                     HeaderRightExtras.Children.Add(statsBtn);
@@ -2070,7 +2070,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         flyout.Items.Add(new MenuFlyoutSeparator());
         Add("Wi‑Fi 传书…", ShowWifiTransfer);
         Add("远程书库 (OPDS / WebDAV)…", ShowRemoteLibrary);
-        Add("加一本书…", () => _ = PromptAddRecordBookAsync(ReadingStatus.Reading));
+        Add("添加书籍…", () => _ = PromptAddRecordBookAsync(ReadingStatus.Reading));
         flyout.Items.Add(new MenuFlyoutSeparator());
         Add("导入快照…", () => _ = ImportSnapshotAsync());
 

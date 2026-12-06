@@ -1812,7 +1812,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             var newPaperBtn = new Button
             {
                 Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                Content = L10n.T("自己调一张"),
+                Content = L10n.T("自定义纸张"),
                 FontSize = 11.5,
                 MinHeight = 22,
                 Padding = new Thickness(6, 0, 6, 0),
@@ -2211,13 +2211,13 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                 dark, fontSize: 11.5, height: 28)));
 
             root.Children.Add(MakeOptionRow("首行缩进", YYChrome.MakeSegmentedBar(
-                [("auto", "跟书"), ("on", "缩进"), ("off", "不缩")],
+                [("auto", "跟随原书"), ("on", "缩进"), ("off", "不缩进")],
                 _settings.Indent is null ? "auto" : (_settings.Indent.Value ? "on" : "off"),
                 v => { _settings = _settings with { Indent = v switch { "on" => true, "off" => false, _ => null } }; PushSettingsToReader(save: true); },
                 dark, fontSize: 11.5, height: 28)));
 
             root.Children.Add(MakeOptionRow("两端对齐", YYChrome.MakeSegmentedBar(
-                [("auto", "跟书"), ("on", "对齐"), ("off", "靠左")],
+                [("auto", "跟随原书"), ("on", "两端对齐"), ("off", "左对齐")],
                 _settings.Justify is null ? "auto" : (_settings.Justify.Value ? "on" : "off"),
                 v => { _settings = _settings with { Justify = v switch { "on" => true, "off" => false, _ => null } }; PushSettingsToReader(save: true); },
                 dark, fontSize: 11.5, height: 28)));

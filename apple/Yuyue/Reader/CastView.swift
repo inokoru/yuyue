@@ -201,7 +201,7 @@ struct CastSheet: View {
         if let other = m.maybeSame {
             Button { act.edit(.merge(into: other, from: m.name)) } label: { Label(String(localized: "合并到 \(other)"), systemImage: "arrow.triangle.merge") }
         }
-        Button { mergingFrom = m.name } label: { Label(String(localized: "合并到别人…"), systemImage: "magnifyingglass") }
+        Button { mergingFrom = m.name } label: { Label(String(localized: "合并到其他角色…"), systemImage: "magnifyingglass") }
         Divider()
         Button { act.edit(.setGender(name: m.name, gender: .f)) } label: { Label(String(localized: "设为女性"), systemImage: m.gender == .f ? "checkmark" : "person") }
         Button { act.edit(.setGender(name: m.name, gender: .m)) } label: { Label(String(localized: "设为男性"), systemImage: m.gender == .m ? "checkmark" : "person") }
@@ -266,9 +266,9 @@ struct CastContext {
             if !auto.isFallback {
                 return (String(localized: "\(auto.voice.name) · 自动"), false)
             }
-            return (String(localized: "自动 · 跟旁白"), false)
+            return (String(localized: "自动 · 跟随旁白"), false)
         }
-        return (String(localized: "跟旁白"), false)
+        return (String(localized: "跟随旁白"), false)
     }
 
     func set(_ name: String, _ voice: RoleVoice) {
@@ -374,14 +374,14 @@ private struct RoleView: View {
                     YYRow(String(localized: "声音"), icon: "waveform", value: voiceName, chevron: true)
                 }
                 .buttonStyle(.plain)
-                YYRow(title: String(localized: "气泡放在"), icon: "rectangle.split.2x1") {
+                YYRow(title: String(localized: "气泡位置"), icon: "rectangle.split.2x1") {
                     YYSegments(items: [(false, String(localized: "左边")), (true, String(localized: "右边"))], selection: binding(\.right), small: true)
                         .fixedSize(horizontal: true, vertical: false)
                 }
             }
             VStack(spacing: YYUI.s(20)) {
-                slider(String(localized: "快慢"), value: "\(String(format: "%.1f", voice.rate))×", note: String(localized: "在全书速度上再快或慢一点"), range: 0.7 ... 1.4, key: \.rate)
-                slider(String(localized: "高低"), value: voice.pitch == 0 ? "0" : String(format: "%+.0f", voice.pitch), note: String(localized: "声音高一点或低一点"), range: -6 ... 6, key: \.pitch, step: 1)
+                slider(String(localized: "语速"), value: "\(String(format: "%.1f", voice.rate))×", note: String(localized: "在全书速度上再快或慢一点"), range: 0.7 ... 1.4, key: \.rate)
+                slider(String(localized: "音调"), value: voice.pitch == 0 ? "0" : String(format: "%+.0f", voice.pitch), note: String(localized: "声音高一点或低一点"), range: -6 ... 6, key: \.pitch, step: 1)
             }
             .padding(YYUI.s(14))
             .yyCard()
@@ -402,7 +402,7 @@ private struct RoleView: View {
             .buttonStyle(.plain)
             .padding(.top, YYUI.s(12))
             if voice != RoleVoice(voice: nil, rate: 1, pitch: 0, right: false) {
-                Button(context.dramaEnabled ? String(localized: "恢复自动选角") : String(localized: "改回跟旁白")) {
+                Button(context.dramaEnabled ? String(localized: "恢复自动选角") : String(localized: "恢复跟随旁白")) {
                     voice = RoleVoice(voice: nil, rate: 1, pitch: 0, right: false)
                     context.set(name, voice)
                 }
@@ -490,11 +490,11 @@ private struct VoiceChoiceView: View {
             follow: name.map { n in
                 let auto = context.autoVoice(for: n)
                 let fallbackVoice = auto?.voice ?? narratorVoice
-                let title = context.dramaEnabled ? String(localized: "自动选角") : String(localized: "跟旁白")
+                let title = context.dramaEnabled ? String(localized: "自动选角") : String(localized: "跟随旁白")
                 let detail: String = if context.dramaEnabled, let auto, !auto.isFallback {
                     String(localized: "广播剧自动分配为「\(auto.voice.name)」，也可手动改选")
                 } else if context.dramaEnabled {
-                    String(localized: "性别未定或暂无可用音色时先跟旁白，设为男/女后自动分声")
+                    String(localized: "性别未定或暂无可用音色时默认跟随旁白，设为男/女后自动分配声线")
                 } else {
                     String(localized: "现在旁白是\(narratorVoice?.name ?? "")，旁白换了\(n)也跟着换")
                 }
@@ -574,11 +574,11 @@ private struct VoiceChoiceView: View {
         let narratorVoice = context.player?.currentVoice(for: context.language)
         let auto = context.autoVoice(for: characterName)
         let previewVoice = auto?.voice ?? narratorVoice
-        let title = context.dramaEnabled ? String(localized: "自动选角") : String(localized: "跟旁白")
+        let title = context.dramaEnabled ? String(localized: "自动选角") : String(localized: "跟随旁白")
         let detail: String = if context.dramaEnabled, let auto, !auto.isFallback {
             String(localized: "广播剧自动分配为「\(auto.voice.name)」，也可手动改选")
         } else if context.dramaEnabled {
-            String(localized: "性别未定或暂无可用音色时先跟旁白，设为男/女后自动分声")
+            String(localized: "性别未定或暂无可用音色时默认跟随旁白，设为男/女后自动分配声线")
         } else {
             String(localized: "现在旁白是\(narratorVoice?.name ?? "")，旁白换了\(characterName)也跟着换")
         }
@@ -830,7 +830,7 @@ struct DramaListenGroup: View {
         let core = core, id = bookID
         Task {
             let ok = await DramaSynth.exportM4B(core, dir, book: id, to: url)
-            exporting = ok ? nil : String(localized: "没导出来，再试一次")
+            exporting = ok ? nil : String(localized: "导出失败，请重试")
             #if os(iOS)
             if ok { shared = url }
             #endif
@@ -1029,7 +1029,7 @@ struct CastPanel: View {
                             if let other = m.maybeSame {
                                 DramaMenuRow(title: String(localized: "合并到 \(other)"), symbol: "arrow.triangle.merge") { close { edit(.merge(into: other, from: m.name)) } }
                             }
-                            DramaMenuRow(title: String(localized: "合并到别人…"), symbol: "magnifyingglass") { close { merging = m.name } }
+                            DramaMenuRow(title: String(localized: "合并到其他角色…"), symbol: "magnifyingglass") { close { merging = m.name } }
                         }
                         DramaMenuGroup {
                             DramaMenuRow(title: String(localized: "设为女性"), symbol: m.gender == .f ? "checkmark" : "person",
@@ -1089,9 +1089,9 @@ struct CastPanel: View {
             if !auto.isDialogueFallback {
                 return (String(localized: "\(v.name) · 自动"), false)
             }
-            return (String(localized: "自动 · 跟旁白"), false)
+            return (String(localized: "自动 · 跟随旁白"), false)
         }
-        return (String(localized: "跟旁白"), false)
+        return (String(localized: "跟随旁白"), false)
     }
 
     private func load() async {

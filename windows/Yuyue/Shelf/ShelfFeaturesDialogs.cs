@@ -221,7 +221,7 @@ public static class ShelfFeaturesDialogs
                         row.Finished = true;
                         if (!string.IsNullOrWhiteSpace(ev.Title))
                             row.NameText.Text = ev.Title;
-                        row.StatusText.Text = L10n.T("已经放进书架");
+                        row.StatusText.Text = L10n.T("已加入书架");
                         row.StatusText.Foreground = ThemeHelper.Brush(p.Ok);
                         row.Bar.Visibility = Visibility.Collapsed;
                         row.Badge.Content = YYIcons.Make("check-circle", 14, ThemeHelper.Brush(p.Ok));

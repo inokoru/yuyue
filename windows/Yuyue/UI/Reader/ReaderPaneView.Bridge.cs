@@ -2724,7 +2724,7 @@ public sealed partial class ReaderPaneView
 
         SentenceOrigText.Text = orig;
         _lastSentenceTranslation = null;
-        CopySentenceTransBtn.Content = L10n.T("拷贝");
+        CopySentenceTransBtn.Content = L10n.T("复制");
         if (!_library.Companion.IsConfigured)
         {
             SentenceLoadingRow.Visibility = Visibility.Collapsed;
@@ -2776,8 +2776,8 @@ public sealed partial class ReaderPaneView
         var dp = new DataPackage();
         dp.SetText(_lastSentenceTranslation);
         Clipboard.SetContent(dp);
-        CopySentenceTransBtn.Content = L10n.T("已拷贝");
-        ShowReaderAlert("已拷贝译文");
+        CopySentenceTransBtn.Content = L10n.T("已复制");
+        ShowReaderAlert("已复制译文");
     }
 
     // ---------- Full-Section Inline Translation (原文 / 双语对照 / 仅译文) ----------
@@ -3002,11 +3002,11 @@ public sealed partial class ReaderPaneView
 
         if (menu.Items.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
 
-        var otherItem = new MenuFlyoutItem { Text = L10n.T("别的人物…") };
+        var otherItem = new MenuFlyoutItem { Text = L10n.T("其他角色…") };
         otherItem.Click += async (_, _) =>
         {
             if (RootGrid.XamlRoot is not { } xr) return;
-            var picked = await VoiceCloneAndDramaDialogs.ShowPeoplePickerDialogAsync(xr, _library, _bookId, _currentSection, L10n.T("是谁说的"));
+            var picked = await VoiceCloneAndDramaDialogs.ShowPeoplePickerDialogAsync(xr, _library, _bookId, _currentSection, L10n.T("角色台词"));
             if (picked is not null && !_disposed)
             {
                 try
@@ -3107,7 +3107,7 @@ public sealed partial class ReaderPaneView
         {
             AddItem(string.IsNullOrWhiteSpace(existingMark.Note) ? "写想法…" : "改想法…", () => _ = OpenThoughtEditorAsync(existingMark));
 
-            var stylesSub = new MenuFlyoutSubItem { Text = L10n.T("换个样子") };
+            var stylesSub = new MenuFlyoutSubItem { Text = L10n.T("更改样式") };
             foreach (var (st, label) in new[]
             {
                 (MarkStyle.Yellow, "黄色"),
@@ -3187,11 +3187,11 @@ public sealed partial class ReaderPaneView
             {
                 AddItem("从这句读", () => StartListenFromSentence(ts));
                 if (_bubblesOn || _dramaModeOn)
-                    AddItem("谁说的…", () => ShowBubbleSpeakerFlyout(ts, targetOffset ?? 0, null, pos));
+                    AddItem("设置说话人…", () => ShowBubbleSpeakerFlyout(ts, targetOffset ?? 0, null, pos));
                 menu.Items.Add(new MenuFlyoutSeparator());
             }
             AddItem(_audio.IsPlaying ? "暂停朗读" : "从这页读", ToggleListenPlayback);
-            AddItem("加书签 / 拿掉书签", ToggleBookmarkAtCurrentPosition);
+            AddItem("添加 / 取消书签", ToggleBookmarkAtCurrentPosition);
             menu.Items.Add(new MenuFlyoutSeparator());
             AddItem("书内搜索", () => { OpenLeftPane("search"); FocusLeftSearchBox(); });
             AddItem("目录", () => OpenLeftPane("toc"));

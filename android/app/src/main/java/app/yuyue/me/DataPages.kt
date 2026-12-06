@@ -151,7 +151,7 @@ fun SyncPage(sync: Sync) {
         }
         var stopping by remember { mutableStateOf(false) }
         if (sync.on) DestructiveCard(t("停止同步")) { stopping = true }
-        if (stopping) ConfirmDialog(t("停止同步？"), t("网盘里已经同步过去的留着不动；以后这台手机上的改动不再同步。"), t("停止同步"), { sync.stop() }) { stopping = false }
+        if (stopping) ConfirmDialog(t("停止同步？"), t("网盘中已同步的数据会保留，此后本机的更改将不再同步。"), t("停止同步"), { sync.stop() }) { stopping = false }
         Row(Modifier.padding(start = YY.s(4), top = YY.s(10)), horizontalArrangement = Arrangement.spacedBy(YY.s(5)), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.lock, null, tint = YY.c.t3, modifier = Modifier.size(YY.s(11)))
             Text(t("无需注册账号，数据仅在你的设备与个人网盘之间传输。"), style = YY.font(10f), color = YY.c.t3)
@@ -657,8 +657,8 @@ fun SnapshotImportSheet(library: Library, file: File, info: SnapshotInfo, dismis
                 Text(tags.joinToString(" · "), style = YY.font(11f, FontWeight.Medium, tnum = true), color = YY.c.t1, modifier = Modifier.padding(top = 8.dp))
             }
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Choice(t("合并"), t("这台设备上的都留着，加上快照里没有的；同一条取较新的。"), !replace, Modifier.weight(1f)) { replace = false }
-                Choice(t("覆盖"), t("这台设备上的全部换成快照里的。换之前先自动备份一份。"), replace, Modifier.weight(1f)) { replace = true }
+                Choice(t("合并"), t("保留本机现有数据，并合并快照中的新增与更新内容。"), !replace, Modifier.weight(1f)) { replace = false }
+                Choice(t("覆盖"), t("用快照内容覆盖本机数据，覆盖前将自动备份当前数据。"), replace, Modifier.weight(1f)) { replace = true }
             }
             Text(problem ?: change(info, replace), style = YY.font(10.5f), color = if (problem == null) YY.c.t2 else YY.c.danger, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
             Spacer(Modifier.height(12.dp))
@@ -673,7 +673,7 @@ fun SnapshotImportSheet(library: Library, file: File, info: SnapshotInfo, dismis
                         }
                         library.reload()
                         library.notesChanged()
-                        library.note(Library.Toast.Icon.Check, t("快照导入好了"), "")
+                        library.note(Library.Toast.Icon.Check, t("快照导入完成"), "")
                         dismiss()
                     } catch (e: Exception) {
                         problem = Library.message(e)
@@ -703,7 +703,7 @@ private fun Choice(title: String, detail: String, on: Boolean, modifier: Modifie
 /** What 合并 or 覆盖 would do to the counts that change, in a line (as on Apple). */
 private fun change(info: SnapshotInfo, replace: Boolean): String {
     val after = if (replace) info.replaced else info.merged
-    if (after == info.now && !replace) return t("这份快照里的，这台设备上都已经有了")
+    if (after == info.now && !replace) return t("快照中的内容均已存在于本机，无需重复导入")
     val parts = mutableListOf<String>()
     if (info.parts.notes) parts += t("笔记 %@ → %@ 条", "${info.now.notes}", "${after.notes}")
     if (info.parts.words) parts += t("生词 %@ → %@ 个", "${info.now.words}", "${after.words}")

@@ -428,7 +428,7 @@ fun ClonedCardDetailPanel(
                             card = updated
                         }
                     },
-                ) { Text(t("好"), color = YY.tint.accent) }
+                ) { Text(t("确定"), color = YY.tint.accent) }
             },
             dismissButton = {
                 TextButton(onClick = { renaming = false }) { Text(t("取消"), color = YY.c.t2) }
@@ -441,7 +441,7 @@ fun ClonedCardDetailPanel(
             onDismissRequest = { deleting = false },
             containerColor = YY.c.card,
             title = { Text(t("删除“%@”？", currentCard.name), color = YY.c.t1) },
-            text = { Text(t("录好的参考音和语气会从这台设备上删掉。"), color = YY.c.t2) },
+            text = { Text(t("本机保存的参考录音与语气样本将一并删除。"), color = YY.c.t2) },
             confirmButton = {
                 TextButton(
                     onClick = {

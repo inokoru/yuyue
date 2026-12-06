@@ -1002,7 +1002,7 @@ struct PhoneCompanion: View {
     private func copyAnswerButton(_ answer: BookCompanion.Answer) -> some View {
         Button {
             UIPasteboard.general.string = BookCompanion.noteText(from: answer.text)
-            model.show(Library.Toast(icon: "checkmark", title: String(localized: "复制好了"), detail: ""))
+            model.show(Library.Toast(icon: "checkmark", title: String(localized: "已复制"), detail: ""))
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "doc.on.doc")
@@ -1144,7 +1144,7 @@ struct PhoneCompanion: View {
         if context.excerptCount > 0 { detailParts.append(String(localized: "原文 \(context.excerptCount) 段 / \(context.excerptChars) 字")) }
         if context.quoteChars > 0 { detailParts.append(String(localized: "选文 \(context.quoteChars) 字")) }
         if context.historyTurns > 0 { detailParts.append(String(localized: "对话历史 \(context.historyTurns) 轮")) }
-        if context.hasGlobalPrompt { detailParts.append(String(localized: "已附全局 Prompt")) }
+        if context.hasGlobalPrompt { detailParts.append(String(localized: "已附全局提示词")) }
         if context.cachedTokens > 0 { detailParts.append(String(localized: "提示词缓存命中 \(CompanionUsage.formatCount(context.cachedTokens))")) }
         let detailSummary = detailParts.joined(separator: " · ")
 
@@ -1675,7 +1675,7 @@ struct PhoneCompanion: View {
                 }
             }
             if companion.needsCloudDisclosure {
-                Text(String(localized: "首次使用云端模型说明：发送时会将问题、合规对话和本轮用到的书中段落发给所选服务商。"))
+                Text(String(localized: "首次使用云端模型说明：发送时会将问题、当前对话记录和本轮引用的原文片段发给所选服务商。"))
                     .font(.yy(size: 11))
                     .foregroundStyle(YYColor.t3)
                     .padding(.horizontal, 4)
@@ -2080,7 +2080,7 @@ private struct PhoneCompanionModelPicker: View {
                     .foregroundStyle(tint.accent)
                     .frame(width: 44, height: 44)
                     .background(tint.accentSoft, in: .rect(cornerRadius: 12))
-                Text("还没添加 AI 服务商")
+                Text("尚未添加 AI 服务商")
                     .font(.yy(size: 15, weight: .semibold))
                     .foregroundStyle(YYColor.t1)
                 Text("支持 DeepSeek、通义千问、Claude、OpenAI、Ollama 等")
@@ -2111,7 +2111,7 @@ private struct PhoneCompanionModelPicker: View {
                 ServiceTile(mark: p.kind == .apple ? .thisMac : .provider(p), size: 36)
                 Text(p.kind == .apple
                      ? (Companion.appleAvailability ?? String(localized: "Apple 智能暂不可用"))
-                     : String(localized: "还没填好 \(p.title) 的 Key"))
+                     : String(localized: "尚未填写 \(p.title) 的密钥"))
                     .font(.yy(size: 13.5))
                     .foregroundStyle(YYColor.t2)
                     .multilineTextAlignment(.center)

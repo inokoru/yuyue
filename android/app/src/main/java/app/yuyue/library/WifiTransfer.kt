@@ -60,7 +60,7 @@ class WifiTransfer(private val context: Context, private val library: Library) {
         val s = runCatching { ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(8080)) } }.getOrNull()
             // 8080 taken by something else: any free one will do.
             ?: runCatching { ServerSocket(0) }.getOrNull()
-            ?: run { problem = t("没法开始传书，过一会儿再试"); return }
+            ?: run { problem = t("无法启动 Wi‑Fi 传书，请稍后重试"); return }
         server = s
         address = if (s.localPort == 80) ip else "$ip:${s.localPort}"
         Thread {
@@ -135,8 +135,8 @@ class WifiTransfer(private val context: Context, private val library: Library) {
                 raf.write(r.body)
             }
         } catch (e: Exception) {
-            update(id) { it.copy(state = Item.State.Failed(t("手机存不下了"))) }
-            return json(JSONObject().put("received", item.received).put("error", t("手机存不下了")))
+            update(id) { it.copy(state = Item.State.Failed(t("设备存储空间不足"))) }
+            return json(JSONObject().put("received", item.received).put("error", t("设备存储空间不足")))
         }
         val received = offset + r.body.size
         val importing = received >= item.size
@@ -188,16 +188,16 @@ class WifiTransfer(private val context: Context, private val library: Library) {
             "lang" to if (L10n.chinese) "zh-Hans" else "en",
             "title" to t("语阅 · Wi‑Fi 传书"),
             "heading" to html(t("传书到「%@」", Library.deviceName(context))),
-            "formats" to t("EPUB、PDF、TXT、MD、MOBI、AZW3。传完直接放进书架。"),
-            "drop" to t("把书拖到这里，或者点这里选文件"),
-            "many" to t("一次可以放很多本"),
-            "sending" to t("正在传"),
-            "gone" to t("连不上手机了。回到语阅的“Wi‑Fi 传书”页面，这里会从断的地方接着传。"),
-            "awake" to t("传的时候让手机上的那一页亮着。"),
+            "formats" to t("支持 EPUB、PDF、TXT、MD、MOBI、AZW3，传输完成后自动加入书架。"),
+            "drop" to t("将文件拖拽到此处，或点击选择文件"),
+            "many" to t("支持一次选择多个文件"),
+            "sending" to t("正在传输"),
+            "gone" to t("与手机的连接已断开。请回到语阅的「Wi‑Fi 传书」页面，传输将自动从断点继续。"),
+            "awake" to t("传输过程中请保持手机上的传书页面常亮。"),
             "files" to js(t("%d 个文件")),
-            "done" to js(t("已经放进书架")),
+            "done" to js(t("已加入书架")),
             "queued" to js(t("排队中")),
-            "importing" to js(t("正在放进书架…")),
+            "importing" to js(t("正在加入书架…")),
         )
         for ((k, v) in words) page = page.replace("{{$k}}", v)
         return page

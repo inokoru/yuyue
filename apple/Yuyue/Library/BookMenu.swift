@@ -285,7 +285,7 @@ struct StatusMenuCard: View {
             }
             .padding(.vertical, 5)
             VStack(spacing: 0) {
-                MenuCardRow(title: String(localized: "放进合集…"), symbol: "rectangle.stack") { close(); pickCollection() }
+                MenuCardRow(title: String(localized: "加入合集…"), symbol: "rectangle.stack") { close(); pickCollection() }
                 MenuCardRow(title: String(localized: "删除…"), symbol: "trash", color: YYColor.danger) { close(); delete() }
             }
             .padding(.vertical, 4)

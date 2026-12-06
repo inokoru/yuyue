@@ -724,7 +724,7 @@ final class SettingsLog {
         ImmersivePrefs.marksKey: Watched(title: String(localized: "沉浸时隐藏划线"), kind: .bool, standard: .bool(false)),
         ImmersivePrefs.hintsKey: Watched(title: String(localized: "沉浸时隐藏提示"), kind: .bool, standard: .bool(true)),
         ImmersivePrefs.stillKey: Watched(title: String(localized: "关闭翻页动画"), kind: .bool, standard: .bool(true)),
-        "companion.provider": Watched(title: String(localized: "书伴用"), kind: .string, standard: .string(CompanionProvider.apple.id)) {
+        "companion.provider": Watched(title: String(localized: "书伴模型"), kind: .string, standard: .string(CompanionProvider.apple.id)) {
             if case .string(let s) = $0 { s == CompanionProvider.apple.id ? SettingsDevice.name : CompanionProvider.find(s)?.title ?? s } else { "" }
         },
         "player.voice.zh": Watched(title: String(localized: "中文声音"), kind: .string, standard: .string("")) {
@@ -843,7 +843,7 @@ final class SettingsLog {
             case .paper: YYPaper.all.first { $0.id == v }?.name ?? Papers.shared.paper(v)?.name ?? v
             case .font: FontShelf.shared.name(v)
             case .size: v
-            case .lineHeight: ["1.6": String(localized: "紧"), "": String(localized: "适中"), "2.2": String(localized: "松")][v] ?? v
+            case .lineHeight: ["1.6": String(localized: "紧凑"), "": String(localized: "适中"), "2.2": String(localized: "宽松")][v] ?? v
             case .bodyWidth: ["1.0": String(localized: "窄"), "0.0": String(localized: "宽")][v] ?? String(localized: "适中")
             case .mode: v == "scrolled" ? String(localized: "上下滚动") : String(localized: "左右翻页")
             case .justify, .indent, .compress: v == "1" ? String(localized: "开") : String(localized: "关")
@@ -1126,8 +1126,8 @@ struct SettingsNewPaperTile: View {
             .settingsTile(selected: false)
         }
         .buttonStyle(.plain)
-        .help(Text("自己调一张纸"))
-        .accessibilityLabel(Text("自己调一张纸"))
+        .help(Text("自定义纸张"))
+        .accessibilityLabel(Text("自定义纸张"))
     }
 }
 

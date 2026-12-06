@@ -600,7 +600,7 @@ class AudiobookPlayer(private val context: Context, private val library: Library
         }
         val e = m.extra
         if (e != null && e.place == ExtraPlace.MIDDLE) {
-            val n = Notice(Notice.Kind.Extra, t("不在书里的话 · %@", clock(e.t1 - e.t0)), t("跳过"), e)
+            val n = Notice(Notice.Kind.Extra, t("非正文片段 · %@", clock(e.t1 - e.t0)), t("跳过"), e)
             if (notice != n) notice = n
         } else if (notice?.kind == Notice.Kind.Extra) notice = null
         // 没念的用朗读补上: at the end of the sentence before them.
@@ -617,7 +617,7 @@ class AudiobookPlayer(private val context: Context, private val library: Library
     /** Reads what the recording leaves out with a voice, then on from where it picks up again. */
     private fun fill(run: UnreadRun) {
         fillingRun = run
-        notice = Notice(Notice.Kind.Filling, t("录音里没念这里，朗读补上"), null)
+        notice = Notice(Notice.Kind.Filling, t("录音略过此段，正用朗读补全"), null)
         val last = "fill-${run.at}"
         var engine: android.speech.tts.TextToSpeech? = null
         engine = android.speech.tts.TextToSpeech(context) { status ->
@@ -667,7 +667,7 @@ class AudiobookPlayer(private val context: Context, private val library: Library
         val raw = s?.let { all?.getOrNull(it.sentence.toInt()) }
         if (s == null || raw == null) {
             addBookmark()
-            toast = Library.Toast(Library.Toast.Icon.Check, t("记了一个书签"), "${title(chapter)} ${clock(inChapter.first)}")
+            toast = Library.Toast(Library.Toast.Icon.Check, t("已添加书签"), "${title(chapter)} ${clock(inChapter.first)}")
             return
         }
         val text = raw.trim()
@@ -679,7 +679,7 @@ class AudiobookPlayer(private val context: Context, private val library: Library
         val mark = runCatching { core.markHeard(s.book, s.section, point(from), point(from + text.length), text, style) }.getOrNull() ?: return
         val new = mark.id !in known
         toast = Library.Toast(
-            Library.Toast.Icon.Highlight, if (new) t("划了一句") else t("这句已经划过了"), "“${text.take(24)}”",
+            Library.Toast.Icon.Highlight, if (new) t("已标注当前句") else t("该句已有划线"), "“${text.take(24)}”",
             undo = if (new) ({ runCatching { core.deleteMark(s.book, mark.id) } }) else null,
         )
     }

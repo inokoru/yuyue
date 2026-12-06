@@ -671,7 +671,7 @@ fun FeedbackPage(close: () -> Unit) {
                 .padding(top = YY.s(4), bottom = YY.s(12)),
             verticalArrangement = Arrangement.spacedBy(YY.s(10)),
         ) {
-            Text(t("语阅还在早期，哪里不对、想要什么，直接写。"), style = YY.font(11.5f), color = YY.c.t2)
+            Text(t("欢迎反馈使用中遇到的问题或功能建议。"), style = YY.font(11.5f), color = YY.c.t2)
 
             // Unified editor card: multi-line input, screenshot strip, divider, bottom toolbar.
             Column(

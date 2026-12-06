@@ -152,7 +152,7 @@ struct MacBooksView: View {
             Button { newTitle = ""; adding = true } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "plus").font(.yy(size: 11, weight: .semibold))
-                    Text("加书")
+                    Text("添加书籍")
                 }
                 .font(.yy(size: 12))
                 .foregroundStyle(YYColor.t1)
@@ -160,7 +160,7 @@ struct MacBooksView: View {
                 .frame(height: 28)
             }
             .buttonStyle(YYPillChrome())
-            .help(String(localized: "加一本纸书或在别处读的书，打个书名就行"))
+            .help(String(localized: "添加纸书或外部阅读记录，输入书名即可"))
         }
     }
 
@@ -168,7 +168,7 @@ struct MacBooksView: View {
         VStack(spacing: 6) {
             Text(emptyLine).font(.yy(size: 13)).foregroundStyle(YYColor.t2)
             if status == .want || status == .reading {
-                Button(String(localized: "加一本书")) { newTitle = ""; adding = true }
+                Button(String(localized: "添加书籍")) { newTitle = ""; adding = true }
                     .buttonStyle(RecordButton(main: true))
                     .padding(.top, 8)
             }
@@ -191,7 +191,7 @@ struct MacBooksView: View {
 
     private var addSheet: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("加一本书").font(.yy(size: 15, weight: .semibold))
+            Text("添加书籍").font(.yy(size: 15, weight: .semibold))
             TextField(String(localized: "书名"), text: $newTitle)
                 .font(YYUI.serif(17, .bold))
                 .textFieldStyle(.plain)
@@ -301,7 +301,7 @@ struct MacStatsSheet: View {
                     if !perBook.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Text("每本书").font(.yy(size: 12, weight: .semibold)).foregroundStyle(YYColor.t2)
+                                Text("各书统计").font(.yy(size: 12, weight: .semibold)).foregroundStyle(YYColor.t2)
                                 Spacer()
                                 Text("\(periodWord) · 按时长").font(.yy(size: 11)).foregroundStyle(YYColor.t3)
                             }
@@ -339,8 +339,8 @@ struct MacStatsSheet: View {
                 }
                 Spacer()
                 HStack(spacing: 4) {
-                    stepButton("chevron.left", String(localized: "往前")) { move(-1) }
-                    stepButton("chevron.right", String(localized: "往后")) { move(1) }.disabled(isCurrent)
+                    stepButton("chevron.left", String(localized: "上一期")) { move(-1) }
+                    stepButton("chevron.right", String(localized: "下一期")) { move(1) }.disabled(isCurrent)
                 }
             }
             HStack(spacing: 22) {
@@ -527,7 +527,7 @@ struct MacStatsSheet: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(book.title).font(.yy(size: 12, weight: .semibold)).foregroundStyle(YYColor.t1).lineLimit(1)
                     Spacer(minLength: 0)
-                    let doneLine = book.finishedAt.map { String(localized: "\(Notes.monthDay(Notes.date($0)))读完") } ?? String(localized: "读完了")
+                    let doneLine = book.finishedAt.map { String(localized: "\(Notes.monthDay(Notes.date($0)))读完") } ?? String(localized: "已读完")
                     Text(book.status == .finished ? doneLine : String(localized: "\(book.percent) · \(book.remaining.replacingOccurrences(of: String(localized: "还剩"), with: String(localized: "还要")))"))
                         .font(.yy(size: 11).monospacedDigit()).foregroundStyle(YYColor.t2).lineLimit(1)
                 }
@@ -550,20 +550,20 @@ struct MacStatsSheet: View {
 
     private var periodWord: String {
         switch period {
-        case .week: isCurrent ? String(localized: "这周") : String(localized: "那一周")
-        case .month: isCurrent ? String(localized: "这个月") : String(localized: "那个月")
-        case .year: isCurrent ? String(localized: "今年") : String(localized: "那年")
+        case .week: isCurrent ? String(localized: "本周") : String(localized: "该周")
+        case .month: isCurrent ? String(localized: "本月") : String(localized: "该月")
+        case .year: isCurrent ? String(localized: "今年") : String(localized: "该年")
         }
     }
 
     private var finishedHeading: String {
         switch (period, isCurrent) {
-        case (.week, true): String(localized: "这周读完 \(finished.count) 本")
-        case (.week, false): String(localized: "那一周读完 \(finished.count) 本")
-        case (.month, true): String(localized: "这个月读完 \(finished.count) 本")
-        case (.month, false): String(localized: "那个月读完 \(finished.count) 本")
+        case (.week, true): String(localized: "本周读完 \(finished.count) 本")
+        case (.week, false): String(localized: "该周读完 \(finished.count) 本")
+        case (.month, true): String(localized: "本月读完 \(finished.count) 本")
+        case (.month, false): String(localized: "该月读完 \(finished.count) 本")
         case (.year, true): String(localized: "今年读完 \(finished.count) 本")
-        case (.year, false): String(localized: "那年读完 \(finished.count) 本")
+        case (.year, false): String(localized: "该年读完 \(finished.count) 本")
         }
     }
 

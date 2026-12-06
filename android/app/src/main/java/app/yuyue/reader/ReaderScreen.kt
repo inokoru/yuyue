@@ -666,7 +666,7 @@ private fun Chrome(
                 Text(label, fontSize = 12.sp, color = paper.ink2, style = YY.tnum, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
                 // 整理错字: only with a model connected (书伴).
                 if (polishing is app.yuyue.speech.TextPolishRuns.State.Running) {
-                    app.yuyue.design.YYButton(t("停"), size = app.yuyue.design.ButtonSize.Small, modifier = Modifier.padding(start = 8.dp)) { app.yuyue.speech.TextPolishRuns.stop(model.bookID) }
+                    app.yuyue.design.YYButton(t("停止"), size = app.yuyue.design.ButtonSize.Small, modifier = Modifier.padding(start = 8.dp)) { app.yuyue.speech.TextPolishRuns.stop(model.bookID) }
                 } else if (fixed == null && DramaWork.config != null) {
                     app.yuyue.design.YYButton(t("整理错字"), size = app.yuyue.design.ButtonSize.Small, modifier = Modifier.padding(start = 8.dp)) { app.yuyue.speech.TextPolishRuns.start(model.library, model.bookID) }
                 }
@@ -759,13 +759,13 @@ private fun Chrome(
                     ) {
                         Icon(Icons.warning, null, tint = YY.c.warn, modifier = Modifier.size(14.dp))
                         Text(message, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = paper.ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        Text(t("去看看"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = paper.ink.copy(alpha = 0.6f))
+                        Text(t("查看详情"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = paper.ink.copy(alpha = 0.6f))
                     }
                     Box(
                         Modifier.size(width = 32.dp, height = 34.dp).clickable { model.dismissDoubt() },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.close, t("不用提示了"), tint = paper.ink.copy(alpha = 0.5f), modifier = Modifier.size(11.dp))
+                        Icon(Icons.close, t("不再提示"), tint = paper.ink.copy(alpha = 0.5f), modifier = Modifier.size(11.dp))
                     }
                 }
             } }
@@ -959,7 +959,7 @@ private fun readerToolVisual(tool: ReaderTool, model: ReaderModel, paper: YYPape
             val on = model.bookmarkHere != null
             ReaderToolVisual(
                 if (on) Icons.bookmark else Icons.bookmarkOutline,
-                if (on) t("拿掉书签") else t("加书签"),
+                if (on) t("取消书签") else t("加书签"),
                 if (on) activeTint else paper.ink,
             )
         }
@@ -1088,7 +1088,7 @@ internal fun ReaderTopBar(
         }
         Row(Modifier.heightIn(min = 40.dp).glass(paper, haze).padding(horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             Glyph(Icons.search, t("搜索这本书"), paper.ink, onSearch)
-            Glyph(if (bookmarked) Icons.bookmark else Icons.bookmarkOutline, if (bookmarked) t("拿掉书签") else t("加书签"), if (bookmarked) YY.tint.accent else paper.ink, onBookmark)
+            Glyph(if (bookmarked) Icons.bookmark else Icons.bookmarkOutline, if (bookmarked) t("取消书签") else t("加书签"), if (bookmarked) YY.tint.accent else paper.ink, onBookmark)
             more()
         }
     }
@@ -1564,7 +1564,7 @@ private fun Cards(model: ReaderModel, paper: YYPaper, thought: (Mark) -> Unit, t
                         if (m != null) thought(m)
                     }
                     if (model.player != null) CardAction(Icons.speakerWave, t("从这听"), Modifier.weight(1f)) { model.readFrom(current) }
-                    if (current == null && model.contextLine != null) CardAction(Icons.personCircle, t("谁说的"), Modifier.weight(1f)) { model.pickSpeakerFromSelection() }
+                    if (current == null && model.contextLine != null) CardAction(Icons.personCircle, t("说话人"), Modifier.weight(1f)) { model.pickSpeakerFromSelection() }
                     snap.sel?.takeIf { current == null }?.let { s ->
                         if (model.canPin) CardAction(Icons.target, t("对准"), Modifier.weight(1f)) { model.pinHere(s.section, s.start.s) }
                     }
@@ -2247,7 +2247,7 @@ internal fun PlayerFailure(player: app.yuyue.speech.Player) {
             }
         },
         dismissButton = if (missing != null) {
-            { TextButton({ player.failure = null }) { Text(t("先不听"), color = YY.c.t2) } }
+            { TextButton({ player.failure = null }) { Text(t("暂不播放"), color = YY.c.t2) } }
         } else {
             { TextButton({ player.retry() }) { Text(t("重试"), color = YY.c.t2) } }
         },
@@ -2287,7 +2287,7 @@ private fun SpeakerLayer(model: ReaderModel) {
         }
     }
     model.speakerOthers?.let { pick ->
-        PeoplePicker(model.core, model.bookID, pick.section, t("是谁说的"), null, { model.speakerOthers = null }) { name ->
+        PeoplePicker(model.core, model.bookID, pick.section, t("角色台词"), null, { model.speakerOthers = null }) { name ->
             model.setSpeaker(uniffi.yuyue_core.UserChoice.Person(name), pick.section.toInt(), pick.line)
         }
     }
@@ -2301,8 +2301,8 @@ private fun SleepReturnCard(whenText: String, place: String, paper: YYPaper, haz
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(t("%@定时从 %@ 开始，之后睡着了？", whenText, place), fontSize = 12.5.sp, color = paper.ink, style = YY.tnum, modifier = Modifier.weight(1f))
-        app.yuyue.design.YYButton(t("回到那里"), kind = app.yuyue.design.ButtonKind.Main, size = app.yuyue.design.ButtonSize.Small) { answer(true) }
-        app.yuyue.design.YYButton(t("不用"), size = app.yuyue.design.ButtonSize.Small) { answer(false) }
+        app.yuyue.design.YYButton(t("回到上次位置"), kind = app.yuyue.design.ButtonKind.Main, size = app.yuyue.design.ButtonSize.Small) { answer(true) }
+        app.yuyue.design.YYButton(t("忽略"), size = app.yuyue.design.ButtonSize.Small) { answer(false) }
     }
 }
 
@@ -2372,8 +2372,8 @@ private fun ReaderElsewhereCard(elsewhere: ReaderModel.Elsewhere, stay: () -> Un
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            app.yuyue.design.YYButton(t("留在这里"), size = app.yuyue.design.ButtonSize.Small, onClick = stay)
-            app.yuyue.design.YYButton(t("跳过去"), kind = app.yuyue.design.ButtonKind.Main, size = app.yuyue.design.ButtonSize.Small, onClick = jump)
+            app.yuyue.design.YYButton(t("保持当前位置"), size = app.yuyue.design.ButtonSize.Small, onClick = stay)
+            app.yuyue.design.YYButton(t("跳转至最新进度"), kind = app.yuyue.design.ButtonKind.Main, size = app.yuyue.design.ButtonSize.Small, onClick = jump)
         }
     }
 }
@@ -2473,7 +2473,7 @@ private fun NarrationFlagCard(flag: ReaderModel.Flag, letBe: () -> Unit, adjust:
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(6.dp).background(YY.c.warn, CircleShape))
-            Text(t("这一段对得不太准"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, modifier = Modifier.weight(1f))
+            Text(t("此段对齐可能存在偏差"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, modifier = Modifier.weight(1f))
             Text(t("第 %lld / %lld 处", flag.number.toLong(), flag.total.toLong()), fontSize = 10.sp, color = YY.c.t3, style = YY.tnum)
         }
         val note = if (flag.count > 1) t("这 %lld 句录音只听清一部分，墨线可能跟声音错开。可以先听着，回头再调。", flag.count.toLong())
@@ -2481,7 +2481,7 @@ private fun NarrationFlagCard(flag: ReaderModel.Flag, letBe: () -> Unit, adjust:
         Text(note, fontSize = 11.sp, lineHeight = 16.sp, color = YY.c.t2, modifier = Modifier.padding(top = 6.dp))
         Box(Modifier.padding(top = 10.dp).fillMaxWidth().height(0.5.dp).background(YY.c.line))
         Row(Modifier.padding(top = 9.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-            app.yuyue.design.YYButton(t("先不管"), size = app.yuyue.design.ButtonSize.Small, onClick = letBe)
+            app.yuyue.design.YYButton(t("稍后再说"), size = app.yuyue.design.ButtonSize.Small, onClick = letBe)
             app.yuyue.design.YYButton(t("微调"), size = app.yuyue.design.ButtonSize.Small, onClick = adjust)
         }
     }
@@ -2682,7 +2682,7 @@ private fun ReadyOfflineVoiceOrb(
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
                     Text(
-                        t("离线声音「%@」好了", voiceName),
+                        t("离线声音「%@」已就绪", voiceName),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = paper.ink,

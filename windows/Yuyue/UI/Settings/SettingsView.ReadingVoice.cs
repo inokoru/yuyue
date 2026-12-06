@@ -74,7 +74,7 @@ public sealed partial class SettingsView
         var newPaperBtn = new Button
         {
             Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
-            Content = L10n.T("自己调一张…"),
+            Content = L10n.T("自定义纸张…"),
         };
         newPaperBtn.Click += async (_, _) =>
         {
@@ -91,7 +91,7 @@ public sealed partial class SettingsView
         var customPapers = _library.Core.CustomPapers();
         PageBodyStack.Children.Add(new FluentSettingsCard(
             $"我的纸张 ({customPapers.Length})",
-            customPapers.Length == 0 ? "调配专属纸底色、墨色与纸纹" : "点击下方自定义纸张可应用、调整颜色、复制一张或删除",
+            customPapers.Length == 0 ? "调配专属纸底色、墨色与纸纹" : "点击下方自定义纸张可应用、调整颜色、复制或删除",
             "book-open",
             newPaperBtn,
             dark: dark));
@@ -128,7 +128,7 @@ public sealed partial class SettingsView
                     RenderActivePage();
                 }
             };
-            var dupBtn = new Button { Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"], Height = 28, MinHeight = 28, Content = L10n.T("复制一张") };
+            var dupBtn = new Button { Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"], Height = 28, MinHeight = 28, Content = L10n.T("复制纸张") };
             dupBtn.Click += (_, _) =>
             {
                 global::Yuyue.Reader.CustomPaperDialog.DuplicateCustomPaper(_library, cpCap);
@@ -414,7 +414,7 @@ public sealed partial class SettingsView
         advExp.AddKeyValueRow("段距", "控制相邻段落之间的留白距离", paraSeg);
 
         var indentSeg = YYChrome.MakeSegmentedBar(
-            [("auto", "跟书"), ("on", "缩进"), ("off", "不缩")],
+            [("auto", "跟随原书"), ("on", "缩进"), ("off", "不缩进")],
             rs.Indent is null ? "auto" : (rs.Indent.Value ? "on" : "off"),
             val =>
             {
@@ -428,7 +428,7 @@ public sealed partial class SettingsView
         advExp.AddKeyValueRow("首行缩进两字", "中文书籍通常首行缩进两字，可按个人偏好覆盖", indentSeg);
 
         var justSeg = YYChrome.MakeSegmentedBar(
-            [("auto", "跟书"), ("on", "对齐"), ("off", "靠左")],
+            [("auto", "跟随原书"), ("on", "两端对齐"), ("off", "左对齐")],
             rs.Justify is null ? "auto" : (rs.Justify.Value ? "on" : "off"),
             val =>
             {
@@ -1261,7 +1261,7 @@ public sealed partial class SettingsView
         var clonedCards = _library.Core.CardsCloned();
         PageBodyStack.Children.Add(new FluentSettingsCard(
             $"我的克隆 ({clonedCards.Length})",
-            "念 8 秒，声音不出本机",
+            "录制 8 秒人声，全程本地处理",
             "mic",
             cloneBtn,
             dark: dark));
@@ -1431,7 +1431,7 @@ public sealed partial class SettingsView
 
             body.Children.Add(new TextBlock
             {
-                Text = L10n.T(isLocal ? "API Key（局域网可选，本机可留空）" : (prov == CloudTtsProvider.Volcengine ? "Access Token（DPAPI 本机加密）" : "API Key（DPAPI 本机加密）")),
+                Text = L10n.T(isLocal ? "API Key（局域网可选，本机可留空）" : (prov == CloudTtsProvider.Volcengine ? "Access Token（本机加密保存）" : "API Key（本机加密保存）")),
                 FontSize = 12,
                 Foreground = ThemeHelper.Brush(p.T2),
             });

@@ -26,7 +26,7 @@
                 Style="{StaticResource YYSearchTextBoxStyle}"
                 Margin="0,0,0,10"
                 FontSize="12"
-                PlaceholderText="搜索设置（托盘、空格、Mica）"
+                PlaceholderText="搜索设置（如托盘、空格、云母、同步）"
                 TextChanged="GlobalSearchBox_TextChanged" />
 
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Hidden">

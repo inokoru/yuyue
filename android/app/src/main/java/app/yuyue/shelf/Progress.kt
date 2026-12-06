@@ -357,7 +357,7 @@ private fun wantLine(book: BookSummary, rows: List<ChapterRow>): String {
         if (rows.isNotEmpty()) add(t("共 %lld 章", rows.size))
         if (book.readMinutes > 0u) add(t("约 %@", hoursText(book.readMinutes.toInt())))
     }
-    return if (parts.isEmpty()) t("还没读") else parts.joinToString(" · ")
+    return if (parts.isEmpty()) t("未开始") else parts.joinToString(" · ")
 }
 
 /** The bottom: ebooks get remaining + 目录 + 接着读; paper books get the 5-status switcher pill. */
@@ -427,7 +427,7 @@ internal fun StatusMenu(open: Boolean, dismiss: () -> Unit, book: BookSummary, l
             )
         }
         if (pick != null || delete != null) HorizontalDivider(color = YY.c.line)
-        pick?.let { DropdownMenuItem(text = { Text(t("放进合集…"), color = YY.c.t1) }, leadingIcon = { Icon(Icons.inbox, null, tint = YY.c.t2) }, onClick = { dismiss(); it() }) }
+        pick?.let { DropdownMenuItem(text = { Text(t("加入合集…"), color = YY.c.t1) }, leadingIcon = { Icon(Icons.inbox, null, tint = YY.c.t2) }, onClick = { dismiss(); it() }) }
         delete?.let { DropdownMenuItem(text = { Text(t("删除…"), color = YY.c.danger) }, leadingIcon = { Icon(Icons.delete, null, tint = YY.c.danger) }, onClick = { dismiss(); it() }) }
     }
 }
@@ -439,11 +439,11 @@ internal fun DeleteRecordDialog(library: Library, book: BookSummary, dismiss: ()
         onDismissRequest = dismiss,
         containerColor = YY.c.card,
         title = { Text(t("删除《%@》", book.title), color = YY.c.t1) },
-        text = { Text(if (book.record) t("评分、短评和读书记录都会一起删掉。") else t("留下记录的话，评分、短评和读到哪都还在“书”里。"), color = YY.c.t2) },
+        text = { Text(if (book.record) t("评分、短评与阅读记录将一并删除。") else t("留下记录的话，评分、短评和读到哪都还在“书”里。"), color = YY.c.t2) },
         confirmButton = {
             Column(horizontalAlignment = Alignment.End) {
-                if (!book.record) TextButton({ dismiss(); library.keepRecordOnly(book) }) { Text(t("只删文件，留下记录"), color = YY.c.t1) }
-                TextButton({ dismiss(); library.delete(book) }) { Text(t("连记录一起删"), color = YY.c.danger) }
+                if (!book.record) TextButton({ dismiss(); library.keepRecordOnly(book) }) { Text(t("仅删除文件，保留阅读记录"), color = YY.c.t1) }
+                TextButton({ dismiss(); library.delete(book) }) { Text(t("彻底删除（含阅读记录）"), color = YY.c.danger) }
                 TextButton(dismiss) { Text(t("取消"), color = YY.c.t2) }
             }
         },

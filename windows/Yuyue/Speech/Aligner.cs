@@ -146,7 +146,7 @@ public static class Aligner
             {
                 var drive = new DriveInfo(root);
                 if (drive.IsReady && drive.AvailableFreeSpace + existing < ExpectedBytes * 2)
-                    throw new IOException("磁盘可用空间不足（强制对齐模型下载与校验需要约 650 MB 可用空间）。");
+                    throw new IOException("磁盘可用空间不足（听读对齐模型下载与校验需要约 650 MB 可用空间）。");
             }
         }
         catch (IOException) { throw; }
@@ -303,10 +303,10 @@ public static class Aligner
     {
         string modelPath = ModelPath(dataDir);
         if (!File.Exists(modelPath))
-            throw new FileNotFoundException("尚未下载强制对齐模型（mms_fa.int8.onnx）", modelPath);
+            throw new FileNotFoundException("尚未下载听读对齐模型", modelPath);
 
         if (!TryReadWavInfo(pcmWavPath, out var info) || info.SampleCount == 0)
-            throw new InvalidDataException("无法读取解码后的 16 kHz PCM 音频。");
+            throw new InvalidDataException("无法读取解析后的音频数据，请检查文件是否完整。");
 
         string? outDir = Path.GetDirectoryName(outEmissionsPath);
         if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);

@@ -589,7 +589,7 @@ private fun CustomHexColorDialog(initialHex: String, onDismiss: () -> Unit, onPi
         },
         confirmButton = {
             TextButton(onClick = { onPick(previewPair.light) }) {
-                Text(t("好"), color = YY.tint.accent, fontWeight = FontWeight.SemiBold)
+                Text(t("确定"), color = YY.tint.accent, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {

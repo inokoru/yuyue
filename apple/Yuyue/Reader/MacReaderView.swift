@@ -1213,7 +1213,7 @@ struct MacReaderView: View {
             })
         }
         return who + readItems + [
-            ActionMenuItem(marked ? String(localized: "拿掉书签") : String(localized: "加书签"), symbol: marked ? "bookmark.slash" : "bookmark", key: "d", modifiers: .command) { model.toggleBookmark() },
+            ActionMenuItem(marked ? String(localized: "取消书签") : String(localized: "加书签"), symbol: marked ? "bookmark.slash" : "bookmark", key: "d", modifiers: .command) { model.toggleBookmark() },
             .separator(),
         ] + extra + [
             ActionMenuItem(String(localized: "书内搜索"), symbol: "magnifyingglass", key: "f", modifiers: .command) { startSearch() },
@@ -1567,7 +1567,7 @@ struct ThoughtSheet: View {
             }
             .buttonStyle(YYPressStyle(scale: 0.94))
             .onHover { hoverClose = $0 }
-            .accessibilityLabel("关上")
+            .accessibilityLabel("关闭")
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -2054,7 +2054,7 @@ private struct BookmarkList: View {
                         HStack(spacing: 6) {
                             Image(systemName: model.bookmarkHere == nil ? "bookmark" : "bookmark.fill")
                                 .font(.yy(size: 11, weight: .semibold))
-                            Text(model.bookmarkHere == nil ? String(localized: "给这一页加书签") : String(localized: "拿掉这一页的书签"))
+                            Text(model.bookmarkHere == nil ? String(localized: "给这一页加书签") : String(localized: "取消本页书签"))
                                 .font(.yy(size: 11.5, weight: .semibold))
                         }
                         .foregroundStyle(tint.accent)
@@ -2845,7 +2845,7 @@ private struct NoteList: View {
                 Button("复制想法") { model.copyText(note); flashCopied(mark.id) }
                 Button("复制原文 + 想法") { model.copyQuoteAndNote(mark); flashCopied(mark.id) }
             }
-            Menu("换个样子") {
+            Menu("更改样式") {
                 ForEach(MarkStyle.colours + MarkStyle.lines, id: \.self) { style in
                     Button(style.name) { model.setStyle(style, of: mark) }
                 }

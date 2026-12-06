@@ -221,7 +221,7 @@ extension ReaderModel {
         pager.keepShown(made.id)
         reloadNotes()
         let new = !known.contains(made.id)
-        show(Library.Toast(icon: "headphones", title: new ? String(localized: "划下了刚听到的这句") : String(localized: "这句已经划过了"), detail: "“\(text.prefix(16))”",
+        show(Library.Toast(icon: "headphones", title: new ? String(localized: "已标注刚听到的句子") : String(localized: "该句已有划线"), detail: "“\(text.prefix(16))”",
                            undo: new ? { [weak self] in self?.run { try $0.core.deleteMark(book: $0.bookID, id: made.id) } } : nil))
     }
 
@@ -338,12 +338,12 @@ extension ReaderModel {
     func toggleBookmark() {
         if let mark = bookmarkHere {
             run { try $0.core.deleteBookmark(book: $0.bookID, id: mark.id) }
-            show(Library.Toast(icon: "bookmark.slash", title: String(localized: "书签拿掉了"), detail: mark.text.isEmpty ? String(localized: "这一页") : "“\(mark.text.prefix(16))”") { [weak self] in
+            show(Library.Toast(icon: "bookmark.slash", title: String(localized: "已取消书签"), detail: mark.text.isEmpty ? String(localized: "这一页") : "“\(mark.text.prefix(16))”") { [weak self] in
                 self?.run { try $0.core.restoreBookmark(book: $0.bookID, id: mark.id) }
             })
         } else if let position = pager.position {
             run { _ = try $0.core.addBookmark(book: $0.bookID, section: position.section, sentence: position.sentence) }
-            show(Library.Toast(icon: "bookmark.fill", title: String(localized: "加了书签"), detail: estimatedPage(section: position.section, sentence: Int(position.sentence)).map { String(localized: "第 \($0) 页") } ?? ""))
+            show(Library.Toast(icon: "bookmark.fill", title: String(localized: "已添加书签"), detail: estimatedPage(section: position.section, sentence: Int(position.sentence)).map { String(localized: "第 \($0) 页") } ?? ""))
         }
     }
 

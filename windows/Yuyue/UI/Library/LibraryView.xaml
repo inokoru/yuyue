@@ -44,7 +44,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <ContentPresenter x:Name="QuickSearchIcon" VerticalAlignment="Center" HorizontalAlignment="Center" />
-                    <TextBlock x:Name="QuickSearchLabel" Grid.Column="1" Text="搜索 · 问" FontSize="12" Foreground="{ThemeResource YYText2Brush}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="QuickSearchLabel" Grid.Column="1" Text="搜索 / 问书伴" FontSize="12" Foreground="{ThemeResource YYText2Brush}" VerticalAlignment="Center" />
                     <TextBlock x:Name="QuickSearchHint" Grid.Column="2" Text="Ctrl+K" FontSize="10" Foreground="{ThemeResource YYText3Brush}" VerticalAlignment="Center" />
                 </Grid>
             </Button>

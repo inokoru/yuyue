@@ -1188,7 +1188,7 @@ internal static class FluentNoteUI
 
         if (onJumpToBook is not null)
         {
-            var jumpItem = new MenuFlyoutItem { Text = L10n.T("回到书里这一页") };
+            var jumpItem = new MenuFlyoutItem { Text = L10n.T("跳转至原书页面") };
             jumpItem.Click += (_, _) => onJumpToBook();
             menu.Items.Add(jumpItem);
         }
@@ -1222,7 +1222,7 @@ internal static class FluentNoteUI
             menu.Items.Add(copyBoth);
         }
 
-        var styles = new MenuFlyoutSubItem { Text = L10n.T("换个样子") };
+        var styles = new MenuFlyoutSubItem { Text = L10n.T("更改样式") };
         foreach (var (style, label) in new[]
         {
             (MarkStyle.Yellow, "黄色"),

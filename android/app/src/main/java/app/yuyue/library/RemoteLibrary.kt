@@ -346,7 +346,7 @@ class RemoteClient(private val source: RemoteSource, password: String? = null) {
         val response = try {
             client.newCall(r).execute()
         } catch (e: IOException) {
-            throw RemoteError(t("连不上 %@：看看地址对不对，手机和书库是不是在同一个网络", source.host))
+            throw RemoteError(t("无法连接 %@，请检查地址是否正确以及设备是否在同一网络", source.host))
         }
         if (response.isSuccessful) return response
         response.close()

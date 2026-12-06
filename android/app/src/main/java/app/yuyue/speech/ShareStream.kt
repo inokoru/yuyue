@@ -148,7 +148,7 @@ class ShareStream(private val context: Context, private val library: Library) {
                 }.isSuccess
                 if (!ok && paused[id] == true) break
                 if (!ok) {
-                    problem[id] = t("连不上网盘，回到网络里接着下")
+                    problem[id] = t("无法连接网盘，恢复网络后将自动继续下载")
                     break
                 }
                 arrived.tryEmit(id to n)

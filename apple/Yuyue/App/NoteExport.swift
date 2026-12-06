@@ -51,11 +51,11 @@ enum NoteExport {
 
         var errorDescription: String? {
             switch self {
-            case .notSetUp(let t): String(localized: "还没设置 \(t.title)：在设置 · 笔记导出里填好")
+            case .notSetUp(let t): String(localized: "尚未配置 \(t.title)，请先在「设置 · 笔记导出」中填写")
             case .badToken(let t): String(localized: "\(t.title) 的令牌不对，去设置 · 笔记导出里重新填")
             case .notShared: String(localized: "Notion 页面还没共享给语阅：在那个页面右上角 ⋯ › 连接，选你建的集成")
-            case .limited(let t): String(localized: "\(t.title) 说今天发得太多了，明天再发剩下的")
-            case .server(let t, let code, let message): message.map { String(localized: "\(t.title) 回了 \(code)：\($0)") } ?? String(localized: "\(t.title) 回了 \(code)")
+            case .limited(let t): String(localized: "\(t.title) 今日发送已达上限，请明天再继续导出")
+            case .server(let t, let code, let message): message.map { String(localized: "\(t.title) 返回错误（\(code)）：\($0)") } ?? String(localized: "\(t.title) 返回错误（\(code)）")
             }
         }
     }
@@ -389,7 +389,7 @@ enum NoteExport {
                 } catch Failure.server(_, 404, _) {
                     // The page was deleted in Notion: start a new one next time.
                     pages[b.id] = nil
-                    throw Failure.server(.notion, 404, String(localized: "《\(b.title)》的页面在 Notion 里删掉了，再发一次会新建"))
+                    throw Failure.server(.notion, 404, String(localized: "《\(b.title)》在 Notion 中的页面已被删除，再次发送将自动重建"))
                 }
                 blocks.removeFirst(chunk.count)
             }

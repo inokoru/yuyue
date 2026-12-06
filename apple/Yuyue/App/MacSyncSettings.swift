@@ -801,7 +801,7 @@ private struct ICloudInspector: View {
             } else {
                 PanelCard {
                     PanelButton(systemImage: "folder.badge.plus", tint: YYColor.t1, outlined: true) {
-                        Text("选一个文件夹…")
+                        Text("选择文件夹…")
                     } action: {
                         pickFolder()
                     }

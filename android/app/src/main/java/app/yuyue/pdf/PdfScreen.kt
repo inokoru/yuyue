@@ -182,9 +182,9 @@ class PdfModel(private val library: Library, val bookID: String, private val con
             }
         } catch (e: Exception) {
             failure = when {
-                file == null || !file.exists() -> t("找不到这本书的文件，可能被移走或删掉了。从书架上删掉，再导入一次就好")
-                e is SecurityException -> t("这个 PDF 设了密码，打不开")
-                else -> t("这个 PDF 读不出来，文件可能坏了")
+                file == null || !file.exists() -> t("找不到此书文件，可能已被移动或删除。请从书架移除后重新导入。")
+                e is SecurityException -> t("此 PDF 受密码保护，无法打开")
+                else -> t("无法读取此 PDF，文件可能已损坏")
             }
         }
         val intent = library.takeIntent(bookID)
@@ -590,7 +590,7 @@ private fun Bars(model: PdfModel, close: () -> Unit) {
                 modifier = Modifier.padding(horizontal = 16.dp).semantics { contentDescription = t("翻页"); stateDescription = t("第 %lld 页", model.page + 1) },
                 colors = SliderDefaults.colors(thumbColor = YY.tint.fill, activeTrackColor = YY.tint.fill, inactiveTrackColor = YY.c.line),
             )
-            if (!model.canListen) Text(t("这台手机的系统读不出 PDF 里的字，Android 15 起才能朗读 PDF"), fontSize = 11.sp, color = YY.c.t3, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp))
+            if (!model.canListen) Text(t("当前系统暂不支持提取 PDF 文本，Android 15 及以上版本支持朗读 PDF"), fontSize = 11.sp, color = YY.c.t3, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp))
         }
     }
 }
@@ -633,8 +633,8 @@ private fun PdfElsewhereCard(
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            app.yuyue.design.YYButton(t("留在这里"), size = app.yuyue.design.ButtonSize.Small, onClick = stay)
-            app.yuyue.design.YYButton(t("跳过去"), kind = app.yuyue.design.ButtonKind.Main, size = app.yuyue.design.ButtonSize.Small, onClick = jump)
+            app.yuyue.design.YYButton(t("保持当前位置"), size = app.yuyue.design.ButtonSize.Small, onClick = stay)
+            app.yuyue.design.YYButton(t("跳转至最新进度"), kind = app.yuyue.design.ButtonKind.Main, size = app.yuyue.design.ButtonSize.Small, onClick = jump)
         }
     }
 }

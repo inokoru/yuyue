@@ -275,7 +275,7 @@ private struct ConnectedPanel: View {
             #endif
             PanelDestructive(String(localized: "断开 \(target.title)")) {
                 confirming = YYConfirm(title: String(localized: "断开 \(target.title)？"),
-                                       message: target == .obsidian ? String(localized: "已经写进去的笔记留着不动。") : String(localized: "令牌也一起删掉；已经发过去的留着不动。"),
+                                       message: target == .obsidian ? String(localized: "已经写进去的笔记留着不动。") : String(localized: "令牌将一并移除，已导出的笔记不受影响。"),
                                        button: String(localized: "断开")) {
                     NoteExport.disconnect(target)
                     NotesFocus.shared.tick &+= 1
@@ -329,7 +329,7 @@ private struct ObsidianSetup: View {
             PanelCard {
                 // Outlined on the Mac: what return takes. iPhone has no return to take it.
                 PanelButton(systemImage: "folder.badge.plus", tint: YYColor.t1, outlined: PanelScale.k == 1) {
-                    Text("选一个文件夹…")
+                    Text("选择文件夹…")
                 } action: { Self.pick() }
             }
             PanelHint(String(localized: "选 Obsidian 库，或库里的一个文件夹。每本书写成一篇 Markdown，文件名就是书名，带作者和标签。"))
@@ -369,10 +369,10 @@ private struct NotionSetup: View {
         VStack(alignment: .leading, spacing: 10) {
             PanelHeader(title: String(localized: "连接 Notion"), detail: String(localized: "填好后自动验证连接")) { ExportTile(target: .notion, size: 28) }
             PanelCard {
-                StepRow(n: 1, done: opened || !token.isEmpty, title: String(localized: "建一个集成，拷它的令牌"),
+                StepRow(n: 1, done: opened || !token.isEmpty, title: String(localized: "创建集成并复制令牌"),
                         detail: String(localized: "notion.so/my-integrations › 新建，名字叫“语阅”"), link: URL(string: "https://www.notion.so/my-integrations")) { opened = true }
                 StepRow(n: 2, done: checks.done, title: String(localized: "把放书的那一页连上它"),
-                        detail: String(localized: "那一页右上角 ··· › 连接 › 选“语阅”，再拷这一页的链接"))
+                        detail: String(localized: "在页面右上角「··· › 连接」中选择「语阅」，再复制该页面链接"))
             }
             if token.isEmpty, let clip, NoteExport.isNotionToken(clip) {
                 ClipRow(text: String(localized: "用剪贴板里的 ntn_••••\(clip.suffix(4))")) { token = clip }
@@ -432,7 +432,7 @@ private struct FlomoSetup: View {
             PanelHeader(title: String(localized: "连接 flomo"), detail: String(localized: "贴一条链接")) { ExportTile(target: .flomo, size: 28) }
             PanelCard {
                 StepRow(n: 1, done: opened || !link.isEmpty, title: String(localized: "打开 flomo 的 API 页"),
-                        detail: String(localized: "flomo › 设置 › API（要 PRO），拷那条链接"),
+                        detail: String(localized: "打开「flomo › 设置 › API」（需 PRO），复制 API 链接"),
                         link: URL(string: "https://v.flomoapp.com/mine?source=incoming_webhook")) { opened = true }
                 StepRow(n: 2, done: checks.done, title: String(localized: "贴到下面"), detail: ExportWords.kept)
             }
@@ -453,8 +453,8 @@ private struct FlomoSetup: View {
             guard NoteExport.isFlomoLink(l) else { checks = ConnectChecks(); return }
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled else { return }
-            checks = ConnectChecks(items: [String(localized: "链接的样子对")], done: true,
-                                   banner: String(localized: "存好了 · 第一次发送时才真正试"))
+            checks = ConnectChecks(items: [String(localized: "链接格式正确")], done: true,
+                                   banner: String(localized: "已保存 · 首次发送时将自动验证"))
             Keychain.write(NoteExport.flomoKey, l)
             try? await Task.sleep(for: .milliseconds(1100))
             NotesFocus.shared.tick &+= 1
@@ -474,7 +474,7 @@ private struct XinzhiSetup: View {
         VStack(alignment: .leading, spacing: 10) {
             PanelHeader(title: String(localized: "连接新枝"), detail: String(localized: "贴一条令牌")) { ExportTile(target: .xinzhi, size: 28) }
             PanelCard {
-                StepRow(n: 1, done: opened || !token.isEmpty, title: String(localized: "拷 CLI AccessToken"),
+                StepRow(n: 1, done: opened || !token.isEmpty, title: String(localized: "复制 CLI AccessToken"),
                         detail: String(localized: "新枝网页 › 设置 › AI Agent › CLI AccessToken"),
                         link: URL(string: "https://www.xinzhi.zone")) { opened = true }
                 StepRow(n: 2, done: checks.done, title: String(localized: "贴到下面"), detail: ExportWords.kept)
@@ -681,7 +681,7 @@ private struct ExportSample: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("样张").font(.yy(size: PanelScale.k * 12.5, weight: .semibold)).foregroundStyle(YYColor.t1)
                 Spacer(minLength: 8)
-                Text("发到 \(target.title) 是这样").font(.yy(size: PanelScale.k * 11)).foregroundStyle(YYColor.t3)
+                Text("发送到 \(target.title) 的效果预览").font(.yy(size: PanelScale.k * 11)).foregroundStyle(YYColor.t3)
             }
             Group {
                 switch target {

@@ -245,9 +245,9 @@ struct QuoteShareSheet: View {
                     NSPasteboard.general.setString(quote.plain, forType: .string)
                     copied = true
                 } label: {
-                    Label(copied ? String(localized: "拷好了") : String(localized: "纯文字"), systemImage: copied ? "checkmark" : "text.quote").frame(maxWidth: .infinity)
+                    Label(copied ? String(localized: "已复制") : String(localized: "纯文字"), systemImage: copied ? "checkmark" : "text.quote").frame(maxWidth: .infinity)
                 }
-                .help("只拷这句话和出处")
+                .help("仅复制这句话与出处")
                 .buttonStyle(YYButtonStyle(kind: .raised, size: .large, wide: true))
                 Button { saving = renderPNGData().map(PNGFile.init) } label: {
                     Label("存图", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity)

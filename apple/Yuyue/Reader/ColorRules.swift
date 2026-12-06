@@ -228,7 +228,7 @@ struct ColorRulesView: View {
         .overlay(alignment: .top) { toastOverlay }
         .yyToastMotion(value: toast?.id)
         .yyConfirm($confirming)
-        .yyNotice(String(localized: "没能改好"), message: failure ?? "",
+        .yyNotice(String(localized: "保存失败"), message: failure ?? "",
                   isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }))
         #else
         singleColumnBody
@@ -262,7 +262,7 @@ struct ColorRulesView: View {
             .overlay(alignment: .top) { toastOverlay }
             .yyToastMotion(value: toast?.id)
             .yyConfirm($confirming)
-            .yyNotice(String(localized: "没能改好"), message: failure ?? "",
+            .yyNotice(String(localized: "保存失败"), message: failure ?? "",
                       isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }))
             .onAppear(perform: load)
         #endif
@@ -359,7 +359,7 @@ struct ColorRulesView: View {
             YYSheetFooter(
                 extraTitle: String(localized: "＋ 常用规则"),
                 extra: { openCommon() },
-                primaryTitle: String(localized: "好了"),
+                primaryTitle: String(localized: "完成"),
                 onPrimary: done
             )
         case .edit(let draft):
@@ -376,7 +376,7 @@ struct ColorRulesView: View {
     private func editorFooter(draft: ColorRuleDraft) -> some View {
         HStack(spacing: YYUI.s(8)) {
             if !draft.isNew {
-                Button("删掉") {
+                Button("删除") {
                     confirmDelete(draft.rule) {
                         deleteDraft(draft)
                     }
@@ -680,9 +680,9 @@ struct ColorRulesView: View {
     private func confirmDelete(_ rule: ColorRule, perform: @escaping () -> Void) {
         let name = rule.displayTitle
         confirming = YYConfirm(
-            title: String(localized: "删掉“\(name)”？"),
-            message: String(localized: "删掉后对应文字将恢复默认纸面墨色。"),
-            button: String(localized: "删掉"),
+            title: String(localized: "删除「\(name)」？"),
+            message: String(localized: "删除后，对应文字将恢复默认纸面墨色。"),
+            button: String(localized: "删除"),
             action: perform
         )
     }
@@ -1019,7 +1019,7 @@ struct ColorRulesView: View {
                 }
                 .buttonStyle(YYPressStyle(scale: 0.94))
                 .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("关上")
+                .accessibilityLabel("关闭")
             }
             .frame(height: YYUI.s(50))
             .padding(.horizontal, YYUI.s(18))
@@ -1056,7 +1056,7 @@ struct ColorRulesView: View {
                     .buttonStyle(YYButtonStyle(kind: .ghost))
                 }
 
-                Button("好了", action: done)
+                Button("完成", action: done)
                     .buttonStyle(YYButtonStyle(kind: .main))
             }
             .padding(.horizontal, YYUI.s(18))
@@ -1084,7 +1084,7 @@ struct ColorRulesView: View {
                 }
                 .buttonStyle(YYPressStyle(scale: 0.94))
                 .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("关上")
+                .accessibilityLabel("关闭")
             }
             .frame(height: YYUI.s(50))
             .padding(.horizontal, YYUI.s(18))
@@ -1110,7 +1110,7 @@ struct ColorRulesView: View {
             // Pinned bottom bar: warm paper capsule buttons with in-place saved dissolve
             HStack(spacing: YYUI.s(8)) {
                 if !draft.isNew {
-                    Button("删掉这条规则") {
+                    Button("删除此规则") {
                         confirmDelete(draft.rule) {
                             deleteMacDraft(draft)
                         }
@@ -1324,7 +1324,7 @@ private struct MacColorRuleListItem: View {
                 Button("下移（降低优先级）", systemImage: "arrow.down", action: moveDown)
             }
             Divider()
-            Button("删掉", systemImage: "trash", role: .destructive, action: remove)
+            Button("删除", systemImage: "trash", role: .destructive, action: remove)
         }
     }
 }
@@ -1451,7 +1451,7 @@ private struct ColorRuleRow: View {
                 Button("下移（降低优先级）", systemImage: "arrow.down", action: moveDown)
             }
             Divider()
-            Button("删掉", systemImage: "trash", role: .destructive, action: remove)
+            Button("删除", systemImage: "trash", role: .destructive, action: remove)
         }
     }
 }
@@ -1542,10 +1542,10 @@ private struct ColorRuleEditorForm: View {
                         }
                         #endif
                         if draft.rule.pattern.contains("(") {
-                            YYRow(title: String(localized: "仅着色第 1 捕获组 ( )")) {
+                            YYRow(title: String(localized: "仅着色括号内第 1 组 ( )")) {
                                 YYSwitch(
                                     isOn: Binding(get: { !draft.rule.includeDelimiters }, set: { draft.rule.includeDelimiters = !$0 }),
-                                    label: String(localized: "仅着色第 1 捕获组")
+                                    label: String(localized: "仅着色括号内第 1 组")
                                 )
                             }
                         }
@@ -1626,7 +1626,7 @@ private struct ColorRuleEditorForm: View {
                 #endif
                 if let bookID {
                     HStack(spacing: YYUI.s(10)) {
-                        Text("用于")
+                        Text("适用书籍")
                             .font(YYUI.font(11.5))
                             .foregroundStyle(YYColor.t1)
                         Spacer()

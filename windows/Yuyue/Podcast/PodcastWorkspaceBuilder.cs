@@ -628,7 +628,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
                 {
                     var nextPl = inLater ? PodcastPlacement.Desk : PodcastPlacement.Archive;
                     try { _library.Core.PodcastSetPlacement(issueId, nextPl); } catch { }
-                    _shelf.ShowToast(inLater ? L10n.T("已移回在听书桌") : L10n.T("已存入稍后听"), canUndo: false);
+                    _shelf.ShowToast(inLater ? L10n.T("已移回收听台") : L10n.T("已存入稍后听"), canUndo: false);
                     _shelf.RefreshCurrentSubPage();
                 };
                 rightHost.Children.Add(laterBtn);
@@ -1007,11 +1007,11 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             if (studioAll.Length == 0 || studioRest.Length > 0)
             {
                 string studioMeta = studioAll.Length == 0
-                    ? L10n.T("由你的书架酿制")
+                    ? L10n.T("由你的书架生成")
                     : (studioRest.Length < studioAll.Length
-                        ? $"其余 {studioRest.Length} 期 · 由你的书架酿制"
-                        : $"{studioRest.Length} 期 · 由你的书架酿制");
-                var brewBtn = MakePaperPill(L10n.T("+ 酿一期"), accent: true, p, tint);
+                        ? $"其余 {studioRest.Length} 期 · 由你的书架生成"
+                        : $"{studioRest.Length} 期 · 由你的书架生成");
+                var brewBtn = MakePaperPill(L10n.T("+ 生成一期"), accent: true, p, tint);
                 brewBtn.Click += async (_, _) => await ShowStudioSheetAsync();
                 sections.Add(("studio", L10n.T("书房电台"), studioMeta, brewBtn, studioRest, studioAll.Length == 0, false, null));
             }
@@ -1037,9 +1037,9 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         else if (_selectedShowKey == "studio")
         {
             var studioAll = allIssues.Where(i => i.StudioKind is not null).ToArray();
-            var brewBtn = MakePaperPill(L10n.T("+ 酿一期"), accent: true, p, tint);
+            var brewBtn = MakePaperPill(L10n.T("+ 生成一期"), accent: true, p, tint);
             brewBtn.Click += async (_, _) => await ShowStudioSheetAsync();
-            string meta = studioAll.Length == 0 ? L10n.T("由你的书架酿制") : $"{studioAll.Length} 期 · 防剧透锁";
+            string meta = studioAll.Length == 0 ? L10n.T("由你的书架生成") : $"{studioAll.Length} 期 · 防剧透锁";
             sections.Add(("studio", L10n.T("书房电台"), meta, brewBtn, studioAll, studioAll.Length == 0, false, null));
         }
         else
@@ -1184,7 +1184,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         }
         else
         {
-            quoteTb.Inlines.Add(new Run { Text = L10n.T("「把声音读成一本书，把书架酿成一档只属于你的私人电台。」") });
+            quoteTb.Inlines.Add(new Run { Text = L10n.T("「把声音读成一本书，把书架变成一档只属于你的私人电台。」") });
             quoteTb.Inlines.Add(new Run
             {
                 Text = $"  {L10n.T("书房电台")}",
@@ -1353,7 +1353,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         var quickGrid = new Grid { ColumnSpacing = 6, Margin = new Thickness(0, 16, 0, 0) };
         (string Icon, string Label, bool Accent, Func<Task> Act)[] quicks =
         [
-            ("plus", L10n.T("酿一期"), true, () => ShowStudioSheetAsync()),
+            ("plus", L10n.T("生成一期"), true, () => ShowStudioSheetAsync()),
             ("checklist-lines", L10n.T("书房周刊"), false, () => OpenOrBrewStudioAsync(StudioKind.WeeklyDigest)),
             ("circles-venn", L10n.T("跨书圆桌"), false, () => OpenOrBrewStudioAsync(StudioKind.Roundtable)),
             ("translate", L10n.T("生词伴听"), false, () => OpenOrBrewStudioAsync(StudioKind.VocabRadio)),
@@ -2088,7 +2088,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
                         moveDeskBtn.Click += (_, _) =>
                         {
                             try { _library.Core.PodcastSetPlacement(target.Id, PodcastPlacement.Desk); } catch { }
-                            _shelf.ShowToast(L10n.T("已移回在听书桌"), canUndo: false);
+                            _shelf.ShowToast(L10n.T("已移回收听台"), canUndo: false);
                             _shelf.RefreshCurrentSubPage();
                         };
                         acts.Children.Add(moveDeskBtn);
@@ -2317,9 +2317,9 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
 
                 (string Title, string Detail)[] items =
                 [
-                    (L10n.T("防剧透物理锁"), L10n.T("书房电台默认只读取你已翻阅到的章节与划线，未读后文在送往模型前由内核物理截断")),
+                    (L10n.T("防剧透保护"), L10n.T("书房电台默认仅读取你已翻阅到的章节与划线，未读后文不会发送给模型")),
                     (L10n.T("本机离线语音合成"), _library.LiveVoice.IsReady ? L10n.T("已安装 24kHz 离线自然人声，双人交替演绎零云端费用") : L10n.T("可在「设置 → 朗读」下载离线自然人声模型")),
-                    (L10n.T("报刊栏零红点"), $"已订阅 {chCnt} 档节目 · 共 {issCnt} 期单集 · 已收 {clipCnt} 条原声书摘"),
+                    (L10n.T("订阅列表零红点"), $"已订阅 {chCnt} 档节目 · 共 {issCnt} 期单集 · 已收 {clipCnt} 条原声书摘"),
                 ];
                 foreach (var (itTitle, itDetail) in items)
                 {
@@ -2398,7 +2398,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
     {
         bool collapsed = _collapsedGroups.Contains("studio");
         var stack = new StackPanel { Spacing = 0 };
-        stack.Children.Add(BuildGroupHeader("studio", L10n.T("书房电台"), L10n.T("由你的书架酿制"), brewBtn, collapsed, p, serif));
+        stack.Children.Add(BuildGroupHeader("studio", L10n.T("书房电台"), L10n.T("由你的书架生成"), brewBtn, collapsed, p, serif));
 
         if (!collapsed)
         {
@@ -2417,7 +2417,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
                     ?? _library.GetKeptBooks().FirstOrDefault(b => b.Format != BookFormat.Audio);
                 (StudioKind Kind, string Title, string Tag, string Meta)[] starters =
                 [
-                    (StudioKind.WeeklyDigest, readingBook is not null ? $"本周书房周刊：重读《{readingBook.Title}》与近期划线" : L10n.T("本周书房周刊：串联本周阅读与夜间划线"), L10n.T("不剧透锁"), L10n.T("10 分 · 本机酿制")),
+                    (StudioKind.WeeklyDigest, readingBook is not null ? $"本周书房周刊：重读《{readingBook.Title}》与近期划线" : L10n.T("本周书房周刊：串联本周阅读与夜间划线"), L10n.T("不剧透锁"), L10n.T("10 分 · 本机生成")),
                     (StudioKind.Roundtable, L10n.T("跨书圆桌：挑两三本在读书同桌对谈"), L10n.T("跨书对谈"), L10n.T("15 分 · 防剧透")),
                     (StudioKind.BookGuide, readingBook is not null ? $"难书导读：《{readingBook.Title}》直觉热身精讲" : L10n.T("难书与论文导读：晦涩章节直觉精讲"), L10n.T("读前热身"), L10n.T("8 分 · 附原文锚点")),
                     (StudioKind.VocabRadio, L10n.T("生词伴听 · 通勤外语台（融入本周生词）"), L10n.T("生词本联动"), L10n.T("12 分 · 语速 0.9×")),
@@ -2810,7 +2810,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             try
             {
                 _library.Core.PodcastSetPlacement(iid, inLater ? PodcastPlacement.Desk : PodcastPlacement.Archive);
-                _shelf.ShowToast(inLater ? L10n.T("已移回在听书桌") : L10n.T("已存入稍后听"), canUndo: false);
+                _shelf.ShowToast(inLater ? L10n.T("已移回收听台") : L10n.T("已存入稍后听"), canUndo: false);
                 _shelf.RefreshBooks();
             }
             catch { }
@@ -3046,7 +3046,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         var meta = new StackPanel { Spacing = 1.5, VerticalAlignment = VerticalAlignment.Center };
         meta.Children.Add(new TextBlock
         {
-            Text = active?.Title ?? (readingBook is not null ? $"《{readingBook.Title}》· 导读待酿制" : L10n.T("书房电台 · 准备就绪")),
+            Text = active?.Title ?? (readingBook is not null ? $"《{readingBook.Title}》· 导读待生成" : L10n.T("书房电台 · 准备就绪")),
             FontSize = 13.5,
             FontWeight = FontWeights.Medium,
             Foreground = ThemeHelper.Brush(p.T1),
@@ -3065,7 +3065,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         Grid.SetColumn(meta, 1);
         topRow.Children.Add(meta);
 
-        var actBtn = MakePaperPill(active is not null ? L10n.T("展开书页") : L10n.T("酿一期"), accent: true, p, tint);
+        var actBtn = MakePaperPill(active is not null ? L10n.T("展开书页") : L10n.T("生成一期"), accent: true, p, tint);
         actBtn.Click += async (_, _) =>
         {
             if (active is not null)
@@ -3121,8 +3121,8 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         else
         {
             excerpt = readingBook is not null
-                ? $"点右上角「酿一期」或下方播放键，把《{readingBook.Title}》已读章节与划线酿成一期私人电台；或在上方粘贴任意单集链接直听。"
-                : L10n.T("在上方粘贴单集链接、搜索公开播客目录，或点「酿一期」把你的书架酿成不剧透的私人电台。");
+                ? $"点右上角「生成一期」或下方播放键，将《{readingBook.Title}》已读章节与划线生成一期私人电台；或在上方粘贴任意单集链接收听。"
+                : L10n.T("在上方粘贴单集链接、搜索公开播客目录，或点「生成一期」把你的书架生成不剧透的私人电台。");
         }
 
         var quoteBox = new StackPanel { Spacing = 5 };
@@ -3263,7 +3263,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         back15.Click += (_, _) =>
         {
             if (active is not null) StepPlayback(active, sentsForActive, forward: false, deltaSec: 15);
-            else _shelf.ShowToast(L10n.T("先酿一期或订阅节目即可收听"), canUndo: false);
+            else _shelf.ShowToast(L10n.T("生成一期书房电台或订阅节目后即可收听"), canUndo: false);
         };
         controls.Children.Add(back15);
 
@@ -3299,7 +3299,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         fwd15.Click += (_, _) =>
         {
             if (active is not null) StepPlayback(active, sentsForActive, forward: true, deltaSec: 15);
-            else _shelf.ShowToast(L10n.T("先酿一期或订阅节目即可收听"), canUndo: false);
+            else _shelf.ShowToast(L10n.T("生成一期书房电台或订阅节目后即可收听"), canUndo: false);
         };
         controls.Children.Add(fwd15);
 
@@ -3602,7 +3602,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
                     {
                         peekPill = new Button
                         {
-                            Content = peeked ? L10n.T("收起") : L10n.T("偷看"),
+                            Content = peeked ? L10n.T("收起") : L10n.T("查看原文"),
                             Height = 19,
                             MinHeight = 19,
                             Padding = new Thickness(6, 0, 6, 0),
@@ -3620,7 +3620,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
                             if (nowPeeked) _peekedTurnIndices.Add(idx);
                             if (_turnVisualByIndex.TryGetValue(idx, out var vm))
                             {
-                                if (vm.PeekButton is not null) vm.PeekButton.Content = nowPeeked ? L10n.T("收起") : L10n.T("偷看");
+                                if (vm.PeekButton is not null) vm.PeekButton.Content = nowPeeked ? L10n.T("收起") : L10n.T("查看原文");
                                 vm.BodyPanel.Opacity = (_blindListen && idx != _readerTurnIdx && !nowPeeked) ? 0.14 : 1.0;
                             }
                         };
@@ -6721,7 +6721,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         // Top Header
         var topHead = new Grid { Padding = new Thickness(20, 16, 20, 12) };
         var topLeft = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        topLeft.Children.Add(new TextBlock { Text = L10n.T("酿一期书房电台"), FontFamily = serif, FontSize = 19, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
+        topLeft.Children.Add(new TextBlock { Text = L10n.T("生成一期书房电台"), FontFamily = serif, FontSize = 19, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
         topLeft.Children.Add(headerSubtitle);
         topHead.Children.Add(topLeft);
         var closeBtn = YYChrome.MakeDialogCloseButton(() => { if (!isBrewing) dlgRef?.Hide(); }, dark);
@@ -6876,13 +6876,13 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             brewRing.IsActive = true;
             statusNote.Foreground = ThemeHelper.Brush(p.T2);
             statusNote.Text = _library.Companion.IsConfigured
-                ? L10n.T("正在提取已读章节与划线，酿制双人对谈文稿…")
+                ? L10n.T("正在提取已读章节与划线，生成双人对谈文稿…")
                 : L10n.T("正在整理已读内容，生成本机书房电台文稿…");
             if (cancelBtn is not null) cancelBtn.IsEnabled = false;
             if (startBtn is not null)
             {
                 startBtn.IsEnabled = false;
-                startBtn.Content = L10n.T("正在酿制…");
+                startBtn.Content = L10n.T("正在生成…");
             }
 
             try
@@ -6905,7 +6905,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
                 brewRing.IsActive = false;
                 brewRing.Visibility = Visibility.Collapsed;
                 hostVoiceBtn.Visibility = Visibility.Visible;
-                statusNote.Text = $"酿制失败：{ex.Message}";
+                statusNote.Text = $"生成失败：{ex.Message}";
                 statusNote.Foreground = ThemeHelper.Brush(p.Danger);
                 if (cancelBtn is not null) cancelBtn.IsEnabled = true;
                 if (startBtn is not null)
@@ -7164,7 +7164,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
                 }
                 catch (Exception ex)
                 {
-                    statusTb.Text = $"解析没成功：{ex.Message}";
+                    statusTb.Text = $"解析失败：{ex.Message}";
                     statusTb.Foreground = ThemeHelper.Brush(p.Danger);
                 }
                 finally
@@ -7185,7 +7185,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             resultsStack.Children.Clear();
             if (hits.Count == 0)
             {
-                statusTb.Text = L10n.T("没搜到匹配的公开播客，也可以直接粘贴节目的 RSS 链接。");
+                statusTb.Text = L10n.T("未找到匹配的公开播客，也可以直接粘贴节目的 RSS 链接。");
                 statusTb.Foreground = ThemeHelper.Brush(p.T3);
                 statusTb.Visibility = Visibility.Visible;
                 RenderEmptyGuide();
@@ -7323,7 +7323,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             try
             {
                 int cnt = await _library.Podcasts.ImportOpmlAsync(path);
-                statusTb.Text = $"已导入 {cnt} 档播客到报刊栏";
+                statusTb.Text = $"已导入 {cnt} 档播客订阅";
                 _shelf.RefreshBooks();
             }
             catch (Exception ex)

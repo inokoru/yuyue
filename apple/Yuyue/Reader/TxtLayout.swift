@@ -85,7 +85,7 @@ struct TxtLayoutView: View {
         .animation(YYMotion.quick, value: working)
         .task(id: choice) { await refresh() }
         .onAppear(perform: load)
-        .yyNotice(String(localized: "没能改好"), message: failure ?? "",
+        .yyNotice(String(localized: "保存失败"), message: failure ?? "",
                   isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }))
     }
 
@@ -141,7 +141,7 @@ struct TxtLayoutView: View {
         )
         previewCard
         if let n = layout?.unreadable, n > 0 {
-            Label("有 \(n) 处字认不出来，换一种编码试试", systemImage: "exclamationmark.triangle.fill")
+            Label("检测到 \(n) 处乱码，请切换其他编码尝试", systemImage: "exclamationmark.triangle.fill")
                 .font(YYUI.font(10.5)).foregroundStyle(YYColor.danger)
                 .padding(.top, YYUI.s(8))
                 .padding(.horizontal, YYUI.s(4))
@@ -162,7 +162,7 @@ struct TxtLayoutView: View {
                         .lineLimit(2)
                 }
             } else {
-                Text(readFailure ?? (layout?.error == nil ? String(localized: "正在读…") : String(localized: "这种编码读不出字")))
+                Text(readFailure ?? (layout?.error == nil ? String(localized: "正在读…") : String(localized: "当前编码无法正常解析文字")))
                     .font(YYUI.font(12.5)).foregroundStyle(YYColor.t3)
             }
         }
@@ -220,7 +220,7 @@ struct TxtLayoutView: View {
             }
         }
         if choice.rule != nil {
-            Button("用回自动识别") {
+            Button("恢复自动识别") {
                 rule = ""
                 choice.rule = nil
             }
@@ -273,17 +273,17 @@ struct TxtLayoutView: View {
         return HStack(alignment: .top, spacing: YYUI.s(9)) {
             Image(systemName: "exclamationmark.triangle.fill").font(YYUI.font(13)).foregroundStyle(YYColor.warn)
             VStack(alignment: .leading, spacing: YYUI.s(2)) {
-                Text(hasNext ? String(localized: "第 \(n) 和 \(n + 1) 章之间有 \(wan(c.chars))字，可能漏了一章") : String(localized: "第 \(n) 章之后有 \(wan(c.chars))字，可能漏了几章"))
+                Text(hasNext ? String(localized: "第 \(n) 与 \(n + 1) 章之间约有 \(wan(c.chars))字，可能遗漏了分章") : String(localized: "第 \(n) 章之后约有 \(wan(c.chars))字，可能遗漏了分章"))
                     .font(YYUI.font(11, .semibold)).foregroundStyle(YYColor.t1)
-                Text("别的章都在 \(roughly(usual))字上下，多半是这里有一章的标题写法不一样，没认出来。")
+                Text("其他章节平均约 \(roughly(usual))字，此处可能因标题格式不同未能自动识别分章。")
                     .font(YYUI.font(10)).foregroundStyle(YYColor.t2)
                     .fixedSize(horizontal: false, vertical: true)
                 if let go, !changed {
-                    Button("去第 \(n) 章看看") { go(c.section) }
+                    Button("查看第 \(n) 章") { go(c.section) }
                         .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
                         .padding(.top, YYUI.s(7))
                 } else if go != nil {
-                    Text("点完成后可以去这一章看看").font(YYUI.font(10)).foregroundStyle(YYColor.t3).padding(.top, YYUI.s(4))
+                    Text("完成后可跳转查看该章节").font(YYUI.font(10)).foregroundStyle(YYColor.t3).padding(.top, YYUI.s(4))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

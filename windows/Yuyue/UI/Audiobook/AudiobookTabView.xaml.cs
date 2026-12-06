@@ -816,7 +816,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                 int chIdxCap = i;
                 string currentTitleCap = ch.Title ?? "";
                 var chMenu = new MenuFlyout();
-                var renameMi = new MenuFlyoutItem { Text = L10n.T("改名") };
+                var renameMi = new MenuFlyoutItem { Text = L10n.T("重命名") };
                 renameMi.Click += async (_, _) => await PromptRenameChapterAsync(chIdxCap, currentTitleCap);
                 chMenu.Items.Add(renameMi);
                 row.ContextFlyout = chMenu;
@@ -889,7 +889,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                         if (_disposed) return;
                         try { _library.DeleteBookmark(_bookId, bmId); } catch { }
                         RenderRightPane();
-                        _ownerWindow.ShowToast("书签拿掉了", "撤销", () =>
+                        _ownerWindow.ShowToast("已取消书签", "撤销", () =>
                         {
                             try { _library.RestoreBookmark(_bookId, bmId); } catch { }
                             if (!_disposed) RenderRightPane();
@@ -927,7 +927,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                 string alignDesc = workActive && workSt is not null
                     ? workSt.Message
                     : (alignDone && alignProg is { Sentences: > 0 }
-                        ? L10n.T("合成好了 · 听到哪句，书页就走到哪句")
+                        ? L10n.T("合成完成 · 播放时书页将同步跟随")
                         : L10n.T("合成以后听到哪句，书页就走到哪句"));
 
                 RightPaneStack.Children.Add(new Border
@@ -978,7 +978,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                             var res = await Task.Run(() => _library.AudiobookWork.RealignFromSavedEmissions(_bookId));
                             if (!_disposed)
                             {
-                                _ownerWindow.ShowToast(res is not null ? "重新对齐好了" : "未能重新对齐");
+                                _ownerWindow.ShowToast(res is not null ? "重新对齐完成" : "未能重新对齐");
                                 RenderRightPane();
                             }
                         }
@@ -1124,10 +1124,10 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
 
         AddToggle("片头片尾", extrasCount > 0 ? L10n.T("自动跳过片头片尾") : null, _skipSettings.HeadTail, (s, on) => s with { HeadTail = on });
         AddToggle("章间音乐", L10n.T("压到 1.5 秒"), _skipSettings.ShortenChapterGaps, (s, on) => s with { ShortenChapterGaps = on });
-        AddToggle("人声清楚一点", L10n.T("压低底噪，人声提一点"), _skipSettings.ClearerVoice, (s, on) => s with { ClearerVoice = on });
-        AddToggle("缩短停顿", savedSec >= 60 ? L10n.T($"这本已经省了 {FormatSavedDuration(savedSec)}") : L10n.T("长停顿压短一些"), _skipSettings.ShortenPauses, (s, on) => s with { ShortenPauses = on });
-        AddToggle("没念的用朗读补上", L10n.T("录音里跳过的地方自动补读"), _skipSettings.FillUnread, (s, on) => s with { FillUnread = on });
-        AddToggle("逐词跟读", L10n.T("念到哪个词，哪个词下面一道线"), _skipSettings.WordFollow, (s, on) => s with { WordFollow = on });
+        AddToggle("人声增强", L10n.T("降低背景底噪，让人声更清晰"), _skipSettings.ClearerVoice, (s, on) => s with { ClearerVoice = on });
+        AddToggle("缩短停顿", savedSec >= 60 ? L10n.T($"本书已累计节省 {FormatSavedDuration(savedSec)}") : L10n.T("自动缩短音频中的过长静音停顿"), _skipSettings.ShortenPauses, (s, on) => s with { ShortenPauses = on });
+        AddToggle("缺失内容自动补读", L10n.T("录音里跳过的地方自动补读"), _skipSettings.FillUnread, (s, on) => s with { FillUnread = on });
+        AddToggle("逐词跟读", L10n.T("播放时同步高亮当前朗读的词语"), _skipSettings.WordFollow, (s, on) => s with { WordFollow = on });
 
         stack.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(0, 2, 0, 2) });
         var expRow = new Grid { ColumnSpacing = 8 };
@@ -1145,7 +1145,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                 string? outPath = await NativePickerHelper.PickSaveFileAsync(_ownerWindow, $"{_detail.Summary.Title}", [("EPUB", [".epub"])]);
                 if (string.IsNullOrEmpty(outPath) || _disposed) return;
                 await Task.Run(() => _library.Core.AudiobookExportEpub(_bookId, outPath));
-                if (!_disposed) _ownerWindow.ShowToast("导出好了", Path.GetFileName(outPath));
+                if (!_disposed) _ownerWindow.ShowToast("导出成功", Path.GetFileName(outPath));
             }
             catch (Exception ex)
             {
@@ -1175,12 +1175,12 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         string? next = await YYChrome.ShowPromptAsync(
             xr,
             dark,
-            "给这一集起个名字",
+            "重命名本集",
             placeholder: $"第 {chapterIndex + 1} 集",
             initialText: currentTitle,
-            confirmText: "好",
+            confirmText: "确定",
             cancelText: "取消",
-            subtitle: "留空就叫「第几集」。",
+            subtitle: "留空则恢复默认集数名称。",
             tint: _library.Prefs.Tint);
         if (next is null || _disposed) return;
         string? normalized = string.IsNullOrWhiteSpace(next) ? null : next.Trim();
@@ -1190,7 +1190,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
             _recording = _library.Core.AudioRecording(_bookId);
             RenderRightPane();
             OnPositionTick();
-            _ownerWindow.ShowToast("改好了");
+            _ownerWindow.ShowToast("已修改");
         }
         catch (Exception ex)
         {
@@ -1295,14 +1295,14 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         if (heard is not null)
         {
             var captured = heard;
-            _ownerWindow.ShowToast("记了一个书签", "回原文 ›", () =>
+            _ownerWindow.ShowToast("已添加书签", "回原文 ›", () =>
             {
                 App.CurrentApp.OpenBook(captured.Book, section: captured.Section, sentence: (int)captured.Sentence);
             });
         }
         else
         {
-            _ownerWindow.ShowToast("记了一个书签");
+            _ownerWindow.ShowToast("已添加书签");
         }
     }
 

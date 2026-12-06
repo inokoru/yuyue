@@ -32,7 +32,7 @@ struct PhoneBookInfo: View {
                 coverPart
                 YYGroup {
                     YYField(label: String(localized: "书名"), labelWidth: 44) {
-                        TextField("", text: $title, prompt: Text("留空就用文件里的"))
+                        TextField("", text: $title, prompt: Text("留空则使用文件自带信息"))
                     }
                     YYField(label: String(localized: "作者"), labelWidth: 44) {
                         TextField("", text: $author, prompt: Text("几位作者用顿号隔开"))
@@ -88,7 +88,7 @@ struct PhoneBookInfo: View {
                 YYGroup {
                     YYRow(String(localized: "书文件"), value: "\(formatName) · \(fileSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "…")")
                 }
-                YYNote(String(localized: "书名和作者只改书架上显示的，书的文件不动。"))
+                YYNote(String(localized: "仅修改书架显示信息，不会改动原文件。"))
             }
             .navigationTitle("书的信息")
             .navigationBarTitleDisplayMode(.inline)

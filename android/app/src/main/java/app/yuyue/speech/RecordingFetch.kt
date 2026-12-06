@@ -206,7 +206,7 @@ class RecordingFetch(private val context: Context, private val library: Library)
                 library.reload()
                 library.recordings.adopt()
             } else {
-                problem[id] = t("没传完，回到同一个 Wi‑Fi 再点一次接着传")
+                problem[id] = t("传输中断，连接同一 Wi‑Fi 后点击即可继续传输")
             }
         }
     }

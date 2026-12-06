@@ -123,7 +123,7 @@ internal fun FontTiles(
                             },
                             delete = {
                                 asking = Confirm(t("删除%@？", FontShelf.name(id)),
-                                    FontShelf.size(id)?.let { t("这台手机上的 %@ 字体文件会删掉；以后要用再下载。", it) } ?: t("拷进语阅的字体文件会删掉。"), t("删除")) {
+                                    FontShelf.size(id)?.let { t("本机上的 %@ 字体文件将被删除，需要时可重新下载。", it) } ?: t("导入语阅的字体文件将被删除。"), t("删除")) {
                                     val was = id == selected
                                     FontShelf.delete(id)
                                     if (was) choose(fallbackId ?: fallback(id))
@@ -153,7 +153,7 @@ internal fun FontTiles(
                             },
                             delete = {
                                 asking = Confirm(t("删除%@？", FontShelf.name(id)),
-                                    FontShelf.size(id)?.let { t("这台手机上的 %@ 字体文件会删掉；以后要用再下载。", it) } ?: t("拷进语阅的字体文件会删掉。"), t("删除")) {
+                                    FontShelf.size(id)?.let { t("本机上的 %@ 字体文件将被删除，需要时可重新下载。", it) } ?: t("导入语阅的字体文件将被删除。"), t("删除")) {
                                     val was = id == selected
                                     FontShelf.delete(id)
                                     if (was) choose(fallbackId ?: fallback(id))
@@ -235,7 +235,7 @@ private fun FontTile(id: String, on: Boolean, removable: Boolean, modifier: Modi
             }
         }
         DropdownMenu(menu, { menu = false }, containerColor = YY.c.card) {
-            DropdownMenuItem({ Text(t("从格子里拿掉"), color = YY.c.t1) }, { menu = false; remove() })
+            DropdownMenuItem({ Text(t("从列表中移除"), color = YY.c.t1) }, { menu = false; remove() })
             if (FontShelf.isReady(id)) DropdownMenuItem({ Text(t("删除字体"), color = YY.c.danger) }, { menu = false; delete() })
         }
     }
@@ -335,7 +335,7 @@ internal fun MoreFontsContent(selected: String, back: (() -> Unit)?, modifier: M
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(4)),
                 ) {
                     if (mark.isNotEmpty()) Text(mark, fontFamily = family, fontSize = 14.sp, color = YY.c.t1)
-                    Text(when (k) { Kind.SONG -> t("宋体"); Kind.KAI -> t("楷体"); Kind.HEI -> t("黑体"); Kind.MINE -> t("你自己的") },
+                    Text(when (k) { Kind.SONG -> t("宋体"); Kind.KAI -> t("楷体"); Kind.HEI -> t("黑体"); Kind.MINE -> t("自定义导入") },
                         style = YY.font(10.5f, if (on) FontWeight.SemiBold else FontWeight.Normal), color = if (on) YY.c.t1 else YY.c.t2)
                 }
             }

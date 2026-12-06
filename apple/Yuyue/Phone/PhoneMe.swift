@@ -187,7 +187,7 @@ struct PhoneMe: View {
         group(SettingsDevice.name) {
             link(String(localized: "存储"), "internaldrive", used.map(PhoneStorage.size)) { PhoneStorage(library: library) }
             link(String(localized: "数据"), "shippingbox", lastSnapshot.map(Snapshots.day) ?? String(localized: "换设备、备份")) { PhoneSnapshot(library: library) }
-            link(String(localized: "最近改过"), "clock.arrow.circlepath", changedToday) { PhoneSettingsHistory(library: library) }
+            link(String(localized: "修改记录"), "clock.arrow.circlepath", changedToday) { PhoneSettingsHistory(library: library) }
         }
     }
 
@@ -351,7 +351,7 @@ struct PhoneMe: View {
         let listen = week.reduce(0) { $0 + Int($1.listenSeconds) }
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("这周").foregroundStyle(YYColor.t3)
+                Text("本周").foregroundStyle(YYColor.t3)
                 Spacer()
                 HStack(spacing: 1) {
                     Text("阅读统计")
@@ -537,7 +537,7 @@ struct PhoneStats: View {
                 .padding(.top, YYUI.s(10))
             periodCard.padding(.top, YYUI.s(12))
             if !perBook.isEmpty {
-                YYLabel(String(localized: "每本书"), String(localized: "\(periodWord) · 按时长"))
+                YYLabel(String(localized: "各书统计"), String(localized: "\(periodWord) · 按时长"))
                 YYGroup {
                     ForEach(perBook, id: \.0.id) { book, read, listen in bookRow(book, read, listen) }
                 }
@@ -562,8 +562,8 @@ struct PhoneStats: View {
                 }
                 Spacer()
                 HStack(spacing: YYUI.s(4)) {
-                    step("chevron.left", String(localized: "往前")) { move(-1) }
-                    step("chevron.right", String(localized: "往后")) { move(1) }.disabled(isCurrent)
+                    step("chevron.left", String(localized: "上一期")) { move(-1) }
+                    step("chevron.right", String(localized: "下一期")) { move(1) }.disabled(isCurrent)
                 }
             }
             HStack(spacing: YYUI.s(20)) {
@@ -748,7 +748,7 @@ struct PhoneStats: View {
     private var how: some View {
         let dotOffset = YYUI.s(4)
         return VStack(alignment: .leading, spacing: 0) {
-            Label("怎么算的", systemImage: "info.circle")
+            Label("统计说明", systemImage: "info.circle")
                 .font(YYUI.font(11.5, .semibold)).foregroundStyle(YYColor.t1)
                 .padding(.bottom, YYUI.s(3))
             ForEach([String(localized: "只在翻页、滚动或朗读的时候计时。"), String(localized: "一页停了 5 分钟没翻，或者锁屏又没在听，就停表。"), String(localized: "倍速按实际时间算：1.5× 听 1 小时，记 1 小时。")], id: \.self) { line in
@@ -780,20 +780,20 @@ struct PhoneStats: View {
 
     private var periodWord: String {
         switch period {
-        case .week: isCurrent ? String(localized: "这周") : String(localized: "那一周")
-        case .month: isCurrent ? String(localized: "这个月") : String(localized: "那个月")
-        case .year: isCurrent ? String(localized: "今年") : String(localized: "那年")
+        case .week: isCurrent ? String(localized: "本周") : String(localized: "该周")
+        case .month: isCurrent ? String(localized: "本月") : String(localized: "该月")
+        case .year: isCurrent ? String(localized: "今年") : String(localized: "该年")
         }
     }
 
     private var finishedHeading: String {
         switch (period, isCurrent) {
-        case (.week, true): String(localized: "这周读完 \(finished.count) 本")
-        case (.week, false): String(localized: "那一周读完 \(finished.count) 本")
-        case (.month, true): String(localized: "这个月读完 \(finished.count) 本")
-        case (.month, false): String(localized: "那个月读完 \(finished.count) 本")
+        case (.week, true): String(localized: "本周读完 \(finished.count) 本")
+        case (.week, false): String(localized: "该周读完 \(finished.count) 本")
+        case (.month, true): String(localized: "本月读完 \(finished.count) 本")
+        case (.month, false): String(localized: "该月读完 \(finished.count) 本")
         case (.year, true): String(localized: "今年读完 \(finished.count) 本")
-        case (.year, false): String(localized: "那年读完 \(finished.count) 本")
+        case (.year, false): String(localized: "该年读完 \(finished.count) 本")
         }
     }
 
@@ -808,7 +808,7 @@ struct PhoneStats: View {
     }
 
     private func finishedLine(_ b: BookSummary) -> String {
-        b.finishedAt.map { String(localized: "\(Notes.monthDay(Notes.date($0)))读完") } ?? String(localized: "读完了")
+        b.finishedAt.map { String(localized: "\(Notes.monthDay(Notes.date($0)))读完") } ?? String(localized: "已读完")
     }
 
     private var perBook: [(BookSummary, Int, Int)] {

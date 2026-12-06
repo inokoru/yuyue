@@ -214,7 +214,7 @@ struct PhonePodcasts: View {
                 Button {
                     studioKind = .weeklyDigest
                 } label: {
-                    Label(String(localized: "酿一期书房电台"), systemImage: "sparkles")
+                    Label(String(localized: "生成一期书房电台"), systemImage: "sparkles")
                 }
                 Button {
                     addInitialQuery = ""
@@ -432,7 +432,7 @@ struct PhonePodcasts: View {
     private var readyTabletopCard: some View {
         let readingBook = library.keptBooks.first(where: { $0.status == .reading }) ?? library.keptBooks.first
         let title = if let book = readingBook {
-            String(localized: "《\(book.title)》· 导读待酿制")
+            String(localized: "《\(book.title)》· 导读待生成")
         } else {
             String(localized: "书房电台 · 准备就绪")
         }
@@ -440,9 +440,9 @@ struct PhonePodcasts: View {
             ? String(localized: "书房电台 · 仅依已读进度 · 防剧透")
             : String(localized: "书房电台 · 本机整理")
         let preview = if let book = readingBook {
-            String(localized: "轻点右侧播放键或「酿一期」，把《\(book.title)》酿成一期 8 分钟读前导读，绝不剧透后文。")
+            String(localized: "轻点右侧播放键或「生成一期」，将《\(book.title)》生成一期 8 分钟读前导读，绝不剧透后文。")
         } else {
-            String(localized: "在上方搜公开播客、粘贴单集链接直听，或点「酿一期」把你的书架酿成私人电台。")
+            String(localized: "在上方搜索公开播客、粘贴单集链接收听，或点「生成一期」将书架生成私人电台。")
         }
 
         let startBrew = {
@@ -517,7 +517,7 @@ struct PhonePodcasts: View {
                         .font(.yy(size: 11, weight: .medium))
                         .foregroundStyle(tint.accent)
                     Spacer(minLength: 6)
-                    PodcastPaperPill(title: String(localized: "酿一期"), accent: true, height: 24, horizontalPadding: 10, action: startBrew)
+                    PodcastPaperPill(title: String(localized: "生成一期"), accent: true, height: 24, horizontalPadding: 10, action: startBrew)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -571,7 +571,7 @@ struct PhonePodcasts: View {
                                 .monospacedDigit()
                                 .foregroundStyle(YYColor.t3)
                             Spacer()
-                            PodcastPaperPill(title: String(localized: "+ 酿一期"), accent: true, height: 24, horizontalPadding: 10) {
+                            PodcastPaperPill(title: String(localized: "+ 生成一期"), accent: true, height: 24, horizontalPadding: 10) {
                                 studioKind = .weeklyDigest
                             }
                         }

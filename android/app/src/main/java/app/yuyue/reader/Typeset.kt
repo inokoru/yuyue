@@ -181,7 +181,7 @@ private fun Main(model: ReaderModel, openMore: () -> Unit, openFonts: () -> Unit
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(t("行距"), fontSize = 12.sp, color = YY.c.t2, modifier = Modifier.weight(1f))
         YYSegments(
-            spacings.mapIndexed { i, _ -> i to listOf(t("紧"), t("适中"), t("松"))[i] },
+            spacings.mapIndexed { i, _ -> i to listOf(t("紧凑"), t("适中"), t("宽松"))[i] },
             spacings.indexOf(s.lineHeight).takeIf { it >= 0 } ?: 1, { i -> model.update { it.copy(lineHeight = spacings[i]) } },
             small = true, modifier = Modifier.width(220.dp),
         )
@@ -287,10 +287,10 @@ private fun More(model: ReaderModel, back: () -> Unit) {
         YYSegments(listOf<Pair<Double?, String>>(0.0 to t("无"), null to t("适中"), 1.0 to t("宽")), s.paragraphSpacing, { v -> model.update { it.copy(paragraphSpacing = v) } }, modifier = Modifier.widthIn(min = 160.dp))
     }
     Row2(t("首行缩进")) {
-        YYSegments(listOf<Pair<Boolean?, String>>(null to t("跟书"), true to t("缩进"), false to t("不缩")), s.indent, { v -> model.update { it.copy(indent = v) } }, modifier = Modifier.widthIn(min = 160.dp))
+        YYSegments(listOf<Pair<Boolean?, String>>(null to t("跟随原书"), true to t("缩进"), false to t("不缩进")), s.indent, { v -> model.update { it.copy(indent = v) } }, modifier = Modifier.widthIn(min = 160.dp))
     }
     Row2(t("两端对齐")) {
-        YYSegments(listOf<Pair<Boolean?, String>>(null to t("跟书"), true to t("对齐"), false to t("靠左")), s.justify, { v -> model.update { it.copy(justify = v) } }, modifier = Modifier.widthIn(min = 160.dp))
+        YYSegments(listOf<Pair<Boolean?, String>>(null to t("跟随原书"), true to t("两端对齐"), false to t("左对齐")), s.justify, { v -> model.update { it.copy(justify = v) } }, modifier = Modifier.widthIn(min = 160.dp))
     }
     SwitchRow(t("中文标点挤压"), s.compress) { v -> model.update { it.copy(compress = v) } }
     if (model.isChinese) {

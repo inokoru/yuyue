@@ -35,14 +35,14 @@ extension BlockedBook {
                 title = String(localized: "这本书太大了")
                 reimport = false
             case .Unsupported:
-                title = String(localized: "这种文件打不开")
+                title = String(localized: "暂不支持此文件格式")
                 reimport = false
             default:
-                title = String(localized: "这本书打不开")
+                title = String(localized: "无法打开此书")
                 reimport = false
             }
         } else {
-            title = String(localized: "这本书打不开")
+            title = String(localized: "无法打开此书")
             reimport = false
         }
         self.init(bookID: bookID, title: title, message: Self.rest(full, after: title), reimport: reimport)
@@ -580,7 +580,7 @@ final class Library {
             return
         }
         NotificationCenter.default.post(name: .vocabChanged, object: nil)
-        show(Toast(icon: "trash", danger: true, title: String(localized: "已删除“\(word)”"), detail: String(localized: "从生词本里拿掉了")) { [weak self] in
+        show(Toast(icon: "trash", danger: true, title: String(localized: "已删除“\(word)”"), detail: String(localized: "已移出生词本")) { [weak self] in
             try? self?.core.restoreWord(word: word)
             NotificationCenter.default.post(name: .vocabChanged, object: nil)
         })
@@ -1164,22 +1164,22 @@ final class Library {
 
     static func message(for error: Error) -> String {
         if let error = error as? PdfInfoReader.Failure {
-            return error == .locked ? String(localized: "这个 PDF 设了密码，打不开") : String(localized: "这个 PDF 读不出来")
+            return error == .locked ? String(localized: "此 PDF 受密码保护，无法打开") : String(localized: "无法读取此 PDF 文件")
         }
-        if isOutOfSpace(error) { return String(localized: "存储空间不够了，腾出一些地方再试") }
+        if isOutOfSpace(error) { return String(localized: "存储空间不足，请清理空间后重试") }
         if let lost = offline(error) { return lost }
         guard let error = error as? CoreError else { return error.localizedDescription }
         switch error {
         case .Unsupported: return String(localized: "不支持这种文件，目前能打开 EPUB、PDF、MOBI、AZW3、TXT、MD")
-        case .Protected: return String(localized: "这本书有版权保护（DRM），打不开")
+        case .Protected: return String(localized: "此书受 DRM 版权保护，暂无法打开")
         case .BadBook(let message) where message == "empty": return String(localized: "这个文件是空的，里面没有内容")
-        case .BadBook(let message) where message.lowercased().contains("password"): return String(localized: "这个压缩包设了密码，打不开")
+        case .BadBook(let message) where message.lowercased().contains("password"): return String(localized: "此压缩包受密码保护，无法打开")
         case .BadBook(let message) where message.contains("too large"): return String(localized: "这本书太大了，读不进来")
-        case .BadBook: return String(localized: "这本书读不出来，文件可能坏了，或者不是它看起来的格式")
-        case .NotFound: return String(localized: "找不到这本书的文件，可能被移走或删掉了。从书架上删掉，再导入一次就好")
+        case .BadBook: return String(localized: "无法读取此书，文件可能已损坏或格式不匹配")
+        case .NotFound: return String(localized: "找不到此书文件，可能已被移动或删除。请从书架移除后重新导入。")
         case .Io(let message) where message.contains("os error 1)") || message.contains("os error 13)"):
             return String(localized: "没有权限读这个文件，从访达拖进来或用“导入”选一次就行")
-        case .Io(let message) where message.contains("os error 28)"): return String(localized: "磁盘满了，腾点地方再导入")
+        case .Io(let message) where message.contains("os error 28)"): return String(localized: "磁盘空间不足，请清理空间后重新导入")
         case .Io(let message), .Db(let message), .Invalid(let message): return String(localized: "出错了（\(message)）")
         }
     }

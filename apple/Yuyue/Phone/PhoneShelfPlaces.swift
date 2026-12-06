@@ -334,7 +334,7 @@ struct PlacePanel: View {
         Button("删除…", systemImage: "trash", role: .destructive) {
             confirming = YYConfirm(
                 title: String(localized: "删除合集“\(c.name)”？"),
-                message: String(localized: "这个合集删掉，里面的书还在书架上。"),
+                message: String(localized: "仅删除此合集，书架上的书籍不受影响。"),
                 button: String(localized: "删除")
             ) { delete(c) }
         }

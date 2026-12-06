@@ -120,10 +120,10 @@ private fun Progress(done: Float) {
 @Composable
 private fun FailedDownload(why: String, retry: () -> Unit) {
     val o = Updates.offer
-    Head(t("没下完"), o?.display ?: "", danger = true)
+    Head(t("下载未完成"), o?.display ?: "", danger = true)
     Text(why.ifEmpty { t("网络断了。书和笔记不受影响。") }, style = YY.font(12.5f), color = YY.c.t2, modifier = Modifier.padding(top = YY.s(14)))
     YYButton(t("重试"), ButtonKind.Main, wide = true, modifier = Modifier.padding(top = YY.s(14))) { retry() }
-    Text(t("GitHub 在这边有时打不开，或下到一半停住。语阅不内置镜像。"), style = YY.font(11.5f), color = YY.c.t3, modifier = Modifier.padding(top = YY.s(10)))
+    Text(t("当前网络环境下访问 GitHub 可能不稳定或下载中断，语阅未内置第三方镜像。"), style = YY.font(11.5f), color = YY.c.t3, modifier = Modifier.padding(top = YY.s(10)))
 }
 
 @Composable

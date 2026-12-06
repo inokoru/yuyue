@@ -348,7 +348,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
         val d = detail
         if (d == null) {
-            failure = opening.exceptionOrNull()?.let { Library.message(it) } ?: t("找不到这本书的文件，可能被移走或删掉了。从书架上删掉，再导入一次就好")
+            failure = opening.exceptionOrNull()?.let { Library.message(it) } ?: t("找不到此书文件，可能已被移动或删除。请从书架移除后重新导入。")
         } else {
             val intent = library.takeIntent(bookID)
             val start = Position(d.start, 0u)
@@ -1120,7 +1120,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         } else {
             val p = pager.here() ?: return
             run { core.addBookmark(bookID, p.section, p.sentence) }
-            show(Library.Toast(Library.Toast.Icon.Check, t("加了书签"), estimatedPage(p.section.toInt(), p.sentence.toInt())?.let { t("第 %lld 页", it) } ?: ""))
+            show(Library.Toast(Library.Toast.Icon.Check, t("已添加书签"), estimatedPage(p.section.toInt(), p.sentence.toInt())?.let { t("第 %lld 页", it) } ?: ""))
         }
     }
 
@@ -1133,7 +1133,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
         reloadNotes()
         val detail = if (bookmark.text.isEmpty()) t("这一页") else "“${bookmark.text.take(16)}”"
-        show(Library.Toast(Library.Toast.Icon.Delete, t("书签拿掉了"), detail) {
+        show(Library.Toast(Library.Toast.Icon.Delete, t("已取消书签"), detail) {
             run { core.restoreBookmark(bookID, bookmark.id) }
         })
     }
@@ -1576,7 +1576,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             val p = player ?: return null
             if (p.narrator == null) return null
             p.extraPlaying?.let { e ->
-                val what = when (e.place) { uniffi.yuyue_core.ExtraPlace.HEAD -> t("片头"); uniffi.yuyue_core.ExtraPlace.TAIL -> t("片尾"); else -> t("不在书里的话") }
+                val what = when (e.place) { uniffi.yuyue_core.ExtraPlace.HEAD -> t("片头"); uniffi.yuyue_core.ExtraPlace.TAIL -> t("片尾"); else -> t("非正文片段") }
                 return CapsuleAlert("$what · ${app.yuyue.speech.AudiobookPlayer.clock(e.t1 - e.t0)}", t("跳过")) { p.skipExtra() }
             }
             val h = p.skippedHead ?: return null

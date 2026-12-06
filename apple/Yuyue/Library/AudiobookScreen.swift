@@ -336,7 +336,7 @@ struct AudiobookScreen: View {
     /// 边下边听: under the buttons while waiting.
     @ViewBuilder private var waitingLine: some View {
         if let w = player.waiting {
-            Text(ShareStream.shared.problem[player.bookID] ?? String(localized: "第 \(w + 1) 集还在下，下好就接着放"))
+            Text(ShareStream.shared.problem[player.bookID] ?? String(localized: "正在下载第 \(w + 1) 集，完成后自动继续播放"))
                 .font(.system(size: 11))
                 .foregroundStyle(YYColor.t3)
                 .frame(maxWidth: .infinity)
@@ -429,7 +429,7 @@ struct AudiobookScreen: View {
             tile("bookmark", "书签", String(localized: "\(player.bookmarks.count) 个书签")) { list = .bookmarks }
             tile("moon.zzz", "定时", sleepName) { timer = true }
             if player.hasMap {
-                tile("slider.horizontal.3", "这本录音", player.settings.headTail ? String(localized: "跳过片头") : String(localized: "照放片头")) { settingsShown = true }
+                tile("slider.horizontal.3", "这本录音", player.settings.headTail ? String(localized: "跳过片头") : String(localized: "播放片头")) { settingsShown = true }
             }
             OutputTile()
         }
@@ -555,7 +555,7 @@ struct ChapterList: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
         }
-        .yyPrompt(String(localized: "给这一集起个名字"), message: String(localized: "留空就叫「第几集」。"),
+        .yyPrompt(String(localized: "重命名本集"), message: String(localized: "留空则恢复默认集数名称。"),
                   text: $newName, prompt: renaming.map { String(localized: "第 \($0 + 1) 集") } ?? "",
                   isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
                   confirm: String(localized: "保存")) {
@@ -602,7 +602,7 @@ struct ChapterList: View {
             .buttonStyle(.plain)
             .listRowBackground(Color.clear)
             .contextMenu {
-                Button("改名", systemImage: "pencil") {
+                Button("重命名", systemImage: "pencil") {
                     newName = c.title ?? ""
                     renaming = i
                 }
@@ -800,23 +800,23 @@ struct RecordingSettings: View {
                 .padding(.top, 10)
                 .padding(.bottom, 4)
             row("片头片尾", nil) {
-                YYSegments(items: [(true, String(localized: "跳过")), (false, String(localized: "照放"))], selection: binding(\.headTail), small: true)
+                YYSegments(items: [(true, String(localized: "跳过")), (false, String(localized: "正常播放"))], selection: binding(\.headTail), small: true)
                     .frame(width: 116)
             }
             row("章间音乐", String(localized: "压到 1.5 秒")) { YYSwitch(isOn: binding(\.shortenChapterGaps), label: String(localized: "章间音乐")) }
-            row("人声清楚一点", String(localized: "压低底噪，人声提一点")) { YYSwitch(isOn: binding(\.clearerVoice), label: String(localized: "人声清楚一点")) }
-            row("缩短停顿", player.saved >= 60 ? String(localized: "这本已经省了 \(Audiobook.length(player.saved))") : String(localized: "长停顿压短一些")) {
+            row("人声增强", String(localized: "降低背景底噪，让人声更清晰")) { YYSwitch(isOn: binding(\.clearerVoice), label: String(localized: "人声增强")) }
+            row("缩短停顿", player.saved >= 60 ? String(localized: "本书已累计节省 \(Audiobook.length(player.saved))") : String(localized: "自动缩短音频中的过长静音停顿")) {
                 YYSwitch(isOn: binding(\.shortenPauses), label: String(localized: "缩短停顿"))
             }
-            row("没念的用朗读补上", player.unreadCount > 0 ? String(localized: "这本有 \(player.unreadCount) 句没念") : String(localized: "录音每句都念了")) {
-                YYSwitch(isOn: binding(\.fillUnread), label: String(localized: "没念的用朗读补上"))
+            row("缺失内容自动补读", player.unreadCount > 0 ? String(localized: "本书有 \(player.unreadCount) 句录音跳过") : String(localized: "录音完整覆盖全书正文")) {
+                YYSwitch(isOn: binding(\.fillUnread), label: String(localized: "缺失内容自动补读"))
             }
-            row("逐词跟读", String(localized: "念到哪个词，哪个词下面一道线")) {
+            row("逐词跟读", String(localized: "播放时同步高亮当前朗读的词语")) {
                 YYSwitch(isOn: binding(\.wordFollow), label: String(localized: "逐词跟读"))
             }
             if player.streaming {
-                row("听过的自动清掉", String(localized: "网盘上的不动 · 这台设备上占 \(ByteCountFormatter.string(fromByteCount: ShareStream.shared.bytesHere(player.bookID, core: player.core), countStyle: .file))")) {
-                    YYSwitch(isOn: Binding(get: { player.clearsListened }, set: { player.clearsListened = $0 }), label: String(localized: "听过的自动清掉"))
+                row("自动清理已听缓存", String(localized: "云盘原文件不受影响 · 本机占用 \(ByteCountFormatter.string(fromByteCount: ShareStream.shared.bytesHere(player.bookID, core: player.core), countStyle: .file))")) {
+                    YYSwitch(isOn: Binding(get: { player.clearsListened }, set: { player.clearsListened = $0 }), label: String(localized: "自动清理已听缓存"))
                 }
             }
             if player.hasMap {
@@ -859,7 +859,7 @@ struct RecordingSettings: View {
         let core = player.core, id = player.bookID, path = url.path(percentEncoded: false)
         Task {
             let ok = await Self.exportEpub(core, id: id, path: path)
-            exporting = ok ? nil : String(localized: "没导出来，再试一次")
+            exporting = ok ? nil : String(localized: "导出失败，请重试")
             then(ok)
         }
     }
@@ -911,7 +911,7 @@ struct ChapterColumn: View {
                             ring: player.offDevice(chapter: i) && i != now ? i : nil) { player.go(toChapter: i) }
                             .id(i)
                             .contextMenu {
-                                Button("改名", systemImage: "pencil") {
+                                Button("重命名", systemImage: "pencil") {
                                     newName = c.title ?? ""
                                     renaming = i
                                 }
@@ -939,7 +939,7 @@ struct ChapterColumn: View {
         }
         .background(YYColor.card, in: .rect(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(YYColor.line, lineWidth: 0.5))
-        .yyPrompt(String(localized: "给这一集起个名字"), message: String(localized: "留空就叫「第几集」。"),
+        .yyPrompt(String(localized: "重命名本集"), message: String(localized: "留空则恢复默认集数名称。"),
                   text: $newName, prompt: renaming.map { String(localized: "第 \($0 + 1) 集") } ?? "",
                   isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
                   confirm: String(localized: "保存")) {

@@ -53,7 +53,7 @@ final class WifiTransfer {
         do {
             made = try port.map { try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: $0)!) } ?? NWListener(using: parameters)
         } catch {
-            if port != nil { listen(on: nil) } else { problem = String(localized: "没法开始传书：\(error.localizedDescription)") }
+            if port != nil { listen(on: nil) } else { problem = String(localized: "无法启动 Wi‑Fi 传书：\(error.localizedDescription)") }
             return
         }
         made.stateUpdateHandler = { [weak self] state in
@@ -66,7 +66,7 @@ final class WifiTransfer {
                     made.cancel()
                     self.listener = nil
                     // 8080 taken by something else: any free one will do.
-                    if port != nil { self.listen(on: nil) } else { self.problem = String(localized: "没法开始传书，过一会儿再试") }
+                    if port != nil { self.listen(on: nil) } else { self.problem = String(localized: "无法启动 Wi‑Fi 传书，请稍后重试") }
                 default: break
                 }
             }
@@ -134,8 +134,8 @@ final class WifiTransfer {
             try handle.write(contentsOf: request.body)
             try handle.close()
         } catch {
-            update(id) { $0.state = .failed(String(localized: "手机存不下了")) }
-            return .json(["received": item.received, "error": String(localized: "手机存不下了")] as [String: Any])
+            update(id) { $0.state = .failed(String(localized: "设备存储空间不足")) }
+            return .json(["received": item.received, "error": String(localized: "设备存储空间不足")] as [String: Any])
         }
         item.received = offset + Int64(request.body.count)
         if item.since == nil || item.state != .receiving { item.since = (Date(), offset) }
@@ -362,16 +362,16 @@ extension WifiTransfer {
             "lang": Bundle.main.preferredLocalizations.first ?? "zh-Hans",
             "title": String(localized: "语阅 · Wi‑Fi 传书"),
             "heading": html(String(localized: "传书到「\(device)」")),
-            "formats": String(localized: "EPUB、PDF、TXT、MD、MOBI、AZW3。传完直接放进书架。"),
-            "drop": String(localized: "把书拖到这里，或者点这里选文件"),
-            "many": String(localized: "一次可以放很多本"),
-            "sending": String(localized: "正在传"),
-            "gone": String(localized: "连不上手机了。回到语阅的“Wi‑Fi 传书”页面，这里会从断的地方接着传。"),
-            "awake": String(localized: "传的时候让手机上的那一页亮着。"),
+            "formats": String(localized: "支持 EPUB、PDF、TXT、MD、MOBI、AZW3，传输完成后自动加入书架。"),
+            "drop": String(localized: "将文件拖拽到此处，或点击选择文件"),
+            "many": String(localized: "支持一次选择多个文件"),
+            "sending": String(localized: "正在传输"),
+            "gone": String(localized: "与手机的连接已断开。请回到语阅的「Wi‑Fi 传书」页面，传输将自动从断点继续。"),
+            "awake": String(localized: "传输过程中请保持手机上的传书页面常亮。"),
             "files": js(String(localized: "%d 个文件")),
-            "done": js(String(localized: "已经放进书架")),
+            "done": js(String(localized: "已加入书架")),
             "queued": js(String(localized: "排队中")),
-            "importing": js(String(localized: "正在放进书架…")),
+            "importing": js(String(localized: "正在加入书架…")),
         ]
         for (key, value) in words { page = page.replacingOccurrences(of: "{{\(key)}}", with: value) }
         return page

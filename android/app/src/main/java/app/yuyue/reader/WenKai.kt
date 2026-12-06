@@ -91,10 +91,10 @@ object WenKai {
                 version++
             } catch (e: Exception) {
                 failure = when {
-                    Library.outOfSpace(e) -> t("存储空间不够，要约 30 MB")
+                    Library.outOfSpace(e) -> t("存储空间不足，至少需要约 30 MB")
                     e is java.net.UnknownHostException -> t("没有联网")
-                    e is java.net.SocketTimeoutException || e is java.net.SocketException -> t("网断了，没下完")
-                    else -> t("没下载下来")
+                    e is java.net.SocketTimeoutException || e is java.net.SocketException -> t("网络中断，下载未完成")
+                    else -> t("下载失败")
                 }
             }
             progress = null

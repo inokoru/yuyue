@@ -527,7 +527,7 @@ struct PaperEditor: View {
                 }
                 .help(Text("取消"))
                 Spacer()
-                Text(draft.id.isEmpty ? String(localized: "调纸") : String(localized: "调整“\(draft.name)”"))
+                Text(draft.id.isEmpty ? String(localized: "自定义纸张") : String(localized: "调整“\(draft.name)”"))
                     .font(.yy(size: 13, weight: .semibold)).foregroundStyle(YYColor.t1).lineLimit(1)
                 Spacer()
                 Button { done() } label: {

@@ -370,7 +370,7 @@ public static class CustomPaperDialog
                 var dupBtn = new Button
                 {
                     Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
-                    Content = L10n.T("复制一张"),
+                    Content = L10n.T("复制纸张"),
                     Height = 26,
                     MinHeight = 26,
                     FontSize = 11,
@@ -392,7 +392,7 @@ public static class CustomPaperDialog
                     Padding = new Thickness(6, 2, 6, 2),
                     FontSize = 11,
                     Foreground = ThemeHelper.Brush(p.Danger),
-                    Content = L10n.T("删除这张纸"),
+                    Content = L10n.T("删除纸张"),
                     UseSystemFocusVisuals = false,
                 };
                 delBtn.Click += (_, _) => onDeleteRequested();
@@ -744,7 +744,7 @@ public static class CustomPaperDialog
                 dlgRef?.Hide();
             });
 
-        string sheetTitle = string.IsNullOrEmpty(initial.Id) ? L10n.T("调纸") : $"{L10n.T("调整")}“{initial.Name}”";
+        string sheetTitle = string.IsNullOrEmpty(initial.Id) ? L10n.T("自定义纸张") : $"{L10n.T("调整")}“{initial.Name}”";
         var outer = new StackPanel { Spacing = 12, Padding = new Thickness(18, 16, 18, 16) };
         outer.Children.Add(YYChrome.MakeDialogHeader(sheetTitle, null, () => dlgRef?.Hide(), darkUi, titleSize: 16));
         outer.Children.Add(new ScrollViewer

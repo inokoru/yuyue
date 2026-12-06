@@ -39,8 +39,8 @@ fun BookFailure(reason: String?, close: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Icon(Icons.book, null, tint = YY.c.t3, modifier = Modifier.size(40.dp))
-            Text(t("这本书打不开"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
-            Text(reason ?: t("这本书读不出来，文件可能坏了，或者不是它看起来的格式"), fontSize = 13.sp, lineHeight = 20.sp, color = YY.c.t2, textAlign = TextAlign.Center)
+            Text(t("无法打开此书"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
+            Text(reason ?: t("无法读取此书，文件可能已损坏或格式不匹配"), fontSize = 13.sp, lineHeight = 20.sp, color = YY.c.t2, textAlign = TextAlign.Center)
             Box(
                 Modifier.padding(top = 6.dp).height(40.dp).clip(CircleShape).background(YY.tint.black)
                     .clickable(role = Role.Button, onClick = close).padding(horizontal = 22.dp),
@@ -58,6 +58,6 @@ fun FailureDialog(message: String, dismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = dismiss, containerColor = YY.c.card,
         title = { Text(t("出错了"), color = YY.c.t1) }, text = { Text(message, color = YY.c.t2) },
-        confirmButton = { TextButton(dismiss) { Text(t("好"), color = YY.tint.accent) } },
+        confirmButton = { TextButton(dismiss) { Text(t("确定"), color = YY.tint.accent) } },
     )
 }

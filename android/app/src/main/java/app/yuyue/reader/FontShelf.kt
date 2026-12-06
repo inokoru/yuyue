@@ -220,10 +220,10 @@ object FontShelf {
                 // 停下: what came in whole stays.
             } catch (e: Exception) {
                 failure[id] = when {
-                    Library.outOfSpace(e) -> t("存储空间不够")
+                    Library.outOfSpace(e) -> t("存储空间不足")
                     e is java.net.UnknownHostException -> t("没有联网")
-                    e is java.net.SocketTimeoutException || e is java.net.SocketException -> t("网断了，没下完")
-                    else -> t("没下载下来")
+                    e is java.net.SocketTimeoutException || e is java.net.SocketException -> t("网络中断，下载未完成")
+                    else -> t("下载失败")
                 }
             }
             progress.remove(id)

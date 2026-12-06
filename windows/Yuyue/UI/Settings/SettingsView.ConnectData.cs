@@ -175,7 +175,7 @@ public sealed partial class SettingsView
                     Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
                     Height = 28,
                     MinHeight = 28,
-                    Content = L10n.T("改名"),
+                    Content = L10n.T("重命名"),
                 };
                 renameBtn.Click += async (_, _) =>
                 {
@@ -355,7 +355,7 @@ public sealed partial class SettingsView
         }
         PageBodyStack.Children.Add(new FluentSettingsCard(
             "API Key",
-            curPreset is { NeedsKey: false } ? "本机服务通常可留空；若在局域网启用鉴权再填写" : "使用 Windows DPAPI 本地加密保存，从不上传服务器",
+            curPreset is { NeedsKey: false } ? "本机服务通常可留空；若在局域网启用鉴权再填写" : "仅在本机加密保存，从不上传服务器",
             "lock",
             keyRow,
             dark: dark));
@@ -433,7 +433,7 @@ public sealed partial class SettingsView
             Content = L10n.T(string.IsNullOrEmpty(curGlobalPrompt) ? "设置…" : "编辑…"),
         };
         editGpBtn.Click += async (_, _) => await ShowCompanionGlobalPromptDialogAsync(dark);
-        PageBodyStack.Children.Add(new FluentSettingsCard("全局 Prompt", gpDesc, "sliders", editGpBtn, dark: dark));
+        PageBodyStack.Children.Add(new FluentSettingsCard("全局提示词", gpDesc, "sliders", editGpBtn, dark: dark));
 
         var qpItems = CompanionPromptsHelper.GetItems(_library.Prefs);
         var selActionCombo = new ComboBox { MinWidth = 200 };
@@ -833,7 +833,7 @@ public sealed partial class SettingsView
             {
                 catalogStack.Children.Add(new TextBlock
                 {
-                    Text = L10n.T("没找到。点下方「自己添加」，填上接口地址就行"),
+                    Text = L10n.T("未找到匹配服务商，可点击下方「自定义添加」填写接口地址"),
                     FontSize = 12,
                     Foreground = ThemeHelper.Brush(p.T3),
                     HorizontalAlignment = HorizontalAlignment.Center,
@@ -856,7 +856,7 @@ public sealed partial class SettingsView
         var customLbl = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         customLbl.Children.Add(new TextBlock
         {
-            Text = L10n.T("自己添加"),
+            Text = L10n.T("自定义添加"),
             FontSize = 12.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = ThemeHelper.Brush(p.T1),
@@ -983,7 +983,7 @@ public sealed partial class SettingsView
 
         var body = new StackPanel { Spacing = 10, Padding = new Thickness(20, 16, 20, 18) };
         body.Children.Add(YYChrome.MakeDialogHeader(
-            "全局 Prompt",
+            "全局提示词",
             "自动附在每次书伴对话的系统指令后，统一约束回答风格",
             () => dlgRef?.Hide(),
             dark));
@@ -1002,7 +1002,7 @@ public sealed partial class SettingsView
                 CompanionPromptsHelper.SetGlobalPrompt(_library.Prefs, "");
                 _library.SavePrefs();
                 dlgRef?.Hide();
-                ShowSettingsSavedToast("已清空全局 Prompt");
+                ShowSettingsSavedToast("已清空全局提示词");
                 RenderActivePage();
             }, dark, _library.Prefs.Tint, "secondary");
             foot.Children.Add(clearBtn);
@@ -1015,7 +1015,7 @@ public sealed partial class SettingsView
             CompanionPromptsHelper.SetGlobalPrompt(_library.Prefs, YYChrome.GetNormalizedText(box));
             _library.SavePrefs();
             dlgRef?.Hide();
-            ShowSettingsSavedToast("已保存全局 Prompt");
+            ShowSettingsSavedToast("已保存全局提示词");
             RenderActivePage();
         }, dark, _library.Prefs.Tint, "primary"));
         Grid.SetColumn(rightBtns, 2);
@@ -1080,7 +1080,7 @@ public sealed partial class SettingsView
             string trimmed = (promptBox.Text ?? "").Trim();
             if (trimmed.Length == 0)
             {
-                lengthTb.Text = L10n.T("正文不限字数；填了短名称后，长 Prompt 也不会撑爆对话界面。");
+                lengthTb.Text = L10n.T("正文不限字数；填了短名称后，长提示词也不会占满对话界面。");
                 lengthTb.Foreground = ThemeHelper.Brush(p.T3);
             }
             else
@@ -1560,7 +1560,7 @@ public sealed partial class SettingsView
 
             var davPwd = new PasswordBox { Style = (Style)Application.Current.Resources["YYCompactPasswordBoxStyle"], Width = 260, Password = _library.Secrets.Get("sync.webdav.password") ?? "" };
             davPwd.PasswordChanged += (_, _) => _library.Secrets.Set("sync.webdav.password", davPwd.Password);
-            PageBodyStack.Children.Add(new FluentSettingsCard("密码", "应用专用密码，DPAPI 加密存储在本地", "lock", davPwd, dark: dark));
+            PageBodyStack.Children.Add(new FluentSettingsCard("密码", "应用专用密码，仅在本机加密保存", "lock", davPwd, dark: dark));
 
             var davFolder = new TextBox
             {
@@ -1661,7 +1661,7 @@ public sealed partial class SettingsView
                 PlaceholderText = "AccessKey Secret",
             };
             s3Sk.PasswordChanged += (_, _) => _library.Secrets.Set(SyncService.S3SecretKey, (s3Sk.Password ?? "").Trim());
-            PageBodyStack.Children.Add(new FluentSettingsCard("AccessKey Secret", "DPAPI 加密保存在本机，不同步、不上传", "lock", s3Sk, dark: dark));
+            PageBodyStack.Children.Add(new FluentSettingsCard("AccessKey Secret", "仅在本机加密保存，不同步、不上传", "lock", s3Sk, dark: dark));
 
             var s3Prefix = new TextBox
             {
@@ -1740,11 +1740,11 @@ public sealed partial class SettingsView
                     _ = _library.Sync.SyncNowAsync();
                 }
             };
-            PageBodyStack.Children.Add(new FluentSettingsCard("检查连接", "逐项检测接入点、证书、SigV4 凭证与存储桶读写权限", "check-circle", checkS3Btn, dark: dark));
+            PageBodyStack.Children.Add(new FluentSettingsCard("检查连接", "逐项检测接入点、证书、访问密钥与存储桶读写权限", "check-circle", checkS3Btn, dark: dark));
         }
         else if (_library.Prefs.SyncMethod == "folder")
         {
-            var pickBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("选一个文件夹…") };
+            var pickBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("选择文件夹…") };
             pickBtn.Click += async (_, _) =>
             {
                 string? dir = await NativePickerHelper.PickSingleFolderAsync(_ownerWindow);
@@ -1793,7 +1793,7 @@ public sealed partial class SettingsView
             gSecretBox.PasswordChanged += (_, _) => _library.Secrets.Set("sync.google.secret", (gSecretBox.Password ?? "").Trim());
             PageBodyStack.Children.Add(new FluentSettingsCard(
                 "Google OAuth Client Secret（选填）",
-                "部分 Google Cloud 桌面端凭据换取令牌时需附带 Client Secret，DPAPI 加密保存于本机",
+                "部分 Google Cloud 桌面端凭据换取令牌时需附带 Client Secret，仅在本机加密保存",
                 "lock",
                 gSecretBox,
                 dark: dark));
@@ -1802,7 +1802,7 @@ public sealed partial class SettingsView
             string gDesc = gConnected
                 ? (!string.IsNullOrWhiteSpace(_library.Prefs.GoogleEmail)
                     ? $"已连接账号：{_library.Prefs.GoogleEmail}"
-                    : "已授权 Google Drive 应用隐藏空间（appDataFolder）")
+                    : "已授权 Google Drive 应用专属隐藏目录")
                 : "通过系统浏览器完成 OAuth 授权，仅访问语阅专属隐藏同步目录";
 
             var gActs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
@@ -1972,7 +1972,7 @@ public sealed partial class SettingsView
         PageBodyStack.Children.Add(MakeSectionHeader("导出目标", dark, first: true));
 
         var obsPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var obsPickBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("选一个文件夹…") };
+        var obsPickBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("选择文件夹…") };
         obsPickBtn.Click += async (_, _) =>
         {
             string? dir = await NativePickerHelper.PickSingleFolderAsync(_ownerWindow);
@@ -2271,7 +2271,7 @@ public sealed partial class SettingsView
 
         var histPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         bool canUndo = CanUndoSettings();
-        var undoBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("改回"), IsEnabled = canUndo };
+        var undoBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("撤销"), IsEnabled = canUndo };
         undoBtn.Click += (_, _) => PerformSettingsUndo();
         var redoBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("还原"), IsEnabled = _library.SettingsHistory.CanRedo };
         redoBtn.Click += (_, _) => PerformSettingsRedo();
@@ -2291,7 +2291,7 @@ public sealed partial class SettingsView
         histPanel.Children.Add(undoBtn);
         histPanel.Children.Add(redoBtn);
         histPanel.Children.Add(clearHistBtn);
-        PageBodyStack.Children.Add(new FluentSettingsCard("最近改过", $"已记录 {_library.SettingsHistory.Entries.Count} 条近期改动（支持 Ctrl+Z 撤销）", "history", histPanel, dark: dark));
+        PageBodyStack.Children.Add(new FluentSettingsCard("修改记录", $"已记录 {_library.SettingsHistory.Entries.Count} 条近期改动（支持 Ctrl+Z 撤销）", "history", histPanel, dark: dark));
 
         if (_library.SettingsHistory.Entries.Count > 0)
         {
@@ -2520,7 +2520,7 @@ public sealed partial class SettingsView
             if (RootGrid.XamlRoot is { } xr)
                 await _library.Updates.ShowChangelogSheetAsync(xr);
         };
-        rightStack.Children.Add(new FluentSettingsCard("更新日志", "查看每个版本改了什么", "doc-lines", logBtn, dark: dark));
+        rightStack.Children.Add(new FluentSettingsCard("更新日志", "查看各版本更新内容", "doc-lines", logBtn, dark: dark));
 
         var legalPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var privacyBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("隐私说明") };

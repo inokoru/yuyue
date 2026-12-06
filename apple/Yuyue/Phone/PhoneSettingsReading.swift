@@ -485,7 +485,7 @@ struct PhoneReading: View {
                                     newPaperName = mine.name
                                     renamingPaper = mine
                                 }
-                                Button(String(localized: "复制一张"), systemImage: "plus.square.on.square") {
+                                Button(String(localized: "复制纸张"), systemImage: "plus.square.on.square") {
                                     if let saved = Papers.shared.duplicate(mine) { choosePaper(saved) }
                                 }
                                 Divider()
@@ -531,7 +531,7 @@ struct PhoneReading: View {
                     .fixedSize()
                 }
                 YYRow(title: String(localized: "行距")) {
-                    YYSegments(items: [(Double?.some(1.6), String(localized: "紧")), (nil, String(localized: "适中")), (.some(2.2), String(localized: "松"))],
+                    YYSegments(items: [(Double?.some(1.6), String(localized: "紧凑")), (nil, String(localized: "适中")), (.some(2.2), String(localized: "宽松"))],
                                selection: Binding(get: { settings.lineHeight }, set: { v in change { $0.lineHeight = v } }), small: true)
                         .fixedSize()
                 }
@@ -750,9 +750,9 @@ struct PhoneReading: View {
             .presentationDragIndicator(.visible)
             .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         }
-        .yyPrompt(String(localized: "重命名"), text: $newPaperName, prompt: String(localized: "名字"),
+        .yyPrompt(String(localized: "重命名"), text: $newPaperName, prompt: String(localized: "名称"),
                   isPresented: Binding(get: { renamingPaper != nil }, set: { if !$0 { renamingPaper = nil } }),
-                  confirm: String(localized: "好")) {
+                  confirm: String(localized: "确定")) {
             if let mine = renamingPaper { Papers.shared.rename(mine, to: newPaperName) }
             renamingPaper = nil
         }
@@ -1127,7 +1127,7 @@ struct PhoneGeneral: View {
             ),
             presenting: pendingLanguage
         ) { pending in
-            Button("好的", role: .destructive) {
+            Button("确定", role: .destructive) {
                 language = pending
                 AppLanguage.choose(pending)
                 pendingLanguage = nil

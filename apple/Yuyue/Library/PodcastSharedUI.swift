@@ -913,7 +913,7 @@ struct PodcastDrawerContentView: View {
         VStack(alignment: .leading, spacing: 9) {
             statusCard(
                 title: String(localized: "本机播客书库"),
-                detail: String(localized: "已订阅 \(hub.channels.count) 档频道 · 书桌 \(hub.deskIssues.count) 期 · 原声书摘 \(hub.clips.count) 条")
+                detail: String(localized: "已订阅 \(hub.channels.count) 档频道 · 收听台 \(hub.deskIssues.count) 期 · 原声书摘 \(hub.clips.count) 条")
             )
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {

@@ -59,9 +59,9 @@ nonisolated enum RemoteError: LocalizedError {
     var errorDescription: String? {
         switch self {
         #if os(macOS)
-        case .unreachable(let host): String(localized: "连不上 \(host)：看看地址对不对，这台 Mac 和书库是不是在同一个网络")
+        case .unreachable(let host): String(localized: "无法连接 \(host)，请检查地址是否正确以及设备是否在同一网络")
         #else
-        case .unreachable(let host): String(localized: "连不上 \(host)：看看地址对不对，手机和书库是不是在同一个网络")
+        case .unreachable(let host): String(localized: "无法连接 \(host)，请检查地址是否正确以及设备是否在同一网络")
         #endif
         case .login: String(localized: "连上了，但用户名或密码不对")
         case .notFound(.opds): String(localized: "连上了，但这个地址上没有书库。OPDS 地址一般以 /opds 结尾")
@@ -784,7 +784,7 @@ nonisolated struct ShareFile: Codable, Hashable, Sendable {
                     try await Self.fileArrived(core, id: id, index: UInt32(n), path: temp.path(percentEncoded: false), seconds: seconds)
                     NotificationCenter.default.post(name: Self.arrived, object: id, userInfo: ["file": n])
                 } catch {
-                    self.problem[id] = String(localized: "连不上网盘，回到网络里接着下")
+                    self.problem[id] = String(localized: "无法连接网盘，恢复网络后将自动继续下载")
                     break
                 }
             }

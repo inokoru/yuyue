@@ -140,7 +140,7 @@ private fun CompanionQuickPromptsSection() {
                     Icon(Icons.general, null, tint = YY.tint.accent, modifier = Modifier.size(YY.s(14)))
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YY.s(2))) {
-                    Text(t("全局 Prompt"), style = YY.font(11.5f, FontWeight.Medium), color = YY.c.t1)
+                    Text(t("全局提示词"), style = YY.font(11.5f, FontWeight.Medium), color = YY.c.t1)
                     Text(
                         gpSummary,
                         style = YY.font(10f, tnum = true),
@@ -172,7 +172,7 @@ private fun CompanionQuickPromptsSection() {
             }
         }
     }
-    YYNote(t("全局 Prompt 会自动附在每次书伴对话的系统指令后，不占聊天气泡版面。"))
+    YYNote(t("全局提示词会自动附在每次书伴对话的系统指令后，不占聊天气泡版面。"))
 
     Row(
         Modifier.fillMaxWidth().padding(horizontal = YY.s(4)).padding(top = YY.s(14), bottom = YY.s(6)),
@@ -281,7 +281,7 @@ private fun GlobalPromptEditorSheet(close: () -> Unit) {
                 .padding(horizontal = 16.dp).padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(YY.s(10)),
         ) {
-            YYSheetHeader(t("全局 Prompt"), t("自动附在每次书伴对话的系统指令后"), close)
+            YYSheetHeader(t("全局提示词"), t("自动附在每次书伴对话的系统指令后"), close)
 
             YYGroup {
                 row {
@@ -336,7 +336,7 @@ private fun GlobalPromptEditorSheet(close: () -> Unit) {
                     }
                 }
                 YYButton(
-                    if (hasChanges) t("保存全局 Prompt") else t("已保存"),
+                    if (hasChanges) t("保存全局提示词") else t("已保存"),
                     ButtonKind.Main,
                     ButtonSize.Regular,
                     enabled = hasChanges,
@@ -524,7 +524,7 @@ private fun PromptEditorSheet(promptID: String, close: () -> Unit) {
             } else if (count > 2000) {
                 YYNote(t("内容较长，触发时会按完整内容计入输入 Token；气泡默认只显示短名称。"))
             } else {
-                YYNote(t("在书伴输入框输入 /%@ 回车即可直接提问；填了短名称后，长 Prompt 也不会撑爆对话界面。", resolvedCmd))
+                YYNote(t("在书伴输入框输入 /%@ 回车即可直接提问；填了短名称后，长提示词也不会占满对话界面。", resolvedCmd))
             }
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(YY.s(10))) {
@@ -832,7 +832,7 @@ fun ServicePage(id: String, openModels: () -> Unit, back: () -> Unit) {
         onDismissRequest = { removing = false },
         containerColor = YY.c.card,
         title = { Text(t("移除 %@？", provider.title), color = YY.c.t1) },
-        text = { Text(t("它的 Key 也一起删掉。"), color = YY.c.t2) },
+        text = { Text(t("对应的 API 密钥也将一并删除。"), color = YY.c.t2) },
         confirmButton = { TextButton({ CompanionConfig.remove(provider); removing = false; back() }) { Text(t("移除"), color = YY.c.danger) } },
         dismissButton = { TextButton({ removing = false }) { Text(t("取消"), color = YY.c.t2) } },
     )
@@ -853,7 +853,7 @@ private fun KeyCard(provider: CompanionProvider, changed: () -> Unit) {
     fun draft() = config.copy(provider = if (provider.isCustom) CompanionProvider.custom(name.trim(), provider.id) else provider, key = newKey.trim().ifEmpty { config.key })
     fun check() {
         val d = draft()
-        if (!d.isConnected) { outcome = false to t("还没填好"); return }
+        if (!d.isConnected) { outcome = false to t("未填写完整"); return }
         checking = true
         outcome = null
         val started = System.currentTimeMillis()
@@ -885,7 +885,7 @@ private fun KeyCard(provider: CompanionProvider, changed: () -> Unit) {
                 if (!editing) Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (config.key.isEmpty()) t("没填") else config.maskedKey, style = YY.font(11.5f), color = YY.c.t2, modifier = Modifier.weight(1f))
                     Text(t("更换"), style = YY.font(10.5f), color = YY.c.t2, modifier = Modifier.clickable { editing = true }.padding(start = YY.s(8), top = YY.s(6), bottom = YY.s(6)))
-                } else app.yuyue.me.Secret(newKey, if (config.key.isNotEmpty()) t("贴上新的 Key") else if (provider.needsKey) provider.keyHint else t("可不填")) { newKey = it }
+                } else app.yuyue.me.Secret(newKey, if (config.key.isNotEmpty()) t("粘贴新密钥") else if (provider.needsKey) provider.keyHint else t("可不填")) { newKey = it }
             }
         }
         row {
@@ -903,7 +903,7 @@ private fun KeyCard(provider: CompanionProvider, changed: () -> Unit) {
                 when {
                     checking -> CircularProgressIndicator(Modifier.size(YY.s(12)), color = YY.c.t3, strokeWidth = 1.5.dp)
                     outcome != null -> Text(outcome!!.second, style = YY.font(10.5f, tnum = true), color = if (outcome!!.first) YY.c.ok else YY.c.danger, maxLines = 2, textAlign = TextAlign.End)
-                    !config.isReady -> Text(if (config.isConnected) t("先选模型") else t("还没填好"), style = YY.font(10.5f), color = YY.c.t3)
+                    !config.isReady -> Text(if (config.isConnected) t("先选模型") else t("未填写完整"), style = YY.font(10.5f), color = YY.c.t3)
                 }
             }
         }
@@ -1081,7 +1081,7 @@ private fun Picker(back: (() -> Unit)?, close: () -> Unit, pick: (CompanionProvi
             }
         }
     }
-    if (matches.isEmpty()) Text(t("没找到。在下面自己添加，填上接口地址就行"), style = YY.font(11f), color = YY.c.t3,
+    if (matches.isEmpty()) Text(t("未找到匹配服务商，可在下方自定义添加并填写接口地址"), style = YY.font(11f), color = YY.c.t3,
         modifier = Modifier.fillMaxWidth().padding(vertical = YY.s(36)), textAlign = TextAlign.Center)
     Spacer(Modifier.height(YY.s(14)))
     YYGroup {
@@ -1090,7 +1090,7 @@ private fun Picker(back: (() -> Unit)?, close: () -> Unit, pick: (CompanionProvi
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(10))) {
                 Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { Icon(Icons.add, null, tint = YY.c.t2, modifier = Modifier.size(YY.s(16))) }
                 Column(Modifier.weight(1f)) {
-                    Text(t("自己添加"), style = YY.font(11.5f), color = YY.c.t1)
+                    Text(t("自定义添加"), style = YY.font(11.5f), color = YY.c.t1)
                     Text(t("任何 OpenAI 兼容接口，比如公司里部署的模型"), style = YY.font(10f), color = YY.c.t3)
                 }
                 Icon(Icons.chevronRight, null, tint = YY.c.t3, modifier = Modifier.size(YY.s(11)))
@@ -1221,7 +1221,7 @@ private fun ProviderForm(provider: CompanionProvider, adding: Boolean, back: (()
         return
     }
 
-    Title(if (provider.isCustom && adding) t("自己添加") else provider.title, back, close)
+    Title(if (provider.isCustom && adding) t("自定义添加") else provider.title, back, close)
     Spacer(Modifier.height(YY.s(12)))
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(10))) {
         ProviderLogo(draft.provider, 22.dp)
@@ -1262,7 +1262,7 @@ private fun ProviderForm(provider: CompanionProvider, adding: Boolean, back: (()
                         if (showKey) Field(config.key, hint) { config = config.copy(key = it.trim()) }
                         else Secret(config.key, hint) { config = config.copy(key = it.trim()) }
                     }
-                    Text(if (showKey) t("藏起 Key") else t("显示 Key"), style = YY.font(10.5f), color = YY.c.t3,
+                    Text(if (showKey) t("隐藏密钥") else t("显示 Key"), style = YY.font(10.5f), color = YY.c.t3,
                         modifier = Modifier.clickable { showKey = !showKey }.padding(start = YY.s(8), top = YY.s(6), bottom = YY.s(6)))
                 }
             }
@@ -1305,7 +1305,7 @@ private fun ProviderForm(provider: CompanionProvider, adding: Boolean, back: (()
     if (removing) AlertDialog(
         onDismissRequest = { removing = false },
         title = { Text(t("移除 %@？", provider.title)) },
-        text = { Text(t("它的 Key 也会从这台设备上删掉。")) },
+        text = { Text(t("对应的 API 密钥也将从本机删除。")) },
         confirmButton = { TextButton({ CompanionConfig.remove(provider); removing = false; done() }) { Text(t("移除"), color = YY.c.danger) } },
         dismissButton = { TextButton({ removing = false }) { Text(t("取消")) } },
     )

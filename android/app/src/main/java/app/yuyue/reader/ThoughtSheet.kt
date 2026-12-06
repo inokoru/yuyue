@@ -285,9 +285,9 @@ fun ThoughtDialog(
 
     if (confirmingDelete) {
         app.yuyue.me.ConfirmDialog(
-            title = t("删掉这条想法？"),
+            title = t("删除这条想法？"),
             text = t("划线还在，只删写下的想法。"),
-            action = t("删掉"),
+            action = t("删除"),
             confirm = { done("") },
             dismiss = { confirmingDelete = false },
         )
@@ -414,7 +414,7 @@ private fun ThoughtSheetHeader(
             Box(
                 Modifier
                     .size(40.dp)
-                    .pressable(label = t("关上"), scale = 0.94f, onClick = onClose),
+                    .pressable(label = t("关闭"), scale = 0.94f, onClick = onClose),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
@@ -426,7 +426,7 @@ private fun ThoughtSheetHeader(
                 ) {
                     Icon(
                         Icons.close,
-                        contentDescription = t("关上"),
+                        contentDescription = t("关闭"),
                         tint = YY.c.t2,
                         modifier = Modifier.size(YY.s(10.5f)),
                     )
@@ -652,7 +652,7 @@ private fun ThoughtBottomBar(
                 }
                 if (hasExistingNote) {
                     Text(
-                        t("删掉想法"),
+                        t("删除想法"),
                         style = YY.font(12f, FontWeight.Medium),
                         color = YY.c.danger,
                         maxLines = 1,

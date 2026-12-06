@@ -140,7 +140,7 @@ struct PhoneSnapshot: View {
         .padding(.vertical, YYUI.s(9))
         .contextMenu {
             Button("导入这份", systemImage: "square.and.arrow.down") { open(s.url) }
-            Button("删除…", systemImage: "trash", role: .destructive) { confirming = YYConfirm(title: String(localized: "删除这份快照？"), message: String(localized: "\(Snapshots.when(s.about.madeAt)) 生成的快照文件会删掉。书库里的东西不受影响。"), button: String(localized: "删除")) { snapshots.delete(s) } }
+            Button("删除…", systemImage: "trash", role: .destructive) { confirming = YYConfirm(title: String(localized: "删除这份快照？"), message: String(localized: "\(Snapshots.when(s.about.madeAt)) 生成的快照文件将被删除，当前书库数据不受影响。"), button: String(localized: "删除")) { snapshots.delete(s) } }
         }
     }
 

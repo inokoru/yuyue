@@ -31,7 +31,7 @@ private extension ReplaceRule {
     }
 
     var targetSummary: String {
-        replace.isEmpty ? String(localized: "删掉") : replace
+        replace.isEmpty ? String(localized: "删除") : replace
     }
 
     func friendlyTitle(in presets: [CommonRule]) -> String {
@@ -150,7 +150,7 @@ struct ReplaceRulesView: View {
         .overlay(alignment: .top) { toastOverlay }
         .yyToastMotion(value: toast?.id)
         .yyConfirm($confirming)
-        .yyNotice(String(localized: "没能改好"), message: failure ?? "",
+        .yyNotice(String(localized: "保存失败"), message: failure ?? "",
                   isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }))
         #else
         singleColumnBody(presets: presets)
@@ -184,7 +184,7 @@ struct ReplaceRulesView: View {
             .overlay(alignment: .top) { toastOverlay }
             .yyToastMotion(value: toast?.id)
             .yyConfirm($confirming)
-            .yyNotice(String(localized: "没能改好"), message: failure ?? "",
+            .yyNotice(String(localized: "保存失败"), message: failure ?? "",
                       isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }))
             .onAppear {
                 load()
@@ -298,7 +298,7 @@ struct ReplaceRulesView: View {
             YYSheetFooter(
                 extraTitle: String(localized: "＋ 常用规则"),
                 extra: { openCommon() },
-                primaryTitle: String(localized: "好了"),
+                primaryTitle: String(localized: "完成"),
                 onPrimary: done
             )
         case .edit(let draft):
@@ -315,7 +315,7 @@ struct ReplaceRulesView: View {
     private func editorFooter(draft: ReplaceRuleDraft, presets: [CommonRule]) -> some View {
         HStack(spacing: YYUI.s(8)) {
             if !draft.isNew {
-                Button("删掉") {
+                Button("删除") {
                     confirmDelete(draft.rule, presets: presets) {
                         deleteDraft(draft, presets: presets)
                     }
@@ -565,9 +565,9 @@ struct ReplaceRulesView: View {
     private func confirmDelete(_ rule: ReplaceRule, presets: [CommonRule], perform: @escaping () -> Void) {
         let name = rule.friendlyTitle(in: presets)
         confirming = YYConfirm(
-            title: String(localized: "删掉“\(name)”？"),
-            message: String(localized: "删掉后书里的文字和朗读都会恢复原样。"),
-            button: String(localized: "删掉"),
+            title: String(localized: "删除「\(name)」？"),
+            message: String(localized: "删除后，正文显示与朗读内容将恢复原样。"),
+            button: String(localized: "删除"),
             action: perform
         )
     }
@@ -919,7 +919,7 @@ struct ReplaceRulesView: View {
                 }
                 .buttonStyle(YYPressStyle(scale: 0.94))
                 .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("关上")
+                .accessibilityLabel("关闭")
             }
             .frame(height: YYUI.s(50))
             .padding(.horizontal, YYUI.s(18))
@@ -956,7 +956,7 @@ struct ReplaceRulesView: View {
                     .buttonStyle(YYButtonStyle(kind: .ghost))
                 }
 
-                Button("好了", action: done)
+                Button("完成", action: done)
                     .buttonStyle(YYButtonStyle(kind: .main))
             }
             .padding(.horizontal, YYUI.s(18))
@@ -991,7 +991,7 @@ struct ReplaceRulesView: View {
                 }
                 .buttonStyle(YYPressStyle(scale: 0.94))
                 .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("关上")
+                .accessibilityLabel("关闭")
             }
             .frame(height: YYUI.s(50))
             .padding(.horizontal, YYUI.s(18))
@@ -1016,7 +1016,7 @@ struct ReplaceRulesView: View {
 
             HStack(spacing: YYUI.s(8)) {
                 if !draft.isNew {
-                    Button("删掉这条规则") {
+                    Button("删除此规则") {
                         confirmDelete(draft.rule, presets: presets) {
                             deleteMacDraft(draft, presets: presets)
                         }
@@ -1204,7 +1204,7 @@ private struct RuleRow: View {
                         HStack(spacing: YYUI.s(5)) {
                             Image(systemName: "arrow.right").font(YYUI.font(9, .semibold)).foregroundStyle(YYColor.t3)
                             if rule.replace.isEmpty {
-                                Text("删掉").foregroundStyle(rule.enabled ? YYColor.t2 : YYColor.t3)
+                                Text("删除").foregroundStyle(rule.enabled ? YYColor.t2 : YYColor.t3)
                             } else {
                                 Text(rule.replace).foregroundStyle(rule.enabled ? YYColor.t1 : YYColor.t3).lineLimit(1)
                             }
@@ -1230,7 +1230,7 @@ private struct RuleRow: View {
             }
             Button("编辑", systemImage: "pencil", action: edit)
             Divider()
-            Button("删掉", systemImage: "trash", role: .destructive, action: remove)
+            Button("删除", systemImage: "trash", role: .destructive, action: remove)
         }
     }
 }
@@ -1313,7 +1313,7 @@ private struct MacReplaceRuleListItem: View {
                 Button("下移（降低优先级）", systemImage: "arrow.down", action: moveDown)
             }
             Divider()
-            Button("删掉", systemImage: "trash", role: .destructive, action: remove)
+            Button("删除", systemImage: "trash", role: .destructive, action: remove)
         }
     }
 }
@@ -1377,7 +1377,7 @@ private struct ReplaceRuleEditorForm: View {
                         TextField(
                             String(localized: "查找"),
                             text: $draft.rule.find,
-                            prompt: Text("要换掉的字或匹配式").foregroundStyle(YYColor.t3)
+                            prompt: Text("查找内容或匹配式").foregroundStyle(YYColor.t3)
                         )
                         .textFieldStyle(.plain)
                         .font(draft.rule.regex ? YYUI.font(12, design: .monospaced) : YYUI.font(12))
@@ -1389,7 +1389,7 @@ private struct ReplaceRuleEditorForm: View {
                         TextField(
                             String(localized: "替换为"),
                             text: $draft.rule.replace,
-                            prompt: Text("留空就是删掉").foregroundStyle(YYColor.t3)
+                            prompt: Text("留空表示删除匹配内容").foregroundStyle(YYColor.t3)
                         )
                         .textFieldStyle(.plain)
                         .font(draft.rule.regex ? YYUI.font(12, design: .monospaced) : YYUI.font(12))
@@ -1399,9 +1399,9 @@ private struct ReplaceRuleEditorForm: View {
                 }
                 .padding(.vertical, YYUI.s(9))
                 #else
-                field(String(localized: "查找"), prompt: String(localized: "要换掉的字"), text: $draft.rule.find, mono: draft.rule.regex)
+                field(String(localized: "查找"), prompt: String(localized: "查找内容"), text: $draft.rule.find, mono: draft.rule.regex)
                     .focused($focusedField, equals: .find)
-                field(String(localized: "替换为"), prompt: String(localized: "留空就是删掉"), text: $draft.rule.replace, mono: draft.rule.regex)
+                field(String(localized: "替换为"), prompt: String(localized: "留空表示删除匹配内容"), text: $draft.rule.replace, mono: draft.rule.regex)
                     .focused($focusedField, equals: .replace)
                 #endif
             }
@@ -1411,14 +1411,14 @@ private struct ReplaceRuleEditorForm: View {
                 YYRow(title: String(localized: "正则表达式")) {
                     YYSwitch(isOn: $draft.rule.regex, label: String(localized: "正则表达式"))
                 }
-                segmentRow(String(localized: "改哪里")) {
+                segmentRow(String(localized: "生效范围")) {
                     YYSegments(
                         items: [(false, String(localized: "显示和朗读")), (true, String(localized: "只改朗读"))],
                         selection: $draft.rule.speechOnly,
                         small: true
                     )
                 }
-                segmentRow(String(localized: "用于")) {
+                segmentRow(String(localized: "适用书籍")) {
                     YYSegments(
                         items: [(true, String(localized: "这本书")), (false, String(localized: "全部书"))],
                         selection: Binding(get: { draft.rule.book != nil }, set: { draft.rule.book = $0 ? bookID : nil }),
@@ -1529,8 +1529,8 @@ private struct ReplaceRuleEditorForm: View {
 
             VStack(alignment: .leading, spacing: YYUI.s(6)) {
                 if let first = draft.preview?.first {
-                    line(String(localized: "改前"), before(first))
-                    line(String(localized: "改后"), after(first))
+                    line(String(localized: "替换前"), before(first))
+                    line(String(localized: "替换后"), after(first))
                     if draft.rule.speechOnly {
                         Text("屏幕上还是改前的样子，只有朗读按改后的读")
                             .font(YYUI.font(10))

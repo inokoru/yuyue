@@ -1320,7 +1320,7 @@ final class ReaderPager: PlatformView {
     private func sendUnread(to page: SectionPage) {
         guard let section = page.section else { return }
         guard let list = unread[section], !list.isEmpty else { return page.call("yy.setUnread(null)") }
-        page.call("yy.setUnread(l, t)", ["l": list, "t": String(localized: "录音里没念")])
+        page.call("yy.setUnread(l, t)", ["l": list, "t": String(localized: "录音略过")])
     }
 
     /// 译 on or off, and whether to hide original source paragraphs (仅译文).

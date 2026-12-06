@@ -123,7 +123,7 @@ public static class ColorRulesDialog
         body.Children.Add(header);
         body.Children.Add(BuildReadHighlightSettingsPanel(library, dark, onChanged));
 
-        var okBtn = YYChrome.MakeDialogButton(L10n.T("好了"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, "warm", height: 34, horizontalPadding: 20);
+        var okBtn = YYChrome.MakeDialogButton(L10n.T("完成"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, "warm", height: 34, horizontalPadding: 20);
         okBtn.HorizontalAlignment = HorizontalAlignment.Right;
         body.Children.Add(okBtn);
 
@@ -1394,7 +1394,7 @@ public static class ColorRulesDialog
                     RenderStudio();
                 }, dark, library.Prefs.Tint, kind: "secondary", height: 32, horizontalPadding: 14));
             }
-            footBtns.Children.Add(YYChrome.MakeDialogButton(L10n.T("好了"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, kind: "primary", height: 32, horizontalPadding: 18));
+            footBtns.Children.Add(YYChrome.MakeDialogButton(L10n.T("完成"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, kind: "primary", height: 32, horizontalPadding: 18));
             Grid.SetColumn(footBtns, 1);
             footer.Children.Add(footBtns);
 
@@ -1545,7 +1545,7 @@ public static class ColorRulesDialog
 
             if (!isNew)
             {
-                var delBtn = YYChrome.MakeSettingsActionButton("删掉这条规则", () => DeleteRule(draft), dark, destructive: true);
+                var delBtn = YYChrome.MakeSettingsActionButton("删除此规则", () => DeleteRule(draft), dark, destructive: true);
                 delBtn.HorizontalAlignment = HorizontalAlignment.Left;
                 footer.Children.Add(delBtn);
             }

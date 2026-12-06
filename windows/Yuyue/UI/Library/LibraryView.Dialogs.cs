@@ -60,10 +60,10 @@ public sealed partial class LibraryView
 
     private static string FormatImportError(Exception ex) => ex switch
     {
-        CoreException.Protected => L10n.T("这本书有版权保护（DRM），打不开"),
+        CoreException.Protected => L10n.T("此书受 DRM 版权保护，暂无法打开"),
         CoreException.Unsupported => L10n.T("不支持这种文件，目前能打开 EPUB、PDF、MOBI、AZW3、TXT、MD"),
         CoreException.BadBook bad => FormatBadBookError(bad.detail),
-        CoreException.NotFound => L10n.T("找不到这本书的文件，可能被移走或删掉了"),
+        CoreException.NotFound => L10n.T("找不到此书文件，可能已被移动或删除"),
         CoreException.Io io => string.IsNullOrWhiteSpace(io.detail) ? L10n.T("无法读取文件") : L10n.T($"出错了（{io.detail}）"),
         CoreException.Invalid inv => string.IsNullOrWhiteSpace(inv.detail) ? L10n.T("文件参数无效") : inv.detail,
         CoreException.Db db => string.IsNullOrWhiteSpace(db.detail) ? L10n.T("出错了") : L10n.T($"出错了（{db.detail}）"),
@@ -73,12 +73,12 @@ public sealed partial class LibraryView
     private static string FormatBadBookError(string? detail)
     {
         if (string.IsNullOrWhiteSpace(detail))
-            return L10n.T("这本书读不出来，文件可能坏了，或者不是它看起来的格式");
+            return L10n.T("无法读取此书，文件可能已损坏或格式不匹配");
         if (detail.Contains("empty", StringComparison.OrdinalIgnoreCase))
             return L10n.T("这个文件是空的，里面没有内容");
         if (detail.Contains("too large", StringComparison.OrdinalIgnoreCase))
             return L10n.T("这本书太大了，读不进来");
-        return L10n.T("这本书读不出来，文件可能坏了，或者不是它看起来的格式");
+        return L10n.T("无法读取此书，文件可能已损坏或格式不匹配");
     }
 
     private sealed class ImportRowState
@@ -681,7 +681,7 @@ public sealed partial class LibraryView
         var dlg = new ContentDialog
         {
             XamlRoot = xr,
-            Title = L10n.T("加一本书"),
+            Title = L10n.T("添加书籍"),
             PrimaryButtonText = L10n.T("加入"),
             CloseButtonText = L10n.T("取消"),
             DefaultButton = ContentDialogButton.Primary,
@@ -709,7 +709,7 @@ public sealed partial class LibraryView
     private async Task ShowEditBookDialogAsync(BookSummary book)
     {
         if (RootGrid.XamlRoot is not { } xr) return;
-        var titleBox = new TextBox { Header = L10n.T("书名"), Text = book.Title, PlaceholderText = L10n.T("留空就用文件里的") };
+        var titleBox = new TextBox { Header = L10n.T("书名"), Text = book.Title, PlaceholderText = L10n.T("留空则使用文件自带信息") };
         var authorBox = new TextBox { Header = L10n.T("作者"), Text = string.Join("、", book.Authors), PlaceholderText = L10n.T("几位作者用顿号隔开") };
         byte[]? pickedCoverBytes = null;
         var coverStatus = new TextBlock { Text = L10n.T("保持当前封面"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
@@ -738,7 +738,7 @@ public sealed partial class LibraryView
         var coverRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { pickCoverBtn, coverStatus } };
         var noteTb = new TextBlock
         {
-            Text = L10n.T("只改书架上显示的名字，书的文件不动。"),
+            Text = L10n.T("仅修改书架显示信息，不会改动原文件。"),
             FontSize = 11.5,
             Opacity = 0.72,
             TextWrapping = TextWrapping.Wrap,
@@ -747,7 +747,7 @@ public sealed partial class LibraryView
         {
             XamlRoot = xr,
             Title = L10n.T("编辑信息"),
-            PrimaryButtonText = L10n.T("好"),
+            PrimaryButtonText = L10n.T("确定"),
             CloseButtonText = L10n.T("取消"),
             DefaultButton = ContentDialogButton.Primary,
             Content = new StackPanel { Spacing = 12, MinWidth = 360, Children = { titleBox, authorBox, coverRow, noteTb } },
@@ -800,7 +800,7 @@ public sealed partial class LibraryView
         var newColBox = new TextBox
         {
             Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
-            PlaceholderText = L10n.T("找合集，或打个新名字"),
+            PlaceholderText = L10n.T("搜索或新建合集"),
             Margin = new Thickness(0, 6, 0, 0),
         };
         var body = new StackPanel { Spacing = 8, MinWidth = 320 };
@@ -811,7 +811,7 @@ public sealed partial class LibraryView
         {
             XamlRoot = xr,
             Title = books.Count == 1 ? L10n.T("加入合集") : L10n.T($"将 {books.Count} 本书加入合集"),
-            PrimaryButtonText = L10n.T("好"),
+            PrimaryButtonText = L10n.T("确定"),
             CloseButtonText = L10n.T("取消"),
             DefaultButton = ContentDialogButton.Primary,
             Content = body,
@@ -848,12 +848,12 @@ public sealed partial class LibraryView
     private async Task CreateNewCollectionDialogAsync()
     {
         if (RootGrid.XamlRoot is not { } xr) return;
-        var nameBox = new TextBox { Header = L10n.T("起个名字，之后可以把书拖进去。"), PlaceholderText = L10n.T("合集的名字") };
+        var nameBox = new TextBox { Header = L10n.T("输入合集名称，创建后可直接拖入书籍。"), PlaceholderText = L10n.T("合集名称") };
         var dlg = new ContentDialog
         {
             XamlRoot = xr,
             Title = L10n.T("新建合集"),
-            PrimaryButtonText = L10n.T("建好了"),
+            PrimaryButtonText = L10n.T("创建"),
             CloseButtonText = L10n.T("取消"),
             DefaultButton = ContentDialogButton.Primary,
             Content = nameBox,
@@ -943,7 +943,7 @@ public sealed partial class LibraryView
         string msg = canKeepRecordOnly
             ? L10n.T("留下记录的话，评分、短评、笔记和读到哪都还在「进度」里。")
             : isSinglePaper
-                ? L10n.T("评分、短评和读书记录都会一起删掉。")
+                ? L10n.T("评分、短评与阅读记录将一并删除。")
                 : books.Count == 1
                     ? L10n.T("删除后可以立即点击撤销恢复。")
                     : L10n.T("删除后可以立即点击撤销恢复。");
@@ -953,8 +953,8 @@ public sealed partial class LibraryView
             XamlRoot = xr,
             Title = title,
             Content = msg,
-            PrimaryButtonText = (canKeepRecordOnly || isSinglePaper) ? L10n.T("连记录一起删") : L10n.T("删除"),
-            SecondaryButtonText = canKeepRecordOnly ? L10n.T("只删文件，留下记录") : null,
+            PrimaryButtonText = (canKeepRecordOnly || isSinglePaper) ? L10n.T("彻底删除（含阅读记录）") : L10n.T("删除"),
+            SecondaryButtonText = canKeepRecordOnly ? L10n.T("仅删除文件，保留阅读记录") : null,
             CloseButtonText = L10n.T("取消"),
             DefaultButton = ContentDialogButton.Close,
         };
@@ -1015,7 +1015,7 @@ public sealed partial class LibraryView
             string? path = await NativePickerHelper.PickSaveFileAsync(_ownerWindow, $"{book.Title}（带笔记）", [("EPUB", [".epub"])]);
             if (string.IsNullOrEmpty(path)) return;
             await _library.NoteExports.ExportAnnotatedEpubAsync(book.Id, path);
-            ShowToast("导出好了", detail: Path.GetFileName(path));
+            ShowToast("导出成功", detail: Path.GetFileName(path));
         }
         catch (Exception ex)
         {

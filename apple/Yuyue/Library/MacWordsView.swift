@@ -84,7 +84,7 @@ struct MacWordsView: View {
         .onReceive(NotificationCenter.default.publisher(for: .vocabChanged)) { _ in Task { await load() } }
         .fileExporter(isPresented: Binding { export != nil } set: { if !$0 { export = nil } },
                       document: export, contentType: export?.type ?? .plainText, defaultFilename: export?.name) { result in
-            if case .success = result { library.note(icon: "square.and.arrow.up", String(localized: "导出好了"), export?.done ?? "") }
+            if case .success = result { library.note(icon: "square.and.arrow.up", String(localized: "导出成功"), export?.done ?? "") }
             export = nil
         }
     }
@@ -271,10 +271,10 @@ struct MacWordsView: View {
         .contentShape(.rect)
         .onTapGesture(count: 2) { open(w) }
         .contextMenu {
-            Button("回到书里这一句") { open(w) }
+            Button("跳转至原书句子") { open(w) }
                 .disabled(!library.books.contains { $0.id == w.book && $0.available })
             Button("读一遍") { say(w) }
-            Button("拷贝") {
+            Button("复制") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString([w.word, w.phonetic, w.meaning].compactMap { $0 }.joined(separator: " "), forType: .string)
             }

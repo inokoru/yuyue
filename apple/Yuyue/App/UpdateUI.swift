@@ -240,7 +240,7 @@ struct PhoneUpdate: View {
         VStack(spacing: 0) {
             hero(kicker: String(localized: "新版本"), kickerWarn: false, version: offer.display, meta: meta(offer))
             UpdateNotesCard(offer: offer).padding(.top, YYUI.s(18))
-            Text("这一版是签名装上的，系统不让它自己安装更新。新版本要在电脑上重新装。")
+            Text("此版本通过自签名安装，系统不支持应用内自动更新，请在电脑上安装新版本。")
                 .font(YYUI.font(13.5))
                 .foregroundStyle(YYColor.t1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -395,7 +395,7 @@ struct PhoneUpdateHowTo: View {
     var body: some View {
         YYPage {
             VStack(alignment: .leading, spacing: 0) {
-                Text("iPhone 装不上自己下载的安装包。新的 .ipa 要在电脑上签名，再装回来。")
+                Text("iPhone 无法直接安装下载的 .ipa 文件，请在电脑上签名后安装。")
                     .font(YYUI.font(14.5))
                     .foregroundStyle(YYColor.t1)
                     .fixedSize(horizontal: false, vertical: true)
@@ -403,7 +403,7 @@ struct PhoneUpdateHowTo: View {
                 step("1", String(localized: "在电脑上下载"), String(localized: "打开这一版的发布页，下载 .ipa。手机上下不了，也装不上。"))
                 step("2", String(localized: "用你的 Apple ID 签名"), String(localized: "Impactor 可以签并装上。也可以用 Xcode 从源代码编译。"))
                 step("3", String(localized: "打开开发者模式"), String(localized: "免费 Apple ID 的签名 7 天后过期，到时要重新签。"))
-                Text("Impactor 是别人做的工具，要输入 Apple ID，建议用小号。这种装法苹果可能改，语阅不保证一直能用。")
+                Text("Impactor 为第三方签名工具，使用时需登录 Apple ID（建议使用备用账号）；系统策略调整可能导致该安装方式失效。")
                     .font(YYUI.font(12.5)).foregroundStyle(YYColor.t2)
                     .padding(YYUI.s(12))
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -416,7 +416,7 @@ struct PhoneUpdateHowTo: View {
                 }
                 .padding(.top, YYUI.s(14))
                 UpdateButton(title: String(localized: "在浏览器打开"), kind: .ghost, wide: true) { UIApplication.shared.open(url) }
-                Text("发布页打不开时，用你平时打开 GitHub 的办法，在电脑上下同一个 .ipa。语阅不内置镜像。")
+                Text("若无法打开 GitHub 发布页，请在电脑上使用常用网络方式下载对应的 .ipa 安装包。")
                     .font(YYUI.font(11.5)).foregroundStyle(YYColor.t3).padding(.top, YYUI.s(10))
             }
         }
@@ -470,7 +470,7 @@ struct PhoneSignature: View {
                             .font(YYUI.serif(YYUI.s(42), .semibold)).padding(.top, YYUI.s(4))
                     }
                     .frame(maxWidth: .infinity)
-                    Text("免费 Apple ID 签的语阅，满 7 天就打不开。这是按这台\(UpdateDevice.name)第一次打开估算的，语阅问不到苹果。")
+                    Text("使用免费 Apple ID 签名的应用有效期为 7 天，到期后需重新签名（剩余天数按本机首次打开时间估算）。")
                         .font(YYUI.font(14.5)).foregroundStyle(YYColor.t1)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, YYUI.s(16))

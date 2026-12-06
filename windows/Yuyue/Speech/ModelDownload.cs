@@ -198,14 +198,14 @@ public static class ModelDownload
             if (File.Exists(partFile)) File.Delete(partFile);
             var retry = await FetchRangeAsync(url, partFile, 0, expectedBytes, onBytes, ct);
             if (retry != RangeFetchOutcome.Ok)
-                throw new HttpRequestException("下载服务器返回无效的分片响应");
+                throw new HttpRequestException("下载服务响应异常，请重试");
         }
         else if (outcome == RangeFetchOutcome.MismatchedPartialRestart)
         {
             if (File.Exists(partFile)) File.Delete(partFile);
             var retry = await FetchRangeAsync(url, partFile, 0, expectedBytes, onBytes, ct);
             if (retry != RangeFetchOutcome.Ok)
-                throw new HttpRequestException("下载服务器返回不匹配的 HTTP 206 Content-Range");
+                throw new HttpRequestException("下载服务响应异常，请重试");
         }
     }
 

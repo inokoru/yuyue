@@ -98,7 +98,7 @@ public static class SoundLibraryService
                 ZipFile.ExtractToDirectory(zipPath, tempDir, overwriteFiles: true);
                 string? manifest = Directory.EnumerateFiles(tempDir, "library.json", SearchOption.AllDirectories).FirstOrDefault();
                 if (manifest is null)
-                    throw new InvalidDataException("压缩包内未找到 library.json，不是有效的语阅音效素材包。");
+                    throw new InvalidDataException("压缩包格式不正确，不是有效的语阅音效素材包。");
 
                 string srcRoot = Path.GetDirectoryName(manifest)!;
                 string dst = Folder(dataDir);

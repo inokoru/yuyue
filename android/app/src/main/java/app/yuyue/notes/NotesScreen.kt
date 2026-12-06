@@ -606,7 +606,7 @@ fun NoteRow(
             }
         }
         DropdownMenu(menu, { menu = false }, containerColor = YY.c.card) {
-            Item(t("回到书里这一页"), Icons.book) { menu = false; act("open") }
+            Item(t("跳转至原书页面"), Icons.book) { menu = false; act("open") }
             Item(if (mark.note == null) t("写想法") else t("改想法"), Icons.edit) { menu = false; act("write") }
             if (onStartSelect != null) {
                 Item(t("多选…"), Icons.checkCircle) { menu = false; onStartSelect() }

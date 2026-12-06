@@ -37,7 +37,7 @@ val BookSummary.recordLine: String
             if (status == ReadingStatus.READING) startedAt?.let { return t("%@开始", dayText(it)) }
             return status.title
         }
-        if (progress <= 0) return if (readMinutes > 0u) t("约 %@", hoursText(readMinutes.toInt())) else t("还没读")
+        if (progress <= 0) return if (readMinutes > 0u) t("约 %@", hoursText(readMinutes.toInt())) else t("未开始")
         return t("读到 %@", percent) + " · " + remaining
     }
 

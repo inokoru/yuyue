@@ -149,7 +149,7 @@ nonisolated enum CustomSoundError: Error {
 
     var message: String {
         switch self {
-        case .unreadable: String(localized: "这段音频读不出来，换一个试试")
+        case .unreadable: String(localized: "无法解析该音频文件，请更换其他音频重试")
         case .silentOrEmpty: String(localized: "没有检测到明显声音，再试一次")
         case .tooShort: String(localized: "声音太短了，换一段试试")
         case .saveFailed: String(localized: "保存自定义音效失败，请重试")
@@ -1375,7 +1375,7 @@ struct PageTurnSoundStyleGrid: View {
         .yyPrompt(
             String(localized: "重命名"),
             text: $renameText,
-            prompt: String(localized: "名字"),
+            prompt: String(localized: "名称"),
             isPresented: Binding(get: { renamingItem != nil }, set: { if !$0 { renamingItem = nil } }),
             confirm: String(localized: "保存")
         ) {
@@ -1940,7 +1940,7 @@ struct CustomPageTurnSoundSheet: View {
                 Text("音效名")
                     .font(YYUI.font(12))
                     .foregroundStyle(YYColor.t3)
-                TextField("", text: $draftName, prompt: Text("给音效起个名字").foregroundStyle(YYColor.t3))
+                TextField("", text: $draftName, prompt: Text("输入音效名称").foregroundStyle(YYColor.t3))
                     .textFieldStyle(.plain)
                     .font(YYUI.font(13.5, .semibold))
                     .foregroundStyle(YYColor.t1)

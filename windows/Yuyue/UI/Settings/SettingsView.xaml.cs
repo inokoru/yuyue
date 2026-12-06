@@ -474,7 +474,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         {
             PageBodyStack.Children.Add(new TextBlock
             {
-                Text = L10n.T("未找到匹配的设置项，试试搜索：标签、托盘、空格、Mica、快捷键、WebDAV、DeepSeek、Obsidian"),
+                Text = L10n.T("未找到匹配的设置项，试试搜索：标签、托盘、空格、云母、快捷键、WebDAV、DeepSeek、Obsidian"),
                 FontSize = 13,
                 Foreground = ThemeHelper.Brush(p.T2),
                 TextWrapping = TextWrapping.Wrap,
@@ -686,9 +686,9 @@ public sealed partial class SettingsView : UserControl, ITabContent
         [nameof(DevicePrefs.AutoLaunchOnLogin)] = "开机静默启动",
         [nameof(DevicePrefs.KeepAwakeWhileListening)] = "朗读时防止休眠",
         [nameof(DevicePrefs.UiLanguage)] = "界面语言",
-        [nameof(DevicePrefs.WatchedFolder)] = "监听文件夹",
+        [nameof(DevicePrefs.WatchedFolder)] = "自动导入文件夹",
         [nameof(DevicePrefs.ThemeMode)] = "外观主题",
-        [nameof(DevicePrefs.UseWarmMica)] = "Warm Mica 材质",
+        [nameof(DevicePrefs.UseWarmMica)] = "窗口云母质感",
         [nameof(DevicePrefs.TintId)] = "主题色",
         [nameof(DevicePrefs.UiFont)] = "界面字体",
         [nameof(DevicePrefs.UiTextScale)] = "文字大小",
@@ -716,7 +716,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         [nameof(DevicePrefs.AiTierRoutingEnabled)] = "批量任务用轻量模型",
         [nameof(DevicePrefs.AiDailyLlmTokenCap)] = "每日用量上限",
         [nameof(DevicePrefs.CompanionQuickPrompts)] = "书伴常用提问",
-        [nameof(DevicePrefs.CompanionGlobalPrompt)] = "书伴全局 Prompt",
+        [nameof(DevicePrefs.CompanionGlobalPrompt)] = "书伴全局提示词",
         [nameof(DevicePrefs.CompanionSelectionAction)] = "划词问书伴默认行为",
         [nameof(DevicePrefs.SyncMethod)] = "同步方式",
         [nameof(DevicePrefs.WebDavUrl)] = "WebDAV 地址",
@@ -897,14 +897,14 @@ public sealed partial class SettingsView : UserControl, ITabContent
                 else if (prev.Indent != cur.Indent)
                 {
                     title = "首行缩进";
-                    oldDisp = prev.Indent is null ? L10n.T("跟书") : L10n.T(prev.Indent.Value ? "缩进" : "不缩");
-                    newDisp = cur.Indent is null ? L10n.T("跟书") : L10n.T(cur.Indent.Value ? "缩进" : "不缩");
+                    oldDisp = prev.Indent is null ? L10n.T("跟随原书") : L10n.T(prev.Indent.Value ? "缩进" : "不缩进");
+                    newDisp = cur.Indent is null ? L10n.T("跟随原书") : L10n.T(cur.Indent.Value ? "缩进" : "不缩进");
                 }
                 else if (prev.Justify != cur.Justify)
                 {
                     title = "两端对齐";
-                    oldDisp = prev.Justify is null ? L10n.T("跟书") : L10n.T(prev.Justify.Value ? "对齐" : "靠左");
-                    newDisp = cur.Justify is null ? L10n.T("跟书") : L10n.T(cur.Justify.Value ? "对齐" : "靠左");
+                    oldDisp = prev.Justify is null ? L10n.T("跟随原书") : L10n.T(prev.Justify.Value ? "两端对齐" : "左对齐");
+                    newDisp = cur.Justify is null ? L10n.T("跟随原书") : L10n.T(cur.Justify.Value ? "两端对齐" : "左对齐");
                 }
                 else if (prev.Compress != cur.Compress)
                 {
@@ -981,7 +981,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         finally { _suppressHistoryCapture = false; }
 
         if (undone is not null)
-            ApplyAfterHistoryMutation($"已改回：{L10n.T(undone.Title)}");
+            ApplyAfterHistoryMutation($"已撤销：{L10n.T(undone.Title)}");
         else
             ShowSettingsSavedToast("没有可撤销的改动", showUndo: false);
     }
@@ -1005,7 +1005,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         finally { _suppressHistoryCapture = false; }
 
         if (ok)
-            ApplyAfterHistoryMutation(rec.Undone ? $"已改回：{L10n.T(rec.Title)}" : $"已还原：{L10n.T(rec.Title)}");
+            ApplyAfterHistoryMutation(rec.Undone ? $"已撤销：{L10n.T(rec.Title)}" : $"已还原：{L10n.T(rec.Title)}");
     }
 
     private void SavedUndoQuickBtn_Click(object sender, RoutedEventArgs e) => PerformSettingsUndo();
@@ -1030,7 +1030,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.Children.Add(new TextBlock
         {
-            Text = L10n.T("最近改过"),
+            Text = L10n.T("修改记录"),
             FontSize = 13.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = ThemeHelper.Brush(p.T1),
@@ -1072,7 +1072,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         {
             stack.Children.Add(new TextBlock
             {
-                Text = L10n.T("暂无设置改动记录。修改任何设置后都会自动保存，按 Ctrl+Z 可随时改回。"),
+                Text = L10n.T("暂无设置修改记录。更改任意设置都会自动保存，按 Ctrl+Z 可随时撤销。"),
                 FontSize = 12,
                 Foreground = ThemeHelper.Brush(p.T3),
                 TextWrapping = TextWrapping.Wrap,
@@ -1132,7 +1132,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
                 var togBtn = new Button
                 {
                     Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                    Content = L10n.T(rCap.Undone ? "还原" : "改回"),
+                    Content = L10n.T(rCap.Undone ? "还原" : "撤销"),
                     FontSize = 11.5,
                     MinHeight = 24,
                     Foreground = ThemeHelper.Brush(rCap.Undone ? tc.Accent : p.T2),

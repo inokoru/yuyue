@@ -745,13 +745,13 @@ final class Audiobooks {
             job.step = .done
             if self.job === job { self.job = nil }
             work(on: done.id, at: nil)
-            Self.notify(String(localized: "《\(book.title)》的有声书合成好了"), Timings.summary(timings(done)))
+            Self.notify(String(localized: "《\(book.title)》有声书合成完成"), Timings.summary(timings(done)))
         } catch is CancellationError {
             Aligner.unload()
         } catch {
             Aligner.unload()
-            job.problem = Library.isOutOfSpace(error) ? String(localized: "存储空间不够：对齐用的模型要约 800 MB 空间才装得下")
-                : (error as? AudiobookError)?.message ?? (Library.offline(error) != nil ? String(localized: "对齐用的模型没下载下来，连上网再试一次")
+            job.problem = Library.isOutOfSpace(error) ? String(localized: "存储空间不足，下载听读对齐模型需要约 800 MB 可用空间")
+                : (error as? AudiobookError)?.message ?? (Library.offline(error) != nil ? String(localized: "听读对齐模型下载失败，请检查网络后重试")
                 : String(localized: "合成没做完（\(error.localizedDescription)）"))
         }
     }
@@ -907,8 +907,8 @@ enum AudiobookError: Error {
 
     var message: String {
         switch self {
-        case .unreadable(let name): String(localized: "“\(name)”读不出声音，换一个 M4B、MP3 或 M4A 文件试试")
-        case .locked(let name): String(localized: "“\(name)”有版权保护（DRM），打不开。换一份没加密的录音试试")
+        case .unreadable(let name): String(localized: "无法解析「\(name)」的音频，请尝试 M4B、MP3 或 M4A 格式")
+        case .locked(let name): String(localized: "「\(name)」受 DRM 版权保护，无法打开，请使用未加密的音频文件")
         case .language(let l): String(localized: "这台设备还不能转写这种语言（\(l)）")
         case .model: String(localized: "对齐用的模型没下载完整，连上网再试一次")
         }
