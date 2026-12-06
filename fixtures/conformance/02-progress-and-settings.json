@@ -52,6 +52,7 @@
       "device": "a",
       "book": "book",
       "paper": "dark",
+      "font": "publisher",
       "font_size": 26.0
     },
     {
@@ -59,7 +60,7 @@
       "device": "a",
       "book": "book",
       "section": 4,
-      "contains": ["data-yy-paper=\"dark\"", "--yy-fs:26px"]
+      "contains": ["data-yy-paper=\"dark\"", "data-yy-font=\"publisher\"", "--yy-fs:26px"]
     },
     {
       "op": "set_book_reader_settings",

@@ -2007,7 +2007,7 @@ fun ReaderSettings.cssFont(): String? {
             Font.SERIF -> "serif"
             Font.KAI -> "kaiti"
             Font.WEN_KAI -> "wenkai"
-            null -> "p-font"
+            Font.PUBLISHER, null -> "p-font"
         }
         return "$family, var(--yy-$fallback)"
     }
@@ -2016,6 +2016,7 @@ fun ReaderSettings.cssFont(): String? {
         Font.SERIF -> "serif"
         Font.KAI -> "kai"
         Font.WEN_KAI -> "wenkai"
+        Font.PUBLISHER -> "publisher"
         null -> null
     }
 }

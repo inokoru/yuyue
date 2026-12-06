@@ -336,6 +336,97 @@ test('EPUB publisher CSS on spans, wildcards, and secondary classes honors reade
   expect(reset.quote).toContain('PublisherQuote');
 });
 
+test('publisher font mode preserves embedded EPUB fonts across body, headings, footnotes, and annotations', async ({ page }) => {
+  const customHtml = `<!DOCTYPE html>
+<html lang="zh-CN" data-yy-paper="plain" data-yy-mode="paginated" data-yy-paging="snap"
+      data-yy-justify="auto" data-yy-indent="auto" data-yy-compress="1" data-yy-motion="full"
+      data-yy-font="publisher"
+      style="--yy-fs:18px;--yy-margin:24px;--yy-top:56px;--yy-bottom:88px;--yy-cols:1">
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: "BookSong", serif; }
+  h2.chapter-title { font-family: "BookTitle", serif; }
+  p.pizhu { font-family: "BookKaiti", cursive; }
+  aside.fn { font-family: "BookFangSong", serif; }
+  aside.fn span.fn-author { font-family: "BookAuthorNote", cursive; }
+</style>
+<link rel="stylesheet" href="/app/reader.css">
+</head>
+<body>
+<main id="yy-content" class="yy-section" data-section="0">
+  <h2 class="chapter-title"><span class="s" data-s="0">第一回　甄士隐梦幻识通灵</span></h2>
+  <div class="yy-meta">读 1 分钟 · 听 1 分钟</div>
+  <p><span class="s" data-s="1">此开卷第一回也。作者自云因曾历过一番梦幻之后，故将真事隐去。</span><span style="font-family: 'BookInlineNote', cursive"><span class="s" data-s="2">【甲戌侧批：自占地步。】</span></span></p>
+  <p><span class="s" data-s="3">虽我未学，下笔无文，又何妨用假语村言，敷演出一段故事来，亦可使闺阁昭传。</span></p>
+  <p class="pizhu"><span class="s" data-s="4">脂砚斋重评石头记批注段落。</span></p>
+  <aside epub:type="footnote" id="fn1" class="yy-footnote fn"><p>【注一】<span class="fn-author">甲戌本</span>此句异文甚多。</p></aside>
+</main>
+<script src="/app/reader.js"></script>
+</body>
+</html>`;
+
+  await page.route('**/book/epub-publisher-font/s/0.html', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: customHtml }),
+  );
+  await open(page, 'epub-publisher-font/s/0.html');
+
+  const snapshot = () =>
+    page.evaluate(() => {
+      const f = (sel: string) => getComputedStyle(document.querySelector(sel) as Element).fontFamily;
+      return {
+        attr: document.documentElement.getAttribute('data-yy-font'),
+        title: f('#yy-content h2.chapter-title .s'),
+        body: f('#yy-content p:not(.pizhu) .s[data-s="1"]'),
+        inlineNote: f('#yy-content span[style] .s[data-s="2"]'),
+        pizhu: f('#yy-content p.pizhu .s'),
+        footnote: f('#yy-content aside.yy-footnote p'),
+        footnoteAuthor: f('#yy-content aside.yy-footnote span.fn-author'),
+        meta: f('#yy-content .yy-meta'),
+      };
+    });
+
+  // Initial load with data-yy-font="publisher": every distinct book font survives intact.
+  const pub = await snapshot();
+  expect(pub.attr).toBe('publisher');
+  expect(pub.title).toContain('BookTitle');
+  expect(pub.body).toContain('BookSong');
+  expect(pub.inlineNote).toContain('BookInlineNote');
+  expect(pub.pizhu).toContain('BookKaiti');
+  expect(pub.footnote).toContain('BookFangSong');
+  expect(pub.footnoteAuthor).toContain('BookAuthorNote');
+  expect(pub.meta).not.toContain('BookSong');
+
+  // Switching to an explicit reader font overrides every book zone.
+  await apply(page, { font: '"yy-notoserif", var(--yy-serif)' });
+  const forced = await snapshot();
+  expect(forced.attr).toBe('1');
+  expect(forced.title).toContain('yy-notoserif');
+  expect(forced.body).toContain('yy-notoserif');
+  expect(forced.inlineNote).toContain('yy-notoserif');
+  expect(forced.pizhu).toContain('yy-notoserif');
+  expect(forced.footnote).toContain('yy-notoserif');
+  expect(forced.footnoteAuthor).toContain('yy-notoserif');
+
+  // Switching back to publisher restores all distinct embedded fonts live without reload.
+  await apply(page, { font: 'publisher' });
+  const restored = await snapshot();
+  expect(restored.attr).toBe('publisher');
+  expect(restored.title).toContain('BookTitle');
+  expect(restored.body).toContain('BookSong');
+  expect(restored.inlineNote).toContain('BookInlineNote');
+  expect(restored.pizhu).toContain('BookKaiti');
+  expect(restored.footnote).toContain('BookFangSong');
+  expect(restored.footnoteAuthor).toContain('BookAuthorNote');
+
+  // Plain book with no stylesheet font falls back to paper font in publisher mode.
+  await open(page, 'beiying/s/0.html');
+  const paperDefaultFont = await page.evaluate(() => getComputedStyle(document.querySelector('#yy-content p .s') as Element).fontFamily);
+  await apply(page, { font: 'publisher' });
+  const fallbackFont = await page.evaluate(() => getComputedStyle(document.querySelector('#yy-content p .s') as Element).fontFamily);
+  expect(fallbackFont).toBe(paperDefaultFont);
+});
+
 test('literal leading spaces keep one indent across paper, font and indent settings', async ({ page }) => {
   const customHtml = `<!DOCTYPE html>
 <html lang="zh-CN" data-yy-paper="plain" data-yy-mode="scrolled" data-yy-paging="snap"

@@ -648,6 +648,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
             Font.Sans => L10n.T("黑体"),
             Font.Serif => L10n.T("宋体"),
             Font.Kai => L10n.T("楷体"),
+            Font.Publisher => L10n.T("原书"),
             _ => L10n.T("系统"),
         };
     }

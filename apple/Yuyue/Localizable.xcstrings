@@ -86608,6 +86608,54 @@
           }
         }
       }
+    },
+    "原书" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Original"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原書"
+          }
+        }
+      }
+    },
+    "保留精排书内置字体（正文、注释、批注等）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep embedded book fonts (body, notes, annotations)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留精排書內置字體（正文、註釋、批註等）"
+          }
+        }
+      }
+    },
+    "随书自带 · 多字体" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Embedded · Multi-font"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隨書自帶 · 多字體"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

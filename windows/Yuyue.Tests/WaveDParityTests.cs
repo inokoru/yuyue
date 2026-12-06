@@ -169,6 +169,15 @@ public sealed class WaveDParityTests
 
             var sysFonts = svc.DiscoverSystemCjkFonts();
             Assert.NotEmpty(sysFonts);
+
+            using var lib = new LibraryService(Path.Combine(tempDir, "lib"));
+            var rs = lib.GetReaderSettings() with { Paper = Paper.Kami, Font = Font.Serif, FontFace = "notoserif" };
+            var pub = svc.ApplyToReaderSettings("publisher", rs);
+            Assert.Equal(Font.Publisher, pub.Font);
+            Assert.Null(pub.FontFace);
+            Assert.Equal("publisher", FontShelfService.ResolveReaderFontId(pub, Paper.Kami));
+            Assert.True(FontShelfService.IsBuiltIn("publisher"));
+            Assert.False(FontShelfService.IsUiBuiltIn("publisher"));
         }
         finally
         {

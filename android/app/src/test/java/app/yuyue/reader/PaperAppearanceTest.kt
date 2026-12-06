@@ -2,6 +2,7 @@ package app.yuyue.reader
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -131,6 +132,12 @@ class PaperAppearanceTest {
 
         s = s.copy(fontFace = "file:我的字.ttf", font = uniffi.yuyue_core.Font.SERIF)
         assertEquals("\"yy-file:我的字.ttf\", var(--yy-serif)", s.cssFont())
+
+        s = FontShelf.apply("publisher", s)
+        assertEquals(uniffi.yuyue_core.Font.PUBLISHER, s.font)
+        assertNull(s.fontFace)
+        assertEquals("publisher", FontShelf.id(s))
+        assertEquals("publisher", s.cssFont())
     }
 
     @Test

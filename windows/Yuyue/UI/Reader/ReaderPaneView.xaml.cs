@@ -1977,7 +1977,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             // 2. Font family segmented selector + imported custom fonts
             root.Children.Add(new TextBlock { Text = L10n.T("字体"), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T2) });
             var fontRow = new Grid { ColumnSpacing = 6 };
-            (Font? F, string Label)[] fonts = [(null, "系统"), (Font.Sans, "黑体"), (Font.Serif, "宋体"), (Font.Kai, "楷体")];
+            (Font? F, string Label)[] fonts = [(null, "系统"), (Font.Sans, "黑体"), (Font.Serif, "宋体"), (Font.Kai, "楷体"), (Font.Publisher, "原书")];
             for (int i = 0; i < fonts.Length; i++)
             {
                 fontRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

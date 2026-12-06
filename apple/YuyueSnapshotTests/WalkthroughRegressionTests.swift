@@ -578,6 +578,12 @@ struct WalkthroughRegressionTests {
 
         FontShelf.shared.apply("local:Yuanti SC", to: &s)
         #expect(s.script()["font"] as? String == "\"Yuanti SC\", var(--yy-sans)")
+
+        FontShelf.shared.apply("publisher", to: &s)
+        #expect(s.font == .publisher)
+        #expect(s.fontFace == nil)
+        #expect(FontShelf.id(of: s) == "publisher")
+        #expect(s.script()["font"] as? String == "publisher")
     }
 
     @Test func `remote library hasEntry clears after deletion and restores on undo`() {

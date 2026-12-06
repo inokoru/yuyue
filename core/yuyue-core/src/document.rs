@@ -72,6 +72,8 @@ pub enum Font {
     /// 霞鹜文楷, an open-source 楷体 the app downloads when it is first chosen.
     #[serde(rename = "wenkai")]
     WenKai,
+    /// 原书字体: honour the EPUB's own embedded and stylesheet font families (body, headings, notes, annotations).
+    Publisher,
 }
 
 /// How the sentence currently being read aloud is highlighted.
@@ -195,7 +197,15 @@ pub fn section_document(manifest: &Manifest, n: u32, content: &str, settings: &P
         tristate(s.indent),
         u8::from(s.compress),
         if s.reduced_motion { "reduced" } else { "full" },
-        if s.font.is_some() || s.font_face.is_some() { r#" data-yy-font="1""# } else { "" },
+        if s.font_face.is_some() {
+            r#" data-yy-font="1""#
+        } else {
+            match s.font {
+                Some(Font::Publisher) => r#" data-yy-font="publisher""#,
+                Some(_) => r#" data-yy-font="1""#,
+                None => "",
+            }
+        },
         if s.font_weight.is_some() { r#" data-yy-fw="1""# } else { "" },
         s.texture.map(|t| format!(r#" data-yy-texture="{t}""#)).unwrap_or_default(),
         if s.read_highlight == ReadHighlightStyle::Text {
@@ -264,14 +274,14 @@ fn custom_properties(s: &PageSettings) -> String {
     if let Some(ps) = s.paragraph_spacing.filter(|v| v.is_finite()) {
         let _ = write!(css, ";--yy-ps:{}em", round(ps.clamp(0.0, 4.0)));
     }
-    if s.font.is_some() || s.font_face.is_some() {
+    if s.font_face.is_some() || matches!(s.font, Some(f) if f != Font::Publisher) {
         // CJK faces have poor Latin letters, so Latin text gets a matching Latin face.
         let (name, latin) = match s.font {
             Some(Font::Sans) => ("sans", "sans"),
             Some(Font::Serif) => ("serif", "latin-serif"),
             Some(Font::Kai) => ("kaiti", "latin-serif"),
             Some(Font::WenKai) => ("wenkai", "latin-serif"),
-            None => ("p-font", "latin-serif"),
+            Some(Font::Publisher) | None => ("p-font", "latin-serif"),
         };
         // A face of its own goes first; the built-in one it reads like fills in what it lacks.
         let face = s.font_face.as_deref().map(|f| format!("{f},")).unwrap_or_default();
@@ -392,5 +402,17 @@ mod tests {
         let html = section_document(&m, 0, "", &mine);
         assert!(html.contains(r#"data-yy-paper="plain""#) && html.contains(r#"data-yy-motion="full" data-yy-texture="xuan" style="#), "{html}");
         assert!(html.contains(";--yy-p-bg:#CCE3CB;color-scheme:light\""), "{html}");
+    }
+
+    #[test]
+    fn publisher_font_sets_attribute_without_forcing_reader_font_vars() {
+        let m = manifest();
+        let s = PageSettings { font: Some(Font::Publisher), font_face: None, ..PageSettings::default() };
+        let html = section_document(&m, 0, "", &s);
+        assert!(html.contains(r#"data-yy-font="publisher""#), "{html}");
+        assert!(!html.contains("--yy-font:"), "{html}");
+        assert!(!html.contains("--yy-font-en:"), "{html}");
+        assert_eq!(serde_json::to_string(&Font::Publisher).unwrap(), r#""publisher""#);
+        assert_eq!(serde_json::from_str::<Font>(r#""publisher""#).unwrap(), Font::Publisher);
     }
 }

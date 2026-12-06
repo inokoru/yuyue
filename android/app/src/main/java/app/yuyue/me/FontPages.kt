@@ -166,7 +166,7 @@ internal fun FontTiles(
             }
         }
     }
-    if (more) MoreFonts(selected, { more = false }) { id ->
+    if (more) MoreFonts(selected, isUiFont = isUiFont, close = { more = false }) { id ->
         if (isUiFont) FontShelf.addToUiRow(id) else FontShelf.addToRow(id)
         choose(id)
     }
@@ -182,6 +182,12 @@ private fun fallback(id: String) = when (FontShelf.kind(id)) {
 /** 永 in a face; not here yet, a pale 永 with the ink rising in it as the face comes down. */
 @Composable
 internal fun InkGlyph(id: String, size: Float, text: String = "永") {
+    if (id == "publisher") {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(Icons.bookClosed, null, tint = YY.c.t1, modifier = Modifier.size((size * 0.95f).dp))
+        }
+        return
+    }
     val ready = FontShelf.isReady(id)
     val family = FontShelf.family(id)
     val p = FontShelf.progress[id] ?: 0f
@@ -274,15 +280,15 @@ private enum class Kind { SONG, KAI, HEI, MINE }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MoreFonts(selected: String, close: () -> Unit, choose: (String) -> Unit) {
+private fun MoreFonts(selected: String, isUiFont: Boolean = false, close: () -> Unit, choose: (String) -> Unit) {
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(), containerColor = YY.c.bg, scrimColor = Color.Black.copy(alpha = 0.12f), dragHandle = { YYSheetDragHandle() }) {
-        MoreFontsContent(selected, back = null, modifier = Modifier.padding(horizontal = YY.s(16)).navigationBarsPadding(), choose = choose)
+        MoreFontsContent(selected, back = null, isUiFont = isUiFont, modifier = Modifier.padding(horizontal = YY.s(16)).navigationBarsPadding(), choose = choose)
     }
 }
 
 /** The 更多字体 picker body: used inside a sheet in 设置 › 阅读 and as a pushed page inside Aa. */
 @Composable
-internal fun MoreFontsContent(selected: String, back: (() -> Unit)?, modifier: Modifier = Modifier, choose: (String) -> Unit) {
+internal fun MoreFontsContent(selected: String, back: (() -> Unit)?, isUiFont: Boolean = false, modifier: Modifier = Modifier, choose: (String) -> Unit) {
     val context = LocalContext.current
     var kind by remember {
         mutableStateOf(when {
@@ -298,7 +304,8 @@ internal fun MoreFontsContent(selected: String, back: (() -> Unit)?, modifier: M
         if (id != null) { kind = Kind.MINE; choose(id) }
     }
     @Suppress("UNUSED_EXPRESSION") FontShelf.version
-    val all = FontShelf.builtIn + FontShelf.catalog.map { it.id }.filter { it !in FontShelf.builtIn }
+    val base = if (isUiFont) FontShelf.builtIn.filter { it != "publisher" } else FontShelf.builtIn
+    val all = base + FontShelf.catalog.map { it.id }.filter { it !in FontShelf.builtIn }
     val ids = when (kind) {
         Kind.MINE -> FontShelf.files.map { "file:$it" }
         Kind.SONG -> all.filter { FontShelf.kind(it) == FontKind.SONG || FontShelf.kind(it) == FontKind.FANG }
@@ -395,6 +402,7 @@ private fun FontLineRow(id: String, on: Boolean, pick: () -> Unit) {
             Text(FontShelf.name(id), fontFamily = FontShelf.family(id), fontSize = 18.sp, color = YY.c.t1)
             val size = FontShelf.size(id) ?: ""
             Text(when {
+                id == "publisher" -> t("保留精排书内置字体（正文、注释、批注等）")
                 id in listOf("system", "serif") -> t("语阅自带")
                 id.startsWith("file:") -> t("从文件添加")
                 p != null -> t("开源 · %@ · 下载中 %lld%%", size, (p * 100).toInt())

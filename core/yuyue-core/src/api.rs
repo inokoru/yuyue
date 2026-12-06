@@ -1095,7 +1095,7 @@ impl YuyueCore {
                     use std::io::Read as _;
                     let mut head = [0u8; 64];
                     if let Ok(n) = f.read(&mut head)
-                        && let Some(sniffed) = sniff_image_mime(&head[..n])
+                        && let Some(sniffed) = sniff_image_mime(&head[..n]).or_else(|| sniff_font_mime(&head[..n]))
                     {
                         mime = sniffed;
                     }
@@ -1164,6 +1164,7 @@ fn mime_type(path: &str) -> &'static str {
         "heic" | "heif" => "image/heic",
         "ttf" => "font/ttf",
         "otf" => "font/otf",
+        "ttc" => "font/collection",
         "woff" => "font/woff",
         "woff2" => "font/woff2",
         "mp3" => "audio/mpeg",
@@ -1201,10 +1202,29 @@ fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+fn sniff_font_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() < 4 {
+        return None;
+    }
+    match &bytes[..4] {
+        b"wOF2" => Some("font/woff2"),
+        b"wOFF" => Some("font/woff"),
+        b"OTTO" => Some("font/otf"),
+        b"ttcf" => Some("font/collection"),
+        [0x00, 0x01, 0x00, 0x00] | b"true" | b"typ1" => Some("font/ttf"),
+        _ => None,
+    }
+}
+
 fn sniff_resource_mime(path: &str, bytes: &[u8]) -> &'static str {
     let by_ext = mime_type(path);
     if by_ext == "application/octet-stream" || by_ext.starts_with("image/") {
         if let Some(sniffed) = sniff_image_mime(bytes) {
+            return sniffed;
+        }
+    }
+    if by_ext == "application/octet-stream" {
+        if let Some(sniffed) = sniff_font_mime(bytes) {
             return sniffed;
         }
     }
@@ -1497,6 +1517,52 @@ mod tests {
             core.serve(format!("/book/{}/r/OEBPS/img/fake.jpg", book.id), geometry()),
             Served::Bytes { ref mime, ref data } if mime == "image/webp" && data.starts_with(b"RIFF")
         ));
+        let _ = std::fs::remove_file(&epub);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn serve_sniffs_embedded_fonts_and_publisher_font_mode_persists() {
+        use std::io::Write as _;
+        let dir = temp("publisher-font");
+        let epub = std::env::temp_dir().join(format!("yuyue-pubfont-{}.epub", std::process::id()));
+        let woff2 = b"wOF2\x00\x01\x00\x00testfontdata";
+        let ttc = b"ttcf\x00\x01\x00\x00testcoll";
+        {
+            let file = std::fs::File::create(&epub).unwrap();
+            let mut z = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            for (name, data) in [
+                ("META-INF/container.xml", br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#.as_slice()),
+                ("OEBPS/content.opf", r#"<?xml version="1.0"?><package version="3.0" unique-identifier="id" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:identifier id="id">pf</dc:identifier><dc:title>精排测试</dc:title><dc:language>zh</dc:language></metadata><manifest><item id="c" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="f1" href="Fonts/rawfont" media-type="font/woff2"/><item id="f2" href="Fonts/book.ttc" media-type="font/collection"/></manifest><spine><itemref idref="c"/></spine></package>"#.as_bytes()),
+                ("OEBPS/ch1.xhtml", r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>序言</h1><p><span style="font-family: 'BookKai'">批注。</span></p></body></html>"#.as_bytes()),
+                ("OEBPS/Fonts/rawfont", woff2.as_slice()),
+                ("OEBPS/Fonts/book.ttc", ttc.as_slice()),
+            ] {
+                z.start_file(name, opts).unwrap();
+                z.write_all(data).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let core = YuyueCore::open(dir.clone(), "Mac".into(), "macos".into()).unwrap();
+        let book = core.import_book(epub.to_string_lossy().into_owned()).unwrap();
+        assert!(matches!(
+            core.serve(format!("/book/{}/r/OEBPS/Fonts/rawfont", book.id), geometry()),
+            Served::Bytes { ref mime, ref data } if mime == "font/woff2" && data == woff2
+        ));
+        assert!(matches!(
+            core.serve(format!("/book/{}/r/OEBPS/Fonts/book.ttc", book.id), geometry()),
+            Served::Bytes { ref mime, ref data } if mime == "font/collection" && data == ttc
+        ));
+        let mut s = core.reader_settings().unwrap();
+        s.font = Some(Font::Publisher);
+        s.font_face = None;
+        core.set_reader_settings(s).unwrap();
+        assert_eq!(core.reader_settings().unwrap().font, Some(Font::Publisher));
+        let html = core.section_document(book.id.clone(), 0, geometry()).unwrap();
+        assert!(html.contains(r#"data-yy-font="publisher""#), "{html}");
+        assert!(!html.contains("--yy-font:"), "{html}");
+        assert!(html.contains(r#"style="font-family: 'BookKai'""#), "{html}");
         let _ = std::fs::remove_file(&epub);
         let _ = std::fs::remove_dir_all(&dir);
     }

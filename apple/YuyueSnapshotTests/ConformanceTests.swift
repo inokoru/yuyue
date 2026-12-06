@@ -127,6 +127,7 @@ struct ConformanceTests {
                 } else {
                     var s = try core.readerSettings()
                     if let p = step["paper"] as? String { s.paper = parsePaper(p) }
+                    if let f = step["font"] as? String { s.font = parseFont(f) }
                     if let fs = step["font_size"] as? Double { s.fontSize = fs }
                     try core.setBookReaderSettings(bookId: bookId, settings: s)
                 }
@@ -553,6 +554,7 @@ struct ConformanceTests {
         case "serif": .serif
         case "kai": .kai
         case "wenkai": .wenKai
+        case "publisher": .publisher
         default: fatalError("unknown font \(s)")
         }
     }

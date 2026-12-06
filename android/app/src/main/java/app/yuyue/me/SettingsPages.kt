@@ -524,6 +524,7 @@ private val spacings = listOf<Double?>(1.6, null, 2.2)
 private fun fontName(f: Font?) = when (f) {
     Font.SERIF -> t("宋体")
     Font.KAI, Font.WEN_KAI -> t("霞鹜文楷")
+    Font.PUBLISHER -> t("原书")
     else -> t("系统")
 }
 
