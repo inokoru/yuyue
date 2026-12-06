@@ -60,6 +60,7 @@ fn parse_font(s: &str) -> Font {
         "serif" => Font::Serif,
         "kai" => Font::Kai,
         "wenkai" => Font::WenKai,
+        "publisher" => Font::Publisher,
         other => panic!("unknown font: {other}"),
     }
 }
@@ -284,6 +285,9 @@ fn run_scenario(path: &Path) {
                     let mut s = core.reader_settings().unwrap();
                     if let Some(p) = step["paper"].as_str() {
                         s.paper = parse_paper(p);
+                    }
+                    if let Some(f) = step["font"].as_str() {
+                        s.font = Some(parse_font(f));
                     }
                     if let Some(fs) = step["font_size"].as_f64() {
                         s.font_size = fs;

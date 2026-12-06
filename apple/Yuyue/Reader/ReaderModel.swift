@@ -1759,7 +1759,7 @@ extension ReaderSettings {
             case .serif?: "serif"
             case .kai?: "kaiti"
             case .wenKai?: "wenkai"
-            case nil: "p-font"
+            case .publisher?, nil: "p-font"
             }
             return "\(family), var(--yy-\(fallback))"
         }
@@ -1795,6 +1795,7 @@ extension ReaderFont {
         case .serif: "serif"
         case .kai: "kai"
         case .wenKai: "wenkai"
+        case .publisher: "publisher"
         }
     }
 }

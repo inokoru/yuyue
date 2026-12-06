@@ -196,6 +196,7 @@ class ConformanceTest {
                         } else {
                             var s = core.readerSettings()
                             (step["paper"] as? String)?.let { s = s.copy(paper = parsePaper(it)) }
+                            (step["font"] as? String)?.let { s = s.copy(font = parseFont(it)) }
                             (step["font_size"] as? Number)?.let { s = s.copy(fontSize = it.toDouble()) }
                             core.setBookReaderSettings(bookId, s)
                         }
@@ -607,6 +608,7 @@ class ConformanceTest {
         "serif" -> Font.SERIF
         "kai" -> Font.KAI
         "wenkai" -> Font.WEN_KAI
+        "publisher" -> Font.PUBLISHER
         else -> error("unknown font $s")
     }
 

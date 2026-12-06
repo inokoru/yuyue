@@ -188,6 +188,7 @@ public sealed class ConformanceTests
                         {
                             var s = core.ReaderSettings();
                             if (step.TryGetProperty("paper", out var p)) s = s with { Paper = ParsePaper(p.GetString()!) };
+                            if (step.TryGetProperty("font", out var f)) s = s with { Font = ParseFont(f.GetString()!) };
                             if (step.TryGetProperty("font_size", out var fs)) s = s with { FontSize = fs.GetDouble() };
                             core.SetBookReaderSettings(bookId, s);
                         }
@@ -722,6 +723,7 @@ public sealed class ConformanceTests
         "serif" => Font.Serif,
         "kai" => Font.Kai,
         "wenkai" => Font.WenKai,
+        "publisher" => Font.Publisher,
         _ => throw new ArgumentOutOfRangeException(nameof(s), s, null),
     };
 
