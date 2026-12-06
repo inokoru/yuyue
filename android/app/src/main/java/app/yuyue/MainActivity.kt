@@ -93,7 +93,12 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+/**
+ * Single host activity targeted by all launcher icon `<activity-alias>` entries in `AndroidManifest.xml`
+ * (including `.MainActivity`, the default blue fish alias). Keeping the real activity distinct from
+ * the launcher aliases lets icon switching toggle aliases without ever disabling this activity.
+ */
+class AppActivity : ComponentActivity() {
     private val library: Library get() = (application as YuyueApp).library
     private val xiaomiPen by lazy { app.yuyue.reader.XiaomiPenEngine(this) }
 

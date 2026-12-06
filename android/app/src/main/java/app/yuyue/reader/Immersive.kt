@@ -42,7 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import app.yuyue.MainActivity
+import app.yuyue.AppActivity
 import app.yuyue.design.ButtonKind
 import app.yuyue.design.YYSheetDragHandle
 import app.yuyue.design.ButtonSize
@@ -105,7 +105,7 @@ object DoNotDisturb {
         val id = Prefs.string(RULE).takeIf { it.isNotEmpty() && nm.getAutomaticZenRule(it) != null } ?: run {
             if (!on) return
             val rule = AutomaticZenRule(
-                t("语阅 · 沉浸阅读"), null, ComponentName(context, MainActivity::class.java), condition, null,
+                t("语阅 · 沉浸阅读"), null, ComponentName(context, AppActivity::class.java), condition, null,
                 NotificationManager.INTERRUPTION_FILTER_PRIORITY, true,
             )
             nm.addAutomaticZenRule(rule).also { Prefs.set(RULE, it) }

@@ -620,6 +620,8 @@ internal fun AppearancePage(push: (MePage) -> Unit = {}) {
             }
         }
         Spacer(Modifier.height(YY.s(12)))
+        AppIconCard()
+        Spacer(Modifier.height(YY.s(12)))
         YYGroup {
             row {
                 Column(Modifier.padding(vertical = YY.s(10)), verticalArrangement = Arrangement.spacedBy(YY.s(8))) {

@@ -62,7 +62,6 @@ import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import app.yuyue.L10n
-import app.yuyue.MainActivity
 import app.yuyue.companion.Companion
 import app.yuyue.companion.CompanionConfig
 import app.yuyue.design.Icons
