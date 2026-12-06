@@ -83,7 +83,7 @@ struct LiveVoicePrepBanner: View {
 }
 
 /// 严格四分组声音列表（推荐 · 我的 · 云端 · 系统自带），
-/// 供朗读浮卡、手机选声音抽屉、以及广播剧人物选声共用。
+/// 供朗读浮卡、手机选声音抽屉、以及声剧人物选声共用。
 struct VoiceCatalogSections: View {
     let language: String
     let bookID: String?
@@ -116,7 +116,7 @@ struct VoiceCatalogSections: View {
                 switch recommended {
                 case .unsupported:
                     YYGroup {
-                        Text("设备性能受限，暂不支持离线语音，可使用「在线自然语音（免 Key）」")
+                        Text("这台设备带不动离线语音，可使用云端「百度在线语音（免 Key）」")
                             .font(YYUI.font(10.5))
                             .foregroundStyle(YYColor.t3)
                             .padding(.vertical, YYUI.s(10))
@@ -263,7 +263,7 @@ struct VoiceCatalogSections: View {
                     }
                     Text(phase == .idle
                         ? String(localized: "点此下载 · 跨端自然朗读，断网可用")
-                        : String(localized: "下载期间可先选下方「在线自然语音」立刻听"))
+                        : String(localized: "下载期间可先选下方「百度在线语音」立刻听"))
                         .font(YYUI.font(10.5)).foregroundStyle(YYColor.t3)
                 }
                 Spacer()

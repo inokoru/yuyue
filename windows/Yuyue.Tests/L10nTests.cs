@@ -49,7 +49,7 @@ public sealed class L10nTests : IDisposable
     [InlineData("同步", "Sync")]
     [InlineData("存储", "Storage")]
     [InlineData("有声书强制对齐模型", "Audiobook Alignment Model")]
-    [InlineData("广播剧音效素材库", "Audio Drama Sound Library")]
+    [InlineData("声剧音效素材库", "Audio Drama Sound Library")]
     [InlineData("点播放从这一页读起", "Press play to read from this page")]
     [InlineData("指着试听 · 点一下换", "Hover to preview · Click to switch")]
     [InlineData("下好即启用", "Activates when downloaded")]

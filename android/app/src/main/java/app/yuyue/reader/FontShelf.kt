@@ -37,7 +37,7 @@ import java.util.concurrent.TimeUnit
  * - `file:<name>`: a TTF / OTF the reader added, copied into the same folder.
  */
 object FontShelf {
-    val builtIn = listOf("system", "serif", "wenkai")
+    val builtIn = listOf("system", "serif", "wenkai", "publisher")
     val uiBuiltIn = listOf("system")
     const val UI_DEFAULT_PRESET = "hanrounded"
     private var catalogLang: Boolean? = null
@@ -78,17 +78,18 @@ object FontShelf {
     fun name(id: String): String = when (id) {
         "system" -> t("系统")
         "serif" -> t("宋体")
+        "publisher" -> t("原书")
         else -> info(id)?.name ?: id.removePrefix("file:").substringBeforeLast('.')
     }
 
     fun kind(id: String): FontKind = when (id) {
         "system" -> FontKind.HEI
-        "serif" -> FontKind.SONG
+        "serif", "publisher" -> FontKind.SONG
         else -> info(id)?.kind ?: guessKind(id)
     }
 
     fun isReady(id: String): Boolean {
-        if (id == "system" || id == "serif") return true
+        if (id == "system" || id == "serif" || id == "publisher") return true
         if (id.startsWith("file:")) return id.removePrefix("file:") in files
         val pack = info(id) ?: return false
         return pack.files.all { File(dir, it.file).isFile }
@@ -100,7 +101,7 @@ object FontShelf {
         if (!isReady(id)) return when (kind(id)) { FontKind.HEI -> FontFamily.SansSerif; else -> FontFamily.Serif }
         return when (id) {
             "system" -> FontFamily.SansSerif
-            "serif" -> FontFamily.Serif
+            "serif", "publisher" -> FontFamily.Serif
             else -> families.getOrPut(id) {
                 val file = id.removePrefix("file:").takeIf { id.startsWith("file:") } ?: info(id)!!.files.first().file
                 runCatching { FontFamily(ComposeFont(File(dir, file))) }.getOrDefault(FontFamily.Serif)
@@ -116,6 +117,7 @@ object FontShelf {
         Font.SERIF -> "serif"
         Font.KAI, Font.WEN_KAI -> "wenkai"
         Font.SANS -> "system"
+        Font.PUBLISHER -> "publisher"
         null -> {
             val preset = PaperAppearance.resolve(of).preset
             if (preset == uniffi.yuyue_core.Paper.PLAIN || preset == uniffi.yuyue_core.Paper.DARK) "system" else "serif"
@@ -128,6 +130,7 @@ object FontShelf {
         "system" -> to.copy(font = Font.SANS, fontFace = null)
         "serif" -> to.copy(font = Font.SERIF, fontFace = null)
         "wenkai" -> to.copy(font = Font.WEN_KAI, fontFace = null)
+        "publisher" -> to.copy(font = Font.PUBLISHER, fontFace = null)
         else -> to.copy(fontFace = id, font = when (kind(id)) { FontKind.HEI -> Font.SANS; FontKind.KAI, FontKind.HAND -> Font.WEN_KAI; else -> Font.SERIF })
     }
 

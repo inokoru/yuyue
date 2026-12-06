@@ -106,5 +106,128 @@ struct S3SyncTests {
         #expect(defaultDav.folder == "yuyue")
         #expect(defaultS3.prefix == "yuyue")
     }
+
+    @Test func `PinnedTLS normalizes fingerprints, host-ports, and sanitizes HTML error bodies`() throws {
+        let raw = "AB:CD:" + String(repeating: "01", count: 30)
+        let norm = try #require(PinnedTLS.normalizeSha256(raw))
+        #expect(norm.count == 64)
+        #expect(norm == "abcd" + String(repeating: "01", count: 30))
+        #expect(PinnedTLS.formatFingerprint(norm).hasPrefix("AB:CD:01:01"))
+        #expect(PinnedTLS.normalizeSha256("not-a-hash") == nil)
+
+        #expect(PinnedTLS.canonicalHostPort(URL(string: "https://NAS.Local/dav/")!) == "nas.local:443")
+        #expect(PinnedTLS.canonicalHostPort(URL(string: "https://192.168.1.5:5006/dav/")!) == "192.168.1.5:5006")
+        #expect(PinnedTLS.extractHost("nas.local:5006") == "nas.local")
+
+        #expect(PinnedTLS.extractServerDetail(Data("<html><body>405</body></html>".utf8), response: nil) == nil)
+        #expect(PinnedTLS.extractServerDetail(Data("  Method\n Not Allowed ".utf8), response: nil) == "Method Not Allowed")
+
+        let propMsg = Sync.message(for: SyncError.webdavStatus(405, method: .propfind, detail: nil))
+        #expect(propMsg.contains("/dav/"))
+        let putMsg = Sync.message(for: SyncError.webdavStatus(405, method: .put, detail: nil))
+        #expect(putMsg.contains("写入"))
+        let atsMsg = Sync.message(for: URLError(.appTransportSecurityRequiresSecureConnection))
+        #expect(atsMsg.contains("http://"))
+        let certMsg = Sync.message(for: URLError(.serverCertificateUntrusted))
+        #expect(certMsg.contains("证书"))
+
+        let withPin = RemoteSource(
+            name: "NAS",
+            kind: .webdav,
+            url: URL(string: "https://nas.local:5006/dav/")!,
+            user: "alice",
+            trustedCertSha256: norm,
+            trustedCertHost: "nas.local:5006"
+        )
+        let encoded = try JSONEncoder().encode(withPin)
+        let decoded = try JSONDecoder().decode(RemoteSource.self, from: encoded)
+        #expect(decoded.pinnedCert?.sha256 == norm)
+        #expect(decoded.pinnedCert?.hostPort == "nas.local:5006")
+    }
+
+    @Test func `WebDAVCheck supports http and disambiguates OpenList 405 errors`() async throws {
+        // 1. Plain http:// WebDAV passes all 4 steps with step 1 warned.
+        let okServer = try await LoopbackHTTPServer.start { req in
+            switch req.method {
+            case "OPTIONS": return .init(status: 200, statusText: "OK", headers: [:], body: Data())
+            case "PROPFIND": return .init(status: 207, statusText: "Multi-Status", headers: ["Content-Type": "application/xml"], body: Data("<d:multistatus xmlns:d=\"DAV:\"/>".utf8))
+            case "MKCOL", "PUT": return .init(status: 201, statusText: "Created", headers: [:], body: Data())
+            case "DELETE": return .init(status: 204, statusText: "No Content", headers: [:], body: Data())
+            default: return .init(status: 405, statusText: "Method Not Allowed", headers: [:], body: Data())
+            }
+        }
+        defer { okServer.stop() }
+        let okCheck = await WebDAVCheck.run(
+            Sync.WebDAVAccount(url: URL(string: "http://127.0.0.1:\(okServer.port)/dav/baidu/")!, user: "alice", password: "pw", folder: "yuyue")
+        ) { _ in }
+        #expect(okCheck.passed)
+        #expect(okCheck.steps[1].mark == .warn)
+
+        // 2. Missing /dav path (PROPFIND 405) stops at Step 2.
+        let noDavServer = try await LoopbackHTTPServer.start { req in
+            if req.method == "OPTIONS" {
+                return .init(status: 200, statusText: "OK", headers: [:], body: Data())
+            }
+            return .init(status: 405, statusText: "Method Not Allowed", headers: ["Content-Type": "text/plain"], body: Data("Method Not Allowed".utf8))
+        }
+        defer { noDavServer.stop() }
+        let noDavCheck = await WebDAVCheck.run(
+            Sync.WebDAVAccount(url: URL(string: "http://127.0.0.1:\(noDavServer.port)/")!, user: "admin", password: "pw", folder: "yuyue")
+        ) { _ in }
+        #expect(!noDavCheck.passed)
+        #expect(noDavCheck.fixAfter == 2)
+        #expect(noDavCheck.steps[2].note == "PROPFIND 405")
+        #expect(noDavCheck.fix?.serverDetail == "Method Not Allowed")
+
+        // 3. OpenList virtual root /dav/ (MKCOL 405 + PROPFIND /dav/yuyue/ -> 404) stops at Step 3 MKCOL 405.
+        let virtualRootServer = try await LoopbackHTTPServer.start { req in
+            if req.method == "OPTIONS" {
+                return .init(status: 200, statusText: "OK", headers: [:], body: Data())
+            }
+            if req.method == "PROPFIND", req.path == "/dav/" {
+                return .init(status: 207, statusText: "Multi-Status", headers: ["Content-Type": "application/xml"], body: Data("<d:multistatus xmlns:d=\"DAV:\"/>".utf8))
+            }
+            if req.method == "MKCOL", req.path == "/dav/yuyue/" {
+                return .init(status: 405, statusText: "Method Not Allowed", headers: ["Content-Type": "text/plain"], body: Data("storage not found".utf8))
+            }
+            if req.method == "PROPFIND", req.path == "/dav/yuyue/" {
+                return .init(status: 404, statusText: "Not Found", headers: ["Content-Type": "text/plain"], body: Data("object not found".utf8))
+            }
+            return .init(status: 500, statusText: "Error", headers: [:], body: Data())
+        }
+        defer { virtualRootServer.stop() }
+        let virtualCheck = await WebDAVCheck.run(
+            Sync.WebDAVAccount(url: URL(string: "http://127.0.0.1:\(virtualRootServer.port)/dav/")!, user: "admin", password: "pw", folder: "yuyue")
+        ) { _ in }
+        #expect(!virtualCheck.passed)
+        #expect(virtualCheck.fixAfter == 3)
+        #expect(virtualCheck.steps[3].note == "MKCOL 405")
+        #expect(virtualCheck.fix?.serverDetail == "storage not found")
+
+        // 4. Existing folder (MKCOL 405 + PROPFIND 207) blocked on PUT 405 stops at Step 3 PUT 405.
+        let put405Server = try await LoopbackHTTPServer.start { req in
+            if req.method == "OPTIONS" {
+                return .init(status: 200, statusText: "OK", headers: [:], body: Data())
+            }
+            if req.method == "PROPFIND" {
+                return .init(status: 207, statusText: "Multi-Status", headers: ["Content-Type": "application/xml"], body: Data("<d:multistatus xmlns:d=\"DAV:\"/>".utf8))
+            }
+            if req.method == "MKCOL" {
+                return .init(status: 405, statusText: "Method Not Allowed", headers: [:], body: Data())
+            }
+            if req.method == "PUT" {
+                return .init(status: 405, statusText: "Method Not Allowed", headers: ["Content-Type": "text/plain"], body: Data("write denied".utf8))
+            }
+            return .init(status: 500, statusText: "Error", headers: [:], body: Data())
+        }
+        defer { put405Server.stop() }
+        let putCheck = await WebDAVCheck.run(
+            Sync.WebDAVAccount(url: URL(string: "http://127.0.0.1:\(put405Server.port)/dav/baidu/")!, user: "admin", password: "pw", folder: "yuyue")
+        ) { _ in }
+        #expect(!putCheck.passed)
+        #expect(putCheck.fixAfter == 3)
+        #expect(putCheck.steps[3].note == "PUT 405")
+        #expect(putCheck.fix?.serverDetail == "write denied")
+    }
 }
 #endif

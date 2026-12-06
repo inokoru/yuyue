@@ -95,7 +95,7 @@ struct PhoneFontTiles: View {
         }
         .padding(.vertical, titled ? YYUI.s(12) : 0)
         .sheet(isPresented: $more) {
-            PhoneMoreFonts(selected: selected) { id in
+            PhoneMoreFonts(selected: selected, isUIFont: isUIFont) { id in
                 if isUIFont { UIFontRow.add(id) } else { FontRow.add(id) }
                 row = loadRow()
                 choose(id)
@@ -225,6 +225,7 @@ struct PhoneFontTiles: View {
 /// a face is chosen at once (the sample above shows it) and fetched if it isn't here.
 struct PhoneMoreFonts: View {
     let selected: String
+    var isUIFont = false
     let choose: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var kind: Kind = .song
@@ -255,7 +256,8 @@ struct PhoneMoreFonts: View {
     }
 
     private var ids: [String] {
-        let all = FontShelf.builtIn + shelf.catalog.map(\.id)
+        let base = isUIFont ? FontShelf.builtIn.filter { $0 != "publisher" } : FontShelf.builtIn
+        let all = base + shelf.catalog.map(\.id)
         switch kind {
         case .mine: return shelf.files.map { "file:\($0)" }
         case .song: return all.filter { [.song, .fang].contains(shelf.kind($0)) }
@@ -414,6 +416,7 @@ struct PhoneMoreFonts: View {
     }
 
     private func detail(_ id: String) -> String {
+        if id == "publisher" { return String(localized: "保留精排书内置字体（正文、注释、批注等）") }
         if FontShelf.builtIn.contains(id) { return String(localized: "语阅自带") }
         if id.fileName != nil { return String(localized: "从文件添加") }
         let size = shelf.info(id).map { "\(Int((Double($0.totalBytes) / 1_000_000).rounded())) MB" } ?? ""

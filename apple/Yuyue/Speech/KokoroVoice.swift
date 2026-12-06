@@ -724,8 +724,8 @@ struct KokoroPrepBanner: View {
                             .fontWeight(.semibold)
                             .foregroundStyle(YYTint.standard.accent))
                             .monospacedDigit()
-                        Text(pendingName.map { String(localized: "下好后将自动启用「\($0)」· 下载期间可先听在线自然语音") }
-                            ?? String(localized: "下载完成后永久免联网朗读 · 期间可先听在线自然语音"))
+                        Text(pendingName.map { String(localized: "下好后将自动启用「\($0)」· 下载期间可先听百度在线语音") }
+                            ?? String(localized: "下载完成后永久免联网朗读 · 期间可先听百度在线语音"))
                             .font(.yy(size: 10.5))
                             .foregroundStyle(YYColor.t3)
                     }
@@ -760,7 +760,7 @@ struct KokoroPrepBanner: View {
                         Text("Kokoro 语音包未完成下载（支持断点续传）")
                             .font(.yy(size: 12, weight: .medium))
                             .foregroundStyle(YYColor.t1)
-                        Text("先用「在线自然语音（免 Key）」同样好听")
+                        Text("先用「百度在线语音（免 Key）」即刻开听")
                             .font(.yy(size: 10.5))
                             .foregroundStyle(YYColor.t3)
                     }

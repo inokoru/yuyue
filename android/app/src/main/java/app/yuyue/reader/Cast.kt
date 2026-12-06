@@ -503,7 +503,7 @@ private fun VoicePage(
     val followSubtitle = when {
         !dramaEnabled -> null
         autoVoice != null && !autoVoice.isDialogueFallback && resolvedAuto != null ->
-            t("广播剧自动分配为「%@」，也可手动改选", resolvedAuto!!.name)
+            t("声剧自动分配为「%@」，也可手动改选", resolvedAuto!!.name)
         else ->
             t("性别未定或暂无可用音色时默认跟随旁白，设为男/女后自动分配声线")
     }

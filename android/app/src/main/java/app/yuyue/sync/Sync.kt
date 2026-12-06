@@ -59,13 +59,31 @@ import java.util.concurrent.TimeUnit
  * folder's layout is the same as Apple's, so phones, Macs and iPhones meet in the same one.
  */
 class Sync(private val context: Context, private val core: YuyueCore, private val library: Library) {
+    sealed interface BookDownloadResult {
+        data object Downloaded : BookDownloadResult
+        data object AlreadyDownloading : BookDownloadResult
+        data object NotConfigured : BookDownloadResult
+        data object NotFoundOnRemote : BookDownloadResult
+        data class Failed(val message: String) : BookDownloadResult
+    }
+
     sealed interface State {
         data object Idle : State
         data object Syncing : State
         data class Failed(val message: String) : State
     }
 
-    data class WebDAVAccount(val url: String, val user: String, val password: String, val folder: String = "yuyue")
+    data class WebDAVAccount(
+        val url: String,
+        val user: String,
+        val password: String,
+        val folder: String = "yuyue",
+        val trustedCertSha256: String = "",
+        val trustedCertHost: String = "",
+    ) {
+        val pinnedCert: PinnedCert?
+            get() = PinnedTls.pinnedCert(trustedCertHost, trustedCertSha256)
+    }
 
     data class S3Account(
         val endpoint: String,
@@ -106,13 +124,20 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     /** The Google account's address, to show. */
     var driveEmail by mutableStateOf(Prefs.string(DriveAuth.EMAIL).ifEmpty { null })
         private set
-    /** 书文件: each book's own file goes into the folder too. On the phone only over Wi‑Fi. */
+    /** 书文件: each book's own file goes into the folder too. On the phone only over Wi‑Fi unless allowed. */
     var syncsFiles by mutableStateOf(Prefs.bool(FILES, true))
+        private set
+    /** 允许使用移动网络: when on, book files and podcast clips also auto-sync over cellular/metered networks. */
+    var syncsFilesOnCellular by mutableStateOf(Prefs.bool(FILES_CELLULAR, false))
+        private set
+    /** Book IDs currently being downloaded on demand from the sync folder. */
+    var downloadingBooks by mutableStateOf<Set<String>>(emptySet())
         private set
     /** 同步这些: what this device neither sends nor takes. */
     var leftOut by mutableStateOf(Prefs.string(LEFT_OUT).split(',').filter { it.isNotEmpty() }.toSet())
         private set
     private var running: Job? = null
+    private val bookDownloadJobs = mutableMapOf<String, Job>()
     private var pendingSync = false
     private var pendingForce = false
     private val _revision = MutableStateFlow(0L)
@@ -149,7 +174,14 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     val webdav: WebDAVAccount?
         get() {
             val url = Prefs.string(URL_KEY).takeIf { it.isNotEmpty() } ?: return null
-            return WebDAVAccount(url, Prefs.string(USER), Keys.read(PASSWORD) ?: "", Prefs.string(FOLDER, "yuyue"))
+            return WebDAVAccount(
+                url = url,
+                user = Prefs.string(USER),
+                password = Keys.read(PASSWORD) ?: "",
+                folder = Prefs.string(FOLDER, "yuyue"),
+                trustedCertSha256 = Prefs.string(CERT_SHA256),
+                trustedCertHost = Prefs.string(CERT_HOST),
+            )
         }
 
     val s3: S3Account?
@@ -182,15 +214,47 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         now()
     }
 
-    /** Checks the account can be reached and written, then keeps it and syncs. */
-    suspend fun connect(account: WebDAVAccount) {
+    fun syncFilesOnCellular(yes: Boolean) {
+        syncsFilesOnCellular = yes
+        Prefs.set(FILES_CELLULAR, yes)
+        if (yes && syncsFiles) now()
+    }
+
+    private fun cancelBookDownloads() {
+        bookDownloadJobs.values.forEach { it.cancel() }
+        bookDownloadJobs.clear()
+        downloadingBooks = emptySet()
+    }
+
+    private fun normalizeWebDAVAccount(account: WebDAVAccount): WebDAVAccount {
         val normalizedUrl = account.url.trim().trimEnd('/') + "/"
-        val normalized = account.copy(
+        val hostPort = PinnedTls.canonicalHostPort(normalizedUrl)
+        val validPin = account.pinnedCert?.takeIf { pin ->
+            normalizedUrl.startsWith("https:", ignoreCase = true) &&
+                hostPort != null &&
+                pin.hostPort.equals(hostPort, ignoreCase = true)
+        }
+        return account.copy(
             url = normalizedUrl,
             user = account.user.trim(),
             folder = account.folder.trim('/', ' ', '\t', '\n', '\r'),
+            trustedCertSha256 = validPin?.sha256 ?: "",
+            trustedCertHost = validPin?.hostPort ?: "",
         )
-        WebDAVFolder(normalized).prepare()
+    }
+
+    /** Checks the account can be reached and listed, then keeps it and syncs. */
+    suspend fun connect(account: WebDAVAccount) {
+        val normalized = normalizeWebDAVAccount(account)
+        val dav = WebDAVFolder(normalized)
+        dav.prepare()
+        dav.list()
+        keep(normalized)
+    }
+
+    /** Keeps a WebDAV account that has passed connection checks and syncs with it. */
+    suspend fun keep(account: WebDAVAccount) {
+        val normalized = normalizeWebDAVAccount(account)
         val previous = webdav
         val targetChanged = method != "webdav" ||
             previous == null ||
@@ -200,11 +264,14 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         Prefs.set(URL_KEY, normalized.url)
         Prefs.set(USER, normalized.user)
         Prefs.set(FOLDER, normalized.folder)
+        Prefs.set(CERT_SHA256, normalized.trustedCertSha256)
+        Prefs.set(CERT_HOST, normalized.trustedCertHost)
         Keys.write(PASSWORD, normalized.password)
         withContext(Dispatchers.Main) {
             if (targetChanged) {
                 running?.cancel()
                 running = null
+                cancelBookDownloads()
                 pendingSync = false
                 pendingForce = false
                 resetRemoteCache()
@@ -248,6 +315,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             if (targetChanged) {
                 running?.cancel()
                 running = null
+                cancelBookDownloads()
                 pendingSync = false
                 pendingForce = false
                 resetRemoteCache()
@@ -270,6 +338,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             driveEmail = email
             running?.cancel()
             running = null
+            cancelBookDownloads()
             pendingSync = false
             pendingForce = false
             resetRemoteCache()
@@ -297,6 +366,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     fun stop() {
         running?.cancel()
         running = null
+        cancelBookDownloads()
         pendingSync = false
         pendingForce = false
         Prefs.set(METHOD, "none")
@@ -347,14 +417,15 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         state = State.Syncing
         running = library.scope.launch {
             try {
+                val canSyncFiles = shouldSyncBookFiles(syncsFiles, syncsFilesOnCellular, onWifi())
                 var applied = withContext(Dispatchers.IO) {
                     var n = exchange(folder, force = force)
-                    n += exchangePodcastFiles(folder, includeClips = syncsFiles && onWifi())
+                    n += exchangePodcastFiles(folder, includeClips = canSyncFiles)
                     n += exchangeCompanionCaches(folder)
                     n
                 }
                 var missed = 0
-                if (syncsFiles && onWifi()) withContext(Dispatchers.IO) { exchangeFiles(folder) }.let { (took, notGot) -> applied += took; missed = notGot }
+                if (canSyncFiles) withContext(Dispatchers.IO) { exchangeFiles(folder) }.let { (took, notGot) -> applied += took; missed = notGot }
                 lastSynced = System.currentTimeMillis()
                 Prefs.set(LAST, lastSynced!!)
                 // Notes and progress went across; a book file that didn't come down isn't 已同步.
@@ -402,6 +473,50 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    fun isOnCellular(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    fun needsCellularConfirm(): Boolean = shouldConfirmCellularDownload(syncsFilesOnCellular, isOnCellular())
+
+    /** Downloads one unavailable synced book on demand over the active network (Wi‑Fi or cellular). */
+    fun downloadBook(book: uniffi.yuyue_core.BookSummary, onComplete: (BookDownloadResult) -> Unit) {
+        val folder = folder()
+        if (folder == null) {
+            onComplete(BookDownloadResult.NotConfigured)
+            return
+        }
+        if (book.id in downloadingBooks) {
+            onComplete(BookDownloadResult.AlreadyDownloading)
+            return
+        }
+        downloadingBooks = downloadingBooks + book.id
+        val job = library.scope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    downloadBookFromFolder(book, folder, context.cacheDir) { path ->
+                        library.importPath(path)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                BookDownloadResult.Failed(message(e))
+            } finally {
+                downloadingBooks = downloadingBooks - book.id
+                bookDownloadJobs.remove(book.id)
+            }
+            if (result == BookDownloadResult.Downloaded) {
+                library.reload()
+                _revision.value += 1
+            }
+            onComplete(result)
+        }
+        bookDownloadJobs[book.id] = job
     }
 
     /** Reads every other device's file that changed since last time, then writes this device's
@@ -461,17 +576,10 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         try {
             for (b in books.filter { !it.available }) {
                 val isMd = b.format == uniffi.yuyue_core.BookFormat.MARKDOWN
-                val name = if (isMd) {
-                    files.keys.firstOrNull { it.startsWith(b.id + ".mdbook.") }
-                        ?: files.keys.firstOrNull { it.startsWith(b.id + ".book.") }
-                } else {
-                    files.keys.firstOrNull { it.startsWith(b.id + ".book.") }
-                } ?: continue
+                val name = remoteBookFileName(b.id, isMd, files.keys) ?: continue
                 coroutineContext.ensureActive()
                 // Named as the book is, so a TXT/Markdown title (taken from its file name) comes out the same.
-                val rawExt = name.substringAfterLast('.')
-                val ext = if (isMd && !rawExt.equals("md", ignoreCase = true) && !rawExt.equals("markdown", ignoreCase = true)) "md" else rawExt
-                val file = File(temp, b.title.replace(Regex("""[/\\:?*"<>|]"""), "-") + "." + ext)
+                val file = File(temp, localBookFileName(b.title, name, isMd))
                 runCatching {
                     folder.download(name, file)
                     library.importPath(file.path)
@@ -611,7 +719,17 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         return took
     }
 
-    class Status(val code: Int) : IOException("HTTP $code")
+    class Status(
+        val code: Int,
+        val method: WebDAVMethod? = null,
+        val detail: String? = null,
+    ) : IOException(
+        buildString {
+            if (method != null) append("${method.name} ")
+            append("HTTP $code")
+            if (!detail.isNullOrBlank()) append(": $detail")
+        },
+    )
 
     class S3Error(val status: Int, val code: String?, val detail: String?) : IOException(code ?: "HTTP $status")
 
@@ -627,6 +745,8 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         private const val USER = "sync.webdav.user"
         private const val PASSWORD = "sync.webdav.password"
         private const val FOLDER = "sync.webdav.folder"
+        private const val CERT_SHA256 = "sync.webdav.certSha256"
+        private const val CERT_HOST = "sync.webdav.certHost"
         private const val S3_ENDPOINT = "sync.s3.endpoint"
         private const val S3_BUCKET = "sync.s3.bucket"
         private const val S3_ACCESS_KEY_ID = "sync.s3.accessKeyId"
@@ -636,10 +756,60 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         private const val S3_ADDRESSING = "sync.s3.addressing"
         private const val S3_USER_AGENT = "sync.s3.userAgent"
         private const val FILES = "sync.files"
+        private const val FILES_CELLULAR = "sync.files.cellular"
         private const val LEFT_OUT = "sync.leftOut"
         private const val LEFT_OUT_DONE = "sync.leftOut.done"
         private const val SEEN = "sync.seen"
         private const val WRITTEN = "sync.written"
+
+        internal fun shouldSyncBookFiles(syncsFiles: Boolean, allowCellular: Boolean, onWifi: Boolean): Boolean =
+            syncsFiles && (onWifi || allowCellular)
+
+        internal fun shouldConfirmCellularDownload(allowCellular: Boolean, onCellular: Boolean): Boolean =
+            !allowCellular && onCellular
+
+        internal fun remoteBookFileName(bookId: String, isMarkdown: Boolean, remoteNames: Set<String>): String? =
+            if (isMarkdown) {
+                remoteNames.firstOrNull { it.startsWith("$bookId.mdbook.") }
+                    ?: remoteNames.firstOrNull { it.startsWith("$bookId.book.") }
+            } else {
+                remoteNames.firstOrNull { it.startsWith("$bookId.book.") }
+            }
+
+        internal fun localBookFileName(title: String, remoteName: String, isMarkdown: Boolean): String {
+            val rawExt = remoteName.substringAfterLast('.', "")
+            val ext = if (isMarkdown && !rawExt.equals("md", ignoreCase = true) && !rawExt.equals("markdown", ignoreCase = true)) "md" else rawExt
+            val base = title
+                .replace(Regex("""[/\\:?*"<>|\u0000-\u001F]"""), "-")
+                .trim()
+                .take(80)
+                .trim('.', ' ')
+                .ifEmpty { "book" }
+            return if (ext.isEmpty()) base else "$base.$ext"
+        }
+
+        internal suspend fun downloadBookFromFolder(
+            book: uniffi.yuyue_core.BookSummary,
+            folder: SyncFolder,
+            tempRoot: File,
+            importPath: (String) -> Unit,
+        ): BookDownloadResult {
+            val files = folder.list()
+            val isMd = book.format == uniffi.yuyue_core.BookFormat.MARKDOWN
+            val remoteName = remoteBookFileName(book.id, isMd, files.keys)
+                ?: return BookDownloadResult.NotFoundOnRemote
+            coroutineContext.ensureActive()
+            val temp = File(tempRoot, "sync-book-${System.nanoTime()}").apply { mkdirs() }
+            try {
+                val file = File(temp, localBookFileName(book.title, remoteName, isMd))
+                folder.download(remoteName, file)
+                coroutineContext.ensureActive()
+                importPath(file.path)
+                return BookDownloadResult.Downloaded
+            } finally {
+                temp.deleteRecursively()
+            }
+        }
 
         /** Whether a remote listing tag carries enough change-detection metadata to cache-skip
          *  peer sync logs. For `etag|modified|length` tags (WebDAV / S3), content length alone can
@@ -680,7 +850,19 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             }
             e is Status && (e.code == 401 || e.code == 403) -> t("账号或密码不对")
             e is Status && e.code == 404 -> t("服务器上没有这个地址")
-            e is Status -> t("服务器返回错误（%lld）", e.code)
+            e is Status && e.code == 405 -> when (e.method) {
+                WebDAVMethod.PROPFIND -> t("这个地址不是 WebDAV 入口（HTTP 405），检查路径末尾如 /dav/")
+                WebDAVMethod.MKCOL, WebDAVMethod.PUT -> t("服务器拒绝写入（HTTP 405），检查目录路径与 WebDAV 写入权限")
+                else -> t("服务器拒绝此操作（HTTP 405），检查 WebDAV 路径与权限")
+            }
+            e is Status && e.code == 507 -> t("网盘空间不足（HTTP 507）")
+            e is Status -> if (!e.detail.isNullOrBlank()) t("服务器回了 %lld：%@", e.code, e.detail) else t("服务器回了 %lld", e.code)
+            PinnedTls.classifySslFailure(e) != null -> when (PinnedTls.classifySslFailure(e)) {
+                CertFailureKind.EXPIRED -> t("服务器证书已过期，点「查一查」查看证书")
+                CertFailureKind.NOT_YET_VALID -> t("服务器证书尚未生效，点「查一查」查看证书")
+                CertFailureKind.HOSTNAME_MISMATCH -> t("服务器证书域名不匹配，点「查一查」查看证书指纹")
+                else -> t("服务器证书不受信任，点「查一查」查看证书指纹")
+            }
             e is UnknownHostException || e is ConnectException -> t("无法连接服务器")
             e is SocketTimeoutException -> t("连接超时")
             else -> Library.message(e)
@@ -690,6 +872,9 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
 
 /** A folder on a WebDAV share: file name → a tag that changes when the file does. */
 class WebDAVFolder(private val account: Sync.WebDAVAccount) : SyncFolder {
+    private val client: OkHttpClient = PinnedTls.clientFor(http, account.url, account.pinnedCert)
+    private val slowClient: OkHttpClient = PinnedTls.clientFor(slow, account.url, account.pinnedCert)
+
     private val baseUrl: String
         get() = account.url.trim().trimEnd('/')
 
@@ -704,17 +889,27 @@ class WebDAVFolder(private val account: Sync.WebDAVAccount) : SyncFolder {
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
-    private fun request(url: String, method: String, body: RequestBody? = null): Request {
-        val b = Request.Builder().url(url).method(method, body).header("Cache-Control", "no-cache")
+    private fun request(url: String, method: WebDAVMethod, body: RequestBody? = null): Request {
+        val b = Request.Builder().url(url).method(method.name, body).header("Cache-Control", "no-cache")
         if (account.user.isNotEmpty()) b.header("Authorization", Credentials.basic(account.user, account.password))
         return b.build()
     }
 
-    private fun send(r: Request, client: OkHttpClient = http, ok: (Int) -> Boolean = { it in 200..299 }): Response {
-        val response = client.newCall(r).execute()
+    private fun send(
+        r: Request,
+        method: WebDAVMethod,
+        httpClient: OkHttpClient = client,
+        ok: (Int) -> Boolean = { it in 200..299 },
+    ): Response {
+        val response = httpClient.newCall(r).execute()
         if (!ok(response.code)) {
+            val code = response.code
+            val detail = PinnedTls.extractServerDetail(
+                runCatching { response.body?.string() }.getOrNull(),
+                response.header("Content-Type"),
+            )
             response.close()
-            throw Sync.Status(response.code)
+            throw Sync.Status(code, method, detail)
         }
         return response
     }
@@ -726,8 +921,9 @@ class WebDAVFolder(private val account: Sync.WebDAVAccount) : SyncFolder {
         for ((index, seg) in segs.withIndex()) {
             current = "$current/${enc(seg)}"
             val isLast = index == segs.lastIndex
-            // 405: collection already exists; non-final parent mounts may answer 301/403.
-            send(request("$current/", "MKCOL")) { code ->
+            // 405: collection already exists (or path rejects MKCOL, caught by subsequent PROPFIND/PUT);
+            // non-final parent mounts may answer 301/403.
+            send(request("$current/", WebDAVMethod.MKCOL), WebDAVMethod.MKCOL) { code ->
                 code in 200..299 || code == 405 || (!isLast && (code == 301 || code == 403))
             }.close()
         }
@@ -737,25 +933,28 @@ class WebDAVFolder(private val account: Sync.WebDAVAccount) : SyncFolder {
         val body = """<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getetag/><d:getlastmodified/><d:getcontentlength/></d:prop></d:propfind>"""
             .toRequestBody("application/xml".toMediaType())
         val dirUrl = dir
-        val r = request(dirUrl, "PROPFIND", body).newBuilder().header("Depth", "1").build()
+        val r = request(dirUrl, WebDAVMethod.PROPFIND, body).newBuilder().header("Depth", "1").build()
         val basePath = resolvedPath(dirUrl)
-        return send(r).use { parse(it.body!!.byteStream(), basePath) }
+        return send(r, WebDAVMethod.PROPFIND).use { parse(it.body!!.byteStream(), basePath) }
     }
 
-    override fun read(name: String): ByteArray = send(request(dir + enc(name), "GET")).use { it.body!!.bytes() }
+    override fun read(name: String): ByteArray =
+        send(request(dir + enc(name), WebDAVMethod.GET), WebDAVMethod.GET).use { it.body!!.bytes() }
 
     override fun write(name: String, data: ByteArray) {
         val mediaType = if (name.endsWith(".json")) "application/json" else "application/octet-stream"
-        send(request(dir + enc(name), "PUT", data.toRequestBody(mediaType.toMediaType()))).close()
+        send(request(dir + enc(name), WebDAVMethod.PUT, data.toRequestBody(mediaType.toMediaType())), WebDAVMethod.PUT).close()
     }
 
     override fun upload(name: String, file: File) {
-        send(request(dir + enc(name), "PUT", file.asRequestBody("application/octet-stream".toMediaType())), slow).close()
+        send(request(dir + enc(name), WebDAVMethod.PUT, file.asRequestBody("application/octet-stream".toMediaType())), WebDAVMethod.PUT, slowClient).close()
     }
 
     override fun download(name: String, to: File) {
         val part = File(to.path + ".download")
-        send(request(dir + enc(name), "GET"), slow).use { r -> r.body!!.byteStream().use { input -> part.outputStream().use { input.copyTo(it) } } }
+        send(request(dir + enc(name), WebDAVMethod.GET), WebDAVMethod.GET, slowClient).use { r ->
+            r.body!!.byteStream().use { input -> part.outputStream().use { input.copyTo(it) } }
+        }
         if (!part.renameTo(to)) throw IOException("rename")
     }
 

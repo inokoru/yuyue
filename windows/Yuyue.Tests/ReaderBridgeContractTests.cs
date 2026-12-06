@@ -131,4 +131,22 @@ public sealed class ReaderBridgeContractTests
             Assert.Contains(expectedType, seenTypes);
         }
     }
+
+    [Fact]
+    public void ColorRulesDialog_ParsesMultiKeywordTermsAndInsertsRegexSymbolsAtCaret()
+    {
+        var parsed = ColorRulesDialog.ParseKeywordTerms(" 林黛玉 \n\n贾宝玉\n林黛玉\nMr. Darcy\n");
+        Assert.Equal(new[] { "林黛玉", "贾宝玉", "Mr. Darcy" }, parsed);
+
+        var split = ColorRulesDialog.SplitPastedKeywordTerms("林黛玉|黛玉、宝玉，贾宝玉\n宝玉");
+        Assert.Equal(new[] { "林黛玉", "黛玉", "宝玉", "贾宝玉" }, split);
+
+        var (withGroup, groupCaret) = ColorRulesDialog.ApplyRegexSymbol("第回", 1, 0, "()", -1);
+        Assert.Equal("第()回", withGroup);
+        Assert.Equal(2, groupCaret);
+
+        var (withPipe, pipeCaret) = ColorRulesDialog.ApplyRegexSymbol(withGroup, groupCaret, 0, "|", 0);
+        Assert.Equal("第(|)回", withPipe);
+        Assert.Equal(3, pipeCaret);
+    }
 }

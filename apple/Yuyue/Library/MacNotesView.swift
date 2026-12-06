@@ -285,7 +285,7 @@ struct MacNotesView: View {
             Button {
                 if selecting { stopSelecting() } else { withAnimation(YYMotion.layout) { selecting = true } }
             } label: {
-                ShelfMenuPill(title: selecting ? String(localized: "完成") : String(localized: "选择"),
+                ShelfMenuPill(title: selecting ? "完成" : "选择",
                               systemImage: selecting ? "checkmark" : "checkmark.circle")
             }
             .buttonStyle(.plain)

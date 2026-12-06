@@ -980,7 +980,9 @@ struct ListenCard: View {
                         Key("←")
                         Text("重播").padding(.trailing, 3)
                         Key("→")
-                        Text("句末停")
+                        Text("句末停").padding(.trailing, 3)
+                        Key("H")
+                        Text("划线")
                     }
                     .font(.yy(size: 10.5))
                     .foregroundStyle(YYColor.t3)
@@ -1033,6 +1035,13 @@ struct ListenCard: View {
                     }
                 }
                 speed(player)
+                BookVolumeControl(
+                    followSystem: player.followSystemVolume,
+                    volume: player.bookVolume,
+                    onFollowSystemChange: { player.setFollowSystemVolume($0) },
+                    onVolumeChange: { player.setBookVolume($0) },
+                    onToggleMute: { player.toggleMute() }
+                )
                 if let reader {
                     ReadHighlightListenRow(model: reader) {
                         withAnimation(YYMotion.standard) { highlightOpen = true }
@@ -1046,9 +1055,9 @@ struct ListenCard: View {
     @ViewBuilder private func tiles(_ player: Player) -> some View {
         let items = Group {
             if castBook != nil {
-                // 分角色 / 广播剧
+                // 分角色 / 声剧
                 let detailText: String = if dramaOn {
-                    String(localized: "广播剧开")
+                    String(localized: "声剧开")
                 } else if ownVoices == 0 {
                     String(localized: "全部跟随旁白")
                 } else {
@@ -1058,7 +1067,7 @@ struct ListenCard: View {
                      detail: detailText, on: dramaOn || ownVoices > 0) {
                     presentCast()
                 }
-                .help("开启广播剧、给书里的人物换声音、调快慢高低")
+                .help("开启声剧、给书里的人物换声音、调快慢高低")
             }
             Tile(
                 icon: "arrow.down.to.line",
@@ -1556,6 +1565,7 @@ private struct Tile: View {
 struct CompanionPanel: View {
     @Bindable var model: ReaderModel
     var layout: CompanionPanelLayout? = nil
+    var onOpenSettings: (() -> Void)? = nil
     var onClose: (() -> Void)? = nil
 
     @State private var draft = ""
@@ -1820,7 +1830,19 @@ struct CompanionPanel: View {
             }
         }
         .onAppear {
-            if contextBookIDs.isEmpty {
+            if let layout {
+                if !layout.composerDraft.isEmpty && draft.isEmpty {
+                    draft = layout.composerDraft
+                }
+                if !layout.composerContextBookIDs.isEmpty {
+                    contextBookIDs = layout.composerContextBookIDs
+                } else if contextBookIDs.isEmpty {
+                    contextBookIDs = [model.bookID]
+                }
+                if activeCommand == nil, let savedCmd = layout.composerActiveCommand {
+                    activeCommand = savedCmd
+                }
+            } else if contextBookIDs.isEmpty {
                 contextBookIDs = [model.bookID]
             }
             refreshShelfBooks()
@@ -1845,10 +1867,18 @@ struct CompanionPanel: View {
         }
         .onChange(of: model.bookID) { _, newID in
             contextBookIDs = [newID]
+            layout?.composerContextBookIDs = [newID]
             refreshShelfBooks()
             companion.refreshCoverageSummary()
         }
+        .onChange(of: contextBookIDs) { _, ids in
+            layout?.composerContextBookIDs = ids
+        }
+        .onChange(of: activeCommand) { _, cmd in
+            layout?.composerActiveCommand = cmd
+        }
         .onChange(of: draft) { _, new in
+            layout?.composerDraft = new
             if slashDismissedForDraft != new { slashDismissedForDraft = nil }
             if mentionDismissedForDraft != new { mentionDismissedForDraft = nil }
             if CompanionMention.activeQuery(in: new, cursorUTF16: cursorUTF16) != nil {
@@ -3777,7 +3807,11 @@ struct CompanionPanel: View {
 
     private func openCompanionSettings() {
         UserDefaults.standard.set(SettingsPage.companion.rawValue, forKey: "settings.page")
-        openSettings()
+        if let onOpenSettings {
+            onOpenSettings()
+        } else {
+            openSettings()
+        }
     }
 }
 

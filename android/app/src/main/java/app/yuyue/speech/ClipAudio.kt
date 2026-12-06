@@ -10,7 +10,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * 广播剧's clips as kept on the device: AAC in MP4, one channel at 48 kHz, 40 kbps.
+ * 声剧's clips as kept on the device: AAC in MP4, one channel at 48 kHz, 40 kbps.
  */
 object ClipAudio {
     private const val RATE = 48_000

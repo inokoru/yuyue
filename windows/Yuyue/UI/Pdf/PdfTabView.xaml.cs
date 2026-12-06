@@ -17,6 +17,7 @@ using Yuyue.Core;
 using Yuyue.Design;
 using Yuyue.Pdf;
 using Yuyue.Speech;
+using Yuyue.UI.Controls;
 using Yuyue.UI.Shell;
 
 namespace Yuyue.UI.Pdf;
@@ -152,6 +153,8 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         _audio.SentenceProgressSynced += OnAudioSentenceProgressSynced;
         _audio.PlayStateChanged += OnAudioPlayStateChanged;
         _audio.SectionFinished += OnAudioSectionFinished;
+        _audio.VolumeChanged += () => DispatcherQueue.TryEnqueue(UpdateTtsIcons);
+        BuildVolumeFlyout();
 
         _speechOverlayTimer = new DispatcherTimer { Interval = System.TimeSpan.FromMilliseconds(55) };
         _speechOverlayTimer.Tick += (_, _) =>
@@ -710,6 +713,22 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         TtsPipBtn.Content = YYIcons.Make("pip", 13.5, ThemeHelper.Brush(p.T2));
         TtsStopBtn.Content = YYIcons.Make("xmark", 12, ThemeHelper.Brush(p.T2));
         TtsRateBtn.Content = $"{_audio.Rate:0.##}×";
+        BookVolumeControlBuilder.UpdateToolbarButton(
+            TtsVolumeBtn,
+            _audio.VolumeState,
+            dark,
+            _library.Prefs.Tint,
+            ThemeHelper.Brush(p.T2));
+    }
+
+    private void BuildVolumeFlyout()
+    {
+        TtsVolumeBtn.Flyout = BookVolumeControlBuilder.CreateFlyout(
+            getTheme: () => (IsEffectiveDark, _library.Prefs.Tint),
+            getState: () => _audio.VolumeState,
+            setFollowSystem: follow => _audio.SetFollowSystemVolume(follow),
+            setVolume: vol => _audio.SetBookVolume(vol),
+            toggleMute: () => _audio.ToggleMute());
     }
 
     public void ApplyAppearance()

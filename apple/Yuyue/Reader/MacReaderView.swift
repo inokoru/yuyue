@@ -9,6 +9,7 @@ import YuyueCore
 struct MacReaderView: View {
     @Bindable var model: ReaderModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @AppStorage("reader.panel") private var savedPanel = ""
     private var panel: ReaderPanel? {
         get { model.panel }
@@ -16,6 +17,12 @@ struct MacReaderView: View {
     }
     @State private var typesetShown = false
     @State private var translateShown = false
+    @State private var translateTriggerBox = YYViewBox()
+    @State private var translateOverlayBox = YYViewBox()
+    @State private var translateTriggerRect: CGRect = .zero
+    @State private var progressTriggerBox = YYViewBox()
+    @State private var progressOverlayBox = YYViewBox()
+    @State private var progressTriggerRect: CGRect = .zero
     @State private var moreShown = false
     @State private var infoShown = false
     @State private var listenShown = false
@@ -34,18 +41,28 @@ struct MacReaderView: View {
     @State private var thought: Mark?
     @State private var translating: String?
     @State private var sharing: QuoteShare?
-    /// 沉浸阅读: the capsule comes back while the pointer is at the bottom edge.
+    /// Bottom reading capsule auto-hide & lock state:
+    /// hidden while pointer is away from the bottom edge unless locked (`capsulePinned`),
+    /// hovered, briefly peeking on playback start, or holding a popover/alert/listen-only state.
+    @AppStorage(MacReaderCapsulePrefs.pinnedKey) private var capsulePinned = false
     @State private var peek = false
-    /// The player bar is for listening (待定方案 9 · A): it rises when reading aloud starts and
-    /// settles away a few seconds after it stops. Reading, the page has nothing on it.
-    @State private var listening = false
-    @State private var settle: Task<Void, Never>?
+    @State private var bottomEdgeHovered = false
+    @State private var capsuleHovered = false
+    @State private var hoverPin = false
+    @State private var enterPeekTask: Task<Void, Never>?
+    @State private var unpeekTask: Task<Void, Never>?
+    @State private var briefPeekTask: Task<Void, Never>?
     private var barAway: Bool {
-        !(listening || listenShown || model.listenOnly || model.capsuleMode != .idle)
-            || (model.immersive && !peek && !listenShown && model.capsuleMode == .idle)
+        MacReaderCapsulePrefs.shouldHide(
+            pinned: capsulePinned,
+            peeking: peek,
+            listenPopoverOpen: listenShown,
+            listenOnly: model.listenOnly,
+            capsuleModeActive: model.capsuleMode != .idle,
+            hasAlert: model.capsuleAlert != nil,
+            stepGuideOpen: stepGuideOpen
+        )
     }
-    @State private var unpeek: Task<Void, Never>?
-    @State private var pageHeight = 0.0
     @State private var windowWidth: CGFloat = 1040
     @State private var companionLayout = CompanionPanelLayout()
     @AppStorage("reader.panelWidth") private var panelWidth = 320.0
@@ -95,8 +112,18 @@ struct MacReaderView: View {
                 }
             }
 
-            MacCompanionDeck(layout: companionLayout, paper: paper, tint: tint) {
-                CompanionPanel(model: model, layout: companionLayout) {
+            MacCompanionDeck(
+                layout: companionLayout,
+                model: model,
+                paper: paper,
+                tint: tint,
+                onClose: { panel = nil }
+            ) {
+                CompanionPanel(
+                    model: model,
+                    layout: companionLayout,
+                    onOpenSettings: { openSettings() }
+                ) {
                     panel = nil
                 }
             }
@@ -110,6 +137,62 @@ struct MacReaderView: View {
                 FinishedSheet(library: library, bookID: model.bookID) { model.askingFinished = false }
                     .frame(width: 400)
             }
+        }
+        .overlay {
+            YYInlineMenuOverlay(
+                isPresented: model.progressJumpShown,
+                cardWidth: 332,
+                alignment: .centered,
+                gap: 8,
+                edgeMargin: 12,
+                fallbackOrigin: CGPoint(x: max(12, (windowWidth - 332) / 2), y: 54),
+                respectTitlebar: true,
+                triggerBox: progressTriggerBox,
+                overlayBox: progressOverlayBox,
+                triggerRect: $progressTriggerRect,
+                onDismiss: {
+                    withAnimation(YYMotion.quick) {
+                        model.progressJumpShown = false
+                        model.progressJumpEditing = false
+                    }
+                }
+            ) { width in
+                ProgressJumpCard(
+                    model: model,
+                    paper: paper,
+                    tint: tint,
+                    initialEditing: model.progressJumpEditing
+                ) {
+                    withAnimation(YYMotion.quick) {
+                        model.progressJumpShown = false
+                        model.progressJumpEditing = false
+                    }
+                }
+                .frame(width: width)
+            }
+            .ignoresSafeArea(.container, edges: .top)
+        }
+        .overlay {
+            YYInlineMenuOverlay(
+                isPresented: translateShown,
+                cardWidth: 212,
+                alignment: .centered,
+                gap: 9,
+                edgeMargin: 12,
+                fallbackOrigin: CGPoint(x: max(12, windowWidth - 212 - 110), y: 52),
+                respectTitlebar: true,
+                triggerBox: translateTriggerBox,
+                overlayBox: translateOverlayBox,
+                triggerRect: $translateTriggerRect,
+                onDismiss: {
+                    withAnimation(YYMotion.quick) { translateShown = false }
+                }
+            ) { width in
+                MacReaderTranslatePopover(model: model, width: width) {
+                    withAnimation(YYMotion.quick) { translateShown = false }
+                }
+            }
+            .ignoresSafeArea(.container, edges: .top)
         }
         .overlay {
             ZStack {
@@ -162,10 +245,36 @@ struct MacReaderView: View {
                 model.rulesShown = false
             }
         }
-        .sheet(isPresented: $model.colorRulesShown) {
-            ColorRulesView(core: model.core, bookID: model.bookID, bookTitle: model.detail?.summary.title ?? "", done: {
-                model.colorRulesShown = false
-            })
+        .sheet(item: $model.quickColorSelection, onDismiss: {
+            if model.pendingColorRuleDraft != nil {
+                model.colorRulesShown = true
+            }
+        }) { picked in
+            SelectionColorRuleSheet(
+                core: model.core,
+                bookID: model.bookID,
+                bookTitle: model.detail?.summary.title ?? "",
+                rawText: picked.text,
+                onApplied: { toast in model.show(toast) },
+                onOpenFullEditor: { draft in
+                    model.pendingColorRuleDraft = draft
+                    model.quickColorSelection = nil
+                },
+                done: { model.quickColorSelection = nil }
+            )
+        }
+        .sheet(isPresented: $model.colorRulesShown, onDismiss: {
+            model.pendingColorRuleDraft = nil
+        }) {
+            ColorRulesView(
+                core: model.core,
+                bookID: model.bookID,
+                bookTitle: model.detail?.summary.title ?? "",
+                initialDraft: model.pendingColorRuleDraft,
+                done: {
+                    model.colorRulesShown = false
+                }
+            )
         }
         .sheet(isPresented: $infoShown) {
             if let library = model.library, let book = library.books.first(where: { $0.id == model.bookID }) {
@@ -352,20 +461,24 @@ struct MacReaderView: View {
             model.pager.keyHandler = { [weak box] event in box.map { Self.key(event, model: $0) } ?? false }
             companionLayout.setOpen(panel == .companion)
         }
-        .onChange(of: model.immersive) { _, on in immerse(on) }
-        .onChange(of: model.isPlaying, initial: true) { _, playing in
-            settle?.cancel()
-            if playing {
-                listening = true
-            } else if listening {
-                settle = Task {
-                    try? await Task.sleep(for: .seconds(5))
-                    if !Task.isCancelled, !model.isPlaying { listening = false }
-                }
+        .onChange(of: model.immersive) { _, on in
+            if on { translateShown = false; model.progressJumpShown = false }
+            immerse(on)
+        }
+        .onChange(of: model.quickSearchShown) { _, shown in
+            if shown { translateShown = false; model.progressJumpShown = false }
+        }
+        .onChange(of: model.progressJumpShown) { _, shown in
+            if shown {
+                let rect = progressTriggerBox.frameInContainer(progressOverlayBox.view)
+                if rect.width > 0 { progressTriggerRect = rect }
+                typesetShown = false
+                translateShown = false
+                moreShown = false
             }
         }
-        .onChange(of: model.rulesShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false } }
-        .onChange(of: model.colorRulesShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false } }
+        .onChange(of: model.rulesShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false; model.progressJumpShown = false } }
+        .onChange(of: model.colorRulesShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false; model.progressJumpShown = false } }
         .onChange(of: model.readHighlightShown) { _, shown in
             if shown {
                 typesetShown = false; translateShown = false
@@ -382,8 +495,7 @@ struct MacReaderView: View {
             model.immersive = false
         }
         .onDisappear {
-            unpeek?.cancel()
-            settle?.cancel()
+            cancelCapsuleHoverTasks()
         }
         .onChange(of: panel) { _, new in
             if new != .search { savedPanel = new?.rawValue ?? "" }
@@ -440,8 +552,14 @@ struct MacReaderView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if let back = model.returnTo, !model.immersive || peek {
-                    ReturnPill(page: back.page, paper: paper) { model.goBack() }
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    ReturnPill(
+                        page: back.page,
+                        paper: paper,
+                        direction: model.returnDirection,
+                        dismiss: { model.dismissReturn() },
+                        action: { model.goBack() }
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if let doubt = model.txtDoubt, !model.immersive || peek {
                     DoubtPill(doubt: doubt, paper: paper, open: { model.txtShown = true }, dismiss: { model.dismissDoubt() })
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -451,9 +569,17 @@ struct MacReaderView: View {
                         stepGuideSeen = true
                         stepGuideOpen = false
                     }
+                    .onHover { over in
+                        capsuleHovered = over
+                        syncCapsuleHoverState()
+                    }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 bottomCapsuleRow
+                    .onHover { over in
+                        capsuleHovered = over
+                        syncCapsuleHoverState()
+                    }
             }
             .padding(.bottom, 18)
             .animation(YYMotion.layout, value: barAway)
@@ -501,11 +627,24 @@ struct MacReaderView: View {
             model.player?.dismissHead()
         }
         .onReceive(NotificationCenter.default.publisher(for: Audiobooks.timingsChanged)) { _ in model.timingsChanged() }
+        .overlay(alignment: .trailing) {
+            if model.settings.mode == .scrolled,
+               !model.listenOnly,
+               !model.searchShown,
+               model.detail?.summary.format != .podcast {
+                ScrolledEdgeScrubber(
+                    model: model,
+                    paper: paper,
+                    tint: tint,
+                    topInset: 14,
+                    bottomInset: barAway ? 26 : 86
+                )
+            }
+        }
         .overlay(alignment: .bottomLeading) {
-            // All that is left of the progress while the capsule is away: a hairline along the
-            // bottom (the book's in 沉浸阅读, the chapter's while reading in the window).
+            // All that is left of the progress while the capsule is away in 沉浸阅读.
             ZStack {
-                if model.immersive, !peek, ImmersivePrefs.keepsLine {
+                if model.immersive, barAway, ImmersivePrefs.keepsLine {
                     GeometryReader { g in
                         Rectangle().fill(paper.ink.opacity(0.22))
                             .frame(width: g.size.width * model.bookFraction, height: 1.5)
@@ -516,20 +655,26 @@ struct MacReaderView: View {
                 }
             }
             // Gives way to the capsule as it rises, and comes back as it settles.
-            .animation(YYMotion.quick, value: peek)
+            .animation(YYMotion.quick, value: barAway)
         }
-        .onGeometryChange(for: Double.self) { $0.size.height } action: { pageHeight = $0 }
-        .onContinuousHover { phase in
-            guard model.immersive else { return }
-            if case .active(let at) = phase, at.y > pageHeight - 84 {
-                unpeek?.cancel()
-                peek = true
-            } else if peek, unpeek == nil || unpeek?.isCancelled == true {
-                unpeek = Task {
-                    try? await Task.sleep(for: .seconds(1.2))
-                    if !Task.isCancelled { peek = false }
-                    unpeek = nil
+        .overlay(alignment: .bottom) {
+            // Click-through AppKit NSTrackingArea strip along the bottom edge so hovering over
+            // WKWebView reliably summons the capsule without ever blocking clicks or text selection.
+            MacReaderBottomHoverSensor { inside in
+                if bottomEdgeHovered != inside {
+                    bottomEdgeHovered = inside
+                    syncCapsuleHoverState()
                 }
+            }
+            .frame(height: 88)
+            .onChange(of: model.isPlaying) { _, playing in
+                if playing { triggerBriefCapsulePeek(seconds: 2.2) }
+            }
+            .onChange(of: listenShown) { _, shown in
+                if !shown { syncCapsuleHoverState() }
+            }
+            .onChange(of: capsulePinned) { _, pinned in
+                if pinned { cancelCapsuleHoverTasks() } else { syncCapsuleHoverState() }
             }
         }
         .frame(maxWidth: .infinity)
@@ -547,6 +692,7 @@ struct MacReaderView: View {
 
     /// 沉浸阅读 fills the screen; leaving it gives the window back as it was.
     private func immerse(_ on: Bool) {
+        cancelCapsuleHoverTasks()
         peek = false
         if on {
             #if DEBUG
@@ -581,18 +727,60 @@ struct MacReaderView: View {
             }
         } else {
             ToolbarItem(placement: .principal) {
-                VStack(spacing: 1) {
-                    Text(model.detail?.summary.title ?? "")
-                        .font(.yy(size: 13, weight: .semibold))
-                        .foregroundStyle(paper.ink)
-                    Text(subtitle)
+                let isPodcast = model.detail?.summary.format == .podcast
+                let pct = Int((model.bookFraction * 100).rounded())
+                let accent = paper.isEink ? paper.ink : (paper.isDark ? tint.paperAccentDark : tint.paperAccentLight)
+                Button {
+                    guard !isPodcast else { return }
+                    if !model.progressJumpShown {
+                        let rect = progressTriggerBox.frameInContainer(progressOverlayBox.view)
+                        if rect.width > 0 { progressTriggerRect = rect }
+                        typesetShown = false
+                        translateShown = false
+                        moreShown = false
+                        model.progressJumpEditing = false
+                    }
+                    withAnimation(YYMotion.quick) { model.progressJumpShown.toggle() }
+                } label: {
+                    VStack(spacing: 1) {
+                        Text(model.detail?.summary.title ?? "")
+                            .font(.yy(size: 13, weight: .semibold))
+                            .foregroundStyle(paper.ink)
+                        HStack(spacing: 4) {
+                            Text(subtitle)
+                                .foregroundStyle(paper.ink2)
+                            if !isPodcast {
+                                Text("·")
+                                    .foregroundStyle(paper.ink2.opacity(0.6))
+                                Text("\(pct)%")
+                                    .foregroundStyle(accent)
+                                    .fontWeight(.semibold)
+                                    .contentTransition(.numericText(value: Double(pct)))
+                                    .animation(YYMotion.quick, value: pct)
+                                Image(systemName: "chevron.down")
+                                    .font(.yy(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(paper.ink2.opacity(0.65))
+                                    .rotationEffect(.degrees(model.progressJumpShown ? 180 : 0))
+                                    .animation(YYMotion.quick, value: model.progressJumpShown)
+                            }
+                        }
                         .font(.yy(size: 10.5))
-                        .foregroundStyle(paper.ink2)
                         .monospacedDigit()
+                    }
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 3)
+                    .frame(minWidth: 200, maxWidth: 360)
+                    .background(
+                        model.progressJumpShown ? accent.opacity(paper.isDark ? 0.16 : 0.10) : .clear,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+                    .contentShape(.rect(cornerRadius: 10))
                 }
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(minWidth: 200, maxWidth: 360)
+                .buttonStyle(.plain)
+                .background(YYViewAnchor(box: progressTriggerBox))
+                .help(isPodcast ? "" : String(localized: "调节进度或跳页 ⌘⌥G"))
             }
             .withoutGlass()
         }
@@ -619,7 +807,10 @@ struct MacReaderView: View {
             tool(String(localized: "书内搜索"), "magnifyingglass", help: String(localized: "书内搜索 ⌘F"), on: model.searchShown) {
                 model.searchShown ? closeSearch() : startSearch()
             }
-            tool(String(localized: "排版"), nil, help: String(localized: "排版"), on: typesetShown) { typesetShown.toggle() }
+            tool(String(localized: "排版"), nil, help: String(localized: "排版"), on: typesetShown) {
+                translateShown = false
+                typesetShown.toggle()
+            }
                 .popover(isPresented: $typesetShown, arrowEdge: .bottom) {
                     TypesetCard(model: model)
                         .presentationBackground(YYColor.card)
@@ -631,16 +822,22 @@ struct MacReaderView: View {
                 case .only: String(localized: "译文：仅译文")
                 }
                 tool(String(localized: "译"), "translate", help: translateHelp, on: model.translateShown || translateShown) {
-                    translateShown.toggle()
+                    if !translateShown {
+                        let rect = translateTriggerBox.frameInContainer(translateOverlayBox.view)
+                        if rect.width > 0 { translateTriggerRect = rect }
+                        typesetShown = false
+                        moreShown = false
+                    }
+                    withAnimation(YYMotion.quick) { translateShown.toggle() }
                 }
-                .popover(isPresented: $translateShown, arrowEdge: .bottom) {
-                    MacReaderTranslatePopover(model: model, dismiss: { translateShown = false })
-                        .presentationBackground(YYColor.card)
-                }
+                .background(YYViewAnchor(box: translateTriggerBox))
             }
             tool(String(localized: "书伴"), "sparkle", help: String(localized: "书伴 ⌘J"), on: panel == .companion) { panel = panel == .companion ? nil : .companion }
             tool(String(localized: "笔记"), nil, asset: "tab-notes", help: String(localized: "笔记 ⌘⌥N"), on: panel == .notes) { panel = panel == .notes ? nil : .notes }
-            tool(String(localized: "更多"), "ellipsis", help: String(localized: "更多控制"), on: moreShown) { moreShown.toggle() }
+            tool(String(localized: "更多"), "ellipsis", help: String(localized: "更多控制"), on: moreShown) {
+                translateShown = false
+                moreShown.toggle()
+            }
                 .popover(isPresented: $moreShown, arrowEdge: .bottom) {
                     MacReaderMorePopover(
                         model: model,
@@ -868,7 +1065,7 @@ struct MacReaderView: View {
     private var capsule: some View {
         let reading = model.player?.spot != nil
         let width: CGFloat = switch model.capsuleMode {
-        case .idle: 360
+        case .idle: 392
         case .rewound: 396
         }
         let shape = RoundedRectangle(cornerRadius: 25, style: .continuous)
@@ -879,7 +1076,7 @@ struct MacReaderView: View {
             switch model.capsuleMode {
             case .idle:
                 idleCapsuleContent(reading: reading)
-                    .frame(width: 360)
+                    .frame(width: 392)
                     .transition(morphTransition)
 
             case .rewound:
@@ -1030,11 +1227,101 @@ struct MacReaderView: View {
             }
             .help(reading ? String(localized: "下一句 ⌘]") : String(localized: "下一页 →"))
             .accessibilityLabel(reading ? Text("下一句") : Text("下一页"))
+            capsulePinButton(accent: accent)
         }
         .buttonStyle(.plain)
         .foregroundStyle(paper.ink)
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
+    }
+
+    private func capsulePinButton(accent: Color) -> some View {
+        let pinFill: Color = if capsulePinned {
+            paper.isEink ? paper.ink.opacity(0.12) : tint.accentSoft
+        } else if hoverPin {
+            paper.ink.opacity(paper.isDark ? 0.12 : 0.07)
+        } else {
+            .clear
+        }
+        return Button {
+            capsulePinned.toggle()
+        } label: {
+            Image(systemName: capsulePinned ? "pin.fill" : "pin")
+                .font(.yy(size: 11.5, weight: .semibold))
+                .foregroundStyle(capsulePinned ? accent : (hoverPin ? paper.ink : paper.ink2))
+                .rotationEffect(.degrees(capsulePinned ? 0 : 35))
+                .frame(width: 28, height: 28)
+                .background(pinFill, in: .circle)
+                .frame(width: 30, height: 36)
+                .contentShape(.rect)
+        }
+        .onHover { hoverPin = $0 }
+        .animation(YYMotion.quick, value: capsulePinned)
+        .animation(YYMotion.quick, value: hoverPin)
+        .help(capsulePinned ? String(localized: "取消锁定：移开鼠标自动隐藏") : String(localized: "锁定胶囊：常驻显示"))
+        .accessibilityLabel(capsulePinned ? Text("取消锁定胶囊") : Text("锁定底部胶囊"))
+    }
+
+    private func cancelCapsuleHoverTasks() {
+        enterPeekTask?.cancel()
+        enterPeekTask = nil
+        unpeekTask?.cancel()
+        unpeekTask = nil
+        briefPeekTask?.cancel()
+        briefPeekTask = nil
+    }
+
+    private func triggerBriefCapsulePeek(seconds: Double) {
+        guard !capsulePinned else { return }
+        enterPeekTask?.cancel()
+        enterPeekTask = nil
+        unpeekTask?.cancel()
+        unpeekTask = nil
+        peek = true
+        briefPeekTask?.cancel()
+        briefPeekTask = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            briefPeekTask = nil
+            syncCapsuleHoverState()
+        }
+    }
+
+    private func syncCapsuleHoverState() {
+        guard !capsulePinned else {
+            cancelCapsuleHoverTasks()
+            return
+        }
+        let hovering = bottomEdgeHovered || capsuleHovered
+        if hovering || listenShown {
+            unpeekTask?.cancel()
+            unpeekTask = nil
+            if peek || capsuleHovered || listenShown {
+                enterPeekTask?.cancel()
+                enterPeekTask = nil
+                if !peek { peek = true }
+            } else if enterPeekTask == nil {
+                enterPeekTask = Task {
+                    try? await Task.sleep(for: .milliseconds(65))
+                    guard !Task.isCancelled else { return }
+                    enterPeekTask = nil
+                    if bottomEdgeHovered || capsuleHovered { peek = true }
+                }
+            }
+            return
+        }
+        enterPeekTask?.cancel()
+        enterPeekTask = nil
+        if briefPeekTask != nil { return }
+        guard peek, unpeekTask == nil else { return }
+        unpeekTask = Task {
+            try? await Task.sleep(for: .milliseconds(480))
+            guard !Task.isCancelled else { return }
+            unpeekTask = nil
+            if !(bottomEdgeHovered || capsuleHovered || listenShown || briefPeekTask != nil) {
+                peek = false
+            }
+        }
     }
 
     private func step(forward: Bool) {
@@ -1054,7 +1341,16 @@ struct MacReaderView: View {
     @ViewBuilder private var cards: some View {
         if let selection = model.selection {
             GeometryReader { g in
-                SelectionCard(model: model, current: nil, thought: { startThought() }, translate: Translator.supportsSystemPresentation ? { translate(selection.text) } : nil, ask: { ask(selection.text) })
+                SelectionCard(
+                    model: model,
+                    current: nil,
+                    thought: { startThought() },
+                    translate: Translator.supportsSystemPresentation ? { translate(selection.text) } : nil,
+                    ask: { ask(selection.text) },
+                    colorRule: selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? nil
+                        : { model.openQuickColor(for: selection.text) }
+                )
                     .fixedSize()
                     .modifier(Above(rect: selection.rect, in: g.size, insets: cardInsets))
             }
@@ -1281,7 +1577,11 @@ struct MacReaderView: View {
                 return true
             }
         }
-        if model.stepMode, model.player?.spot != nil {
+        if model.stepMode, let spot = model.player?.spot {
+            if event.charactersIgnoringModifiers?.lowercased() == "h" {
+                model.markHeard(spot)
+                return true
+            }
             switch event.keyCode {
             case 125:  // ↓ next sentence (jump and play immediately)
                 model.stepSentence(forward: true)
@@ -1794,6 +2094,7 @@ private struct PanelTabs<T: Hashable>: View {
 private struct TocPanel: View {
     let model: ReaderModel
     @State private var tab = Tab.toc
+    @State private var scrubbingFraction: Double?
     private let tint = YYTint.standard
 
     enum Tab: String { case toc, summaries, bookmarks }
@@ -1876,12 +2177,52 @@ private struct TocPanel: View {
                 .lineLimit(1)
             }
             .padding(.horizontal, 2)
-            ProgressLine(value: model.bookFraction, height: 2.5)
-                .padding(.horizontal, 2).padding(.top, 12)
+            let displayFraction = scrubbingFraction ?? model.bookFraction
+            let displayPct = Int((displayFraction * 100).rounded())
+            let displayChapter = scrubbingFraction.flatMap { model.chapter(atFraction: $0)?.title } ?? model.chapterTitle
+            let totalPages = model.totalEstimatedPages
+            SegmentedBookProgressBar(
+                segments: model.progressSegments,
+                fraction: model.bookFraction,
+                originFraction: model.returnOriginFraction,
+                accent: tint.accent,
+                trackColor: YYColor.line,
+                surfaceColor: YYColor.bg,
+                previewText: { f in
+                    let title = model.chapter(atFraction: f)?.title ?? ""
+                    let p = ReaderProgressNav.estimatedPage(at: f, totalPages: totalPages)
+                    return (title, String(localized: "\(p) 页 · \(Int((f * 100).rounded()))%"))
+                },
+                onScrubbingChanged: { scrubbingFraction = $0 },
+                onCommit: { f in
+                    scrubbingFraction = nil
+                    model.seek(toFraction: f)
+                }
+            )
+            .padding(.horizontal, 2).padding(.top, 8)
             HStack(alignment: .firstTextBaseline) {
-                Text("读到\(model.chapterTitle.map { ChapterTitle($0).number ?? String(localized: "这里") } ?? String(localized: "这里")) · \(Int((model.bookFraction * 100).rounded()))%")
+                Button {
+                    model.openProgressJump(editing: true)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("读到\(displayChapter.map { ChapterTitle($0).number ?? String(localized: "这里") } ?? String(localized: "这里"))")
+                            .foregroundStyle(YYColor.t1)
+                        Text("·")
+                            .foregroundStyle(YYColor.t3)
+                        Text("\(displayPct)%")
+                            .foregroundStyle(tint.accent)
+                            .contentTransition(.numericText(value: Double(displayPct)))
+                            .animation(YYMotion.quick, value: displayPct)
+                    }
                     .font(.yy(size: 11, weight: .semibold))
-                    .foregroundStyle(YYColor.t1)
+                    .monospacedDigit()
+                    .padding(.vertical, 2)
+                    .padding(.horizontal, 5)
+                    .padding(.leading, -5)
+                    .contentShape(.rect(cornerRadius: 6))
+                }
+                .buttonStyle(YYPressStyle(scale: 0.96))
+                .help(String(localized: "点击输入页码或百分比跳页"))
                 Spacer()
                 if read + listen > 0 {
                     Text([read > 0 ? String(localized: "读 \(durationText(seconds: read))") : nil, listen > 0 ? String(localized: "听 \(durationText(seconds: listen))") : nil].compactMap { $0 }.joined(separator: " · "))
@@ -1891,7 +2232,7 @@ private struct TocPanel: View {
                 }
             }
             .lineLimit(1)
-            .padding(.horizontal, 2).padding(.top, 7)
+            .padding(.horizontal, 2).padding(.top, 3)
         }
     }
 
@@ -1905,10 +2246,11 @@ private struct TocPanel: View {
 
     private var chapterList: some View {
         let list = chapters
-        let current = model.currentChapter(in: list)
+        let scrubbedID = scrubbingFraction.flatMap { model.chapter(atFraction: $0)?.id }
+        let current = scrubbedID ?? model.currentChapter(in: list)
         let main = list.filter { !$0.isBoilerplate }
         let appendix = list.filter(\.isBoilerplate)
-        let numberWidth = ChapterTitle.columnWidth(for: (main.isEmpty ? list : main).map(\.title), minWidth: 44, maxWidth: 82, charWidth: 11.5)
+        let numberWidth = ChapterTitle.columnWidth(for: (main.isEmpty ? list : main).map(\.title), minWidth: 54, maxWidth: 86, charWidth: 11.5)
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -1936,6 +2278,9 @@ private struct TocPanel: View {
                 .padding(.bottom, 12)
             }
             .scrollIndicators(.never)
+            .onChange(of: scrubbedID) { _, id in
+                if let id { proxy.scrollTo(id, anchor: .center) }
+            }
             // Reaches 6 past the panel's padding (on the scroll view, which clips).
             .padding(.horizontal, -6)
             .onAppear {
@@ -3098,9 +3443,10 @@ private struct SearchPanel: View {
 
 /// First-time Liquid Glass shortcut ribbon floating above the macOS reader capsule when Step Mode is enabled.
 /// Matches the capsule's native glass material and stays visible while trying shortcuts until explicitly closed.
-private struct MacStepGuideRibbon: View {
+struct MacStepGuideRibbon: View {
     let paper: YYPaper
     let tint: YYTint
+    var highlightLabel: String = String(localized: "划线")
     let dismiss: () -> Void
     @State private var hoverClose = false
 
@@ -3131,6 +3477,7 @@ private struct MacStepGuideRibbon: View {
                 keyPair(["←"], label: String(localized: "重播"))
                 keyPair(["→"], label: String(localized: "句末停"))
                 keyPair([String(localized: "空格")], label: String(localized: "播停"))
+                keyPair(["H"], label: highlightLabel)
 
                 Rectangle()
                     .fill(paper.line)
@@ -3224,7 +3571,7 @@ private struct MacStepGuideRibbon: View {
     }
 }
 
-private struct StepOrbGlass: ViewModifier {
+struct StepOrbGlass: ViewModifier {
     let paper: YYPaper
     let active: Bool
     let accent: Color
@@ -3238,6 +3585,88 @@ private struct StepOrbGlass: ViewModifier {
             content
                 .yyGlass(Circle(), fill: paper.glass, shadow: paper.isDark ? 0.42 : 0.09, liquid: true)
                 .overlay(Circle().strokeBorder(active ? accent.opacity(0.35) : paper.line, lineWidth: 0.5))
+        }
+    }
+}
+
+/// Shared preference and visibility rules for the macOS reader's floating bottom capsule.
+enum MacReaderCapsulePrefs {
+    nonisolated static let pinnedKey = "reader.capsulePinned"
+
+    nonisolated static func shouldHide(
+        pinned: Bool,
+        peeking: Bool,
+        listenPopoverOpen: Bool,
+        listenOnly: Bool,
+        capsuleModeActive: Bool,
+        hasAlert: Bool,
+        stepGuideOpen: Bool
+    ) -> Bool {
+        !(pinned || peeking || listenPopoverOpen || listenOnly || capsuleModeActive || hasAlert || stepGuideOpen)
+    }
+}
+
+/// Click-through AppKit tracking strip along the bottom edge of the macOS reader page.
+/// Reliably detects pointer entry/exit even directly over `WKWebView`, never intercepts clicks or
+/// text selection (`hitTest` returns `nil`), and ignores drag-to-select passes (`pressedMouseButtons != 0`).
+private struct MacReaderBottomHoverSensor: NSViewRepresentable {
+    var onHoverChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> SensorNSView {
+        let view = SensorNSView()
+        view.onHoverChange = onHoverChange
+        return view
+    }
+
+    func updateNSView(_ nsView: SensorNSView, context: Context) {
+        nsView.onHoverChange = onHoverChange
+    }
+
+    final class SensorNSView: NSView {
+        var onHoverChange: ((Bool) -> Void)?
+        private var tracking: NSTrackingArea?
+        private var isInside = false
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let area = NSTrackingArea(
+                rect: .zero,
+                options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            tracking = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            guard NSEvent.pressedMouseButtons == 0 else { return }
+            setInside(true)
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            guard NSEvent.pressedMouseButtons == 0 else { return }
+            setInside(true)
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            setInside(false)
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil {
+                setInside(false)
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        private func setInside(_ next: Bool) {
+            guard isInside != next else { return }
+            isInside = next
+            onHoverChange?(next)
         }
     }
 }

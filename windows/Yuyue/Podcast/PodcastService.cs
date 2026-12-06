@@ -408,23 +408,47 @@ public sealed class PodcastService
 
                 var link = ep.Transcripts
                     .OrderBy(t => t.MimeType.Contains("json", StringComparison.OrdinalIgnoreCase) ? 0 :
-                                  t.MimeType.Contains("srt", StringComparison.OrdinalIgnoreCase) ? 1 :
-                                  t.MimeType.Contains("vtt", StringComparison.OrdinalIgnoreCase) ? 2 : 3)
+                                  t.MimeType.Contains("vtt", StringComparison.OrdinalIgnoreCase) ? 1 :
+                                  t.MimeType.Contains("srt", StringComparison.OrdinalIgnoreCase) ? 2 :
+                                  t.MimeType.Contains("lrc", StringComparison.OrdinalIgnoreCase) ? 3 : 4)
                     .First();
 
                 try
                 {
-                    string rawTrans = await Http.GetStringAsync(link.Url);
-                    var sentences = await Task.Run(() => YuyueCoreMethods.ParsePodcastTranscript(rawTrans, link.MimeType));
-                    if (sentences.Length > 0)
-                    {
-                        _library.Core.PodcastSetTranscript(match.Id, sentences, PodcastFidelity.L2Magazine);
-                    }
+                    byte[] rawBytes = await Http.GetByteArrayAsync(link.Url);
+                    string hint = string.IsNullOrWhiteSpace(link.MimeType) ? link.Url : link.MimeType;
+                    await Task.Run(() => _library.Core.PodcastImportSubtitleBytes(match.Id, rawBytes, hint));
                 }
                 catch { }
             }
         }
         catch { }
+    }
+
+    /// <summary>
+    /// Fetches a remote Podcasting 2.0 transcript URL on demand and persists it (with word timings) into Core.
+    /// </summary>
+    public async Task<int> FetchRemoteTranscriptAsync(string issueId, string url, string? mime = null, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return 0;
+        byte[] rawBytes = await Http.GetByteArrayAsync(url, ct);
+        string hint = string.IsNullOrWhiteSpace(mime) ? url : mime;
+        uint count = await Task.Run(() => _library.Core.PodcastImportSubtitleBytes(issueId, rawBytes, hint), ct);
+        return (int)count;
+    }
+
+    /// <summary>
+    /// Imports an external subtitle file (<c>.srt</c> / <c>.vtt</c> / <c>.lrc</c> / <c>.json</c>) for an episode,
+    /// auto-detecting text encoding (UTF-8 / UTF-16 / GBK / Big5) and populating word-level timings in Core.
+    /// </summary>
+    public async Task<int> ImportSubtitleFileAsync(string issueId, string filePath, CancellationToken ct = default)
+    {
+        byte[] bytes = await File.ReadAllBytesAsync(filePath, ct);
+        string hint = Path.GetFileName(filePath);
+        uint count = await Task.Run(() => _library.Core.PodcastImportSubtitleBytes(issueId, bytes, hint), ct);
+        if (count == 0)
+            throw new InvalidOperationException("未在字幕文件中解析出带时间轴的字幕行（支持 .srt / .vtt / .lrc / .json）。");
+        return (int)count;
     }
 
     public async Task<int> ImportOpmlAsync(string filePath)
@@ -498,6 +522,29 @@ public sealed class PodcastService
 
         var issue = await Task.Run(() => _library.Core.PodcastImportSingleIssue(
             title, author, "从本机音频文件直接放入收听台", "", null, storedPath, null, durSec, "zh-CN", PodcastSourceKind.LocalAudio));
+        // Auto-attach a same-stem sidecar subtitle (.srt / .vtt / .lrc / .json) next to the imported audio file.
+        try
+        {
+            string? srcDir = Path.GetDirectoryName(filePath);
+            string stem = Path.GetFileNameWithoutExtension(filePath);
+            if (!string.IsNullOrWhiteSpace(srcDir) && !string.IsNullOrWhiteSpace(stem))
+            {
+                string[] exts = [".srt", ".vtt", ".lrc", ".json"];
+                foreach (string ext in exts)
+                {
+                    string sidecar = Path.Combine(srcDir, stem + ext);
+                    if (!File.Exists(sidecar)) continue;
+                    byte[] bytes = await File.ReadAllBytesAsync(sidecar);
+                    uint imported = await Task.Run(() => _library.Core.PodcastImportSubtitleBytes(issue.Id, bytes, Path.GetFileName(sidecar)));
+                    if (imported > 0)
+                    {
+                        try { issue = _library.Core.PodcastIssue(issue.Id); } catch { }
+                        break;
+                    }
+                }
+            }
+        }
+        catch { }
         _library.Analytics.TrackAudioFeatureUsed("podcast_added");
         return issue;
     }
@@ -776,53 +823,9 @@ public sealed class PodcastService
 
     internal static MagazineSentence[] GroupWordsIntoMagazineSentences(HeardWord[] words, string defaultSpeaker, string lang)
     {
-        bool isCjk = !lang.StartsWith("en", StringComparison.OrdinalIgnoreCase);
-        var list = new List<MagazineSentence>();
-        var sb = new StringBuilder();
-        double segStart = words[0].T0;
-        double segEnd = words[0].T1;
-
-        void Flush()
-        {
-            string text = sb.ToString().Trim();
-            if (!string.IsNullOrEmpty(text))
-            {
-                list.Add(new MagazineSentence(
-                    Id: $"tr-{list.Count}",
-                    Speaker: defaultSpeaker,
-                    TextOrig: text,
-                    TextTrans: null,
-                    CoachNote: null,
-                    T0: segStart,
-                    T1: Math.Max(segStart + 0.5, segEnd),
-                    SkipReason: null,
-                    BookId: null,
-                    BookTitle: null,
-                    BookSection: null,
-                    BookSentence: null,
-                    BookQuote: null));
-            }
-            sb.Clear();
-        }
-
-        for (int i = 0; i < words.Length; i++)
-        {
-            var w = words[i];
-            if (sb.Length == 0) segStart = w.T0;
-            else if (!isCjk) sb.Append(' ');
-            sb.Append(w.Text);
-            segEnd = w.T1;
-
-            bool endsPunct = w.Text.EndsWith('。') || w.Text.EndsWith('？') || w.Text.EndsWith('！')
-                || w.Text.EndsWith('.') || w.Text.EndsWith('?') || w.Text.EndsWith('!');
-            bool longPause = i + 1 < words.Length && (words[i + 1].T0 - w.T1) > 1.4;
-            bool tooLong = (segEnd - segStart) >= 14.0 || sb.Length >= (isCjk ? 72 : 160);
-
-            if (endsPunct || longPause || tooLong)
-                Flush();
-        }
-        Flush();
-        return list.ToArray();
+        if (words.Length == 0) return [];
+        string? speaker = string.IsNullOrWhiteSpace(defaultSpeaker) ? null : defaultSpeaker;
+        return YuyueCoreMethods.PodcastSentencesFromWords(words, speaker, lang);
     }
 
     public (int AudioFiles, long AudioBytes, int ClipFiles, long ClipBytes) GetStorageStats()

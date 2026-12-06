@@ -552,7 +552,7 @@ public sealed class CloudVoiceService
     public static string ProviderDisplayName(CloudTtsProvider p, DevicePrefs? prefs = null) => p switch
     {
         CloudTtsProvider.Edge => "微软 Edge",
-        CloudTtsProvider.Free => "在线自然语音",
+        CloudTtsProvider.Free => "百度在线语音",
         CloudTtsProvider.Volcengine => "火山引擎（豆包）",
         CloudTtsProvider.Fish => "Fish Audio",
         CloudTtsProvider.Xiaomi => "小米 MiMo",
@@ -600,7 +600,7 @@ public sealed class CloudVoiceService
     public static string ProviderHelp(CloudTtsProvider p) => p switch
     {
         CloudTtsProvider.Edge => "免注册免填 Key，直连微软 Edge 自然神经语音（晓晓、云希、Ava 等），已朗读句子自动缓存在本机。",
-        CloudTtsProvider.Free => "无需 API Key，经由开源公共线路试听或朗读中英自然人声；高频朗读建议下载本机离线模型。",
+        CloudTtsProvider.Free => "免注册免填 Key，直连百度翻译公共语音接口，已朗读句子自动缓存在本机；高频朗读建议下载本机离线模型。",
         CloudTtsProvider.Volcengine => "火山引擎语音合成（豆包大模型音色），在控制台新建应用获取 AppID 与 Access Token。",
         CloudTtsProvider.Fish => "fish.audio 控制台新建 API Key，默认使用最新 S3 Pro 引擎（可切 Drama 3 / S2.1 Pro 等），自动拉取自建音色、社区声音库与最新模型。",
         CloudTtsProvider.Xiaomi => "platform.xiaomimimo.com 控制台新建 API Key，支持自然语言语气控制。",
@@ -1242,7 +1242,7 @@ public sealed class CloudVoiceService
                     byte[]? probe = await FetchFreeOnlineWavAsync("zh_baidu", "你好，我来给你读这本书。", "zh-CN", ct);
                     if (probe is null || !IsValidRiffWav(probe))
                         return (false, 0, "在线公共线路当前繁忙，请稍后再试或下载本地离线模型");
-                    return (true, FreeBuiltinVoices.Length, $"已连通免 Key 在线自然语音（{FreeBuiltinVoices.Length} 个音色可用）");
+                    return (true, FreeBuiltinVoices.Length, $"已连通免 Key 百度在线语音（{FreeBuiltinVoices.Length} 个音色可用）");
                 }
 
                 case CloudTtsProvider.Volcengine:

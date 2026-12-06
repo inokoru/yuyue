@@ -293,6 +293,44 @@ public sealed partial class SettingsView
         };
         PageBodyStack.Children.Add(new FluentSettingsCard("宽窗口下双栏显示", "左右并排显示两页", "col-2", twoColSw, dark: dark));
 
+        bool isDockedBar = string.Equals(_library.Prefs.ReaderBottomBarMode, "docked", StringComparison.OrdinalIgnoreCase);
+        var pinBarSw = new ToggleSwitch { IsOn = _library.Prefs.ReaderFloatingBarPinned };
+        pinBarSw.Toggled += (_, _) =>
+        {
+            _library.Prefs.ReaderFloatingBarPinned = pinBarSw.IsOn;
+            _library.SavePrefs();
+            BroadcastReaderSettingsWithoutSelfRefresh();
+        };
+        var pinBarCard = new FluentSettingsCard(
+            "悬浮胶囊常驻显示",
+            "开启后悬浮胶囊始终保持可见，不再随鼠标移开自动隐藏",
+            "pin",
+            pinBarSw,
+            dark: dark)
+        {
+            Visibility = isDockedBar ? Visibility.Collapsed : Visibility.Visible,
+        };
+        var bottomBarSeg = YYChrome.MakeSegmentedBar(
+            [("floating", "悬浮胶囊"), ("docked", "经典固定")],
+            isDockedBar ? "docked" : "floating",
+            v =>
+            {
+                _library.Prefs.ReaderBottomBarMode = v == "docked" ? "docked" : "floating";
+                _library.SavePrefs();
+                pinBarCard.Visibility = v == "docked" ? Visibility.Collapsed : Visibility.Visible;
+                BroadcastReaderSettingsWithoutSelfRefresh();
+            },
+            dark,
+            fontSize: 12,
+            height: 30);
+        PageBodyStack.Children.Add(new FluentSettingsCard(
+            "底部控制栏",
+            "悬浮胶囊在鼠标移开时自动隐藏，为正文多留出约 70px 纵向阅读空间；随时可切回经典固定底栏",
+            "sliders",
+            bottomBarSeg,
+            dark: dark));
+        PageBodyStack.Children.Add(pinBarCard);
+
         var modeCombo = new ComboBox { Width = 160 };
         modeCombo.Items.Add(L10n.T("左右翻页"));
         modeCombo.Items.Add(L10n.T("上下滚动"));
@@ -765,7 +803,7 @@ public sealed partial class SettingsView
             string fullName = CloudVoiceService.FreeBuiltinVoices
                 .FirstOrDefault(v => string.Equals(v.Id, freeId, StringComparison.OrdinalIgnoreCase)).Name;
             string defName = !string.IsNullOrEmpty(fullName) ? fullName.Split(" · ")[0] : freeId;
-            return ($"{L10n.T("自动")} · {defName}（{L10n.T("在线自然语音")}）", null, "wave", defFree, "cloud.free");
+            return ($"{L10n.T("自动")} · {defName}（{L10n.T("百度在线语音")}）", null, "wave", defFree, "cloud.free");
         }
         if (_library.CloudVoices.IsConfigured(CloudTtsProvider.Edge))
         {
@@ -1029,7 +1067,7 @@ public sealed partial class SettingsView
                 _library.Secrets.Set("tts.free.dismissed", "");
                 _library.SavePrefs();
                 BroadcastVoiceWithoutSelfRefresh();
-                ShowSettingsSavedToast("已恢复微软 Edge 与在线自然语音");
+                ShowSettingsSavedToast("已恢复微软 Edge 与百度在线语音");
                 RenderActivePage();
             };
             headRightActs.Children.Add(restoreFreeBtn);
@@ -1290,7 +1328,7 @@ public sealed partial class SettingsView
                 try
                 {
                     uint cnt = await SoundLibraryService.ImportLocalZipAsync(_library.Core, _library.DataDir, zip);
-                    _ownerWindow.ShowToast($"已导入广播剧音效库（{cnt} 条音效）");
+                    _ownerWindow.ShowToast($"已导入声剧音效库（{cnt} 条音效）");
                     RenderActivePage();
                 }
                 catch (Exception ex) { _ownerWindow.ShowToast($"导入音效包失败：{ex.Message}"); }
@@ -1304,8 +1342,8 @@ public sealed partial class SettingsView
             sfxPanel.Children.Add(sfxDelBtn);
         }
         PageBodyStack.Children.Add(new FluentSettingsCard(
-            "广播剧环境音效库",
-            sfxOk ? "已安装环境拟音库，多人演播时自动配声" : "可选扩展包：为广播剧演播提供翻书、雨声、风声等拟音",
+            "声剧环境音效库",
+            sfxOk ? "已安装环境拟音库，多人演播时自动配声" : "可选扩展包：为声剧演播提供翻书、雨声、风声等拟音",
             "cast",
             sfxPanel,
             dark: dark));
@@ -1591,7 +1629,7 @@ public sealed partial class SettingsView
     private static string VoiceProviderSearchAliases(CloudTtsProvider p) => p switch
     {
         CloudTtsProvider.Edge => "microsoft 微软 edge 晓晓 云希 免费 免key",
-        CloudTtsProvider.Free => "free 在线 免费 公共 免key",
+        CloudTtsProvider.Free => "baidu 百度 fanyi 翻译 free 在线 免费 公共 免key",
         CloudTtsProvider.Volcengine => "volcengine doubao 豆包 火山 字节 bytedance",
         CloudTtsProvider.Xiaomi => "xiaomi mimo 小米 限时免费",
         CloudTtsProvider.SiliconFlow => "siliconflow 硅基 cosyvoice",

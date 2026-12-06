@@ -278,6 +278,7 @@
                 <TextBlock x:Name="TtsLineText" Grid.Column="1" FontSize="12" Foreground="{ThemeResource YYText1Brush}" MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                     <Button x:Name="TtsRateBtn" Style="{StaticResource YYTextActionButtonStyle}" Content="1.0×" FontSize="11.5" Click="TtsRate_Click" />
+                    <Button x:Name="TtsVolumeBtn" Style="{StaticResource YYToolbarIconButtonStyle}" Width="Auto" MinWidth="28" Padding="6,0" ToolTipService.ToolTip="音量：跟随系统" />
                     <Button x:Name="TtsPipBtn" Style="{StaticResource YYToolbarIconButtonStyle}" ToolTipService.ToolTip="弹出置顶迷你听书浮窗" Click="OpenMiniPlayer_Click" />
                     <Button x:Name="TtsStopBtn" Style="{StaticResource YYToolbarIconButtonStyle}" Width="26" Height="26" Padding="0" Click="TtsStop_Click" />
                 </StackPanel>

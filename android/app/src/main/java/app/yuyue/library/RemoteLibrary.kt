@@ -8,6 +8,10 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.yuyue.design.Prefs
+import app.yuyue.sync.CertFailureKind
+import app.yuyue.sync.CertInfo
+import app.yuyue.sync.PinnedCert
+import app.yuyue.sync.PinnedTls
 import app.yuyue.t
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -34,19 +38,47 @@ import java.util.concurrent.TimeUnit
 
 /** 远程书库, as on Apple: a Calibre, Kavita or Komga over OPDS, or a share (坚果云, a NAS) over
  *  WebDAV. Filled in once under 书库来源, then turned through like a catalogue and downloaded from. */
-data class RemoteSource(val id: String = UUID.randomUUID().toString(), val name: String, val kind: Kind, val url: String, val user: String = "") {
+data class RemoteSource(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val kind: Kind,
+    val url: String,
+    val user: String = "",
+    val trustedCertSha256: String = "",
+    val trustedCertHost: String = "",
+) {
     enum class Kind { OPDS, WEBDAV }
 
     val password: String get() = Keys.read(passwordKey(id)) ?: ""
     val host: String get() = runCatching { URI(url).host }.getOrNull() ?: url
+    val pinnedCert: PinnedCert? get() = PinnedTls.pinnedCert(trustedCertHost, trustedCertSha256)
     /** `OPDS · 192.168.1.8`. */
     val line: String get() = "${if (kind == Kind.OPDS) "OPDS" else "WebDAV"} · $host"
 
-    fun json() = JSONObject().put("id", id).put("name", name).put("kind", kind.name).put("url", url).put("user", user)
+    fun json(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("name", name)
+        .put("kind", kind.name)
+        .put("url", url)
+        .put("user", user)
+        .apply {
+            if (trustedCertSha256.isNotEmpty() && trustedCertHost.isNotEmpty()) {
+                put("certSha256", trustedCertSha256)
+                put("certHost", trustedCertHost)
+            }
+        }
 
     companion object {
         fun passwordKey(id: String) = "source.$id.password"
-        fun of(j: JSONObject) = RemoteSource(j.getString("id"), j.getString("name"), Kind.valueOf(j.getString("kind")), j.getString("url"), j.optString("user"))
+        fun of(j: JSONObject) = RemoteSource(
+            id = j.getString("id"),
+            name = j.getString("name"),
+            kind = Kind.valueOf(j.getString("kind")),
+            url = j.getString("url"),
+            user = j.optString("user"),
+            trustedCertSha256 = j.optString("certSha256"),
+            trustedCertHost = j.optString("certHost"),
+        )
     }
 }
 
@@ -60,6 +92,9 @@ data class RemoteEntry(val id: String, val title: String, val author: String? = 
 data class RemoteFeed(val title: String = "", val entries: List<RemoteEntry> = emptyList(), val next: String? = null, val search: String? = null)
 
 class RemoteError(message: String) : IOException(message)
+
+/** Raised when a remote library HTTPS certificate fails verification; carries leaf cert details for TOFU. */
+class RemoteTlsError(message: String, val cert: CertInfo?) : IOException(message)
 
 /** The libraries filled in, and what is downloading from them. */
 class RemoteSources {
@@ -214,7 +249,9 @@ object RemoteFormats {
 /** Talking to one library. */
 class RemoteClient(private val source: RemoteSource, password: String? = null) {
     private val pass = password ?: source.password
-    private val http = base.newBuilder().authenticator(Login(source.user, pass)).build()
+    private val probePair = PinnedTls.probingClient(base, source.url, source.pinnedCert)
+    private val observer = probePair.second
+    private val http = probePair.first.newBuilder().authenticator(Login(source.user, pass)).build()
 
     /** A page of the catalogue: the start when no address is given. */
     suspend fun feed(url: String? = null): RemoteFeed = withContext(Dispatchers.IO) {
@@ -346,14 +383,40 @@ class RemoteClient(private val source: RemoteSource, password: String? = null) {
         val response = try {
             client.newCall(r).execute()
         } catch (e: IOException) {
+            val sslKind = PinnedTls.classifySslFailure(e)
+            if (sslKind != null) {
+                val hostPort = PinnedTls.canonicalHostPort(source.url) ?: source.host
+                val info = observer.observedLeaf?.let { PinnedTls.certInfo(it, hostPort, sslKind) }
+                val msg = when (sslKind) {
+                    CertFailureKind.EXPIRED -> t("服务器证书已过期")
+                    CertFailureKind.NOT_YET_VALID -> t("服务器证书尚未生效")
+                    CertFailureKind.HOSTNAME_MISMATCH -> t("服务器证书与地址 %@ 不匹配", source.host)
+                    CertFailureKind.UNTRUSTED -> if (source.pinnedCert != null) {
+                        t("服务器证书与之前信任的指纹不一致")
+                    } else {
+                        t("服务器证书不受系统信任")
+                    }
+                }
+                throw RemoteTlsError(msg, info)
+            }
             throw RemoteError(t("无法连接 %@，请检查地址是否正确以及设备是否在同一网络", source.host))
         }
         if (response.isSuccessful) return response
+        val code = response.code
+        val detail = PinnedTls.extractServerDetail(
+            runCatching { response.body?.string() }.getOrNull(),
+            response.header("Content-Type"),
+        )
         response.close()
-        throw RemoteError(when (response.code) {
+        throw RemoteError(when (code) {
             401, 403 -> t("连上了，但用户名或密码不对")
             404 -> if (source.kind == RemoteSource.Kind.OPDS) t("连上了，但这个地址上没有书库。OPDS 地址一般以 /opds 结尾") else t("连上了，但没有这个文件夹")
-            else -> t("书库回了一个错误（%lld），过一会儿再试", response.code)
+            405 -> if (source.kind == RemoteSource.Kind.WEBDAV) {
+                t("这个地址不是 WebDAV 入口（HTTP 405）。请确认路径包含 /dav/（OpenList / AList 需填到具体网盘目录）")
+            } else {
+                t("书库回了一个错误（%lld），过一会儿再试", code)
+            }
+            else -> if (!detail.isNullOrBlank()) t("书库回了一个错误（%lld）：%@", code, detail) else t("书库回了一个错误（%lld），过一会儿再试", code)
         })
     }
 

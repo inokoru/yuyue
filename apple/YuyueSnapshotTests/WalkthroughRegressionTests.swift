@@ -410,7 +410,7 @@ struct WalkthroughRegressionTests {
     }
 
     #if os(macOS)
-    @Test @MainActor func `macOS translate popover exposes contextual header and semantic options`() {
+    @Test @MainActor func `macOS translate popover exposes contextual header and semantic options`() throws {
         #expect(MacReaderTranslatePopover.headerTitle(bookLanguage: "zh-Hans", uiChinese: true) == String(localized: "文言 / 古文译白话"))
         #expect(MacReaderTranslatePopover.headerTitle(bookLanguage: nil, uiChinese: true) == String(localized: "文言 / 古文译白话"))
         #expect(MacReaderTranslatePopover.headerTitle(bookLanguage: "und", uiChinese: true) == String(localized: "文言 / 古文译白话"))
@@ -422,6 +422,84 @@ struct WalkthroughRegressionTests {
         let opts = MacReaderTranslatePopover.options
         #expect(opts.map(\.mode) == [.off, .bilingual, .only])
         #expect(opts.map(\.icon) == ["text.alignleft", "translate", "text.quote"])
+
+        // Inline floating card positioning: centered under toolbar trigger, trailing under shelf split pill, and clamped near edges.
+        let centered = YYInlineMenuGeometry.cardOrigin(
+            triggerRect: CGRect(x: 860, y: 16, width: 34, height: 26),
+            cardWidth: 212,
+            containerSize: CGSize(width: 1040, height: 720),
+            alignment: .centered,
+            gap: 9,
+            edgeMargin: 12,
+            fallbackOrigin: CGPoint(x: 700, y: 52)
+        )
+        #expect(centered == CGPoint(x: 771, y: 51))
+
+        let trailing = YYInlineMenuGeometry.cardOrigin(
+            triggerRect: CGRect(x: 786, y: 20, width: 86, height: 28),
+            cardWidth: 304,
+            containerSize: CGSize(width: 900, height: 680),
+            alignment: .trailing,
+            gap: 6,
+            edgeMargin: 12,
+            fallbackOrigin: CGPoint(x: 568, y: 54)
+        )
+        #expect(trailing == CGPoint(x: 568, y: 54))
+
+        let clampedRight = YYInlineMenuGeometry.cardOrigin(
+            triggerRect: CGRect(x: 980, y: 16, width: 34, height: 26),
+            cardWidth: 212,
+            containerSize: CGSize(width: 1040, height: 720),
+            alignment: .centered,
+            gap: 9,
+            edgeMargin: 12,
+            fallbackOrigin: CGPoint(x: 700, y: 52)
+        )
+        #expect(clampedRight == CGPoint(x: 816, y: 51))
+
+        let fallback = YYInlineMenuGeometry.cardOrigin(
+            triggerRect: .zero,
+            cardWidth: 212,
+            containerSize: CGSize(width: 1040, height: 720),
+            alignment: .centered,
+            gap: 9,
+            edgeMargin: 12,
+            fallbackOrigin: CGPoint(x: 700, y: 52)
+        )
+        #expect(fallback == CGPoint(x: 700, y: 52))
+
+        // Render the arrowless inline card in light and dark mode to verify layout.
+        let previewDir = ProcessInfo.processInfo.environment["YY_INLINE_MENU_PREVIEW_DIR"].map {
+            URL(filePath: $0, directoryHint: .isDirectory)
+        }
+        if let previewDir {
+            try FileManager.default.createDirectory(at: previewDir, withIntermediateDirectories: true)
+        }
+        for (name, dark) in [("translate-light", false), ("translate-dark", true)] {
+            let canvasSize = NSSize(width: 272, height: 210)
+            let view = ZStack {
+                YYColor.bg
+                MacReaderTranslateMenuContent(
+                    header: String(localized: "文言 / 古文译白话"),
+                    selectedMode: .off,
+                    onSelect: { _ in }
+                )
+            }
+            .frame(width: canvasSize.width, height: canvasSize.height)
+            .environment(\.colorScheme, dark ? .dark : .light)
+            .transaction { $0.disablesAnimations = true }
+            let hosting = NSHostingView(rootView: view)
+            hosting.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            hosting.frame = NSRect(origin: .zero, size: canvasSize)
+            hosting.layoutSubtreeIfNeeded()
+            let rep = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            let png = try #require(rep.representation(using: .png, properties: [:]))
+            #expect(png.count > 1000)
+            if let previewDir {
+                try png.write(to: previewDir.appending(path: "\(name).png"))
+            }
+        }
     }
     #endif
 
@@ -578,6 +656,12 @@ struct WalkthroughRegressionTests {
 
         FontShelf.shared.apply("local:Yuanti SC", to: &s)
         #expect(s.script()["font"] as? String == "\"Yuanti SC\", var(--yy-sans)")
+
+        FontShelf.shared.apply("publisher", to: &s)
+        #expect(s.font == .publisher)
+        #expect(s.fontFace == nil)
+        #expect(FontShelf.id(of: s) == "publisher")
+        #expect(s.script()["font"] as? String == "publisher")
     }
 
     @Test func `remote library hasEntry clears after deletion and restores on undo`() {
@@ -1130,6 +1214,45 @@ struct WalkthroughRegressionTests {
     }
 
     #if os(macOS)
+    @Test func macOSBottomCapsuleAutoHideAndPinLock() {
+        // Default: hidden while mouse is away
+        #expect(MacReaderCapsulePrefs.shouldHide(
+            pinned: false, peeking: false, listenPopoverOpen: false,
+            listenOnly: false, capsuleModeActive: false, hasAlert: false, stepGuideOpen: false
+        ))
+        // Summoned when hovering the bottom edge
+        #expect(!MacReaderCapsulePrefs.shouldHide(
+            pinned: false, peeking: true, listenPopoverOpen: false,
+            listenOnly: false, capsuleModeActive: false, hasAlert: false, stepGuideOpen: false
+        ))
+        // Locked/pinned stays visible even when mouse leaves
+        #expect(!MacReaderCapsulePrefs.shouldHide(
+            pinned: true, peeking: false, listenPopoverOpen: false,
+            listenOnly: false, capsuleModeActive: false, hasAlert: false, stepGuideOpen: false
+        ))
+        // Open Listen popover, listen-only mode, morph strip, alert, or step guide keeps capsule open
+        #expect(!MacReaderCapsulePrefs.shouldHide(
+            pinned: false, peeking: false, listenPopoverOpen: true,
+            listenOnly: false, capsuleModeActive: false, hasAlert: false, stepGuideOpen: false
+        ))
+        #expect(!MacReaderCapsulePrefs.shouldHide(
+            pinned: false, peeking: false, listenPopoverOpen: false,
+            listenOnly: true, capsuleModeActive: false, hasAlert: false, stepGuideOpen: false
+        ))
+        #expect(!MacReaderCapsulePrefs.shouldHide(
+            pinned: false, peeking: false, listenPopoverOpen: false,
+            listenOnly: false, capsuleModeActive: true, hasAlert: false, stepGuideOpen: false
+        ))
+        #expect(!MacReaderCapsulePrefs.shouldHide(
+            pinned: false, peeking: false, listenPopoverOpen: false,
+            listenOnly: false, capsuleModeActive: false, hasAlert: true, stepGuideOpen: false
+        ))
+        #expect(!MacReaderCapsulePrefs.shouldHide(
+            pinned: false, peeking: false, listenPopoverOpen: false,
+            listenOnly: false, capsuleModeActive: false, hasAlert: false, stepGuideOpen: true
+        ))
+    }
+
     @Test func `Beneath lookup card stays inside viewport and respects bottom insets`() {
         let viewport = CGSize(width: 900, height: 680)
         let card = CGSize(width: 330, height: 180)
@@ -1555,6 +1678,46 @@ struct WalkthroughRegressionTests {
         window.close()
     }
     #endif
+    @Test func `color rule multi-keyword terms and regex quick symbol cursor placement`() {
+        #expect(
+            ColorRule.parseKeywordTerms(" 林黛玉 \n\n贾宝玉\n林黛玉\nMr. Darcy\n")
+                == ["林黛玉", "贾宝玉", "Mr. Darcy"]
+        )
+        #expect(
+            ColorRule.splitPastedKeywordTerms("林黛玉|黛玉、宝玉，贾宝玉\n宝玉")
+                == ["林黛玉", "黛玉", "宝玉", "贾宝玉"]
+        )
+
+        var expr = "第回"
+        let mid = expr.index(after: expr.startIndex)
+        let groupSym = QuickRegexSymbol(insert: "()", label: "捕获组", cursorOffset: -1)
+        let caret = QuickRegexSymbol.apply(groupSym, into: &expr, replacing: mid ..< mid)
+        #expect(expr == "第()回")
+        #expect(expr[caret] == ")")
+
+        let pipeSym = QuickRegexSymbol(insert: "|", label: "或", cursorOffset: 0)
+        let pipeCaret = QuickRegexSymbol.apply(pipeSym, into: &expr, replacing: caret ..< caret)
+        #expect(expr == "第(|)回")
+        #expect(expr[pipeCaret] == ")")
+
+        let rule = ColorRule(
+            id: "",
+            book: nil,
+            name: "",
+            kind: .keyword,
+            pattern: "林黛玉\n黛玉\n宝玉\n贾宝玉",
+            close: "",
+            includeDelimiters: true,
+            color: "pine",
+            darkColor: nil,
+            style: .tint,
+            enabled: true,
+            order: 0
+        )
+        #expect(rule.keywordTerms.count == 4)
+        #expect(rule.badgeGlyph == "林黛")
+        #expect(rule.patternSummary == "林黛玉、黛玉、宝玉 +1")
+    }
 }
 
 private struct StubPreviewVoice: Voice {

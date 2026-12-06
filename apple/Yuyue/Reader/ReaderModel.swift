@@ -151,6 +151,19 @@ final class ReaderModel {
         playerTucked = false
         chromeShown = true
     }
+
+    /// Opens the in-sheet quick coloring flow for a freshly selected passage.
+    func openQuickColor(for rawText: String) {
+        dismissCards()
+        chromeShown = false
+        quickColorSelection = QuickColorSelection(text: rawText)
+    }
+
+    /// Opens the full 着色规则 sheet, optionally pre-opening the editor with `draft`.
+    func openColorRules(prefill draft: ColorRule? = nil) {
+        pendingColorRuleDraft = draft
+        colorRulesShown = true
+    }
     var tocShown = false
     /// Initial tab when opening TOC sheet: 0 = 目录, 1 = 书签, 2 = 笔记.
     var tocInitialTab = 0
@@ -159,6 +172,14 @@ final class ReaderModel {
     var rulesShown = false
     /// 着色规则, from 更多.
     var colorRulesShown = false
+    /// 选词快速着色（原生弹层内配色），传入当前划选词句。
+    struct QuickColorSelection: Identifiable, Equatable {
+        let id = UUID()
+        let text: String
+    }
+    var quickColorSelection: QuickColorSelection?
+    /// 从选词着色弹层点「更多设置」时，带草稿直达完整着色规则编辑页。
+    var pendingColorRuleDraft: ColorRule?
     /// 朗读高亮独立设置卡, from 更多.
     var readHighlightShown = false
     /// 替换规则 was opened from 排版, so its ‹ goes back there. From the menu it has no ‹.
@@ -219,7 +240,10 @@ final class ReaderModel {
     /// 脚注: a note marker tapped, its note in a card over the page.
     var openNote: OpenNote?
     /// 书内搜索.
-    var searchShown = false {
+    var searchShown = false
+    /// Progress jump card (`⌘⌥G`, titlebar click, or TOC percentage tap).
+    var progressJumpShown = false
+    var progressJumpEditing = false {
         didSet { syncBottomClearance() }
     }
     /// Bumped when the open search field should take the keyboard again.
@@ -970,6 +994,42 @@ final class ReaderModel {
         turnsSinceJump = 0
         guard returnTo == nil, opened, let here = pager.position else { return }
         returnTo = (here, bookPage)
+    }
+
+    /// Opens the 3-row progress jump card (optionally focused directly in numeric edit mode).
+    func openProgressJump(editing: Bool = false) {
+        if searchShown { endSearch() }
+        progressJumpEditing = editing
+        progressJumpShown = true
+    }
+
+    /// Seeks cleanly to a 0–1 whole-book fraction, recording `returnTo` before leaving.
+    func seek(toFraction rawFraction: Double) {
+        guard let detail else { return }
+        let spans = detail.sections.enumerated().map { i, s in
+            ReaderProgressNav.SectionSpan(
+                index: UInt32(i),
+                units: s.units,
+                sentences: s.sentences,
+                isCounted: s.linear && s.kind == .text
+            )
+        }
+        guard let target = ReaderProgressNav.resolvePosition(fraction: rawFraction, sections: spans) else { return }
+        leaving()
+        turnedByHand()
+        turnsSinceJump = 0
+        pinnedTocChapterID = nil
+        pendingPinnedTocID = nil
+        pinnedTocOrigin = nil
+        #if os(iOS)
+        if chromeShown { chromeShown = false }
+        #endif
+        pager.show(section: target.section, target: .sentence(target.sentence, align: .third), animated: false)
+    }
+
+    /// Dismisses the saved return anchor without jumping back.
+    func dismissReturn() {
+        returnTo = nil
     }
 
     /// 回到第 N 页.
@@ -1759,7 +1819,7 @@ extension ReaderSettings {
             case .serif?: "serif"
             case .kai?: "kaiti"
             case .wenKai?: "wenkai"
-            case nil: "p-font"
+            case .publisher?, nil: "p-font"
             }
             return "\(family), var(--yy-\(fallback))"
         }
@@ -1795,6 +1855,7 @@ extension ReaderFont {
         case .serif: "serif"
         case .kai: "kai"
         case .wenKai: "wenkai"
+        case .publisher: "publisher"
         }
     }
 }

@@ -121,7 +121,7 @@ object DramaWork {
     /** The model 书伴 uses, when it can do this. */
     val config: CompanionConfig? get() = CompanionConfig.current?.takeIf { it.isReady }
 
-    /** Clips are being made (广播剧): the core may hand out voice work too. */
+    /** Clips are being made (声剧): the core may hand out voice work too. */
     var synthesizing = false
 
     /** The play being made is cast with cloud voices: a clip made again comes out different, so

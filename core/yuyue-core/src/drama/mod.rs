@@ -1,4 +1,4 @@
-//! 广播剧: a novel read as a radio play — who says each line, a voice for each of them, how each
+//! 声剧: a novel read as a radio play — who says each line, a voice for each of them, how each
 //! line is played, and the room it's played in.
 //!
 //! The core never goes online and never runs a model. It cuts the text, asks (as tasks the app

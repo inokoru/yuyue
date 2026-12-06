@@ -676,7 +676,7 @@ struct PodcastDrawerContentView: View {
                 Text("还没有原声书摘")
                     .font(YYUI.serif(14.5, .medium))
                     .foregroundStyle(YYColor.t1)
-                Text("收听时点「划线」或按 H，即可截取当前句子的原声片段永久留存，整集音频清理后也不丢失。")
+                Text("逐句模式下按 H，即可截取当前句子的原声片段永久留存，整集音频清理后也不丢失。")
                     .font(.yy(size: 12))
                     .foregroundStyle(YYColor.t3)
                     .lineSpacing(4)

@@ -317,7 +317,10 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         if (select)
             ActivateTab(content);
         else
+        {
+            content.OnTabDeactivated();
             RebuildTabStrip();
+        }
     }
 
     public bool SelectTab(ITabContent content)
@@ -968,6 +971,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
 
     public void ShowSettings(string page = "general")
     {
+        try { Activate(); } catch { }
         var existing = _tabs.FirstOrDefault(t => t.TabKind == "settings");
         if (existing is Yuyue.UI.Settings.SettingsView sv)
         {

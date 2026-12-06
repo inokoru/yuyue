@@ -95,14 +95,26 @@ body {
   overflow-anchor: none;
 }
 html:not([data-yy-raw]) body {
-  font-family: var(--yy-font-eff) !important;
   font-size: var(--yy-base) !important;
   line-height: var(--yy-lh-eff) !important;
 }
+html:not([data-yy-raw]):not([data-yy-font="publisher"]) body {
+  font-family: var(--yy-font-eff) !important;
+}
 html:not([data-yy-raw]) body:lang(en) {
-  font-family: var(--yy-font-en, var(--yy-lt-font)) !important;
   font-size: var(--yy-base-en) !important;
   line-height: var(--yy-lh, var(--yy-lt-lh)) !important;
+}
+html:not([data-yy-raw]):not([data-yy-font="publisher"]) body:lang(en) {
+  font-family: var(--yy-font-en, var(--yy-lt-font)) !important;
+}
+/* Zero-specificity fallback in publisher-font mode so books without any stylesheet font
+   still render in the paper's default face while any publisher font rule wins cleanly. */
+:where(html:not([data-yy-raw])[data-yy-font="publisher"]) {
+  font-family: var(--yy-p-font);
+}
+:where(html:not([data-yy-raw])[data-yy-font="publisher"]:lang(en)) {
+  font-family: var(--yy-lt-font);
 }
 #yy-content { display: block; margin: 0 !important; padding: 0 !important; border: 0 !important; }
 
@@ -326,7 +338,7 @@ html[data-yy-kind="image"][data-yy-mode="paginated"] body { -webkit-column-count
    yy-l  letter spacing              yy-c  text colour                                   */
 #yy-content .yy-b { font-size: var(--yy-base) !important; line-height: var(--yy-lh-eff) !important; }
 #yy-content .yy-r { font-size: calc(var(--yy-base) * var(--yy-fr, 1)) !important; line-height: var(--yy-lh-eff) !important; }
-html:not([data-yy-raw]) body #yy-content .yy-f,
+html:not([data-yy-raw]):not([data-yy-font="publisher"]) body #yy-content .yy-f,
 html:not([data-yy-raw])[data-yy-font="1"] body #yy-content .yy-f-pub { font-family: var(--yy-font-eff) !important; }
 html:not([data-yy-raw])[data-yy-fw="1"] body,
 html:not([data-yy-raw])[data-yy-fw="1"] body #yy-content .yy-w { font-weight: var(--yy-fw) !important; }
@@ -352,7 +364,7 @@ html[data-yy-bubbles] #yy-content .yy-li { display: none !important; }
 /* English (.r-text.en): Georgia, ragged right, no tracking, taller lines. */
 #yy-content .yy-b:lang(en) { font-size: var(--yy-base-en) !important; line-height: var(--yy-lh, var(--yy-lt-lh)) !important; }
 #yy-content .yy-r:lang(en) { font-size: calc(var(--yy-base-en) * var(--yy-fr, 1)) !important; line-height: var(--yy-lh, var(--yy-lt-lh)) !important; }
-html:not([data-yy-raw]) body #yy-content .yy-f:lang(en),
+html:not([data-yy-raw]):not([data-yy-font="publisher"]) body #yy-content .yy-f:lang(en),
 html:not([data-yy-raw])[data-yy-font="1"] body #yy-content .yy-f-pub:lang(en) { font-family: var(--yy-font-en, var(--yy-lt-font)) !important; }
 #yy-content .yy-j:lang(en) { text-align: var(--yy-al-en) !important; }
 #yy-content .yy-l:lang(en) { letter-spacing: var(--yy-lt-ls) !important; }
@@ -364,7 +376,6 @@ html:not([data-yy-raw])[data-yy-font="1"] body #yy-content .yy-f-pub:lang(en) { 
 
 /* Section title (.r-title / .r-rule). */
 html:not([data-yy-raw]) body #yy-content .yy-t {
-  font-family: var(--yy-font, var(--yy-p-title-font)) !important;
   font-size: calc(var(--yy-fs) * var(--yy-p-title-size)) !important;
   font-weight: var(--yy-p-title-weight) !important;
   font-style: normal !important;
@@ -380,8 +391,9 @@ html:not([data-yy-raw]) body #yy-content .yy-t {
   -webkit-column-break-after: avoid;
   break-after: avoid;
 }
-html:not([data-yy-raw]) body #yy-content .yy-t:lang(en) { font-family: var(--yy-font-en, var(--yy-p-title-font-en)) !important; }
-html:not([data-yy-raw]) body #yy-content .yy-t *:not(rt):not(rp):not(.yy-noteref) { font-family: inherit !important; }
+html:not([data-yy-raw]):not([data-yy-font="publisher"]) body #yy-content .yy-t { font-family: var(--yy-font, var(--yy-p-title-font)) !important; }
+html:not([data-yy-raw]):not([data-yy-font="publisher"]) body #yy-content .yy-t:lang(en) { font-family: var(--yy-font-en, var(--yy-p-title-font-en)) !important; }
+html:not([data-yy-raw]):not([data-yy-font="publisher"]) body #yy-content .yy-t *:not(rt):not(rp):not(.yy-noteref) { font-family: inherit !important; }
 #yy-content .yy-t.yy-t-m { margin-bottom: 0 !important; }
 #yy-content .yy-t:not(.yy-a) { text-align: start !important; }
 #yy-content .yy-t::after {
@@ -472,7 +484,6 @@ html:not([data-yy-raw]) body #yy-content .yy-t *:not(rt):not(rp):not(.yy-noteref
    its reference is tapped; in the flow they sit at the end of the section, set small and quiet. */
 #yy-content .yy-footnote {
   display: block !important;
-  font-family: var(--yy-font-eff) !important;
   font-size: calc(var(--yy-base) * .8) !important;
   line-height: 1.8 !important;
   color: var(--yy-p-ink-2) !important;
@@ -482,9 +493,12 @@ html:not([data-yy-raw]) body #yy-content .yy-t *:not(rt):not(rp):not(.yy-noteref
   border: 0 !important;
   border-top: .5px solid var(--yy-p-line) !important;
 }
-#yy-content .yy-footnote:lang(en) { font-family: var(--yy-font-en, var(--yy-lt-font)) !important; font-size: calc(var(--yy-base-en) * .8) !important; }
+html:not([data-yy-raw]):not([data-yy-font="publisher"]) #yy-content .yy-footnote { font-family: var(--yy-font-eff) !important; }
+#yy-content .yy-footnote:lang(en) { font-size: calc(var(--yy-base-en) * .8) !important; }
+html:not([data-yy-raw]):not([data-yy-font="publisher"]) #yy-content .yy-footnote:lang(en) { font-family: var(--yy-font-en, var(--yy-lt-font)) !important; }
 #yy-content .yy-footnote + .yy-footnote { margin-top: calc(var(--yy-fs) * .4) !important; padding-top: 0 !important; border-top: 0 !important; }
-#yy-content .yy-footnote *:not(code):not(pre):not(rt) { font-family: inherit !important; font-size: inherit !important; line-height: inherit !important; color: inherit !important; text-indent: 0 !important; }
+#yy-content .yy-footnote *:not(code):not(pre):not(rt) { font-size: inherit !important; line-height: inherit !important; color: inherit !important; text-indent: 0 !important; }
+html:not([data-yy-raw]):not([data-yy-font="publisher"]) #yy-content .yy-footnote *:not(code):not(pre):not(rt) { font-family: inherit !important; }
 #yy-content .yy-footnote p { margin: 0 !important; }
 
 /* Dark papers: publisher colours and backgrounds would be unreadable, so text inherits. */
@@ -1209,7 +1223,6 @@ html:not([data-yy-raw]) body #yy-content .yy-bq-nm * { font-family: inherit !imp
 #yy-content .yy-bq-nm ~ .yy-bq-av,
 #yy-content .yy-bq-nm ~ .yy-bq-bx { grid-row: 2; }
 #yy-content .yy-bq-bu {
-  font-family: var(--yy-font-eff) !important;
   padding: .46em .86em;
   border-radius: .24em .96em .96em .96em;
   background: color-mix(in srgb, var(--yy-c) 12%, transparent);
@@ -1218,7 +1231,8 @@ html:not([data-yy-raw]) body #yy-content .yy-bq-nm * { font-family: inherit !imp
   text-align: left;
   transition: background-color .2s ease, box-shadow .2s ease;
 }
-#yy-content .yy-bq-bu:lang(en) { font-family: var(--yy-font-en, var(--yy-lt-font)) !important; }
+html:not([data-yy-font="publisher"]) #yy-content .yy-bq-bu { font-family: var(--yy-font-eff) !important; }
+html:not([data-yy-font="publisher"]) #yy-content .yy-bq-bu:lang(en) { font-family: var(--yy-font-en, var(--yy-lt-font)) !important; }
 #yy-content .yy-bq-r .yy-bq-bu { border-radius: .96em .24em .96em .96em; }
 /* Visually fold redundant outer quote marks & tag colons inside bubbles while keeping DOM text exact. */
 #yy-content .yy-bq .yy-bq-q {

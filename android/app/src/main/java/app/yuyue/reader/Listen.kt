@@ -1,5 +1,6 @@
 package app.yuyue.reader
 
+import app.yuyue.design.BookVolumeControl
 import app.yuyue.design.YYSlider
 import app.yuyue.design.YYSheetDragHandle
 import app.yuyue.design.RateMenu
@@ -91,6 +92,13 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
                 Text(notice, fontSize = 11.sp, color = YY.c.warn, modifier = Modifier.padding(horizontal = 4.dp))
             }
             Speed(model, player)
+            BookVolumeControl(
+                followSystem = player.followSystemVolume,
+                volume = player.bookVolume,
+                onFollowSystemChange = { player.changeFollowSystemVolume(it) },
+                onVolumeChange = { player.changeBookVolume(it) },
+                onToggleMute = { player.toggleMute() },
+            )
             ReadHighlightListenRow(model) { page = ListenPage.Highlight }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val stepModifier = if (model.hasDialogue || player.spot != null) Modifier.weight(1f) else Modifier.fillMaxWidth()
@@ -102,7 +110,7 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
                     stepModifier,
                 ) { player.stepMode = !player.stepMode }
                 if (model.hasDialogue) {
-                    // 分角色 / 广播剧: 人物声音.
+                    // 分角色 / 声剧: 人物声音.
                     var own by remember { mutableStateOf(0) }
                     var dramaOn by remember { mutableStateOf(false) }
                     LaunchedEffect(model.castShown) {
@@ -110,7 +118,7 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
                         dramaOn = model.library.dramaSynth.isDramaActive(model.bookID)
                     }
                     val detail = when {
-                        dramaOn -> t("广播剧开")
+                        dramaOn -> t("声剧开")
                         own == 0 -> t("全部跟随旁白")
                         else -> t("%lld 人单独设", own)
                     }

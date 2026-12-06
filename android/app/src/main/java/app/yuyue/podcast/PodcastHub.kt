@@ -62,7 +62,6 @@ import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import app.yuyue.L10n
-import app.yuyue.MainActivity
 import app.yuyue.companion.Companion
 import app.yuyue.companion.CompanionConfig
 import app.yuyue.design.Icons
@@ -107,11 +106,17 @@ import uniffi.yuyue_core.PodcastIssue
 import uniffi.yuyue_core.PodcastPlacement
 import uniffi.yuyue_core.PodcastSourceKind
 import uniffi.yuyue_core.PodcastTrack
+import uniffi.yuyue_core.SentencePlayState
+import uniffi.yuyue_core.StepControlAction
+import uniffi.yuyue_core.StepControlInput
+import uniffi.yuyue_core.StepEndOutcome
 import uniffi.yuyue_core.StudioKind
 import uniffi.yuyue_core.parseEpisodeWebpage
 import uniffi.yuyue_core.parsePodcastOpml
 import uniffi.yuyue_core.parsePodcastRss
-import uniffi.yuyue_core.parsePodcastTranscript
+import uniffi.yuyue_core.playbackAfterSentenceEnd
+import uniffi.yuyue_core.playbackControlAction
+import uniffi.yuyue_core.podcastSentencesFromWords
 import uniffi.yuyue_core.resolveClipWindow
 import java.io.File
 import java.net.URLEncoder
@@ -374,8 +379,19 @@ class PodcastHub(
         private set
     var duration by mutableDoubleStateOf(0.0)
         private set
-    var rate by mutableFloatStateOf(Prefs.float(PREF_RATE, 1f).coerceIn(0.6f, 2.2f))
+    var rate by mutableFloatStateOf(Prefs.float(PREF_RATE, 1f).coerceIn(0.75f, 3.0f))
         private set
+
+    /// Unified sentence-step mode matching Book Reader (`逐句模式 · 每句停下`), persisted across launches.
+    var stepMode by mutableStateOf(Prefs.bool(PREF_STEP_MODE, false))
+        private set
+    var sentencePlayState by mutableStateOf(SentencePlayState.STOPPED)
+        private set
+    var followSentenceID by mutableStateOf<String?>(null)
+        private set
+
+    val pausedAtSentenceEnd: Boolean
+        get() = sentencePlayState == SentencePlayState.PAUSED_AT_END
 
     var isDucked by mutableStateOf(false)
         private set
@@ -401,6 +417,10 @@ class PodcastHub(
         private set
     var addError by mutableStateOf<String?>(null)
     var isTranscribingIssueID by mutableStateOf<String?>(null)
+        private set
+    var transcribeStatus by mutableStateOf<String?>(null)
+        private set
+    var fetchingTranscriptIssueID by mutableStateOf<String?>(null)
         private set
     var lastNotice by mutableStateOf<String?>(null)
 
@@ -428,6 +448,7 @@ class PodcastHub(
     private var exo: ExoPlayer? = null
     private var pollJob: Job? = null
     private var spokenJob: Job? = null
+    private var transcribeJob: Job? = null
     private var spokenTrack: AudioTrack? = null
     private var replyJob: Job? = null
     private var replyTrack: AudioTrack? = null
@@ -640,10 +661,127 @@ class PodcastHub(
 
     fun togglePlay() {
         val cur = activeIssue ?: return
+        if (stepMode) {
+            handleStepControl(StepControlInput.PLAY_PAUSE, cur)
+            return
+        }
         if (isPlaying) {
             pause()
         } else {
             start(cur, from = if (activeIssueID == cur.id) currentTime else cur.positionSec)
+        }
+    }
+
+    fun setStepMode(on: Boolean, issueID: String? = activeIssueID) {
+        stepMode = on
+        Prefs.set(PREF_STEP_MODE, on)
+        if (on) {
+            followSentenceID = issueID?.let { activeSentence(it)?.id }
+        } else {
+            followSentenceID = null
+            if (sentencePlayState == SentencePlayState.PAUSED_AT_END) {
+                sentencePlayState = SentencePlayState.PAUSED_MID
+            }
+        }
+    }
+
+    /// Unified sentence-level control matching Book Reader (`Player.kt`) via core `playbackControlAction`.
+    fun handleStepControl(input: StepControlInput, issue: PodcastIssue) {
+        val curState = if (activeIssueID == issue.id) sentencePlayState else SentencePlayState.STOPPED
+        if (curState == SentencePlayState.STOPPED && stepMode) {
+            when (input) {
+                StepControlInput.NEXT -> {
+                    stepSentence(1, issue, play = true)
+                    return
+                }
+                StepControlInput.PREVIOUS, StepControlInput.MEDIA_PREVIOUS -> {
+                    stepSentence(-1, issue, play = true)
+                    return
+                }
+                else -> Unit
+            }
+        }
+        when (playbackControlAction(curState, stepMode, input, false)) {
+            StepControlAction.NO_OP, StepControlAction.MARK_HEARD -> Unit
+            StepControlAction.PAUSE_MID -> pause()
+            StepControlAction.RESUME_MID -> {
+                start(issue, from = if (activeIssueID == issue.id) currentTime else issue.positionSec)
+            }
+            StepControlAction.START_FROM_SCREEN -> {
+                val sent = activeSentence(issue.id)
+                if (sent != null) jumpToSentence(issue, sent, sent.t0)
+                else start(issue, from = issue.positionSec)
+            }
+            StepControlAction.REPLAY_CURRENT -> replayCurrentSentence(issue)
+            StepControlAction.FINISH_CURRENT -> finishCurrentSentence(issue)
+            StepControlAction.NEXT_AND_PLAY -> stepSentence(1, issue, play = true)
+            StepControlAction.NEXT_STAY_PAUSED -> stepSentence(1, issue, play = false)
+            StepControlAction.PREVIOUS_AND_PLAY -> stepSentence(-1, issue, play = true)
+            StepControlAction.PREVIOUS_STAY_PAUSED -> stepSentence(-1, issue, play = false)
+        }
+    }
+
+    fun finishCurrentSentence(issue: PodcastIssue) {
+        val sent = activeSentence(issue.id)
+        if (sent == null) {
+            pause()
+            return
+        }
+        activeIssueID = issue.id
+        activeSentenceID = sent.id
+        followSentenceID = if (stepMode) sent.id else null
+        currentTime = sent.t1
+        pause(asEndOfSentence = true)
+        exo?.seekTo((sent.t1 * 1000.0).roundToLong())
+    }
+
+    fun jumpToSentence(issue: PodcastIssue, sentence: MagazineSentence, atSec: Double = sentence.t0) {
+        val clamped = atSec.coerceIn(sentence.t0, max(sentence.t0, sentence.t1))
+        followSentenceID = if (stepMode) sentence.id else null
+        activeSentenceID = sentence.id
+        if (activeIssueID != issue.id || !isPlaying) {
+            start(issue, from = clamped)
+            activeSentenceID = sentence.id
+            if (stepMode) {
+                followSentenceID = sentence.id
+            }
+        } else {
+            seek(clamped)
+            activeSentenceID = sentence.id
+            if (stepMode) {
+                followSentenceID = sentence.id
+            }
+        }
+    }
+
+    fun replayCurrentSentence(issue: PodcastIssue) {
+        val sent = activeSentence(issue.id)
+        if (sent != null) {
+            jumpToSentence(issue, sent, sent.t0)
+        } else {
+            start(issue, from = max(0.0, currentTime - 5.0))
+        }
+    }
+
+    fun stepSentence(delta: Int, issue: PodcastIssue, play: Boolean = true) {
+        val spoken = sentences(issue.id).filter { it.skipReason == null }
+        if (spoken.isEmpty()) {
+            skip(delta * 10.0)
+            return
+        }
+        val curId = (if (activeIssueID == issue.id) (followSentenceID ?: activeSentenceID) else null)
+            ?: activeSentence(issue.id)?.id
+        val curIdx = curId?.let { id -> spoken.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: 0
+        val nextIdx = (curIdx + delta).coerceIn(0, spoken.lastIndex)
+        val target = spoken[nextIdx]
+        if (play) {
+            jumpToSentence(issue, target, target.t0)
+        } else {
+            activeIssueID = issue.id
+            activeSentenceID = target.id
+            followSentenceID = if (stepMode) target.id else null
+            seek(target.t0)
+            sentencePlayState = SentencePlayState.PAUSED_MID
         }
     }
 
@@ -666,6 +804,9 @@ class PodcastHub(
         val safeStart = if (estDur > 4.0 && from >= estDur - 1.5) 0.0 else max(0.0, from)
         currentTime = safeStart
         updateActiveSentence()
+        if (stepMode) {
+            followSentenceID = activeSentenceID
+        }
 
         if (issue.placement == PodcastPlacement.NEWSSTAND) {
             runCatching { core.podcastSetPlacement(issue.id, PodcastPlacement.DESK) }
@@ -680,6 +821,7 @@ class PodcastHub(
             startExo(issue, safeStart)
         }
         if (isPlaying) {
+            sentencePlayState = SentencePlayState.PLAYING
             app.yuyue.analytics.AirTraffic.trackAudioFeatureUsed("podcast_play")
         }
         sessionPlayer.refresh()
@@ -704,7 +846,13 @@ class PodcastHub(
                     override fun onIsPlayingChanged(playing: Boolean) {
                         if (activeIssue?.let { !usesSpokenEngine(it) } == true) {
                             isPlaying = playing
-                            if (playing) startPolling() else {
+                            if (playing) {
+                                sentencePlayState = SentencePlayState.PLAYING
+                                startPolling()
+                            } else {
+                                if (sentencePlayState == SentencePlayState.PLAYING) {
+                                    sentencePlayState = SentencePlayState.PAUSED_MID
+                                }
                                 pollJob?.cancel()
                                 saveCurrentProgress(force = true)
                             }
@@ -717,6 +865,7 @@ class PodcastHub(
                             duration = player.duration / 1000.0
                         } else if (playbackState == Media3Player.STATE_ENDED) {
                             isPlaying = false
+                            sentencePlayState = SentencePlayState.STOPPED
                             pollJob?.cancel()
                             currentTime = duration
                             saveCurrentProgress(force = true)
@@ -763,12 +912,35 @@ class PodcastHub(
             while (isActive) {
                 val p = exo
                 if (p != null && p.isPlaying) {
-                    currentTime = p.currentPosition / 1000.0
+                    val pos = p.currentPosition / 1000.0
                     if (p.duration > 0) duration = p.duration / 1000.0
+                    val id = activeIssueID
+                    if (stepMode && id != null) {
+                        val spoken = transcriptCache[id]?.filter { it.skipReason == null }.orEmpty()
+                        val target = followSentenceID?.let { fid -> spoken.firstOrNull { it.id == fid } }
+                            ?: spoken.firstOrNull { currentTime >= it.t0 && currentTime <= it.t1 }
+                            ?: spoken.firstOrNull { pos >= it.t0 && pos <= it.t1 }
+                        if (target != null && target.t1 > target.t0 + 0.15) {
+                            if (followSentenceID == null) followSentenceID = target.id
+                            if (pos >= target.t1 - 0.05) {
+                                when (playbackAfterSentenceEnd(stepMode, false, false, false)) {
+                                    StepEndOutcome.PAUSE_AT_DONE, StepEndOutcome.SLEEP_AT_DONE,
+                                    StepEndOutcome.SLEEP_AT_LOOP, StepEndOutcome.SLEEP_AT_NEXT -> {
+                                        currentTime = target.t1
+                                        activeSentenceID = target.id
+                                        pause(asEndOfSentence = true)
+                                        break
+                                    }
+                                    StepEndOutcome.LOOP_BACK, StepEndOutcome.ADVANCE -> Unit
+                                }
+                            }
+                        }
+                    }
+                    currentTime = pos
                     updateActiveSentence()
                     saveCurrentProgress(force = false)
                 }
-                delay(250L)
+                delay(65L)
             }
         }
     }
@@ -821,11 +993,15 @@ class PodcastHub(
             }
 
             try {
-                for (i in startIndex until all.size) {
+                var i = startIndex
+                while (i < all.size) {
                     ensureActive()
                     val sentence = all[i]
                     currentTime = sentence.t0
                     activeSentenceID = sentence.id
+                    if (stepMode) {
+                        followSentenceID = sentence.id
+                    }
                     saveCurrentProgress(force = false)
                     sessionPlayer.refresh()
 
@@ -834,7 +1010,7 @@ class PodcastHub(
                         async { voiceFor(nextS)?.render(spokenLine(nextS), lang) }
                     } else null
 
-                    val speech = prefetched?.await()
+                    val speech = prefetched?.await() ?: voiceFor(sentence)?.render(spokenLine(sentence), lang)
                     prefetched = nextDeferred
 
                     ensureActive()
@@ -843,12 +1019,27 @@ class PodcastHub(
                     } else {
                         delay(450L)
                     }
-                    // Brief natural breath between turns
-                    delay(90L)
+                    currentTime = sentence.t1
+                    when (playbackAfterSentenceEnd(stepMode, false, false, false)) {
+                        StepEndOutcome.PAUSE_AT_DONE, StepEndOutcome.SLEEP_AT_DONE,
+                        StepEndOutcome.SLEEP_AT_LOOP, StepEndOutcome.SLEEP_AT_NEXT -> {
+                            nextDeferred?.cancel()
+                            isPlaying = false
+                            sentencePlayState = SentencePlayState.PAUSED_AT_END
+                            saveCurrentProgress(force = true)
+                            sessionPlayer.refresh()
+                            return@launch
+                        }
+                        StepEndOutcome.LOOP_BACK, StepEndOutcome.ADVANCE -> {
+                            delay(90L)
+                            i++
+                        }
+                    }
                 }
                 if (isActive) {
                     currentTime = duration
                     isPlaying = false
+                    sentencePlayState = SentencePlayState.STOPPED
                     saveCurrentProgress(force = true)
                     sessionPlayer.refresh()
                 }
@@ -933,7 +1124,7 @@ class PodcastHub(
                 if (head >= totalFrames) break
                 val frac = (head.toDouble() / max(1, totalFrames)).coerceIn(0.0, 1.0)
                 currentTime = t0 + span * frac
-                delay(120L)
+                delay(65L)
             }
         } finally {
             runCatching { track.stop() }
@@ -953,8 +1144,9 @@ class PodcastHub(
         spokenTrack = null
     }
 
-    fun pause() {
+    fun pause(asEndOfSentence: Boolean = false) {
         isPlaying = false
+        sentencePlayState = if (asEndOfSentence) SentencePlayState.PAUSED_AT_END else SentencePlayState.PAUSED_MID
         pollJob?.cancel()
         exo?.playWhenReady = false
         stopSpokenEngine()
@@ -964,6 +1156,7 @@ class PodcastHub(
 
     fun stopPlayback() {
         pause()
+        sentencePlayState = SentencePlayState.STOPPED
         Session.releasePodcast(this)
     }
 
@@ -988,7 +1181,7 @@ class PodcastHub(
     }
 
     fun setPlaybackRate(newRate: Float) {
-        val r = newRate.coerceIn(0.6f, 2.2f)
+        val r = newRate.coerceIn(0.75f, 3.0f)
         rate = r
         Prefs.set(PREF_RATE, r)
         exo?.playbackParameters = PlaybackParameters(r)
@@ -1595,12 +1788,13 @@ class PodcastHub(
                 runCatching {
                     http.newCall(Request.Builder().url(link.url).header("User-Agent", "YuyuePodcast/1.0").build()).execute().use { r ->
                         if (!r.isSuccessful) return@use
-                        val raw = r.body?.string().orEmpty()
-                        val sentences = parsePodcastTranscript(raw, link.mimeType)
-                        if (sentences.isNotEmpty()) {
-                            core.podcastSetTranscript(target.id, sentences, PodcastFidelity.L2_MAGAZINE)
+                        val rawBytes = r.body?.bytes() ?: return@use
+                        if (rawBytes.isEmpty()) return@use
+                        val count = core.podcastImportSubtitleBytes(target.id, rawBytes, link.mimeType.ifBlank { link.url })
+                        if (count > 0u) {
+                            val loaded = core.podcastTranscript(target.id)
                             withContext(Dispatchers.Main) {
-                                transcriptCache[target.id] = sentences
+                                transcriptCache[target.id] = loaded
                                 highlightCache[target.id] = runCatching { core.podcastHighlightSentenceIds(target.id).toSet() }.getOrDefault(emptySet())
                                 reload()
                             }
@@ -1608,6 +1802,70 @@ class PodcastHub(
                     }
                 }
             }
+        }
+    }
+
+    suspend fun fetchRemoteTranscriptIfNeeded(issue: PodcastIssue) {
+        if (sentences(issue.id).isNotEmpty()) return
+        val url = issue.transcriptUrl?.takeIf { it.isNotBlank() } ?: return
+        if (fetchingTranscriptIssueID == issue.id) return
+        fetchRemoteTranscript(issue.id, url, issue.transcriptMime ?: url)
+    }
+
+    suspend fun fetchRemoteTranscript(issueID: String, urlString: String, mime: String): Int {
+        if (fetchingTranscriptIssueID == issueID) return 0
+        fetchingTranscriptIssueID = issueID
+        return try {
+            val count = withContext(Dispatchers.IO) {
+                http.newCall(Request.Builder().url(urlString).header("User-Agent", "YuyuePodcast/1.0").build()).execute().use { r ->
+                    if (!r.isSuccessful) return@use 0
+                    val bytes = r.body?.bytes() ?: return@use 0
+                    if (bytes.isEmpty()) return@use 0
+                    core.podcastImportSubtitleBytes(issueID, bytes, mime.ifBlank { urlString }).toInt()
+                }
+            }
+            if (count > 0) {
+                transcriptCache[issueID] = runCatching { core.podcastTranscript(issueID) }.getOrDefault(emptyList())
+                highlightCache[issueID] = runCatching { core.podcastHighlightSentenceIds(issueID).toSet() }.getOrDefault(emptySet())
+                reload()
+                lastNotice = t("已载入节目字幕（共 %lld 句）", count)
+            }
+            count
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            0
+        } finally {
+            if (fetchingTranscriptIssueID == issueID) fetchingTranscriptIssueID = null
+        }
+    }
+
+    suspend fun importSubtitle(issueID: String, uri: Uri): Int {
+        return try {
+            val (bytes, name) = withContext(Dispatchers.IO) {
+                val data = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+                val display = queryDisplayName(uri) ?: uri.lastPathSegment ?: "subtitle.srt"
+                data to display
+            }
+            if (bytes.isEmpty()) {
+                lastNotice = t("字幕文件为空或无法读取")
+                return 0
+            }
+            val count = withContext(Dispatchers.IO) {
+                core.podcastImportSubtitleBytes(issueID, bytes, name).toInt()
+            }
+            if (count > 0) {
+                transcriptCache[issueID] = runCatching { core.podcastTranscript(issueID) }.getOrDefault(emptyList())
+                highlightCache[issueID] = runCatching { core.podcastHighlightSentenceIds(issueID).toSet() }.getOrDefault(emptySet())
+                reload()
+                lastNotice = t("已导入字幕（共 %lld 句），支持逐字逐行跟读", count)
+            }
+            count
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            lastNotice = t("字幕导入失败：%@", e.localizedMessage ?: "error")
+            0
         }
     }
 
@@ -1750,94 +2008,107 @@ class PodcastHub(
 
     // MARK: - On-Device SenseVoice Transcription (`Listener`)
 
-    suspend fun transcribeOnDevice(issueID: String): Boolean {
-        val target = issue(issueID) ?: return false
-        val path = target.localAudioPath?.let { File(it) }?.takeIf { it.isFile }
-        if (path == null) {
-            lastNotice = t("先导入本机音频文件即可离线转出逐字稿")
-            return false
-        }
-        if (isTranscribingIssueID != null) return false
-        isTranscribingIssueID = issueID
-        app.yuyue.analytics.AirTraffic.trackAudioFeatureUsed("podcast_transcribe")
-        return try {
-            if (!Listener.installed(library.dataDir)) {
-                lastNotice = t("正在准备本机语音识别模型（约 230 MB）…")
-                Listener.ensure(library.dataDir) { p ->
-                    lastNotice = t("正在下载语音识别模型 · %lld%%", (p * 100).roundToInt())
-                }
+    fun cancelTranscription() {
+        transcribeJob?.cancel()
+        transcribeJob = null
+        isTranscribingIssueID = null
+        transcribeStatus = null
+    }
+
+    private suspend fun ensureLocalAudioFile(target: PodcastIssue): File? {
+        target.localAudioPath?.let { File(it) }?.takeIf { it.isFile && it.length() > 1024 }?.let { return it }
+        val remoteUrl = target.audioUrl?.takeIf { it.isNotBlank() } ?: return null
+        val cacheDir = File(File(core.podcastClipsDir()).parentFile, "cache").apply { mkdirs() }
+        val rawPath = remoteUrl.substringBefore('?')
+        val ext = rawPath.substringAfterLast('.', "mp3").lowercase().takeIf {
+            it in setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac")
+        } ?: "mp3"
+        val cached = File(cacheDir, "${target.id}.$ext")
+        if (cached.isFile && cached.length() > 1024) return cached
+
+        transcribeStatus = t("正在缓存单集音频以便本机识别…")
+        lastNotice = transcribeStatus
+        val tmp = File(cacheDir, "${target.id}.$ext.part")
+        return withContext(Dispatchers.IO) {
+            http.newCall(Request.Builder().url(remoteUrl).header("User-Agent", "YuyuePodcast/1.0").build()).execute().use { r ->
+                if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}")
+                val stream = r.body?.byteStream() ?: throw java.io.IOException("empty audio body")
+                tmp.outputStream().use { out -> stream.copyTo(out) }
             }
-            lastNotice = t("正在本机识别逐字稿…")
-            val words = Listener.file(library.dataDir, path, target.language.ifBlank { "zh" }, 0.0) { sec ->
-                val total = max(1.0, target.durationSec.toDouble())
-                val pct = ((sec / total) * 100.0).roundToInt().coerceIn(1, 99)
-                lastNotice = t("正在本机转写 · %lld%%", pct)
+            if (cached.exists()) cached.delete()
+            if (!tmp.renameTo(cached)) {
+                tmp.copyTo(cached, overwrite = true)
+                tmp.delete()
             }
-            if (words.isNullOrEmpty()) {
-                lastNotice = t("没能从这段音频里识别出清晰语音")
-                return false
-            }
-            val built = groupWordsIntoSentences(words, target.language)
-            if (built.isEmpty()) return false
-            core.podcastSetTranscript(issueID, built, PodcastFidelity.L1_LIVE_TRANSCRIPT)
-            transcriptCache[issueID] = built
-            highlightCache[issueID] = runCatching { core.podcastHighlightSentenceIds(issueID).toSet() }.getOrDefault(emptySet())
-            reload()
-            lastNotice = t("本机逐字稿已就绪（共 %lld 句）", built.size)
-            true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            lastNotice = t("本机转写未完成：%@", e.localizedMessage ?: "error")
-            false
-        } finally {
-            isTranscribingIssueID = null
+            cached
         }
     }
 
-    private fun groupWordsIntoSentences(words: List<uniffi.yuyue_core.HeardWord>, language: String): List<MagazineSentence> {
-        val isZh = language.lowercase().startsWith("zh")
-        val out = mutableListOf<MagazineSentence>()
-        val buf = StringBuilder()
-        var segStart = words.first().t0
-        var segEnd = words.first().t1
-        val terminals = setOf('。', '！', '？', '.', '!', '?', '；', ';')
+    suspend fun transcribeOnDevice(issueID: String): Boolean {
+        val target = issue(issueID) ?: return false
+        if (isTranscribingIssueID != null) return false
+        isTranscribingIssueID = issueID
+        transcribeStatus = t("正在准备音频…")
+        app.yuyue.analytics.AirTraffic.trackAudioFeatureUsed("podcast_transcribe")
 
-        fun flush() {
-            val text = buf.toString().trim()
-            if (text.isNotEmpty()) {
-                out += MagazineSentence(
-                    id = "asr-${out.size}",
-                    speaker = null,
-                    textOrig = text,
-                    textTrans = null,
-                    coachNote = null,
-                    t0 = segStart,
-                    t1 = max(segStart + 0.4, segEnd),
-                    skipReason = null,
-                    bookId = null,
-                    bookTitle = null,
-                    bookSection = null,
-                    bookSentence = null,
-                    bookQuote = null,
-                )
+        val job = scope.launch {
+            try {
+                val path = ensureLocalAudioFile(target)
+                if (path == null) {
+                    lastNotice = t("这期节目没有可用的音频文件或直链")
+                    return@launch
+                }
+                if (!Listener.installed(library.dataDir)) {
+                    transcribeStatus = t("正在准备本机语音识别模型（约 230 MB）…")
+                    lastNotice = transcribeStatus
+                    Listener.ensure(library.dataDir) { p ->
+                        transcribeStatus = t("正在下载语音识别模型 · %lld%%", (p * 100).roundToInt())
+                        lastNotice = transcribeStatus
+                    }
+                }
+                transcribeStatus = t("正在本机识别逐字字幕…")
+                lastNotice = transcribeStatus
+                val words = Listener.file(library.dataDir, path, target.language.ifBlank { "zh" }, 0.0) { sec ->
+                    val total = max(1.0, target.durationSec.toDouble())
+                    val pct = ((sec / total) * 100.0).roundToInt().coerceIn(1, 99)
+                    transcribeStatus = t("正在本机识别逐字字幕 · %lld%%", pct)
+                    lastNotice = transcribeStatus
+                }
+                if (words.isNullOrEmpty()) {
+                    lastNotice = t("没能从这段音频里识别出清晰语音")
+                    return@launch
+                }
+                val built = withContext(Dispatchers.Default) {
+                    podcastSentencesFromWords(
+                        words,
+                        target.showTitle.takeIf { it.isNotBlank() },
+                        target.language.ifBlank { "zh-Hans" },
+                    )
+                }
+                if (built.isEmpty()) return@launch
+                withContext(Dispatchers.IO) {
+                    core.podcastSetTranscript(issueID, built, PodcastFidelity.L2_MAGAZINE)
+                }
+                transcriptCache[issueID] = runCatching { core.podcastTranscript(issueID) }.getOrDefault(built)
+                highlightCache[issueID] = runCatching { core.podcastHighlightSentenceIds(issueID).toSet() }.getOrDefault(emptySet())
+                reload()
+                lastNotice = t("已生成逐字字幕（共 %lld 句）", built.size)
+            } catch (e: CancellationException) {
+                lastNotice = t("已取消生成字幕")
+                throw e
+            } catch (e: Exception) {
+                lastNotice = t("本机生成字幕未完成：%@", e.localizedMessage ?: "error")
+            } finally {
+                if (isTranscribingIssueID == issueID) {
+                    isTranscribingIssueID = null
+                    transcribeStatus = null
+                }
+                transcribeJob = null
             }
-            buf.clear()
         }
-
-        for (w in words) {
-            if (buf.isEmpty()) segStart = w.t0
-            if (!isZh && buf.isNotEmpty() && !w.text.firstOrNull().let { it != null && it in terminals }) {
-                buf.append(' ')
-            }
-            buf.append(w.text)
-            segEnd = w.t1
-            val ended = w.text.lastOrNull()?.let { it in terminals } == true
-            val longEnough = (segEnd - segStart) >= 14.0 || buf.length >= (if (isZh) 54 else 160)
-            if (ended || longEnough) flush()
-        }
-        flush()
-        return out
+        transcribeJob = job
+        job.join()
+        return sentences(issueID).isNotEmpty()
     }
 
     // MARK: - Private Studio Generation ("酿一期书房电台")
@@ -1978,5 +2249,12 @@ class PodcastHub(
     companion object {
         private const val PREF_RATE = "podcast.rate"
         private const val PREF_STUDIO_VOICE = "podcast.studio.voice"
+        private const val PREF_STEP_MODE = "podcast.stepBySentence"
+
+        /** Unified playback speed presets shared with Audiobook & Reader (`3×` ceiling). */
+        val SUPPORTED_RATES: List<Float> = listOf(0.75f, 1f, 1.1f, 1.2f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
+
+        fun formatRate(r: Float): String =
+            (if (r == r.toInt().toFloat()) r.toInt().toString() else r.toString().trimEnd('0')) + "×"
     }
 }

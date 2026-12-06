@@ -124,8 +124,9 @@ struct PhoneReaderChrome: View {
     /// True while any sheet, popover, panel, search bar, or morphed capsule is open so auto-hide pauses.
     private var chromeBusy: Bool {
         listenShown || readyVoicePickerShown || hitsShown || infoShown || immersiveShown || moreShown || toolbarSettingsShown
-            || model.settingsShown || model.tocShown || model.rulesShown || model.colorRulesShown || model.txtShown
+            || model.settingsShown || model.tocShown || model.rulesShown || model.colorRulesShown || model.quickColorSelection != nil || model.txtShown
             || model.panel != nil || model.askingFinished || model.searchShown
+            || model.progressJumpShown
             || model.capsuleMode != .idle || exported != nil
     }
 
@@ -139,6 +140,53 @@ struct PhoneReaderChrome: View {
         layout
         .foregroundStyle(paper.ink)
         .buttonStyle(.plain)
+        .overlay {
+            if model.progressJumpShown {
+                ZStack(alignment: .top) {
+                    Color.black.opacity(0.001)
+                        .ignoresSafeArea()
+                        .contentShape(.rect)
+                        .onTapGesture {
+                            withAnimation(YYMotion.quick) {
+                                model.progressJumpShown = false
+                                model.progressJumpEditing = false
+                            }
+                        }
+                    ProgressJumpCard(
+                        model: model,
+                        paper: paper,
+                        tint: .standard,
+                        initialEditing: model.progressJumpEditing
+                    ) {
+                        withAnimation(YYMotion.quick) {
+                            model.progressJumpShown = false
+                            model.progressJumpEditing = false
+                        }
+                    }
+                    .frame(maxWidth: 360)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 56)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
+                }
+            }
+        }
+        .animation(Self.barMotion, value: model.progressJumpShown)
+        .overlay(alignment: .trailing) {
+            if model.settings.mode == .scrolled,
+               !model.listenOnly,
+               !model.searchShown,
+               !model.progressJumpShown,
+               !showsStepCapsule,
+               model.detail?.summary.format != .podcast {
+                ScrolledEdgeScrubber(
+                    model: model,
+                    paper: paper,
+                    tint: .standard,
+                    topInset: model.chromeShown ? 58 : 16,
+                    bottomInset: bottomMode == .fullCapsule ? 84 : 30
+                )
+            }
+        }
         .overlay {
             if showsStepCapsule {
                 PhoneStepCapsule(
@@ -187,6 +235,7 @@ struct PhoneReaderChrome: View {
         }
         .animation(Self.barMotion, value: model.chromeShown)
         .animation(Self.barMotion, value: model.searchShown)
+        .animation(Self.barMotion, value: model.progressJumpShown)
         .animation(Self.barMotion, value: model.immersive)
         .animation(Self.barMotion, value: model.barsAway)
         .animation(Self.barMotion, value: bottomMode)
@@ -310,10 +359,36 @@ struct PhoneReaderChrome: View {
             )
             .presentationDetents([.large])
         }
-        .sheet(isPresented: $model.colorRulesShown) {
-            ColorRulesView(core: model.core, bookID: model.bookID, bookTitle: model.detail?.summary.title ?? "", done: {
-                model.colorRulesShown = false
-            })
+        .sheet(item: $model.quickColorSelection, onDismiss: {
+            if model.pendingColorRuleDraft != nil {
+                model.colorRulesShown = true
+            }
+        }) { picked in
+            SelectionColorRuleSheet(
+                core: model.core,
+                bookID: model.bookID,
+                bookTitle: model.detail?.summary.title ?? "",
+                rawText: picked.text,
+                onApplied: { toast in model.show(toast) },
+                onOpenFullEditor: { draft in
+                    model.pendingColorRuleDraft = draft
+                    model.quickColorSelection = nil
+                },
+                done: { model.quickColorSelection = nil }
+            )
+        }
+        .sheet(isPresented: $model.colorRulesShown, onDismiss: {
+            model.pendingColorRuleDraft = nil
+        }) {
+            ColorRulesView(
+                core: model.core,
+                bookID: model.bookID,
+                bookTitle: model.detail?.summary.title ?? "",
+                initialDraft: model.pendingColorRuleDraft,
+                done: {
+                    model.colorRulesShown = false
+                }
+            )
         }
         .sheet(isPresented: $model.txtShown) {
             if let library = model.library {
@@ -451,10 +526,10 @@ struct PhoneReaderChrome: View {
             if model.searchShown {
                 searchField.transition(Self.slide(.top))
             } else {
-                if model.chromeShown {
+                if model.chromeShown || model.progressJumpShown {
                     top.transition(Self.slide(.top))
                 }
-                if let recap = model.recap {
+                if let recap = model.recap, !model.progressJumpShown {
                     HStack {
                         Spacer(minLength: 0)
                         RecapTopPill(recap: recap, tint: .standard, paper: paper) { model.openRecap() }
@@ -490,7 +565,13 @@ struct PhoneReaderChrome: View {
                     .transition(Self.slide(.bottom))
             }
             if let back = model.returnTo, pillsAllowed {
-                ReturnPill(page: back.page, paper: paper) { model.goBack() }
+                ReturnPill(
+                    page: back.page,
+                    paper: paper,
+                    direction: model.returnDirection,
+                    dismiss: { model.dismissReturn() },
+                    action: { model.goBack() }
+                )
                     .padding(.bottom, bottomMode == .footer ? 10 : 8)
                     .transition(Self.slide(.bottom))
             } else if let doubt = model.txtDoubt, pillsAllowed {
@@ -701,15 +782,44 @@ struct PhoneReaderChrome: View {
             }
             .buttonStyle(YYPressStyle(scale: 0.92))
             .accessibilityLabel("返回书架")
-            VStack(spacing: 1) {
-                Text(model.detail?.summary.title ?? "").font(.yy(size: 13, weight: .semibold)).lineLimit(1)
-                Text(whereLine).font(.yy(size: 11)).foregroundStyle(paper.ink2).lineLimit(1).monospacedDigit()
+            let isPodcast = model.detail?.summary.format == .podcast
+            let pct = Int((model.bookFraction * 100).rounded())
+            let accent = paper.isEink ? paper.ink : (paper.isDark ? YYTint.standard.paperAccentDark : YYTint.standard.paperAccentLight)
+            Button {
+                guard !isPodcast else { return }
+                chromeActivity &+= 1
+                model.progressJumpEditing = false
+                withAnimation(Self.barMotion) {
+                    model.progressJumpShown.toggle()
+                }
+            } label: {
+                VStack(spacing: 1) {
+                    Text(model.detail?.summary.title ?? "").font(.yy(size: 13, weight: .semibold)).lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text(whereLine).foregroundStyle(paper.ink2).lineLimit(1)
+                        if !isPodcast {
+                            Text("·").foregroundStyle(paper.ink2.opacity(0.6))
+                            Text("\(pct)%")
+                                .foregroundStyle(accent)
+                                .fontWeight(.semibold)
+                                .contentTransition(.numericText(value: Double(pct)))
+                            Image(systemName: "chevron.down")
+                                .font(.yy(size: 8.5, weight: .semibold))
+                                .foregroundStyle(paper.ink2.opacity(0.65))
+                                .rotationEffect(.degrees(model.progressJumpShown ? 180 : 0))
+                        }
+                    }
+                    .font(.yy(size: 11))
+                    .monospacedDigit()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 40)
+                .glass(paper, in: Capsule())
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 40)
-            .glass(paper, in: Capsule())
+            .buttonStyle(YYPressStyle(scale: 0.97))
+            .accessibilityLabel(isPodcast ? (model.detail?.summary.title ?? "") : String(localized: "调节进度或跳页"))
             HStack(spacing: 0) {
                 ForEach(visibleTopTools) { tool in
                     let visual = toolVisual(for: tool)

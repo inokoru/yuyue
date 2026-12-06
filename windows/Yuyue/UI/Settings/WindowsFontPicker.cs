@@ -676,6 +676,12 @@ internal static class WindowsFontPicker
             VerticalAlignment = VerticalAlignment.Center,
         });
 
+        if (string.Equals(faceId, "publisher", StringComparison.OrdinalIgnoreCase))
+        {
+            host.Children.Add(YYIcons.Make("book.closed", Math.Round(glyphSize * 0.85), ThemeHelper.Brush(p.T1)));
+            return host;
+        }
+
         if (ready)
         {
             host.Children.Add(L10n.Skip(new TextBlock
@@ -878,9 +884,13 @@ internal static class WindowsFontPicker
             MinHeight = 32,
         };
 
+        string[] dialogBuiltIn = isUiFont
+            ? FontShelfService.BuiltInIds.Where(id => !string.Equals(id, "publisher", StringComparison.OrdinalIgnoreCase)).ToArray()
+            : FontShelfService.BuiltInIds;
+
         List<string> AllIds()
         {
-            var res = new List<string>(FontShelfService.BuiltInIds);
+            var res = new List<string>(dialogBuiltIn);
             foreach (var pk in library.Fonts.Catalog) res.Add(pk.Id);
             foreach (var fn in library.Fonts.GetCustomFontFiles()) res.Add($"file:{fn}");
             foreach (var lf in localFaces) res.Add(lf);
@@ -927,6 +937,7 @@ internal static class WindowsFontPicker
 
         string MetaLine(string id)
         {
+            if (string.Equals(id, "publisher", StringComparison.OrdinalIgnoreCase)) return L10n.T("随书自带 · 多字体");
             string kind = KindLabel(library.Fonts.GetFontKind(id));
             if (library.Fonts.FindPack(id) is not null) return $"{L10n.T("开源")} · {kind}";
             if (id.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return $"{L10n.T("你添加的")} · {kind}";
@@ -936,6 +947,7 @@ internal static class WindowsFontPicker
 
         string AboutLine(string id)
         {
+            if (string.Equals(id, "publisher", StringComparison.OrdinalIgnoreCase)) return L10n.T("保留精排书内置字体（正文、注释、批注等）");
             string kind = KindLabel(library.Fonts.GetFontKind(id));
             if (library.Fonts.FindPack(id) is { } pack)
             {
@@ -1402,7 +1414,7 @@ internal static class WindowsFontPicker
                 AddSection("可以下载", library.Fonts.Catalog.Select(pk => pk.Id));
                 AddSection("手动导入", library.Fonts.GetCustomFontFiles().Select(fn => $"file:{fn}"));
                 AddSection("这台电脑", localFaces);
-                AddSection("自带", FontShelfService.BuiltInIds);
+                AddSection("自带", dialogBuiltIn);
             }
             else
             {

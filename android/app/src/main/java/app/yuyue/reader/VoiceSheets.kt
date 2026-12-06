@@ -610,7 +610,7 @@ fun VoiceGroupsContent(
                             Modifier.fillMaxWidth().padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(t("设备性能受限，暂不支持离线语音，可使用「在线自然语音（免 Key）」"), fontSize = 12.sp, color = YY.c.t3)
+                            Text(t("这台设备带不动离线语音，可使用云端「百度在线语音（免 Key）」"), fontSize = 12.sp, color = YY.c.t3)
                         }
                     }
                 }

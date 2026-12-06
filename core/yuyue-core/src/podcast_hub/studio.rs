@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::api::{Position, YuyueCore};
 use crate::error::Result;
-use crate::podcast_hub::parse::{MagazineSentence, PodcastChapter};
+use crate::podcast_hub::parse::{MagazineSentence, PodcastChapter, estimate_subtitle_words};
 
 /// The four Private Studio formats ("私人书房电台").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, uniffi::Enum)]
@@ -379,6 +379,7 @@ fn parse_llm_studio_json(brief: &StudioBrief, raw: &str) -> Option<ParsedStudioD
             (None, None, None, None, None)
         };
 
+        let words = estimate_subtitle_words(text.clone(), t, t + dur);
         sentences.push(MagazineSentence {
             id: format!("st{idx}"),
             speaker,
@@ -393,6 +394,7 @@ fn parse_llm_studio_json(brief: &StudioBrief, raw: &str) -> Option<ParsedStudioD
             book_section,
             book_sentence,
             book_quote,
+            words,
         });
         t += dur + 0.35;
     }
@@ -442,6 +444,7 @@ fn offline_fallback_draft(brief: &StudioBrief) -> ParsedStudioDraft {
         if snippet.is_some() {
             *anchor_count += 1;
         }
+        let words = estimate_subtitle_words(text.clone(), *t, *t + dur);
         sentences.push(MagazineSentence {
             id,
             speaker: Some(speaker.to_string()),
@@ -456,6 +459,7 @@ fn offline_fallback_draft(brief: &StudioBrief) -> ParsedStudioDraft {
             book_section: snippet.map(|s| s.section),
             book_sentence: snippet.map(|s| s.sentence),
             book_quote: snippet.map(|s| s.quote.clone()),
+            words,
         });
         *t += dur + 0.4;
     }

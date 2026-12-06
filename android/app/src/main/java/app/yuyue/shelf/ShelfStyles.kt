@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -253,6 +254,13 @@ internal fun SpineShelfRow(
                                     tint = if (chosen) tint.accent else Color.White,
                                     modifier = Modifier.size(18.dp).clip(CircleShape).background(if (chosen) Color.White else Color.Black.copy(alpha = 0.3f)),
                                 )
+                            }
+                        } else if (!book.available && book.id in library.sync.downloadingBooks) {
+                            Box(
+                                Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).size(18.dp).clip(CircleShape).background(YY.c.card),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(Modifier.size(11.dp), strokeWidth = 1.6.dp, color = tint.accent)
                             }
                         } else if (book.format == BookFormat.AUDIO) {
                             Box(

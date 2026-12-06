@@ -150,6 +150,49 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     var rate by mutableStateOf(clampRate(Prefs.float(RATE_KEY, 1f).takeIf { it > 0 } ?: 1f))
         private set
 
+    /** Per-book independent listening volume (defaults to following system media volume). */
+    private val initialBookVolume = BookVolumeStore.load(detail.summary.id)
+    var followSystemVolume by mutableStateOf(initialBookVolume.followSystem)
+        private set
+    var bookVolume by mutableStateOf(initialBookVolume.clampedVolume)
+        private set
+    private var lastNonZeroVolume: Float =
+        initialBookVolume.clampedVolume.takeIf { it >= BookVolumeStore.MIN_RESTORE_VOLUME }
+            ?: BookVolumeStore.DEFAULT_RESTORE_VOLUME
+
+    private var trackBoost: android.media.audiofx.LoudnessEnhancer? = null
+    private var trackBoostSessionId = 0
+
+    private val currentBookVolumeState: BookVolumeStore.State
+        get() = BookVolumeStore.State(followSystem = followSystemVolume, volume = bookVolume)
+
+    private fun applyTrackVolume(target: AudioTrack? = track, fadeFactor: Float? = null) {
+        val t = target ?: return
+        val fade = fadeFactor ?: fadeVolume(sleep, fading, System.currentTimeMillis())
+        val resolved = BookVolumeStore.resolvePlaybackGain(state = currentBookVolumeState, fadeFactor = fade)
+        runCatching { t.setVolume(resolved.linearVolume) }
+        val mb = resolved.boostMillibels
+        if (mb > 0) {
+            runCatching {
+                val session = t.audioSessionId
+                if (session != 0) {
+                    if (trackBoost == null || trackBoostSessionId != session) {
+                        runCatching { trackBoost?.release() }
+                        trackBoost = android.media.audiofx.LoudnessEnhancer(session)
+                        trackBoostSessionId = session
+                    }
+                    trackBoost?.setTargetGain(mb)
+                    trackBoost?.enabled = true
+                }
+            }
+        } else {
+            runCatching {
+                trackBoost?.setTargetGain(0)
+                trackBoost?.enabled = false
+            }
+        }
+    }
+
     /** The ink line: the sentence, its length and how much has been read (ms at the current speed), and whether it moves. */
     var onSentence: ((Spot, Double, Double, Boolean) -> Unit)? = null
     /** Fires strictly when a sentence completes playback (never on seek/pause). */
@@ -418,7 +461,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             return
         }
         if (!acquireFocusOrPause()) return
-        if (!fading) runCatching { track?.setVolume(1f) }
+        if (!fading) applyTrackVolume(fadeFactor = 1f)
         runCatching { track?.play() }
         if (wasEmpty) {
             began()
@@ -538,6 +581,34 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         resetWatchBaseline(queued.firstOrNull())
         report()
         render()
+    }
+
+    /** Switch whether this book follows the system media volume (`true`) or uses its own level. */
+    fun changeFollowSystemVolume(follow: Boolean) {
+        if (followSystemVolume == follow) return
+        followSystemVolume = follow
+        BookVolumeStore.save(detail.summary.id, currentBookVolumeState)
+        applyTrackVolume()
+    }
+
+    /** Set this book's independent volume (`0..1`), automatically turning off「跟随系统」. */
+    fun changeBookVolume(v: Float) {
+        val clamped = BookVolumeStore.clamp(v)
+        followSystemVolume = false
+        bookVolume = clamped
+        if (clamped >= BookVolumeStore.MIN_RESTORE_VOLUME) lastNonZeroVolume = clamped
+        BookVolumeStore.save(detail.summary.id, currentBookVolumeState)
+        applyTrackVolume()
+    }
+
+    /** Tap the speaker glyph: mute this book or restore its last audible level. */
+    fun toggleMute() {
+        val (next, remembered) = BookVolumeStore.toggleMute(currentBookVolumeState, lastNonZeroVolume)
+        followSystemVolume = next.followSystem
+        bookVolume = next.clampedVolume
+        lastNonZeroVolume = remembered
+        BookVolumeStore.save(detail.summary.id, currentBookVolumeState)
+        applyTrackVolume()
     }
 
     private fun applyPlaybackSpeed(t: AudioTrack, speed: Float) {
@@ -758,6 +829,9 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         writer?.interrupt()
         writer = null
         pending = java.util.concurrent.LinkedBlockingQueue()
+        runCatching { trackBoost?.release() }
+        trackBoost = null
+        trackBoostSessionId = 0
         track?.let {
             runCatching { it.pause(); it.flush() }
             runCatching { it.release() }
@@ -963,7 +1037,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                             uniffi.yuyue_core.DramaLayer.STUDIO -> {
                                 val studio = kotlinx.coroutines.withContext(Dispatchers.IO) { synth.sentence(detail.summary.id, s.section, s.sentence) }
                                 if (studio == null && text(s).any { it.isLetterOrDigit() }) {
-                                    throw IllegalStateException(t("广播剧这一句预制音频缺失，请重试或换一个声音"))
+                                    throw IllegalStateException(t("声剧这一句预制音频缺失，请重试或换一个声音"))
                                 }
                                 studio
                             }
@@ -1269,7 +1343,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         if (kotlin.math.abs(this.rate - 1f) > 0.001f) {
             applyPlaybackSpeed(t, this.rate)
         }
-        if (fading) runCatching { t.setVolume(fadeVolume(sleep, fading, System.currentTimeMillis())) }
+        applyTrackVolume(target = t)
         track = t
         trackRate = rate
         scheduled = 0L
@@ -1329,7 +1403,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         }
         feedTrack()
         if (queued.isNotEmpty()) {
-            if (!fading) runCatching { track?.setVolume(1f) }
+            if (!fading) applyTrackVolume(fadeFactor = 1f)
             runCatching { track?.play() }
             began()
         } else if (nextToRender == null && rendering == null) {
@@ -1516,7 +1590,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         if (fading) fading = false
         shake?.stop()
         shake = null
-        if (restoreVolume) runCatching { track?.setVolume(1f) }
+        if (restoreVolume) applyTrackVolume(fadeFactor = 1f)
     }
 
     private fun sleepChanged(old: Sleep) {
@@ -1549,7 +1623,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                     fading = true
                     shake = ShakeWatch(context) { extendSleep() }.also { it.start() }
                 }
-                runCatching { track?.setVolume((left.toFloat() / FADE_MS).coerceIn(0f, 1f)) }
+                applyTrackVolume(fadeFactor = (left.toFloat() / FADE_MS).coerceIn(0f, 1f))
                 kotlinx.coroutines.delay(200)
             }
         }

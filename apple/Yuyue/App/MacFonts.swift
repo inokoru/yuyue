@@ -61,25 +61,31 @@ struct InkGlyph: View {
     private var shelf: FontShelf { FontShelf.shared }
 
     var body: some View {
-        let ready = shelf.isReady(id)
-        let face: SwiftUI.Font = ready ? shelf.font(id, size: size)
-            : FontPreview.shared.font(id, text: text, size: size) ?? shelf.font(id, size: size)
-        ZStack {
-            if ready {
-                Text(text).font(face).foregroundStyle(YYColor.t1)
-            } else {
-                Text(text).font(face).foregroundStyle(YYColor.t1.opacity(0.18))
-                Text(text).font(face).foregroundStyle(YYColor.t1)
-                    .mask(alignment: .bottom) {
-                        GeometryReader { g in
-                            Rectangle().frame(height: g.size.height * (shelf.progress[id] ?? 0))
-                                .frame(maxHeight: .infinity, alignment: .bottom)
+        if id == "publisher" {
+            Image(systemName: "text.book.closed")
+                .font(.system(size: size * 0.78, weight: .regular))
+                .foregroundStyle(YYColor.t1)
+        } else {
+            let ready = shelf.isReady(id)
+            let face: SwiftUI.Font = ready ? shelf.font(id, size: size)
+                : FontPreview.shared.font(id, text: text, size: size) ?? shelf.font(id, size: size)
+            ZStack {
+                if ready {
+                    Text(text).font(face).foregroundStyle(YYColor.t1)
+                } else {
+                    Text(text).font(face).foregroundStyle(YYColor.t1.opacity(0.18))
+                    Text(text).font(face).foregroundStyle(YYColor.t1)
+                        .mask(alignment: .bottom) {
+                            GeometryReader { g in
+                                Rectangle().frame(height: g.size.height * (shelf.progress[id] ?? 0))
+                                    .frame(maxHeight: .infinity, alignment: .bottom)
+                            }
                         }
-                    }
-                    .animation(.linear(duration: 0.25), value: shelf.progress[id])
+                        .animation(.linear(duration: 0.25), value: shelf.progress[id])
+                }
             }
+            .onAppear { if !ready { FontPreview.shared.load(id, text: text) } }
         }
-        .onAppear { if !ready { FontPreview.shared.load(id, text: text) } }
     }
 }
 
@@ -254,8 +260,12 @@ struct FontBook: View {
         }
     }
 
+    private var bookBuiltIn: [String] {
+        uiMode ? FontShelf.builtIn.filter { $0 != "publisher" } : FontShelf.builtIn
+    }
+
     private var all: [String] {
-        FontShelf.builtIn + shelf.catalog.map(\.id) + shelf.files.map { "file:\($0)" } + macFaces
+        bookBuiltIn + shelf.catalog.map(\.id) + shelf.files.map { "file:\($0)" } + macFaces
     }
 
     private func ids(in g: FontGroup) -> [String] {
@@ -330,7 +340,7 @@ struct FontBook: View {
                     section(String(localized: "可以下载"), shelf.catalog.map(\.id), inRow: inRow)
                     section(String(localized: "手动导入"), shelf.files.map { "file:\($0)" }, inRow: inRow)
                     section(String(localized: "这台 Mac"), macFaces, inRow: inRow)
-                    section(String(localized: "自带"), FontShelf.builtIn, inRow: inRow)
+                    section(String(localized: "自带"), bookBuiltIn, inRow: inRow)
                 } else {
                     section(nil, ids(in: group), inRow: inRow)
                 }
@@ -391,6 +401,7 @@ struct FontBook: View {
     }
 
     private func meta(_ id: String) -> String {
+        if id == "publisher" { return String(localized: "随书自带 · 多字体") }
         let kind = Self.kindName(shelf.kind(id))
         if shelf.info(id) != nil { return String(localized: "开源 · \(kind)") }
         if id.fileName != nil { return String(localized: "手动导入 · \(kind)") }
@@ -454,6 +465,7 @@ struct FontBook: View {
     }
 
     private func about(_ id: String) -> String {
+        if id == "publisher" { return String(localized: "保留精排书内置字体（正文、注释、批注等）") }
         let kind = Self.kindName(shelf.kind(id))
         if let info = shelf.info(id) {
             let mb = "\(Int((Double(info.totalBytes) / 1_000_000).rounded())) MB"

@@ -2413,4 +2413,327 @@ private struct ResizeStripRepresentable: NSViewRepresentable {
         }
     }
 }
+
+// MARK: - Inline Floating Menu Card & Anchoring (macOS)
+
+/// Arrowless inline floating menu card matching 书伴's display-mode / permission dropdowns:
+/// 12pt rounded `YYColor.card` surface, hairline ring, and warm soft elevation shadow.
+struct YYInlineMenuCard<Content: View>: View {
+    let width: CGFloat
+    var padding: CGFloat = 5
+    @ViewBuilder let content: () -> Content
+
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage(EInk.key) private var eink = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            content()
+        }
+        .padding(padding)
+        .frame(width: width)
+        .background(YYColor.card, in: .rect(cornerRadius: 12))
+        .ring(YYColor.line, radius: 12)
+        .shadow(
+            color: eink ? .clear : (scheme == .dark ? .black.opacity(0.54) : Color(yy: YYRGBA(30, 24, 16, 0.14))),
+            radius: eink ? 0 : 18,
+            y: eink ? 0 : 7
+        )
+        .environment(\.yyButtonOnPaper, false)
+    }
+}
+
+enum YYInlineMenuAlignment: Sendable {
+    case centered
+    case trailing
+}
+
+enum YYInlineMenuGeometry {
+    /// Computes the top-left origin of an inline floating card anchored below `triggerRect`
+    /// inside `containerSize`, clamped cleanly within `edgeMargin`.
+    nonisolated static func cardOrigin(
+        triggerRect: CGRect,
+        cardWidth: CGFloat,
+        containerSize: CGSize,
+        alignment: YYInlineMenuAlignment,
+        gap: CGFloat = 6,
+        edgeMargin: CGFloat = 10,
+        fallbackOrigin: CGPoint
+    ) -> CGPoint {
+        let maxX = max(edgeMargin, containerSize.width - cardWidth - edgeMargin)
+        guard triggerRect.width > 0, triggerRect.height > 0 else {
+            return CGPoint(
+                x: min(max(edgeMargin, fallbackOrigin.x), maxX),
+                y: max(edgeMargin, fallbackOrigin.y)
+            )
+        }
+        let rawX: CGFloat = switch alignment {
+        case .centered:
+            triggerRect.midX - cardWidth / 2
+        case .trailing:
+            triggerRect.maxX - cardWidth
+        }
+        return CGPoint(
+            x: min(max(edgeMargin, rawX), maxX),
+            y: max(edgeMargin, triggerRect.maxY + gap)
+        )
+    }
+}
+
+/// Weak handle to a backing `NSView`, used to convert trigger frames across NSToolbar / SwiftUI
+/// container boundaries and to hit-test outside clicks without double-toggling the trigger.
+final class YYViewBox {
+    weak var view: NSView?
+
+    /// Expresses `self.view`'s frame in `container`'s top-left SwiftUI coordinate space.
+    func frameInContainer(_ container: NSView?) -> CGRect {
+        guard let view, let container,
+              let vWin = view.window, let cWin = container.window, vWin === cWin,
+              view.bounds.width > 0, view.bounds.height > 0,
+              container.bounds.height > 0 else { return .zero }
+        let inWindow = view.convert(view.bounds, to: nil)
+        let inContainer = container.convert(inWindow, from: nil)
+        let y = container.isFlipped
+            ? inContainer.minY
+            : container.bounds.height - inContainer.maxY
+        return CGRect(x: inContainer.minX, y: y, width: inContainer.width, height: inContainer.height)
+    }
+
+    /// True when `windowPoint` (in `NSWindow` coordinates) lies inside `self.view`.
+    func contains(windowPoint: NSPoint, in window: NSWindow?) -> Bool {
+        guard let view, let vWin = view.window, vWin === window else { return false }
+        let local = view.convert(windowPoint, from: nil)
+        return view.bounds.contains(local)
+    }
+}
+
+/// Passive background probe that records its underlying `NSView` into `box` without intercepting hits.
+struct YYViewAnchor: NSViewRepresentable {
+    let box: YYViewBox
+
+    func makeNSView(context: Context) -> ProbeView {
+        let v = ProbeView()
+        v.box = box
+        box.view = v
+        return v
+    }
+
+    func updateNSView(_ nsView: ProbeView, context: Context) {
+        nsView.box = box
+        box.view = nsView
+    }
+
+    final class ProbeView: NSView {
+        weak var box: YYViewBox?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            box?.view = self
+        }
+
+        override func layout() {
+            super.layout()
+            box?.view = self
+        }
+    }
+}
+
+/// Local event & window-focus monitor mounted while an inline menu card is open.
+/// Handles Escape dismissal, outside clicks (consuming clicks inside the content backdrop while
+/// letting toolbar / sidebar clicks pass straight through), and key-window resignation.
+private struct YYInlineMenuDismissMonitor: NSViewRepresentable {
+    let overlayBox: YYViewBox
+    let triggerBox: YYViewBox
+    let cardBox: YYViewBox
+    let respectTitlebar: Bool
+    let onDismiss: () -> Void
+
+    func makeNSView(context: Context) -> Host {
+        let h = Host()
+        update(h)
+        return h
+    }
+
+    func updateNSView(_ nsView: Host, context: Context) {
+        update(nsView)
+    }
+
+    static func dismantleNSView(_ nsView: Host, coordinator: ()) {
+        nsView.teardown()
+    }
+
+    private func update(_ h: Host) {
+        h.overlayBox = overlayBox
+        h.triggerBox = triggerBox
+        h.cardBox = cardBox
+        h.respectTitlebar = respectTitlebar
+        h.onDismiss = onDismiss
+    }
+
+    final class Host: NSView {
+        var overlayBox: YYViewBox?
+        var triggerBox: YYViewBox?
+        var cardBox: YYViewBox?
+        var respectTitlebar = false
+        var onDismiss: (() -> Void)?
+
+        nonisolated(unsafe) private var monitor: Any?
+        nonisolated(unsafe) private var resignObserver: NSObjectProtocol?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            teardown()
+            guard let window else { return }
+            resignObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.onDismiss?() }
+            }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+                let eventType = event.type
+                let keyCode = eventType == .keyDown ? event.keyCode : 0
+                let location = event.locationInWindow
+                let consume = MainActor.assumeIsolated { () -> Bool in
+                    guard let self, let window = self.window else { return false }
+                    if eventType == .keyDown {
+                        guard event.window === window, keyCode == 53 else { return false }
+                        self.onDismiss?()
+                        return true
+                    }
+                    // Click in another window: dismiss and pass through.
+                    guard event.window === window else {
+                        self.onDismiss?()
+                        return false
+                    }
+                    if self.cardBox?.contains(windowPoint: location, in: window) == true {
+                        return false
+                    }
+                    if eventType == .leftMouseDown,
+                       self.triggerBox?.contains(windowPoint: location, in: window) == true {
+                        return false
+                    }
+                    let inOverlay = self.overlayBox?.contains(windowPoint: location, in: window) == true
+                    let shouldConsume = inOverlay && (!self.respectTitlebar || window.contentLayoutRect.contains(location))
+                    self.onDismiss?()
+                    return shouldConsume
+                }
+                return consume ? nil : event
+            }
+        }
+
+        func teardown() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+            resignObserver = nil
+        }
+
+        deinit {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        }
+    }
+}
+
+/// Reusable arrowless inline floating menu overlay anchored to a `YYViewBox` trigger.
+struct YYInlineMenuOverlay<MenuContent: View>: View {
+    let isPresented: Bool
+    let cardWidth: CGFloat
+    let alignment: YYInlineMenuAlignment
+    var gap: CGFloat = 6
+    var edgeMargin: CGFloat = 10
+    var fallbackOrigin: CGPoint = CGPoint(x: 10, y: 52)
+    var respectTitlebar: Bool = false
+    let triggerBox: YYViewBox
+    let overlayBox: YYViewBox
+    @Binding var triggerRect: CGRect
+    let onDismiss: () -> Void
+    @ViewBuilder let menu: (CGFloat) -> MenuContent
+
+    @State private var containerSize: CGSize = .zero
+    @State private var cardBox = YYViewBox()
+
+    private var scaleAnchor: UnitPoint {
+        switch alignment {
+        case .centered: .top
+        case .trailing: .topTrailing
+        }
+    }
+
+    var body: some View {
+        let effectiveWidth = containerSize.width > 0
+            ? min(cardWidth, max(180, containerSize.width - edgeMargin * 2))
+            : cardWidth
+        let origin = YYInlineMenuGeometry.cardOrigin(
+            triggerRect: triggerRect,
+            cardWidth: effectiveWidth,
+            containerSize: containerSize,
+            alignment: alignment,
+            gap: gap,
+            edgeMargin: edgeMargin,
+            fallbackOrigin: fallbackOrigin
+        )
+
+        ZStack(alignment: .topLeading) {
+            Color.clear
+                .background(YYViewAnchor(box: overlayBox))
+                .allowsHitTesting(false)
+
+            if isPresented {
+                Color.clear
+                    .contentShape(.rect)
+                    .onTapGesture { onDismiss() }
+                    .background(
+                        YYInlineMenuDismissMonitor(
+                            overlayBox: overlayBox,
+                            triggerBox: triggerBox,
+                            cardBox: cardBox,
+                            respectTitlebar: respectTitlebar,
+                            onDismiss: onDismiss
+                        )
+                    )
+            }
+
+            // Place transition on the card itself (before outer padding) so scaling pivots around
+            // the card's own anchor edge instead of drifting horizontally across the window.
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                if isPresented {
+                    menu(effectiveWidth)
+                        .background(YYViewAnchor(box: cardBox))
+                        .transition(
+                            YYMotion.reduce
+                                ? .opacity
+                                : .opacity.combined(with: .scale(scale: 0.95, anchor: scaleAnchor))
+                        )
+                }
+            }
+            .padding(.leading, origin.x)
+            .padding(.top, origin.y)
+            .allowsHitTesting(isPresented)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            containerSize = size
+            if isPresented {
+                let updated = triggerBox.frameInContainer(overlayBox.view)
+                if updated.width > 0 { triggerRect = updated }
+            }
+        }
+        .onChange(of: isPresented) { _, shown in
+            if shown {
+                let updated = triggerBox.frameInContainer(overlayBox.view)
+                if updated.width > 0 { triggerRect = updated }
+            }
+        }
+        .animation(YYMotion.quick, value: isPresented)
+        .allowsHitTesting(isPresented)
+    }
+}
 #endif

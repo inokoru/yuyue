@@ -1400,6 +1400,7 @@ private struct ReadingSettings: View {
     @AppStorage(ImmersivePrefs.hintsKey) private var immersiveHints = true
     @AppStorage(ImmersivePrefs.alwaysKey) private var immersiveAlways = false
     @AppStorage(ImmersivePrefs.stillKey) private var immersiveStill = true
+    @AppStorage(MacReaderCapsulePrefs.pinnedKey) private var capsulePinned = false
     @State private var row = FontRow.ids()
     @State private var fontBook = false
     @State private var editingPaper: PaperDraft?
@@ -1588,6 +1589,10 @@ private struct ReadingSettings: View {
                     SettingsSwitch(isOn: $twoColumns)
                 }
                 .settingsAnchor(.readingTwoColumns)
+                SettingsRow(String(localized: "锁定底部胶囊"), detail: String(localized: "关闭后指针移至底部唤出，移开自动隐藏")) {
+                    SettingsSwitch(isOn: $capsulePinned)
+                }
+                .settingsAnchor(.readingCapsulePinned)
                 SettingsRow(String(localized: "两端对齐")) {
                     SettingsSwitch(isOn: Binding(get: { settings.justify ?? true }, set: { v in change { $0.justify = v } }))
                 }

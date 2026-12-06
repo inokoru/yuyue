@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -893,7 +894,7 @@ public sealed class SyncService
         var user = _library.Prefs.WebDavUser;
         var pwd = _library.Secrets.Get("sync.webdav.password");
         var folder = string.IsNullOrWhiteSpace(_library.Prefs.WebDavFolder) ? "yuyue" : _library.Prefs.WebDavFolder;
-        return new WebDavClient(url, user, pwd, folder);
+        return new WebDavClient(url, user, pwd, folder, _library.Prefs.WebDavCertSha256, _library.Prefs.WebDavCertHost);
     }
 
     private static string SanitizeFileName(string name)
@@ -978,7 +979,7 @@ public sealed class SyncService
     internal static string BuildWebDavFolderUrl(string rawUrl, string folder)
     {
         if (!Uri.TryCreate(rawUrl?.Trim(), UriKind.Absolute, out var uri))
-            throw new SyncDiagnosticException("服务器地址格式不正确（需以 https:// 开头）。");
+            throw new SyncDiagnosticException("服务器地址格式不正确（需以 http:// 或 https:// 开头）。");
 
         var cleanBase = uri.ToString().TrimEnd('/');
         var segments = (folder ?? "")
@@ -1000,10 +1001,16 @@ public sealed class SyncService
         private readonly string[] _folderSegments;
         private readonly string _baseDirUrl;
 
-        public WebDavClient(string rawUrl, string user, string password, string folder)
+        public WebDavClient(
+            string rawUrl,
+            string user,
+            string password,
+            string folder,
+            string? trustedCertSha256 = null,
+            string? trustedCertHost = null)
         {
             if (!Uri.TryCreate(rawUrl?.Trim(), UriKind.Absolute, out var uri))
-                throw new SyncDiagnosticException("服务器地址格式不正确（需以 https:// 开头）。");
+                throw new SyncDiagnosticException("服务器地址格式不正确（需以 http:// 或 https:// 开头）。");
 
             _rootBaseUrl = uri.ToString().TrimEnd('/');
             _folderSegments = (folder ?? "")
@@ -1014,7 +1021,24 @@ public sealed class SyncService
                 .ToArray();
             _baseDirUrl = BuildWebDavFolderUrl(rawUrl!, folder ?? "");
 
-            _http = new HttpClient { Timeout = System.TimeSpan.FromMinutes(4) };
+            if (string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase)
+                && WebDavCheckService.NormalizeSha256(trustedCertSha256) is not null
+                && !string.IsNullOrWhiteSpace(trustedCertHost))
+            {
+                var handler = new SocketsHttpHandler
+                {
+                    SslOptions = new SslClientAuthenticationOptions
+                    {
+                        RemoteCertificateValidationCallback = (_, cert, _, errors) =>
+                            WebDavCheckService.ValidateCertificate(cert, errors, uri, trustedCertHost, trustedCertSha256, out _),
+                    },
+                };
+                _http = new HttpClient(handler, disposeHandler: true) { Timeout = System.TimeSpan.FromMinutes(4) };
+            }
+            else
+            {
+                _http = new HttpClient { Timeout = System.TimeSpan.FromMinutes(4) };
+            }
             if (!string.IsNullOrEmpty(user))
             {
                 var token = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{user}:{password}"));
@@ -1058,7 +1082,7 @@ public sealed class SyncService
                 Encoding.UTF8, "application/xml");
 
             using var res = await _http.SendAsync(req);
-            ThrowIfFailed(res);
+            await ThrowIfFailedAsync(res, "PROPFIND");
 
             var xml = await res.Content.ReadAsStringAsync();
             var doc = XDocument.Parse(xml);
@@ -1085,7 +1109,7 @@ public sealed class SyncService
         public async Task<byte[]> ReadAsync(string name)
         {
             using var res = await _http.GetAsync(_baseDirUrl + Uri.EscapeDataString(name));
-            ThrowIfFailed(res);
+            await ThrowIfFailedAsync(res, "GET");
             return await res.Content.ReadAsByteArrayAsync();
         }
 
@@ -1094,7 +1118,7 @@ public sealed class SyncService
             using var content = new ByteArrayContent(data);
             content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
             using var res = await _http.PutAsync(_baseDirUrl + Uri.EscapeDataString(name), content);
-            ThrowIfFailed(res);
+            await ThrowIfFailedAsync(res, "PUT");
         }
 
         public async Task UploadFileAsync(string name, string localPath)
@@ -1103,29 +1127,44 @@ public sealed class SyncService
             using var content = new StreamContent(fs);
             content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
             using var res = await _http.PutAsync(_baseDirUrl + Uri.EscapeDataString(name), content);
-            ThrowIfFailed(res);
+            await ThrowIfFailedAsync(res, "PUT");
         }
 
         public async Task DownloadFileAsync(string name, string localPath)
         {
             using var res = await _http.GetAsync(_baseDirUrl + Uri.EscapeDataString(name), HttpCompletionOption.ResponseHeadersRead);
-            ThrowIfFailed(res);
+            await ThrowIfFailedAsync(res, "GET");
             await using var fs = File.Create(localPath);
             await res.Content.CopyToAsync(fs);
         }
 
-        private static void ThrowIfFailed(HttpResponseMessage res)
+        private static async Task ThrowIfFailedAsync(HttpResponseMessage res, string method)
         {
             if (res.IsSuccessStatusCode || (int)res.StatusCode == 207) return;
+            string? detail = null;
+            try
+            {
+                detail = WebDavCheckService.ExtractServerDetail(
+                    await res.Content.ReadAsStringAsync(),
+                    res.Content.Headers.ContentType?.MediaType);
+            }
+            catch { }
+
             throw res.StatusCode switch
             {
                 HttpStatusCode.Unauthorized => new SyncDiagnosticException("账号或应用密码不正确（401）。坚果云请使用第三方应用密码。"),
                 HttpStatusCode.Forbidden => new SyncDiagnosticException("没有权限读写该目录（403）。"),
                 HttpStatusCode.NotFound => new SyncDiagnosticException("同步目录不存在（404）。"),
+                HttpStatusCode.MethodNotAllowed => new SyncDiagnosticException(
+                    method == "PROPFIND"
+                        ? "这个地址不是 WebDAV 入口（HTTP 405），请检查路径末尾（如 /dav/ 或 OpenList 网盘目录）。"
+                        : "服务器拒绝写入（HTTP 405），请检查目录路径与 WebDAV 写入/管理权限。"),
                 HttpStatusCode.Conflict => new SyncDiagnosticException("目录路径冲突（409），请检查文件夹层级。"),
                 (HttpStatusCode)429 => new SyncDiagnosticException("请求过于频繁（429），坚果云触发限流，请稍后再试。"),
                 (HttpStatusCode)507 => new SyncDiagnosticException("网盘空间不足（507）。"),
-                _ => new SyncDiagnosticException($"WebDAV 返回错误 {(int)res.StatusCode} ({res.ReasonPhrase})。"),
+                _ => new SyncDiagnosticException(string.IsNullOrEmpty(detail)
+                    ? $"WebDAV 返回错误 {(int)res.StatusCode} ({res.ReasonPhrase})。"
+                    : $"WebDAV 返回错误 {(int)res.StatusCode}：{detail}"),
             };
         }
 

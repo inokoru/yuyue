@@ -51,6 +51,9 @@ class Library(private val context: Context) {
     var alert: String?
         get() = currentAlert?.message
         set(message) { currentAlert = message?.let { Alert(it) } }
+    /** A synced book waiting for user confirmation before downloading over cellular data. */
+    var pendingCellularDownload by mutableStateOf<BookSummary?>(null)
+        private set
     /** The note at the bottom after deleting or importing, with its undo. */
     var toast by mutableStateOf<Toast?>(null)
         private set
@@ -85,7 +88,7 @@ class Library(private val context: Context) {
     val shareStream by lazy { app.yuyue.speech.ShareStream(context, this).also { it.resume() } }
     /** 局域网传录音: Macs nearby offering recordings. */
     val recordingFetch by lazy { app.yuyue.speech.RecordingFetch(context, this).also { it.browse() } }
-    /** 广播剧's clips, made in the background. */
+    /** 声剧's clips, made in the background. */
     val dramaSynth by lazy { app.yuyue.speech.DramaSynth(context, this) }
     /** 播客与书房电台: initialized lazily when first visited or synced so cold start stays instant. */
     private var _podcastHub: app.yuyue.podcast.PodcastHub? = null
@@ -141,11 +144,45 @@ class Library(private val context: Context) {
 
     fun open(book: BookSummary, intent: OpenIntent? = null) {
         if (!book.available) {
-            note(Toast.Icon.Download, t("《%@》在别的设备上", book.title), t("把同一个文件导入这台手机，进度和笔记就接上了"))
+            if (!sync.on) {
+                note(Toast.Icon.Download, t("《%@》在别的设备上", book.title), t("把同一个文件导入这台手机，进度和笔记就接上了"))
+                return
+            }
+            if (book.id in sync.downloadingBooks) return
+            if (sync.needsCellularConfirm()) {
+                pendingCellularDownload = book
+            } else {
+                downloadBookFromSync(book)
+            }
             return
         }
         if (intent != null) intents[book.id] = intent else intents.remove(book.id)
         presented = book.id
+    }
+
+    fun confirmCellularDownload() {
+        val book = pendingCellularDownload ?: return
+        pendingCellularDownload = null
+        downloadBookFromSync(book)
+    }
+
+    fun dismissCellularDownload() {
+        pendingCellularDownload = null
+    }
+
+    private fun downloadBookFromSync(book: BookSummary) {
+        sync.downloadBook(book) { result ->
+            when (result) {
+                app.yuyue.sync.Sync.BookDownloadResult.Downloaded ->
+                    note(Toast.Icon.Check, t("已下载《%@》", book.title), t("点一下即可打开"))
+                app.yuyue.sync.Sync.BookDownloadResult.NotFoundOnRemote ->
+                    note(Toast.Icon.Download, t("网盘里还没有《%@》的文件", book.title), t("请先在有这本书的设备上开启「书文件」同步，或手动导入文件"))
+                is app.yuyue.sync.Sync.BookDownloadResult.Failed ->
+                    note(Toast.Icon.Error, t("下载《%@》失败", book.title), result.message)
+                app.yuyue.sync.Sync.BookDownloadResult.AlreadyDownloading,
+                app.yuyue.sync.Sync.BookDownloadResult.NotConfigured -> Unit
+            }
+        }
     }
 
     fun open(bookID: String, at: Position, query: String? = null, hit: uniffi.yuyue_core.SearchHit? = null) {

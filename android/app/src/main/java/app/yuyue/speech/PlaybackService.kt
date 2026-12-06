@@ -17,7 +17,7 @@ import androidx.media3.session.MediaLibraryService.LibraryParams
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.SessionError
 import com.google.common.collect.ImmutableList
-import app.yuyue.MainActivity
+import app.yuyue.AppActivity
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
@@ -247,7 +247,7 @@ class PlaybackService : MediaLibraryService() {
         super.onCreate()
         val power = getSystemService(POWER_SERVICE) as PowerManager
         playbackWakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:Playback")
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(this, 0, Intent(this, AppActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         session = MediaLibrarySession.Builder(this, Session.sessionPlayer, Library()).setSessionActivity(open).build().also {
             // Started by the player, not by a controller: the notification needs the session added.
             addSession(it)

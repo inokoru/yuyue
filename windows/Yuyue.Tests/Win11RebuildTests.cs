@@ -33,6 +33,8 @@ public sealed class Win11RebuildTests : IDisposable
             Assert.Equal("grid", lib.Prefs.ShelfViewMode);
             Assert.Equal("all", lib.Prefs.LastShelfSection);
             Assert.Equal("smart", lib.Prefs.ReaderSpaceAction); // default: smart space
+            Assert.Equal("floating", lib.Prefs.ReaderBottomBarMode); // default: Win11 floating capsule
+            Assert.False(lib.Prefs.ReaderFloatingBarPinned);
             Assert.True(lib.Prefs.UseWarmMica);
 
             // Mutate & persist including SavedTabEntry with SplitBookId
@@ -42,6 +44,8 @@ public sealed class Win11RebuildTests : IDisposable
             lib.Prefs.ShelfViewMode = "list";
             lib.Prefs.LastShelfSection = "podcasts";
             lib.Prefs.ReaderSpaceAction = "listen";
+            lib.Prefs.ReaderBottomBarMode = "docked";
+            lib.Prefs.ReaderFloatingBarPinned = true;
             lib.Prefs.UseWarmMica = false;
             lib.Prefs.NavPaneCompact = true;
             lib.Prefs.LastOpenTabs =
@@ -59,6 +63,8 @@ public sealed class Win11RebuildTests : IDisposable
         Assert.Equal("list", reloaded.Prefs.ShelfViewMode);
         Assert.Equal("podcasts", reloaded.Prefs.LastShelfSection);
         Assert.Equal("listen", reloaded.Prefs.ReaderSpaceAction);
+        Assert.Equal("docked", reloaded.Prefs.ReaderBottomBarMode);
+        Assert.True(reloaded.Prefs.ReaderFloatingBarPinned);
         Assert.False(reloaded.Prefs.UseWarmMica);
         Assert.True(reloaded.Prefs.NavPaneCompact);
         Assert.Equal(2, reloaded.Prefs.LastOpenTabs.Count);
@@ -94,6 +100,8 @@ public sealed class Win11RebuildTests : IDisposable
         Assert.Contains(SettingsSearchIndex.Search("ui font"), e => e.PageId == "appearance");
         Assert.Contains(SettingsSearchIndex.Search("text size"), e => e.PageId == "appearance");
         Assert.Contains(SettingsSearchIndex.Search("空格"), e => e.PageId == "general");
+        Assert.Contains(SettingsSearchIndex.Search("悬浮胶囊"), e => e.PageId == "reading");
+        Assert.Contains(SettingsSearchIndex.Search("floating"), e => e.PageId == "reading");
         Assert.Contains(SettingsSearchIndex.Search("webdav"), e => e.PageId == "sync");
         Assert.Contains(SettingsSearchIndex.Search("obsidian"), e => e.PageId == "export");
         Assert.Contains(SettingsSearchIndex.Search("kokoro"), e => e.PageId == "listening");

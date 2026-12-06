@@ -46,6 +46,58 @@ final class Player {
     var rate: Float = 1 {
         didSet { if rate != oldValue { rateChanged(from: oldValue) } }
     }
+    /// Per-book independent listening volume (defaults to following system volume).
+    private(set) var followSystemVolume: Bool = true
+    private(set) var bookVolume: Float = BookVolumeStore.defaultVolume
+    @ObservationIgnored private var lastNonZeroVolume: Float = BookVolumeStore.defaultRestoreVolume
+
+    private var currentBookVolumeState: BookVolumeState {
+        BookVolumeState(followSystem: followSystemVolume, volume: bookVolume)
+    }
+
+    private func applyNodeVolume() {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "debugMute") {
+            node.volume = 0
+            boostEQ.globalGain = 0
+            boostEQ.bypass = true
+            return
+        }
+        #endif
+        let resolved = BookVolumeStore.resolvePlaybackGain(state: currentBookVolumeState)
+        node.volume = resolved.linearVolume
+        let db = resolved.boostDb
+        boostEQ.globalGain = db
+        boostEQ.bypass = db <= 0.01
+    }
+
+    /// Switch whether this book follows system media volume (`true`) or uses its own level.
+    func setFollowSystemVolume(_ follow: Bool) {
+        guard followSystemVolume != follow else { return }
+        followSystemVolume = follow
+        BookVolumeStore.save(bookID: detail.summary.id, state: currentBookVolumeState)
+        applyNodeVolume()
+    }
+
+    /// Set this book's independent volume (`0...1`), automatically turning off「跟随系统」.
+    func setBookVolume(_ value: Float) {
+        let clamped = BookVolumeStore.clamp(value)
+        followSystemVolume = false
+        bookVolume = clamped
+        if clamped >= BookVolumeStore.minRestoreVolume { lastNonZeroVolume = clamped }
+        BookVolumeStore.save(bookID: detail.summary.id, state: currentBookVolumeState)
+        applyNodeVolume()
+    }
+
+    /// Toggle mute for this book or restore its last audible volume.
+    func toggleMute() {
+        let result = BookVolumeStore.toggleMute(current: currentBookVolumeState, lastNonZero: lastNonZeroVolume)
+        followSystemVolume = result.state.followSystem
+        bookVolume = result.state.clampedVolume
+        lastNonZeroVolume = result.remembered
+        BookVolumeStore.save(bookID: detail.summary.id, state: currentBookVolumeState)
+        applyNodeVolume()
+    }
     var failure: String?
     /// 设备过热（`.critical`）回退系统声音时在朗读面板顶部温和告知，进下一章恢复后自动消失。
     private(set) var thermalNotice: String?
@@ -194,6 +246,7 @@ final class Player {
     @ObservationIgnored private let engine = AVAudioEngine()
     @ObservationIgnored private let node = AVAudioPlayerNode()
     @ObservationIgnored private let speed = AVAudioUnitTimePitch()
+    @ObservationIgnored private let boostEQ = AVAudioUnitEQ(numberOfBands: 0)
 
     private struct Line {
         let spot: Spot
@@ -237,7 +290,7 @@ final class Player {
     @ObservationIgnored private var voices: [String: (any Voice)?] = [:]
     /// 上一次因朗读出错而停下时的位置，供「重试」或「换成系统声音」后从原地续播。
     @ObservationIgnored private var failedSpot: Spot?
-    /// 整章锁定的广播剧音质层（`Studio` vs `Live`），绝不在章内句间切换音质。
+    /// 整章锁定的声剧音质层（`Studio` vs `Live`），绝不在章内句间切换音质。
     @ObservationIgnored private var sectionLayers: [UInt32: DramaLayer] = [:]
     @ObservationIgnored private var thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
     @ObservationIgnored private var fetchingAhead: (section: UInt32, sentence: Int, voice: String, task: Task<Void, Never>)?
@@ -262,14 +315,19 @@ final class Player {
         self.detail = detail
         self.core = core
         self.script = script ?? .book(core, detail, roles: BookRoles(core: core, bookID: detail.summary.id))
+        let savedVol = BookVolumeStore.load(bookID: detail.summary.id)
+        followSystemVolume = savedVol.followSystem
+        bookVolume = savedVol.clampedVolume
+        lastNonZeroVolume = savedVol.clampedVolume >= BookVolumeStore.minRestoreVolume
+            ? savedVol.clampedVolume
+            : BookVolumeStore.defaultRestoreVolume
         engine.attach(node)
         engine.attach(speed)
+        engine.attach(boostEQ)
         engine.connect(node, to: speed, format: Speech.format)
-        engine.connect(speed, to: engine.mainMixerNode, format: Speech.format)
-        #if DEBUG
-        // `-debugMute 1`: plays without a sound, for trying the player while someone works nearby.
-        if UserDefaults.standard.bool(forKey: "debugMute") { node.volume = 0 }
-        #endif
+        engine.connect(speed, to: boostEQ, format: Speech.format)
+        engine.connect(boostEQ, to: engine.mainMixerNode, format: Speech.format)
+        applyNodeVolume()
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             // The output changed (headphones, AirPlay): the engine stopped, so start again where we were.

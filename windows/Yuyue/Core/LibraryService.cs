@@ -81,6 +81,8 @@ public sealed class DevicePrefs
     public string VoiceId { get; set; } = "";
     public string VoiceIdEn { get; set; } = "";
     public double SpeechRate { get; set; } = 1.0;
+    public HashSet<string> BookListenCustomVolumeBooks { get; set; } = new();
+    public Dictionary<string, float> BookListenVolumes { get; set; } = new();
     public bool StepBySentence { get; set; } = false;
     public bool StepGuideSeen { get; set; } = false;
     public string CloudVoiceAzureRegion { get; set; } = "eastasia";
@@ -155,12 +157,16 @@ public sealed class DevicePrefs
     public string RemoteSourcesJson { get; set; } = "";
     public string PodcastStudioVoiceStyle { get; set; } = "studio-duo-zh";
     public Dictionary<string, bool> PodcastRememberedVoices { get; set; } = new();
+    public double PodcastRate { get; set; } = 1.0;
+    public bool PodcastStepBySentence { get; set; } = false;
 
     // 同步配置
     public string SyncMethod { get; set; } = "none"; // none | webdav | s3 | folder | gdrive
     public string WebDavUrl { get; set; } = "https://dav.jianguoyun.com/dav/";
     public string WebDavUser { get; set; } = "";
     public string WebDavFolder { get; set; } = "yuyue";
+    public string WebDavCertSha256 { get; set; } = "";
+    public string WebDavCertHost { get; set; } = "";
     public string S3Endpoint { get; set; } = "";
     public string S3Bucket { get; set; } = "";
     public string S3AccessKeyId { get; set; } = "";
@@ -203,6 +209,8 @@ public sealed class DevicePrefs
     public double CompanionFloatHeight { get; set; } = 600.0;
     public double? CompanionFloatX { get; set; }
     public double? CompanionFloatY { get; set; }
+    public int? CompanionFloatScreenX { get; set; }
+    public int? CompanionFloatScreenY { get; set; }
 
     // 背景白噪音偏好（对齐 SoundLibrary）
     public string AmbientSoundId { get; set; } = ""; // "" | rain | fire | stream | night | cafe | wind
@@ -224,6 +232,8 @@ public sealed class DevicePrefs
     public string LastShelfSection { get; set; } = "all"; // all | progress | podcasts | audio | notes | words | collections | col:<id>
     public bool NavPaneCompact { get; set; } = false;
     public string ReaderSpaceAction { get; set; } = "smart"; // smart (静读翻页/听书暂停) | listen (始终朗读暂停)
+    public string ReaderBottomBarMode { get; set; } = "floating"; // floating (悬浮胶囊) | docked (经典固定底栏)
+    public bool ReaderFloatingBarPinned { get; set; } = false; // 悬浮胶囊是否常驻显示
     public bool UseWarmMica { get; set; } = true;
     public double ReaderLeftPaneWidth { get; set; } = 260.0;
     public double ReaderScrollWidth { get; set; } = 0;

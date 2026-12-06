@@ -248,9 +248,17 @@ struct MacRemoteLibraryTests {
             ("canvas-grid-dark", true, NSSize(width: 820, height: 560), AnyView(
                 MacRemoteCanvasView(library: library, source: sampleSource, initialFeed: sampleFeed, initialChips: sampleChips)
             )),
-            ("popover-light", false, NSSize(width: 316, height: 180), AnyView(
-                MacImportPopover(library: library, tint: .byDefault, onImportLocal: {}, onOpenSource: { _ in }, onAddSource: {})
-                    .background(YYColor.card)
+            ("popover-light", false, NSSize(width: 364, height: 240), AnyView(
+                ZStack {
+                    YYColor.bg
+                    MacImportPopover(library: library, tint: .byDefault, onImportLocal: {}, onOpenSource: { _ in }, onAddSource: {})
+                }
+            )),
+            ("popover-dark", true, NSSize(width: 364, height: 240), AnyView(
+                ZStack {
+                    YYColor.bg
+                    MacImportPopover(library: library, tint: .byDefault, onImportLocal: {}, onOpenSource: { _ in }, onAddSource: {})
+                }
             )),
             ("form-opds-light", false, NSSize(width: 496, height: 428), AnyView(
                 MacRemoteSourceSheet(library: library, source: nil, initialKind: .opds)
@@ -291,7 +299,7 @@ struct MacRemoteLibraryTests {
 
 // MARK: - Minimal Loopback HTTP Test Server
 
-private final class LoopbackHTTPServer: @unchecked Sendable {
+final class LoopbackHTTPServer: @unchecked Sendable {
     struct Request: Sendable {
         let method: String
         let path: String

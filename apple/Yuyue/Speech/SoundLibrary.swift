@@ -1,7 +1,7 @@
 import Foundation
 import YuyueCore
 
-/// 声音素材库: the room tones and spot sounds 广播剧 lays its scenes with, richer than the ones
+/// 声音素材库: the room tones and spot sounds 声剧 lays its scenes with, richer than the ones
 /// the core makes from noise. Fetched once from 语阅's own release when a play is first made
 /// with 环境音 or 音效 on, checked against its BLAKE3, kept beside the library, and told to the
 /// core. Until it's here, or offline, the built-in sounds play as before.

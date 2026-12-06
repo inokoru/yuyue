@@ -69,6 +69,10 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     }
     var tocShown by mutableStateOf(false)
     var settingsShown by mutableStateOf(false)
+    /** Minimal 3-row progress jump card anchored under the top bar. */
+    var progressJumpShown by mutableStateOf(false)
+    /** Whether the progress jump card opens directly into inline page/% input mode. */
+    var progressJumpEditing by mutableStateOf(false)
     var section by mutableIntStateOf(0)
         private set
     var page by mutableIntStateOf(0)
@@ -196,6 +200,8 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     var infoShown by mutableStateOf(false)
     var rulesShown by mutableStateOf(false)
     var colorRulesShown by mutableStateOf(false)
+    var quickColorText by mutableStateOf<String?>(null)
+    var pendingColorRuleDraft by mutableStateOf<uniffi.yuyue_core.ColorRule?>(null)
     var txtShown by mutableStateOf(false)
     /** Why a TXT may have been decoded or split wrong, for the hint pill leading to 编码和目录. */
     var txtDoubt by mutableStateOf<String?>(null)
@@ -765,6 +771,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     fun go(item: TocItem) {
         leaving()
         turnedByHand(pager)
+        turnsSinceJump = 0
         val matched = tocChapters.firstOrNull {
             it.item.section == item.section &&
                 it.item.anchor == item.anchor &&
@@ -777,6 +784,42 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             pinnedTocOrigin = null
         }
         pager.show(item.section.toInt(), item.anchor?.let { Target.Anchor(it) } ?: Target.Start)
+    }
+
+    /** Opens the progress jump card (bringing top chrome up if needed). */
+    fun openProgressJump(editing: Boolean = false) {
+        if (searchShown) endSearch()
+        progressJumpEditing = editing
+        chromeShown = true
+        progressJumpShown = true
+    }
+
+    /** Jumps directly to a 0–1 whole-book fraction using unit-weighted resolution, recording `returnTo` once. */
+    fun seekToFraction(rawFraction: Double) {
+        val d = detail ?: return
+        val spans = d.sections.mapIndexed { idx, s ->
+            ReaderProgressNav.SectionSpan(
+                index = idx,
+                units = s.units.toInt(),
+                sentences = s.sentences.toInt(),
+                isCounted = s.linear && s.kind == SectionKind.TEXT,
+            )
+        }
+        val target = ReaderProgressNav.resolvePosition(rawFraction, spans) ?: return
+        leaving()
+        turnedByHand(pager)
+        turnsSinceJump = 0
+        pinnedTocChapterID = null
+        pendingPinnedTocID = null
+        pinnedTocOrigin = null
+        opened = true
+        pager.show(target.first, Target.Sentence(target.second, "third"))
+    }
+
+    /** Dismisses the saved return anchor without jumping back. */
+    fun dismissReturn() {
+        returnTo = null
+        turnsSinceJump = 0
     }
 
     fun jump(section: Int, sentence: Int) {
@@ -1728,6 +1771,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         lastTurn = android.os.SystemClock.elapsedRealtime()
         followFrom = System.currentTimeMillis() + 8000
         chromeShown = false
+        progressJumpShown = false
         dismissCards()
         if (elsewhere != null) dismissElsewhere()
         player?.let { p ->
@@ -1750,6 +1794,10 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         if (lookup != null) return closeLookup()
         if (openNote != null && m.link == null) {
             openNote = null
+            return
+        }
+        if (progressJumpShown) {
+            progressJumpShown = false
             return
         }
         if (chromeShown) {
@@ -2005,7 +2053,7 @@ fun ReaderSettings.cssFont(): String? {
             Font.SERIF -> "serif"
             Font.KAI -> "kaiti"
             Font.WEN_KAI -> "wenkai"
-            null -> "p-font"
+            Font.PUBLISHER, null -> "p-font"
         }
         return "$family, var(--yy-$fallback)"
     }
@@ -2014,6 +2062,7 @@ fun ReaderSettings.cssFont(): String? {
         Font.SERIF -> "serif"
         Font.KAI -> "kai"
         Font.WEN_KAI -> "wenkai"
+        Font.PUBLISHER -> "publisher"
         null -> null
     }
 }

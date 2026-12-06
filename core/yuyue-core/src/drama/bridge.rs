@@ -227,7 +227,7 @@ impl YuyueCore {
     /// script `人物：`) to offer dialogue features. Scans at most the first 12 sections without
     /// building a full-book cast or drama state, stopping as soon as 6 distinct utterances are found.
     /// Whether the book has genuine character dialogue (not just essays, psychology/non-fiction
-    /// books with citations or inline quoted terms): books without don't offer 气泡模式 / 广播剧.
+    /// books with citations or inline quoted terms): books without don't offer 气泡模式 / 声剧.
     pub fn book_has_dialogue(&self, book_id: String) -> Result<bool> {
         let n = self.manifest(&book_id)?.sections.len() as u32;
         let mut explicit_lines = 0usize;

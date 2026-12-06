@@ -89,7 +89,7 @@ struct PhoneReadingShelf<Menu: View>: View {
                 BookCover(book: book, bleed: true)
                     .opacity(book.available ? 1 : 0.45)
                     .overlay(alignment: .bottomTrailing) {
-                        if !book.available { unavailableBadge }
+                        if !book.available { unavailableBadge(for: book) }
                     }
                     .frame(width: Self.cover.width, height: Self.cover.height)
                     .opacity(on ? 1 : 0)
@@ -142,7 +142,7 @@ struct PhoneReadingShelf<Menu: View>: View {
                 BookCover(book: book, bleed: true)
                     .opacity(book.available ? 1 : 0.45)
                     .overlay(alignment: .bottomTrailing) {
-                        if !book.available { unavailableBadge }
+                        if !book.available { unavailableBadge(for: book) }
                     }
                     .frame(width: Self.cover.width, height: Self.cover.height)
                     .clipShape(.rect(cornerRadius: 9))
@@ -185,13 +185,23 @@ struct PhoneReadingShelf<Menu: View>: View {
         return playing(book) ? "waveform" : "headphones"
     }
 
-    private var unavailableBadge: some View {
-        Image(systemName: "icloud.and.arrow.down")
-            .font(.yy(size: 11, weight: .semibold))
-            .foregroundStyle(YYColor.t2)
-            .padding(6)
-            .background(YYColor.card, in: .circle)
-            .padding(6)
+    private func unavailableBadge(for book: BookSummary) -> some View {
+        let downloading = library.sync.downloadingBooks.contains(book.id)
+        return Group {
+            if downloading {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(YYTint.standard.accent)
+                    .frame(width: 13, height: 13)
+            } else {
+                Image(systemName: "icloud.and.arrow.down")
+                    .font(.yy(size: 11, weight: .semibold))
+                    .foregroundStyle(YYColor.t2)
+            }
+        }
+        .padding(6)
+        .background(YYColor.card, in: .circle)
+        .padding(6)
     }
 
     private func read(_ book: BookSummary) {
@@ -204,6 +214,9 @@ struct PhoneReadingShelf<Menu: View>: View {
 
     /// Who wrote it and how long is left (a PDF: which page).
     private func meta(_ book: BookSummary) -> String {
+        if !book.available, library.sync.downloadingBooks.contains(book.id) {
+            return [book.author, String(localized: "正在下载…")].compactMap { $0 }.joined(separator: " · ")
+        }
         if book.format == .pdf, book.page > 0 { return [book.author, String(localized: "第 \(book.page) 页")].compactMap { $0 }.joined(separator: " · ") }
         return [book.author, book.remaining].compactMap { $0 }.joined(separator: " · ")
     }

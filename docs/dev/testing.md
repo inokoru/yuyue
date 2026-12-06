@@ -10,7 +10,7 @@
 
 | 文件 | 用途 |
 |---|---|
-| `hongloumeng.epub` | 中文长书，有对话，测分角色和广播剧 |
+| `hongloumeng.epub` | 中文长书，有对话，测分角色和声剧 |
 | `great-gatsby.epub`、`pride-and-prejudice.epub` | 英文，测外文功能 |
 | `beiying.txt`、`beiying-gbk.txt`、`beiying.epub` | 同一篇短文的三种格式；GBK 测编码识别 |
 | `edge-cases.epub` | 各种怪排版 |
@@ -154,14 +154,14 @@ Android Studio 里，`@PreviewTest` 旁边的运行按钮也能录、也能比�
 - Mac：启动参数加 `-debugLiveVoiceURL http://127.0.0.1:8765/live-zipvoice-1.zip -debugVoicePackURL http://127.0.0.1:8765/voices-1.zip`
 - Android：把两个 zip 推到 `/sdcard/Download/`，启动时加 `-e liveVoicePath <zip 路径> -e voicePackPath <zip 路径>`
 
-## 三、分角色和广播剧
+## 三、分角色和声剧
 
 | # | 做什么 | 应该 |
 |---|---|---|
 | 1 | 打开红楼梦第三回 | 对话气泡对 |
 | 2 | 给一个人物换声音 | 下一句生效 |
 | 3 | 打开 dash-dialogue.txt | “——”和“某某：”开头的句子成气泡 |
-| 4 | 广播剧：一回从头听到尾 | 带环境音；关掉环境音后下一句没有底 |
+| 4 | 声剧：一回从头听到尾 | 带环境音；关掉环境音后下一句没有底 |
 | 5 | 导出 m4b | 在“图书”等播放器里能看到章节 |
 
 ## 四、有声书

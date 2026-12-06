@@ -298,7 +298,7 @@ public sealed partial class ReaderPaneView
             Font.Serif => "var(--yy-serif)",
             Font.Kai => "var(--yy-kaiti)",
             Font.WenKai => "var(--yy-wenkai)",
-            _ => "var(--yy-p-font)",
+            Font.Publisher or _ => "var(--yy-p-font)",
         };
 
         if (!string.IsNullOrWhiteSpace(face))
@@ -349,6 +349,7 @@ public sealed partial class ReaderPaneView
             Font.Serif => "serif",
             Font.Kai => "kai",
             Font.WenKai => "wenkai",
+            Font.Publisher => "publisher",
             _ => null,
         };
     }
@@ -380,7 +381,7 @@ public sealed partial class ReaderPaneView
         try
         {
             await host.SetUiAsync(L10n.IsEnglish ? "en" : L10n.IsTraditional ? "zh-Hant" : "zh");
-            await host.SetStepModeAsync(_audio.StepBySentence && TtsBarHost.Visibility == Visibility.Visible);
+            await host.SetStepModeAsync(_audio.StepBySentence && _ttsSessionActive);
 
             if (_bubblesOn)
             {
@@ -683,7 +684,7 @@ public sealed partial class ReaderPaneView
                     break;
 
                 case "activePage":
-                    if (msg.Page is int pg && pg >= 0 && _settings.Mode == LayoutMode.Paginated && (_audio.IsPlaying || TtsBarHost.Visibility == Visibility.Visible) && _ttsFollowPage && pg != _currentPage)
+                    if (msg.Page is int pg && pg >= 0 && _settings.Mode == LayoutMode.Paginated && (_audio.IsPlaying || _ttsSessionActive) && _ttsFollowPage && pg != _currentPage)
                     {
                         await JumpToPageAsync(pg);
                     }
@@ -904,6 +905,10 @@ public sealed partial class ReaderPaneView
                 case "winKey":
                     HandleForwardedWebViewKey(msg);
                     break;
+
+                case "winEdgeHover":
+                    OnWebViewEdgeHover(msg.Bottom == true);
+                    break;
             }
         }
         catch (Exception ex)
@@ -924,7 +929,9 @@ public sealed partial class ReaderPaneView
         if (k == "F3") { StepSearchHit(forward: !shift); return; }
         if (k == "Escape")
         {
-            if (HasOpenOverlay())
+            if (ListenOnlyCover.Visibility == Visibility.Visible)
+                ExitListenOnly_Click(this, new RoutedEventArgs());
+            else if (HasOpenOverlay())
                 DismissOverlays();
             else if (_rightPaneOpen)
             {
@@ -988,6 +995,10 @@ public sealed partial class ReaderPaneView
             else _ = PrevPageOrSectionAsync();
             return;
         }
+        if (!ctrl && !alt && !shift && (k == "h" || k == "H"))
+        {
+            if (TryHandleStepModeHighlightKey()) return;
+        }
         if (alt && !ctrl && k == "ArrowLeft") { NavigateHistory(isBack: true); return; }
         if (alt && !ctrl && k == "ArrowRight") { NavigateHistory(isBack: false); return; }
         if (ctrl && !alt && shift && (k == "t" || k == "T")) { _ownerWindow.ReopenLastClosedTab(); return; }
@@ -1008,17 +1019,17 @@ public sealed partial class ReaderPaneView
         }
         if (ctrl && !alt && (k == "f" || k == "F")) { OpenLeftPane("search"); FocusLeftSearchBox(); return; }
         if (ctrl && !alt && (k == "d" || k == "D")) { ToggleBookmarkAtCurrentPosition(); return; }
-        if (ctrl && !alt && (k == "g" || k == "G")) { StatusProgress_Click(StatusProgressBtn, new RoutedEventArgs()); return; }
+        if (ctrl && !alt && (k == "g" || k == "G")) { OpenProgressJump(initialEditing: true); return; }
         if (ctrl && !alt && !shift && (k == "i" || k == "I")) { OpenBookInfo(); return; }
         if (ctrl && !alt && !shift && (k == "j" || k == "J")) { ToggleRightPaneTab("companion"); return; }
         if (ctrl && !alt && (k == "[" || c == "BracketLeft"))
         {
-            if (_audio.IsPlaying || TtsBarHost.Visibility == Visibility.Visible) _audio.Previous();
+            if (_audio.IsPlaying || _ttsSessionActive) _audio.Previous();
             return;
         }
         if (ctrl && !alt && (k == "]" || c == "BracketRight"))
         {
-            if (_audio.IsPlaying || TtsBarHost.Visibility == Visibility.Visible) _audio.Next();
+            if (_audio.IsPlaying || _ttsSessionActive) _audio.Next();
             return;
         }
         if (ctrl && !alt && !shift && (k == "w" || k == "W")) { if (_ownerWindow.ActiveTab is { } tab && !tab.IsPinned) _ = _ownerWindow.CloseTabAsync(tab); return; }
@@ -1243,7 +1254,7 @@ public sealed partial class ReaderPaneView
         }
 
         bool canReuseOutgoing = !_audio.IsPlaying
-            && TtsBarHost.Visibility != Visibility.Visible
+            && !_ttsSessionActive
             && _activeSelection is null
             && _editingMark is null;
         var outgoing = (canReuseOutgoing ? _pageTurnOverlay.TryGetSnapshot(fromSection, fromPage, w, h) : null)
@@ -1832,6 +1843,26 @@ public sealed partial class ReaderPaneView
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DeleteMarkBtn, L10n.T("取消划线"));
     }
 
+    private ReaderRect? _lastSelectionRect;
+    private bool _selectionCardHasNote;
+    private bool _selectionCardExpanded;
+
+    private void RefreshSelectionExpandVisual()
+    {
+        bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        var p = ThemeHelper.Palette(dark);
+        SelectionExpandBtn.Background = ThemeHelper.Brush(_selectionCardExpanded ? tc.Soft : p.Inset);
+        SelectionExpandBtn.Content = YYIcons.Make(
+            _selectionCardExpanded ? "chevron-up" : "chevron-down",
+            11,
+            ThemeHelper.Brush(_selectionCardExpanded ? tc.Accent : p.T2));
+        string tip = L10n.T(_selectionCardExpanded ? "收起" : "更多操作");
+        ToolTipService.SetToolTip(SelectionExpandBtn, tip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SelectionExpandBtn, tip);
+        SelectionExtraRow.Visibility = _selectionCardExpanded ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void ShowSelectionCard(ReaderRect rect, Mark? existingMark, Mark? overlappingMark = null)
     {
         WordCard.Visibility = Visibility.Collapsed;
@@ -1844,6 +1875,10 @@ public sealed partial class ReaderPaneView
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
         var p = ThemeHelper.Palette(dark);
         bool hasNote = existingMark is not null && !string.IsNullOrWhiteSpace(existingMark.Note);
+        bool canQuickColor = existingMark is null && !string.IsNullOrWhiteSpace(_activeSelection?.Text);
+        _lastSelectionRect = rect;
+        _selectionCardHasNote = hasNote;
+        _selectionCardExpanded = false;
 
         // Highlight active fill swatch or elevated line capsule inside the native stone rail
         var activeStyle = existingMark?.Style;
@@ -1897,6 +1932,11 @@ public sealed partial class ReaderPaneView
         {
             SelectionNoteSection.Visibility = Visibility.Collapsed;
         }
+
+        SelectionColorBtn.Visibility = canQuickColor ? Visibility.Visible : Visibility.Collapsed;
+        SelectionCopyBtn.Visibility = canQuickColor ? Visibility.Collapsed : Visibility.Visible;
+        SelectionExpandBtn.Visibility = canQuickColor ? Visibility.Visible : Visibility.Collapsed;
+        RefreshSelectionExpandVisual();
 
         SelectionCard.Opacity = 1;
         SelectionCard.IsHitTestVisible = true;
@@ -2630,6 +2670,66 @@ public sealed partial class ReaderPaneView
         }
     }
 
+    private void SelectionExpand_Click(object sender, RoutedEventArgs e)
+    {
+        _selectionCardExpanded = !_selectionCardExpanded;
+        RefreshSelectionExpandVisual();
+        if (_lastSelectionRect is { } rect)
+        {
+            double estH = (_selectionCardHasNote ? 140 : 96) + (_selectionCardExpanded ? 42 : 0);
+            PositionOverlayCard(SelectionCard, rect, 336, estH);
+        }
+    }
+
+    private async void ColorSelection_Click(object sender, RoutedEventArgs e)
+    {
+        string text = _activeSelection?.Text ?? "";
+        DismissOverlays();
+        if (string.IsNullOrWhiteSpace(text) || RootGrid.XamlRoot is not { } xr) return;
+        await ColorRulesDialog.ShowQuickColorSelectionDialogAsync(
+            xr,
+            _library,
+            _bookId,
+            _detail.Summary.Title,
+            text,
+            onChanged: () => _ = RefreshColorLayersAsync(),
+            showFeedback: (msg, undo) =>
+            {
+                if (undo is not null) ShowUndoableMarkAlert(msg, undo);
+                else ShowReaderAlert(msg);
+            },
+            onOpenFullEditor: async draft =>
+            {
+                if (RootGrid.XamlRoot is { } xr2)
+                {
+                    await ColorRulesDialog.ShowColorRulesDialogAsync(
+                        xr2,
+                        _library,
+                        _bookId,
+                        _detail.Summary.Title,
+                        () => _ = RefreshColorLayersAsync(),
+                        initialDraft: draft);
+                }
+            });
+    }
+
+    private async void ShareSelection_Click(object sender, RoutedEventArgs e)
+    {
+        string quote = _editingMark?.Text ?? _activeSelection?.Text ?? "";
+        string? note = _editingMark?.Note;
+        DismissOverlays();
+        if (string.IsNullOrWhiteSpace(quote) || RootGrid.XamlRoot is not { } xr) return;
+        await QuoteShareDialog.ShowAsync(
+            _ownerWindow,
+            xr,
+            quote,
+            note,
+            _detail.Summary.Title,
+            _detail.Summary.Authors.FirstOrDefault(),
+            _detail.Summary.CoverPath,
+            library: _library);
+    }
+
     private void CopySelection_Click(object sender, RoutedEventArgs e)
     {
         if (_editingMark is { } mk && !string.IsNullOrWhiteSpace(mk.Note) && sender is FrameworkElement anchor)
@@ -3172,6 +3272,7 @@ public sealed partial class ReaderPaneView
             AddItem("从这听", () => SpeakFromSelection_Click(this, new RoutedEventArgs()));
             AddItem("问书伴", () => AskSelection_Click(this, new RoutedEventArgs()));
             AddItem("翻译", () => TranslateSelection_Click(this, new RoutedEventArgs()));
+            AddItem("着色…", () => ColorSelection_Click(this, new RoutedEventArgs()));
             AddItem("复制", () => CopySelection_Click(this, new RoutedEventArgs()));
             AddItem("分享…", async () =>
             {

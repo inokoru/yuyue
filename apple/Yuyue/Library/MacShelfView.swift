@@ -34,6 +34,10 @@ struct MacShelfView: View {
     @State private var quick: String?
     @State private var sort = ShelfSort.recent
     @State private var importerShown = false
+    @State private var importMenuShown = false
+    @State private var importTriggerBox = YYViewBox()
+    @State private var importOverlayBox = YYViewBox()
+    @State private var importTriggerRect: CGRect = .zero
     @State private var remoteForm: RemoteFormMode?
     @State private var remoteVersion = 0
     @State private var menu: OpenMenu?
@@ -284,8 +288,12 @@ struct MacShelfView: View {
                 }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .quickSearch)) { _ in quick = quick == nil ? "" : nil }
+        .onReceive(NotificationCenter.default.publisher(for: .quickSearch)) { _ in
+            importMenuShown = false
+            quick = quick == nil ? "" : nil
+        }
         .onChange(of: filter) { old, next in
+            importMenuShown = false
             UserDefaults.standard.set((next ?? .all).storageKey, forKey: ShelfFilter.prefKey)
             if case .collection = next, old != .collections {
                 // Navigated directly from the sidebar rather than the wall.
@@ -541,10 +549,10 @@ struct MacShelfView: View {
         }
     }
 
-    /// “合集 14 ›”: the 合集墙. A book held over it a moment brings up every 合集 to drop it on.
+    /// “合集 14”: the 合集墙. A book held over it a moment brings up every 合集 to drop it on.
     private var allCollectionsRow: some View {
         Button { filter = .collections } label: {
-            SidebarRow(symbol: "square.stack", trailing: "\(library.collections.count) ›",
+            SidebarRow(symbol: "square.stack", count: library.collections.count,
                        on: filter == .collections || (currentCollection.map { id in !pinnedCollections.contains { $0.id == id } } ?? false),
                        drop: dropOverAll, tint: tint) {
                 Text("合集")
@@ -1081,7 +1089,7 @@ struct MacShelfView: View {
                     }
                     .padding(.bottom, 80)
                 }
-                .scrollDisabled(menu != nil)
+                .scrollDisabled(menu != nil || importMenuShown)
             }
         }
         // The title sits level with the window's buttons, as in the shelf's design.
@@ -1094,6 +1102,7 @@ struct MacShelfView: View {
             if abs(mainWidth - w) > 0.5 { mainWidth = w }
         }
         .overlay { menuLayer.animation(YYMotion.quick, value: menu?.book) }
+        .overlay { importMenuLayer }
         .overlay { dropHint }
         // Files held over the shelf: it softens and the hint fades up, both quickly.
         .animation(YYMotion.quick, value: dropCount != nil)
@@ -1120,11 +1129,57 @@ struct MacShelfView: View {
     private var importButton: some View {
         MacImportSplitPill(
             library: library,
-            tint: tint,
-            onImportLocal: { importerShown = true },
-            onOpenSource: { source in filter = .remote(source.id) },
-            onAddSource: { remoteForm = .add }
+            isMenuOpen: importMenuShown,
+            triggerBox: importTriggerBox,
+            onImportLocal: {
+                withAnimation(YYMotion.quick) { importMenuShown = false }
+                importerShown = true
+            },
+            onToggleMenu: {
+                if !importMenuShown {
+                    menu = nil
+                    let rect = importTriggerBox.frameInContainer(importOverlayBox.view)
+                    if rect.width > 0 { importTriggerRect = rect }
+                }
+                withAnimation(YYMotion.quick) { importMenuShown.toggle() }
+            }
         )
+    }
+
+    private var importMenuLayer: some View {
+        YYInlineMenuOverlay(
+            isPresented: importMenuShown,
+            cardWidth: 304,
+            alignment: .trailing,
+            gap: 6,
+            edgeMargin: 12,
+            fallbackOrigin: CGPoint(x: max(12, mainWidth - 304 - 28), y: 54),
+            respectTitlebar: false,
+            triggerBox: importTriggerBox,
+            overlayBox: importOverlayBox,
+            triggerRect: $importTriggerRect,
+            onDismiss: {
+                withAnimation(YYMotion.quick) { importMenuShown = false }
+            }
+        ) { width in
+            MacImportPopover(
+                library: library,
+                tint: tint,
+                width: width,
+                onImportLocal: {
+                    withAnimation(YYMotion.quick) { importMenuShown = false }
+                    importerShown = true
+                },
+                onOpenSource: { source in
+                    withAnimation(YYMotion.quick) { importMenuShown = false }
+                    filter = .remote(source.id)
+                },
+                onAddSource: {
+                    withAnimation(YYMotion.quick) { importMenuShown = false }
+                    remoteForm = .add
+                }
+            )
+        }
     }
 
     /// A status page cut into 书, 有声书: each shelf with books in it, the empty ones left out.
@@ -1302,12 +1357,21 @@ struct MacShelfView: View {
                     }
                     .overlay(alignment: .bottomTrailing) {
                         if !book.available {
-                            Image(systemName: "icloud.and.arrow.down")
-                                .font(.yy(size: 11, weight: .semibold))
-                                .foregroundStyle(YYColor.t2)
-                                .padding(6)
-                                .background(YYColor.card, in: .circle)
-                                .padding(6)
+                            Group {
+                                if library.sync.downloadingBooks.contains(book.id) {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                        .tint(tint.accent)
+                                        .frame(width: 13, height: 13)
+                                } else {
+                                    Image(systemName: "icloud.and.arrow.down")
+                                        .font(.yy(size: 11, weight: .semibold))
+                                        .foregroundStyle(YYColor.t2)
+                                }
+                            }
+                            .padding(6)
+                            .background(YYColor.card, in: .circle)
+                            .padding(6)
                         } else if library.hasAudio(book) {
                             AudioBadge()
                         }
@@ -1336,7 +1400,11 @@ struct MacShelfView: View {
     }
 
     @ViewBuilder private func note(_ book: BookSummary) -> some View {
-        if library.listening == book.id {
+        if !book.available && library.sync.downloadingBooks.contains(book.id) {
+            Text("正在下载…")
+                .font(.yy(size: 10.5))
+                .foregroundStyle(tint.accent)
+        } else if library.listening == book.id {
             Label("正在听 · \(book.percent)", systemImage: "headphones")
                 .labelStyle(TightLabel())
                 .font(.yy(size: 10.5))
@@ -1358,6 +1426,7 @@ struct MacShelfView: View {
     /// asked for from the keyboard or VoiceOver.
     private func showMenu(for book: BookSummary, at point: CGPoint?) {
         picking = nil
+        importMenuShown = false
         let origin = mainOriginBox.origin
         let at = point.map { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) } ?? CGPoint(x: 40, y: 80)
         menu = OpenMenu(book: book.id, at: at)
@@ -1446,7 +1515,26 @@ struct MacShelfView: View {
 
     private func open(_ book: BookSummary, _ intent: Library.OpenIntent?) {
         guard book.available else {
-            library.note(icon: "icloud.and.arrow.down", String(localized: "《\(book.title)》在别的设备上"), String(localized: "把同一个文件拖进来，进度和笔记就接上了"))
+            guard library.sync.isOn else {
+                library.note(icon: "icloud.and.arrow.down", String(localized: "《\(book.title)》在别的设备上"), String(localized: "把同一个文件拖进来，进度和笔记就接上了"))
+                return
+            }
+            guard !library.sync.downloadingBooks.contains(book.id) else { return }
+            Task {
+                let result = await library.sync.downloadBook(book)
+                switch result {
+                case .downloaded:
+                    library.note(icon: "checkmark", String(localized: "已下载《\(book.title)》"), String(localized: "点一下即可打开"))
+                case .notFoundOnRemote:
+                    library.note(icon: "icloud.and.arrow.down", String(localized: "网盘里还没有《\(book.title)》的文件"), String(localized: "请先在有这本书的设备上开启「书文件」同步，或手动导入文件"))
+                case .downloadingInICloud:
+                    library.note(icon: "icloud.and.arrow.down", String(localized: "正在从 iCloud 获取《\(book.title)》"), String(localized: "稍后再点一下即可打开"))
+                case .failed(let reason):
+                    library.note(icon: "exclamationmark.triangle", String(localized: "下载《\(book.title)》失败"), reason)
+                case .alreadyDownloading, .notConfigured, .cancelled:
+                    break
+                }
+            }
             return
         }
         guard library.open(book, intent) else { return }
@@ -1641,7 +1729,7 @@ private struct SidebarGroupTitle: View {
 private struct SidebarRow<Title: View>: View {
     let symbol: String
     var count: Int?
-    /// In place of the count: “14 ›”.
+    /// In place of the count (e.g. “OPDS” or “DAV”).
     var trailing: String?
     var on = false
     var drop = false

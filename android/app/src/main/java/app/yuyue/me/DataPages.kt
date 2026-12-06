@@ -61,8 +61,10 @@ import app.yuyue.design.YYSegments
 import app.yuyue.library.Library
 import app.yuyue.reader.SwitchRow
 import app.yuyue.shelf.Field
+import app.yuyue.sync.PinnedTls
 import app.yuyue.sync.Sync
 import app.yuyue.sync.DriveAuth
+import app.yuyue.sync.WebDAVCheck
 import androidx.activity.result.IntentSenderRequest
 import app.yuyue.t
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +89,7 @@ import java.util.Locale
 @Composable
 fun SyncPage(sync: Sync) {
     var editing by remember { mutableStateOf(false) }
+    var checkNow by remember { mutableStateOf(false) }
     var editingS3 by remember { mutableStateOf(false) }
     var driving by remember { mutableStateOf(false) }
     var driveProblem by remember { mutableStateOf<String?>(null) }
@@ -112,7 +115,7 @@ fun SyncPage(sync: Sync) {
     YYPage {
         SettingsLead(t("通过个人云盘在多台设备间同步"))
         Spacer(Modifier.height(YY.s(10)))
-        StatusCard(sync)
+        StatusCard(sync, onCheckWebDAV = { checkNow = true; editing = true })
         ConflictsBanner(sync)
         YYLabel(t("同步方式"))
         YYGroup {
@@ -134,7 +137,7 @@ fun SyncPage(sync: Sync) {
             }
             row {
                 MethodRow(Icons.server, "WebDAV", if (sync.method == "webdav" && sync.on) sync.webdav?.url?.let { Uri.parse(it).host } ?: "" else t("坚果云、群晖、Nextcloud…"),
-                    on = sync.method == "webdav" && sync.on, chevron = true) { editing = true }
+                    on = sync.method == "webdav" && sync.on, chevron = true) { checkNow = false; editing = true }
             }
             row {
                 MethodRow(Icons.storage, "S3", if (sync.method == "s3" && sync.on) sync.s3?.bucket ?: "" else t("R2、MinIO、OSS、AWS S3…"),
@@ -147,7 +150,23 @@ fun SyncPage(sync: Sync) {
             row { DetailSwitch(t("进度和书签"), null, sync.includes(SyncPart.READING)) { sync.include(SyncPart.READING, it) } }
             row { DetailSwitch(t("笔记和生词"), null, sync.includes(SyncPart.NOTES)) { sync.include(SyncPart.NOTES, it) } }
             row { DetailSwitch(t("设置和替换规则"), null, sync.includes(SyncPart.SETTINGS)) { sync.include(SyncPart.SETTINGS, it) } }
-            row { DetailSwitch(t("书文件"), t("只在 Wi‑Fi 下传，占你自己网盘的空间"), sync.syncsFiles) { sync.syncFiles(it) } }
+            row {
+                DetailSwitch(
+                    t("书文件"),
+                    if (sync.syncsFilesOnCellular) t("Wi‑Fi 和移动网络下都会自动传，占你自己网盘的空间")
+                    else t("只在 Wi‑Fi 下传，占你自己网盘的空间"),
+                    sync.syncsFiles,
+                ) { sync.syncFiles(it) }
+            }
+            if (sync.syncsFiles) {
+                row {
+                    DetailSwitch(
+                        t("允许使用移动网络"),
+                        t("用手机流量自动同步书文件，关闭时点书也能单独下载"),
+                        sync.syncsFilesOnCellular,
+                    ) { sync.syncFilesOnCellular(it) }
+                }
+            }
         }
         var stopping by remember { mutableStateOf(false) }
         if (sync.on) DestructiveCard(t("停止同步")) { stopping = true }
@@ -157,12 +176,12 @@ fun SyncPage(sync: Sync) {
             Text(t("无需注册账号，数据仅在你的设备与个人网盘之间传输。"), style = YY.font(10f), color = YY.c.t3)
         }
     }
-    if (editing) WebDAVSheet(sync) { editing = false }
+    if (editing) WebDAVSheet(sync, checkNow = checkNow) { editing = false; checkNow = false }
     if (editingS3) S3Sheet(sync) { editingS3 = false }
 }
 
 @Composable
-private fun StatusCard(sync: Sync) {
+private fun StatusCard(sync: Sync, onCheckWebDAV: () -> Unit = {}) {
     val failed = sync.state is Sync.State.Failed
     val tint = YY.tint
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -212,7 +231,13 @@ private fun StatusCard(sync: Sync) {
                     style = YY.font(10f, tnum = true), color = YY.c.t3, maxLines = 2,
                 )
             }
-            if (sync.on) YYButton(t("立即同步"), ButtonKind.Plain, ButtonSize.Small, enabled = sync.state != Sync.State.Syncing) { sync.now(force = true) }
+            if (sync.on) {
+                if (failed && sync.method == "webdav") {
+                    YYButton(t("查一查"), ButtonKind.Plain, ButtonSize.Small, onClick = onCheckWebDAV)
+                } else {
+                    YYButton(t("立即同步"), ButtonKind.Plain, ButtonSize.Small, enabled = sync.state != Sync.State.Syncing) { sync.now(force = true) }
+                }
+            }
         }
         if (sync.devices.isNotEmpty()) Column(Modifier.padding(top = YY.s(12))) {
             for (d in sync.devices) {
@@ -292,41 +317,161 @@ fun day(ms: Long): String {
     return t("%lld 月 %lld 日", c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH))
 }
 
-/** WebDAV: 地址, 账号, 密码, 文件夹; 连接 checks it can be reached and written. */
+/** WebDAV: 地址, 账号, 密码, 文件夹; runs 4-step WebDAVCheck and keeps the account once passed. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WebDAVSheet(sync: Sync, dismiss: () -> Unit) {
+private fun WebDAVSheet(sync: Sync, checkNow: Boolean = false, dismiss: () -> Unit) {
     val a = sync.webdav
     var url by remember { mutableStateOf(a?.url ?: "") }
     var user by remember { mutableStateOf(a?.user ?: "") }
     var password by remember { mutableStateOf(a?.password ?: "") }
     var folder by remember { mutableStateOf(a?.folder ?: "yuyue") }
+    var trustedCertSha256 by remember { mutableStateOf(a?.trustedCertSha256 ?: "") }
+    var trustedCertHost by remember { mutableStateOf(a?.trustedCertHost ?: "") }
+    var check by remember { mutableStateOf<WebDAVCheck?>(null) }
     var checking by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    val trimmedUrl = url.trim()
+    val urlValid = trimmedUrl.startsWith("http://", ignoreCase = true) || trimmedUrl.startsWith("https://", ignoreCase = true)
+    val activePin = PinnedTls.pinnedCert(trustedCertHost, trustedCertSha256)?.takeIf { pin ->
+        trimmedUrl.startsWith("https://", ignoreCase = true) &&
+            PinnedTls.canonicalHostPort(trimmedUrl)?.equals(pin.hostPort, ignoreCase = true) == true
+    }
+
+    fun draftAccount(
+        sha256: String = activePin?.sha256 ?: "",
+        hostPort: String = activePin?.hostPort ?: "",
+    ): Sync.WebDAVAccount = Sync.WebDAVAccount(
+        url = trimmedUrl,
+        user = user.trim(),
+        password = password,
+        folder = folder.trim('/', ' ', '\t', '\n', '\r'),
+        trustedCertSha256 = sha256,
+        trustedCertHost = hostPort,
+    )
+
+    fun runCheck(overrideSha256: String? = null, overrideHostPort: String? = null) {
+        if (checking || !urlValid) return
+        val account = draftAccount(
+            sha256 = overrideSha256 ?: (activePin?.sha256 ?: ""),
+            hostPort = overrideHostPort ?: (activePin?.hostPort ?: ""),
+        )
+        checking = true
+        scope.launch {
+            try {
+                val result = WebDAVCheck.run(account) { progress ->
+                    check = progress
+                }
+                check = result
+                if (result.passed) {
+                    sync.keep(account)
+                }
+            } finally {
+                checking = false
+            }
+        }
+    }
+
+    LaunchedEffect(checkNow) {
+        if (checkNow && urlValid && check == null) {
+            runCheck()
+        }
+    }
+
+    val buttonTitle = when {
+        checking -> t("正在检查…")
+        check?.passed == true -> t("好了")
+        check != null -> t("重试")
+        sync.method == "webdav" -> t("重新连接")
+        else -> t("连接")
+    }
+
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = YY.c.bg, dragHandle = { YYSheetDragHandle() }) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
             Text("WebDAV", style = YY.font(14f, FontWeight.Bold), color = YY.c.t1, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
             YYGroup {
-                row { YYField(t("地址"), 64f) { Field(url, "https://dav.jianguoyun.com/dav/") { url = it } } }
-                row { YYField(t("账号"), 64f) { Field(user, t("邮箱或用户名")) { user = it } } }
-                row { YYField(t("密码"), 64f) { Secret(password, t("坚果云填应用密码")) { password = it } } }
-                row { YYField(t("文件夹"), 64f) { Field(folder, "yuyue") { folder = it } } }
-            }
-            YYNote(problem ?: t("密码存在这台设备上，加密保存。"), if (problem != null) YY.c.danger else YY.c.t3)
-            Spacer(Modifier.height(18.dp))
-            YYButton(if (checking) t("正在连接…") else t("连接"), ButtonKind.Main, ButtonSize.Large, wide = true, enabled = !checking && url.startsWith("http")) {
-                checking = true
-                problem = null
-                scope.launch {
-                    try {
-                        withContext(Dispatchers.IO) { sync.connect(Sync.WebDAVAccount(url.trim(), user.trim(), password, folder.trim('/', ' '))) }
-                        dismiss()
-                    } catch (e: Exception) {
-                        problem = Sync.message(e)
+                row {
+                    YYField(t("地址"), 64f) {
+                        Field(url, "https://dav.jianguoyun.com/dav/") { next ->
+                            url = next
+                            val nextHostPort = PinnedTls.canonicalHostPort(next.trim())
+                            if (trustedCertHost.isNotEmpty() && !trustedCertHost.equals(nextHostPort, ignoreCase = true)) {
+                                trustedCertSha256 = ""
+                                trustedCertHost = ""
+                            }
+                            if (!checking && check?.passed == true) check = null
+                        }
                     }
-                    checking = false
                 }
+                row {
+                    YYField(t("账号"), 64f) {
+                        Field(user, t("邮箱或用户名")) {
+                            user = it
+                            if (!checking && check?.passed == true) check = null
+                        }
+                    }
+                }
+                row {
+                    YYField(t("密码"), 64f) {
+                        Secret(password, t("坚果云填应用密码")) {
+                            password = it
+                            if (!checking && check?.passed == true) check = null
+                        }
+                    }
+                }
+                row {
+                    YYField(t("文件夹"), 64f) {
+                        Field(folder, "yuyue") {
+                            folder = it
+                            if (!checking && check?.passed == true) check = null
+                        }
+                    }
+                }
+                if (activePin != null) {
+                    row {
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = YY.s(8)),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(YY.s(8)),
+                        ) {
+                            Icon(Icons.shieldCheck, null, tint = YY.c.ok, modifier = Modifier.size(YY.s(14)))
+                            Column(Modifier.weight(1f)) {
+                                Text(t("已信任自定义证书"), style = YY.font(11f, FontWeight.Medium), color = YY.c.t1)
+                                Text(
+                                    activePin.shortFingerprint,
+                                    style = YY.font(9.5f).copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                                    color = YY.c.t3,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            }
+                            YYButton(t("移除"), ButtonKind.Plain, ButtonSize.Small) {
+                                trustedCertSha256 = ""
+                                trustedCertHost = ""
+                                if (!checking) check = null
+                            }
+                        }
+                    }
+                }
+            }
+            val currentCheck = check
+            if (currentCheck != null) {
+                YYLabel(t("连接检查"), currentCheck.summary, top = YY.s(12))
+                WebDAVCheckCard(
+                    check = currentCheck,
+                    onTrustCert = { cert ->
+                        trustedCertSha256 = cert.sha256
+                        trustedCertHost = cert.hostPort
+                        runCheck(overrideSha256 = cert.sha256, overrideHostPort = cert.hostPort)
+                    },
+                )
+            } else {
+                YYNote(t("密码存在这台设备上，加密保存。支持 http:// 与 https://；OpenList / AList 地址需填到具体网盘目录（如 http://地址:5244/dav/百度网盘/），并开启「WebDAV 管理」权限。"))
+            }
+            Spacer(Modifier.height(18.dp))
+            YYButton(buttonTitle, ButtonKind.Main, ButtonSize.Large, wide = true, enabled = !checking && urlValid) {
+                if (check?.passed == true) dismiss() else runCheck()
             }
         }
     }

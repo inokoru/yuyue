@@ -357,7 +357,7 @@ impl YuyueCore {
         Ok(plan)
     }
 
-    /// 广播剧开关 (per book, synced): plays the book with multi-voice drama pipeline on demand.
+    /// 声剧开关 (per book, synced): plays the book with multi-voice drama pipeline on demand.
     pub fn drama_enabled(&self, book_id: String) -> bool {
         lock(&self.store).get(&entity(&book_id), "drama_enabled").ok().flatten().and_then(|v| v.as_bool()).unwrap_or(false)
     }

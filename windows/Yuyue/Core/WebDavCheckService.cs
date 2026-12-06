@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Security;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Windows.System;
@@ -22,13 +24,27 @@ public enum WebDavStepState
     Untested,
 }
 
+public sealed record PinnedCertInfo(
+    string HostPort,
+    string Subject,
+    string Issuer,
+    DateTimeOffset NotBefore,
+    DateTimeOffset NotAfter,
+    string Sha256)
+{
+    public string FormattedFingerprint => WebDavCheckService.FormatFingerprint(Sha256);
+    public string ShortFingerprint => WebDavCheckService.ShortFingerprint(Sha256);
+}
+
 public sealed record WebDavCheckStep(
     string Title,
     WebDavStepState State,
     string Detail,
     string? FixHint = null,
     string? FixLinkLabel = null,
-    string? FixLinkUrl = null);
+    string? FixLinkUrl = null,
+    string? ServerDetail = null,
+    PinnedCertInfo? UntrustedCert = null);
 
 public sealed record WebDavCheckReport(
     bool AllPassed,
@@ -44,13 +60,122 @@ public sealed record WebDavCheckReport(
 /// </summary>
 public static class WebDavCheckService
 {
+    public static string? NormalizeSha256(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        string cleaned = raw.Trim().Replace(":", "").Replace(" ", "").ToLowerInvariant();
+        if (cleaned.Length != 64) return null;
+        foreach (char c in cleaned)
+        {
+            bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            if (!hex) return null;
+        }
+        return cleaned;
+    }
+
+    public static string FormatFingerprint(string sha256)
+    {
+        string norm = (NormalizeSha256(sha256) ?? sha256).ToUpperInvariant();
+        var sb = new StringBuilder(norm.Length + norm.Length / 2);
+        for (int i = 0; i < norm.Length; i += 2)
+        {
+            if (i > 0) sb.Append(':');
+            sb.Append(norm.AsSpan(i, Math.Min(2, norm.Length - i)));
+        }
+        return sb.ToString();
+    }
+
+    public static string ShortFingerprint(string sha256)
+    {
+        string full = FormatFingerprint(sha256);
+        return full.Length > 23 ? full[..23] + "…" : full;
+    }
+
+    public static string? CanonicalHostPort(Uri? uri)
+    {
+        if (uri is null || !uri.IsAbsoluteUri) return null;
+        string scheme = uri.Scheme.ToLowerInvariant();
+        if (scheme is not ("http" or "https")) return null;
+        string host = uri.Host.TrimEnd('.').ToLowerInvariant();
+        if (string.IsNullOrEmpty(host)) return null;
+        int port = uri.Port > 0 ? uri.Port : (scheme == "https" ? 443 : 80);
+        string formattedHost = host.Contains(':') && !host.StartsWith('[') ? $"[{host}]" : host;
+        return $"{formattedHost}:{port}";
+    }
+
+    public static string? ExtractServerDetail(string? body, string? mediaType)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return null;
+        if (!string.IsNullOrEmpty(mediaType) && mediaType.Contains("html", StringComparison.OrdinalIgnoreCase))
+            return null;
+        string trimmed = body.Trim();
+        if (trimmed.StartsWith("<!doctype", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("<html", StringComparison.OrdinalIgnoreCase))
+            return null;
+        string collapsed = string.Join(' ', trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (string.IsNullOrEmpty(collapsed)) return null;
+        return collapsed.Length > 140 ? collapsed[..140] + "…" : collapsed;
+    }
+
+    /// <summary>
+    /// Validates TLS certificates using standard OS verification first, and only permits a
+    /// non-system certificate when its leaf SHA-256 strictly matches the user-approved pin for
+    /// the exact target <c>host:port</c>.
+    /// </summary>
+    public static bool ValidateCertificate(
+        X509Certificate? cert,
+        SslPolicyErrors errors,
+        Uri targetUri,
+        string? pinnedHostPort,
+        string? pinnedSha256,
+        out bool matchedPin)
+    {
+        matchedPin = false;
+        if (errors == SslPolicyErrors.None) return true;
+        if (cert is null) return false;
+        if (!string.Equals(targetUri.Scheme, "https", StringComparison.OrdinalIgnoreCase)) return false;
+
+        string? normPin = NormalizeSha256(pinnedSha256);
+        string? targetHostPort = CanonicalHostPort(targetUri);
+        if (normPin is null || string.IsNullOrWhiteSpace(pinnedHostPort) || targetHostPort is null)
+            return false;
+        if (!string.Equals(targetHostPort, pinnedHostPort.Trim(), StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        using var x509 = new X509Certificate2(cert);
+        string actual = x509.GetCertHashString(HashAlgorithmName.SHA256).ToLowerInvariant();
+        if (actual.Length != normPin.Length) return false;
+        bool equal = CryptographicOperations.FixedTimeEquals(
+            Encoding.ASCII.GetBytes(actual),
+            Encoding.ASCII.GetBytes(normPin));
+        if (equal) matchedPin = true;
+        return equal;
+    }
+
+    private static PinnedCertInfo ToCertInfo(X509Certificate2 cert, string hostPort)
+    {
+        string subject = cert.GetNameInfo(X509NameType.SimpleName, false);
+        if (string.IsNullOrWhiteSpace(subject)) subject = cert.Subject;
+        string issuer = cert.GetNameInfo(X509NameType.SimpleName, true);
+        if (string.IsNullOrWhiteSpace(issuer)) issuer = cert.Issuer;
+        return new PinnedCertInfo(
+            hostPort,
+            subject,
+            issuer,
+            new DateTimeOffset(cert.NotBefore.ToUniversalTime()),
+            new DateTimeOffset(cert.NotAfter.ToUniversalTime()),
+            cert.GetCertHashString(HashAlgorithmName.SHA256).ToLowerInvariant());
+    }
+
     public static async Task<WebDavCheckReport> RunAsync(
         string rawUrl,
         string username,
         string password,
         string rawFolder,
         CancellationToken ct = default,
-        Action<IReadOnlyList<WebDavCheckStep>>? onProgress = null)
+        Action<IReadOnlyList<WebDavCheckStep>>? onProgress = null,
+        string? trustedCertSha256 = null,
+        string? trustedCertHost = null)
     {
         var sw = Stopwatch.StartNew();
         var steps = new WebDavCheckStep[4]
@@ -76,22 +201,30 @@ public static class WebDavCheckService
             return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
         }
 
+        string hostPort = CanonicalHostPort(baseUri) ?? baseUri.Host;
+        bool hadPinForHost = !string.IsNullOrWhiteSpace(trustedCertHost)
+            && NormalizeSha256(trustedCertSha256) is not null
+            && string.Equals(trustedCertHost.Trim(), hostPort, StringComparison.OrdinalIgnoreCase);
+
         X509Certificate2? leafCert = null;
-        System.Net.Security.SslPolicyErrors sslErrors = System.Net.Security.SslPolicyErrors.None;
+        SslPolicyErrors sslErrors = SslPolicyErrors.None;
+        bool matchedPin = false;
 
         try
         {
             using var handler = new SocketsHttpHandler
             {
                 ConnectTimeout = System.TimeSpan.FromSeconds(15),
-                SslOptions = new System.Net.Security.SslClientAuthenticationOptions
+                SslOptions = new SslClientAuthenticationOptions
                 {
                     RemoteCertificateValidationCallback = (_, cert, _, errors) =>
                     {
                         leafCert?.Dispose();
                         leafCert = cert is not null ? new X509Certificate2(cert) : null;
                         sslErrors = errors;
-                        return errors == System.Net.Security.SslPolicyErrors.None;
+                        bool ok = ValidateCertificate(cert, errors, baseUri, trustedCertHost, trustedCertSha256, out bool pinHit);
+                        if (pinHit) matchedPin = true;
+                        return ok;
                     },
                 },
             };
@@ -116,14 +249,19 @@ public static class WebDavCheckService
                 Emit();
                 throw;
             }
-            catch (HttpRequestException) when (sslErrors != System.Net.Security.SslPolicyErrors.None)
+            catch (HttpRequestException) when (sslErrors != SslPolicyErrors.None)
             {
                 steps[0] = new("服务器连接", WebDavStepState.Ok, $"{Math.Max(1, stepSw.ElapsedMilliseconds)} ms");
-                steps[1] = new(
-                    "证书有效",
-                    WebDavStepState.Bad,
-                    "证书不受信任",
-                    "服务器的 HTTPS 证书过期或为自签名证书；建议使用 Let's Encrypt 等受系统信任的证书。");
+                var certInfo = leafCert is not null ? ToCertInfo(leafCert, hostPort) : null;
+                string certDetail = hadPinForHost
+                    ? "证书已变更（指纹不一致）"
+                    : (sslErrors.HasFlag(SslPolicyErrors.RemoteCertificateNameMismatch) ? "证书域名不匹配" : "证书不受信任");
+                string certHint = hadPinForHost
+                    ? $"这台服务器的证书和之前信任的指纹不一致；核对下方 SHA-256 指纹无误后再重新信任 {hostPort}。"
+                    : (certInfo is not null
+                        ? $"服务器的 HTTPS 证书不受系统信任。若这是你自建的内网服务，核对下方 SHA-256 指纹后，可仅对 {hostPort} 信任这张证书。"
+                        : "服务器的 HTTPS 证书过期或为自签名证书；建议使用 Let's Encrypt 等受系统信任的证书，或在局域网使用 http:// 地址。");
+                steps[1] = new("证书有效", WebDavStepState.Bad, certDetail, certHint, UntrustedCert: certInfo);
                 steps[2] = steps[2] with { Detail = "跳过（需先连接服务器）" };
                 steps[3] = steps[3] with { Detail = "跳过（需先连接服务器）" };
                 Emit();
@@ -150,7 +288,14 @@ public static class WebDavCheckService
 
             if (baseUri.Scheme == "http")
             {
-                steps[1] = new("证书有效", WebDavStepState.Warn, "未加密（HTTP 明文传输，存在安全风险）");
+                steps[1] = new("未加密（http）", WebDavStepState.Warn, "局域网可用 · 明文传输");
+            }
+            else if (matchedPin)
+            {
+                string fp = leafCert is not null
+                    ? ShortFingerprint(leafCert.GetCertHashString(HashAlgorithmName.SHA256))
+                    : "已钉扎";
+                steps[1] = new("已信任自定义证书", WebDavStepState.Ok, fp);
             }
             else
             {
@@ -162,17 +307,24 @@ public static class WebDavCheckService
             steps[2] = new("账号验证", WebDavStepState.Running, "正在验证…");
             Emit();
 
-            // Prepare Basic Auth
-            string authB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{username}:{password}"));
+            AuthenticationHeaderValue? authHeader = !string.IsNullOrEmpty(username)
+                ? new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{username}:{password}")))
+                : null;
+
+            const string propBodyXml = "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/></d:prop></d:propfind>";
 
             // Step 3: PROPFIND Depth: 0
             try
             {
                 using var propReq = new HttpRequestMessage(new HttpMethod("PROPFIND"), baseUri);
-                propReq.Headers.Authorization = new AuthenticationHeaderValue("Basic", authB64);
+                if (authHeader is not null) propReq.Headers.Authorization = authHeader;
                 propReq.Headers.Add("Depth", "0");
+                propReq.Content = new StringContent(propBodyXml, Encoding.UTF8, "application/xml");
                 using var propResp = await client.SendAsync(propReq, ct);
                 int code = (int)propResp.StatusCode;
+                string? propDetail = code >= 400
+                    ? ExtractServerDetail(await propResp.Content.ReadAsStringAsync(ct), propResp.Content.Headers.ContentType?.MediaType)
+                    : null;
 
                 if (code is 401 or 403)
                 {
@@ -183,9 +335,10 @@ public static class WebDavCheckService
                         $"认证被拒绝 ({code})",
                         jgy
                             ? "坚果云第三方 WebDAV 必须使用「应用密码」，不能直接填写登录密码。"
-                            : "请检查用户名与密码；若开启了两步验证，请生成专用「应用密码」。",
+                            : "请检查用户名与密码；若开启了两步验证请生成「应用密码」；OpenList / AList 需勾选「WebDAV 读取」与「WebDAV 管理」。",
                         jgy ? "打开坚果云安全设置 ↗" : null,
-                        jgy ? "https://www.jianguoyun.com/d/account#safe" : null);
+                        jgy ? "https://www.jianguoyun.com/d/account#safe" : null,
+                        ServerDetail: propDetail);
                     steps[3] = steps[3] with { Detail = "跳过（需先验证账号）" };
                     Emit();
                     return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
@@ -195,15 +348,16 @@ public static class WebDavCheckService
                     steps[2] = new(
                         "账号验证",
                         WebDavStepState.Bad,
-                        $"路径不是 WebDAV 入口 ({code})",
-                        "请确认地址末尾包含正确的 WebDAV 根路径（如坚果云为 /dav/，Nextcloud 为 /remote.php/dav/files/用户名/）。");
+                        $"不是 WebDAV 入口 (PROPFIND {code})",
+                        "地址路径多半不对，或反代拦截了 PROPFIND。坚果云填 …/dav/；OpenList / AList 填到具体网盘目录（如 http://地址:5244/dav/百度网盘/）；Nextcloud 填 …/remote.php/dav/files/用户名/。",
+                        ServerDetail: propDetail);
                     steps[3] = steps[3] with { Detail = "跳过（需先验证账号）" };
                     Emit();
                     return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
                 }
                 if (code >= 400)
                 {
-                    steps[2] = new("账号验证", WebDavStepState.Bad, $"服务器返回 HTTP {code}", "请检查服务器 WebDAV 服务是否正常运行。");
+                    steps[2] = new("账号验证", WebDavStepState.Bad, $"服务器返回 HTTP {code}", "请检查服务器 WebDAV 服务是否正常运行。", ServerDetail: propDetail);
                     steps[3] = steps[3] with { Detail = "跳过（需先验证账号）" };
                     Emit();
                     return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
@@ -234,25 +388,39 @@ public static class WebDavCheckService
                 return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
             }
 
-            // Step 4: Nested segment-by-segment MKCOL + PUT + DELETE
+            // Step 4: Nested segment-by-segment MKCOL + 405 disambiguation + PUT + DELETE
             string folderName = string.IsNullOrWhiteSpace(rawFolder) ? "yuyue" : rawFolder.Trim().Replace('\\', '/').Trim('/');
             string[] segs = folderName.Split('/', StringSplitOptions.RemoveEmptyEntries);
             string escapedRel = string.Join("/", segs.Select(Uri.EscapeDataString));
-            var folderUri = new Uri(baseUri, escapedRel + "/");
+            var folderUri = segs.Length == 0 ? baseUri : new Uri(baseUri, escapedRel + "/");
             string probeFile = $".yuyue-check-{Guid.NewGuid().ToString("N")[..8]}";
             var probeUri = new Uri(folderUri, probeFile);
 
             try
             {
                 string acc = "";
-                foreach (string seg in segs)
+                bool sawFinalMkcol405 = false;
+                string? mkcolDetail = null;
+                for (int i = 0; i < segs.Length; i++)
                 {
+                    string seg = segs[i];
+                    bool isLast = i == segs.Length - 1;
                     acc = string.IsNullOrEmpty(acc) ? Uri.EscapeDataString(seg) : $"{acc}/{Uri.EscapeDataString(seg)}";
                     var segUri = new Uri(baseUri, acc + "/");
                     using var mkReq = new HttpRequestMessage(new HttpMethod("MKCOL"), segUri);
-                    mkReq.Headers.Authorization = new AuthenticationHeaderValue("Basic", authB64);
+                    if (authHeader is not null) mkReq.Headers.Authorization = authHeader;
                     using var mkResp = await client.SendAsync(mkReq, ct);
                     int mkCode = (int)mkResp.StatusCode;
+                    string? detail = mkCode >= 400
+                        ? ExtractServerDetail(await mkResp.Content.ReadAsStringAsync(ct), mkResp.Content.Headers.ContentType?.MediaType)
+                        : null;
+                    if (mkCode is >= 200 and < 300) continue;
+                    if (mkCode == 405)
+                    {
+                        if (isLast) { sawFinalMkcol405 = true; mkcolDetail = detail; }
+                        continue;
+                    }
+                    if (!isLast && mkCode is 301 or 403) continue;
                     if (mkCode == 507)
                     {
                         steps[3] = new("目录读写权限", WebDavStepState.Bad, "网盘空间不足 (507)", "云盘剩余空间不足，请清理后再开启同步。");
@@ -261,13 +429,39 @@ public static class WebDavCheckService
                     }
                     if (mkCode == 409)
                     {
-                        steps[3] = new("目录读写权限", WebDavStepState.Bad, "上级路径不存在 (409)", $"无法创建目录「/{folderName}/」，请检查文件夹层级。");
+                        steps[3] = new("目录读写权限", WebDavStepState.Bad, "上级路径不存在 (MKCOL 409)", $"无法创建目录「/{folderName}/」，请检查文件夹层级。", ServerDetail: detail);
                         Emit();
                         return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
                     }
-                    if (mkCode >= 500)
+                    if (mkCode is 401 or 403)
                     {
-                        steps[3] = new("目录读写权限", WebDavStepState.Bad, $"服务器异常 ({mkCode})", "WebDAV 服务器返回 5xx 错误，请稍后重试。");
+                        steps[3] = new("目录读写权限", WebDavStepState.Bad, $"没有创建目录权限 (MKCOL {mkCode})", "请在网盘或 OpenList / AList 后台开启「WebDAV 管理」和创建目录权限，或先手动创建目标目录。", ServerDetail: detail);
+                        Emit();
+                        return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
+                    }
+                    steps[3] = new("目录读写权限", WebDavStepState.Bad, $"无法创建目录 (MKCOL {mkCode})", "服务器拒绝创建同步目录，请检查路径权限或查看服务端日志。", ServerDetail: detail);
+                    Emit();
+                    return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
+                }
+
+                // Disambiguate MKCOL 405 ("already exists" vs "MKCOL not allowed on this path")
+                if (sawFinalMkcol405)
+                {
+                    using var vReq = new HttpRequestMessage(new HttpMethod("PROPFIND"), folderUri);
+                    if (authHeader is not null) vReq.Headers.Authorization = authHeader;
+                    vReq.Headers.Add("Depth", "0");
+                    vReq.Content = new StringContent(propBodyXml, Encoding.UTF8, "application/xml");
+                    using var vResp = await client.SendAsync(vReq, ct);
+                    int vCode = (int)vResp.StatusCode;
+                    if (vCode < 200 || vCode >= 300)
+                    {
+                        string? vDetail = ExtractServerDetail(await vResp.Content.ReadAsStringAsync(ct), vResp.Content.Headers.ContentType?.MediaType);
+                        steps[3] = new(
+                            "目录读写权限",
+                            WebDavStepState.Bad,
+                            "无法创建目录 (MKCOL 405)",
+                            "服务器拒绝在此路径创建文件夹（HTTP 405）。若用 OpenList / AList，不能直接建在虚拟根目录 /dav/ 下，请把地址填到具体挂载的网盘子目录（如 …/dav/百度网盘/），并开启「WebDAV 管理」和「创建目录」权限。",
+                            ServerDetail: mkcolDetail ?? vDetail);
                         Emit();
                         return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
                     }
@@ -275,7 +469,7 @@ public static class WebDavCheckService
 
                 using (var putReq = new HttpRequestMessage(HttpMethod.Put, probeUri))
                 {
-                    putReq.Headers.Authorization = new AuthenticationHeaderValue("Basic", authB64);
+                    if (authHeader is not null) putReq.Headers.Authorization = authHeader;
                     putReq.Content = new ByteArrayContent("ok"u8.ToArray());
                     using var putResp = await client.SendAsync(putReq, ct);
                     int pCode = (int)putResp.StatusCode;
@@ -287,7 +481,20 @@ public static class WebDavCheckService
                     }
                     if (pCode < 200 || pCode >= 300)
                     {
-                        steps[3] = new("目录读写权限", WebDavStepState.Bad, $"无法写入 ({pCode})", $"账号对「/{folderName}/」没有写入权限，请在网盘后台开启读写权限或先手动创建该目录。");
+                        string? pDetail = ExtractServerDetail(await putResp.Content.ReadAsStringAsync(ct), putResp.Content.Headers.ContentType?.MediaType);
+                        if (pCode == 405)
+                        {
+                            steps[3] = new(
+                                "目录读写权限",
+                                WebDavStepState.Bad,
+                                "无法写入文件 (PUT 405)",
+                                "服务器拒绝写入文件（HTTP 405）。若用 OpenList / AList：① 地址需指向具体挂载的网盘子目录（不能直接写进 /dav/ 虚拟根）；② 账号需开启「WebDAV 管理」和上传权限；③ 若后端为百度网盘等，查看 OpenList 日志确认底层写入是否受限；④ 若有反代，请放行 PUT。",
+                                ServerDetail: pDetail);
+                        }
+                        else
+                        {
+                            steps[3] = new("目录读写权限", WebDavStepState.Bad, $"无法写入 (PUT {pCode})", $"账号对「/{folderName}/」没有写入权限，请在网盘或 OpenList 后台开启读写与「WebDAV 管理」权限。", ServerDetail: pDetail);
+                        }
                         Emit();
                         return new WebDavCheckReport(false, sw.Elapsed.TotalSeconds, steps);
                     }
@@ -295,7 +502,7 @@ public static class WebDavCheckService
 
                 using (var delReq = new HttpRequestMessage(HttpMethod.Delete, probeUri))
                 {
-                    delReq.Headers.Authorization = new AuthenticationHeaderValue("Basic", authB64);
+                    if (authHeader is not null) delReq.Headers.Authorization = authHeader;
                     using var _ = await client.SendAsync(delReq, ct);
                 }
 
@@ -538,8 +745,12 @@ public static class WebDavCheckService
         }
     }
 
-    public static UIElement BuildCheckCard(WebDavCheckReport report, YYPalette p, YYTintColors tint) =>
-        BuildCheckCard(report.Steps, p, tint, isRunning: false, allPassed: report.AllPassed, elapsedSeconds: report.ElapsedSeconds);
+    public static UIElement BuildCheckCard(
+        WebDavCheckReport report,
+        YYPalette p,
+        YYTintColors tint,
+        Action<PinnedCertInfo>? onTrustCert = null) =>
+        BuildCheckCard(report.Steps, p, tint, isRunning: false, allPassed: report.AllPassed, elapsedSeconds: report.ElapsedSeconds, onTrustCert: onTrustCert);
 
     public static UIElement BuildCheckCard(
         IReadOnlyList<WebDavCheckStep> steps,
@@ -547,7 +758,8 @@ public static class WebDavCheckService
         YYTintColors tint,
         bool isRunning = true,
         bool allPassed = false,
-        double elapsedSeconds = 0)
+        double elapsedSeconds = 0,
+        Action<PinnedCertInfo>? onTrustCert = null)
     {
         var outer = new StackPanel { Spacing = 10 };
 
@@ -689,6 +901,23 @@ public static class WebDavCheckService
                     Foreground = ThemeHelper.Brush(p.T2),
                     TextWrapping = TextWrapping.Wrap,
                 });
+                if (!string.IsNullOrEmpty(s.ServerDetail))
+                {
+                    fixStack.Children.Add(new Border
+                    {
+                        CornerRadius = new CornerRadius(6),
+                        Background = ThemeHelper.Brush(p.Card),
+                        Padding = new Thickness(8, 5, 8, 5),
+                        Child = new TextBlock
+                        {
+                            Text = s.ServerDetail,
+                            FontSize = 10,
+                            FontFamily = new FontFamily("Consolas"),
+                            Foreground = ThemeHelper.Brush(p.T3),
+                            TextWrapping = TextWrapping.Wrap,
+                        },
+                    });
+                }
                 if (!string.IsNullOrEmpty(s.FixLinkLabel) && !string.IsNullOrEmpty(s.FixLinkUrl))
                 {
                     var linkBtn = new Button
@@ -702,6 +931,35 @@ public static class WebDavCheckService
                     string targetUrl = s.FixLinkUrl!;
                     linkBtn.Click += (_, _) => _ = Launcher.LaunchUriAsync(new Uri(targetUrl));
                     fixStack.Children.Add(linkBtn);
+                }
+                if (s.UntrustedCert is { } cert && onTrustCert is not null)
+                {
+                    var certBox = new StackPanel { Spacing = 3 };
+                    certBox.Children.Add(new TextBlock { Text = $"主机：{cert.HostPort}", FontSize = 10.5, FontFamily = new FontFamily("Consolas"), Foreground = ThemeHelper.Brush(p.T1), TextWrapping = TextWrapping.Wrap });
+                    certBox.Children.Add(new TextBlock { Text = $"主题：{cert.Subject}", FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T1), TextWrapping = TextWrapping.Wrap });
+                    certBox.Children.Add(new TextBlock { Text = $"颁发者：{cert.Issuer}", FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T2), TextWrapping = TextWrapping.Wrap });
+                    certBox.Children.Add(new TextBlock { Text = $"有效期：{cert.NotBefore:yyyy-MM-dd} – {cert.NotAfter:yyyy-MM-dd}", FontSize = 10.5, FontFamily = new FontFamily("Consolas"), Foreground = ThemeHelper.Brush(p.T2) });
+                    certBox.Children.Add(new TextBlock { Text = $"SHA-256：{cert.FormattedFingerprint}", FontSize = 10, FontFamily = new FontFamily("Consolas"), Foreground = ThemeHelper.Brush(p.T1), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+                    fixStack.Children.Add(new Border
+                    {
+                        CornerRadius = new CornerRadius(6),
+                        Background = ThemeHelper.Brush(p.Card),
+                        BorderBrush = ThemeHelper.Brush(p.Line),
+                        BorderThickness = new Thickness(1),
+                        Padding = new Thickness(8, 6, 8, 6),
+                        Child = certBox,
+                    });
+                    var trustBtn = new Button
+                    {
+                        Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                        Height = 28,
+                        MinHeight = 28,
+                        FontSize = 11,
+                        Content = L10n.T("信任这张证书并重试"),
+                    };
+                    var capturedCert = cert;
+                    trustBtn.Click += (_, _) => onTrustCert(capturedCert);
+                    fixStack.Children.Add(trustBtn);
                 }
                 rightStack.Children.Add(new Border
                 {

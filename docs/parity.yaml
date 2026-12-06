@@ -145,7 +145,7 @@ features:
           - midscene:02-reading-and-typography.yaml
 
   - id: reading.typography
-    title: 纸张主题、字体字号行距、单双栏与我的纸
+    title: 纸张主题、字体字号行距（含精排原书字体）、单双栏与我的纸
     owner_layer: core+reader+native
     testing_ref: 一.6
     platforms:
@@ -155,6 +155,9 @@ features:
           - reader:settings.spec.ts
           - reader:visual.spec.ts
           - conformance:02-progress-and-settings
+          - rust:yuyue-core/src/document.rs::publisher_font_sets_attribute_without_forcing_reader_font_vars
+          - rust:yuyue-core/src/normalize.rs::preserves_safe_inline_font_family_and_legacy_font_face
+          - rust:yuyue-core/src/api.rs::serve_sniffs_embedded_fonts_and_publisher_font_mode_persists
           - rust:yuyue-core/tests/snapshots.rs::snapshot_section_document_html_contract_headers
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::paper appearance pairs day and night
           - midscene:02-reading-and-typography.yaml
@@ -163,12 +166,14 @@ features:
         tests:
           - reader:settings.spec.ts
           - conformance:02-progress-and-settings
+          - rust:yuyue-core/src/document.rs::publisher_font_sets_attribute_without_forcing_reader_font_vars
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::paper appearance rewrites initial section HTML
       android:
         status: done
         tests:
           - reader:settings.spec.ts
           - conformance:02-progress-and-settings
+          - rust:yuyue-core/src/document.rs::publisher_font_sets_attribute_without_forcing_reader_font_vars
           - android:app/src/test/java/app/yuyue/reader/PaperAppearanceTest.kt::PaperAppearanceTest
           - android:app/src/test/java/app/yuyue/reader/FontShelfTest.kt::FontShelfTest
       windows:
@@ -177,6 +182,7 @@ features:
           - reader:settings.spec.ts
           - reader:visual.spec.ts
           - conformance:02-progress-and-settings
+          - rust:yuyue-core/src/document.rs::publisher_font_sets_attribute_without_forcing_reader_font_vars
           - windows:Yuyue.Tests/UpstreamParityTests.cs::PaperAppearance_AutoMatchesLightAndDarkPapers
           - windows:Yuyue.Tests/WaveDParityTests.cs::FontShelfService_ImportsDeletesCustomFontsAndDiscoversSystemCjkFonts
           - midscene:02-reading-and-typography.yaml
@@ -233,7 +239,7 @@ features:
           - conformance:07-review-stats-undo-and-rules
 
   - id: reading.color_rules
-    title: 文字着色规则（符号包裹/词句/正则、多句引号、日夜自动适配与实时预览）
+    title: 文字着色规则（符号包裹/多词指定词句/正则快捷符号条、选词快速着色、多句引号、日夜自动适配与实时预览）
     owner_layer: core+reader+native
     testing_ref: README.安静地读
     platforms:
@@ -241,29 +247,36 @@ features:
         status: done
         tests:
           - rust:yuyue-core/src/color_rules.rs::pair_rule_matches_multi_sentence_quotes_and_respects_include_delimiters
+          - rust:yuyue-core/src/color_rules.rs::keyword_rule_matches_multiple_newline_terms_longest_first_and_escapes_metachars
           - rust:yuyue-core/src/color_rules.rs::crud_priority_preview_and_section_layers_work_end_to_end
           - reader:ink.spec.ts
           - apple:YuyueSnapshotTests/MacSettingsSearchTests.swift::MacSettingsSearchTests
+          - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::color rule multi-keyword terms and regex quick symbol cursor placement
       ios:
         status: done
         tests:
           - rust:yuyue-core/src/color_rules.rs::pair_rule_matches_multi_sentence_quotes_and_respects_include_delimiters
+          - rust:yuyue-core/src/color_rules.rs::keyword_rule_matches_multiple_newline_terms_longest_first_and_escapes_metachars
           - rust:yuyue-core/src/color_rules.rs::crud_priority_preview_and_section_layers_work_end_to_end
           - reader:ink.spec.ts
+          - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::color rule multi-keyword terms and regex quick symbol cursor placement
       android:
         status: done
         tests:
           - rust:yuyue-core/src/color_rules.rs::pair_rule_matches_multi_sentence_quotes_and_respects_include_delimiters
+          - rust:yuyue-core/src/color_rules.rs::keyword_rule_matches_multiple_newline_terms_longest_first_and_escapes_metachars
           - rust:yuyue-core/src/color_rules.rs::crud_priority_preview_and_section_layers_work_end_to_end
           - reader:ink.spec.ts
           - android:app/src/test/java/app/yuyue/reader/ReaderBridgeContractTest.kt::ReaderBridgeContractTest
+          - android:app/src/test/java/app/yuyue/reader/ColorRuleHelpersTest.kt::ColorRuleHelpersTest
       windows:
         status: done
         tests:
           - rust:yuyue-core/src/color_rules.rs::pair_rule_matches_multi_sentence_quotes_and_respects_include_delimiters
+          - rust:yuyue-core/src/color_rules.rs::keyword_rule_matches_multiple_newline_terms_longest_first_and_escapes_metachars
           - rust:yuyue-core/src/color_rules.rs::crud_priority_preview_and_section_layers_work_end_to_end
           - reader:ink.spec.ts
-          - windows:Yuyue.Tests/ReaderBridgeContractTests.cs::ReaderBridgeContractTests
+          - windows:Yuyue.Tests/ReaderBridgeContractTests.cs::ColorRulesDialog_ParsesMultiKeywordTermsAndInsertsRegexSymbolsAtCaret
 
   - id: reading.eink
     title: 墨水屏模式（去纹理/无动画/灰阶图片）
@@ -512,7 +525,7 @@ features:
         tests:
           - manual:testing.md#二.4
 
-  # ==================== 三、分角色与广播剧 ====================
+  # ==================== 三、分角色与声剧 ====================
   - id: drama.bubbles_and_cast
     title: 分角色认人、气泡模式与角色换声
     owner_layer: core+reader+native
@@ -535,7 +548,7 @@ features:
           - rust:yuyue-core/src/roles.rs::roles_default_back_to_nothing
       windows:
         status: partial
-        note: 核心认人与气泡已接通，广播剧混音与 M4B 导出仍在真机验收
+        note: 核心认人与气泡已接通，声剧混音与 M4B 导出仍在真机验收
         tests:
           - reader:bubbles.spec.ts
           - windows:Yuyue.Tests/SpeechAndDramaTests.cs::SpeechAndDramaTests
@@ -877,18 +890,25 @@ features:
         status: done
         tests:
           - rust:yuyue-core/src/podcast_hub/store.rs::parses_podcasting_2_rss_and_shownote_chapters
+          - rust:yuyue-core/src/podcast_hub/store.rs::imports_subtitle_bytes_and_backfills_legacy_word_timings_and_rss_transcript_url
+          - rust:yuyue-core/src/podcast_hub/parse.rs::groups_heard_words_with_exact_spans_and_cjk_char_split
       ios:
         status: done
         tests:
           - rust:yuyue-core/src/podcast_hub/store.rs::parses_podcasting_2_rss_and_shownote_chapters
+          - rust:yuyue-core/src/podcast_hub/store.rs::imports_subtitle_bytes_and_backfills_legacy_word_timings_and_rss_transcript_url
+          - rust:yuyue-core/src/podcast_hub/parse.rs::groups_heard_words_with_exact_spans_and_cjk_char_split
       android:
         status: done
         tests:
           - rust:yuyue-core/src/podcast_hub/store.rs::parses_podcasting_2_rss_and_shownote_chapters
+          - rust:yuyue-core/src/podcast_hub/store.rs::imports_subtitle_bytes_and_backfills_legacy_word_timings_and_rss_transcript_url
+          - rust:yuyue-core/src/podcast_hub/parse.rs::groups_heard_words_with_exact_spans_and_cjk_char_split
       windows:
         status: done
         tests:
           - windows:Yuyue.Tests/SyncAndPodcastTests.cs::GroupWordsIntoMagazineSentences_SplitsByPunctuationAndPause
+          - rust:yuyue-core/src/podcast_hub/store.rs::imports_subtitle_bytes_and_backfills_legacy_word_timings_and_rss_transcript_url
 
   - id: updates.in_app
     title: 应用内检查更新与中英文更新日志

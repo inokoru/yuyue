@@ -448,6 +448,7 @@ public sealed partial class ReaderPaneView
         LeftPaneTabsBar.Children.Add(leftSeg);
 
         LeftPaneBody.Children.Clear();
+        ResetTocProgressHeaderRefs();
         _leftSearchBox = null;
         _searchResultsHost = null;
         _selectSearchHit = null;
@@ -474,7 +475,10 @@ public sealed partial class ReaderPaneView
 
         var g = new Grid();
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        var progressHeader = BuildTocProgressHeader(dark);
 
         var filterBox = YYChrome.MakeSearchBox("筛选章节…", _tocFilterQuery, height: 30, fontSize: 12);
         filterBox.Margin = new Thickness(10, 0, 10, 8);
@@ -526,8 +530,10 @@ public sealed partial class ReaderPaneView
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Margin = new Thickness(0, 0, 0, 4),
         };
-        Grid.SetRow(filterBox, 0);
-        Grid.SetRow(scroller, 1);
+        Grid.SetRow(progressHeader, 0);
+        Grid.SetRow(filterBox, 1);
+        Grid.SetRow(scroller, 2);
+        g.Children.Add(progressHeader);
         g.Children.Add(filterBox);
         g.Children.Add(scroller);
         return g;
@@ -718,6 +724,7 @@ public sealed partial class ReaderPaneView
             if (isCur && firstCurrent is null) firstCurrent = btn;
         }
         BringTocButtonIntoView(firstCurrent);
+        UpdateTocProgressHeader();
     }
 
     private Grid BuildBookmarksPane(bool dark)
@@ -1064,6 +1071,8 @@ public sealed partial class ReaderPaneView
 
     private void ShowCompanionFlyout(Flyout flyout, FrameworkElement anchor, bool rerenderOnCloseIfNeeded = false)
     {
+        if (IsCompanionFloatingActive)
+            flyout.ShouldConstrainToRootBounds = false;
         if (rerenderOnCloseIfNeeded)
             _pendingCompanionRerender = true;
         bool counted = false;
@@ -1111,12 +1120,16 @@ public sealed partial class ReaderPaneView
         {
             RightPaneBody.Children.Clear();
             CompanionFloatBody.Children.Clear();
-            CompanionFloatBody.Children.Add(BuildCompanionPane(dark));
-            UiTypography.ApplyTree(CompanionFloatBody);
+            var win = EnsureCompanionFloatingWindow();
+            win.BodyHost.Children.Clear();
+            win.BodyHost.Children.Add(BuildCompanionPane(dark));
+            L10n.ApplyTree(win.BodyHost);
+            UiTypography.ApplyTree(win.BodyHost);
             return;
         }
 
         CompanionFloatBody.Children.Clear();
+        _companionWindow?.BodyHost.Children.Clear();
         RightPaneBody.Children.Clear();
         switch (_rightPaneTab)
         {
@@ -6160,7 +6173,7 @@ public sealed partial class ReaderPaneView
         }
 
         topCardStack.Children.Add(MakeToggleRow(
-            "广播剧模式",
+            "声剧模式",
             "实验性功能 · 按人物自动分声，带语气与场景音效",
             _dramaModeOn,
             on =>
@@ -6768,7 +6781,7 @@ public sealed partial class ReaderPaneView
                     DispatcherQueue.TryEnqueue(() => { if (!_disposed) exportBtn.Content = L10n.T($"正在导出（{cur}/{tot}）…"); }));
                 if (_disposed) return;
                 exportBtn.IsEnabled = true;
-                ShowReaderAlert(ok ? "导出成功" : "当前还没有可导出的章节，请先开启广播剧模式或预合成");
+                ShowReaderAlert(ok ? "导出成功" : "当前还没有可导出的章节，请先开启声剧模式或预合成");
                 if (_rightPaneOpen && _rightPaneTab == "cast") RenderRightPane();
             };
             studioStack.Children.Add(exportBtn);

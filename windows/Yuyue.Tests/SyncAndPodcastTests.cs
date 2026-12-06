@@ -27,6 +27,23 @@ public sealed class SyncAndPodcastTests
     {
         Assert.Equal("https://example.com/dav/", SyncService.BuildWebDavFolderUrl("https://example.com/dav", ""));
         Assert.Equal("https://example.com/dav/", SyncService.BuildWebDavFolderUrl("https://example.com/dav/", " / \\ "));
+        Assert.Equal("http://192.168.1.5:5244/dav/baidu/yuyue/", SyncService.BuildWebDavFolderUrl("http://192.168.1.5:5244/dav/baidu", "yuyue"));
+    }
+
+    [Fact]
+    public void WebDavPinnedTlsHelpers_NormalizeFingerprintsAndHostPortsAndStripHtml()
+    {
+        string raw = "AB:CD:" + string.Concat(Enumerable.Repeat("01", 30));
+        string? norm = WebDavCheckService.NormalizeSha256(raw);
+        Assert.NotNull(norm);
+        Assert.Equal(64, norm!.Length);
+        Assert.StartsWith("AB:CD:01:01", WebDavCheckService.FormatFingerprint(norm));
+        Assert.Null(WebDavCheckService.NormalizeSha256("not-a-sha256"));
+
+        Assert.Equal("nas.local:443", WebDavCheckService.CanonicalHostPort(new Uri("https://NAS.Local/dav/")));
+        Assert.Equal("192.168.1.5:5006", WebDavCheckService.CanonicalHostPort(new Uri("https://192.168.1.5:5006/dav/")));
+        Assert.Null(WebDavCheckService.ExtractServerDetail("<html><body>405</body></html>", "text/html"));
+        Assert.Equal("Method Not Allowed", WebDavCheckService.ExtractServerDetail("  Method\n Not Allowed ", "text/plain"));
     }
 
     [Fact]
@@ -174,5 +191,9 @@ public sealed class SyncAndPodcastTests
         Assert.Equal("after pause", sents[2].TextOrig);
         Assert.Equal(0.0, sents[0].T0);
         Assert.Equal(4.0, sents[2].T0);
+        Assert.Equal(2, sents[0].Words.Length);
+        Assert.Equal(0u, sents[0].Words[0].StartU16);
+        Assert.Equal(5u, sents[0].Words[0].EndU16);
+        Assert.Equal(0.4, sents[0].Words[1].T0);
     }
 }

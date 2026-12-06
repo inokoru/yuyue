@@ -93,7 +93,12 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+/**
+ * Single host activity targeted by all launcher icon `<activity-alias>` entries in `AndroidManifest.xml`
+ * (including `.MainActivity`, the default blue fish alias). Keeping the real activity distinct from
+ * the launcher aliases lets icon switching toggle aliases without ever disabling this activity.
+ */
+class AppActivity : ComponentActivity() {
     private val library: Library get() = (application as YuyueApp).library
     private val xiaomiPen by lazy { app.yuyue.reader.XiaomiPenEngine(this) }
 
@@ -146,6 +151,10 @@ class MainActivity : ComponentActivity() {
         ) {
             if (event.repeatCount == 0) app.yuyue.reader.VolumeKeys.handler?.invoke(penForward)
             return true
+        }
+
+        if (event.repeatCount == 0 && event.isCtrlPressed && keyCode == android.view.KeyEvent.KEYCODE_G) {
+            if (app.yuyue.reader.ProgressKeys.handler?.invoke() == true) return true
         }
 
         if (event.repeatCount == 0 && app.yuyue.reader.StepKeys.handler?.invoke(keyCode) == true) {
@@ -210,7 +219,7 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG) intent.getStringExtra("liveVoicePath")?.let { app.yuyue.speech.LiveVoiceModel.installDebug(library.core, library.dataDir, java.io.File(it)) }
         if (BuildConfig.DEBUG) intent.getStringExtra("voicePackPath")?.let { app.yuyue.speech.VoicePack.installDebug(library.core, library.dataDir, java.io.File(it)) }
         if (BuildConfig.DEBUG) intent.getStringExtra("importPath")?.let { library.importUris(listOf(Uri.fromFile(java.io.File(it)))) }
-        // Debug builds: `-e dramaSynth <book id>,<section>` makes that section's 广播剧 clips with the
+        // Debug builds: `-e dramaSynth <book id>,<section>` makes that section's 声剧 clips with the
         // system voices, then writes it mixed to the app's cache as drama-<section>.wav.
         if (BuildConfig.DEBUG) intent.getStringExtra("dramaSynth")?.split(',')?.takeIf { it.size == 2 }?.let { (b, n) ->
             val lang = runCatching { library.core.book(b).summary.language }.getOrDefault("zh-Hans")
@@ -522,6 +531,17 @@ fun Root(library: Library) {
     }
     library.openedSnapshot?.let { (file, info) -> app.yuyue.me.SnapshotImportSheet(library, file, info) { library.openedSnapshot = null } }
     library.pendingRecording?.let { app.yuyue.shelf.AudiobookImportSheet(library, it) }
+
+    library.pendingCellularDownload?.let { book ->
+        AlertDialog(
+            onDismissRequest = { library.dismissCellularDownload() },
+            containerColor = YY.c.card,
+            title = { Text(t("使用移动网络下载？"), color = YY.c.t1) },
+            text = { Text(t("当前未连接 Wi‑Fi，将使用移动网络下载《%@》。", book.title), color = YY.c.t2) },
+            confirmButton = { TextButton({ library.confirmCellularDownload() }) { Text(t("下载"), color = YY.tint.accent) } },
+            dismissButton = { TextButton({ library.dismissCellularDownload() }) { Text(t("取消"), color = YY.c.t2) } },
+        )
+    }
 
     library.currentAlert?.let { alert ->
         AlertDialog(

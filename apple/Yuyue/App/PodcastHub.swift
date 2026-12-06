@@ -55,8 +55,26 @@ final class PodcastHub {
     private(set) var isPlaying = false
     private(set) var currentTime: Double = 0
     private(set) var duration: Double = 0
+    /// Unified audio speed presets matching Audiobook (`AudiobookScreen`) and Reader (`3×` ceiling).
+    static let supportedRates: [Float] = [0.75, 1.0, 1.1, 1.2, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
+    static let cycleRates: [Float] = [0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0]
+    nonisolated private static let rateKey = "podcast.rate"
+    nonisolated static let stepModeKey = "podcast.stepBySentence"
+
+    static func formatRate(_ r: Float) -> String {
+        (r == r.rounded() ? String(format: "%.0f", r) : String(format: "%g", r)) + "×"
+    }
+
     var rate: Float = 1.0 {
-        didSet { applyRate() }
+        didSet {
+            let clamped = min(3.0, max(0.75, rate))
+            if clamped != rate {
+                rate = clamped
+                return
+            }
+            UserDefaults.standard.set(rate, forKey: Self.rateKey)
+            applyRate()
+        }
     }
     /// Ducking during cut-in Q&A ("插话"): drops playback volume to -24 dB (~0.063).
     private(set) var isDucked = false
@@ -70,6 +88,24 @@ final class PodcastHub {
     private(set) var isSpeakingInterruptReply = false
     /// Currently highlighted sentence id in the Audio Magazine reader.
     private(set) var activeSentenceID: String?
+    /// 逐句模式（每句读完自动停下，与阅读器 `Player.stepMode` 共享内核 `playback_after_sentence_end` 状态机）。
+    var stepMode: Bool = false {
+        didSet {
+            guard stepMode != oldValue else { return }
+            UserDefaults.standard.set(stepMode, forKey: Self.stepModeKey)
+            if stepMode {
+                if let id = activeIssueID {
+                    followSentenceID = activeSentence(for: id)?.id
+                }
+            } else {
+                followSentenceID = nil
+            }
+        }
+    }
+    /// Sentence-level playback state matching `yuyue-core/src/playback.rs`.
+    private(set) var sentencePlayState: SentencePlayState = .stopped
+    /// Sentence locked as the target for `stepMode`.
+    private(set) var followSentenceID: String?
     /// Currently replaying micro-clip id (for `Today's Review` & sidebar `原声摘`).
     private(set) var playingClipID: String?
 
@@ -81,6 +117,9 @@ final class PodcastHub {
     // MARK: Async task states
     private(set) var isGeneratingStudio = false
     private(set) var studioStatus: String?
+    private(set) var isTranscribingIssueID: String?
+    private(set) var transcribeStatus: String?
+    private(set) var fetchingTranscriptIssueID: String?
     private(set) var isAddingFeed = false
     private(set) var addError: String?
     private(set) var lastNotice: String?
@@ -107,6 +146,7 @@ final class PodcastHub {
         return created
     }
     @ObservationIgnored private var studioSpeechTask: Task<Void, Never>?
+    @ObservationIgnored private var transcribeTask: Task<Void, Never>?
     @ObservationIgnored private var studioSynth: AVSpeechSynthesizer?
     @ObservationIgnored private var studioDelegate: StudioSpeechDelegate?
     @ObservationIgnored private var voiceCapture: PodcastVoiceCapture?
@@ -119,6 +159,9 @@ final class PodcastHub {
     init(core: YuyueCore, dataDir: URL) {
         self.core = core
         self.dataDir = dataDir
+        let savedRate = UserDefaults.standard.float(forKey: Self.rateKey)
+        self.rate = savedRate >= 0.75 ? min(3.0, savedRate) : 1.0
+        self.stepMode = UserDefaults.standard.bool(forKey: Self.stepModeKey)
         self.studioVoiceStyle = UserDefaults.standard.string(forKey: "podcast.studioVoiceStyle") ?? "studio-duo-zh"
         self.rememberedVoices = (UserDefaults.standard.dictionary(forKey: "podcast.rememberedVoices") as? [String: Bool]) ?? [:]
         reload(clearCache: false, eagerTranscript: false)
@@ -170,11 +213,125 @@ final class PodcastHub {
     }
 
     func cycleRate() {
-        let steps: [Float] = [0.8, 1.0, 1.2, 1.5]
-        if let idx = steps.firstIndex(where: { abs($0 - rate) < 0.05 }) {
+        let steps = Self.cycleRates
+        if let idx = steps.firstIndex(where: { abs($0 - rate) < 0.04 }) {
             rate = steps[(idx + 1) % steps.count]
         } else {
             rate = 1.0
+        }
+    }
+
+    func setStepMode(_ on: Bool, for issueID: String? = nil) {
+        stepMode = on
+        if on, let targetID = issueID ?? activeIssueID {
+            followSentenceID = activeSentence(for: targetID)?.id
+        }
+    }
+
+    /// Unified sentence-level control matching Reader's `Player.swift` via core `playbackControlAction`.
+    func handleStepControl(_ input: StepControlInput, for issue: PodcastIssue) {
+        let curState: SentencePlayState = activeIssueID == issue.id ? sentencePlayState : .stopped
+        if curState == .stopped, stepMode {
+            switch input {
+            case .next:
+                stepSentence(by: 1, for: issue, play: true)
+                return
+            case .previous, .mediaPrevious:
+                stepSentence(by: -1, for: issue, play: true)
+                return
+            default:
+                break
+            }
+        }
+        let action = playbackControlAction(
+            state: curState,
+            stepMode: stepMode,
+            input: input,
+            headphoneMarksHeard: false
+        )
+        switch action {
+        case .noOp, .markHeard:
+            break
+        case .pauseMid:
+            pause()
+        case .resumeMid:
+            resumeOrStart(issue)
+        case .startFromScreen:
+            if let sent = activeSentence(for: issue.id) {
+                jump(to: sent, at: sent.t0, in: issue)
+            } else {
+                start(issue, from: issue.positionSec)
+            }
+        case .replayCurrent:
+            replayCurrentSentence(for: issue)
+        case .finishCurrent:
+            finishCurrentSentence(for: issue)
+        case .nextAndPlay:
+            stepSentence(by: 1, for: issue, play: true)
+        case .nextStayPaused:
+            stepSentence(by: 1, for: issue, play: false)
+        case .previousAndPlay:
+            stepSentence(by: -1, for: issue, play: true)
+        case .previousStayPaused:
+            stepSentence(by: -1, for: issue, play: false)
+        }
+    }
+
+    func replayCurrentSentence(for issue: PodcastIssue) {
+        guard let sent = activeSentence(for: issue.id) else {
+            start(issue, from: max(0, currentTime - 5))
+            return
+        }
+        jump(to: sent, at: sent.t0, in: issue)
+    }
+
+    func finishCurrentSentence(for issue: PodcastIssue) {
+        guard let sent = activeSentence(for: issue.id) else {
+            pause()
+            return
+        }
+        activeIssueID = issue.id
+        activeSentenceID = sent.id
+        followSentenceID = stepMode ? sent.id : nil
+        currentTime = sent.t1
+        pause(asEndOfSentence: true)
+        if let avPlayer {
+            let cm = CMTime(seconds: sent.t1, preferredTimescale: 600)
+            avPlayer.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+    }
+
+    func stepSentence(by delta: Int, for issue: PodcastIssue, play: Bool = true) {
+        let spoken = sentences(for: issue.id).filter { $0.skipReason == nil }
+        guard !spoken.isEmpty else {
+            skip(by: Double(delta) * 10.0)
+            return
+        }
+        let curID = (activeIssueID == issue.id ? (followSentenceID ?? activeSentenceID) : nil)
+            ?? activeSentence(for: issue.id)?.id
+        let curIdx = curID.flatMap { id in spoken.firstIndex(where: { $0.id == id }) } ?? 0
+        let nextIdx = max(0, min(spoken.count - 1, curIdx + delta))
+        let target = spoken[nextIdx]
+        if play {
+            jump(to: target, at: target.t0, in: issue)
+        } else {
+            activeIssueID = issue.id
+            activeSentenceID = target.id
+            followSentenceID = stepMode ? target.id : nil
+            seek(to: target.t0)
+            sentencePlayState = .pausedMid
+        }
+    }
+
+    private func resumeOrStart(_ issue: PodcastIssue) {
+        if activeIssueID == issue.id, avPlayer != nil, !shouldPlayTranslatedScript(for: issue) {
+            claimRemote()
+            avPlayer?.playImmediately(atRate: rate)
+            isPlaying = true
+            sentencePlayState = .playing
+            updateNowPlaying(issue)
+        } else {
+            start(issue, from: activeIssueID == issue.id ? currentTime : issue.positionSec)
         }
     }
 
@@ -615,7 +772,30 @@ final class PodcastHub {
                 language: "zh-Hans",
                 source: .localAudio
             )
+            // Automatically attach a same-stem subtitle file (.srt / .vtt / .lrc / .json) beside the audio if readable.
+            var autoSubCount: UInt32 = 0
+            let stemURL = fileURL.deletingPathExtension()
+            for ext in ["srt", "vtt", "lrc", "json"] {
+                let candidate = stemURL.appendingPathExtension(ext)
+                if FileManager.default.isReadableFile(atPath: candidate.path(percentEncoded: false)),
+                   let subData = try? Data(contentsOf: candidate),
+                   !subData.isEmpty,
+                   let count = try? core.podcastImportSubtitleBytes(
+                       issueId: issue.id,
+                       bytes: subData,
+                       fileNameOrMime: candidate.lastPathComponent
+                   ),
+                   count > 0 {
+                    autoSubCount = count
+                    transcripts.removeValue(forKey: issue.id)
+                    highlightIDs.removeValue(forKey: issue.id)
+                    break
+                }
+            }
             reload()
+            if autoSubCount > 0 {
+                lastNotice = String(localized: "已自动关联同名字幕（共 \(autoSubCount) 句）")
+            }
             AirTraffic.trackAudioFeatureUsed(kind: "podcast_added")
             return issue
         } catch {
@@ -624,81 +804,202 @@ final class PodcastHub {
         }
     }
 
-    func fetchRemoteTranscript(for issueID: String, urlString: String, mime: String) async {
-        guard let url = URL(string: urlString),
-              let (data, _) = try? await URLSession.shared.data(from: url)
-        else { return }
-        let text = String(decoding: data, as: UTF8.self)
-        let parsed = parsePodcastTranscript(content: text, mimeType: mime)
-        guard !parsed.isEmpty else { return }
-        try? core.podcastSetTranscript(issueId: issueID, sentences: parsed, fidelity: .l2Magazine)
-        transcripts[issueID] = parsed
-        highlightIDs.removeValue(forKey: issueID)
-        reload()
+    @discardableResult
+    func importSubtitle(from fileURL: URL, for issueID: String) async -> Int {
+        let accessed = fileURL.startAccessingSecurityScopedResource()
+        defer { if accessed { fileURL.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try Data(contentsOf: fileURL)
+            let count = try core.podcastImportSubtitleBytes(
+                issueId: issueID,
+                bytes: data,
+                fileNameOrMime: fileURL.lastPathComponent
+            )
+            transcripts[issueID] = core.podcastTranscript(issueId: issueID)
+            highlightIDs.removeValue(forKey: issueID)
+            reload()
+            lastNotice = String(localized: "已导入字幕（共 \(count) 句），支持逐字逐行跟读")
+            return Int(count)
+        } catch {
+            lastNotice = String(localized: "字幕导入失败：\(error.localizedDescription)")
+            return 0
+        }
     }
 
-    /// On-device L1/L2 transcription via Apple Speech framework for local audio files when no
-    /// `<podcast:transcript>` was provided.
-    func transcribeOnDevice(issueID: String) async {
-        guard let iss = issue(issueID),
-              let path = iss.localAudioPath
+    func fetchRemoteTranscriptIfNeeded(for issue: PodcastIssue) async {
+        guard sentences(for: issue.id).isEmpty,
+              let urlString = issue.transcriptUrl,
+              !urlString.isEmpty,
+              fetchingTranscriptIssueID != issue.id
         else { return }
-        let locale = Locale(identifier: iss.language.hasPrefix("en") ? "en-US" : "zh-CN")
-        let auth = await Self.requestSpeechAuthorization()
-        guard auth == .authorized else { return }
-        AirTraffic.trackAudioFeatureUsed(kind: "podcast_transcribe")
-        let segments = await Self.recognizeLocalFile(url: URL(filePath: path), locale: locale)
-        guard !segments.isEmpty else { return }
-        var sentences: [MagazineSentence] = []
-        var buf = ""
-        var start = 0.0
-        var end = 0.0
-        for seg in segments {
-            if buf.isEmpty { start = seg.timestamp }
-            if !buf.isEmpty && !iss.language.hasPrefix("zh") { buf += " " }
-            buf += seg.text
-            end = seg.timestamp + seg.duration
-            let endsSentence = seg.text.hasSuffix("。") || seg.text.hasSuffix(".") || seg.text.hasSuffix("?") || seg.text.hasSuffix("？")
-            if endsSentence || (end - start) >= 9.0 {
-                sentences.append(MagazineSentence(
-                    id: "asr\(sentences.count)",
-                    speaker: nil,
-                    textOrig: buf.trimmingCharacters(in: .whitespaces),
-                    textTrans: nil,
-                    coachNote: nil,
-                    t0: start,
-                    t1: max(end, start + 0.5),
-                    skipReason: nil,
-                    bookId: nil,
-                    bookTitle: nil,
-                    bookSection: nil,
-                    bookSentence: nil,
-                    bookQuote: nil
-                ))
-                buf = ""
+        await fetchRemoteTranscript(for: issue.id, urlString: urlString, mime: issue.transcriptMime ?? urlString)
+    }
+
+    func fetchRemoteTranscript(for issueID: String, urlString: String, mime: String) async {
+        guard let url = URL(string: urlString) else { return }
+        fetchingTranscriptIssueID = issueID
+        defer {
+            if fetchingTranscriptIssueID == issueID {
+                fetchingTranscriptIssueID = nil
             }
         }
-        if !buf.isEmpty {
-            sentences.append(MagazineSentence(
-                id: "asr\(sentences.count)",
-                speaker: nil,
-                textOrig: buf.trimmingCharacters(in: .whitespaces),
-                textTrans: nil,
-                coachNote: nil,
-                t0: start,
-                t1: max(end, start + 0.5),
-                skipReason: nil,
-                bookId: nil,
-                bookTitle: nil,
-                bookSection: nil,
-                bookSentence: nil,
-                bookQuote: nil
-            ))
+        do {
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 20
+            req.setValue("YuyuePodcast/1.0", forHTTPHeaderField: "User-Agent")
+            let (data, _) = try await URLSession.shared.data(for: req)
+            guard !data.isEmpty else { return }
+            let count = try core.podcastImportSubtitleBytes(
+                issueId: issueID,
+                bytes: data,
+                fileNameOrMime: mime.isEmpty ? url.lastPathComponent : mime
+            )
+            guard count > 0 else { return }
+            transcripts[issueID] = core.podcastTranscript(issueId: issueID)
+            highlightIDs.removeValue(forKey: issueID)
+            reload()
+            lastNotice = String(localized: "已载入节目字幕（共 \(count) 句）")
+        } catch {
+            Self.logger.error("fetchRemoteTranscript failed: \(error.localizedDescription)")
         }
-        guard !sentences.isEmpty else { return }
-        try? core.podcastSetTranscript(issueId: issueID, sentences: sentences, fidelity: .l1LiveTranscript)
-        transcripts[issueID] = sentences
-        reload()
+    }
+
+    func cancelTranscription() {
+        transcribeTask?.cancel()
+        transcribeTask = nil
+        isTranscribingIssueID = nil
+        transcribeStatus = nil
+    }
+
+    private func ensureLocalAudioURL(for issue: PodcastIssue) async throws -> URL {
+        if let local = issue.localAudioPath, !local.isEmpty, FileManager.default.fileExists(atPath: local) {
+            return URL(filePath: local)
+        }
+        guard let remoteStr = issue.audioUrl, let remoteURL = URL(string: remoteStr) else {
+            throw NSError(
+                domain: "YuyuePodcast",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "这期节目没有可用的音频文件或直链")]
+            )
+        }
+        let cacheDir = dataDir.appending(path: "podcast_hub/cache", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        let ext = remoteURL.pathExtension.isEmpty ? "mp3" : remoteURL.pathExtension.lowercased()
+        let dest = cacheDir.appending(path: "\(issue.id).\(ext)")
+        if FileManager.default.fileExists(atPath: dest.path(percentEncoded: false)),
+           let attrs = try? FileManager.default.attributesOfItem(atPath: dest.path(percentEncoded: false)),
+           let size = attrs[.size] as? Int64, size > 1024 {
+            return dest
+        }
+        transcribeStatus = String(localized: "正在缓存单集音频以便本机识别…")
+        var req = URLRequest(url: remoteURL)
+        req.timeoutInterval = 180
+        req.setValue("YuyuePodcast/1.0", forHTTPHeaderField: "User-Agent")
+        let (tmpURL, resp) = try await URLSession.shared.download(for: req)
+        if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw NSError(
+                domain: "YuyuePodcast",
+                code: http.statusCode,
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "音频缓存失败（HTTP \(http.statusCode)）")]
+            )
+        }
+        try? FileManager.default.removeItem(at: dest)
+        try FileManager.default.moveItem(at: tmpURL, to: dest)
+        return dest
+    }
+
+    /// On-device word-timestamped subtitle generation using Yuyue's `Transcriber`
+    /// (`SpeechTranscriber` on macOS 26/iOS 26+, or 50s-chunked `SFSpeechRecognizer` on macOS 15/iOS 18).
+    /// Supports both local audio files and remote RSS/single-import episodes (auto-cached first).
+    func transcribeOnDevice(issueID: String) async {
+        guard let iss = issue(issueID), isTranscribingIssueID == nil else { return }
+        isTranscribingIssueID = issueID
+        transcribeStatus = String(localized: "正在准备音频…")
+
+        let task = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.isTranscribingIssueID == issueID {
+                    self.isTranscribingIssueID = nil
+                    self.transcribeStatus = nil
+                }
+                self.transcribeTask = nil
+            }
+            do {
+                let audioURL = try await self.ensureLocalAudioURL(for: iss)
+                try Task.checkCancellation()
+
+                let asset = AVURLAsset(url: audioURL)
+                let assetDur = (try? await asset.load(.duration))?.seconds ?? Double(iss.durationSec)
+                let totalSec = max(1.0, assetDur.isFinite ? assetDur : Double(max(1, iss.durationSec)))
+                let lang = iss.language.lowercased().hasPrefix("en") ? "en" : "zh"
+
+                AirTraffic.trackAudioFeatureUsed(kind: "podcast_transcribe")
+                self.transcribeStatus = String(localized: "正在本机识别逐字字幕…")
+
+                let spanStep = 120.0
+                var allWords: [HeardWord] = []
+                var cursor = 0.0
+                while cursor < totalSec - 0.05 {
+                    try Task.checkCancellation()
+                    let end = min(totalSec, cursor + spanStep)
+                    let pct = Int(((cursor / totalSec) * 100.0).rounded())
+                    if pct > 0 {
+                        self.transcribeStatus = String(localized: "正在本机识别逐字字幕 · \(pct)%…")
+                    }
+                    let res = await Transcriber.words(
+                        url: audioURL,
+                        spans: [TimeSpan(t0: cursor, t1: end)],
+                        lang: lang,
+                        offset: 0,
+                        punctuated: true,
+                        allowPrompt: true
+                    )
+                    switch res {
+                    case .transcribe(let chunkWords):
+                        allWords.append(contentsOf: chunkWords)
+                    case .failed(let reason):
+                        if allWords.isEmpty {
+                            throw NSError(
+                                domain: "YuyuePodcast",
+                                code: 2,
+                                userInfo: [NSLocalizedDescriptionKey: reason]
+                            )
+                        }
+                    case .returned:
+                        return
+                    default:
+                        break
+                    }
+                    cursor = end
+                }
+
+                try Task.checkCancellation()
+                guard !allWords.isEmpty else {
+                    self.lastNotice = String(localized: "未能识别出有效语音，请检查语音识别权限或换一段清晰音频")
+                    return
+                }
+                let speaker = iss.showTitle.isEmpty ? nil : iss.showTitle
+                let sentences = podcastSentencesFromWords(
+                    words: allWords,
+                    defaultSpeaker: speaker,
+                    language: iss.language
+                )
+                guard !sentences.isEmpty else { return }
+                try self.core.podcastSetTranscript(issueId: issueID, sentences: sentences, fidelity: .l2Magazine)
+                self.transcripts[issueID] = self.core.podcastTranscript(issueId: issueID)
+                self.highlightIDs.removeValue(forKey: issueID)
+                self.reload()
+                self.lastNotice = String(localized: "已生成逐字字幕（共 \(sentences.count) 句）")
+            } catch is CancellationError {
+                self.lastNotice = String(localized: "已取消生成字幕")
+            } catch {
+                Self.logger.error("transcribeOnDevice failed: \(error.localizedDescription)")
+                self.lastNotice = String(localized: "本机生成字幕失败：\(error.localizedDescription)")
+            }
+        }
+        transcribeTask = task
+        await task.value
     }
 
     // MARK: Private Studio ("书房电台") Generation
@@ -774,11 +1075,15 @@ final class PodcastHub {
         stopAudioOnly()
         claimRemote()
         activeIssueID = issue.id
+        sentencePlayState = .playing
         AirTraffic.trackAudioFeatureUsed(kind: "podcast_play")
         let startAt = seconds ?? issue.positionSec
         currentTime = max(0, startAt)
         duration = Double(issue.durationSec)
         updateActiveSentence()
+        if stepMode {
+            followSentenceID = activeSentenceID
+        }
 
         if !shouldPlayTranslatedScript(for: issue), let url = resolvedAudioURL(for: issue) {
             playAVPlayer(url: url, from: startAt, issue: issue)
@@ -789,22 +1094,20 @@ final class PodcastHub {
 
     func togglePlay() {
         guard let issue = activeIssue else { return }
+        if stepMode, activeIssueID == issue.id {
+            handleStepControl(.playPause, for: issue)
+            return
+        }
         if isPlaying {
             pause()
         } else {
-            if avPlayer != nil, !shouldPlayTranslatedScript(for: issue) {
-                claimRemote()
-                avPlayer?.playImmediately(atRate: rate)
-                isPlaying = true
-                updateNowPlaying(issue)
-            } else {
-                start(issue, from: currentTime)
-            }
+            resumeOrStart(issue)
         }
     }
 
-    func pause() {
+    func pause(asEndOfSentence: Bool = false) {
         isPlaying = false
+        sentencePlayState = asEndOfSentence ? .pausedAtEnd : .pausedMid
         avPlayer?.pause()
         studioSpeechTask?.cancel()
         studioSpeechTask = nil
@@ -820,6 +1123,7 @@ final class PodcastHub {
         stopAudioOnly()
         releaseRemote()
         activeIssueID = nil
+        sentencePlayState = .stopped
     }
 
     func skip(by delta: Double) {
@@ -841,11 +1145,19 @@ final class PodcastHub {
         if let issue = activeIssue { updateNowPlaying(issue) }
     }
 
-    func jump(to sentence: MagazineSentence) {
-        seek(to: sentence.t0)
+    func jump(to sentence: MagazineSentence, at time: Double? = nil, in issue: PodcastIssue? = nil) {
+        let targetTime = max(sentence.t0, min(sentence.t1, time ?? sentence.t0))
+        if let issue, activeIssueID != issue.id {
+            followSentenceID = stepMode ? sentence.id : nil
+            start(issue, from: targetTime)
+            activeSentenceID = sentence.id
+            return
+        }
+        followSentenceID = stepMode ? sentence.id : nil
+        seek(to: targetTime)
         activeSentenceID = sentence.id
-        if !isPlaying, let issue = activeIssue {
-            start(issue, from: sentence.t0)
+        if !isPlaying, let active = issue ?? activeIssue {
+            start(active, from: targetTime)
         }
     }
 
@@ -1205,7 +1517,7 @@ final class PodcastHub {
         })))
         let speeds = center.changePlaybackRateCommand
         speeds.isEnabled = true
-        speeds.supportedPlaybackRates = [0.8, 1.0, 1.2, 1.5, 1.8, 2.0]
+        speeds.supportedPlaybackRates = Self.supportedRates.map { NSNumber(value: $0) }
         remoteTargets.append((speeds, speeds.addTarget(handler: Self.remoteRateCommand { [weak self] r in
             self?.rate = r
         })))
@@ -1302,41 +1614,6 @@ final class PodcastHub {
         }
     }
 
-    nonisolated private static func recognizeLocalFile(
-        url: URL,
-        locale: Locale
-    ) async -> [(text: String, timestamp: Double, duration: Double)] {
-        guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else { return [] }
-        let req = SFSpeechURLRecognitionRequest(url: url)
-        req.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
-        req.addsPunctuation = true
-        return await withCheckedContinuation { cont in
-            let resumed = Mutex(false)
-            _ = recognizer.recognitionTask(with: req) { res, err in
-                if let res, res.isFinal {
-                    let shouldResume = resumed.withLock { done -> Bool in
-                        if done { return false }
-                        done = true
-                        return true
-                    }
-                    if shouldResume {
-                        let mapped = res.bestTranscription.segments.map { ($0.substring, $0.timestamp, $0.duration) }
-                        cont.resume(returning: mapped)
-                    }
-                } else if err != nil {
-                    let shouldResume = resumed.withLock { done -> Bool in
-                        if done { return false }
-                        done = true
-                        return true
-                    }
-                    if shouldResume {
-                        cont.resume(returning: [])
-                    }
-                }
-            }
-        }
-    }
-
     private func resolvedAudioURL(for issue: PodcastIssue) -> URL? {
         if let local = issue.localAudioPath, !local.isEmpty, FileManager.default.fileExists(atPath: local) {
             return URL(filePath: local)
@@ -1361,16 +1638,44 @@ final class PodcastHub {
             player.seek(to: CMTime(seconds: startAt, preferredTimescale: 600))
         }
 
-        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
+        let interval = CMTime(seconds: 0.06, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let sec = time.seconds
                 if sec.isFinite && sec >= 0 {
-                    self.currentTime = sec
                     if let d = self.avPlayer?.currentItem?.duration.seconds, d.isFinite && d > 0, abs(self.duration - d) > 0.05 {
                         self.duration = d
                     }
+                    if self.isPlaying, self.stepMode, let id = self.activeIssueID {
+                        let spoken = self.sentences(for: id).filter { $0.skipReason == nil }
+                        let target = (self.followSentenceID.flatMap { fid in spoken.first(where: { $0.id == fid }) })
+                            ?? spoken.first(where: { self.currentTime >= $0.t0 && self.currentTime <= $0.t1 })
+                            ?? spoken.first(where: { sec >= $0.t0 && sec <= $0.t1 })
+                        if let target, target.t1 > target.t0 + 0.15 {
+                            if self.followSentenceID == nil {
+                                self.followSentenceID = target.id
+                            }
+                            if sec >= target.t1 - 0.05 {
+                                let outcome = playbackAfterSentenceEnd(
+                                    stepMode: self.stepMode,
+                                    sleepTriggered: false,
+                                    loopEnabled: false,
+                                    loopWraps: false
+                                )
+                                switch outcome {
+                                case .pauseAtDone, .sleepAtDone, .sleepAtLoop, .sleepAtNext:
+                                    self.currentTime = target.t1
+                                    self.activeSentenceID = target.id
+                                    self.pause(asEndOfSentence: true)
+                                    return
+                                case .loopBack, .advance:
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    self.currentTime = sec
                     self.updateActiveSentence()
                     self.savePlaybackProgress(force: false)
                 }
@@ -1464,12 +1769,19 @@ final class PodcastHub {
                 return (engine, Task { try? await voice.render(info.text, language: info.lang) })
             }
 
-            for idx in startIndex ..< sents.count {
+            var idx = startIndex
+            while idx < sents.count {
                 if Task.isCancelled { break }
                 let s = sents[idx]
-                if s.skipReason != nil { continue }
+                if s.skipReason != nil {
+                    idx += 1
+                    continue
+                }
                 self.currentTime = s.t0
                 self.activeSentenceID = s.id
+                if self.stepMode {
+                    self.followSentenceID = s.id
+                }
                 if let iss = self.issue(issueID) { self.updateNowPlaying(iss) }
 
                 let info = sentenceSpeechInput(s, index: idx)
@@ -1483,6 +1795,20 @@ final class PodcastHub {
                     prefetched = (nextIdx, nextRender.engine, nextRender.task)
                 } else {
                     prefetched = nil
+                }
+
+                // Smoothly advance `currentTime` across [s.t0, s.t1] during spoken synthesis so
+                // Studio & Dub tracks also highlight word-by-word in lockstep.
+                let spanStart = s.t0
+                let spanDur = max(0.3, s.t1 - s.t0)
+                let startedAt = Date()
+                let wordTicker = Task { [weak self] in
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .milliseconds(60))
+                        guard let self, !Task.isCancelled, self.isPlaying, self.activeSentenceID == s.id else { break }
+                        let elapsed = Date().timeIntervalSince(startedAt) * Double(max(0.4, self.rate))
+                        self.currentTime = min(s.t1, spanStart + min(spanDur, elapsed))
+                    }
                 }
 
                 if let currentRender, let rendered = await currentRender.task.value, !Task.isCancelled {
@@ -1500,9 +1826,27 @@ final class PodcastHub {
                     let fallbackPitch: Float = (info.secondSpeaker && chosenSys?.identifier == sysVoices.primary?.identifier && self.studioVoiceStyle != "studio-solo-zh") ? 1.06 : 1.0
                     await delegate.speak(synthesizer: synth, text: info.text, voice: chosenSys, rate: self.rate, pitch: fallbackPitch)
                 }
+                wordTicker.cancel()
                 if Task.isCancelled { break }
                 self.currentTime = s.t1
                 self.savePlaybackProgress(force: false)
+
+                let outcome = playbackAfterSentenceEnd(
+                    stepMode: self.stepMode,
+                    sleepTriggered: false,
+                    loopEnabled: false,
+                    loopWraps: false
+                )
+                switch outcome {
+                case .pauseAtDone, .sleepAtDone, .sleepAtLoop, .sleepAtNext:
+                    prefetched?.task.cancel()
+                    self.isPlaying = false
+                    self.sentencePlayState = .pausedAtEnd
+                    if let iss = self.issue(issueID) { self.updateNowPlaying(iss) }
+                    return
+                case .loopBack, .advance:
+                    idx += 1
+                }
             }
             prefetched?.task.cancel()
             if !Task.isCancelled {
@@ -1621,7 +1965,7 @@ private final class PodcastPCMPlayer {
     }
 
     func setRate(_ rate: Float) {
-        speed.rate = max(0.5, min(2.5, rate))
+        speed.rate = max(0.5, min(3.0, rate))
     }
 
     func setDucked(_ ducked: Bool) {
@@ -1630,7 +1974,7 @@ private final class PodcastPCMPlayer {
 
     func play(_ speech: Speech, rate: Float, ducked: Bool) async {
         stop()
-        speed.rate = max(0.5, min(2.5, rate))
+        speed.rate = max(0.5, min(3.0, rate))
         node.volume = ducked ? 0.065 : 1.0
         if !engine.isRunning {
             engine.prepare()

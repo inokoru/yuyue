@@ -3,23 +3,22 @@ import AppKit
 import SwiftUI
 import YuyueCore
 
-// MARK: - Split Import Pill & Anchored Popover (Shelf Header)
+// MARK: - Split Import Pill & Inline Floating Menu (Shelf Header)
 
 /// Shelf header's split import pill: clicking the left half opens Finder immediately (`⌘O`);
-/// clicking the chevron opens a compact warm-paper popover for local files and remote libraries.
+/// clicking the chevron toggles the arrowless inline floating menu for local files and remote libraries.
 struct MacImportSplitPill: View {
     let library: Library
-    let tint: YYTint
+    let isMenuOpen: Bool
+    let triggerBox: YYViewBox
     let onImportLocal: () -> Void
-    let onOpenSource: (RemoteSource) -> Void
-    let onAddSource: () -> Void
+    let onToggleMenu: () -> Void
 
-    @State private var popoverShown = false
     @State private var hoverLeft = false
     @State private var hoverRight = false
     @Environment(\.colorScheme) private var scheme
 
-    private var anyHover: Bool { hoverLeft || hoverRight }
+    private var anyHover: Bool { hoverLeft || hoverRight || isMenuOpen }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -50,63 +49,48 @@ struct MacImportSplitPill: View {
                 .fill(YYColor.pillLine)
                 .frame(width: 0.5, height: 14)
 
-            Button { popoverShown.toggle() } label: {
+            Button(action: onToggleMenu) {
                 Image(systemName: "chevron.down")
                     .font(.yy(size: 8.5, weight: .semibold))
-                    .foregroundStyle(hoverRight || popoverShown ? YYColor.t1 : YYColor.t2)
+                    .foregroundStyle(hoverRight || isMenuOpen ? YYColor.t1 : YYColor.t2)
                     .frame(width: 26, height: 28)
-                    .background(hoverRight || popoverShown ? YYColor.t1.opacity(scheme == .dark ? 0.06 : 0.035) : .clear)
+                    .background(hoverRight || isMenuOpen ? YYColor.t1.opacity(scheme == .dark ? 0.06 : 0.035) : .clear)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .onHover { hoverRight = $0 }
             .help("远程书库与更多导入方式")
             .accessibilityLabel("更多导入方式")
-            .popover(isPresented: $popoverShown, arrowEdge: .bottom) {
-                MacImportPopover(
-                    library: library,
-                    tint: tint,
-                    onImportLocal: {
-                        popoverShown = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                            onImportLocal()
-                        }
-                    },
-                    onOpenSource: { source in
-                        popoverShown = false
-                        onOpenSource(source)
-                    },
-                    onAddSource: {
-                        popoverShown = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                            onAddSource()
-                        }
-                    }
-                )
-                .presentationBackground(YYColor.card)
-            }
         }
         .clipShape(.capsule)
         .background { YYCapsuleLift(lift: .secondary(scheme: scheme, onPaper: false, hover: anyHover)) }
+        .background(YYViewAnchor(box: triggerBox))
         .animation(YYMotion.quick, value: hoverLeft)
         .animation(YYMotion.quick, value: hoverRight)
+        .animation(YYMotion.quick, value: isMenuOpen)
     }
 }
 
-/// Anchored popover under the shelf's split import pill: local import, quick jump to saved
-/// remote libraries, and adding a new OPDS / WebDAV source.
+/// Inline floating menu anchored under the shelf's split import pill: local import, quick jump to
+/// saved remote libraries, and adding a new OPDS / WebDAV source — matching 书伴's inline card style.
 struct MacImportPopover: View {
     let library: Library
     let tint: YYTint
+    var width: CGFloat = 304
     let onImportLocal: () -> Void
     let onOpenSource: (RemoteSource) -> Void
     let onAddSource: () -> Void
 
     @State private var hoveredID: String?
     @Environment(\.colorScheme) private var scheme
+    @AppStorage(EInk.key) private var eink = false
+
+    private var rowHover: Color {
+        eink ? YYColor.inset : YYColor.t1.opacity(scheme == .dark ? 0.075 : 0.05)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        YYInlineMenuCard(width: width) {
             row(
                 id: "local",
                 symbol: "folder",
@@ -121,14 +105,14 @@ struct MacImportPopover: View {
             Rectangle()
                 .fill(YYColor.line)
                 .frame(height: 0.5)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
 
             Text("远程书库")
-                .font(.yy(size: 10.5, weight: .semibold))
+                .font(.yy(size: 10.5, weight: .medium))
                 .foregroundStyle(YYColor.t3)
-                .padding(.horizontal, 10)
-                .padding(.top, 2)
+                .padding(.horizontal, 9)
+                .padding(.top, 4)
                 .padding(.bottom, 3)
 
             ForEach(library.sources.all) { source in
@@ -156,8 +140,6 @@ struct MacImportPopover: View {
                 action: onAddSource
             )
         }
-        .padding(7)
-        .frame(width: 316)
     }
 
     private func row(
@@ -171,50 +153,53 @@ struct MacImportPopover: View {
         action: @escaping () -> Void
     ) -> some View {
         let hovered = hoveredID == id
+        let hasDetail = detail != nil
         return Button(action: action) {
-            HStack(spacing: 9) {
+            HStack(alignment: hasDetail ? .top : .center, spacing: 9) {
                 Image(systemName: symbol)
-                    .font(.yy(size: 11.5, weight: .medium))
-                    .foregroundStyle(accent ? tint.accent : YYColor.t1)
-                    .frame(width: 26, height: 26)
-                    .background(accent ? tint.soft : YYColor.inset, in: .rect(cornerRadius: 7))
-                VStack(alignment: .leading, spacing: 1) {
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(accent ? (eink ? YYColor.t1 : tint.accent) : (hovered ? YYColor.t1 : YYColor.t2))
+                    .frame(width: 16, height: 16, alignment: .center)
+                    .padding(.top, hasDetail ? 1.5 : 0)
+
+                VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
-                        .font(.yy(size: 12, weight: .medium))
+                        .font(.yy(size: 12.5, weight: .medium))
                         .foregroundStyle(YYColor.t1)
                         .lineLimit(1)
                     if let detail {
                         Text(detail)
-                            .font(.yy(size: 10))
+                            .font(.yy(size: 10.5))
                             .foregroundStyle(YYColor.t3)
                             .lineLimit(1)
                     }
                 }
-                Spacer(minLength: 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
                 if let trailing {
                     Text(verbatim: trailing)
                         .font(.yy(size: 10.5))
-                        .foregroundStyle(YYColor.t3)
+                        .foregroundStyle(YYColor.t3.opacity(0.85))
                         .fixedSize()
+                        .padding(.top, hasDetail ? 1.5 : 0)
                 }
                 if chevron {
                     Image(systemName: "chevron.right")
-                        .font(.yy(size: 9, weight: .semibold))
+                        .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(YYColor.t3)
+                        .padding(.top, hasDetail ? 3 : 0)
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                hovered ? YYColor.t1.opacity(scheme == .dark ? 0.08 : 0.05) : .clear,
-                in: .rect(cornerRadius: 8)
-            )
-            .contentShape(.rect)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6.5)
+            .background(hovered ? rowHover : .clear, in: .rect(cornerRadius: 8))
+            .contentShape(.rect(cornerRadius: 8))
         }
         .buttonStyle(.plain)
         .onHover { inside in
             hoveredID = inside ? id : (hoveredID == id ? nil : hoveredID)
         }
+        .animation(YYMotion.quick, value: hovered)
     }
 }
 
@@ -1458,8 +1443,11 @@ struct MacRemoteSourceSheet: View {
     @State private var password = ""
     @State private var showPassword = false
     @State private var passwordSecretFocused = false
+    @State private var trustedCertSha256 = ""
+    @State private var trustedCertHost = ""
     @State private var checking = false
     @State private var problem: String?
+    @State private var untrustedCert: CertInfo?
     @State private var examplesShown = false
     @State private var hoveredKind: RemoteSource.Kind?
     @State private var hoverExamples = false
@@ -1490,9 +1478,28 @@ struct MacRemoteSourceSheet: View {
             _address = State(initialValue: source.url.absoluteString)
             _user = State(initialValue: source.user)
             _password = State(initialValue: source.password)
+            _trustedCertSha256 = State(initialValue: source.trustedCertSha256 ?? "")
+            _trustedCertHost = State(initialValue: source.trustedCertHost ?? "")
         } else {
             _kind = State(initialValue: initialKind)
         }
+    }
+
+    private var activePin: PinnedCert? {
+        var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.contains("://") { text = "http://" + text }
+        guard let u = URL(string: text),
+              u.scheme?.lowercased() == "https",
+              let hostPort = PinnedTLS.canonicalHostPort(u),
+              let pin = PinnedTLS.pinnedCert(hostPort: trustedCertHost, sha256: trustedCertSha256),
+              pin.hostPort.lowercased() == hostPort.lowercased() else { return nil }
+        return pin
+    }
+
+    private var effectiveSheetHeight: CGFloat {
+        if untrustedCert != nil { return Self.sheetHeight + 190 }
+        if activePin != nil { return Self.sheetHeight + 36 }
+        return Self.sheetHeight
     }
 
     private var canSubmit: Bool {
@@ -1545,6 +1552,14 @@ struct MacRemoteSourceSheet: View {
                     prefillURL: nil,
                     prefillName: "Nextcloud",
                     note: String(localized: "填到存放电子书的文件夹路径")
+                ),
+                ExamplePreset(
+                    id: "openlist",
+                    title: "OpenList / AList",
+                    example: "http://192.168.1.8:5244/dav/百度网盘/",
+                    prefillURL: "http://192.168.1.8:5244/dav/",
+                    prefillName: "OpenList",
+                    note: String(localized: "需带上 /dav/ 并指向具体挂载的网盘目录，账号开启「WebDAV 读取」")
                 ),
                 ExamplePreset(
                     id: "nas",
@@ -1818,6 +1833,40 @@ struct MacRemoteSourceSheet: View {
                 }
                 .frame(height: 40, alignment: .center)
                 .padding(.top, 2)
+
+                if let pin = activePin {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.shield")
+                            .font(.yy(size: 11.5, weight: .medium))
+                            .foregroundStyle(YYColor.ok)
+                        Text("已信任自定义证书 · \(pin.shortFingerprint)")
+                            .font(.yy(size: 10.5, design: .monospaced))
+                            .foregroundStyle(YYColor.t2)
+                            .lineLimit(1)
+                        Spacer(minLength: 6)
+                        Button("移除") {
+                            trustedCertSha256 = ""
+                            trustedCertHost = ""
+                            untrustedCert = nil
+                        }
+                        .buttonStyle(.plain)
+                        .font(.yy(size: 11, weight: .medium))
+                        .foregroundStyle(tint.accent)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(YYColor.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(YYColor.line, lineWidth: 0.5))
+                }
+
+                if let cert = untrustedCert {
+                    UntrustedCertBox(cert: cert) { trusted in
+                        trustedCertSha256 = trusted.sha256
+                        trustedCertHost = trusted.hostPort
+                        Task { await connect() }
+                    }
+                    .transition(.opacity)
+                }
             }
             .padding(.horizontal, 20)
             .padding(.top, 16)
@@ -1847,17 +1896,29 @@ struct MacRemoteSourceSheet: View {
             .padding(.vertical, YYUI.s(11))
             .background(YYColor.bg)
         }
-        .frame(width: Self.sheetWidth, height: Self.sheetHeight)
+        .frame(width: Self.sheetWidth, height: effectiveSheetHeight)
         .background(YYColor.bg)
-        .background(MacPaperSize(width: Self.sheetWidth, height: Self.sheetHeight))
+        .background(MacPaperSize(width: Self.sheetWidth, height: effectiveSheetHeight))
         .animation(YYMotion.quick, value: kind)
         .animation(YYMotion.quick, value: checking)
         .animation(YYMotion.quick, value: problem)
+        .animation(YYMotion.quick, value: untrustedCert)
         .onChange(of: kind) { _, _ in
             problem = nil
+            untrustedCert = nil
             examplesShown = false
         }
-        .onChange(of: address) { _, _ in problem = nil }
+        .onChange(of: address) { _, next in
+            problem = nil
+            untrustedCert = nil
+            var text = next.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.contains("://") { text = "http://" + text }
+            let nextHostPort = URL(string: text).flatMap(PinnedTLS.canonicalHostPort)
+            if !trustedCertHost.isEmpty, nextHostPort?.lowercased() != trustedCertHost.lowercased() {
+                trustedCertSha256 = ""
+                trustedCertHost = ""
+            }
+        }
         .onChange(of: user) { _, _ in problem = nil }
         .onChange(of: password) { _, _ in problem = nil }
         .onChange(of: focusedField) { _, next in
@@ -2021,20 +2082,27 @@ struct MacRemoteSourceSheet: View {
             problem = String(localized: "地址不对，像这样：http://192.168.1.8:8080/opds")
             return
         }
+        let pin = activePin
         var made = source ?? RemoteSource(name: "", kind: kind, url: url)
         made.kind = kind
         made.url = url
         made.user = user.trimmingCharacters(in: .whitespaces)
         let cleanName = name.trimmingCharacters(in: .whitespaces)
         made.name = cleanName.isEmpty ? (url.host() ?? String(localized: "书库")) : cleanName
+        made.trustedCertSha256 = pin?.sha256
+        made.trustedCertHost = pin?.hostPort
         checking = true
         problem = nil
+        untrustedCert = nil
         defer { checking = false }
         do {
             _ = try await RemoteClient(made, password: password).feed()
             library.sources.save(made, password: password)
             onSaved(made)
             dismiss()
+        } catch RemoteError.certificate(let cert) {
+            problem = RemoteError.certificate(cert).localizedDescription
+            untrustedCert = cert
         } catch {
             problem = macRemoteErrorMessage(error)
         }

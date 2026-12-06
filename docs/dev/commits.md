@@ -52,7 +52,7 @@ perf(core): find anchors by longest increasing subsequence
 | `apple` | Mac 和 iPhone 共用的部分 |
 | `mac` · `ios` · `android` · `windows` | 只改了这一端 |
 | `web` | 网页版 |
-| `drama` · `audiobook` · `voices` | 广播剧、有声书、声音（跨了几层的功能） |
+| `drama` · `audiobook` · `voices` | 声剧、有声书、声音（跨了几层的功能） |
 | `sync` · `update` · `l10n` | 同步、检查更新、词表和翻译 |
 | `design` | 设计令牌（`design/`） |
 | `release` | 发版 |

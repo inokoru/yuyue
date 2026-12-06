@@ -149,8 +149,17 @@ public sealed class ReaderTabView : UserControl, ITabContent
         TabMetaChanged?.Invoke();
     }
 
-    public void OnTabActivated() => _primaryPane.ApplyPaperAndChrome();
-    public void OnTabDeactivated() { }
+    public void OnTabActivated()
+    {
+        _primaryPane.OnTabActivated();
+        _secondaryPane?.OnTabActivated();
+    }
+
+    public void OnTabDeactivated()
+    {
+        _primaryPane.OnTabDeactivated();
+        _secondaryPane?.OnTabDeactivated();
+    }
     public void OnAppearanceChanged()
     {
         _primaryPane.OnAppearanceChanged();

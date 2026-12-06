@@ -41,7 +41,7 @@ public sealed class FontShelfService
     private IReadOnlyList<string>? _cachedCustomFiles;
     private IReadOnlyList<SystemFontEntry>? _cachedSystemFonts;
 
-    public static readonly string[] BuiltInIds = ["system", "serif", "kai"];
+    public static readonly string[] BuiltInIds = ["system", "serif", "kai", "publisher"];
     public static readonly string[] UiBuiltInIds = ["system"];
     public const string UiDefaultPresetId = "hanrounded";
 
@@ -189,7 +189,8 @@ public sealed class FontShelfService
     public static bool IsBuiltIn(string? id) =>
         string.Equals(id, "system", StringComparison.OrdinalIgnoreCase)
         || string.Equals(id, "serif", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(id, "kai", StringComparison.OrdinalIgnoreCase);
+        || string.Equals(id, "kai", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, "publisher", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsUiBuiltIn(string? id) =>
         string.Equals(id, "system", StringComparison.OrdinalIgnoreCase);
@@ -230,6 +231,8 @@ public sealed class FontShelfService
             return L10n.T("宋体");
         if (string.Equals(id, "kai", StringComparison.OrdinalIgnoreCase))
             return L10n.T("楷体");
+        if (string.Equals(id, "publisher", StringComparison.OrdinalIgnoreCase))
+            return L10n.T("原书");
         if (FindPack(id) is { } pack)
             return pack.Name;
         if (id.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
@@ -269,7 +272,8 @@ public sealed class FontShelfService
     {
         if (string.IsNullOrWhiteSpace(id) || string.Equals(id, "system", StringComparison.OrdinalIgnoreCase))
             return YYFontFamily.Sans.WindowsFamily();
-        if (string.Equals(id, "serif", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(id, "serif", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(id, "publisher", StringComparison.OrdinalIgnoreCase))
             return YYFontFamily.Serif.WindowsFamily();
         if (string.Equals(id, "kai", StringComparison.OrdinalIgnoreCase))
             return YYFontFamily.Kaiti.WindowsFamily();
@@ -297,6 +301,7 @@ public sealed class FontShelfService
             Font.Kai => "kai",
             Font.WenKai => "wenkai",
             Font.Sans => "system",
+            Font.Publisher => "publisher",
             _ => resolvedPreset is Paper.Plain or Paper.Dark ? "system" : "serif",
         };
     }
@@ -310,6 +315,7 @@ public sealed class FontShelfService
             "serif" => rs with { Font = Font.Serif, FontFace = null },
             "kai" => rs with { Font = Font.Kai, FontFace = null },
             "wenkai" => rs with { Font = Font.WenKai, FontFace = null },
+            "publisher" => rs with { Font = Font.Publisher, FontFace = null },
             _ => rs with
             {
                 FontFace = norm,
@@ -875,7 +881,7 @@ public sealed class FontShelfService
     {
         if (string.IsNullOrWhiteSpace(id)) return FontKind.Hei;
         if (id == "system") return FontKind.Hei;
-        if (id == "serif") return FontKind.Song;
+        if (id is "serif" or "publisher") return FontKind.Song;
         if (id is "kai" or "wenkai") return FontKind.Kai;
         if (Catalog.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase)) is { } pack)
             return pack.Kind;

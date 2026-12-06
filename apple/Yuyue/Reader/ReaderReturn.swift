@@ -106,20 +106,70 @@ struct DoubtPill: View {
 struct ReturnPill: View {
     let page: Int?
     let paper: YYPaper
+    var direction: ProgressReturnDirection? = nil
+    var compact: Bool = false
+    var dismiss: (() -> Void)? = nil
     let action: () -> Void
 
-    var body: some View {
-        Button(action: action) {
-            Label(page.map { String(localized: "回到第 \($0) 页") } ?? String(localized: "回到原处"), systemImage: "arrow.uturn.backward")
-                .font(.yy(size: 12.5, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(paper.ink)
-                .padding(.horizontal, 14)
-                .frame(height: 34)
-                .yyGlass(Capsule(), fill: paper.glass, line: paper.line, shadow: paper.isDark ? 0.35 : 0.08, radius: 10, y: 3,
-                         liquid: !paper.isEink)
-                .contentShape(.capsule)
+    private var label: String {
+        if compact {
+            return page.map { String(localized: "回 \($0) 页") } ?? String(localized: "回原处")
         }
-        .buttonStyle(YYPressStyle(scale: 0.97))
+        return page.map { String(localized: "回到第 \($0) 页") } ?? String(localized: "回到原处")
+    }
+
+    private var iconName: String {
+        switch direction {
+        case .up: "arrow.up"
+        case .down: "arrow.down"
+        case nil: "arrow.uturn.backward"
+        }
+    }
+
+    var body: some View {
+        #if os(macOS)
+        let height: CGFloat = 30
+        #else
+        let height: CGFloat = 34
+        #endif
+        let accent = paper.isEink ? paper.ink : (paper.isDark ? YYTint.standard.paperAccentDark : YYTint.standard.paperAccentLight)
+        HStack(spacing: 0) {
+            Button(action: action) {
+                HStack(spacing: 5) {
+                    Image(systemName: iconName)
+                        .font(.yy(size: 10.5, weight: .bold))
+                        .foregroundStyle(direction == nil ? paper.ink : accent)
+                        .contentTransition(.symbolEffect(.replace))
+                    Text(label)
+                        .font(.yy(size: 12, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(paper.ink)
+                        .lineLimit(1)
+                }
+                .padding(.leading, 12)
+                .padding(.trailing, dismiss == nil ? 12 : 7)
+                .frame(height: height)
+                .contentShape(.rect)
+            }
+            .buttonStyle(YYPressStyle(scale: 0.97))
+
+            if let dismiss {
+                Rectangle()
+                    .fill(paper.ink.opacity(0.14))
+                    .frame(width: 0.5, height: 13)
+                Button(action: dismiss) {
+                    Image(systemName: "xmark")
+                        .font(.yy(size: 9, weight: .bold))
+                        .foregroundStyle(paper.ink2.opacity(0.75))
+                        .frame(width: 26, height: height)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 2)
+                .accessibilityLabel("留在这里")
+            }
+        }
+        .yyGlass(Capsule(), fill: paper.glass, line: paper.line, shadow: paper.isDark ? 0.35 : 0.08, radius: 10, y: 3,
+                 liquid: !paper.isEink)
     }
 }

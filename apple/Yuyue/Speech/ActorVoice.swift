@@ -5,7 +5,7 @@ import YuyueCore
 
 /// 本机会演的声音: a voice model on this Mac that acts as it reads (Qwen3-TTS and its kind),
 /// served on the Mac itself with the speech endpoint OpenAI's voices use — the line, the voice,
-/// and how to say it as an instruction. 广播剧 casts it like a cloud voice that acts, without
+/// and how to say it as an instruction. 声剧 casts it like a cloud voice that acts, without
 /// the network or the cost.
 ///
 /// Not offered in the voice lists yet: while the model is tried it's set up by debug arguments —

@@ -1544,11 +1544,25 @@ public sealed partial class SettingsView
         if (_library.Prefs.SyncMethod == "webdav")
         {
             var davUrl = new TextBox { Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"], Width = 260, Text = _library.Prefs.WebDavUrl };
-            davUrl.TextChanged += (_, _) => { _library.Prefs.WebDavUrl = davUrl.Text ?? ""; _library.SavePrefs(); };
+            davUrl.TextChanged += (_, _) =>
+            {
+                string next = davUrl.Text ?? "";
+                _library.Prefs.WebDavUrl = next;
+                string? nextHostPort = Uri.TryCreate(next.Trim(), UriKind.Absolute, out var nextUri)
+                    ? WebDavCheckService.CanonicalHostPort(nextUri)
+                    : null;
+                if (!string.IsNullOrEmpty(_library.Prefs.WebDavCertHost) &&
+                    !string.Equals(_library.Prefs.WebDavCertHost, nextHostPort, StringComparison.OrdinalIgnoreCase))
+                {
+                    _library.Prefs.WebDavCertSha256 = "";
+                    _library.Prefs.WebDavCertHost = "";
+                }
+                _library.SavePrefs();
+            };
             string davBrand = _library.Prefs.WebDavUrl.Contains("jianguoyun", StringComparison.OrdinalIgnoreCase) ? "jianguoyun" : "webdav";
             PageBodyStack.Children.Add(new FluentSettingsCard(
                 "地址",
-                "坚果云默认：https://dav.jianguoyun.com/dav/",
+                "支持 http:// 与 https://；坚果云默认 …/dav/，OpenList / AList 填到具体网盘目录（如 http://地址:5244/dav/百度网盘/）",
                 "server",
                 davUrl,
                 dark: dark,
@@ -1580,8 +1594,31 @@ public sealed partial class SettingsView
             };
             PageBodyStack.Children.Add(new FluentSettingsCard("文件夹", "网盘内同步目录（默认 yuyue）", "folder", davFolder, dark: dark));
 
+            if (!string.IsNullOrWhiteSpace(_library.Prefs.WebDavCertSha256) &&
+                !string.IsNullOrWhiteSpace(_library.Prefs.WebDavCertHost))
+            {
+                var removeCertBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                    Content = L10n.T("移除"),
+                };
+                removeCertBtn.Click += (_, _) =>
+                {
+                    _library.Prefs.WebDavCertSha256 = "";
+                    _library.Prefs.WebDavCertHost = "";
+                    _library.SavePrefs();
+                    RenderActivePage();
+                };
+                PageBodyStack.Children.Add(new FluentSettingsCard(
+                    "已信任自定义证书",
+                    $"{_library.Prefs.WebDavCertHost} · {WebDavCheckService.ShortFingerprint(_library.Prefs.WebDavCertSha256)}",
+                    "lock",
+                    removeCertBtn,
+                    dark: dark));
+            }
+
             var checkDavBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("检查连接") };
-            checkDavBtn.Click += async (_, _) =>
+            async Task RunCheckAndShowAsync()
             {
                 if (RootGrid.XamlRoot is null) return;
                 checkDavBtn.IsEnabled = false;
@@ -1593,7 +1630,9 @@ public sealed partial class SettingsView
                         _library.Prefs.WebDavUrl,
                         _library.Prefs.WebDavUser,
                         _library.Secrets.Get("sync.webdav.password") ?? "",
-                        folder);
+                        folder,
+                        trustedCertSha256: _library.Prefs.WebDavCertSha256,
+                        trustedCertHost: _library.Prefs.WebDavCertHost);
                 }
                 catch (Exception ex)
                 {
@@ -1608,12 +1647,26 @@ public sealed partial class SettingsView
                 var p = Design.ThemeHelper.Palette(dark);
                 var tc = Design.ThemeHelper.TintColors(_library.Prefs.Tint, dark);
                 ContentDialog? dlgRef = null;
+                PinnedCertInfo? trustedNow = null;
                 var box = new StackPanel { Spacing = 14, Padding = new Thickness(20, 16, 20, 18) };
                 box.Children.Add(Design.YYChrome.MakeDialogHeader("检查连接", report.AllPassed ? "全部检查通过" : "发现连接问题", () => dlgRef?.Hide(), dark));
-                box.Children.Add(WebDavCheckService.BuildCheckCard(report, p, tc));
+                box.Children.Add(WebDavCheckService.BuildCheckCard(report, p, tc, onTrustCert: cert =>
+                {
+                    trustedNow = cert;
+                    dlgRef?.Hide();
+                }));
                 dlgRef = Design.YYChrome.CreateFluentDialog(xr, dark, 480, box, tint: _library.Prefs.Tint);
                 await dlgRef.ShowSafeAsync(_library.Prefs.Tint);
-            };
+                if (trustedNow is not null && !_disposed)
+                {
+                    _library.Prefs.WebDavCertSha256 = trustedNow.Sha256;
+                    _library.Prefs.WebDavCertHost = trustedNow.HostPort;
+                    _library.SavePrefs();
+                    RenderActivePage();
+                    await RunCheckAndShowAsync();
+                }
+            }
+            checkDavBtn.Click += async (_, _) => await RunCheckAndShowAsync();
             PageBodyStack.Children.Add(new FluentSettingsCard("检查连接", "逐项检测地址、账号、目录权限与读写速度", "check-circle", checkDavBtn, dark: dark));
         }
         else if (_library.Prefs.SyncMethod == "s3")
@@ -2167,7 +2220,7 @@ public sealed partial class SettingsView
         };
         PageBodyStack.Children.Add(new FluentSettingsCard(
             "缓存与清理",
-            cacheBytes > 0 ? $"当前占用 {cacheMb}（云端朗读缓存与广播剧临时片段，不影响书架里的书和笔记）" : "当前没有可清理的朗读缓存",
+            cacheBytes > 0 ? $"当前占用 {cacheMb}（云端朗读缓存与声剧临时片段，不影响书架里的书和笔记）" : "当前没有可清理的朗读缓存",
             "trash",
             cleanBtn,
             dark: dark));

@@ -164,6 +164,7 @@ struct PhoneSpineShelfRow<Menu: View>: View {
     let woodLedge: Bool
     let selecting: Bool
     let selected: Set<String>
+    var downloading: Set<String> = []
     let tap: (BookSummary) -> Void
     @ViewBuilder let menu: (BookSummary) -> Menu
     @AppStorage(EInk.key) private var eink = false
@@ -212,6 +213,13 @@ struct PhoneSpineShelfRow<Menu: View>: View {
                         .font(.yy(size: 16, weight: .semibold))
                         .foregroundStyle(chosen ? YYTint.standard.accent : .white)
                         .background(Circle().fill(chosen ? Color.white : Color.black.opacity(0.3)))
+                        .padding(.bottom, 6)
+                } else if !book.available && downloading.contains(book.id) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(YYTint.standard.accent)
+                        .frame(width: 18, height: 18)
+                        .background(Circle().fill(YYColor.card))
                         .padding(.bottom, 6)
                 } else if book.format == .audio {
                     Image(systemName: "headphones")

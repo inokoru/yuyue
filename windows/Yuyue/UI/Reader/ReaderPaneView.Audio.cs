@@ -7,6 +7,7 @@ using Yuyue.Core;
 using Yuyue.Design;
 using Yuyue.Reader;
 using Yuyue.Speech;
+using Yuyue.UI.Controls;
 using Yuyue.UI.Shell;
 
 namespace Yuyue.UI.Reader;
@@ -53,7 +54,10 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         _audio.SleepStateChanged += OnAudioSleepStateChanged;
         _audio.SleepStopped += OnAudioSleepStopped;
         _audio.PairedSentenceActive += OnAudioPairedSentenceActive;
+        _audio.MarkHeardRequested += OnAudioMarkHeardRequested;
+        _audio.VolumeChanged += OnAudioVolumeChanged;
         BuildRateFlyout();
+        BuildVolumeFlyout();
 
         // Attach paired human audiobook if configured
         try
@@ -104,6 +108,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             if (idx >= 0 && idx < _currentSentences.Count)
                 TtsLiveSentenceText.Text = _currentSentences[idx];
             RefreshSleepCountdown();
+            UpdateFloatingBarContent();
             StateChanged?.Invoke();
         });
     }
@@ -175,6 +180,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             if (idx >= 0 && idx < _currentSentences.Count)
                 TtsLiveSentenceText.Text = _currentSentences[idx];
             RefreshSleepCountdown();
+            UpdateFloatingBarContent();
             StateChanged?.Invoke();
         });
     }
@@ -199,6 +205,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             UpdateTtsPlayPauseButton();
             TtsVoiceLabel.Text = _audio.VoiceName;
             RefreshSleepCountdown();
+            UpdateFloatingBarContent();
             StateChanged?.Invoke();
         });
     }
@@ -231,8 +238,10 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             else
             {
                 ShowReaderAlert("本书已朗读完毕");
-                TtsBarHost.Visibility = Visibility.Collapsed;
+                _ttsSessionActive = false;
+                SyncBottomChromeMode();
                 SyncReaderStepMode();
+                UpdateFloatingBarContent();
             }
         });
     }
@@ -334,11 +343,15 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         ReaderRecapAndSleepHelper.ClearSleepReturn(_library, _bookId);
 
         _ttsFollowPage = true;
-        if (TtsBarHost.Visibility == Visibility.Visible &&
+        if (_ttsSessionActive &&
             _audio.TrySeekStepSentence(_currentSection, _dramaModeOn, _currentSentences, index))
+        {
+            PeekFloatingBar();
             return;
+        }
 
-        TtsBarHost.Visibility = Visibility.Visible;
+        _ttsSessionActive = true;
+        SyncBottomChromeMode();
         _audio.SetSectionContext(_currentSection, dramaMode: _dramaModeOn);
         _audio.SetMetadata(_detail.Summary.Title, ResolveCurrentChapterTitle(), _detail.Summary.CoverPath);
         _audio.Start(_currentSentences, index);
@@ -346,11 +359,12 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         if (_audio.StepBySentence && !_library.Prefs.StepGuideSeen && StepGuideHost.Visibility != Visibility.Visible)
             ShowStepGuideRibbon();
         UpdateTtsBarVisuals();
+        PeekFloatingBar();
     }
 
     private void ToggleListenPlayback()
     {
-        if (TtsBarHost.Visibility != Visibility.Visible)
+        if (!_ttsSessionActive)
         {
             StartListenFromCurrentPage();
             return;
@@ -372,7 +386,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
     private void SyncReaderStepMode()
     {
         if (_pager.IsInitialized)
-            _ = _pager.Current.SetStepModeAsync(_audio.StepBySentence && TtsBarHost.Visibility == Visibility.Visible);
+            _ = _pager.Current.SetStepModeAsync(_audio.StepBySentence && _ttsSessionActive);
     }
 
     private void UpdateTtsBarVisuals()
@@ -402,6 +416,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         }));
         TtsHighlightBtn.Content = hlBtnInner;
         TtsRateBtn.Content = $"{(_audio?.Rate ?? 1.0):0.##}×";
+        UpdateTtsVolumeButton(pDark, fg2);
         bool stepOn = _audio?.StepBySentence == true;
         var stepInner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
         if (stepOn)
@@ -462,14 +477,19 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 ? L10n.T("按空格开始或暂停朗读 · 支持边听边翻页")
                 : $"{ch} · {L10n.T("按空格开始朗读")}";
         }
+        UpdateFloatingBarContent();
     }
 
     private TextBlock? _sleepTagText;
 
     private void RefreshSleepCountdown()
     {
-        if (_audio.SleepMode == 1 && _sleepTagText is not null)
-            _sleepTagText.Text = FormatActiveSleepTag();
+        if (_audio.SleepMode == 1)
+        {
+            if (_sleepTagText is not null)
+                _sleepTagText.Text = FormatActiveSleepTag();
+            UpdateFloatingBarContent();
+        }
     }
 
     private string? FormatActiveSleepTag()
@@ -620,6 +640,39 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         TtsRateBtn.Flyout = fly;
     }
 
+    private void BuildVolumeFlyout()
+    {
+        TtsVolumeBtn.Flyout = BookVolumeControlBuilder.CreateFlyout(
+            getTheme: () => (CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme()), _library.Prefs.Tint),
+            getState: () => _audio?.VolumeState ?? new BookVolumeState(),
+            setFollowSystem: follow => _audio?.SetFollowSystemVolume(follow),
+            setVolume: vol => _audio?.SetBookVolume(vol),
+            toggleMute: () => _audio?.ToggleMute());
+    }
+
+    private void OnAudioVolumeChanged()
+    {
+        if (_disposed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_disposed) return;
+            bool pDark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+            var fg2 = ThemeHelper.Brush(CurrentPaperChrome?.Ink2 ?? ThemeHelper.Palette(pDark).T2);
+            UpdateTtsVolumeButton(pDark, fg2);
+        });
+    }
+
+    private void UpdateTtsVolumeButton(bool pDark, Brush defaultBrush)
+    {
+        if (TtsVolumeBtn is null) return;
+        BookVolumeControlBuilder.UpdateToolbarButton(
+            TtsVolumeBtn,
+            _audio?.VolumeState ?? new BookVolumeState(),
+            pDark,
+            _library.Prefs.Tint,
+            defaultBrush);
+    }
+
     private void ApplyTtsRate(double rate)
     {
         _audio.SetRate(rate);
@@ -707,25 +760,38 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         string langTag = (_detail?.Summary.Language ?? "").StartsWith("en", StringComparison.OrdinalIgnoreCase) ? "en" : "zh";
         string curVoice = _library.Prefs.GetVoiceForLanguage(_detail?.Summary.Language);
         bool wasPlayingBeforeDialog = _audio.IsPlaying;
-        bool barWasVisible = TtsBarHost.Visibility == Visibility.Visible;
-        await ShowVoicePickerSheetAsync(
-            L10n.T("选择朗读声音"),
-            curVoice,
-            vid =>
-            {
-                string norm = DramaSynthService.NormalizeVoiceId(vid) ?? vid;
-                _library.Prefs.SetVoiceForLanguage(_detail?.Summary.Language, norm);
-                _library.SavePrefs();
-                int resumeIdx = _speakingSentence >= 0 ? _speakingSentence : CurrentReadingSentence();
-                // BroadcastVoiceChanged calls ReloadVoicePrefs() -> _audio.SetVoice(norm) once across all open panes
-                App.CurrentApp.BroadcastVoiceChanged();
-                UpdateTtsBarVisuals();
-                if (wasPlayingBeforeDialog && !_audio.IsPlaying && barWasVisible && _currentSentences.Count > 0)
+        bool barWasVisible = _ttsSessionActive;
+        bool picked = false;
+        _floatingOpenFlyoutCount++;
+        OnFloatingPointerSignalChanged();
+        try
+        {
+            await ShowVoicePickerSheetAsync(
+                L10n.T("选择朗读声音"),
+                curVoice,
+                vid =>
                 {
-                    _audio.Start(_currentSentences, Math.Clamp(resumeIdx, 0, _currentSentences.Count - 1));
-                }
-            },
-            languageFilter: langTag);
+                    picked = true;
+                    string norm = DramaSynthService.NormalizeVoiceId(vid) ?? vid;
+                    _library.Prefs.SetVoiceForLanguage(_detail?.Summary.Language, norm);
+                    _library.SavePrefs();
+                    int resumeIdx = _speakingSentence >= 0 ? _speakingSentence : CurrentReadingSentence();
+                    // BroadcastVoiceChanged calls ReloadVoicePrefs() -> _audio.SetVoice(norm) once across all open panes
+                    App.CurrentApp.BroadcastVoiceChanged();
+                    UpdateTtsBarVisuals();
+                    if (wasPlayingBeforeDialog && !_audio.IsPlaying && barWasVisible && _currentSentences.Count > 0)
+                    {
+                        _audio.Start(_currentSentences, Math.Clamp(resumeIdx, 0, _currentSentences.Count - 1));
+                    }
+                },
+                languageFilter: langTag);
+        }
+        finally
+        {
+            _floatingOpenFlyoutCount = Math.Max(0, _floatingOpenFlyoutCount - 1);
+            if (picked) PeekFloatingBar(1800);
+            else OnFloatingPointerSignalChanged();
+        }
     }
 
     public Task ShowVoicePickerSheetAsync(
@@ -1198,7 +1264,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 hintGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 hintGrid.Children.Add(new TextBlock
                 {
-                    Text = L10n.T("当前仅启用系统自带合成音，可一键恢复免 Key 在线自然语音"),
+                    Text = L10n.T("当前仅启用系统自带合成音，可一键恢复免 Key 在线语音"),
                     FontSize = 11.5,
                     Foreground = ThemeHelper.Brush(p.T2),
                     TextWrapping = TextWrapping.Wrap,
@@ -1592,6 +1658,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         AddKeyPair(["←"], L10n.T("重播"));
         AddKeyPair(["→"], L10n.T("句末停"));
         AddKeyPair([L10n.T("空格")], L10n.T("播停"));
+        AddKeyPair(["H"], L10n.T("划线"));
 
         keysRow.Children.Add(new Border
         {
@@ -1630,7 +1697,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
     private bool IsStepModeArrowActive() =>
         _audio is not null
         && _audio.StepBySentence
-        && (TtsBarHost.Visibility == Visibility.Visible || _audio.IsPlaying || _speakingSentence >= 0);
+        && (_ttsSessionActive || _audio.IsPlaying || _speakingSentence >= 0);
 
     private bool TryHandleStepModeArrowKey(string direction)
     {
@@ -1660,6 +1727,61 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         }
     }
 
+    private bool TryHandleStepModeHighlightKey()
+    {
+        if (!IsStepModeArrowActive()) return false;
+        int target = _speakingSentence >= 0 ? _speakingSentence : _audio.CurrentSentence;
+        if (target < 0 || target >= _currentSentences.Count) return false;
+        MarkHeardSentence(target);
+        return true;
+    }
+
+    private void OnAudioMarkHeardRequested(int sentenceIdx)
+    {
+        if (_disposed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_disposed) MarkHeardSentence(sentenceIdx);
+        });
+    }
+
+    private void MarkHeardSentence(int sentenceIdx)
+    {
+        if (sentenceIdx < 0 || sentenceIdx >= _currentSentences.Count) return;
+        string raw = _currentSentences[sentenceIdx];
+        string trimmed = raw.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return;
+        int startOff = raw.IndexOf(trimmed, StringComparison.Ordinal);
+        if (startOff < 0) startOff = 0;
+        int endOff = startOff + trimmed.Length;
+        try
+        {
+            var known = _library.GetMarks(_bookId).Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
+            var made = _library.Core.MarkHeard(
+                _bookId,
+                _currentSection,
+                new TextPoint((uint)sentenceIdx, (uint)startOff),
+                new TextPoint((uint)sentenceIdx, (uint)endOff),
+                trimmed,
+                PreferredHighlightStyle());
+            bool isNew = !known.Contains(made.Id);
+            _ = RefreshSectionOverlaysAsync();
+            if (_rightPaneOpen) RenderRightPane();
+            ShowReaderAlert(
+                isNew ? L10n.T("划下了刚听到的这句") : L10n.T("这句已经划过了"),
+                isNew ? L10n.T("撤销") : null,
+                isNew
+                    ? () =>
+                    {
+                        try { _library.DeleteMark(_bookId, made.Id); } catch { }
+                        _ = RefreshSectionOverlaysAsync();
+                        if (_rightPaneOpen) RenderRightPane();
+                    }
+                    : null);
+        }
+        catch { }
+    }
+
     private void TtsRate_Click(object sender, RoutedEventArgs e)
     {
         double[] rates = [0.8, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
@@ -1669,9 +1791,11 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
 
     private void TtsPureListen_Click(object sender, RoutedEventArgs e)
     {
-        ListenOnlyTitle.Text = $"{_detail.Summary.Title}\n{ResolveCurrentChapterTitle()}";
-        ListenOnlyCover.Visibility = ListenOnlyCover.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        bool entering = ListenOnlyCover.Visibility != Visibility.Visible;
+        ListenOnlyCover.Visibility = entering ? Visibility.Visible : Visibility.Collapsed;
+        UpdateListenOnlyContent();
         ApplyPaperAndChrome();
+        if (entering) PeekFloatingBar(2600);
     }
 
     private void TtsOpenMiniPlayer_Click(object sender, RoutedEventArgs e) => OpenMiniPlayer();
@@ -1680,8 +1804,9 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
     {
         StepGuideHost.Visibility = Visibility.Collapsed;
         _audio.Pause();
-        TtsBarHost.Visibility = Visibility.Collapsed;
+        _ttsSessionActive = false;
         ListenOnlyCover.Visibility = Visibility.Collapsed;
+        SyncBottomChromeMode();
         SyncReaderStepMode();
         if (_pager.IsInitialized) _ = _pager.Current.SetActiveAsync(null);
         ApplyPaperAndChrome();
@@ -1722,6 +1847,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 _audio.SleepStateChanged -= OnAudioSleepStateChanged;
                 _audio.SleepStopped -= OnAudioSleepStopped;
                 _audio.PairedSentenceActive -= OnAudioPairedSentenceActive;
+                _audio.MarkHeardRequested -= OnAudioMarkHeardRequested;
                 _audio.Pause();
                 _audio.Dispose();
             }

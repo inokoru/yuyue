@@ -17,7 +17,7 @@ import YuyueCore
 final class FontShelf {
     static let shared = FontShelf()
 
-    static let builtIn = ["system", "serif", "kai"]
+    static let builtIn = ["system", "serif", "kai", "publisher"]
     let catalog: [FontPack] = fontCatalog()
 
     /// 0–1 while a face downloads.
@@ -78,6 +78,7 @@ final class FontShelf {
         case "system": return String(localized: "系统")
         case "serif": return String(localized: "宋体")
         case "kai": return String(localized: "楷体")
+        case "publisher": return String(localized: "原书")
         default: break
         }
         if let info = info(id) { return info.name }
@@ -91,6 +92,7 @@ final class FontShelf {
         case "system": return .hei
         case "serif": return .song
         case "kai": return .kai
+        case "publisher": return .song
         default: break
         }
         if let info = info(id) { return info.kind }
@@ -111,7 +113,7 @@ final class FontShelf {
         if !isReady(id) { return Self.fallbackFamily(kind(id)) }
         switch id {
         case "system": return nil
-        case "serif": return "Songti SC"
+        case "serif", "publisher": return "Songti SC"
         case "kai": return "Kaiti SC"
         case "wenkai": return "LXGW WenKai Lite"
         case "notoserif": return "Noto Serif SC"
@@ -149,6 +151,7 @@ final class FontShelf {
         case .kai?: return "kai"
         case .wenKai?: return "wenkai"
         case .sans?: return "system"
+        case .publisher?: return "publisher"
         case nil:
             let preset = PaperAppearance.shared.resolve(s).preset
             return (preset == .plain || preset == .dark) ? "system" : "serif"
@@ -164,6 +167,7 @@ final class FontShelf {
         case "serif": s.font = .serif
         case "kai": s.font = .kai
         case "wenkai": s.font = .wenKai
+        case "publisher": s.font = .publisher
         default:
             s.fontFace = id
             s.font = switch kind(id) {

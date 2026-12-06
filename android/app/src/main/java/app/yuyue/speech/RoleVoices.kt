@@ -68,7 +68,7 @@ class BookRoles(private val core: YuyueCore, private val bookID: String) {
     class SegmentFailure(val voiceId: String, val role: String?, cause: Throwable) : Exception(cause.message, cause)
 
     /**
-     * Segment-level plan for manual role reading (used when 广播剧模式 is off): splits
+     * Segment-level plan for manual role reading (used when 声剧模式 is off): splits
      * `"宝玉笑道：「你好。」"` into narrator + character speech so narration tags stay in the
      * narrator's voice and two speakers in one sentence don't overwrite each other.
      * Returns null when the whole sentence uses a single narrator voice.

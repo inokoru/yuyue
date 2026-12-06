@@ -57,6 +57,69 @@ class AudiobookPlayer(private val context: Context, private val library: Library
         private set
     var rate by mutableStateOf(Prefs.float(RATE_KEY, 1f).takeIf { it > 0 } ?: 1f)
         private set
+    private val initialBookVolume = BookVolumeStore.load(book.id)
+    var followSystemVolume by mutableStateOf(initialBookVolume.followSystem)
+        private set
+    var bookVolume by mutableStateOf(initialBookVolume.clampedVolume)
+        private set
+    private var lastNonZeroVolume: Float =
+        initialBookVolume.clampedVolume.takeIf { it >= BookVolumeStore.MIN_RESTORE_VOLUME }
+            ?: BookVolumeStore.DEFAULT_RESTORE_VOLUME
+
+    private val currentBookVolumeState: BookVolumeStore.State
+        get() = BookVolumeStore.State(followSystem = followSystemVolume, volume = bookVolume)
+
+    private val baseGain: Float
+        get() = if (gain > 0f) gain else 1f
+
+    private fun currentFadeFactor(): Float {
+        if (!fading) return 1f
+        val s = sleep as? Player.Sleep.Until ?: return 1f
+        return ((s.at - System.currentTimeMillis()).toFloat() / Player.FADE_MS).coerceIn(0f, 1f)
+    }
+
+    private fun applyExoVolume(fadeFactor: Float = currentFadeFactor()) {
+        val resolved = BookVolumeStore.resolvePlaybackGain(
+            baseGain = baseGain,
+            state = currentBookVolumeState,
+            fadeFactor = fadeFactor,
+        )
+        exo.volume = resolved.linearVolume
+        val session = exo.audioSessionId
+        if (session != 0) {
+            val mb = resolved.boostMillibels
+            runCatching {
+                if (mb > 0 && boost == null) boost = android.media.audiofx.LoudnessEnhancer(session)
+                boost?.setTargetGain(mb)
+                boost?.enabled = mb > 0
+            }
+        }
+    }
+
+    fun changeFollowSystemVolume(follow: Boolean) {
+        if (followSystemVolume == follow) return
+        followSystemVolume = follow
+        BookVolumeStore.save(bookID, currentBookVolumeState)
+        applyExoVolume()
+    }
+
+    fun changeBookVolume(v: Float) {
+        val clamped = BookVolumeStore.clamp(v)
+        followSystemVolume = false
+        bookVolume = clamped
+        if (clamped >= BookVolumeStore.MIN_RESTORE_VOLUME) lastNonZeroVolume = clamped
+        BookVolumeStore.save(bookID, currentBookVolumeState)
+        applyExoVolume()
+    }
+
+    fun toggleMute() {
+        val (next, remembered) = BookVolumeStore.toggleMute(currentBookVolumeState, lastNonZeroVolume)
+        followSystemVolume = next.followSystem
+        bookVolume = next.clampedVolume
+        lastNonZeroVolume = remembered
+        BookVolumeStore.save(bookID, currentBookVolumeState)
+        applyExoVolume()
+    }
     var sleep by mutableStateOf<Player.Sleep>(Player.Sleep.Off)
         private set
     var bookmarks by mutableStateOf(runCatching { library.core.bookmarks(book.id) }.getOrDefault(emptyList()))
@@ -263,7 +326,7 @@ class AudiobookPlayer(private val context: Context, private val library: Library
                 fading = true
                 shake = ShakeWatch(context) { extendSleep() }.also { it.start() }
             }
-            exo.volume = (left.toFloat() / Player.FADE_MS).coerceIn(0f, 1f) * (if (gain in 0.01f..0.999f) gain else 1f)
+            applyExoVolume(fadeFactor = (left.toFloat() / Player.FADE_MS).coerceIn(0f, 1f))
             if (left > 0) main.postDelayed(this, 200)
         }
     }
@@ -312,6 +375,7 @@ class AudiobookPlayer(private val context: Context, private val library: Library
         }
         loadMap()
         offerSleepReturn()
+        applyExoVolume(fadeFactor = 1f)
         measureLoudness()
         if (streaming) {
             library.shareStream.tidy(bookID, currentFile)
@@ -462,13 +526,7 @@ class AudiobookPlayer(private val context: Context, private val library: Library
     private fun effects() {
         val session = exo.audioSessionId
         if (session == 0) return
-        val mb = if (gain > 0f) (2000 * kotlin.math.log10(gain.toDouble())).toInt() else 0
-        runCatching {
-            if (boost == null) boost = android.media.audiofx.LoudnessEnhancer(session)
-            boost?.setTargetGain(maxOf(0, mb))
-            boost?.enabled = mb > 0
-        }
-        exo.volume = if (mb < 0) gain else 1f
+        applyExoVolume()
         var usedDynamics = false
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             runCatching {
@@ -631,8 +689,14 @@ class AudiobookPlayer(private val context: Context, private val library: Library
                 override fun onDone(id: String?) { if (id == last) main.post { filled(e, run) } }
             })
             app.yuyue.analytics.AirTraffic.trackTtsStarted("system", "audiobook")
+            val ttsParams = android.os.Bundle().apply {
+                putFloat(
+                    android.speech.tts.TextToSpeech.Engine.KEY_PARAM_VOLUME,
+                    currentBookVolumeState.effectiveGain.coerceIn(0f, 1f),
+                )
+            }
             run.texts.forEachIndexed { k, text ->
-                e.speak(text, android.speech.tts.TextToSpeech.QUEUE_ADD, null, if (k == run.texts.lastIndex) last else "fill-$k")
+                e.speak(text, android.speech.tts.TextToSpeech.QUEUE_ADD, ttsParams, if (k == run.texts.lastIndex) last else "fill-$k")
             }
         }
         tts = engine
@@ -778,7 +842,7 @@ class AudiobookPlayer(private val context: Context, private val library: Library
             fading = false
             shake?.stop()
             shake = null
-            exo.volume = if (gain in 0.01f..0.999f) gain else 1f
+            applyExoVolume(fadeFactor = 1f)
         }
     }
 
@@ -997,7 +1061,7 @@ class AudiobookPlayer(private val context: Context, private val library: Library
         fading = false
         shake?.stop()
         shake = null
-        exo.volume = if (gain in 0.01f..0.999f) gain else 1f
+        applyExoVolume(fadeFactor = 1f)
         val s = sleep as? Player.Sleep.Until ?: return
         val left = s.at - System.currentTimeMillis()
         // Its time passed while paused: over, rather than stopping as soon as it plays.

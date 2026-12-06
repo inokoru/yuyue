@@ -56,6 +56,22 @@ public static class CompanionDeckGeometry
     public const double EdgeMargin = 10;
     public const double DockThreshold = 42;
     public const double UndockDragThreshold = 6;
+    public const double ExteriorGapDip = 12;
+    public const double ScreenEdgeMarginDip = 8;
+
+    /// <summary>
+    /// Physical screen pixel rectangle (Win32 top-left screen coordinates).
+    /// </summary>
+    public readonly record struct ScreenRectInt(int X, int Y, int Width, int Height)
+    {
+        public int Right => X + Width;
+        public int Bottom => Y + Height;
+        public int CenterX => X + Width / 2;
+        public int CenterY => Y + Height / 2;
+
+        public bool Contains(int px, int py) =>
+            px >= X && px < Right && py >= Y && py < Bottom;
+    }
 
     public static CompanionDisplayMode ParseMode(string? raw) =>
         string.Equals(raw, "floating", StringComparison.OrdinalIgnoreCase)
@@ -175,6 +191,210 @@ public static class CompanionDeckGeometry
 
     public static bool ShouldArmRightEdgeDock(double pointerXInStage, double stageWidth) =>
         stageWidth > 0 && pointerXInStage >= stageWidth - DockThreshold;
+
+    /// <summary>
+    /// True when a screen-dragged cursor mapped into <c>WorkspaceGrid</c> DIPs sits inside the
+    /// reader's inner right-edge dock strip. Moving past <c>stageWidth + 8</c> (outside the reader
+    /// window to the right) returns <c>false</c> so placing 书伴 beside the reader window never docks it.
+    /// </summary>
+    public static bool ShouldArmRightEdgeDockInStage(
+        double pointerXInStage,
+        double pointerYInStage,
+        double stageWidth,
+        double stageHeight) =>
+        stageWidth > 120
+        && stageHeight > 120
+        && pointerYInStage >= 0
+        && pointerYInStage <= stageHeight
+        && pointerXInStage >= stageWidth - DockThreshold
+        && pointerXInStage <= stageWidth + 8;
+
+    public static bool IsNearRightEdgeDockZone(
+        double pointerXInStage,
+        double pointerYInStage,
+        double stageWidth,
+        double stageHeight,
+        double extraMargin = 16) =>
+        stageWidth > 120
+        && stageHeight > 120
+        && pointerYInStage >= -extraMargin
+        && pointerYInStage <= stageHeight + extraMargin
+        && pointerXInStage >= stageWidth - DockThreshold - extraMargin
+        && pointerXInStage <= stageWidth + 8 + extraMargin;
+
+    /// <summary>
+    /// Resolves the detached OS floating window bounds in Win32 physical screen pixels.
+    /// When no saved screen position exists, places 书伴 right outside the reader window
+    /// (right side first, then left side) so reading content is never obscured when monitor space allows.
+    /// </summary>
+    public static ScreenRectInt ResolveFloatingScreenBounds(
+        double widthDip,
+        double heightDip,
+        int? savedScreenX,
+        int? savedScreenY,
+        double scale,
+        ScreenRectInt ownerBounds,
+        IReadOnlyList<ScreenRectInt> workAreas)
+    {
+        double safeScale = scale > 0.25 ? scale : 1.0;
+        int minW = (int)Math.Round(MinWidth * safeScale);
+        int minH = (int)Math.Round(MinHeight * safeScale);
+        int margin = (int)Math.Round(ScreenEdgeMarginDip * safeScale);
+        int gap = (int)Math.Round(ExteriorGapDip * safeScale);
+
+        var fallbackArea = new ScreenRectInt(0, 0, 1920, 1040);
+        var ownerArea = BestWorkArea(ownerBounds, workAreas) ?? fallbackArea;
+
+        double requestedWDip = widthDip > 0 ? widthDip : DefaultFloatWidth;
+        double requestedHDip = heightDip > 0 ? heightDip : DefaultFloatHeight;
+
+        if (savedScreenX is int sx && savedScreenY is int sy)
+        {
+            int rawW = Math.Max(minW, (int)Math.Round(requestedWDip * safeScale));
+            int rawH = Math.Max(minH, (int)Math.Round(requestedHDip * safeScale));
+            var candidate = new ScreenRectInt(sx, sy, rawW, rawH);
+            var targetArea = BestWorkArea(candidate, workAreas) ?? ownerArea;
+
+            int maxW = Math.Max(minW, targetArea.Width - margin * 2);
+            int maxH = Math.Max(minH, targetArea.Height - margin * 2);
+            int w = Math.Clamp(rawW, minW, maxW);
+            int h = Math.Clamp(rawH, minH, maxH);
+            int minX = targetArea.X + margin;
+            int maxX = Math.Max(minX, targetArea.Right - w - margin);
+            int minY = targetArea.Y + margin;
+            int maxY = Math.Max(minY, targetArea.Bottom - h - margin);
+            return new ScreenRectInt(
+                Math.Clamp(sx, minX, maxX),
+                Math.Clamp(sy, minY, maxY),
+                w,
+                h);
+        }
+
+        {
+            int maxW = Math.Max(minW, ownerArea.Width - margin * 2);
+            int maxH = Math.Max(minH, ownerArea.Height - margin * 2);
+            int w = Math.Clamp((int)Math.Round(requestedWDip * safeScale), minW, maxW);
+            int rawH = (int)Math.Round(requestedHDip * safeScale);
+            int ownerContentMaxH = Math.Max(minH, ownerBounds.Height - (int)Math.Round(24 * safeScale));
+            int h = Math.Clamp(Math.Min(rawH, ownerContentMaxH), minH, maxH);
+
+            int rightCandidate = ownerBounds.Right + gap;
+            int leftCandidate = ownerBounds.X - w - gap;
+            int x;
+            if (rightCandidate + w <= ownerArea.Right - margin)
+            {
+                x = rightCandidate;
+            }
+            else if (leftCandidate >= ownerArea.X + margin)
+            {
+                x = leftCandidate;
+            }
+            else
+            {
+                int minX = ownerArea.X + margin;
+                int maxX = Math.Max(minX, ownerArea.Right - w - margin);
+                x = Math.Clamp(ownerBounds.Right - w - (int)Math.Round(20 * safeScale), minX, maxX);
+            }
+
+            int minY = ownerArea.Y + margin;
+            int maxY = Math.Max(minY, ownerArea.Bottom - h - margin);
+            int desiredY = ownerBounds.Y + (int)Math.Round(40 * safeScale);
+            int y = Math.Clamp(desiredY, minY, maxY);
+            return new ScreenRectInt(x, y, w, h);
+        }
+    }
+
+    /// <summary>
+    /// Keeps the floating window's draggable header reachable on the monitor containing the cursor,
+    /// without clamping to the reader window's frame.
+    /// </summary>
+    public static (int X, int Y) ClampDraggedScreenOrigin(
+        int x,
+        int y,
+        int width,
+        int height,
+        int cursorX,
+        int cursorY,
+        double scale,
+        IReadOnlyList<ScreenRectInt> workAreas)
+    {
+        if (workAreas is null || workAreas.Count == 0)
+            return (x, y);
+
+        double safeScale = scale > 0.25 ? scale : 1.0;
+        ScreenRectInt? target = null;
+        for (int i = 0; i < workAreas.Count; i++)
+        {
+            if (workAreas[i].Contains(cursorX, cursorY))
+            {
+                target = workAreas[i];
+                break;
+            }
+        }
+        var area = target ?? BestWorkArea(new ScreenRectInt(x, y, width, height), workAreas) ?? workAreas[0];
+
+        int keepVisibleX = (int)Math.Round(64 * safeScale);
+        int keepBottomY = (int)Math.Round(48 * safeScale);
+        int minX = area.X - width + keepVisibleX;
+        int maxX = area.Right - keepVisibleX;
+        int minY = area.Y;
+        int maxY = Math.Max(minY, area.Bottom - keepBottomY);
+
+        return (
+            Math.Clamp(x, minX, Math.Max(minX, maxX)),
+            Math.Clamp(y, minY, maxY));
+    }
+
+    private static ScreenRectInt? BestWorkArea(ScreenRectInt rect, IReadOnlyList<ScreenRectInt>? workAreas)
+    {
+        if (workAreas is null || workAreas.Count == 0)
+            return null;
+
+        long bestOverlap = 0;
+        ScreenRectInt? best = null;
+        for (int i = 0; i < workAreas.Count; i++)
+        {
+            var a = workAreas[i];
+            int ix0 = Math.Max(rect.X, a.X);
+            int iy0 = Math.Max(rect.Y, a.Y);
+            int ix1 = Math.Min(rect.Right, a.Right);
+            int iy1 = Math.Min(rect.Bottom, a.Bottom);
+            if (ix1 > ix0 && iy1 > iy0)
+            {
+                long area = (long)(ix1 - ix0) * (iy1 - iy0);
+                if (area > bestOverlap)
+                {
+                    bestOverlap = area;
+                    best = a;
+                }
+            }
+        }
+        if (best is not null)
+            return best;
+
+        int cx = rect.CenterX;
+        int cy = rect.CenterY;
+        for (int i = 0; i < workAreas.Count; i++)
+        {
+            if (workAreas[i].Contains(cx, cy))
+                return workAreas[i];
+        }
+
+        ScreenRectInt closest = workAreas[0];
+        double bestDistSq = double.MaxValue;
+        for (int i = 0; i < workAreas.Count; i++)
+        {
+            double dx = workAreas[i].CenterX - cx;
+            double dy = workAreas[i].CenterY - cy;
+            double d2 = dx * dx + dy * dy;
+            if (d2 < bestDistSq)
+            {
+                bestDistSq = d2;
+                closest = workAreas[i];
+            }
+        }
+        return closest;
+    }
 
     public static bool ShouldUndockOnDrag(double dx, double dy) =>
         Math.Sqrt(dx * dx + dy * dy) >= UndockDragThreshold;

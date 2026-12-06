@@ -14,7 +14,10 @@ use serde_json::{Value, json};
 
 use crate::api::{YuyueCore, lock, now_ms};
 use crate::error::{CoreError, Result};
-use crate::podcast_hub::parse::{MagazineSentence, ParsedPodcastFeed, PodcastChapter, PodcastPerson};
+use crate::podcast_hub::parse::{
+    MagazineSentence, ParsedPodcastFeed, PodcastChapter, PodcastPerson, PodcastTranscriptLink,
+    estimate_subtitle_words, parse_podcast_subtitle_bytes,
+};
 use crate::podcast_hub::studio::{ParsedStudioDraft, StudioKind};
 
 /// Three-state desk placement: never piles up unread counts.
@@ -189,6 +192,12 @@ pub struct PodcastIssue {
     pub chapters: Vec<PodcastChapter>,
     pub people: Vec<PodcastPerson>,
     pub book_ids: Vec<String>,
+    /// Best `<podcast:transcript>` URL advertised by the RSS feed (if any), enabling on-demand
+    /// subtitle fetch when opening any back-catalog episode.
+    #[uniffi(default = None)]
+    pub transcript_url: Option<String>,
+    #[uniffi(default = None)]
+    pub transcript_mime: Option<String>,
 }
 
 /// A saved highlight / audio micro-clip ("原声摘" / "记这句 H").
@@ -344,8 +353,28 @@ impl YuyueCore {
             chapters,
             people,
             book_ids,
+            transcript_url: opt_str(f, "transcriptUrl"),
+            transcript_mime: opt_str(f, "transcriptMime"),
         })
     }
+}
+
+fn pick_best_transcript_link(links: &[PodcastTranscriptLink]) -> Option<&PodcastTranscriptLink> {
+    links.iter().min_by_key(|l| {
+        let m = l.mime_type.to_ascii_lowercase();
+        let u = l.url.to_ascii_lowercase();
+        if m.contains("json") || u.ends_with(".json") {
+            0u8
+        } else if m.contains("vtt") || u.ends_with(".vtt") {
+            1
+        } else if m.contains("srt") || m.contains("subrip") || u.ends_with(".srt") {
+            2
+        } else if m.contains("lrc") || u.ends_with(".lrc") {
+            3
+        } else {
+            4
+        }
+    })
 }
 
 #[uniffi::export]
@@ -415,8 +444,21 @@ impl YuyueCore {
         for (idx, ep) in feed.episodes.iter().take(20).enumerate() {
             let issue_id = stable_id("iss", &format!("{ch_id}:{}", ep.guid));
             let iss_entity = format!("pod_issue/{issue_id}");
+            let best_tx = pick_best_transcript_link(&ep.transcripts);
             let already_exists = lock(&self.store).get(&iss_entity, "title")?.is_some();
             if already_exists {
+                if let Some(tx) = best_tx {
+                    let has_tx = lock(&self.store)
+                        .get(&iss_entity, "transcriptUrl")?
+                        .and_then(|v| v.as_str().map(|s| !s.is_empty()))
+                        .unwrap_or(false);
+                    if !has_tx {
+                        let _ = lock(&self.store).set_fields(
+                            &iss_entity,
+                            &[("transcriptUrl", json!(tx.url)), ("transcriptMime", json!(tx.mime_type))],
+                        );
+                    }
+                }
                 continue;
             }
             let pub_ms = if ep.published_at > 0 { ep.published_at } else { now - idx as i64 };
@@ -450,6 +492,8 @@ impl YuyueCore {
                     ("addedAt", json!(now)),
                     ("chapters", json!(ep.chapters)),
                     ("people", json!(ep.people)),
+                    ("transcriptUrl", json!(best_tx.map(|t| t.url.as_str()))),
+                    ("transcriptMime", json!(best_tx.map(|t| t.mime_type.as_str()))),
                     ("deleted", json!(false)),
                 ],
             )?;
@@ -679,8 +723,45 @@ impl YuyueCore {
         )
     }
 
+    /// Imports raw subtitle bytes (SRT / WebVTT / LRC / Enhanced LRC / JSON, auto-detecting
+    /// UTF-8 / UTF-16 / GBK encoding) and attaches the parsed transcript (with word-level timings)
+    /// to `issue_id`. Returns the number of imported lines.
+    pub fn podcast_import_subtitle_bytes(
+        &self,
+        issue_id: String,
+        bytes: Vec<u8>,
+        file_name_or_mime: String,
+    ) -> Result<u32> {
+        let issue = self.podcast_issue(issue_id.clone())?;
+        let sentences = parse_podcast_subtitle_bytes(bytes, file_name_or_mime);
+        if sentences.is_empty() {
+            return Err(CoreError::bad_book("字幕文件里没有识别到有效的时间轴内容"));
+        }
+        let count = sentences.len() as u32;
+        let inferred_dur = sentences.last().map(|s| s.t1.ceil() as u32).unwrap_or(0);
+        self.podcast_set_transcript(issue_id.clone(), sentences, PodcastFidelity::L2Magazine)?;
+        if issue.duration_sec == 0 && inferred_dur > 0 {
+            let _ = lock(&self.store).set(
+                &format!("pod_issue/{issue_id}"),
+                "durationSec",
+                json!(inferred_dur),
+            );
+        }
+        Ok(count)
+    }
+
     pub fn podcast_transcript(&self, issue_id: String) -> Vec<MagazineSentence> {
-        self.load_transcript_file(&issue_id).sentences
+        let mut sents = self.load_transcript_file(&issue_id).sentences;
+        for s in &mut sents {
+            if s.words.is_empty()
+                && s.skip_reason.is_none()
+                && s.t1 > s.t0
+                && !s.text_orig.trim().is_empty()
+            {
+                s.words = estimate_subtitle_words(s.text_orig.clone(), s.t0, s.t1);
+            }
+        }
+        sents
     }
 
     pub fn podcast_highlight_sentence_ids(&self, issue_id: String) -> Vec<String> {
@@ -1029,6 +1110,72 @@ mod tests {
         let after_more = core.podcast_issues(None).expect("after more");
         assert_eq!(after_more.len(), 24);
         assert_eq!(after_more.last().map(|i| i.title.as_str()), Some("Episode 24"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn imports_subtitle_bytes_and_backfills_legacy_word_timings_and_rss_transcript_url() {
+        let dir = std::env::temp_dir().join(format!("yuyue-pod-sub-{}", super::fresh_id("t")));
+        let _ = std::fs::create_dir_all(&dir);
+        let core = crate::api::YuyueCore::open(dir.to_string_lossy().into_owned(), "Test".into(), "macos".into()).expect("open");
+
+        let mut ep = test_episode(0, crate::api::now_ms());
+        ep.transcripts = vec![
+            crate::podcast_hub::parse::PodcastTranscriptLink {
+                url: "https://example.com/ep0.srt".into(),
+                mime_type: "application/x-subrip".into(),
+                language: Some("en".into()),
+            },
+            crate::podcast_hub::parse::PodcastTranscriptLink {
+                url: "https://example.com/ep0.vtt".into(),
+                mime_type: "text/vtt".into(),
+                language: Some("en".into()),
+            },
+        ];
+        core.podcast_upsert_channel_from_feed("https://example.com/sub.xml".into(), test_feed(vec![ep]), true)
+            .expect("upsert");
+        let issues = core.podcast_issues(None).expect("issues");
+        assert_eq!(issues[0].transcript_url.as_deref(), Some("https://example.com/ep0.vtt"));
+        assert_eq!(issues[0].transcript_mime.as_deref(), Some("text/vtt"));
+
+        let local = core
+            .podcast_import_single_issue(
+                "Local Ep".into(),
+                "本地音频".into(),
+                String::new(),
+                String::new(),
+                None,
+                Some("/tmp/local.mp3".into()),
+                None,
+                0,
+                "zh-Hans".into(),
+                super::PodcastSourceKind::LocalAudio,
+            )
+            .expect("import local");
+        let lrc = "[00:00.00]<00:00.00>早<00:00.40>上<00:00.80>好。\n[00:02.00]今天聊聊播客字幕。\n";
+        let imported = core
+            .podcast_import_subtitle_bytes(local.id.clone(), lrc.as_bytes().to_vec(), "local.lrc".into())
+            .expect("import subtitle");
+        assert_eq!(imported, 2);
+
+        let updated = core.podcast_issue(local.id.clone()).expect("issue");
+        assert_eq!(updated.fidelity, super::PodcastFidelity::L2Magazine);
+        assert!(updated.duration_sec >= 2);
+
+        let loaded = core.podcast_transcript(local.id.clone());
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].words.len(), 3);
+        assert!((loaded[0].words[1].t0 - 0.4).abs() < 1e-6);
+        assert!(!loaded[1].words.is_empty());
+
+        // Legacy JSON on disk without `words` still gets estimated word timings on load.
+        let legacy_path = core.issue_transcript_path(&local.id);
+        let legacy_json = r#"{"sentences":[{"id":"s0","speaker":null,"text_orig":"旧版字幕没有词级时间","text_trans":null,"coach_note":null,"t0":0.0,"t1":4.0,"skip_reason":null,"book_id":null,"book_title":null,"book_section":null,"book_sentence":null,"book_quote":null}],"highlight_ids":[]}"#;
+        std::fs::write(&legacy_path, legacy_json).expect("write legacy");
+        let legacy_loaded = core.podcast_transcript(local.id.clone());
+        assert_eq!(legacy_loaded.len(), 1);
+        assert_eq!(legacy_loaded[0].words.len(), 10);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

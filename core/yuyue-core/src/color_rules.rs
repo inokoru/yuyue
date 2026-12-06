@@ -50,7 +50,7 @@ pub enum ColorRuleKind {
     /// 成对符号包裹, e.g. `“”`, `「」`, `《》`, `（）`, `【】`, `""`.
     #[default]
     Pair,
-    /// 指定词句 (plain literal match).
+    /// 指定词句 (plain literal match; multiple terms separated by `\n`, compiled longest-first).
     Keyword,
     /// 正则表达式 (Rust regex).
     Regex,
@@ -78,7 +78,7 @@ pub struct ColorRule {
     /// Optional human-friendly label (e.g. "对话引号").
     pub name: String,
     pub kind: ColorRuleKind,
-    /// Opening delimiter (`Pair`), literal text (`Keyword`), or regex pattern (`Regex`).
+    /// Opening delimiter (`Pair`), literal term(s) separated by `\n` (`Keyword`), or regex pattern (`Regex`).
     pub pattern: String,
     /// Closing delimiter for `Pair`; ignored for `Keyword` and `Regex`.
     pub close: String,
@@ -309,6 +309,19 @@ enum CompiledRule {
     Regex { re: Regex, capture_inner: bool },
 }
 
+/// Splits a `Keyword` rule's `pattern` into unique non-empty trimmed terms (one per line),
+/// preserving insertion order. Single-term patterns stay a 1-element slice.
+pub(crate) fn parse_keyword_terms(pattern: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for raw in pattern.split('\n') {
+        let term = raw.trim();
+        if !term.is_empty() && !out.contains(&term) {
+            out.push(term);
+        }
+    }
+    out
+}
+
 fn compile_rule(rule: &ColorRule) -> std::result::Result<CompiledRule, String> {
     match rule.kind {
         ColorRuleKind::Pair => {
@@ -322,11 +335,17 @@ fn compile_rule(rule: &ColorRule) -> std::result::Result<CompiledRule, String> {
             })
         }
         ColorRuleKind::Keyword => {
-            if rule.pattern.is_empty() {
+            let mut terms = parse_keyword_terms(&rule.pattern);
+            if terms.is_empty() {
                 return Err(crate::i18n::tr("请输入要着色的词句", "Type the text to color"));
             }
-            let re = Regex::new(&regex::escape(&rule.pattern))
-                .map_err(|_| crate::i18n::tr("规则无效", "This rule can't be used"))?;
+            // Match longer terms first so overlapping names (e.g. full name + short name) color completely.
+            terms.sort_by(|a, b| b.len().cmp(&a.len()));
+            let expr = terms.iter().map(|t| regex::escape(t)).collect::<Vec<_>>().join("|");
+            let re = Regex::new(&expr).map_err(|e| match e {
+                regex::Error::CompiledTooBig(_) => crate::i18n::tr("词条太多了，请拆成多条规则", "Too many terms — split into multiple rules"),
+                _ => crate::i18n::tr("规则无效", "This rule can't be used"),
+            })?;
             Ok(CompiledRule::Regex { re, capture_inner: false })
         }
         ColorRuleKind::Regex => {
@@ -748,6 +767,9 @@ impl YuyueCore {
 
     /// Saves a coloring rule (new when `id` is empty, updated otherwise).
     pub fn save_color_rule(&self, mut rule: ColorRule) -> Result<ColorRule> {
+        if rule.kind == ColorRuleKind::Keyword {
+            rule.pattern = parse_keyword_terms(&rule.pattern).join("\n");
+        }
         compile_rule(&rule).map_err(|detail| CoreError::Invalid { detail })?;
         if let Some(b) = &rule.book {
             self.book_dir(b)?;
@@ -856,7 +878,8 @@ impl YuyueCore {
         let mut preview = ColorRulePreview { count: 0, more: false, error: None, first: None };
         let empty = match rule.kind {
             ColorRuleKind::Pair => rule.pattern.is_empty() || rule.close.is_empty(),
-            ColorRuleKind::Keyword | ColorRuleKind::Regex => rule.pattern.is_empty(),
+            ColorRuleKind::Keyword => parse_keyword_terms(&rule.pattern).is_empty(),
+            ColorRuleKind::Regex => rule.pattern.is_empty(),
         };
         if empty {
             return Ok(preview);
@@ -1132,6 +1155,51 @@ mod tests {
         };
         assert!(core.save_color_rule(bad.clone()).is_err());
         assert!(core.preview_color_rule(None, bad).unwrap().error.is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keyword_rule_matches_multiple_newline_terms_longest_first_and_escapes_metachars() {
+        let html = r#"<p><span class="s" data-s="0">Mr. Darcy met MrX Darcy, while 贾宝玉与宝玉同在，还有(a+b)。</span></p>"#;
+        let paras = extract_paragraphs_clean(html);
+        assert_eq!(paras.len(), 1);
+
+        let rule = ColorRule {
+            id: String::new(),
+            book: None,
+            name: String::new(),
+            kind: ColorRuleKind::Keyword,
+            // Deliberately unsorted, with duplicate, blank line, spaces inside English phrase, and regex metachars.
+            pattern: " 宝玉 \n\n贾宝玉\n宝玉\nMr. Darcy\n(a+b)\n".into(),
+            close: String::new(),
+            include_delimiters: true,
+            color: "pine".into(),
+            dark_color: None,
+            style: ColorRuleStyle::Tint,
+            enabled: true,
+            order: 0.0,
+        };
+        let compiled = compile_rule(&rule).unwrap();
+        let matches: Vec<&str> = find_matches(&compiled, &paras[0].text)
+            .into_iter()
+            .map(|(s, e)| &paras[0].text[s..e])
+            .collect();
+        // "Mr. Darcy" matches literally (not "MrX Darcy"); "贾宝玉" matches whole 3-char name before "宝玉"; "(a+b)" matches literally.
+        assert_eq!(matches, vec!["Mr. Darcy", "贾宝玉", "宝玉", "(a+b)"]);
+
+        // Saving normalizes whitespace, empty lines, and duplicates while preserving order.
+        let dir = temp("multi-keyword");
+        let core = YuyueCore::open(dir.clone(), "Mac".into(), "macos".into()).unwrap();
+        let saved = core.save_color_rule(rule).unwrap();
+        assert_eq!(saved.pattern, "宝玉\n贾宝玉\nMr. Darcy\n(a+b)");
+
+        // Whitespace-only keyword rule is rejected on save and produces empty preview without error.
+        let blank_kw = ColorRule { pattern: " \n  \n".into(), ..saved.clone() };
+        assert!(core.save_color_rule(blank_kw.clone()).is_err());
+        let pv = core.preview_color_rule(None, blank_kw).unwrap();
+        assert_eq!(pv.count, 0);
+        assert!(pv.error.is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

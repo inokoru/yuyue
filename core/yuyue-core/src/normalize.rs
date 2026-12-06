@@ -239,11 +239,14 @@ const DROP: &[&str] = &[
 
 const UNWRAP: &[&str] = &["form", "font", "body", "html", "basefont"];
 
-/// Inline style properties we keep from the book; everything else (sizes, colours, fonts,
-/// positions) would fight the reader's layout and paper themes.
+/// Inline style properties we keep from the book; everything else (sizes, colours,
+/// positions) would fight the reader's layout and paper themes. `font-family` is kept
+/// so finely typeset EPUBs that distinguish body, notes and annotations via inline styles
+/// work when publisher fonts are enabled, while `typography.ts` still overrides dominant
+/// body fonts when a reader typeface is chosen.
 const KEEP_STYLE: &[&str] = &[
-    "text-align", "font-style", "font-weight", "font-variant", "text-decoration", "vertical-align",
-    "text-transform", "white-space",
+    "text-align", "font-family", "font-style", "font-weight", "font-variant", "text-decoration",
+    "vertical-align", "text-transform", "white-space",
 ];
 
 fn sanitize(el: &mut Element, ctx: &Context, opts: &Options) {
@@ -260,7 +263,22 @@ fn sanitize(el: &mut Element, ctx: &Context, opts: &Options) {
                     continue;
                 }
                 sanitize(&mut e, ctx, opts);
-                if is_html && UNWRAP.contains(&e.name.as_str()) {
+                if is_html && e.name == "font" {
+                    let face = e.remove_attr("face").and_then(|v| sanitize_font_family(&v));
+                    e.remove_attr("size");
+                    e.remove_attr("color");
+                    if let Some(face) = face {
+                        e.name = "span".into();
+                        let merged = match e.attr("style") {
+                            Some(existing) if !existing.trim().is_empty() => format!("font-family: {face}; {existing}"),
+                            _ => format!("font-family: {face}"),
+                        };
+                        e.set_attr("style", merged);
+                    } else {
+                        el.children.append(&mut e.children);
+                        continue;
+                    }
+                } else if is_html && UNWRAP.contains(&e.name.as_str()) {
                     el.children.append(&mut e.children);
                     continue;
                 }
@@ -339,8 +357,21 @@ fn keep_lang(declared: &str, e: &Element) -> bool {
     true
 }
 
+fn sanitize_font_family(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains([';', '{', '}', '<', '>', '\\']) {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("url(") || lower.contains("expression") || lower.contains("@import") {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
 fn filter_style(style: &str) -> Option<String> {
-    if style.contains("url(") || style.contains("expression") {
+    let lower_all = style.to_ascii_lowercase();
+    if lower_all.contains("url(") || lower_all.contains("expression") || lower_all.contains("@import") {
         return None;
     }
     let kept: Vec<String> = style
@@ -348,7 +379,14 @@ fn filter_style(style: &str) -> Option<String> {
         .filter_map(|decl| {
             let (prop, value) = decl.split_once(':')?;
             let prop = prop.trim().to_ascii_lowercase();
-            KEEP_STYLE.contains(&prop.as_str()).then(|| format!("{}: {}", prop, value.trim()))
+            if !KEEP_STYLE.contains(&prop.as_str()) {
+                return None;
+            }
+            if prop == "font-family" {
+                return sanitize_font_family(value).map(|v| format!("font-family: {v}"));
+            }
+            let v = value.trim();
+            (!v.is_empty()).then(|| format!("{prop}: {v}"))
         })
         .collect();
     (!kept.is_empty()).then(|| kept.join("; "))
@@ -862,5 +900,19 @@ mod tests {
         assert!(html.contains(r#"src="../r/OEBPS//書籍/cover.jpg""#), "{html}");
         assert!(html.contains(r#"src="../r/OEBPS/圖片/01.png""#), "{html}");
         assert!(html.contains(r#"src="DATA:image/png;base64,AA==""#), "{html}");
+    }
+
+    #[test]
+    fn preserves_safe_inline_font_family_and_legacy_font_face() {
+        let n = run(
+            r#"<p><span style="font-family: 'FZKT', Kaiti; color: red">批注内容。</span><font face="FangSong" color="blue">夹注。</font><font color="green">无字体。</font></p>"#,
+            "zh-CN",
+        );
+        let html = to_html(&n.content);
+        assert!(html.contains(r#"<span style="font-family: 'FZKT', Kaiti">"#), "{html}");
+        assert!(html.contains(r#"<span style="font-family: FangSong">"#), "{html}");
+        assert!(!html.contains("color:"), "{html}");
+        assert!(!html.contains("<font"), "{html}");
+        assert!(html.contains("无字体。"), "{html}");
     }
 }

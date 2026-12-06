@@ -488,6 +488,7 @@ private struct ReaderContent: View {
     private var tapHintBlocked: Bool {
         chromeBusy || model.listenOnly || model.selection != nil || model.openMark != nil
             || model.lookup != nil || model.sentenceTranslation != nil
+            || model.quickColorSelection != nil
             || thought != nil || translating != nil || sharing != nil
     }
 
@@ -523,10 +524,19 @@ private struct ReaderContent: View {
     @ViewBuilder private var cards: some View {
         if let selection = model.selection {
             GeometryReader { g in
-                SelectionCard(model: model, current: nil, thought: {
-                    if let mark = model.mark() { thought = mark }
-                }, translate: Translator.supportsSystemPresentation ? { translate(selection.text) } : nil, ask: { askCompanion(selection.text) },
-                share: { share(selection.text, note: nil, section: selection.section) })
+                SelectionCard(
+                    model: model,
+                    current: nil,
+                    thought: {
+                        if let mark = model.mark() { thought = mark }
+                    },
+                    translate: Translator.supportsSystemPresentation ? { translate(selection.text) } : nil,
+                    ask: { askCompanion(selection.text) },
+                    colorRule: selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? nil
+                        : { model.openQuickColor(for: selection.text) },
+                    share: { share(selection.text, note: nil, section: selection.section) }
+                )
                 .fixedSize()
                 .modifier(Above(rect: selection.rect, in: g.size, insets: cardInsets))
             }
@@ -711,6 +721,7 @@ private struct TocList: View {
     let model: ReaderModel
     @Environment(\.dismiss) private var dismiss
     @State private var tab: Tab
+    @State private var scrubbingFraction: Double?
     @State private var thought: Mark?
     @State private var thoughtFocus = false
     @State private var sharing: QuoteShare?
@@ -798,7 +809,8 @@ private struct TocList: View {
 
     var body: some View {
         let chapters = model.tocChapters
-        let current = model.currentChapter(in: chapters)
+        let scrubbedID = scrubbingFraction.flatMap { model.chapter(atFraction: $0)?.id }
+        let current = scrubbedID ?? model.currentChapter(in: chapters)
         VStack(alignment: .leading, spacing: YYUI.s(12)) {
             header(chapters, current)
                 .padding(.horizontal, YYUI.s(16))
@@ -889,37 +901,92 @@ private struct TocList: View {
         )
     }
 
-    /// The cover, the book, where the reader is in it.
+    /// The cover, the book, where the reader is in it, plus the interactive segmented book scrubber.
     private func header(_ chapters: [TocChapter], _ current: Int?) -> some View {
         let book = model.detail?.summary
+        let displayFraction = scrubbingFraction ?? model.bookFraction
+        let displayPct = Int((displayFraction * 100).rounded())
         let at = current.flatMap { chapters[safe: $0] }.map { c in ChapterTitle(c.title).number ?? c.title }
-        return HStack(spacing: YYUI.s(11)) {
-            if let book { BookCover(book: book).frame(width: YYUI.s(30)) }
-            VStack(alignment: .leading, spacing: YYUI.s(3)) {
-                Text(book?.title ?? String(localized: "目录")).font(YYUI.font(14, .bold)).foregroundStyle(YYColor.t1)
-                Text([book?.authors.first, at.map { String(localized: "读到\($0)") }, String(localized: "全书 \(Int((model.bookFraction * 100).rounded()))%")].compactMap { $0 }.joined(separator: " · "))
-                    .font(YYUI.font(10)).monospacedDigit().foregroundStyle(YYColor.t3)
+        let totalPages = model.totalEstimatedPages
+        let isPodcast = book?.format == .podcast
+        return VStack(alignment: .leading, spacing: YYUI.s(8)) {
+            HStack(spacing: YYUI.s(11)) {
+                if let book { BookCover(book: book).frame(width: YYUI.s(30)) }
+                VStack(alignment: .leading, spacing: YYUI.s(3)) {
+                    Text(book?.title ?? String(localized: "目录")).font(YYUI.font(14, .bold)).foregroundStyle(YYColor.t1)
+                    if isPodcast {
+                        Text([book?.authors.first, at.map { String(localized: "读到\($0)") }, String(localized: "全书 \(displayPct)%")].compactMap { $0 }.joined(separator: " · "))
+                            .font(YYUI.font(10)).monospacedDigit().foregroundStyle(YYColor.t3)
+                    } else {
+                        Button {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                                model.chromeShown = true
+                                model.openProgressJump(editing: true)
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                if let author = book?.authors.first {
+                                    Text(author).foregroundStyle(YYColor.t3)
+                                    Text("·").foregroundStyle(YYColor.t3)
+                                }
+                                Text(at.map { String(localized: "读到\($0)") } ?? String(localized: "读到这里"))
+                                    .foregroundStyle(YYColor.t2)
+                                Text("·").foregroundStyle(YYColor.t3)
+                                Text("\(displayPct)%")
+                                    .foregroundStyle(tint.accent)
+                                    .fontWeight(.semibold)
+                                    .contentTransition(.numericText(value: Double(displayPct)))
+                            }
+                            .font(YYUI.font(10.5))
+                            .monospacedDigit()
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .lineLimit(1)
+                Spacer(minLength: 0)
+                Button { model.toggleBookmark() } label: {
+                    Image(systemName: model.bookmarkHere == nil ? "bookmark" : "bookmark.fill")
+                        .font(YYUI.font(11.5, .semibold))
+                        .foregroundStyle(model.bookmarkHere == nil ? YYColor.t1 : tint.accent)
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: YYUI.s(26), height: YYUI.s(26))
+                        .background(model.bookmarkHere == nil ? YYColor.inset : tint.accentSoft, in: .circle)
+                        .animation(YYMotion.quick, value: model.bookmarkHere == nil)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(model.bookmarkHere == nil ? String(localized: "加书签") : String(localized: "拿掉书签"))
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").font(YYUI.font(10, .semibold)).foregroundStyle(YYColor.t1)
+                        .frame(width: YYUI.s(26), height: YYUI.s(26))
+                        .background(YYColor.inset, in: .circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭")
             }
-            .lineLimit(1)
-            Spacer(minLength: 0)
-            Button { model.toggleBookmark() } label: {
-                Image(systemName: model.bookmarkHere == nil ? "bookmark" : "bookmark.fill")
-                    .font(YYUI.font(11.5, .semibold))
-                    .foregroundStyle(model.bookmarkHere == nil ? YYColor.t1 : tint.accent)
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: YYUI.s(26), height: YYUI.s(26))
-                    .background(model.bookmarkHere == nil ? YYColor.inset : tint.accentSoft, in: .circle)
-                    .animation(YYMotion.quick, value: model.bookmarkHere == nil)
+
+            if !isPodcast {
+                SegmentedBookProgressBar(
+                    segments: model.progressSegments,
+                    fraction: model.bookFraction,
+                    originFraction: model.returnOriginFraction,
+                    accent: tint.accent,
+                    trackColor: YYColor.line,
+                    surfaceColor: YYColor.bg,
+                    previewText: { f in
+                        let title = model.chapter(atFraction: f)?.title ?? ""
+                        let p = ReaderProgressNav.estimatedPage(at: f, totalPages: totalPages)
+                        return (title, String(localized: "\(p) 页 · \(Int((f * 100).rounded()))%"))
+                    },
+                    onScrubbingChanged: { scrubbingFraction = $0 },
+                    onCommit: { f in
+                        scrubbingFraction = nil
+                        model.seek(toFraction: f)
+                        dismiss()
+                    }
+                )
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(model.bookmarkHere == nil ? String(localized: "加书签") : String(localized: "取消书签"))
-            Button { dismiss() } label: {
-                Image(systemName: "xmark").font(YYUI.font(10, .semibold)).foregroundStyle(YYColor.t1)
-                    .frame(width: YYUI.s(26), height: YYUI.s(26))
-                    .background(YYColor.inset, in: .circle)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("关闭")
         }
     }
 

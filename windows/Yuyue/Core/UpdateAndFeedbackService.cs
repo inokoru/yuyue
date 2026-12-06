@@ -408,7 +408,7 @@ public sealed class UpdateAndFeedbackService
             [
                 "全新桌面端书架、在读封面取色横带与内联书籍档案页",
                 "双栏仿真暖纸电子书阅读器、自定义纸张与字样册",
-                "本地离线 Kokoro / ZipVoice 24kHz 自然人声、多角色广播剧与声音克隆",
+                "本地离线 Kokoro / ZipVoice 24kHz 自然人声、多角色声剧与声音克隆",
                 "书房电台双主播播客、有声书与电子书对齐",
                 "个人云盘 / WebDAV 无账号多端同步与本地快照备份",
             ],

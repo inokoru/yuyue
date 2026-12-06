@@ -28,6 +28,7 @@ struct MacReaderMorePopover: View {
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(EInk.key) private var einkOn = false
     @AppStorage(ChapterSummaryPrefs.showAtTopKey) private var showChapterSummaryAtTop = true
+    @AppStorage(MacReaderCapsulePrefs.pinnedKey) private var capsulePinned = false
     @State private var activeRuleCount = 0
     @State private var activeColorRuleCount = 0
     @State private var highlightOpen = false
@@ -156,6 +157,21 @@ struct MacReaderMorePopover: View {
                     let next = !model.immersive
                     if next { dismiss() }
                     model.immersive = next
+                }
+                MacPopoverToggleRow(
+                    icon: capsulePinned ? "pin.fill" : "pin",
+                    title: String(localized: "锁定底部胶囊"),
+                    shortcut: nil,
+                    isOn: capsulePinned,
+                    ink: ink,
+                    ink2: ink2,
+                    ink3: ink3,
+                    hoverBg: rowHover,
+                    onTrack: switchOnTrack,
+                    onKnob: switchOnKnob,
+                    offTrack: switchOffTrack
+                ) {
+                    capsulePinned.toggle()
                 }
                 if model.chapterSummaries.isSupported {
                     MacPopoverToggleRow(
@@ -382,7 +398,7 @@ struct MacReaderMorePopover: View {
                 MacPopoverActionRow(
                     asset: "cast",
                     iconColor: ink2,
-                    title: String(localized: "广播剧"),
+                    title: String(localized: "声剧"),
                     ink: ink,
                     hoverBg: rowHover
                 ) {
@@ -690,9 +706,9 @@ private struct MacPopoverRowChrome<Trailing: View>: View {
     }
 }
 
-/// Compact 3-row macOS popover anchored to the toolbar `译` button:
+/// Compact 3-row macOS inline floating menu anchored to the toolbar `译` button:
 /// contextual header (e.g. 文言 / 古文译白话 or 外文译中文) + 原文 / 双语对照 / 仅译文
-/// with theme-tinted active pill, semantic iconography, and active checkmark.
+/// styled as a clean arrowless floating card matching 书伴's inline menus.
 struct MacReaderTranslatePopover: View {
     struct Option: Equatable, Sendable {
         let mode: TranslateMode
@@ -701,6 +717,7 @@ struct MacReaderTranslatePopover: View {
     }
 
     @Bindable var model: ReaderModel
+    var width: CGFloat = 212
     let dismiss: () -> Void
 
     static var options: [Option] {
@@ -732,7 +749,8 @@ struct MacReaderTranslatePopover: View {
         let uiChinese = (Bundle.main.preferredLocalizations.first ?? "zh").hasPrefix("zh")
         MacReaderTranslateMenuContent(
             header: Self.headerTitle(bookLanguage: model.detail?.summary.language, uiChinese: uiChinese),
-            selectedMode: model.translateMode
+            selectedMode: model.translateMode,
+            width: width
         ) { mode in
             model.setTranslateMode(mode)
             dismiss()
@@ -743,6 +761,7 @@ struct MacReaderTranslatePopover: View {
 struct MacReaderTranslateMenuContent: View {
     let header: String
     let selectedMode: TranslateMode
+    var width: CGFloat = 212
     let onSelect: (TranslateMode) -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -751,46 +770,31 @@ struct MacReaderTranslateMenuContent: View {
 
     private var dark: Bool { scheme == .dark }
     private var tint: YYTint { YYTint.all.first { $0.id == tintID } ?? .byDefault }
-    private var ink: Color { einkOn ? YYColor.t1 : (dark ? Color(hex: "#EDEDEE") : Color(hex: "#262523")) }
-    private var ink2: Color { einkOn ? YYColor.t2 : (dark ? Color(hex: "#9A9895") : Color(hex: "#736E67")) }
-    private var headerInk: Color { einkOn ? YYColor.t2 : (dark ? Color(hex: "#8E8C88") : Color(hex: "#858079")) }
     private var accent: Color { einkOn ? YYColor.t1 : (dark ? tint.paperAccentDark : tint.paperAccentLight) }
-    private var selectedBg: Color { einkOn ? YYColor.inset : (dark ? accent.opacity(0.18) : tint.soft) }
-    private var rowHover: Color { einkOn ? YYColor.inset : (dark ? Color.white.opacity(0.07) : Color.black.opacity(0.045)) }
+    private var rowHover: Color { einkOn ? YYColor.inset : YYColor.t1.opacity(dark ? 0.075 : 0.05) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        YYInlineMenuCard(width: width) {
             Text(header)
-                .font(.yy(size: 11.5, weight: .medium))
-                .foregroundStyle(headerInk)
+                .font(.yy(size: 10.5, weight: .medium))
+                .foregroundStyle(YYColor.t3)
                 .lineLimit(1)
-                .padding(.horizontal, 12)
-                .padding(.top, 2)
-                .padding(.bottom, 8)
+                .padding(.horizontal, 9)
+                .padding(.top, 4)
+                .padding(.bottom, 3)
 
-            VStack(spacing: 4) {
-                ForEach(MacReaderTranslatePopover.options, id: \.mode.rawValue) { item in
-                    let on = selectedMode == item.mode
-                    MacTranslateOptionRow(
-                        icon: item.icon,
-                        title: item.title,
-                        selected: on,
-                        ink: ink,
-                        ink2: ink2,
-                        accent: accent,
-                        selectedBg: selectedBg,
-                        hoverBg: rowHover,
-                        eink: einkOn
-                    ) {
-                        onSelect(item.mode)
-                    }
+            ForEach(MacReaderTranslatePopover.options, id: \.mode.rawValue) { item in
+                MacTranslateOptionRow(
+                    icon: item.icon,
+                    title: item.title,
+                    selected: selectedMode == item.mode,
+                    accent: accent,
+                    hoverBg: rowHover
+                ) {
+                    onSelect(item.mode)
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 11)
-        .padding(.bottom, 10)
-        .frame(width: 210)
     }
 }
 
@@ -798,50 +802,36 @@ private struct MacTranslateOptionRow: View {
     let icon: String
     let title: String
     let selected: Bool
-    let ink: Color
-    let ink2: Color
     let accent: Color
-    let selectedBg: Color
     let hoverBg: Color
-    let eink: Bool
     let action: () -> Void
 
     @State private var hovered = false
 
-    private var rowBackground: Color {
-        if selected { return selectedBg }
-        return hovered ? hoverBg : .clear
-    }
-
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         Button(action: action) {
-            HStack(spacing: 11) {
+            HStack(spacing: 9) {
                 Image(systemName: icon)
-                    .font(.yy(size: icon == "translate" ? 12.5 : 13.5, weight: .medium))
-                    .foregroundStyle(selected ? accent : ink2)
-                    .frame(width: 18, alignment: .center)
+                    .font(.system(size: icon == "translate" ? 12.5 : 13, weight: .medium))
+                    .foregroundStyle(selected ? accent : (hovered ? YYColor.t1 : YYColor.t2))
+                    .frame(width: 16, height: 16, alignment: .center)
                 Text(title)
-                    .font(.yy(size: 13.5, weight: selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? accent : ink)
+                    .font(.yy(size: 12.5, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(YYColor.t1)
                     .lineLimit(1)
-                Spacer(minLength: 10)
+                Spacer(minLength: 8)
                 Image(systemName: "checkmark")
-                    .font(.yy(size: 12, weight: .semibold))
+                    .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(accent)
+                    .frame(width: 14, height: 16)
                     .opacity(selected ? 1 : 0)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-            .background(rowBackground, in: shape)
-            .overlay {
-                if eink && selected {
-                    shape.strokeBorder(YYColor.t1.opacity(0.28), lineWidth: 0.75)
-                }
-            }
-            .contentShape(shape)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6.5)
+            .background(hovered ? hoverBg : .clear, in: .rect(cornerRadius: 8))
+            .contentShape(.rect(cornerRadius: 8))
         }
-        .buttonStyle(YYPressStyle(scale: 0.98))
+        .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .animation(YYMotion.quick, value: hovered)
         .animation(YYMotion.quick, value: selected)

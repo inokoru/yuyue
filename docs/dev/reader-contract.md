@@ -82,7 +82,8 @@ paper default in the reader CSS: `auto` or an absent variable means "use the pap
 | `--yy-fs` | px | font size (always set) |
 | `--yy-lh` | number | line height |
 | `--yy-ps` | em | paragraph spacing (margin after a paragraph) |
-| `--yy-font` | font stack | e.g. `var(--yy-sans)`, `var(--yy-serif)`, `var(--yy-kaiti)`, `var(--yy-wenkai)`, `var(--yy-mono)` |
+| `--yy-font` | font stack | e.g. `var(--yy-sans)`, `var(--yy-serif)`, `var(--yy-kaiti)`, `var(--yy-wenkai)`, `var(--yy-mono)`; omitted when `data-yy-font="publisher"` |
+| `data-yy-font` | `1` `publisher` or absent | `1`: user typeface overrides book fonts; `publisher`: honour the EPUB's own embedded/CSS fonts (falling back to paper default only when unset); absent: paper default body font with deliberate publisher variations kept |
 | `--yy-margin` | px | left/right page margin (always set) |
 | `--yy-top`, `--yy-bottom` | px | top/bottom page padding, chosen by native so text clears the status bar, safe areas and floating controls (always set) |
 | `--yy-cols` | `1` `2` | columns per page (2 = iPad/Mac landscape 双栏) |

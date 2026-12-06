@@ -10,9 +10,12 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.runtime.rememberCoroutineScope
 import app.yuyue.design.pressable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -39,6 +42,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -46,6 +50,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -218,9 +223,16 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
                 }
             } else false
         }
+        ProgressKeys.handler = {
+            if (!model.searchShown) {
+                model.openProgressJump(editing = true)
+                true
+            } else false
+        }
         onDispose {
             VolumeKeys.handler = null
             StepKeys.handler = null
+            ProgressKeys.handler = null
             // Pages closed while the voice reads on: it goes on, with the 播放条 over the tabs.
             if (model.isPlaying) {
                 model.flush(refreshShelf = true)
@@ -247,6 +259,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
     LaunchedEffect(fonts) { if (fonts != initialFonts) model.pager.reload() }
     BackHandler {
         when {
+            model.progressJumpShown -> model.progressJumpShown = false
             model.selection != null || model.openMark != null || model.openNote != null -> model.dismissCards()
             model.searchShown -> model.endSearch()
             else -> close()
@@ -310,7 +323,8 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
     var chromeActivity by remember { mutableIntStateOf(0) }
 
     val chromeBusy = moreShown || toolbarSettingsShown || model.listenShown || model.settingsShown || model.tocShown
-        || model.castShown || model.immersiveShown || model.rulesShown || model.txtShown
+        || model.progressJumpShown
+        || model.castShown || model.immersiveShown || model.rulesShown || model.colorRulesShown || model.quickColorText != null || model.txtShown
         || model.infoShown || model.companionShown || readyVoicePickerShown
         || model.searchShown || thought != null || translating != null || model.translatingSentence != null
 
@@ -373,6 +387,15 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
             Box(Modifier.fillMaxSize().padding(start = stepStartPad, end = stepEndPad)) {
                 AndroidView({ model.pager.also { (it.parent as? android.view.ViewGroup)?.removeView(it) } }, Modifier.fillMaxSize())
                 PageTapHint(model, paper, blocked = chromeBusy || popupOpen)
+            }
+            if (model.settings.mode == uniffi.yuyue_core.LayoutMode.SCROLLED && !model.isPodcast && !model.searchShown && !popupOpen) {
+                ScrolledEdgeScrubber(
+                    model = model,
+                    paper = paper,
+                    topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 18.dp,
+                    bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 86.dp,
+                    modifier = Modifier.padding(end = stepEndPad),
+                )
             }
             Chrome(
                 model = model,
@@ -448,7 +471,32 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
         if (model.castShown) CastSheet(model) { model.castShown = false }
         if (model.immersiveShown) ImmersiveSheet(model) { model.immersiveShown = false }
         if (model.rulesShown) ReplaceRulesSheet(library.core, bookID, changed = model::reloadBookText) { model.rulesShown = false }
-        if (model.colorRulesShown) ColorRulesSheet(library.core, bookID, changed = { model.pager.refreshColorLayers() }) { model.colorRulesShown = false }
+        model.quickColorText?.let { pickedText ->
+            QuickColorRuleSheet(
+                core = library.core,
+                bookID = bookID,
+                rawText = pickedText,
+                onChanged = { model.pager.refreshColorLayers() },
+                onToast = { toast -> model.show(toast) },
+                onOpenFullEditor = { draft ->
+                    model.quickColorText = null
+                    model.pendingColorRuleDraft = draft
+                    model.colorRulesShown = true
+                },
+                dismiss = { model.quickColorText = null },
+            )
+        }
+        if (model.colorRulesShown) {
+            ColorRulesSheet(
+                core = library.core,
+                bookID = bookID,
+                initialDraft = model.pendingColorRuleDraft,
+                changed = { model.pager.refreshColorLayers() },
+            ) {
+                model.colorRulesShown = false
+                model.pendingColorRuleDraft = null
+            }
+        }
         if (model.txtShown) TxtLayoutSheet(library, bookID, model.detail?.summary?.title ?: "", rebuilt = {
             // The book was built again: closed and opened afresh, at the place the core carried over.
             model.txtShown = false
@@ -629,7 +677,7 @@ private fun Chrome(
     LaunchedEffect(head) {
         if (head != null) { kotlinx.coroutines.delay(5000); model.player.dismissHead() }
     }
-    val topShown = (model.chromeShown || model.searchShown) && !popupOpen
+    val topShown = (model.chromeShown || model.searchShown || model.progressJumpShown) && !popupOpen
     val reduce = YYMotion.isReduceMotion()
     // The banners move down and up with the bar rather than jumping under it.
     val bannerTop by androidx.compose.animation.core.animateDpAsState(if (topShown) 52.dp else 6.dp, YYMotion.standard(), label = "bannerTop")
@@ -694,6 +742,39 @@ private fun Chrome(
                 }
             }
         }
+        AnimatedVisibility(
+            visible = model.progressJumpShown && !model.searchShown && !popupOpen,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(120)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            model.progressJumpShown = false
+                        },
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(top = 56.dp, start = 14.dp, end = 14.dp)
+                        .widthIn(max = 420.dp),
+                ) {
+                    ProgressJumpCard(
+                        model = model,
+                        paper = paper,
+                        initialEditing = model.progressJumpEditing,
+                        onDismiss = { model.progressJumpShown = false },
+                    )
+                }
+            }
+        }
         // Mutually exclusive bottom chrome state:
         // - Search → SearchCapsule
         // - Center tap / actionable recording alert / reading aloud (unless tucked) → single unified FullCapsule
@@ -736,12 +817,32 @@ private fun Chrome(
             var lastBack by remember { mutableStateOf(back) }
             if (back != null) lastBack = back
             AnimatedVisibility(back != null, enter = YYMotion.barIn(false, reduce), exit = YYMotion.barOut(false, reduce)) { lastBack?.let { (_, page) ->
+                val dirIcon = if (model.returnDirection == ProgressReturnDirection.Up) Icons.arrowUp else Icons.arrowDown
+                val dirTint = if (EInk.on) paper.ink else if (paper.isDark) app.yuyue.design.LocalTint.current.paperAccentDark else app.yuyue.design.LocalTint.current.paperAccentLight
                 Row(
-                    Modifier.padding(bottom = if (bottomMode == BottomBarMode.Footer) 10.dp else 8.dp).glass(paper, haze).pressable(scale = 0.97f, role = null) { model.goBack() }.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Modifier.padding(bottom = if (bottomMode == BottomBarMode.Footer) 10.dp else 8.dp).glass(paper, haze),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.undo, null, tint = paper.ink, modifier = Modifier.size(15.dp))
-                    Text(page?.let { t("回到第 %lld 页", it) } ?: t("回到原处"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = paper.ink, style = YY.tnum)
+                    Row(
+                        Modifier
+                            .pressable(scale = 0.97f, role = null) { model.goBack() }
+                            .padding(start = 13.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(dirIcon, null, tint = dirTint, modifier = Modifier.size(14.dp))
+                        Text(page?.let { t("回到第 %lld 页", it) } ?: t("回到原处"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = paper.ink, style = YY.tnum)
+                    }
+                    Box(Modifier.width(0.5.dp).height(14.dp).background(paper.ink.copy(alpha = 0.16f)))
+                    Box(
+                        Modifier
+                            .size(width = 30.dp, height = 34.dp)
+                            .clip(CircleShape)
+                            .clickable(onClickLabel = t("留在这里")) { model.dismissReturn() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.close, t("留在这里"), tint = paper.ink.copy(alpha = 0.5f), modifier = Modifier.size(11.dp))
+                    }
                 }
             } }
             val doubt = model.txtDoubt?.takeIf { back == null && pillsAllowed }
@@ -1011,13 +1112,39 @@ private fun TopBar(
     close: () -> Unit,
 ) {
     val line = listOfNotNull(model.chapterTitle?.takeIf { it != model.detail?.summary?.title }, model.bookPage?.let { t("第 %lld 页", it) }).joinToString(" · ")
+    val pct = (model.bookFraction * 100.0).roundToInt()
+    val accent = if (EInk.on) paper.ink else if (paper.isDark) app.yuyue.design.LocalTint.current.paperAccentDark else app.yuyue.design.LocalTint.current.paperAccentLight
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp).glass(paper, haze).pressable(label = t("返回书架"), scale = 0.92f, onClick = close), contentAlignment = Alignment.Center) {
             Icon(Icons.back, t("返回书架"), tint = paper.ink, modifier = Modifier.size(20.dp))
         }
-        Column(Modifier.weight(1f).heightIn(min = 40.dp).glass(paper, haze).padding(horizontal = 12.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Column(
+            Modifier
+                .weight(1f)
+                .heightIn(min = 40.dp)
+                .glass(paper, haze)
+                .pressable(label = t("调节进度或跳页"), scale = 0.97f) {
+                    model.progressJumpEditing = false
+                    model.progressJumpShown = !model.progressJumpShown
+                }
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
             Text(model.detail?.summary?.title ?: "", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = paper.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (line.isNotEmpty()) Text(line, fontSize = 11.sp, color = paper.ink2, style = YY.tnum, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (line.isNotEmpty()) {
+                    Text(line, fontSize = 11.sp, color = paper.ink2, style = YY.tnum, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Text("·", fontSize = 10.sp, color = paper.ink2.copy(alpha = 0.6f))
+                }
+                Text("$pct%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = accent, style = YY.tnum, maxLines = 1)
+                Icon(
+                    if (model.progressJumpShown) Icons.chevronUp else Icons.chevronDown,
+                    null,
+                    tint = paper.ink2.copy(alpha = 0.6f),
+                    modifier = Modifier.size(9.dp),
+                )
+            }
         }
         Row(Modifier.heightIn(min = 40.dp).glass(paper, haze).padding(horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             for (tool in tools) {
@@ -1487,8 +1614,14 @@ private fun Cards(model: ReaderModel, paper: YYPaper, thought: (Mark) -> Unit, t
         if (current != null) { model.setStyle(style, current); model.dismissCards() } else model.mark(style)
     }
     val hasNote = !current?.note.isNullOrBlank()
+    var expanded by remember(snap.open?.mark?.id, snap.sel?.text) { mutableStateOf(false) }
     var cardHeightPx by remember { mutableIntStateOf(0) }
     var cardWidthPx by remember { mutableIntStateOf(0) }
+    val chevronRot by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (reduce) tween(0) else spring(dampingRatio = 0.82f, stiffness = 420f),
+        label = "selChevronRot",
+    )
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val cardHeight = if (cardHeightPx > 0) with(density) { cardHeightPx.toDp() } else if (hasNote) 168.dp else 116.dp
         val cardWidth = if (cardWidthPx > 0) with(density) { cardWidthPx.toDp() } else minOf(maxWidth - 32.dp, 340.dp)
@@ -1496,7 +1629,12 @@ private fun Cards(model: ReaderModel, paper: YYPaper, thought: (Mark) -> Unit, t
         val aboveCandidate = snap.top.dp - cardHeight - 12.dp
         val isAbove = aboveCandidate > 56.dp
         val maxY = (maxHeight - cardHeight - 12.dp).coerceAtLeast(56.dp)
-        val y = (if (isAbove) aboveCandidate else (snap.bottom.dp + 12.dp)).coerceIn(56.dp, maxY)
+        val targetY = (if (isAbove) aboveCandidate else (snap.bottom.dp + 12.dp)).coerceIn(56.dp, maxY)
+        val y by animateDpAsState(
+            targetValue = targetY,
+            animationSpec = if (reduce) tween(0) else spring(dampingRatio = 0.86f, stiffness = 420f),
+            label = "selCardY",
+        )
         val cardLeft = (maxWidth - cardWidth) / 2f
         val selMidX = snap.midX?.dp
         val originX = if (selMidX != null && cardWidth > 1.dp) ((selMidX - cardLeft) / cardWidth).coerceIn(0.15f, 0.85f) else 0.5f
@@ -1557,18 +1695,23 @@ private fun Cards(model: ReaderModel, paper: YYPaper, thought: (Mark) -> Unit, t
                     }
                 }
                 Box(Modifier.fillMaxWidth().height(0.5.dp).background(YY.c.line))
-                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp)) {
-                    CardAction(Icons.noteEdit, if (hasNote) t("改想法") else t("想法"), Modifier.weight(1f), color = if (hasNote) tint.accent else YY.c.t1) {
+
+                // Ordered actions: primary 5 + circular ⌄ spring-expanding drawer for secondary actions
+                val allActions = buildList<SelectionActionSpec> {
+                    add(SelectionActionSpec.Standard(
+                        id = "thought",
+                        icon = Icons.noteEdit,
+                        title = if (hasNote) t("改想法") else t("想法"),
+                        color = if (hasNote) tint.accent else YY.c.t1,
+                    ) {
                         val m = current ?: model.mark()
                         model.dismissCards()
                         if (m != null) thought(m)
+                    })
+                    if (model.player != null) {
+                        add(SelectionActionSpec.Standard("listen", Icons.speakerWave, t("从这听"), YY.c.t1) { model.readFrom(current) })
                     }
-                    if (model.player != null) CardAction(Icons.speakerWave, t("从这听"), Modifier.weight(1f)) { model.readFrom(current) }
-                    if (current == null && model.contextLine != null) CardAction(Icons.personCircle, t("说话人"), Modifier.weight(1f)) { model.pickSpeakerFromSelection() }
-                    snap.sel?.takeIf { current == null }?.let { s ->
-                        if (model.canPin) CardAction(Icons.target, t("对准"), Modifier.weight(1f)) { model.pinHere(s.section, s.start.s) }
-                    }
-                    CardAction(Icons.sparkle, t("问"), Modifier.weight(1f), color = YY.tint.accent) {
+                    add(SelectionActionSpec.Standard("ask", Icons.sparkle, t("问"), YY.tint.accent) {
                         model.captureCompanionAnchor()
                         val capturedAnchor = model.companionAnchor
                         model.dismissCards()
@@ -1587,41 +1730,137 @@ private fun Cards(model: ReaderModel, paper: YYPaper, thought: (Mark) -> Unit, t
                         } else {
                             model.companionQuote = text
                         }
-                    }
-                    CardAction(Icons.translate, t("翻译"), Modifier.weight(1f)) {
+                    })
+                    add(SelectionActionSpec.Standard("translate", Icons.translate, t("翻译"), YY.c.t1) {
                         val s = text
                         model.dismissCards()
                         translate(s)
+                    })
+                    if (current == null && text.isNotBlank()) {
+                        add(SelectionActionSpec.Standard("color", Icons.palette, t("着色"), YY.c.t1) {
+                            val picked = text
+                            model.dismissCards()
+                            model.chromeShown = false
+                            model.quickColorText = picked
+                        })
                     }
                     if (current != null && hasNote) {
-                        var copyMenu by remember { mutableStateOf(false) }
-                        Box(Modifier.weight(1f)) {
-                            CardAction(Icons.copy, t("复制"), Modifier.fillMaxWidth()) { copyMenu = true }
-                            DropdownMenu(copyMenu, { copyMenu = false }, containerColor = YY.c.card) {
-                                DropdownMenuItem(
-                                    text = { Text(t("复制想法")) },
-                                    onClick = { copyMenu = false; current.note?.let(model::copyText); model.dismissCards() },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(t("复制原文")) },
-                                    onClick = { copyMenu = false; model.copyText(current.text); model.dismissCards() },
-                                )
-                                HorizontalDivider(color = YY.c.line)
-                                DropdownMenuItem(
-                                    text = { Text(t("原文 + 想法")) },
-                                    onClick = { copyMenu = false; model.copyQuoteAndNote(current); model.dismissCards() },
-                                )
-                            }
-                        }
+                        add(SelectionActionSpec.CopyMenu(current))
                     } else {
-                        CardAction(Icons.copy, t("复制"), Modifier.weight(1f)) { model.copySelection() }
+                        add(SelectionActionSpec.Standard("copy", Icons.copy, t("复制"), YY.c.t1) { model.copySelection() })
                     }
-                    CardAction(Icons.share, t("分享"), Modifier.weight(1f)) {
+                    add(SelectionActionSpec.Standard("share", Icons.share, t("分享"), YY.c.t1) {
                         model.dismissCards()
                         val book = model.detail?.summary
                         val quote = t("“%@”", text) + (current?.note?.let { "\n$it" } ?: "") + (book?.let { "\n" + t("——《%@》", it.title) } ?: "")
                         context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, quote), null))
+                    })
+                    if (current == null && model.contextLine != null) {
+                        add(SelectionActionSpec.Standard("who", Icons.personCircle, t("谁说的"), YY.c.t1) { model.pickSpeakerFromSelection() })
                     }
+                    snap.sel?.takeIf { current == null }?.let { s ->
+                        if (model.canPin) {
+                            add(SelectionActionSpec.Standard("pin", Icons.target, t("对准"), YY.c.t1) { model.pinHere(s.section, s.start.s) })
+                        }
+                    }
+                }
+                val showsExpand = allActions.size > 5
+                val primaryActions = if (showsExpand) allActions.take(5) else allActions
+                val extraActions = if (showsExpand) allActions.drop(5) else emptyList()
+
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    for (act in primaryActions) {
+                        RenderSelectionAction(act, model, Modifier.weight(1f))
+                    }
+                    if (showsExpand) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 36.dp, height = 44.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { expanded = !expanded },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(if (expanded) tint.soft else YY.c.inset),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.chevronDown,
+                                    contentDescription = if (expanded) t("收起") else t("更多操作"),
+                                    tint = if (expanded) tint.accent else YY.c.t2,
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .graphicsLayer { rotationZ = chevronRot },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = showsExpand && expanded && extraActions.isNotEmpty(),
+                    enter = if (reduce) fadeIn(tween(0)) else fadeIn(tween(180)) + expandVertically(spring(dampingRatio = 0.84f, stiffness = 420f)),
+                    exit = if (reduce) fadeOut(tween(0)) else fadeOut(tween(130)) + shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 460f)),
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Box(Modifier.fillMaxWidth().height(0.5.dp).background(YY.c.line))
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            for (act in extraActions) {
+                                RenderSelectionAction(act, model, Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private sealed interface SelectionActionSpec {
+    data class Standard(
+        val id: String,
+        val icon: ImageVector,
+        val title: String,
+        val color: Color,
+        val onClick: () -> Unit,
+    ) : SelectionActionSpec
+
+    data class CopyMenu(val mark: Mark) : SelectionActionSpec
+}
+
+@Composable
+private fun RenderSelectionAction(spec: SelectionActionSpec, model: ReaderModel, modifier: Modifier) {
+    when (spec) {
+        is SelectionActionSpec.Standard -> {
+            CardAction(spec.icon, spec.title, modifier, color = spec.color, onClick = spec.onClick)
+        }
+        is SelectionActionSpec.CopyMenu -> {
+            var copyMenu by remember { mutableStateOf(false) }
+            Box(modifier) {
+                CardAction(Icons.copy, t("复制"), Modifier.fillMaxWidth()) { copyMenu = true }
+                DropdownMenu(copyMenu, { copyMenu = false }, containerColor = YY.c.card) {
+                    DropdownMenuItem(
+                        text = { Text(t("复制想法")) },
+                        onClick = { copyMenu = false; spec.mark.note?.let(model::copyText); model.dismissCards() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(t("复制原文")) },
+                        onClick = { copyMenu = false; model.copyText(spec.mark.text); model.dismissCards() },
+                    )
+                    HorizontalDivider(color = YY.c.line)
+                    DropdownMenuItem(
+                        text = { Text(t("原文 + 想法")) },
+                        onClick = { copyMenu = false; model.copyQuoteAndNote(spec.mark); model.dismissCards() },
+                    )
                 }
             }
         }
@@ -1661,6 +1900,11 @@ object StepKeys {
     var handler: ((keyCode: Int) -> Boolean)? = null
 }
 
+/** Hardware keyboard shortcut (Ctrl+G) to open the progress jump card. */
+object ProgressKeys {
+    var handler: (() -> Boolean)? = null
+}
+
 private const val STEP_CAPSULE_X_KEY = "listen.stepCapsuleX"
 private const val STEP_CAPSULE_Y_KEY = "listen.stepCapsuleY"
 private const val STEP_GUIDE_SEEN_KEY = "listen.stepGuideSeen"
@@ -1675,7 +1919,7 @@ private const val STEP_GUIDE_SEEN_KEY = "listen.stepGuideSeen"
  * coordinating with ReaderScreen's Mode A side clearance for zero text overlap.
  */
 @Composable
-private fun StepModeCapsule(
+internal fun StepModeCapsule(
     paper: YYPaper,
     playing: Boolean,
     showsGuide: Boolean,
