@@ -63,6 +63,7 @@ public static class YYChrome
         Color activeBorderColor = dark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(20, 42, 43, 46);
         Color inactiveHoverColor = dark ? Color.FromArgb(18, 255, 255, 255) : Color.FromArgb(12, 42, 43, 46);
         var entries = new List<(string Id, Action<bool> SetActive)>(items.Count);
+        string currentActive = activeId;
 
         Panel container;
         if (stretch)
@@ -123,6 +124,9 @@ public static class YYChrome
             string captured = id;
             btn.Click += (_, _) =>
             {
+                if (string.Equals(currentActive, captured, StringComparison.Ordinal))
+                    return;
+                currentActive = captured;
                 foreach (var (entryId, setActive) in entries)
                     setActive(entryId == captured);
                 onSelect(captured);

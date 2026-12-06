@@ -764,7 +764,10 @@ public sealed partial class LibraryView
         {
             _library.EditBookInfo(book.Id, newTitle, newAuthors);
             if (pickedCoverBytes is { Length: > 0 })
+            {
+                BookVisuals.InvalidateCoverCache(book.CoverPath);
                 _library.SetCover(book.Id, pickedCoverBytes);
+            }
             RefreshBooks();
             ShowToast("已保存书籍信息");
         }

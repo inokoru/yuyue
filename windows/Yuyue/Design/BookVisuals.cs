@@ -15,6 +15,238 @@ namespace Yuyue.Design;
 /// </summary>
 public static class BookVisuals
 {
+    private const int MaxCachedCovers = 256;
+
+    internal readonly record struct CoverCacheKey(
+        string FullPath,
+        long LastWriteUtcTicks,
+        long Length,
+        int DecodePixelWidth)
+    {
+        public bool Equals(CoverCacheKey other) =>
+            LastWriteUtcTicks == other.LastWriteUtcTicks
+            && Length == other.Length
+            && DecodePixelWidth == other.DecodePixelWidth
+            && string.Equals(FullPath, other.FullPath, StringComparison.OrdinalIgnoreCase);
+
+        public override int GetHashCode() =>
+            HashCode.Combine(
+                StringComparer.OrdinalIgnoreCase.GetHashCode(FullPath),
+                LastWriteUtcTicks,
+                Length,
+                DecodePixelWidth);
+    }
+
+    internal enum CoverLoadState
+    {
+        Loading,
+        Opened,
+        Failed,
+    }
+
+    internal sealed class CachedCoverBitmap
+    {
+        public required CoverCacheKey Key { get; init; }
+        public required BitmapImage Bitmap { get; init; }
+        public CoverLoadState State { get; set; }
+        public bool IsReady => State == CoverLoadState.Opened || Bitmap.PixelWidth > 0;
+    }
+
+    internal sealed class CoverLruCache<TValue>(int maxEntries = MaxCachedCovers)
+    {
+        private readonly int _maxEntries = Math.Max(1, maxEntries);
+        private readonly Dictionary<CoverCacheKey, LinkedListNode<(CoverCacheKey Key, TValue Value)>> _map = new();
+        private readonly LinkedList<(CoverCacheKey Key, TValue Value)> _lru = new();
+
+        public int Count => _map.Count;
+
+        public bool TryGet(CoverCacheKey key, out TValue value)
+        {
+            if (_map.TryGetValue(key, out var node))
+            {
+                if (!ReferenceEquals(_lru.First, node))
+                {
+                    _lru.Remove(node);
+                    _lru.AddFirst(node);
+                }
+                value = node.Value.Value;
+                return true;
+            }
+            value = default!;
+            return false;
+        }
+
+        public bool HasStaleVersion(CoverCacheKey key)
+        {
+            foreach (var existing in _map.Keys)
+            {
+                if (existing.DecodePixelWidth == key.DecodePixelWidth
+                    && string.Equals(existing.FullPath, key.FullPath, StringComparison.OrdinalIgnoreCase)
+                    && (existing.LastWriteUtcTicks != key.LastWriteUtcTicks || existing.Length != key.Length))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public void Set(CoverCacheKey key, TValue value)
+        {
+            if (_map.TryGetValue(key, out var existingNode))
+            {
+                existingNode.Value = (key, value);
+                if (!ReferenceEquals(_lru.First, existingNode))
+                {
+                    _lru.Remove(existingNode);
+                    _lru.AddFirst(existingNode);
+                }
+                return;
+            }
+
+            List<CoverCacheKey>? staleKeys = null;
+            foreach (var existing in _map.Keys)
+            {
+                if (existing.DecodePixelWidth == key.DecodePixelWidth
+                    && string.Equals(existing.FullPath, key.FullPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    staleKeys ??= [];
+                    staleKeys.Add(existing);
+                }
+            }
+            if (staleKeys is not null)
+            {
+                foreach (var stale in staleKeys)
+                    Remove(stale);
+            }
+
+            var node = _lru.AddFirst((key, value));
+            _map[key] = node;
+
+            while (_map.Count > _maxEntries && _lru.Last is { } tail)
+            {
+                _lru.RemoveLast();
+                _map.Remove(tail.Value.Key);
+            }
+        }
+
+        public bool Remove(CoverCacheKey key)
+        {
+            if (!_map.Remove(key, out var node))
+                return false;
+            _lru.Remove(node);
+            return true;
+        }
+
+        public int InvalidatePath(string fullPath)
+        {
+            if (string.IsNullOrWhiteSpace(fullPath)) return 0;
+            List<CoverCacheKey>? matches = null;
+            foreach (var key in _map.Keys)
+            {
+                if (string.Equals(key.FullPath, fullPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    matches ??= [];
+                    matches.Add(key);
+                }
+            }
+            if (matches is null) return 0;
+            foreach (var key in matches)
+                Remove(key);
+            return matches.Count;
+        }
+    }
+
+    [ThreadStatic]
+    private static CoverLruCache<CachedCoverBitmap>? s_coverBitmapCache;
+
+    internal static int ComputeCoverDecodePixelWidth(double displayWidth)
+    {
+        int desired = Math.Max(48, (int)Math.Ceiling(Math.Max(1.0, displayWidth) * 2.0));
+        if (desired <= 64) return 64;
+        if (desired <= 128) return 128;
+        if (desired <= 256) return 256;
+        if (desired <= 384) return 384;
+        return desired;
+    }
+
+    internal static CoverCacheKey? TryCreateCoverCacheKey(string? coverPath, double displayWidth)
+    {
+        if (string.IsNullOrWhiteSpace(coverPath)) return null;
+        try
+        {
+            string fullPath = System.IO.Path.GetFullPath(coverPath);
+            var fi = new FileInfo(fullPath);
+            if (!fi.Exists) return null;
+            return new CoverCacheKey(
+                fullPath,
+                fi.LastWriteTimeUtc.Ticks,
+                fi.Length,
+                ComputeCoverDecodePixelWidth(displayWidth));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    internal static CachedCoverBitmap? GetOrCreateCachedCover(string? coverPath, double displayWidth)
+    {
+        if (TryCreateCoverCacheKey(coverPath, displayWidth) is not { } key)
+            return null;
+
+        try
+        {
+            var cache = s_coverBitmapCache ??= new CoverLruCache<CachedCoverBitmap>(MaxCachedCovers);
+            if (cache.TryGet(key, out var existing))
+                return existing;
+
+            bool hadStale = cache.HasStaleVersion(key);
+            var bmp = new BitmapImage
+            {
+                DecodePixelWidth = key.DecodePixelWidth,
+            };
+            if (hadStale)
+                bmp.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+
+            var entry = new CachedCoverBitmap
+            {
+                Key = key,
+                Bitmap = bmp,
+                State = CoverLoadState.Loading,
+            };
+            bmp.ImageOpened += (_, _) => entry.State = CoverLoadState.Opened;
+            bmp.ImageFailed += (_, _) =>
+            {
+                entry.State = CoverLoadState.Failed;
+                cache.Remove(key);
+            };
+            bmp.UriSource = new Uri(key.FullPath);
+            if (bmp.PixelWidth > 0)
+                entry.State = CoverLoadState.Opened;
+
+            cache.Set(key, entry);
+            return entry;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    internal static BitmapImage? GetCachedCoverBitmap(string? coverPath, double displayWidth) =>
+        GetOrCreateCachedCover(coverPath, displayWidth)?.Bitmap;
+
+    public static void InvalidateCoverCache(string? coverPath)
+    {
+        if (string.IsNullOrWhiteSpace(coverPath)) return;
+        try
+        {
+            string fullPath = System.IO.Path.GetFullPath(coverPath);
+            s_coverBitmapCache?.InvalidatePath(fullPath);
+        }
+        catch { }
+    }
+
     private static readonly (Color Light, Color Dark)[] PaperBookClothTones =
     [
         (Color.FromArgb(255, 233, 227, 215), Color.FromArgb(255, 50, 45, 39)), // warm linen
@@ -515,22 +747,52 @@ public static class BookVisuals
             }
         }
 
-        if (!string.IsNullOrEmpty(book.CoverPath) && File.Exists(book.CoverPath))
+        if (GetOrCreateCachedCover(book.CoverPath, width) is { } cached)
         {
-            var fallback = new Grid();
-            AddPlaceholder(fallback);
-            layer.Children.Add(fallback);
-
-            var bmp = new BitmapImage { DecodePixelWidth = Math.Max(48, (int)Math.Ceiling(width * 2)) };
-            bmp.UriSource = new Uri(book.CoverPath);
-            var img = new Image { Source = bmp, Stretch = Stretch.UniformToFill };
-            img.ImageOpened += (_, _) => fallback.Visibility = Visibility.Collapsed;
-            img.ImageFailed += (_, _) =>
+            var cacheRef = s_coverBitmapCache;
+            var img = new Image { Stretch = Stretch.UniformToFill };
+            if (cached.IsReady)
             {
-                img.Visibility = Visibility.Collapsed;
-                fallback.Visibility = Visibility.Visible;
-            };
-            layer.Children.Add(img);
+                Grid? fallback = null;
+                img.ImageFailed += (_, _) =>
+                {
+                    cached.State = CoverLoadState.Failed;
+                    cacheRef?.Remove(cached.Key);
+                    img.Visibility = Visibility.Collapsed;
+                    if (fallback is null)
+                    {
+                        fallback = new Grid();
+                        AddPlaceholder(fallback);
+                        layer.Children.Insert(0, fallback);
+                    }
+                    fallback.Visibility = Visibility.Visible;
+                };
+                img.Source = cached.Bitmap;
+                layer.Children.Add(img);
+            }
+            else
+            {
+                var fallback = new Grid();
+                AddPlaceholder(fallback);
+                layer.Children.Add(fallback);
+
+                img.ImageOpened += (_, _) =>
+                {
+                    cached.State = CoverLoadState.Opened;
+                    fallback.Visibility = Visibility.Collapsed;
+                };
+                img.ImageFailed += (_, _) =>
+                {
+                    cached.State = CoverLoadState.Failed;
+                    cacheRef?.Remove(cached.Key);
+                    img.Visibility = Visibility.Collapsed;
+                    fallback.Visibility = Visibility.Visible;
+                };
+                img.Source = cached.Bitmap;
+                if (cached.IsReady)
+                    fallback.Visibility = Visibility.Collapsed;
+                layer.Children.Add(img);
+            }
 
             // Subtle physical book spine light/crease on real covers (non-audio)
             if (!isAudio && width >= 44)

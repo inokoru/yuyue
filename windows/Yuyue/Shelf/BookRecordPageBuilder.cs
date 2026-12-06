@@ -128,6 +128,7 @@ public sealed class BookRecordPageBuilder
             var nextSt = st;
             btn.Click += (_, _) =>
             {
+                if (ActiveStatus == nextSt) return;
                 ActiveStatus = nextSt;
                 _shelf.RefreshCurrentSubPage();
             };
@@ -155,11 +156,11 @@ public sealed class BookRecordPageBuilder
             var item = new ToggleMenuFlyoutItem { Text = L10n.T(lbl), IsChecked = SortKey == key };
             item.Click += (_, _) =>
             {
+                if (string.Equals(SortKey, key, StringComparison.Ordinal)) return;
                 SortKey = key;
                 _library.Prefs.BooksSort = key;
                 _library.SavePrefs();
                 _shelf.SyncShelfSortFromPrefs();
-                _shelf.RefreshCurrentSubPage();
             };
             sortMenu.Items.Add(item);
         }
@@ -986,7 +987,12 @@ public sealed class BookRecordPageBuilder
                 Content = tsp,
             };
             string nextK = key;
-            tb.Click += (_, _) => { _subTab = nextK; _shelf.RefreshCurrentSubPage(); };
+            tb.Click += (_, _) =>
+            {
+                if (string.Equals(_subTab, nextK, StringComparison.Ordinal)) return;
+                _subTab = nextK;
+                _shelf.RefreshCurrentSubPage();
+            };
             subTabs.Children.Add(tb);
         }
         subTabsWrap.Child = subTabs;

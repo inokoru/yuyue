@@ -418,4 +418,72 @@ public sealed class Win11RebuildTests : IDisposable
         Assert.True(global::Yuyue.UI.Library.LibraryView.ShouldSelectAllOnHeaderToggle(2, 1));
         Assert.False(global::Yuyue.UI.Library.LibraryView.ShouldSelectAllOnHeaderToggle(2, 2));
     }
+
+    [Fact]
+    public void LibraryView_FilterAndViewModeGuards_SkipNoOpClicks()
+    {
+        Assert.False(global::Yuyue.UI.Library.LibraryView.ShouldApplyFilterChange("all", "all"));
+        Assert.False(global::Yuyue.UI.Library.LibraryView.ShouldApplyFilterChange("", ""));
+        Assert.False(global::Yuyue.UI.Library.LibraryView.ShouldApplyFilterChange(null, ""));
+        Assert.True(global::Yuyue.UI.Library.LibraryView.ShouldApplyFilterChange("all", "reading"));
+        Assert.True(global::Yuyue.UI.Library.LibraryView.ShouldApplyFilterChange("want", "all"));
+
+        Assert.False(global::Yuyue.UI.Library.LibraryView.ShouldApplyViewModeChange(null, "grid"));
+        Assert.False(global::Yuyue.UI.Library.LibraryView.ShouldApplyViewModeChange("grid", "grid"));
+        Assert.False(global::Yuyue.UI.Library.LibraryView.ShouldApplyViewModeChange("LIST", "list"));
+        Assert.True(global::Yuyue.UI.Library.LibraryView.ShouldApplyViewModeChange("grid", "list"));
+        Assert.True(global::Yuyue.UI.Library.LibraryView.ShouldApplyViewModeChange("list", "grid"));
+    }
+
+    [Fact]
+    public void BookVisuals_ComputeCoverDecodePixelWidth_BucketsCoverSizes()
+    {
+        Assert.Equal(64, BookVisuals.ComputeCoverDecodePixelWidth(20));
+        Assert.Equal(64, BookVisuals.ComputeCoverDecodePixelWidth(24));
+        Assert.Equal(64, BookVisuals.ComputeCoverDecodePixelWidth(32));
+        Assert.Equal(128, BookVisuals.ComputeCoverDecodePixelWidth(48));
+        Assert.Equal(128, BookVisuals.ComputeCoverDecodePixelWidth(56));
+        Assert.Equal(256, BookVisuals.ComputeCoverDecodePixelWidth(84));
+        Assert.Equal(256, BookVisuals.ComputeCoverDecodePixelWidth(118));
+        Assert.Equal(256, BookVisuals.ComputeCoverDecodePixelWidth(128));
+        Assert.Equal(384, BookVisuals.ComputeCoverDecodePixelWidth(148));
+        Assert.Equal(440, BookVisuals.ComputeCoverDecodePixelWidth(220));
+    }
+
+    [Fact]
+    public void BookVisuals_CoverLruCache_HandlesHitEvictionStaleVersionAndInvalidation()
+    {
+        var cache = new BookVisuals.CoverLruCache<string>(maxEntries: 2);
+        var k1 = new BookVisuals.CoverCacheKey(@"C:\Books\a\cover.jpg", 100, 1024, 64);
+        var k1Upper = new BookVisuals.CoverCacheKey(@"c:\books\A\cover.jpg", 100, 1024, 64);
+        var k2 = new BookVisuals.CoverCacheKey(@"C:\Books\b\cover.jpg", 200, 2048, 64);
+        var k3 = new BookVisuals.CoverCacheKey(@"C:\Books\c\cover.jpg", 300, 4096, 64);
+
+        cache.Set(k1, "cover-a");
+        cache.Set(k2, "cover-b");
+
+        // Case-insensitive lookup promotes k1 so k2 is evicted on next insert
+        Assert.True(cache.TryGet(k1Upper, out var hit1));
+        Assert.Equal("cover-a", hit1);
+
+        cache.Set(k3, "cover-c");
+        Assert.Equal(2, cache.Count);
+        Assert.True(cache.TryGet(k1, out _));
+        Assert.False(cache.TryGet(k2, out _));
+        Assert.True(cache.TryGet(k3, out _));
+
+        // Same path+decodeWidth with updated mtime/length detects stale version and replaces it
+        var k1Updated = new BookVisuals.CoverCacheKey(@"C:\Books\a\cover.jpg", 999, 1500, 64);
+        Assert.True(cache.HasStaleVersion(k1Updated));
+        cache.Set(k1Updated, "cover-a-v2");
+        Assert.Equal(2, cache.Count);
+        Assert.False(cache.TryGet(k1, out _));
+        Assert.True(cache.TryGet(k1Updated, out var hit1v2));
+        Assert.Equal("cover-a-v2", hit1v2);
+
+        // Path invalidation removes matching entries regardless of casing
+        Assert.Equal(1, cache.InvalidatePath(@"c:\books\a\cover.jpg"));
+        Assert.False(cache.TryGet(k1Updated, out _));
+        Assert.Equal(1, cache.Count);
+    }
 }

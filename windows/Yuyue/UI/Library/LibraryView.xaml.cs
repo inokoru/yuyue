@@ -52,6 +52,10 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
     private readonly List<Action> _selectionVisualUpdaters = [];
     private readonly Dictionary<string, (Button RowBtn, Border Indicator, TextBlock Label, TextBlock? Badge, ContentPresenter Icon)> _navControls = new();
     private readonly Dictionary<string, Border> _bookElementsById = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<(string Id, Action<bool> SetActive)> _statusPillUpdaters = [];
+    private StatusPillsSignature? _statusPillsSignature;
+
+    private readonly record struct StatusPillsSignature(bool Dark, YYTint Tint);
 
     private Border? _podcastCustomDock;
     private string? _highlightedBookId;
@@ -314,6 +318,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         ListViewBtn.Content = YYIcons.Make("list-view", 13.5, ThemeHelper.Brush(p.T2));
         SortBtnIcon.Content = YYIcons.Make(_sortAsc ? "sort-asc" : "sort-desc", 13, ThemeHelper.Brush(p.T2));
 
+        _statusPillsSignature = null;
         RebuildNavItems();
         UpdateViewToggleButtons();
         UpdateClickModePill();
@@ -394,7 +399,19 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
                 Padding = _navCompact ? new Thickness(9, 0, 0, 0) : new Thickness(10, 0, 10, 0),
             };
             ToolTipService.SetToolTip(btn, key.StartsWith("col:", StringComparison.Ordinal) ? label : L10n.T(label));
-            btn.Click += (_, _) => SwitchTab(key);
+            btn.Click += (_, _) =>
+            {
+                if (string.Equals(_activeSection, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (_selectedBookIds.Count > 0)
+                    {
+                        _selectedBookIds.Clear();
+                        UpdateBatchBarAndSelectionVisuals();
+                    }
+                    return;
+                }
+                SwitchTab(key);
+            };
 
             if (acceptBookDrop && key.StartsWith("col:", StringComparison.Ordinal))
             {
@@ -630,7 +647,12 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
         HeaderLeftExtras.Children.Clear();
         HeaderRightExtras.Children.Clear();
-        StatusPillsPanel.Children.Clear();
+        if (!isBooks)
+        {
+            StatusPillsPanel.Children.Clear();
+            _statusPillsSignature = null;
+            _statusPillUpdaters.Clear();
+        }
         BooksToolbarControls.Visibility = isBooks ? Visibility.Visible : Visibility.Collapsed;
         CoverZoomHost.Visibility = (isBooks && _library.Prefs.ShelfViewMode != "list") ? Visibility.Visible : Visibility.Collapsed;
         ClickModeToggleBtn.Visibility = isBooks ? Visibility.Visible : Visibility.Collapsed;
@@ -744,6 +766,17 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
     private void BuildStatusFilterPills(bool dark)
     {
+        var sig = new StatusPillsSignature(dark, _library.Prefs.Tint);
+        if (_statusPillsSignature == sig && StatusPillsPanel.Children.Count > 0 && _statusPillUpdaters.Count > 0)
+        {
+            foreach (var (pillId, setActive) in _statusPillUpdaters)
+                setActive(string.Equals(_statusFilter, pillId, StringComparison.Ordinal));
+            return;
+        }
+
+        StatusPillsPanel.Children.Clear();
+        _statusPillUpdaters.Clear();
+
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
         (string Id, string Label)[] pills =
@@ -753,6 +786,10 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             ("want", "想读"),
             ("finished", "读过"),
         ];
+
+        Color activeBorderColor = dark ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(18, 42, 43, 46);
+        Color inactiveHoverColor = dark ? Color.FromArgb(18, 255, 255, 255) : Color.FromArgb(12, 42, 43, 46);
+        var activeBorderBrush = ThemeHelper.Brush(activeBorderColor);
 
         var wrap = new Border
         {
@@ -767,7 +804,12 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         foreach (var (id, label) in pills)
         {
-            bool on = _statusFilter == id;
+            bool on = string.Equals(_statusFilter, id, StringComparison.Ordinal);
+            var bgBrush = new SolidColorBrush(on ? p.Card : Colors.Transparent);
+            var hoverBgBrush = new SolidColorBrush(on ? p.Card : inactiveHoverColor);
+            var fgBrush = new SolidColorBrush(on ? tc.Accent : p.T2);
+            var hoverFgBrush = new SolidColorBrush(on ? tc.Accent : p.T1);
+
             var btn = new Button
             {
                 Content = L10n.T(label),
@@ -776,16 +818,37 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
                 Padding = new Thickness(11, 0, 11, 0),
                 CornerRadius = new CornerRadius(4),
                 BorderThickness = new Thickness(on ? 1 : 0),
-                BorderBrush = on ? ThemeHelper.Brush(dark ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(18, 42, 43, 46)) : null,
+                BorderBrush = on ? activeBorderBrush : null,
                 FontSize = 12,
                 FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal,
-                Background = on ? ThemeHelper.Brush(p.Card) : new SolidColorBrush(Colors.Transparent),
-                Foreground = ThemeHelper.Brush(on ? tc.Accent : p.T2),
+                Background = bgBrush,
+                Foreground = fgBrush,
                 UseSystemFocusVisuals = false,
             };
+            btn.Resources["ButtonBackground"] = bgBrush;
+            btn.Resources["ButtonBackgroundPointerOver"] = hoverBgBrush;
+            btn.Resources["ButtonBackgroundPressed"] = hoverBgBrush;
+            btn.Resources["ButtonForeground"] = fgBrush;
+            btn.Resources["ButtonForegroundPointerOver"] = hoverFgBrush;
+            btn.Resources["ButtonForegroundPressed"] = hoverFgBrush;
+
             string cap = id;
+            void SetActive(bool active)
+            {
+                bgBrush.Color = active ? p.Card : Colors.Transparent;
+                hoverBgBrush.Color = active ? p.Card : inactiveHoverColor;
+                fgBrush.Color = active ? tc.Accent : p.T2;
+                hoverFgBrush.Color = active ? tc.Accent : p.T1;
+                btn.BorderThickness = new Thickness(active ? 1 : 0);
+                btn.BorderBrush = active ? activeBorderBrush : null;
+                btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+            }
+
+            _statusPillUpdaters.Add((cap, SetActive));
             btn.Click += (_, _) =>
             {
+                if (!ShouldApplyFilterChange(_statusFilter, cap))
+                    return;
                 _statusFilter = cap;
                 RenderCurrentSection();
             };
@@ -793,6 +856,8 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         }
         wrap.Child = row;
         StatusPillsPanel.Children.Add(wrap);
+        _statusPillsSignature = sig;
+        UiTypography.ApplyTree(StatusPillsPanel);
     }
 
     private List<BookSummary> FilterAndSortBooks(IReadOnlyList<BookSummary> source)
@@ -2247,14 +2312,27 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
     private void SettingsFooter_Click(object sender, RoutedEventArgs e) => _ownerWindow.ShowSettings("general");
 
+    internal static bool ShouldApplyFilterChange(string? current, string? next) =>
+        !string.Equals(current ?? "", next ?? "", StringComparison.Ordinal);
+
+    internal static bool ShouldApplyViewModeChange(string? currentMode, string targetMode)
+    {
+        string normalizedCurrent = string.Equals(currentMode, "list", StringComparison.OrdinalIgnoreCase) ? "list" : "grid";
+        string normalizedTarget = string.Equals(targetMode, "list", StringComparison.OrdinalIgnoreCase) ? "list" : "grid";
+        return !string.Equals(normalizedCurrent, normalizedTarget, StringComparison.Ordinal);
+    }
+
     private void InlineFilterBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        _inlineQuery = InlineFilterBox.Text ?? "";
+        string next = InlineFilterBox.Text ?? "";
+        if (!ShouldApplyFilterChange(_inlineQuery, next)) return;
+        _inlineQuery = next;
         RenderCurrentSection();
     }
 
     private void GridViewBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (!ShouldApplyViewModeChange(_library.Prefs.ShelfViewMode, "grid")) return;
         _library.Prefs.ShelfViewMode = "grid";
         _library.SavePrefs();
         UpdateViewToggleButtons();
@@ -2263,6 +2341,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
     private void ListViewBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (!ShouldApplyViewModeChange(_library.Prefs.ShelfViewMode, "list")) return;
         _library.Prefs.ShelfViewMode = "list";
         _library.SavePrefs();
         UpdateViewToggleButtons();
@@ -2318,9 +2397,11 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
     private void CoverZoomSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         if (_suppressZoomEvent) return;
-        _library.Prefs.CoverWidth = Math.Round(e.NewValue);
+        double nextWidth = Math.Round(e.NewValue);
+        if (Math.Abs(_library.Prefs.CoverWidth - nextWidth) < 0.01) return;
+        _library.Prefs.CoverWidth = nextWidth;
         _library.SavePrefs();
-        if (IsBooksSection() && _library.Prefs.ShelfViewMode != "list")
+        if (IsBooksSection() && !string.Equals(_library.Prefs.ShelfViewMode, "list", StringComparison.OrdinalIgnoreCase))
             RenderCurrentSection();
     }
 

@@ -127,13 +127,8 @@ public static class QuickSearchDialog
 
         FrameworkElement MakeMiniBookBadge(BookSummary b)
         {
-            if (!string.IsNullOrEmpty(b.CoverPath) && System.IO.File.Exists(b.CoverPath))
+            if (BookVisuals.GetCachedCoverBitmap(b.CoverPath, 20) is { } bmp)
             {
-                var bmp = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
-                {
-                    DecodePixelWidth = 48,
-                    UriSource = new Uri(b.CoverPath),
-                };
                 return new Border
                 {
                     Width = 20,
