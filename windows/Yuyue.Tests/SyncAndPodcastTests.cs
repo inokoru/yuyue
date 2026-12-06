@@ -191,5 +191,9 @@ public sealed class SyncAndPodcastTests
         Assert.Equal("after pause", sents[2].TextOrig);
         Assert.Equal(0.0, sents[0].T0);
         Assert.Equal(4.0, sents[2].T0);
+        Assert.Equal(2, sents[0].Words.Length);
+        Assert.Equal(0u, sents[0].Words[0].StartU16);
+        Assert.Equal(5u, sents[0].Words[0].EndU16);
+        Assert.Equal(0.4, sents[0].Words[1].T0);
     }
 }

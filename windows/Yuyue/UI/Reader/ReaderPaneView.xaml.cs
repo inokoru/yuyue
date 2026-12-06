@@ -1425,6 +1425,10 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                 else _ = PrevPageOrSectionAsync();
                 return true;
             }
+            if (key == VirtualKey.H && TryHandleStepModeHighlightKey())
+            {
+                return true;
+            }
             if (key == VirtualKey.Space)
             {
                 HandleSpaceKey();

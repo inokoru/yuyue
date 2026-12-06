@@ -237,7 +237,7 @@ struct PodcastAddSheet: View {
             VStack(alignment: .leading, spacing: 10) {
                 hintRow(glyph: .allGrid, lead: String(localized: "搜节目名"), detail: String(localized: "直连公开播客目录找到 RSS，回车即可搜索并一键订阅。"))
                 hintRow(glyph: .link, lead: String(localized: "贴单集链接"), detail: String(localized: "支持小宇宙、Apple Podcasts、网页或音频直链，不强迫订阅整档节目。"))
-                hintRow(glyph: .waves, lead: String(localized: "导入 OPML / 音频"), detail: String(localized: "一键迁入现有订阅或本地 .mp3 / .m4a 讲座录音，零未读红点焦虑。"))
+                hintRow(glyph: .waves, lead: String(localized: "导入 OPML / 音频"), detail: String(localized: "一键迁入现有订阅或本地 .mp3 / .m4a 音频，支持自动关联同名字幕或本机生成逐字字幕。"))
             }
         }
         .padding(16)

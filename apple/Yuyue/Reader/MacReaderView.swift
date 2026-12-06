@@ -1418,7 +1418,11 @@ struct MacReaderView: View {
                 return true
             }
         }
-        if model.stepMode, model.player?.spot != nil {
+        if model.stepMode, let spot = model.player?.spot {
+            if event.charactersIgnoringModifiers?.lowercased() == "h" {
+                model.markHeard(spot)
+                return true
+            }
             switch event.keyCode {
             case 125:  // ↓ next sentence (jump and play immediately)
                 model.stepSentence(forward: true)
@@ -3235,9 +3239,10 @@ private struct SearchPanel: View {
 
 /// First-time Liquid Glass shortcut ribbon floating above the macOS reader capsule when Step Mode is enabled.
 /// Matches the capsule's native glass material and stays visible while trying shortcuts until explicitly closed.
-private struct MacStepGuideRibbon: View {
+struct MacStepGuideRibbon: View {
     let paper: YYPaper
     let tint: YYTint
+    var highlightLabel: String = String(localized: "划线")
     let dismiss: () -> Void
     @State private var hoverClose = false
 
@@ -3268,6 +3273,7 @@ private struct MacStepGuideRibbon: View {
                 keyPair(["←"], label: String(localized: "重播"))
                 keyPair(["→"], label: String(localized: "句末停"))
                 keyPair([String(localized: "空格")], label: String(localized: "播停"))
+                keyPair(["H"], label: highlightLabel)
 
                 Rectangle()
                     .fill(paper.line)
@@ -3361,7 +3367,7 @@ private struct MacStepGuideRibbon: View {
     }
 }
 
-private struct StepOrbGlass: ViewModifier {
+struct StepOrbGlass: ViewModifier {
     let paper: YYPaper
     let active: Bool
     let accent: Color

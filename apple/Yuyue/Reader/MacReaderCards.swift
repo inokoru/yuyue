@@ -980,7 +980,9 @@ struct ListenCard: View {
                         Key("←")
                         Text("重播").padding(.trailing, 3)
                         Key("→")
-                        Text("句末停")
+                        Text("句末停").padding(.trailing, 3)
+                        Key("H")
+                        Text("划线")
                     }
                     .font(.yy(size: 10.5))
                     .foregroundStyle(YYColor.t3)

@@ -995,6 +995,10 @@ public sealed partial class ReaderPaneView
             else _ = PrevPageOrSectionAsync();
             return;
         }
+        if (!ctrl && !alt && !shift && (k == "h" || k == "H"))
+        {
+            if (TryHandleStepModeHighlightKey()) return;
+        }
         if (alt && !ctrl && k == "ArrowLeft") { NavigateHistory(isBack: true); return; }
         if (alt && !ctrl && k == "ArrowRight") { NavigateHistory(isBack: false); return; }
         if (ctrl && !alt && shift && (k == "t" || k == "T")) { _ownerWindow.ReopenLastClosedTab(); return; }

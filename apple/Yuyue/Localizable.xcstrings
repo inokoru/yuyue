@@ -86656,6 +86656,1144 @@
           }
         }
       }
+    },
+    "✓ 单句循环复读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ Loop Sentence"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ 單句循環復讀"
+          }
+        }
+      }
+    },
+    "✓ 连续播放（逐字高亮）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ Continuous (Word Highlight)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ 連續播放（逐字高亮）"
+          }
+        }
+      }
+    },
+    "✓ 逐句停顿跟读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ Pause After Line"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ 逐句停頓跟讀"
+          }
+        }
+      }
+    },
+    "一键迁入现有订阅或本地 .mp3 / .m4a 音频，支持自动关联同名字幕或本机生成逐字字幕。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import subscriptions or local .mp3 / .m4a audio with auto-matched sidecar subtitles or on-device transcription."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一鍵遷入現有訂閱或本地 .mp3 / .m4a 音頻，支持自動關聯同名字幕或本機生成逐字字幕。"
+          }
+        }
+      }
+    },
+    "单句循环复读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loop Sentence"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "單句循環復讀"
+          }
+        }
+      }
+    },
+    "单句循环跟读中 · 点任意词即可跳播" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Looping sentence · Tap any word to seek"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "單句循環跟讀中 · 點任意詞即可跳播"
+          }
+        }
+      }
+    },
+    "原声播放中 · 字幕尚未就绪" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Playing original audio · Subtitles not ready yet"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原聲播放中 · 字幕尚未就緒"
+          }
+        }
+      }
+    },
+    "取消本机生成字幕" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel On-Device Subtitles"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消本機生成字幕"
+          }
+        }
+      }
+    },
+    "可导入外部字幕（SRT / VTT / LRC / JSON），或用本机离线生成逐字字幕并逐字逐行跟读。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import external subtitles (SRT / VTT / LRC / JSON) or generate word-level subtitles offline on this device for follow-along reading."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可匯入外部字幕（SRT / VTT / LRC / JSON），或用本機離線生成逐字字幕並逐字逐行跟讀。"
+          }
+        }
+      }
+    },
+    "字幕" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subtitles"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "字幕"
+          }
+        }
+      }
+    },
+    "字幕导入失败：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed to import subtitles: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "字幕匯入失敗：%@"
+          }
+        }
+      }
+    },
+    "字幕生成中…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Generating…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "字幕生成中…"
+          }
+        }
+      }
+    },
+    "导入字幕" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import Subtitles"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯入字幕"
+          }
+        }
+      }
+    },
+    "导入字幕文件（SRT / VTT / LRC / JSON）…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import Subtitle File (SRT / VTT / LRC / JSON)…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯入字幕文件（SRT / VTT / LRC / JSON）…"
+          }
+        }
+      }
+    },
+    "导入或本机生成字幕" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import or generate subtitles on device"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯入或本機生成字幕"
+          }
+        }
+      }
+    },
+    "已关闭单句循环" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sentence loop off"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已關閉單句循環"
+          }
+        }
+      }
+    },
+    "已切回连续跟读播放" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switched back to continuous follow-along"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已切回連續跟讀播放"
+          }
+        }
+      }
+    },
+    "已取消生成字幕" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subtitle generation cancelled"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取消生成字幕"
+          }
+        }
+      }
+    },
+    "已导入字幕（共 %lld 句），支持逐字逐行跟读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imported subtitles (%lld lines) with word-by-word follow-along"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已匯入字幕（共 %lld 句），支持逐字逐行跟讀"
+          }
+        }
+      }
+    },
+    "已开启单句循环" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sentence loop on"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已開啟單句循環"
+          }
+        }
+      }
+    },
+    "已开启单句循环（按 R 关闭）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sentence loop on (press R to stop)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已開啟單句循環（按 R 關閉）"
+          }
+        }
+      }
+    },
+    "已开启逐句停顿跟读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause-after-line shadowing on"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已開啟逐句停頓跟讀"
+          }
+        }
+      }
+    },
+    "已开启逐句停顿跟读（每句播完自动暂停）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause-after-line on (pauses after each sentence)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已開啟逐句停頓跟讀（每句播完自動暫停）"
+          }
+        }
+      }
+    },
+    "已恢复连续播放" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuous playback restored"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已恢復連續播放"
+          }
+        }
+      }
+    },
+    "已生成逐字字幕（共 %lld 句）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Generated word-level subtitles (%lld lines)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已生成逐字字幕（共 %lld 句）"
+          }
+        }
+      }
+    },
+    "已自动关联同名字幕（共 %lld 句）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-attached matching subtitles (%lld lines)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已自動關聯同名字幕（共 %lld 句）"
+          }
+        }
+      }
+    },
+    "已载入节目字幕（共 %lld 句）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loaded episode subtitles (%lld lines)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已載入節目字幕（共 %lld 句）"
+          }
+        }
+      }
+    },
+    "拉取节目官方字幕" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fetch Official Episode Subtitles"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拉取節目官方字幕"
+          }
+        }
+      }
+    },
+    "播放倍速（含慢速跟读）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Playback speed (with slow shadowing rates)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放倍速（含慢速跟讀）"
+          }
+        }
+      }
+    },
+    "未能识别出有效语音，请检查语音识别权限或换一段清晰音频" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No clear speech recognized. Check speech recognition permission or try clearer audio."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未能識別出有效語音，請檢查語音識別權限或換一段清晰音頻"
+          }
+        }
+      }
+    },
+    "本句播完 · 跟读后按空格或点下一句继续" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Line finished · Repeat aloud, then press Space or Next"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本句播完 · 跟讀後按空格或點下一句繼續"
+          }
+        }
+      }
+    },
+    "本机生成字幕" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Generate Subtitles"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機生成字幕"
+          }
+        }
+      }
+    },
+    "本机生成字幕失败：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On-device subtitle generation failed: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機生成字幕失敗：%@"
+          }
+        }
+      }
+    },
+    "本机生成逐字字幕" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Generate Word-Level Subtitles"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機生成逐字字幕"
+          }
+        }
+      }
+    },
+    "正在准备音频…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparing audio…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在準備音頻…"
+          }
+        }
+      }
+    },
+    "正在拉取节目官方字幕…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fetching official episode subtitles…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在拉取節目官方字幕…"
+          }
+        }
+      }
+    },
+    "正在本机识别逐字字幕 · %lld%%…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transcribing word-level subtitles · %lld%%…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在本機識別逐字字幕 · %lld%%…"
+          }
+        }
+      }
+    },
+    "正在本机识别逐字字幕…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transcribing word-level subtitles…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在本機識別逐字字幕…"
+          }
+        }
+      }
+    },
+    "正在缓存单集音频以便本机识别…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caching episode audio for on-device transcription…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在快取單集音頻以便本機識別…"
+          }
+        }
+      }
+    },
+    "点任意词精准跳播，支持逐字逐行跟读与单句循环" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap any word to seek precisely · Follow along word by word or loop a line"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點任意詞精準跳播，支持逐字逐行跟讀與單句循環"
+          }
+        }
+      }
+    },
+    "点任意词跳播跟读，点虚线词查词收进生词本" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap any word to seek · Tap dotted words to look up and save"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點任意詞跳播跟讀，點虛線詞查詞收進生詞本"
+          }
+        }
+      }
+    },
+    "跟读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shadow"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟讀"
+          }
+        }
+      }
+    },
+    "这期节目没有可用的音频文件或直链" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This episode has no available audio file or stream URL"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這期節目沒有可用的音頻文件或直鏈"
+          }
+        }
+      }
+    },
+    "连续播放（逐字高亮）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuous (Word Highlight)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連續播放（逐字高亮）"
+          }
+        }
+      }
+    },
+    "退出跟读模式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exit Shadowing"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "退出跟讀模式"
+          }
+        }
+      }
+    },
+    "逐句停顿" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause / Line"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "逐句停頓"
+          }
+        }
+      }
+    },
+    "逐句停顿跟读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause After Line"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "逐句停頓跟讀"
+          }
+        }
+      }
+    },
+    "逐句停顿跟读 · 每句播完自动暂停" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause after line · Stops at each line end"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "逐句停頓跟讀 · 每句播完自動暫停"
+          }
+        }
+      }
+    },
+    "重听" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replay"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重聽"
+          }
+        }
+      }
+    },
+    "重听本句" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replay Sentence"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重聽本句"
+          }
+        }
+      }
+    },
+    "重新用本机生成逐字字幕" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regenerate Subtitles On Device"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新用本機生成逐字字幕"
+          }
+        }
+      }
+    },
+    "音频缓存失败（HTTP %lld）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed to cache audio (HTTP %lld)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音頻快取失敗（HTTP %lld）"
+          }
+        }
+      }
+    },
+    "关闭单句循环" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn Off Single-Sentence Loop"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉單句循環"
+          }
+        }
+      }
+    },
+    "已切回连续朗读" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switched to continuous reading"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已切回連續朗讀"
+          }
+        }
+      }
+    },
+    "已开启逐句模式 · 每句读完自动停下" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Step mode on · pauses after each sentence"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已開啟逐句模式 · 每句讀完自動停下"
+          }
+        }
+      }
+    },
+    "连续朗读" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuous Reading"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連續朗讀"
+          }
+        }
+      }
+    },
+    "逐句" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Step"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "逐句"
+          }
+        }
+      }
+    },
+    "逐句模式 · 每句停下" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Step Mode · Pause per Sentence"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "逐句模式 · 每句停下"
+          }
+        }
+      }
+    },
+    "盲听 · 隐藏正文，悬停或轻点句子可偷看" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blind listen · hides transcript; hover or tap a line to peek"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "盲聽 · 隱藏正文，懸停或輕點句子可偷看"
+          }
+        }
+      }
+    },
+    "盲听中" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blind On"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "盲聽中"
+          }
+        }
+      }
+    },
+    "逐句模式、单句循环与朗读高亮" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Step mode, single-sentence loop, and reading highlight"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "逐句模式、單句循環與朗讀高亮"
+          }
+        }
+      }
+    },
+    "逐句模式下按 H，即可截取当前句子的原声片段永久留存，整集音频清理后也不丢失。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Press H in step mode to clip and keep the current sentence's original audio permanently, even if the full episode audio is cleared."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "逐句模式下按 H，即可截取當前句子的原聲片段永久留存，整集音頻清理後也不丟失。"
+          }
+        }
+      }
+    },
+    "已隐藏正文" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transcript hidden"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已隱藏正文"
+          }
+        }
+      }
+    },
+    "循环" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loop"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "循環"
+          }
+        }
+      }
+    },
+    "循环播放当前句，适合精听跟读" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loop the current sentence for intensive shadow reading"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "循環播放當前句，適合精聽跟讀"
+          }
+        }
+      }
+    },
+    "播客：速度、朗读高亮、逐句模式、盲听" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podcast: speed, reading highlight, step mode, blind listen"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播客：速度、朗讀高亮、逐句模式、盲聽"
+          }
+        }
+      }
+    },
+    "本集约剩 %lld 分钟" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "About %lld min left in episode"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本集約剩 %lld 分鐘"
+          }
+        }
+      }
+    },
+    "重复本句" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repeat line"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重複本句"
+          }
+        }
+      }
+    },
+    "隐藏正文" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide text"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隱藏正文"
+          }
+        }
+      }
+    },
+    "隐藏正文，悬停或轻点句子可偷看" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide transcript; hover or tap a line to peek"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隱藏正文，懸停或輕點句子可偷看"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

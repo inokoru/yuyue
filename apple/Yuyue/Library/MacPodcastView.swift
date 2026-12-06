@@ -60,12 +60,10 @@ struct MacPodcastView: View {
     @State private var drawerTab: PodcastDrawerTab = .clips
     @State private var hasNewClipDot = false
 
-    // Hover & toast feedback
+    // Hover feedback
     @State private var hoveredIssueID: String?
     @State private var hoveredStarterKind: StudioKind?
     @State private var hoveredDrawerTrigger: PodcastDrawerTab?
-    @State private var transientToast: String?
-    @State private var toastTask: Task<Void, Never>?
 
     private var hub: PodcastHub { library.podcastHub }
 
@@ -187,7 +185,7 @@ struct MacPodcastView: View {
             }
         }
         .onKeyPress("h") {
-            guard !searchFocused, openedIssueID == nil else { return .ignored }
+            guard !searchFocused, openedIssueID == nil, hub.stepMode else { return .ignored }
             clipCurrentMoment()
             return .handled
         }
@@ -208,9 +206,6 @@ struct MacPodcastView: View {
                 return .handled
             }
             return .ignored
-        }
-        .onDisappear {
-            toastTask?.cancel()
         }
     }
 
@@ -305,30 +300,11 @@ struct MacPodcastView: View {
                     .padding(14)
                     .transition(YYMotion.reduce ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                 }
-
-                // Subtle floating bottom confirmation toast
-                if let transientToast {
-                    VStack {
-                        Spacer()
-                        Text(transientToast)
-                            .font(.yy(size: 12.5, weight: .medium))
-                            .foregroundStyle(YYColor.card)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
-                            .background(YYColor.t1, in: Capsule())
-                            .shadow(color: Color.black.opacity(0.16), radius: 12, y: 4)
-                            .padding(.bottom, 22)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .allowsHitTesting(false)
-                    .transition(YYMotion.reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-                }
             }
         }
         .background(YYColor.bg)
         .ignoresSafeArea(.container, edges: .top)
         .animation(YYMotion.standard, value: drawerOpen)
-        .animation(YYMotion.quick, value: transientToast)
     }
 
     // MARK: - Top Bar (Recessed Matte Bookplate Tray + Single Clean Add Button)
@@ -1564,7 +1540,7 @@ struct MacPodcastView: View {
                     onSkipForward: { hub.skip(by: 15) },
                     onCycleRate: {
                         hub.cycleRate()
-                        showToast(String(localized: "倍速 \(String(format: "%.1f×", hub.rate))"))
+                        showToast(String(localized: "倍速 \(PodcastHub.formatRate(hub.rate))"))
                     },
                     onSelectTrack: { newTrack in
                         hub.setTrack(newTrack, for: issue)
@@ -1686,7 +1662,7 @@ struct MacPodcastView: View {
                     onSkipForward: { showToast(String(localized: "先酿一期或订阅节目即可收听")) },
                     onCycleRate: {
                         hub.cycleRate()
-                        showToast(String(localized: "默认倍速 \(String(format: "%.1f×", hub.rate))"))
+                        showToast(String(localized: "默认倍速 \(PodcastHub.formatRate(hub.rate))"))
                     },
                     onSelectTrack: { newTrack in
                         preferredTrack = newTrack
@@ -1727,7 +1703,7 @@ struct MacPodcastView: View {
             .padding(.horizontal, 2)
 
             compactTextControl("+15s", action: onSkipForward)
-            compactTextControl(String(format: "%.1f×", hub.rate), action: onCycleRate)
+            compactTextControl(PodcastHub.formatRate(hub.rate), action: onCycleRate)
         }
         .fixedSize(horizontal: true, vertical: false)
 
@@ -1966,15 +1942,8 @@ struct MacPodcastView: View {
         }
     }
 
-    private func showToast(_ text: String) {
-        toastTask?.cancel()
-        transientToast = text
-        toastTask = Task {
-            try? await Task.sleep(for: .seconds(2.2))
-            if !Task.isCancelled {
-                transientToast = nil
-            }
-        }
+    private func showToast(_ text: String, icon: String = "checkmark") {
+        library.note(icon: icon, text, "")
     }
 }
 

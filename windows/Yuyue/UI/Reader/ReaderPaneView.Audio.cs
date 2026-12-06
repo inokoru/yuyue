@@ -54,6 +54,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         _audio.SleepStateChanged += OnAudioSleepStateChanged;
         _audio.SleepStopped += OnAudioSleepStopped;
         _audio.PairedSentenceActive += OnAudioPairedSentenceActive;
+        _audio.MarkHeardRequested += OnAudioMarkHeardRequested;
         _audio.VolumeChanged += OnAudioVolumeChanged;
         BuildRateFlyout();
         BuildVolumeFlyout();
@@ -1657,6 +1658,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         AddKeyPair(["←"], L10n.T("重播"));
         AddKeyPair(["→"], L10n.T("句末停"));
         AddKeyPair([L10n.T("空格")], L10n.T("播停"));
+        AddKeyPair(["H"], L10n.T("划线"));
 
         keysRow.Children.Add(new Border
         {
@@ -1725,6 +1727,61 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         }
     }
 
+    private bool TryHandleStepModeHighlightKey()
+    {
+        if (!IsStepModeArrowActive()) return false;
+        int target = _speakingSentence >= 0 ? _speakingSentence : _audio.CurrentSentence;
+        if (target < 0 || target >= _currentSentences.Count) return false;
+        MarkHeardSentence(target);
+        return true;
+    }
+
+    private void OnAudioMarkHeardRequested(int sentenceIdx)
+    {
+        if (_disposed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_disposed) MarkHeardSentence(sentenceIdx);
+        });
+    }
+
+    private void MarkHeardSentence(int sentenceIdx)
+    {
+        if (sentenceIdx < 0 || sentenceIdx >= _currentSentences.Count) return;
+        string raw = _currentSentences[sentenceIdx];
+        string trimmed = raw.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return;
+        int startOff = raw.IndexOf(trimmed, StringComparison.Ordinal);
+        if (startOff < 0) startOff = 0;
+        int endOff = startOff + trimmed.Length;
+        try
+        {
+            var known = _library.GetMarks(_bookId).Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
+            var made = _library.Core.MarkHeard(
+                _bookId,
+                _currentSection,
+                new TextPoint((uint)sentenceIdx, (uint)startOff),
+                new TextPoint((uint)sentenceIdx, (uint)endOff),
+                trimmed,
+                PreferredHighlightStyle());
+            bool isNew = !known.Contains(made.Id);
+            _ = RefreshSectionOverlaysAsync();
+            if (_rightPaneOpen) RenderRightPane();
+            ShowReaderAlert(
+                isNew ? L10n.T("划下了刚听到的这句") : L10n.T("这句已经划过了"),
+                isNew ? L10n.T("撤销") : null,
+                isNew
+                    ? () =>
+                    {
+                        try { _library.DeleteMark(_bookId, made.Id); } catch { }
+                        _ = RefreshSectionOverlaysAsync();
+                        if (_rightPaneOpen) RenderRightPane();
+                    }
+                    : null);
+        }
+        catch { }
+    }
+
     private void TtsRate_Click(object sender, RoutedEventArgs e)
     {
         double[] rates = [0.8, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
@@ -1790,6 +1847,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 _audio.SleepStateChanged -= OnAudioSleepStateChanged;
                 _audio.SleepStopped -= OnAudioSleepStopped;
                 _audio.PairedSentenceActive -= OnAudioPairedSentenceActive;
+                _audio.MarkHeardRequested -= OnAudioMarkHeardRequested;
                 _audio.Pause();
                 _audio.Dispose();
             }

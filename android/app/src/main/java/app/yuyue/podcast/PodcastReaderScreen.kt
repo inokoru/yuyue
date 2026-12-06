@@ -1,6 +1,7 @@
 package app.yuyue.podcast
 
 import android.Manifest
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,6 +13,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +40,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -58,20 +61,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
@@ -79,23 +91,45 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.yuyue.design.Icons
+import app.yuyue.design.Prefs
 import app.yuyue.design.SyncDialogSystemBars
 import app.yuyue.design.YY
 import app.yuyue.design.YYMotion
+import app.yuyue.design.YYSheetDragHandle
+import app.yuyue.design.YYSlider
 import app.yuyue.design.pressable
 import app.yuyue.library.Library
+import app.yuyue.reader.ColorSwatchStrip
 import app.yuyue.reader.Dictionary
+import app.yuyue.reader.READ_HIGHLIGHT_STYLES
+import app.yuyue.reader.ReadHighlightPreviewCard
+import app.yuyue.reader.ReadHighlightStyleRow
+import app.yuyue.reader.StepModeCapsule
 import app.yuyue.reader.WordDefinition
+import app.yuyue.reader.detail
+import app.yuyue.reader.readHighlightPreviewColors
+import app.yuyue.reader.swatchLabel
+import app.yuyue.reader.title
+import app.yuyue.reader.tokens
 import app.yuyue.t
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.yuyue_core.MagazineSentence
+import uniffi.yuyue_core.Paper
 import uniffi.yuyue_core.PodcastEdition
 import uniffi.yuyue_core.PodcastInterrupt
 import uniffi.yuyue_core.PodcastIssue
 import uniffi.yuyue_core.PodcastTrack
 import uniffi.yuyue_core.Position
+import uniffi.yuyue_core.ReadHighlightStyle
+import uniffi.yuyue_core.ReaderSettings
+import uniffi.yuyue_core.StepControlInput
+import uniffi.yuyue_core.SubtitleWord
+import uniffi.yuyue_core.colorPalette
+import uniffi.yuyue_core.estimateSubtitleWords
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 private sealed interface TranscriptBlock {
@@ -157,16 +191,46 @@ fun PodcastReaderScreen(
     var latestInterruptReply by remember { mutableStateOf<PodcastInterrupt?>(null) }
 
     var vocabCard by remember { mutableStateOf<ActiveVocabCard?>(null) }
-    var toastText by remember { mutableStateOf<String?>(null) }
+    var subtitleMenuOpen by remember { mutableStateOf(false) }
+    var listenSheetOpen by remember { mutableStateOf(false) }
 
-    fun showToast(msg: String) {
-        toastText = msg
+    // Unified Reader highlight style + color synced with global ReaderSettings
+    var readerSettings by remember { mutableStateOf(runCatching { library.core.readerSettings() }.getOrNull()) }
+    val readHighlightStyle = readerSettings?.readHighlight ?: ReadHighlightStyle.TEXT
+    val readHighlightColor = readerSettings?.readHighlightColor
+
+    fun updateReadHighlight(edit: (ReaderSettings) -> ReaderSettings) {
+        val cur = readerSettings ?: runCatching { library.core.readerSettings() }.getOrNull() ?: return
+        val next = edit(cur)
+        if (next == cur) return
+        readerSettings = next
+        runCatching { library.core.setReaderSettings(next) }
     }
 
-    LaunchedEffect(toastText) {
-        val current = toastText ?: return@LaunchedEffect
-        delay(2200)
-        if (toastText == current) toastText = null
+    // Shared edge-docked StepModeCapsule preferences (identical to Book Reader)
+    var stepGuideSeen by remember { mutableStateOf(Prefs.bool("listen.stepGuideSeen", false)) }
+    var stepCapsuleX by remember { mutableFloatStateOf(Prefs.float("listen.stepCapsuleX", 1f)) }
+    val paper = (if (YY.dark) Paper.KAMI_NIGHT else Paper.KAMI).tokens
+
+    fun showToast(msg: String) {
+        library.note(Library.Toast.Icon.Check, msg, "")
+    }
+
+    LaunchedEffect(issueID) {
+        hub.fetchRemoteTranscriptIfNeeded(issue)
+    }
+
+    val subtitleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val count = hub.importSubtitle(issue.id, uri)
+                if (count > 0) {
+                    showToast(t("已导入字幕（共 %lld 句），支持逐字逐行跟读", count))
+                } else if (hub.lastNotice != null) {
+                    showToast(hub.lastNotice!!)
+                }
+            }
+        }
     }
 
     DisposableEffect(issueID) {
@@ -316,34 +380,64 @@ fun PodcastReaderScreen(
                         }
                     }
 
-                    PodcastPaperPill(
-                        title = if (listenOnly) t("退出盲听") else t("盲听"),
-                        accent = listenOnly,
-                        height = 26.dp,
-                        horizontalPadding = 10.dp,
-                    ) {
-                        listenOnly = !listenOnly
-                        peekedSentenceID = null
-                        showToast(if (listenOnly) t("已开启盲听 · 轻点任意句子可偷看") else t("已退出盲听"))
-                    }
-
-                    PodcastPaperPill(
-                        title = if (clipFlash) t("已记原声") else t("原声划线"),
-                        icon = if (clipFlash) Icons.bookmark else Icons.bookmarkOutline,
-                        accent = true,
-                        height = 26.dp,
-                        horizontalPadding = 10.dp,
-                    ) {
-                        scope.launch {
-                            if (!isActiveIssue) {
-                                hub.start(issue, from = issue.positionSec)
-                                hub.pause()
+                    // Subtitle menu (import .srt/.vtt/.lrc/.json or on-device transcribe)
+                    Box {
+                        val subBusy = hub.isTranscribingIssueID == issue.id || hub.fetchingTranscriptIssueID == issue.id
+                        val hasAudio = !issue.localAudioPath.isNullOrBlank() || !issue.audioUrl.isNullOrBlank()
+                        PodcastPaperPill(
+                            title = if (subBusy) t("字幕中…") else t("字幕"),
+                            accent = subBusy,
+                            height = 26.dp,
+                            horizontalPadding = 9.dp,
+                        ) { subtitleMenuOpen = true }
+                        DropdownMenu(subtitleMenuOpen, { subtitleMenuOpen = false }, containerColor = YY.c.card, shape = RoundedCornerShape(14.dp)) {
+                            DropdownMenuItem(
+                                text = { Text(t("导入字幕文件（SRT / VTT / LRC / JSON）"), color = YY.c.t1, fontSize = 13.sp) },
+                                onClick = {
+                                    subtitleMenuOpen = false
+                                    subtitleLauncher.launch(arrayOf("*/*"))
+                                },
+                            )
+                            if (hasAudio) {
+                                if (hub.isTranscribingIssueID == issue.id) {
+                                    DropdownMenuItem(
+                                        text = { Text(t("取消本机生成字幕"), color = YY.c.danger, fontSize = 13.sp) },
+                                        onClick = {
+                                            subtitleMenuOpen = false
+                                            hub.cancelTranscription()
+                                            showToast(t("已取消生成字幕"))
+                                        },
+                                    )
+                                } else {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (shownSentences.isEmpty()) t("本机生成逐字字幕") else t("重新本机生成逐字字幕"),
+                                                color = YY.c.t1,
+                                                fontSize = 13.sp,
+                                            )
+                                        },
+                                        onClick = {
+                                            subtitleMenuOpen = false
+                                            scope.launch {
+                                                hub.transcribeOnDevice(issue.id)
+                                                hub.lastNotice?.let(::showToast)
+                                            }
+                                        },
+                                    )
+                                }
                             }
-                            if (hub.markCurrentMoment() != null) {
-                                clipFlash = true
-                                showToast(t("已记下原声书摘"))
-                                delay(1400)
-                                clipFlash = false
+                            if (!issue.transcriptUrl.isNullOrBlank()) {
+                                DropdownMenuItem(
+                                    text = { Text(t("拉取节目官方字幕"), color = YY.c.t1, fontSize = 13.sp) },
+                                    onClick = {
+                                        subtitleMenuOpen = false
+                                        scope.launch {
+                                            hub.fetchRemoteTranscript(issue.id, issue.transcriptUrl!!, issue.transcriptMime ?: issue.transcriptUrl!!)
+                                            hub.lastNotice?.let(::showToast)
+                                        }
+                                    },
+                                )
                             }
                         }
                     }
@@ -360,54 +454,58 @@ fun PodcastReaderScreen(
 
                 HorizontalDivider(color = YY.c.line, thickness = 0.5.dp)
 
-                // Track / Fidelity Sub-Bar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(YY.c.card)
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (supportsTrack) {
-                        PodcastTrackSegmentedControl(track, issue.language) { newTrack ->
-                            track = newTrack
-                            vocabCard = null
-                            hub.setViewMode(issue.id, edition, newTrack)
-                            hub.issue(issue.id)?.let { hub.setTrack(newTrack, it) }
-                            showToast(t("同句无缝切换：%@", PodcastFormat.trackLabel(newTrack, issue.language)))
+                // Track / Fidelity Sub-Bar (shown only for bilingual track switch, studio badge, or missing transcript)
+                if (supportsTrack || shownSentences.isEmpty() || issue.studioKind != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(YY.c.card)
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (supportsTrack) {
+                            PodcastTrackSegmentedControl(track, issue.language) { newTrack ->
+                                track = newTrack
+                                vocabCard = null
+                                hub.setViewMode(issue.id, edition, newTrack)
+                                hub.issue(issue.id)?.let { hub.setTrack(newTrack, it) }
+                                showToast(t("同句无缝切换：%@", PodcastFormat.trackLabel(newTrack, issue.language)))
+                            }
+                            Spacer(Modifier.weight(1f))
+                        } else {
+                            val accentNote = when {
+                                issue.studioKind != null -> "${issue.studioKind!!.title} · ${t("防剧透锁")}"
+                                else -> t("原声播放中")
+                            }
+                            Text(accentNote, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = tint.accent)
+                            Spacer(Modifier.weight(1f))
                         }
-                        Spacer(Modifier.weight(1f))
-                        Text(t("同句无缝切轨"), fontSize = 11.sp, color = YY.c.t3)
-                    } else {
-                        val accentNote = when {
-                            issue.studioKind != null -> "${issue.studioKind!!.title} · ${t("防剧透锁")}"
-                            shownSentences.isEmpty() -> t("原声播放中")
-                            else -> t("原声 · 逐字稿对齐")
-                        }
-                        Text(accentNote, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = tint.accent)
-                        Spacer(Modifier.weight(1f))
-                        if (shownSentences.isEmpty() && !issue.localAudioPath.isNullOrBlank()) {
+
+                        if (shownSentences.isEmpty() && (!issue.localAudioPath.isNullOrBlank() || !issue.audioUrl.isNullOrBlank())) {
                             val transcribing = hub.isTranscribingIssueID == issue.id
                             PodcastPaperPill(
-                                title = if (transcribing) t("转写中…") else t("本机转文字"),
+                                title = if (transcribing) t("生成中…") else t("本机生成字幕"),
                                 icon = Icons.waveform,
                                 accent = true,
                                 enabled = !transcribing,
                                 height = 24.dp,
                                 horizontalPadding = 9.dp,
                             ) {
-                                scope.launch { hub.transcribeOnDevice(issue.id) }
+                                scope.launch {
+                                    hub.transcribeOnDevice(issue.id)
+                                    hub.lastNotice?.let(::showToast)
+                                }
                             }
-                        } else {
+                        } else if (shownSentences.isEmpty()) {
                             Text(
-                                if (issue.studioKind != null) t("防剧透锁生效") else t("点任意句子即刻跳播"),
+                                if (issue.studioKind != null) t("防剧透锁生效") else t("可导入字幕文件"),
                                 fontSize = 11.sp,
                                 color = YY.c.t3,
                             )
                         }
                     }
+                    HorizontalDivider(color = YY.c.line, thickness = 0.5.dp)
                 }
-                HorizontalDivider(color = YY.c.line, thickness = 0.5.dp)
             }
 
             // 2. Editorial Magazine Sheet (`LazyColumn`)
@@ -477,8 +575,38 @@ fun PodcastReaderScreen(
                             modifier = Modifier.padding(top = 16.dp, bottom = 14.dp),
                         )
 
+                        if (hub.isTranscribingIssueID == issue.id && shownSentences.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 12.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(tint.accentSoft)
+                                    .border(0.5.dp, tint.accent.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = tint.accent)
+                                Text(
+                                    hub.transcribeStatus ?: t("正在本机识别逐字字幕…"),
+                                    fontSize = 12.sp,
+                                    color = tint.accent,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                PodcastPaperPill(t("取消"), height = 24.dp, horizontalPadding = 9.dp) {
+                                    hub.cancelTranscription()
+                                }
+                            }
+                        }
+
                         if (shownSentences.isEmpty()) {
-                            L0ShownotesView(library, issue)
+                            L0ShownotesView(
+                                library = library,
+                                issue = issue,
+                                onImportSubtitle = { subtitleLauncher.launch(arrayOf("*/*")) },
+                                onNotice = ::showToast,
+                            )
                         }
                     }
                 }
@@ -528,13 +656,19 @@ fun PodcastReaderScreen(
                                 language = issue.language,
                                 showSpeaker = block.showSpeaker,
                                 isActive = isCurrent,
+                                isActiveIssue = isActiveIssue,
+                                fallbackTime = issue.positionSec,
+                                currentTimeProvider = { hub.currentTime },
                                 isBlurred = blurred,
+                                readHighlightStyle = readHighlightStyle,
+                                readHighlightColor = readHighlightColor,
+                                paper = paper,
                                 interrupts = turnInterrupts,
-                                onTapSentence = {
+                                onTapSentence = { atSec ->
                                     if (blurred) {
                                         peekedSentenceID = s.id
                                     } else {
-                                        hub.start(issue, from = s.t0)
+                                        hub.jumpToSentence(issue, s, atSec ?: s.t0)
                                     }
                                 },
                                 onOpenBook = { bookId, sec, sen ->
@@ -562,13 +696,54 @@ fun PodcastReaderScreen(
                 }
             }
 
-            // 3. Performance-Isolated Bottom Slim Player Dock
+            // 3. Performance-Isolated Bottom Slim Player Dock (opens Book-Reader-style PodcastListenSheet)
             PodcastReaderPlayerDock(
                 library = library,
                 issue = issue,
+                hasSentences = shownSentences.isNotEmpty(),
+                listenOnly = listenOnly,
+                onOpenListenSheet = { listenSheetOpen = true },
+                clipFlash = clipFlash,
+                onClipCurrentMoment = {
+                    scope.launch {
+                        if (!isActiveIssue) {
+                            hub.start(issue, from = issue.positionSec)
+                            hub.pause()
+                        }
+                        if (hub.markCurrentMoment() != null) {
+                            clipFlash = true
+                            showToast(t("已记下原声书摘"))
+                            delay(1400)
+                            clipFlash = false
+                        }
+                    }
+                },
                 onStartInterrupt = {
                     interrupting = true
                     hub.beginInterruptSession()
+                },
+            )
+        }
+
+        // Unified Book Reader StepModeCapsule (draggable Liquid Glass edge capsule for `逐句模式`)
+        if (!interrupting && shownSentences.isNotEmpty() && hub.stepMode) {
+            StepModeCapsule(
+                paper = paper,
+                playing = isActiveIssue && hub.isPlaying,
+                showsGuide = !stepGuideSeen,
+                xRatio = stepCapsuleX,
+                onDockSideChange = {
+                    stepCapsuleX = it
+                    Prefs.set("listen.stepCapsuleX", it)
+                },
+                onPrevious = { hub.handleStepControl(StepControlInput.PREVIOUS, issue) },
+                onPlayPause = { hub.handleStepControl(StepControlInput.PLAY_PAUSE, issue) },
+                onNext = { hub.handleStepControl(StepControlInput.NEXT, issue) },
+                onReplay = { hub.handleStepControl(StepControlInput.REPLAY_CURRENT, issue) },
+                onExpandChrome = { listenSheetOpen = true },
+                onDismissGuide = {
+                    stepGuideSeen = true
+                    Prefs.set("listen.stepGuideSeen", true)
                 },
             )
         }
@@ -635,26 +810,27 @@ fun PodcastReaderScreen(
             }
         }
 
-        // Floating Toast
-        AnimatedVisibility(
-            visible = toastText != null,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 96.dp),
-            enter = fadeIn(YYMotion.quick()),
-            exit = fadeOut(YYMotion.exit()),
-        ) {
-            toastText?.let { msg ->
-                Box(
-                    Modifier
-                        .clip(CircleShape)
-                        .background(YY.c.t1)
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Text(msg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = YY.c.card)
-                }
-            }
-        }
+    }
+
+    if (listenSheetOpen) {
+        PodcastListenSheet(
+            library = library,
+            issue = issue,
+            hasSentences = shownSentences.isNotEmpty(),
+            listenOnly = listenOnly,
+            readHighlightStyle = readHighlightStyle,
+            readHighlightColor = readHighlightColor,
+            paper = paper,
+            onUpdateHighlight = ::updateReadHighlight,
+            onToggleStepMode = { on ->
+                hub.setStepMode(on, issue.id)
+            },
+            onToggleListenOnly = {
+                listenOnly = !listenOnly
+                peekedSentenceID = null
+            },
+            onDismiss = { listenSheetOpen = false },
+        )
     }
 
     if (interrupting) {
@@ -715,44 +891,245 @@ fun PodcastReaderScreen(
 }
 
 @Composable
-private fun L0ShownotesView(library: Library, issue: PodcastIssue) {
+private fun L0ShownotesView(
+    library: Library,
+    issue: PodcastIssue,
+    onImportSubtitle: () -> Unit,
+    onNotice: (String) -> Unit,
+) {
     val hub = library.podcastHub
     val scope = rememberCoroutineScope()
     val body = issue.shownotes.ifBlank { issue.summary }
+    val hasAudio = !issue.localAudioPath.isNullOrBlank() || !issue.audioUrl.isNullOrBlank()
+    val busy = hub.isTranscribingIssueID == issue.id
+    val fetching = hub.fetchingTranscriptIssueID == issue.id
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (hub.lastNotice != null) {
+        if (busy || fetching) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = YY.tint.accent)
+                Text(
+                    if (busy) (hub.transcribeStatus ?: t("正在本机识别逐字字幕…")) else t("正在拉取节目官方字幕…"),
+                    fontSize = 12.sp,
+                    color = YY.tint.accent,
+                )
+            }
+        } else if (hub.lastNotice != null) {
             Text(hub.lastNotice!!, fontSize = 12.sp, color = YY.tint.accent)
         }
         PodcastStationeryCard(cornerRadius = 14.dp) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    if (!issue.localAudioPath.isNullOrBlank()) t("本机音频 · 可离线生成逐字稿")
-                    else t("节目单集导览"),
+                    t("原声播放中 · 字幕尚未就绪"),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = YY.c.t1,
                 )
                 Text(
-                    body.ifBlank { t("这期节目暂未附带公开逐字稿。你依然可以直接收听，随时点右上角「原声划线」或下方「插话」记下灵感。") },
+                    body.ifBlank { t("可导入外部字幕文件（SRT / VTT / LRC / JSON），或用 SenseVoice 本机离线生成逐字字幕并逐字逐行跟读。") },
                     fontFamily = YY.serif,
                     fontSize = 14.5.sp,
                     lineHeight = 23.sp,
                     color = YY.c.t2,
                 )
-                if (!issue.localAudioPath.isNullOrBlank()) {
-                    val busy = hub.isTranscribingIssueID == issue.id
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     PodcastPaperPill(
-                        title = if (busy) t("正在本机识别逐字稿…") else t("用 SenseVoice 本机转出逐字稿"),
-                        icon = Icons.waveform,
-                        accent = true,
-                        enabled = !busy,
+                        title = t("导入字幕"),
                         height = 28.dp,
-                    ) {
-                        scope.launch { hub.transcribeOnDevice(issue.id) }
+                        onClick = onImportSubtitle,
+                    )
+                    if (hasAudio) {
+                        if (busy) {
+                            PodcastPaperPill(
+                                title = t("取消"),
+                                height = 28.dp,
+                            ) {
+                                hub.cancelTranscription()
+                                onNotice(t("已取消生成字幕"))
+                            }
+                        } else {
+                            PodcastPaperPill(
+                                title = t("本机生成字幕"),
+                                icon = Icons.waveform,
+                                accent = true,
+                                height = 28.dp,
+                            ) {
+                                scope.launch {
+                                    hub.transcribeOnDevice(issue.id)
+                                    hub.lastNotice?.let(onNotice)
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+private fun resolveSubtitleWords(text: String, sentence: MagazineSentence): List<SubtitleWord> {
+    if (text == sentence.textOrig && sentence.words.isNotEmpty()) return sentence.words
+    if (sentence.t1 > sentence.t0 && text.isNotEmpty()) return estimateSubtitleWords(text, sentence.t0, sentence.t1)
+    return emptyList()
+}
+
+private fun activeWordIndexAt(words: List<SubtitleWord>, time: Double, sentenceT0: Double): Int? {
+    if (words.isEmpty()) return null
+    if (time < max(0.0, sentenceT0 - 0.05)) return -1
+    var chosen = 0
+    for (i in words.indices) {
+        if (time >= words[i].t0 - 0.02) chosen = i else break
+    }
+    val last = words.last()
+    if (time > last.t1 + 0.08) return words.size
+    return chosen
+}
+
+private fun wordSeekTimeForOffset(offset: Int, words: List<SubtitleWord>): Double? {
+    if (words.isEmpty()) return null
+    val exact = words.firstOrNull { offset >= it.startU16.toInt() && offset < it.endU16.toInt() }
+    if (exact != null) return exact.t0
+    return words.minByOrNull { abs(it.startU16.toInt() - offset) }?.t0
+}
+
+/**
+ * Isolated recomposition scope for 15Hz word-by-word highlighting inside ONLY the single active
+ * sentence row. Inactive rows never read `currentTimeProvider`.
+ */
+@Composable
+private fun FollowAlongSentenceText(
+    text: String,
+    words: List<SubtitleWord>,
+    sentenceT0: Double,
+    isActiveRow: Boolean,
+    isActiveIssue: Boolean,
+    fallbackTime: Double,
+    currentTimeProvider: () -> Double,
+    isBlurred: Boolean,
+    readHighlightStyle: ReadHighlightStyle,
+    readHighlightColor: String?,
+    paper: app.yuyue.design.YYPaper,
+    fontSizeSp: Float,
+    lineHeightSp: Float,
+    onTapAtTime: (Double?) -> Unit,
+) {
+    val textPrimary = YY.c.t1
+    val isDark = YY.dark
+    val (hlFg, hlBg) = remember(readHighlightColor, isDark, readHighlightStyle, paper) {
+        readHighlightPreviewColors(readHighlightColor, isDark, readHighlightStyle, paper)
+    }
+    val hasCustomColor = !readHighlightColor.isNullOrBlank()
+
+    val activeIdx = if (isActiveRow && !isBlurred) {
+        val live = if (isActiveIssue) currentTimeProvider() else fallbackTime
+        activeWordIndexAt(words, live, sentenceT0)
+    } else null
+
+    val spokenEnd = remember(text, words, activeIdx) {
+        if (activeIdx == null || words.isEmpty() || activeIdx < 0) 0
+        else if (activeIdx >= words.size) text.length
+        else words[activeIdx].endU16.toInt().coerceIn(0, text.length)
+    }
+
+    val annotated = remember(text, words, activeIdx, readHighlightStyle, hlFg, hlBg, hasCustomColor, textPrimary) {
+        if (activeIdx == null || words.isEmpty() || activeIdx < 0) {
+            null
+        } else {
+            val total = text.length
+            val doneAll = activeIdx >= words.size
+            val lo = if (doneAll) total else words[activeIdx].startU16.toInt().coerceIn(0, total)
+            val hi = if (doneAll) total else words[activeIdx].endU16.toInt().coerceIn(lo, total)
+
+            buildAnnotatedString {
+                append(text)
+                addStyle(SpanStyle(color = textPrimary), 0, total)
+                when (readHighlightStyle) {
+                    ReadHighlightStyle.TEXT -> {
+                        if (hi > 0) addStyle(SpanStyle(color = hlFg), 0, hi)
+                    }
+                    ReadHighlightStyle.FILL -> {
+                        if (hi > 0) addStyle(SpanStyle(color = textPrimary, background = hlBg), 0, hi)
+                    }
+                    ReadHighlightStyle.SWEEP -> {
+                        val trailBg = hlBg.copy(alpha = hlBg.alpha * 0.62f)
+                        if (lo > 0) addStyle(SpanStyle(color = textPrimary, background = trailBg), 0, lo)
+                        if (hi > lo) addStyle(SpanStyle(color = textPrimary, background = hlBg), lo, hi)
+                    }
+                    ReadHighlightStyle.FOCUS -> {
+                        val focusBg = hlBg.copy(alpha = hlBg.alpha * 0.72f)
+                        val focusFg = if (hasCustomColor) hlFg else textPrimary
+                        if (hi > 0) addStyle(SpanStyle(color = focusFg, background = focusBg, fontWeight = FontWeight.Medium), 0, hi)
+                    }
+                    ReadHighlightStyle.LINE -> {
+                        // Spoken ink underline is rendered smoothly via `drawBehind` below.
+                    }
+                }
+            }
+        }
+    }
+
+    var layoutResult by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
+    val latestOnTap by rememberUpdatedState(onTapAtTime)
+    val tapMod = Modifier
+        .drawBehind {
+            if (readHighlightStyle != ReadHighlightStyle.LINE || spokenEnd <= 0 || text.isEmpty()) return@drawBehind
+            val layout = layoutResult ?: return@drawBehind
+            val clampedEnd = spokenEnd.coerceAtMost(text.length)
+            val endCharIdx = (clampedEnd - 1).coerceIn(0, text.length - 1)
+            val startLine = layout.getLineForOffset(0)
+            val endLine = layout.getLineForOffset(endCharIdx)
+            val strokePx = 2.dp.toPx()
+            for (line in startLine..endLine) {
+                val lineStart = layout.getLineStart(line)
+                val lineEndExclusive = layout.getLineEnd(line, visibleEnd = true)
+                val segStart = max(0, lineStart)
+                val segEnd = min(clampedEnd, lineEndExclusive)
+                if (segEnd <= segStart || segStart >= text.length) continue
+                val left = layout.getBoundingBox(segStart).left
+                val right = layout.getBoundingBox((segEnd - 1).coerceIn(segStart, text.length - 1)).right
+                val y = layout.getLineBottom(line) - strokePx * 0.5f
+                if (right > left) {
+                    drawLine(
+                        color = hlFg,
+                        start = Offset(left, y),
+                        end = Offset(right, y),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+        }
+        .pointerInput(text, words) {
+            detectTapGestures { pos ->
+                val targetTime = layoutResult?.let { layout ->
+                    val charIdx = layout.getOffsetForPosition(pos)
+                    wordSeekTimeForOffset(charIdx, words)
+                }
+                latestOnTap(targetTime)
+            }
+        }
+
+    if (annotated != null) {
+        Text(
+            text = annotated,
+            fontFamily = YY.serif,
+            fontSize = fontSizeSp.sp,
+            lineHeight = lineHeightSp.sp,
+            onTextLayout = { layoutResult = it },
+            modifier = tapMod,
+        )
+    } else {
+        Text(
+            text = text,
+            fontFamily = YY.serif,
+            fontSize = fontSizeSp.sp,
+            lineHeight = lineHeightSp.sp,
+            color = YY.c.t1,
+            onTextLayout = { layoutResult = it },
+            modifier = tapMod,
+        )
     }
 }
 
@@ -764,9 +1141,15 @@ private fun TranscriptTurnItem(
     language: String,
     showSpeaker: Boolean,
     isActive: Boolean,
+    isActiveIssue: Boolean,
+    fallbackTime: Double,
+    currentTimeProvider: () -> Double,
     isBlurred: Boolean,
+    readHighlightStyle: ReadHighlightStyle,
+    readHighlightColor: String?,
+    paper: app.yuyue.design.YYPaper,
     interrupts: List<PodcastInterrupt>,
-    onTapSentence: () -> Unit,
+    onTapSentence: (Double?) -> Unit,
     onOpenBook: (String, UInt?, UInt?) -> Unit,
     onLookupWord: (String) -> Unit,
 ) {
@@ -784,13 +1167,21 @@ private fun TranscriptTurnItem(
             .toList()
     }
 
+    val mainText = when (track) {
+        PodcastTrack.DUB -> sentence.textTrans?.takeIf { it.isNotBlank() } ?: sentence.textOrig
+        PodcastTrack.ORIGINAL, PodcastTrack.COACH -> sentence.textOrig
+    }
+    val words = remember(sentence.id, mainText, sentence.words, sentence.t0, sentence.t1) {
+        resolveSubtitleWords(mainText, sentence)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 650.dp)
             .clip(RoundedCornerShape(11.dp))
             .background(bg)
-            .clickable(onClick = onTapSentence)
+            .clickable { onTapSentence(null) }
             .padding(horizontal = 10.dp, vertical = 9.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
@@ -813,51 +1204,44 @@ private fun TranscriptTurnItem(
                     )
                 }
 
-                val blurMod = if (isBlurred) Modifier.blur(7.dp).alpha(0.35f) else Modifier
+                val blurMod = when {
+                    isBlurred -> Modifier.blur(7.dp).alpha(0.35f)
+                    readHighlightStyle == ReadHighlightStyle.FOCUS && !isActive -> Modifier.alpha(0.36f)
+                    else -> Modifier
+                }
                 Column(blurMod, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    when (track) {
-                        PodcastTrack.ORIGINAL -> {
-                            Text(
-                                sentence.textOrig,
-                                fontFamily = YY.serif,
-                                fontSize = 16.sp,
-                                lineHeight = 25.sp,
-                                color = YY.c.t1,
-                            )
+                    FollowAlongSentenceText(
+                        text = mainText,
+                        words = words,
+                        sentenceT0 = sentence.t0,
+                        isActiveRow = isActive,
+                        isActiveIssue = isActiveIssue,
+                        fallbackTime = fallbackTime,
+                        currentTimeProvider = currentTimeProvider,
+                        isBlurred = isBlurred,
+                        readHighlightStyle = readHighlightStyle,
+                        readHighlightColor = readHighlightColor,
+                        paper = paper,
+                        fontSizeSp = if (track == PodcastTrack.COACH) 15.5f else 16f,
+                        lineHeightSp = if (track == PodcastTrack.COACH) 24f else 25f,
+                        onTapAtTime = onTapSentence,
+                    )
+                    if (track == PodcastTrack.COACH) {
+                        sentence.textTrans?.takeIf { it.isNotBlank() && it != sentence.textOrig }?.let { zh ->
+                            Text(zh, fontSize = 13.5.sp, lineHeight = 20.sp, color = YY.c.t2)
                         }
-                        PodcastTrack.DUB -> {
+                        sentence.coachNote?.takeIf { it.isNotBlank() }?.let { note ->
                             Text(
-                                sentence.textTrans?.takeIf { it.isNotBlank() } ?: sentence.textOrig,
-                                fontFamily = YY.serif,
-                                fontSize = 16.sp,
-                                lineHeight = 25.sp,
-                                color = YY.c.t1,
+                                note,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                color = tint.accent,
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(tint.accentSoft)
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
                             )
-                        }
-                        PodcastTrack.COACH -> {
-                            Text(
-                                sentence.textOrig,
-                                fontFamily = YY.serif,
-                                fontSize = 15.5.sp,
-                                lineHeight = 24.sp,
-                                color = YY.c.t1,
-                            )
-                            sentence.textTrans?.takeIf { it.isNotBlank() && it != sentence.textOrig }?.let { zh ->
-                                Text(zh, fontSize = 13.5.sp, lineHeight = 20.sp, color = YY.c.t2)
-                            }
-                            sentence.coachNote?.takeIf { it.isNotBlank() }?.let { note ->
-                                Text(
-                                    note,
-                                    fontSize = 12.sp,
-                                    lineHeight = 18.sp,
-                                    color = tint.accent,
-                                    modifier = Modifier
-                                        .padding(top = 2.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(tint.accentSoft)
-                                        .padding(horizontal = 9.dp, vertical = 5.dp),
-                                )
-                            }
                         }
                     }
                 }
@@ -943,6 +1327,11 @@ private fun TranscriptTurnItem(
 private fun PodcastReaderPlayerDock(
     library: Library,
     issue: PodcastIssue,
+    hasSentences: Boolean,
+    listenOnly: Boolean,
+    onOpenListenSheet: () -> Unit,
+    clipFlash: Boolean,
+    onClipCurrentMoment: () -> Unit,
     onStartInterrupt: () -> Unit,
 ) {
     val hub = library.podcastHub
@@ -951,7 +1340,6 @@ private fun PodcastReaderPlayerDock(
     val isPlaying = isActive && hub.isPlaying
 
     var scrubPos by remember { mutableStateOf<Float?>(null) }
-    var rateMenu by remember { mutableStateOf(false) }
 
     val liveTime = if (isActive) hub.currentTime else issue.positionSec
     val totalDur = max(
@@ -959,6 +1347,19 @@ private fun PodcastReaderPlayerDock(
         liveTime,
     )
     val shownTime = scrubPos?.toDouble() ?: liveTime
+
+    val stepOn = hub.stepMode && hasSentences
+    val triggerTitle = when {
+        stepOn && listenOnly -> "${t("逐句")} · ${t("盲听")}"
+        stepOn -> t("逐句模式")
+        listenOnly -> t("盲听")
+        else -> t("播客")
+    }
+    val triggerIcon = when {
+        stepOn -> Icons.arrowDownCircle
+        listenOnly -> Icons.eyeSlash
+        else -> Icons.headphones
+    }
 
     Column(
         modifier = Modifier
@@ -968,7 +1369,7 @@ private fun PodcastReaderPlayerDock(
     ) {
         HorizontalDivider(color = YY.c.line, thickness = 0.5.dp)
 
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(PodcastFormat.clock(shownTime), fontSize = 11.sp, color = YY.c.t3, style = YY.tnum, modifier = Modifier.width(42.dp))
                 Slider(
@@ -998,36 +1399,50 @@ private fun PodcastReaderPlayerDock(
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                // Speed selector
-                Box {
-                    PodcastPaperPill(
-                        title = String.format(java.util.Locale.US, "%.2g×", hub.rate),
-                        height = 28.dp,
-                        horizontalPadding = 10.dp,
-                    ) { rateMenu = true }
-                    DropdownMenu(rateMenu, { rateMenu = false }, containerColor = YY.c.card, shape = RoundedCornerShape(14.dp)) {
-                        for (r in listOf(0.8f, 0.9f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)) {
-                            val label = String.format(java.util.Locale.US, "%.2g×", r)
-                            DropdownMenuItem(
-                                text = { Text(label, color = YY.c.t1, style = YY.tnum) },
-                                trailingIcon = { if (kotlin.math.abs(hub.rate - r) < 0.03f) Icon(Icons.check, null, tint = tint.accent, modifier = Modifier.size(16.dp)) },
-                                onClick = { hub.setPlaybackRate(r); rateMenu = false },
-                            )
-                        }
-                    }
+                // Unified Book-Reader-style quiet Listen Sheet trigger (no speed number clutter)
+                Row(
+                    modifier = Modifier
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(YY.c.inset)
+                        .border(0.5.dp, YY.c.line, RoundedCornerShape(9.dp))
+                        .clickable(onClick = onOpenListenSheet)
+                        .padding(horizontal = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        triggerIcon,
+                        contentDescription = null,
+                        tint = if (stepOn || listenOnly) tint.accent else YY.c.t2,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        triggerTitle,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = YY.c.t1,
+                        maxLines = 1,
+                    )
+                    Icon(
+                        Icons.chevronUp,
+                        contentDescription = null,
+                        tint = YY.c.t3,
+                        modifier = Modifier.size(11.dp),
+                    )
                 }
 
                 // Transport controls
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(
-                        Modifier.size(38.dp).clip(CircleShape).clickable { hub.skip(-15.0) },
+                        Modifier.size(36.dp).clip(CircleShape).clickable { hub.skip(-15.0) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.back15, t("后退 15 秒"), tint = YY.c.t1, modifier = Modifier.size(21.dp))
+                        Icon(Icons.back15, t("后退 15 秒"), tint = YY.c.t1, modifier = Modifier.size(20.dp))
                     }
                     Box(
                         modifier = Modifier
@@ -1047,24 +1462,270 @@ private fun PodcastReaderPlayerDock(
                         )
                     }
                     Box(
-                        Modifier.size(38.dp).clip(CircleShape).clickable { hub.skip(15.0) },
+                        Modifier.size(36.dp).clip(CircleShape).clickable { hub.skip(15.0) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text("+15s", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, style = YY.tnum)
                     }
                 }
 
-                // Cut-in Q&A ("插话") trigger
-                PodcastPaperPill(
-                    title = t("插话"),
-                    icon = Icons.microphoneFill,
-                    accent = true,
-                    height = 30.dp,
-                    horizontalPadding = 12.dp,
-                    onClick = onStartInterrupt,
-                )
+                // Right: touch-only step-mode clip icon + Cut-in Q&A ("插话")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (hub.stepMode && hasSentences) {
+                        PodcastCircleIconButton(
+                            icon = if (clipFlash) Icons.bookmark else Icons.bookmarkOutline,
+                            label = t("原声划线"),
+                            size = 28.dp,
+                            iconSize = 14.dp,
+                            onClick = onClipCurrentMoment,
+                        )
+                    }
+                    PodcastPaperPill(
+                        title = t("插话"),
+                        icon = Icons.microphoneFill,
+                        accent = true,
+                        height = 30.dp,
+                        horizontalPadding = 12.dp,
+                        onClick = onStartInterrupt,
+                    )
+                }
             }
         }
+    }
+}
+
+private enum class PodcastListenSheetPage { Main, Highlight }
+
+private val PODCAST_SLIDER_MARKS = listOf(0.8f, 1.0f, 1.5f, 2.0f, 2.5f, 3.0f)
+
+/**
+ * Book-Reader-identical `ListenSheet` modal bottom sheet for Podcast playback:
+ * speed slider (`0.8× .. 3×` · 不变调), in-sheet `朗读高亮` visual picker subpage,
+ * and `逐句模式` / `盲听` toggle tiles.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PodcastListenSheet(
+    library: Library,
+    issue: PodcastIssue,
+    hasSentences: Boolean,
+    listenOnly: Boolean,
+    readHighlightStyle: ReadHighlightStyle,
+    readHighlightColor: String?,
+    paper: app.yuyue.design.YYPaper,
+    onUpdateHighlight: ((ReaderSettings) -> ReaderSettings) -> Unit,
+    onToggleStepMode: (Boolean) -> Unit,
+    onToggleListenOnly: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val hub = library.podcastHub
+    val isActive = hub.activeIssueID == issue.id
+    val liveTime = if (isActive) hub.currentTime else issue.positionSec
+    val totalDur = max(if (isActive && hub.duration > 0) hub.duration else issue.durationSec.toDouble(), liveTime)
+    val leftMin = max(1, ((max(0.0, totalDur - liveTime) / max(0.5, hub.rate.toDouble())) / 60.0).roundToInt())
+    val palette = remember { colorPalette() }
+    val darkNow = YY.dark
+    var page by remember { mutableStateOf(PodcastListenSheetPage.Main) }
+    var previewDark by remember { mutableStateOf(darkNow) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = YY.c.card,
+        dragHandle = { YYSheetDragHandle() },
+    ) {
+        SyncDialogSystemBars()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (page == PodcastListenSheetPage.Highlight) {
+                // Header with `< 播客` back button (matching `Listen.kt`)
+                Box(Modifier.fillMaxWidth().heightIn(min = 32.dp), contentAlignment = Alignment.Center) {
+                    Text(t("朗读高亮"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier
+                                .clickable(onClickLabel = t("播客")) { page = PodcastListenSheetPage.Main }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.chevronLeft, null, tint = YY.tint.accent, modifier = Modifier.size(16.dp))
+                            Text(t("播客"), fontSize = 13.sp, color = YY.tint.accent)
+                        }
+                    }
+                }
+
+                val previewPaper = remember(previewDark) { (if (previewDark) Paper.KAMI_NIGHT else Paper.KAMI).tokens }
+                val accent = remember(readHighlightColor, previewDark, readHighlightStyle, previewPaper) {
+                    readHighlightPreviewColors(readHighlightColor, previewDark, readHighlightStyle, previewPaper).first
+                }
+
+                ReadHighlightPreviewCard(
+                    style = readHighlightStyle,
+                    colorSpec = readHighlightColor,
+                    previewDark = previewDark,
+                    onToggleDark = { previewDark = !previewDark },
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(t("高亮方式"), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t1)
+                        Spacer(Modifier.weight(1f))
+                        Text(readHighlightStyle.detail(), fontSize = 10.sp, color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    ReadHighlightStyleRow(selected = readHighlightStyle, accent = accent, compact = true) { picked ->
+                        onUpdateHighlight { it.copy(readHighlight = picked) }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(t("高亮颜色"), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t1)
+                        Spacer(Modifier.weight(1f))
+                        Text(swatchLabel(readHighlightColor, palette), fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t2)
+                    }
+                    ColorSwatchStrip(
+                        selectedSpec = readHighlightColor,
+                        allowAuto = true,
+                        dark = previewDark,
+                    ) { picked ->
+                        onUpdateHighlight { it.copy(readHighlightColor = picked) }
+                    }
+                }
+            } else {
+                // Main page (matching `ListenSheet` in `Listen.kt`)
+                Text(t("播客"), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = YY.c.t1)
+
+                // Speed section (exact match to `Listen.kt:Speed`)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(t("速度"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, modifier = Modifier.alignByBaseline())
+                        Text(PodcastHub.formatRate(hub.rate), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = YY.c.t1, style = YY.tnum, modifier = Modifier.alignByBaseline())
+                        Text(
+                            t("不变调"),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = YY.c.t2,
+                            modifier = Modifier.alignByBaseline().background(YY.c.inset, RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            t("本集约剩 %lld 分钟", leftMin),
+                            fontSize = 10.5.sp,
+                            color = YY.c.t3,
+                            style = YY.tnum,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.alignByBaseline(),
+                        )
+                    }
+                    YYSlider(
+                        value = hub.rate.coerceIn(0.8f, 3.0f),
+                        onChange = { hub.setPlaybackRate((it * 10).roundToInt() / 10f) },
+                        range = 0.8f..3.0f,
+                        description = t("语速"),
+                        state = PodcastHub.formatRate(hub.rate),
+                    )
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        for (r in PODCAST_SLIDER_MARKS) {
+                            val on = abs(hub.rate - r) < 0.05f
+                            val label = if (r == r.roundToInt().toFloat()) "${r.roundToInt()}" else String.format(java.util.Locale.US, "%.1f", r)
+                            Text(
+                                label,
+                                fontSize = 11.sp,
+                                fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                                color = if (on) YY.c.t1 else YY.c.t3,
+                                style = YY.tnum,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .selectable(on, role = androidx.compose.ui.semantics.Role.RadioButton) { hub.setPlaybackRate(r) }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+
+                // 朗读高亮 row (matching `ReadHighlightListenRow`)
+                if (hasSentences) {
+                    val hlDot = remember(readHighlightColor, darkNow, readHighlightStyle, paper) {
+                        readHighlightPreviewColors(readHighlightColor, darkNow, readHighlightStyle, paper).first
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                previewDark = darkNow
+                                page = PodcastListenSheetPage.Highlight
+                            }
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.highlighter, null, tint = YY.c.t2, modifier = Modifier.size(16.dp))
+                        Text(t("朗读高亮"), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t1)
+                        Spacer(Modifier.weight(1f))
+                        Box(Modifier.size(8.5.dp).clip(CircleShape).background(hlDot))
+                        Text(
+                            "${readHighlightStyle.title()} · ${swatchLabel(readHighlightColor, palette)}",
+                            fontSize = 11.5.sp,
+                            color = YY.c.t2,
+                        )
+                        Icon(Icons.chevronRight, null, tint = YY.c.t3, modifier = Modifier.size(14.dp))
+                    }
+                }
+
+                // Mode Tiles (matching `Listen.kt:Tile`)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (hasSentences) {
+                        PodcastListenTile(
+                            icon = Icons.arrowDownCircle,
+                            title = t("逐句模式"),
+                            detail = if (hub.stepMode) t("每句停下") else t("关"),
+                            on = hub.stepMode,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onToggleStepMode(!hub.stepMode) },
+                        )
+                    }
+                    PodcastListenTile(
+                        icon = Icons.eyeSlash,
+                        title = t("盲听"),
+                        detail = if (listenOnly) t("已隐藏正文") else t("隐藏正文"),
+                        on = listenOnly,
+                        modifier = Modifier.weight(1f),
+                        onClick = onToggleListenOnly,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PodcastListenTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    detail: String,
+    on: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val ink = if (on) YY.tint.accent else YY.c.t1
+    Column(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (on) YY.tint.accentSoft else YY.c.inset)
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Icon(icon, null, tint = ink, modifier = Modifier.size(15.dp).padding(bottom = 1.dp))
+        Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(detail, fontSize = 10.5.sp, color = YY.c.t2, style = YY.tnum, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

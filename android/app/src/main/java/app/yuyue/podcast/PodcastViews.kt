@@ -1505,7 +1505,7 @@ fun PodcastAddSheet(
                                 Text(t("三种添加方式"), fontFamily = YY.serif, fontWeight = FontWeight.Medium, fontSize = 14.sp, color = YY.c.t1)
                                 WayGuideRow(Icons.grid, t("搜节目名"), t("直连公开播客目录找到 RSS，回车即可搜索并一键订阅。"))
                                 WayGuideRow(Icons.link, t("贴单集链接"), t("支持小宇宙、Apple Podcasts、网页或音频直链，不强迫订阅整档节目。"))
-                                WayGuideRow(Icons.waveform, t("导入 OPML / 音频"), t("一键迁入现有订阅或本地 .mp3 / .m4a 讲座录音，零未读红点焦虑。"))
+                                WayGuideRow(Icons.waveform, t("导入 OPML / 音频"), t("一键迁入现有订阅或本地 .mp3 / .m4a 音频，支持导入或本机生成逐字字幕。"))
                             }
                         }
                         else -> {
