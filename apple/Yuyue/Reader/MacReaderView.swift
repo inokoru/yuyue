@@ -34,18 +34,28 @@ struct MacReaderView: View {
     @State private var thought: Mark?
     @State private var translating: String?
     @State private var sharing: QuoteShare?
-    /// 沉浸阅读: the capsule comes back while the pointer is at the bottom edge.
+    /// Bottom reading capsule auto-hide & lock state:
+    /// hidden while pointer is away from the bottom edge unless locked (`capsulePinned`),
+    /// hovered, briefly peeking on playback start, or holding a popover/alert/listen-only state.
+    @AppStorage(MacReaderCapsulePrefs.pinnedKey) private var capsulePinned = false
     @State private var peek = false
-    /// The player bar is for listening (待定方案 9 · A): it rises when reading aloud starts and
-    /// settles away a few seconds after it stops. Reading, the page has nothing on it.
-    @State private var listening = false
-    @State private var settle: Task<Void, Never>?
+    @State private var bottomEdgeHovered = false
+    @State private var capsuleHovered = false
+    @State private var hoverPin = false
+    @State private var enterPeekTask: Task<Void, Never>?
+    @State private var unpeekTask: Task<Void, Never>?
+    @State private var briefPeekTask: Task<Void, Never>?
     private var barAway: Bool {
-        !(listening || listenShown || model.listenOnly || model.capsuleMode != .idle)
-            || (model.immersive && !peek && !listenShown && model.capsuleMode == .idle)
+        MacReaderCapsulePrefs.shouldHide(
+            pinned: capsulePinned,
+            peeking: peek,
+            listenPopoverOpen: listenShown,
+            listenOnly: model.listenOnly,
+            capsuleModeActive: model.capsuleMode != .idle,
+            hasAlert: model.capsuleAlert != nil,
+            stepGuideOpen: stepGuideOpen
+        )
     }
-    @State private var unpeek: Task<Void, Never>?
-    @State private var pageHeight = 0.0
     @State private var windowWidth: CGFloat = 1040
     @State private var companionLayout = CompanionPanelLayout()
     @AppStorage("reader.panelWidth") private var panelWidth = 320.0
@@ -353,17 +363,6 @@ struct MacReaderView: View {
             companionLayout.setOpen(panel == .companion)
         }
         .onChange(of: model.immersive) { _, on in immerse(on) }
-        .onChange(of: model.isPlaying, initial: true) { _, playing in
-            settle?.cancel()
-            if playing {
-                listening = true
-            } else if listening {
-                settle = Task {
-                    try? await Task.sleep(for: .seconds(5))
-                    if !Task.isCancelled, !model.isPlaying { listening = false }
-                }
-            }
-        }
         .onChange(of: model.rulesShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false } }
         .onChange(of: model.colorRulesShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false } }
         .onChange(of: model.readHighlightShown) { _, shown in
@@ -382,8 +381,7 @@ struct MacReaderView: View {
             model.immersive = false
         }
         .onDisappear {
-            unpeek?.cancel()
-            settle?.cancel()
+            cancelCapsuleHoverTasks()
         }
         .onChange(of: panel) { _, new in
             if new != .search { savedPanel = new?.rawValue ?? "" }
@@ -451,9 +449,17 @@ struct MacReaderView: View {
                         stepGuideSeen = true
                         stepGuideOpen = false
                     }
+                    .onHover { over in
+                        capsuleHovered = over
+                        syncCapsuleHoverState()
+                    }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 bottomCapsuleRow
+                    .onHover { over in
+                        capsuleHovered = over
+                        syncCapsuleHoverState()
+                    }
             }
             .padding(.bottom, 18)
             .animation(YYMotion.layout, value: barAway)
@@ -502,10 +508,9 @@ struct MacReaderView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: Audiobooks.timingsChanged)) { _ in model.timingsChanged() }
         .overlay(alignment: .bottomLeading) {
-            // All that is left of the progress while the capsule is away: a hairline along the
-            // bottom (the book's in 沉浸阅读, the chapter's while reading in the window).
+            // All that is left of the progress while the capsule is away in 沉浸阅读.
             ZStack {
-                if model.immersive, !peek, ImmersivePrefs.keepsLine {
+                if model.immersive, barAway, ImmersivePrefs.keepsLine {
                     GeometryReader { g in
                         Rectangle().fill(paper.ink.opacity(0.22))
                             .frame(width: g.size.width * model.bookFraction, height: 1.5)
@@ -516,20 +521,26 @@ struct MacReaderView: View {
                 }
             }
             // Gives way to the capsule as it rises, and comes back as it settles.
-            .animation(YYMotion.quick, value: peek)
+            .animation(YYMotion.quick, value: barAway)
         }
-        .onGeometryChange(for: Double.self) { $0.size.height } action: { pageHeight = $0 }
-        .onContinuousHover { phase in
-            guard model.immersive else { return }
-            if case .active(let at) = phase, at.y > pageHeight - 84 {
-                unpeek?.cancel()
-                peek = true
-            } else if peek, unpeek == nil || unpeek?.isCancelled == true {
-                unpeek = Task {
-                    try? await Task.sleep(for: .seconds(1.2))
-                    if !Task.isCancelled { peek = false }
-                    unpeek = nil
+        .overlay(alignment: .bottom) {
+            // Click-through AppKit NSTrackingArea strip along the bottom edge so hovering over
+            // WKWebView reliably summons the capsule without ever blocking clicks or text selection.
+            MacReaderBottomHoverSensor { inside in
+                if bottomEdgeHovered != inside {
+                    bottomEdgeHovered = inside
+                    syncCapsuleHoverState()
                 }
+            }
+            .frame(height: 88)
+            .onChange(of: model.isPlaying) { _, playing in
+                if playing { triggerBriefCapsulePeek(seconds: 2.2) }
+            }
+            .onChange(of: listenShown) { _, shown in
+                if !shown { syncCapsuleHoverState() }
+            }
+            .onChange(of: capsulePinned) { _, pinned in
+                if pinned { cancelCapsuleHoverTasks() } else { syncCapsuleHoverState() }
             }
         }
         .frame(maxWidth: .infinity)
@@ -547,6 +558,7 @@ struct MacReaderView: View {
 
     /// 沉浸阅读 fills the screen; leaving it gives the window back as it was.
     private func immerse(_ on: Bool) {
+        cancelCapsuleHoverTasks()
         peek = false
         if on {
             #if DEBUG
@@ -868,7 +880,7 @@ struct MacReaderView: View {
     private var capsule: some View {
         let reading = model.player?.spot != nil
         let width: CGFloat = switch model.capsuleMode {
-        case .idle: 360
+        case .idle: 392
         case .rewound: 396
         }
         let shape = RoundedRectangle(cornerRadius: 25, style: .continuous)
@@ -879,7 +891,7 @@ struct MacReaderView: View {
             switch model.capsuleMode {
             case .idle:
                 idleCapsuleContent(reading: reading)
-                    .frame(width: 360)
+                    .frame(width: 392)
                     .transition(morphTransition)
 
             case .rewound:
@@ -1030,11 +1042,101 @@ struct MacReaderView: View {
             }
             .help(reading ? String(localized: "下一句 ⌘]") : String(localized: "下一页 →"))
             .accessibilityLabel(reading ? Text("下一句") : Text("下一页"))
+            capsulePinButton(accent: accent)
         }
         .buttonStyle(.plain)
         .foregroundStyle(paper.ink)
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
+    }
+
+    private func capsulePinButton(accent: Color) -> some View {
+        let pinFill: Color = if capsulePinned {
+            paper.isEink ? paper.ink.opacity(0.12) : tint.accentSoft
+        } else if hoverPin {
+            paper.ink.opacity(paper.isDark ? 0.12 : 0.07)
+        } else {
+            .clear
+        }
+        return Button {
+            capsulePinned.toggle()
+        } label: {
+            Image(systemName: capsulePinned ? "pin.fill" : "pin")
+                .font(.yy(size: 11.5, weight: .semibold))
+                .foregroundStyle(capsulePinned ? accent : (hoverPin ? paper.ink : paper.ink2))
+                .rotationEffect(.degrees(capsulePinned ? 0 : 35))
+                .frame(width: 28, height: 28)
+                .background(pinFill, in: .circle)
+                .frame(width: 30, height: 36)
+                .contentShape(.rect)
+        }
+        .onHover { hoverPin = $0 }
+        .animation(YYMotion.quick, value: capsulePinned)
+        .animation(YYMotion.quick, value: hoverPin)
+        .help(capsulePinned ? String(localized: "取消锁定：移开鼠标自动隐藏") : String(localized: "锁定胶囊：常驻显示"))
+        .accessibilityLabel(capsulePinned ? Text("取消锁定胶囊") : Text("锁定底部胶囊"))
+    }
+
+    private func cancelCapsuleHoverTasks() {
+        enterPeekTask?.cancel()
+        enterPeekTask = nil
+        unpeekTask?.cancel()
+        unpeekTask = nil
+        briefPeekTask?.cancel()
+        briefPeekTask = nil
+    }
+
+    private func triggerBriefCapsulePeek(seconds: Double) {
+        guard !capsulePinned else { return }
+        enterPeekTask?.cancel()
+        enterPeekTask = nil
+        unpeekTask?.cancel()
+        unpeekTask = nil
+        peek = true
+        briefPeekTask?.cancel()
+        briefPeekTask = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            briefPeekTask = nil
+            syncCapsuleHoverState()
+        }
+    }
+
+    private func syncCapsuleHoverState() {
+        guard !capsulePinned else {
+            cancelCapsuleHoverTasks()
+            return
+        }
+        let hovering = bottomEdgeHovered || capsuleHovered
+        if hovering || listenShown {
+            unpeekTask?.cancel()
+            unpeekTask = nil
+            if peek || capsuleHovered || listenShown {
+                enterPeekTask?.cancel()
+                enterPeekTask = nil
+                if !peek { peek = true }
+            } else if enterPeekTask == nil {
+                enterPeekTask = Task {
+                    try? await Task.sleep(for: .milliseconds(65))
+                    guard !Task.isCancelled else { return }
+                    enterPeekTask = nil
+                    if bottomEdgeHovered || capsuleHovered { peek = true }
+                }
+            }
+            return
+        }
+        enterPeekTask?.cancel()
+        enterPeekTask = nil
+        if briefPeekTask != nil { return }
+        guard peek, unpeekTask == nil else { return }
+        unpeekTask = Task {
+            try? await Task.sleep(for: .milliseconds(480))
+            guard !Task.isCancelled else { return }
+            unpeekTask = nil
+            if !(bottomEdgeHovered || capsuleHovered || listenShown || briefPeekTask != nil) {
+                peek = false
+            }
+        }
     }
 
     private func step(forward: Bool) {
@@ -3238,6 +3340,88 @@ private struct StepOrbGlass: ViewModifier {
             content
                 .yyGlass(Circle(), fill: paper.glass, shadow: paper.isDark ? 0.42 : 0.09, liquid: true)
                 .overlay(Circle().strokeBorder(active ? accent.opacity(0.35) : paper.line, lineWidth: 0.5))
+        }
+    }
+}
+
+/// Shared preference and visibility rules for the macOS reader's floating bottom capsule.
+enum MacReaderCapsulePrefs {
+    nonisolated static let pinnedKey = "reader.capsulePinned"
+
+    nonisolated static func shouldHide(
+        pinned: Bool,
+        peeking: Bool,
+        listenPopoverOpen: Bool,
+        listenOnly: Bool,
+        capsuleModeActive: Bool,
+        hasAlert: Bool,
+        stepGuideOpen: Bool
+    ) -> Bool {
+        !(pinned || peeking || listenPopoverOpen || listenOnly || capsuleModeActive || hasAlert || stepGuideOpen)
+    }
+}
+
+/// Click-through AppKit tracking strip along the bottom edge of the macOS reader page.
+/// Reliably detects pointer entry/exit even directly over `WKWebView`, never intercepts clicks or
+/// text selection (`hitTest` returns `nil`), and ignores drag-to-select passes (`pressedMouseButtons != 0`).
+private struct MacReaderBottomHoverSensor: NSViewRepresentable {
+    var onHoverChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> SensorNSView {
+        let view = SensorNSView()
+        view.onHoverChange = onHoverChange
+        return view
+    }
+
+    func updateNSView(_ nsView: SensorNSView, context: Context) {
+        nsView.onHoverChange = onHoverChange
+    }
+
+    final class SensorNSView: NSView {
+        var onHoverChange: ((Bool) -> Void)?
+        private var tracking: NSTrackingArea?
+        private var isInside = false
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let area = NSTrackingArea(
+                rect: .zero,
+                options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            tracking = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            guard NSEvent.pressedMouseButtons == 0 else { return }
+            setInside(true)
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            guard NSEvent.pressedMouseButtons == 0 else { return }
+            setInside(true)
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            setInside(false)
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil {
+                setInside(false)
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        private func setInside(_ next: Bool) {
+            guard isInside != next else { return }
+            isInside = next
+            onHoverChange?(next)
         }
     }
 }

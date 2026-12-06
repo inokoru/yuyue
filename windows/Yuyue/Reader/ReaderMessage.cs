@@ -110,6 +110,9 @@ public sealed class ReaderMessage
     [JsonPropertyName("dragging")]
     public bool? Dragging { get; set; }
 
+    [JsonPropertyName("bottom")]
+    public bool? Bottom { get; set; }
+
     [JsonPropertyName("layoutGeneration")]
     public int? LayoutGeneration { get; set; }
 

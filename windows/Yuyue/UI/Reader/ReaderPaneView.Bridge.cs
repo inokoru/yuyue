@@ -380,7 +380,7 @@ public sealed partial class ReaderPaneView
         try
         {
             await host.SetUiAsync(L10n.IsEnglish ? "en" : L10n.IsTraditional ? "zh-Hant" : "zh");
-            await host.SetStepModeAsync(_audio.StepBySentence && TtsBarHost.Visibility == Visibility.Visible);
+            await host.SetStepModeAsync(_audio.StepBySentence && _ttsSessionActive);
 
             if (_bubblesOn)
             {
@@ -683,7 +683,7 @@ public sealed partial class ReaderPaneView
                     break;
 
                 case "activePage":
-                    if (msg.Page is int pg && pg >= 0 && _settings.Mode == LayoutMode.Paginated && (_audio.IsPlaying || TtsBarHost.Visibility == Visibility.Visible) && _ttsFollowPage && pg != _currentPage)
+                    if (msg.Page is int pg && pg >= 0 && _settings.Mode == LayoutMode.Paginated && (_audio.IsPlaying || _ttsSessionActive) && _ttsFollowPage && pg != _currentPage)
                     {
                         await JumpToPageAsync(pg);
                     }
@@ -904,6 +904,10 @@ public sealed partial class ReaderPaneView
                 case "winKey":
                     HandleForwardedWebViewKey(msg);
                     break;
+
+                case "winEdgeHover":
+                    OnWebViewEdgeHover(msg.Bottom == true);
+                    break;
             }
         }
         catch (Exception ex)
@@ -924,7 +928,9 @@ public sealed partial class ReaderPaneView
         if (k == "F3") { StepSearchHit(forward: !shift); return; }
         if (k == "Escape")
         {
-            if (HasOpenOverlay())
+            if (ListenOnlyCover.Visibility == Visibility.Visible)
+                ExitListenOnly_Click(this, new RoutedEventArgs());
+            else if (HasOpenOverlay())
                 DismissOverlays();
             else if (_rightPaneOpen)
             {
@@ -1013,12 +1019,12 @@ public sealed partial class ReaderPaneView
         if (ctrl && !alt && !shift && (k == "j" || k == "J")) { ToggleRightPaneTab("companion"); return; }
         if (ctrl && !alt && (k == "[" || c == "BracketLeft"))
         {
-            if (_audio.IsPlaying || TtsBarHost.Visibility == Visibility.Visible) _audio.Previous();
+            if (_audio.IsPlaying || _ttsSessionActive) _audio.Previous();
             return;
         }
         if (ctrl && !alt && (k == "]" || c == "BracketRight"))
         {
-            if (_audio.IsPlaying || TtsBarHost.Visibility == Visibility.Visible) _audio.Next();
+            if (_audio.IsPlaying || _ttsSessionActive) _audio.Next();
             return;
         }
         if (ctrl && !alt && !shift && (k == "w" || k == "W")) { if (_ownerWindow.ActiveTab is { } tab && !tab.IsPinned) _ = _ownerWindow.CloseTabAsync(tab); return; }
@@ -1243,7 +1249,7 @@ public sealed partial class ReaderPaneView
         }
 
         bool canReuseOutgoing = !_audio.IsPlaying
-            && TtsBarHost.Visibility != Visibility.Visible
+            && !_ttsSessionActive
             && _activeSelection is null
             && _editingMark is null;
         var outgoing = (canReuseOutgoing ? _pageTurnOverlay.TryGetSnapshot(fromSection, fromPage, w, h) : null)

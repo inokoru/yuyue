@@ -306,6 +306,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         InitCompanionResizeHandles();
 
         BuildSleepTimerFlyout();
+        InitFloatingBar();
 
         _timeTracker = new DispatcherTimer { Interval = System.TimeSpan.FromSeconds(30) };
         _timeTracker.Tick += (_, _) => OnTimeTrackerTick();
@@ -635,7 +636,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         LeftPaneCloseBtn.Content = YYIcons.Make("xmark", 11.5, fg2);
         RefreshDeleteMarkButtonVisual(pDark, overlappingOnly: _editingMark is null && _overlappingSelectionMark is not null);
         WordSpeakBtn.Content = YYIcons.Make("speaker", 13, fg2);
-        ListenOnlyIcon.Content = YYIcons.Make("headphones", 34, accent);
+        ListenOnlyIcon.Content = YYIcons.Make("headphones", 15, accent);
 
         TtsPrevBtn.Content = YYIcons.Make("chevron-left", 14, fg1);
         TtsNextBtn.Content = YYIcons.Make("chevron-right", 14, fg1);
@@ -651,6 +652,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         StatusModeBtn.Content = L10n.T(_settings.Mode == LayoutMode.Scrolled ? "上下滚动" : "左右翻页");
         StatusColBtn.Content = L10n.T(EffectiveColumnCount() == 2 ? "双栏" : "单栏");
 
+        ApplyFloatingBarTheme(bg, sidePaneBg, ink1, ink2, line, pDark, resolved.Preset == Paper.Eink || _library.Prefs.GlobalEinkMode);
+        SyncBottomChromeMode();
         UpdateTtsBarVisuals();
         if (StepGuideHost.Visibility == Visibility.Visible)
             ShowStepGuideRibbon();
@@ -1070,7 +1073,10 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         }
         if (showListenBar)
         {
-            TtsBarHost.Visibility = Visibility.Visible;
+            _ttsSessionActive = true;
+            SyncBottomChromeMode();
+            if (IsFloatingBottomBar)
+                SetFloatingBarVisible(true, immediate: true);
             if (_audio.StepBySentence && !_library.Prefs.StepGuideSeen)
                 ShowStepGuideRibbon();
             UpdateTtsBarVisuals();
@@ -1319,7 +1325,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             }
             if (key == (VirtualKey)219) // Ctrl+[
             {
-                if (_audio.IsPlaying || TtsBarHost.Visibility == Visibility.Visible)
+                if (_audio.IsPlaying || _ttsSessionActive)
                 {
                     _audio.Previous();
                     return true;
@@ -1327,7 +1333,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             }
             if (key == (VirtualKey)221) // Ctrl+]
             {
-                if (_audio.IsPlaying || TtsBarHost.Visibility == Visibility.Visible)
+                if (_audio.IsPlaying || _ttsSessionActive)
                 {
                     _audio.Next();
                     return true;
@@ -1426,6 +1432,11 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             }
             if (key == VirtualKey.Escape)
             {
+                if (ListenOnlyCover.Visibility == Visibility.Visible)
+                {
+                    ExitListenOnly_Click(this, new RoutedEventArgs());
+                    return true;
+                }
                 if (_rightPaneOpen && _rightPaneTab == "notes" && _notesPaneSelecting)
                 {
                     ClearNotesPaneSelection(rerender: true);
@@ -1462,7 +1473,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private void HandleSpaceKey()
     {
         bool alwaysListen = string.Equals(_library.Prefs.ReaderSpaceAction, "listen", StringComparison.OrdinalIgnoreCase);
-        if (alwaysListen || TtsBarHost.Visibility == Visibility.Visible || _audio.IsPlaying)
+        if (alwaysListen || _ttsSessionActive || _audio.IsPlaying)
         {
             ToggleListenPlayback();
         }
@@ -1533,6 +1544,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         StatusFontSizeText.Text = $"{Math.Round(_settings.FontSize)}px";
         StatusModeBtn.Content = L10n.T(_settings.Mode == LayoutMode.Scrolled ? "上下滚动" : "左右翻页");
         StatusColBtn.Content = L10n.T(EffectiveColumnCount() == 2 ? "双栏" : "单栏");
+        UpdateFloatingBarContent();
     }
 
     private string ResolveCurrentChapterTitle()
@@ -2193,6 +2205,12 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                 v => { _library.Prefs.TwoColumns = v == "2"; _library.SavePrefs(); PushSettingsToReader(save: false); UpdateHeaderAndStatus(); },
                 dark, fontSize: 11.5, height: 28)));
 
+            root.Children.Add(MakeOptionRow("底部控制栏", YYChrome.MakeSegmentedBar(
+                [("floating", "悬浮胶囊"), ("docked", "经典固定")],
+                IsFloatingBottomBar ? "floating" : "docked",
+                v => { SetBottomBarMode(v); RebuildTypographyKeepingScroll(); },
+                dark, fontSize: 11.5, height: 28)));
+
             root.Children.Add(MakeOptionRow("边距", YYChrome.MakeSegmentedBar(
                 [("1.0", "窄"), ("0.5", "适中"), ("0.0", "宽")],
                 _settings.BodyWidth switch { >= 0.75 => "1.0", <= 0.25 => "0.0", _ => "0.5" },
@@ -2359,44 +2377,13 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     private void StatusProgress_Click(object sender, RoutedEventArgs e)
     {
-        // Quick chapter/page jump flyout
-        bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
-        int totalPages = Math.Max(1, _layout?.PageCount ?? 1);
-        var panel = new StackPanel
+        if (IsFloatingBottomBar)
         {
-            Spacing = 10,
-            Width = 260,
-            Padding = new Thickness(14, 12, 14, 12),
-            RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light,
-        };
-        ThemeHelper.ApplyControlThemeResources(panel.Resources, dark, _library.Prefs.Tint);
-        var lbl = new TextBlock { Text = L10n.T($"跳转本章页码（当前第 {_currentPage + 1} / {totalPages} 页）"), FontSize = 12 };
-        var slider = new Slider { Minimum = 1, Maximum = totalPages, Value = Math.Clamp(_currentPage + 1, 1, totalPages), StepFrequency = 1 };
-        slider.ValueChanged += (_, args) =>
-        {
-            int targetP = Math.Clamp((int)Math.Round(args.NewValue) - 1, 0, totalPages - 1);
-            if (targetP != _currentPage && _pager.IsInitialized)
-            {
-                if (_audio.IsPlaying)
-                {
-                    _autoTurnTargetPage = null;
-                    _ttsFollowPage = false;
-                }
-                _currentPage = targetP;
-                _currentSentence = _layout?.FirstSentenceOn(targetP) ?? _currentSentence;
-                _ = _pager.Current.ScrollToPageAsync(targetP);
-                UpdateHeaderAndStatus();
-            }
-        };
-        panel.Children.Add(lbl);
-        panel.Children.Add(slider);
-
-        var flyout = new Flyout
-        {
-            FlyoutPresenterStyle = (Style)Application.Current.Resources["YYFloatFlyoutPresenterStyle"],
-            Content = panel,
-        };
-        flyout.ShowAt(StatusProgressBtn);
+            PeekFloatingBar(3200);
+            ShowJumpProgressFlyout(FloatProgressBtn, FlyoutPlacementMode.TopEdgeAlignedLeft);
+            return;
+        }
+        ShowJumpProgressFlyout(StatusProgressBtn, FlyoutPlacementMode.TopEdgeAlignedLeft);
     }
 
     private void StatusModeToggle_Click(object sender, RoutedEventArgs e)
@@ -2434,6 +2421,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         ++_pageTurnToken;
         _pageTurnOverlay.Cancel();
         _pageTurnOverlay.InvalidateSnapshots();
+        UpdateFloatingBarResponsiveLayout();
         if (_pager.IsInitialized)
         {
             PushGeometryToReader();
@@ -2561,6 +2549,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         _bookOpening.Stop();
         _alertTimer?.Stop();
         _companionUndoTimer?.Stop();
+        DisposeFloatingBar();
         try { _translateCts?.Cancel(); _translateCts?.Dispose(); } catch { }
         try { _sentenceTransCts?.Cancel(); _sentenceTransCts?.Dispose(); } catch { }
         CancelCompanionTurn();

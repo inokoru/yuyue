@@ -516,6 +516,19 @@ public sealed class ReaderWebViewHost : IDisposable
                         window.chrome?.webview?.postMessage({ type: 'winKey', key: k, code: c, ctrl, shift, alt });
                     }
                 }, true);
+                let bottomHot = false;
+                const setBottomHot = (next) => {
+                    if (next === bottomHot) return;
+                    bottomHot = next;
+                    window.chrome?.webview?.postMessage({ type: 'winEdgeHover', bottom: next });
+                };
+                window.addEventListener('pointermove', (e) => {
+                    if (e.pointerType === 'touch') return;
+                    const nearBottom = e.buttons === 0 && (window.innerHeight - e.clientY) <= 84;
+                    setBottomHot(nearBottom);
+                }, { passive: true });
+                document.addEventListener('pointerleave', () => setBottomHot(false), { passive: true });
+                window.addEventListener('blur', () => setBottomHot(false));
             })();
         ");
 

@@ -28,6 +28,7 @@ struct MacReaderMorePopover: View {
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(EInk.key) private var einkOn = false
     @AppStorage(ChapterSummaryPrefs.showAtTopKey) private var showChapterSummaryAtTop = true
+    @AppStorage(MacReaderCapsulePrefs.pinnedKey) private var capsulePinned = false
     @State private var activeRuleCount = 0
     @State private var activeColorRuleCount = 0
     @State private var highlightOpen = false
@@ -156,6 +157,21 @@ struct MacReaderMorePopover: View {
                     let next = !model.immersive
                     if next { dismiss() }
                     model.immersive = next
+                }
+                MacPopoverToggleRow(
+                    icon: capsulePinned ? "pin.fill" : "pin",
+                    title: String(localized: "锁定底部胶囊"),
+                    shortcut: nil,
+                    isOn: capsulePinned,
+                    ink: ink,
+                    ink2: ink2,
+                    ink3: ink3,
+                    hoverBg: rowHover,
+                    onTrack: switchOnTrack,
+                    onKnob: switchOnKnob,
+                    offTrack: switchOffTrack
+                ) {
+                    capsulePinned.toggle()
                 }
                 if model.chapterSummaries.isSupported {
                     MacPopoverToggleRow(

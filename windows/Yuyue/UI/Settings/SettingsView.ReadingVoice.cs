@@ -293,6 +293,44 @@ public sealed partial class SettingsView
         };
         PageBodyStack.Children.Add(new FluentSettingsCard("宽窗口下双栏显示", "左右并排显示两页", "col-2", twoColSw, dark: dark));
 
+        bool isDockedBar = string.Equals(_library.Prefs.ReaderBottomBarMode, "docked", StringComparison.OrdinalIgnoreCase);
+        var pinBarSw = new ToggleSwitch { IsOn = _library.Prefs.ReaderFloatingBarPinned };
+        pinBarSw.Toggled += (_, _) =>
+        {
+            _library.Prefs.ReaderFloatingBarPinned = pinBarSw.IsOn;
+            _library.SavePrefs();
+            BroadcastReaderSettingsWithoutSelfRefresh();
+        };
+        var pinBarCard = new FluentSettingsCard(
+            "悬浮胶囊常驻显示",
+            "开启后悬浮胶囊始终保持可见，不再随鼠标移开自动隐藏",
+            "pin",
+            pinBarSw,
+            dark: dark)
+        {
+            Visibility = isDockedBar ? Visibility.Collapsed : Visibility.Visible,
+        };
+        var bottomBarSeg = YYChrome.MakeSegmentedBar(
+            [("floating", "悬浮胶囊"), ("docked", "经典固定")],
+            isDockedBar ? "docked" : "floating",
+            v =>
+            {
+                _library.Prefs.ReaderBottomBarMode = v == "docked" ? "docked" : "floating";
+                _library.SavePrefs();
+                pinBarCard.Visibility = v == "docked" ? Visibility.Collapsed : Visibility.Visible;
+                BroadcastReaderSettingsWithoutSelfRefresh();
+            },
+            dark,
+            fontSize: 12,
+            height: 30);
+        PageBodyStack.Children.Add(new FluentSettingsCard(
+            "底部控制栏",
+            "悬浮胶囊在鼠标移开时自动隐藏，为正文多留出约 70px 纵向阅读空间；随时可切回经典固定底栏",
+            "sliders",
+            bottomBarSeg,
+            dark: dark));
+        PageBodyStack.Children.Add(pinBarCard);
+
         var modeCombo = new ComboBox { Width = 160 };
         modeCombo.Items.Add(L10n.T("左右翻页"));
         modeCombo.Items.Add(L10n.T("上下滚动"));

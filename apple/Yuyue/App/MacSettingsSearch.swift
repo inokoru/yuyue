@@ -38,6 +38,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     case readingPageTurnAnimation
     case readingPageTurnSound
     case readingTwoColumns
+    case readingCapsulePinned
     case readingJustify
     case readingIndent
     case readingCompressPunctuation
@@ -123,7 +124,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
              .appearanceShelfStyle, .appearanceWoodLedge, .appearanceLiquidGlass:
             .appearance
         case .readingPaper, .readingFont, .readingFontSize, .readingScript, .readingLineHeight, .readingMargin, .readingLayoutMode,
-             .readingPageTurnAnimation, .readingPageTurnSound, .readingTwoColumns, .readingJustify,
+             .readingPageTurnAnimation, .readingPageTurnSound, .readingTwoColumns, .readingCapsulePinned, .readingJustify,
              .readingIndent, .readingCompressPunctuation, .readingColorRules, .readingImmersiveShortcut, .readingImmersiveAlways,
              .readingImmersiveLine, .readingImmersiveMarks, .readingImmersiveHints, .readingImmersiveStill,
              .readingFocusMode:
@@ -463,6 +464,14 @@ enum SettingsSearchIndex {
                 detail: String(localized: "左右并排显示两页"),
                 section: nil,
                 keywords: ["two columns", "dual page", "spread", "column", "双页", "单页", "双栏", "单栏", "并排", "两页", "分栏"],
+                isPopular: false
+            ),
+            SettingsSearchItem(
+                anchor: .readingCapsulePinned,
+                title: String(localized: "锁定底部胶囊"),
+                detail: String(localized: "关闭后指针移至底部唤出，移开自动隐藏"),
+                section: nil,
+                keywords: ["capsule", "floating", "pin", "lock", "auto hide", "bottom bar", "底部胶囊", "悬浮胶囊", "胶囊", "锁定", "常驻", "自动隐藏", "底栏"],
                 isPopular: false
             ),
             SettingsSearchItem(

@@ -86016,6 +86016,86 @@
           }
         }
       }
+    },
+    "锁定底部胶囊" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pin Bottom Capsule"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鎖定底部膠囊"
+          }
+        }
+      }
+    },
+    "关闭后指针移至底部唤出，移开自动隐藏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When off, hover the bottom edge to show and auto-hide when moving away"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉後指標移至底部喚出，移開自動隱藏"
+          }
+        }
+      }
+    },
+    "取消锁定：移开鼠标自动隐藏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unpin: auto-hide when pointer moves away"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消鎖定：移開滑鼠自動隱藏"
+          }
+        }
+      }
+    },
+    "锁定胶囊：常驻显示" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pin capsule: keep always visible"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鎖定膠囊：常駐顯示"
+          }
+        }
+      }
+    },
+    "取消锁定胶囊" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unpin capsule"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消鎖定膠囊"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

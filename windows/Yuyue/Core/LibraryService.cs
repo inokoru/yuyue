@@ -228,6 +228,8 @@ public sealed class DevicePrefs
     public string LastShelfSection { get; set; } = "all"; // all | progress | podcasts | audio | notes | words | collections | col:<id>
     public bool NavPaneCompact { get; set; } = false;
     public string ReaderSpaceAction { get; set; } = "smart"; // smart (静读翻页/听书暂停) | listen (始终朗读暂停)
+    public string ReaderBottomBarMode { get; set; } = "floating"; // floating (悬浮胶囊) | docked (经典固定底栏)
+    public bool ReaderFloatingBarPinned { get; set; } = false; // 悬浮胶囊是否常驻显示
     public bool UseWarmMica { get; set; } = true;
     public double ReaderLeftPaneWidth { get; set; } = 260.0;
     public double ReaderScrollWidth { get; set; } = 0;

@@ -242,15 +242,54 @@
                 <!-- 3 槽预加载 WebView2 宿主 -->
                 <Grid x:Name="WebViewSlotHost" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
 
-                <!-- 纯听模式覆盖层 -->
-                <Grid x:Name="ListenOnlyCover" Visibility="Collapsed">
-                    <StackPanel Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="360">
-                        <ContentPresenter x:Name="ListenOnlyIcon" HorizontalAlignment="Center" />
-                        <TextBlock x:Name="ListenOnlyTitle" FontSize="17" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" />
-                        <TextBlock Text="纯听模式 · 已隐藏正文" FontSize="12" Opacity="0.7" HorizontalAlignment="Center" />
+                <!-- 纯听模式覆盖层（居中显示当前朗读句段与上下文，悬停底部可唤出悬浮胶囊） -->
+                <Grid
+                    x:Name="ListenOnlyCover"
+                    Visibility="Collapsed"
+                    PointerMoved="ListenOnlyCover_PointerMoved"
+                    PointerExited="ListenOnlyCover_PointerExited">
+                    <StackPanel Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="560" Padding="28,0,28,44">
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Opacity="0.72">
+                            <ContentPresenter x:Name="ListenOnlyIcon" VerticalAlignment="Center" />
+                            <TextBlock x:Name="ListenOnlyTitle" FontSize="13" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock
+                            x:Name="ListenOnlyPrevText"
+                            FontSize="14.5"
+                            LineHeight="24"
+                            Opacity="0.34"
+                            MaxLines="2"
+                            TextTrimming="CharacterEllipsis"
+                            TextAlignment="Center"
+                            TextWrapping="Wrap"
+                            Visibility="Collapsed" />
+                        <TextBlock
+                            x:Name="ListenOnlySentenceText"
+                            FontSize="22"
+                            LineHeight="34"
+                            FontWeight="Medium"
+                            TextAlignment="Center"
+                            TextWrapping="Wrap"
+                            Margin="0,4,0,4" />
+                        <TextBlock
+                            x:Name="ListenOnlyNextText"
+                            FontSize="14.5"
+                            LineHeight="24"
+                            Opacity="0.34"
+                            MaxLines="2"
+                            TextTrimming="CharacterEllipsis"
+                            TextAlignment="Center"
+                            TextWrapping="Wrap"
+                            Visibility="Collapsed" />
+                        <TextBlock x:Name="ListenOnlyHintText" Text="纯听模式 · 已隐藏正文" FontSize="11.5" Opacity="0.58" HorizontalAlignment="Center" Margin="0,4,0,0" />
                         <Button
                             Style="{StaticResource YYFluentButtonStyle}"
-                            Content="显示原文"
+                            Content="退出纯听 · 显示正文"
+                            CornerRadius="16"
+                            Height="32"
+                            MinHeight="32"
+                            Padding="16,0"
+                            Margin="0,6,0,0"
                             HorizontalAlignment="Center"
                             Click="ExitListenOnly_Click" />
                     </StackPanel>
@@ -536,6 +575,219 @@
                     </Button>
                 </StackPanel>
 
+                <!-- 悬浮胶囊底部边缘触发条（WebView2 未就绪或纯听覆盖时的无干扰兜底热区） -->
+                <Border
+                    x:Name="FloatingEdgeStrip"
+                    Visibility="Collapsed"
+                    Height="10"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Bottom"
+                    Background="Transparent"
+                    PointerEntered="FloatingEdgeStrip_PointerEntered"
+                    PointerExited="FloatingEdgeStrip_PointerExited" />
+
+                <!-- 悬浮模式隐藏时的右下角微弱进度角标（点击直接唤出胶囊） -->
+                <Button
+                    x:Name="FloatingIdleBadge"
+                    Visibility="Collapsed"
+                    Style="{StaticResource YYToolbarIconButtonStyle}"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom"
+                    Margin="0,0,18,8"
+                    Height="24"
+                    MinHeight="24"
+                    MinWidth="0"
+                    Padding="9,0"
+                    CornerRadius="12"
+                    BorderThickness="1"
+                    Opacity="0.72"
+                    ToolTipService.ToolTip="点击展开底部悬浮胶囊"
+                    PointerEntered="FloatingIdleBadge_PointerEntered"
+                    PointerExited="FloatingIdleBadge_PointerExited"
+                    Click="FloatingIdleBadge_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Ellipse x:Name="FloatingIdleDot" Width="6" Height="6" Visibility="Collapsed" VerticalAlignment="Center" />
+                        <TextBlock x:Name="FloatingIdleText" FontSize="11" FontWeight="Medium" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <!-- Windows 11 统一悬浮胶囊控制栏（静读与听书共栏，鼠标移开自动隐藏，释放 ~70px 纵向阅读空间） -->
+                <Border
+                    x:Name="FloatingCapsuleBorder"
+                    Visibility="Collapsed"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Bottom"
+                    Margin="0,0,0,16"
+                    Height="48"
+                    CornerRadius="24"
+                    BorderThickness="1"
+                    Opacity="0"
+                    IsHitTestVisible="False"
+                    PointerEntered="FloatingCapsule_PointerEntered"
+                    PointerExited="FloatingCapsule_PointerExited">
+                    <Border.RenderTransform>
+                        <TranslateTransform x:Name="FloatingCapsuleTranslate" Y="10" />
+                    </Border.RenderTransform>
+                    <Grid>
+                        <!-- 顶部细微高光边线（Windows 11 浮层立体感，墨水屏自动隐藏） -->
+                        <Border
+                            x:Name="FloatingCapsuleTopHighlight"
+                            Height="1"
+                            VerticalAlignment="Top"
+                            Margin="24,0,24,0"
+                            IsHitTestVisible="False" />
+
+                        <StackPanel
+                            Orientation="Horizontal"
+                            Spacing="4"
+                            Padding="8,0,8,0"
+                            VerticalAlignment="Center">
+                            <!-- 左：章节/当前朗读句 + 页码/百分比/状态（点击展开跳转滑块与撤销浮卡） -->
+                            <Button
+                                x:Name="FloatProgressBtn"
+                                Style="{StaticResource YYToolbarIconButtonStyle}"
+                                Width="216"
+                                Height="36"
+                                MinWidth="120"
+                                MinHeight="36"
+                                CornerRadius="18"
+                                Padding="10,0,10,0"
+                                HorizontalContentAlignment="Stretch"
+                                VerticalContentAlignment="Center"
+                                ToolTipService.ToolTip="点击快速跳转页码或章节 (Ctrl+G)"
+                                Click="FloatProgressBtn_Click">
+                                <StackPanel Spacing="1" VerticalAlignment="Center">
+                                    <TextBlock
+                                        x:Name="FloatTitleText"
+                                        FontSize="12.5"
+                                        FontWeight="SemiBold"
+                                        MaxLines="1"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <Grid ColumnSpacing="5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Ellipse
+                                            x:Name="FloatLiveDot"
+                                            Grid.Column="0"
+                                            Width="6"
+                                            Height="6"
+                                            Visibility="Collapsed"
+                                            VerticalAlignment="Center" />
+                                        <TextBlock
+                                            x:Name="FloatSubText"
+                                            Grid.Column="1"
+                                            FontSize="11"
+                                            Opacity="0.72"
+                                            MaxLines="1"
+                                            TextTrimming="CharacterEllipsis"
+                                            VerticalAlignment="Center" />
+                                    </Grid>
+                                </StackPanel>
+                            </Button>
+
+                            <Border x:Name="FloatSep1" Width="1" Height="20" Margin="4,0,4,0" VerticalAlignment="Center" />
+
+                            <!-- 中：翻页/切句 + 原位朗读/暂停 -->
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <Button
+                                    x:Name="FloatPrevBtn"
+                                    Style="{StaticResource YYToolbarIconButtonStyle}"
+                                    Width="34"
+                                    Height="34"
+                                    MinWidth="34"
+                                    MinHeight="34"
+                                    CornerRadius="17"
+                                    Padding="0"
+                                    ToolTipService.ToolTip="上一页 (←)"
+                                    Click="FloatPrevBtn_Click" />
+                                <Button
+                                    x:Name="FloatPlayPauseBtn"
+                                    Style="{StaticResource YYFluentAccentButtonStyle}"
+                                    Width="42"
+                                    Height="32"
+                                    MinWidth="42"
+                                    MinHeight="32"
+                                    CornerRadius="16"
+                                    Padding="0"
+                                    ToolTipService.ToolTip="开始朗读 / 暂停 (空格)"
+                                    Click="FloatPlayPauseBtn_Click" />
+                                <Button
+                                    x:Name="FloatNextBtn"
+                                    Style="{StaticResource YYToolbarIconButtonStyle}"
+                                    Width="34"
+                                    Height="34"
+                                    MinWidth="34"
+                                    MinHeight="34"
+                                    CornerRadius="17"
+                                    Padding="0"
+                                    ToolTipService.ToolTip="下一页 (→)"
+                                    Click="FloatNextBtn_Click" />
+                            </StackPanel>
+
+                            <Border x:Name="FloatSep2" Width="1" Height="20" Margin="4,0,4,0" VerticalAlignment="Center" />
+
+                            <!-- 右：音色胶囊 + 更多菜单（倍速/音量/定时/高亮/逐句/纯听/迷你窗/常驻/切回底栏） -->
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <Button
+                                    x:Name="FloatVoiceBtn"
+                                    Style="{StaticResource YYToolbarIconButtonStyle}"
+                                    Height="30"
+                                    MinHeight="30"
+                                    MinWidth="0"
+                                    CornerRadius="15"
+                                    Padding="11,0,9,0"
+                                    BorderThickness="0"
+                                    VerticalAlignment="Center"
+                                    ToolTipService.ToolTip="点击试听并切换朗读声音"
+                                    Click="FloatVoiceBtn_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                        <TextBlock
+                                            x:Name="FloatVoiceLabel"
+                                            Text="朗读"
+                                            FontSize="12"
+                                            FontWeight="SemiBold"
+                                            MaxWidth="78"
+                                            MaxLines="1"
+                                            TextTrimming="CharacterEllipsis"
+                                            VerticalAlignment="Center" />
+                                        <TextBlock
+                                            x:Name="FloatVoiceChevron"
+                                            Text="▾"
+                                            FontSize="9.5"
+                                            Opacity="0.78"
+                                            VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button
+                                    x:Name="FloatMoreBtn"
+                                    Style="{StaticResource YYToolbarIconButtonStyle}"
+                                    Width="34"
+                                    Height="34"
+                                    MinWidth="34"
+                                    MinHeight="34"
+                                    CornerRadius="17"
+                                    Padding="0"
+                                    ToolTipService.ToolTip="更多听书与底栏选项"
+                                    Click="FloatMoreBtn_Click" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- 胶囊底部内嵌 2.5px 阅读进度细线 -->
+                        <Grid
+                            x:Name="FloatProgressBarHost"
+                            Height="2.5"
+                            VerticalAlignment="Bottom"
+                            Margin="24,0,24,1"
+                            IsHitTestVisible="False"
+                            SizeChanged="FloatProgressBarHost_SizeChanged">
+                            <Border x:Name="FloatProgressTrack" CornerRadius="1.25" />
+                            <Border x:Name="FloatProgressFill" HorizontalAlignment="Left" Width="0" CornerRadius="1.25" />
+                        </Grid>
+                    </Grid>
+                </Border>
+
                 <!-- 顶部轻提醒条 -->
                 <Border
                     x:Name="ReaderAlertBanner"
@@ -772,6 +1024,17 @@
                         Content="纸本"
                         ToolTipService.ToolTip="快速切换日间 / 夜间阅读纸张"
                         Click="StatusPaperToggle_Click" />
+                    <Border x:Name="StatusSep4" Width="1" Height="11" Opacity="0.22" VerticalAlignment="Center" />
+                    <Button
+                        x:Name="StatusFloatingSwitchBtn"
+                        Style="{StaticResource YYTextActionButtonStyle}"
+                        Padding="6,0"
+                        MinHeight="20"
+                        FontSize="11"
+                        Opacity="0.82"
+                        Content="悬浮胶囊"
+                        ToolTipService.ToolTip="切换为底部悬浮胶囊（释放更多正文阅读空间）"
+                        Click="StatusSwitchToFloating_Click" />
                 </StackPanel>
             </Grid>
         </Border>

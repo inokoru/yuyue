@@ -1130,6 +1130,45 @@ struct WalkthroughRegressionTests {
     }
 
     #if os(macOS)
+    @Test func macOSBottomCapsuleAutoHideAndPinLock() {
+        // Default: hidden while mouse is away
+        #expect(MacReaderCapsulePrefs.shouldHide(
+            pinned: false, peeking: false, listenPopoverOpen: false,
+            listenOnly: false, capsuleModeActive: false, hasAlert: false, stepGuideOpen: false
+        ))
+        // Summoned when hovering the bottom edge
+        #expect(!MacReaderCapsulePrefs.shouldHide(
+            pinned: false, peeking: true, listenPopoverOpen: false,
+            listenOnly: false, capsuleModeActive: false, hasAlert: false, stepGuideOpen: false
+        ))
+        // Locked/pinned stays visible even when mouse leaves
+        #expect(!MacReaderCapsulePrefs.shouldHide(
+            pinned: true, peeking: false, listenPopoverOpen: false,
+            listenOnly: false, capsuleModeActive: false, hasAlert: false, stepGuideOpen: false
+        ))
+        // Open Listen popover, listen-only mode, morph strip, alert, or step guide keeps capsule open
+        #expect(!MacReaderCapsulePrefs.shouldHide(
+            pinned: false, peeking: false, listenPopoverOpen: true,
+            listenOnly: false, capsuleModeActive: false, hasAlert: false, stepGuideOpen: false
+        ))
+        #expect(!MacReaderCapsulePrefs.shouldHide(
+            pinned: false, peeking: false, listenPopoverOpen: false,
+            listenOnly: true, capsuleModeActive: false, hasAlert: false, stepGuideOpen: false
+        ))
+        #expect(!MacReaderCapsulePrefs.shouldHide(
+            pinned: false, peeking: false, listenPopoverOpen: false,
+            listenOnly: false, capsuleModeActive: true, hasAlert: false, stepGuideOpen: false
+        ))
+        #expect(!MacReaderCapsulePrefs.shouldHide(
+            pinned: false, peeking: false, listenPopoverOpen: false,
+            listenOnly: false, capsuleModeActive: false, hasAlert: true, stepGuideOpen: false
+        ))
+        #expect(!MacReaderCapsulePrefs.shouldHide(
+            pinned: false, peeking: false, listenPopoverOpen: false,
+            listenOnly: false, capsuleModeActive: false, hasAlert: false, stepGuideOpen: true
+        ))
+    }
+
     @Test func `Beneath lookup card stays inside viewport and respects bottom insets`() {
         let viewport = CGSize(width: 900, height: 680)
         let card = CGSize(width: 330, height: 180)
