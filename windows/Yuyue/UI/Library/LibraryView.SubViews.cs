@@ -5,9 +5,11 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
 using Windows.System;
 using Windows.UI;
 using Windows.UI.Core;
@@ -899,9 +901,14 @@ public sealed partial class LibraryView
             }
             Grid.SetColumn(metaLeft, 0);
 
-            MenuFlyout BuildCardMenu() => global::Yuyue.Reader.FluentNoteUI.BuildNoteMenuFlyout(
+            MenuFlyout BuildCardMenu(
+                FrameworkElement? styleAnchor = null,
+                Func<Point?>? stylePositionProvider = null,
+                FlyoutPlacementMode stylePlacement = FlyoutPlacementMode.BottomEdgeAlignedRight) =>
+                global::Yuyue.Reader.FluentNoteUI.BuildNoteMenuFlyout(
                 mark: capMark,
                 dark: dark,
+                tint: _library.Prefs.Tint,
                 onEdit: () => _ = EditIndexedNoteAsync(entry, capBook),
                 onCopy: CopyNoteText,
                 onChangeStyle: style =>
@@ -958,7 +965,10 @@ public sealed partial class LibraryView
                 bookTitle: displayTitle,
                 onJumpToBook: capBook is not null ? () => TryOpenBook(capBook, section: capMark.Section, sentence: (int)capMark.Start.Sentence) : null,
                 chapterTitle: entry.ChapterTitle,
-                onStartMultiSelect: () => ToggleNoteSelection(entryKey, extendRange: false));
+                onStartMultiSelect: () => ToggleNoteSelection(entryKey, extendRange: false),
+                styleAnchor: styleAnchor,
+                stylePositionProvider: stylePositionProvider,
+                stylePlacement: stylePlacement);
 
             header.Children.Add(metaLeft);
             if (!_notesSelecting)
@@ -1036,7 +1046,7 @@ public sealed partial class LibraryView
                     CornerRadius = new CornerRadius(6),
                 };
                 ToolTipService.SetToolTip(moreBtn, L10n.T("更多"));
-                moreBtn.Click += (_, _) => BuildCardMenu().ShowAt(moreBtn);
+                moreBtn.Click += (_, _) => BuildCardMenu(styleAnchor: moreBtn).ShowAt(moreBtn);
 
                 actions.Children.Add(editNoteBtn);
                 actions.Children.Add(copyBtn);
@@ -1111,7 +1121,17 @@ public sealed partial class LibraryView
             };
 
             if (!_notesSelecting)
-                card.ContextFlyout = BuildCardMenu();
+            {
+                Point? lastContextPos = null;
+                card.ContextRequested += (_, args) =>
+                {
+                    lastContextPos = args.TryGetPosition(card, out Point pt) ? pt : null;
+                };
+                card.ContextFlyout = BuildCardMenu(
+                    styleAnchor: card,
+                    stylePositionProvider: () => lastContextPos,
+                    stylePlacement: FlyoutPlacementMode.BottomEdgeAlignedLeft);
+            }
 
             if (_notesSelecting)
             {

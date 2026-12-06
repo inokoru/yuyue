@@ -1160,6 +1160,7 @@ internal static class FluentNoteUI
     public static MenuFlyout BuildNoteMenuFlyout(
         Mark mark,
         bool dark,
+        YYTint tint,
         Action onEdit,
         Action<string, string> onCopy,
         Action<MarkStyle> onChangeStyle,
@@ -1170,7 +1171,10 @@ internal static class FluentNoteUI
         Action? onJumpToBook = null,
         Action? onAdjustRange = null,
         string? chapterTitle = null,
-        Action? onStartMultiSelect = null)
+        Action? onStartMultiSelect = null,
+        FrameworkElement? styleAnchor = null,
+        Func<Point?>? stylePositionProvider = null,
+        FlyoutPlacementMode stylePlacement = FlyoutPlacementMode.BottomEdgeAlignedRight)
     {
         var p = ThemeHelper.Palette(dark);
         var menu = new MenuFlyout();
@@ -1222,23 +1226,15 @@ internal static class FluentNoteUI
             menu.Items.Add(copyBoth);
         }
 
-        var styles = new MenuFlyoutSubItem { Text = L10n.T("更改样式") };
-        foreach (var (style, label) in new[]
-        {
-            (MarkStyle.Yellow, "黄色"),
-            (MarkStyle.Blue, "蓝色"),
-            (MarkStyle.Pink, "粉色"),
-            (MarkStyle.Wave, "波浪线"),
-            (MarkStyle.Underline, "下划线"),
-            (MarkStyle.Dotted, "点线"),
-        })
-        {
-            var captured = style;
-            var item = new RadioMenuFlyoutItem { Text = L10n.T(label), IsChecked = mark.Style == style };
-            item.Click += (_, _) => onChangeStyle(captured);
-            styles.Items.Add(item);
-        }
-        menu.Items.Add(styles);
+        AddStylePickerMenuItem(
+            menu,
+            mark.Style,
+            dark,
+            tint,
+            onChangeStyle,
+            anchor: styleAnchor,
+            positionProvider: stylePositionProvider,
+            placement: stylePlacement);
 
         menu.Items.Add(new MenuFlyoutSeparator());
 
@@ -1283,17 +1279,30 @@ internal static class FluentNoteUI
     /// <summary>
     /// Visual 3×2 highlight style picker Flyout matching the prototype and reader swatches:
     /// top row = 3 watercolor fill circles, bottom row = 3 editorial line glyphs (wave / underline / dotted).
+    /// When <paramref name="currentStyle"/> is specified, highlights the currently active style.
     /// </summary>
-    public static Flyout BuildBatchStylePickerFlyout(bool dark, YYTint tint, Action<MarkStyle> onSelect)
+    public static Flyout BuildStylePickerFlyout(
+        bool dark,
+        YYTint tint,
+        Action<MarkStyle> onSelect,
+        MarkStyle? currentStyle = null,
+        string? title = null,
+        FlyoutPlacementMode placement = FlyoutPlacementMode.Top)
     {
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(tint, dark);
+        var flyoutTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
         Flyout? flyout = null;
 
-        var root = new StackPanel { Spacing = 10, Width = 282 };
+        var root = new StackPanel
+        {
+            Spacing = 10,
+            Width = 282,
+            RequestedTheme = flyoutTheme,
+        };
         root.Children.Add(new TextBlock
         {
-            Text = L10n.T("批量更改划线样式"),
+            Text = title ?? L10n.T(currentStyle.HasValue ? "更改划线样式" : "批量更改划线样式"),
             FontSize = 12.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = ThemeHelper.Brush(p.T1),
@@ -1318,6 +1327,7 @@ internal static class FluentNoteUI
         foreach (var (st, r, c) in styles)
         {
             var captured = st;
+            bool isCurrent = currentStyle == st;
             var content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -1327,7 +1337,7 @@ internal static class FluentNoteUI
             };
             if (IsLineMarkStyle(st))
             {
-                content.Children.Add(BuildMarkLineGlyph(st, selected: false, dark, p.T1, tc.Accent, width: 17, height: 14));
+                content.Children.Add(BuildMarkLineGlyph(st, selected: isCurrent, dark, p.T1, tc.Accent, width: 17, height: 14));
             }
             else
             {
@@ -1337,8 +1347,10 @@ internal static class FluentNoteUI
                     Height = 12,
                     CornerRadius = new CornerRadius(6),
                     Background = ThemeHelper.Brush(MarkStyleSwatchFill(st, dark)),
-                    BorderBrush = ThemeHelper.Brush(dark ? Color.FromArgb(46, 255, 255, 255) : Color.FromArgb(34, 0, 0, 0)),
-                    BorderThickness = new Thickness(0.75),
+                    BorderBrush = ThemeHelper.Brush(isCurrent
+                        ? tc.Accent
+                        : (dark ? Color.FromArgb(46, 255, 255, 255) : Color.FromArgb(34, 0, 0, 0))),
+                    BorderThickness = new Thickness(isCurrent ? 1.25 : 0.75),
                     VerticalAlignment = VerticalAlignment.Center,
                 });
             }
@@ -1346,7 +1358,8 @@ internal static class FluentNoteUI
             {
                 Text = MarkStyleLabel(st),
                 FontSize = 12,
-                Foreground = ThemeHelper.Brush(p.T1),
+                FontWeight = isCurrent ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = ThemeHelper.Brush(isCurrent ? tc.Accent : p.T1),
                 VerticalAlignment = VerticalAlignment.Center,
             });
 
@@ -1358,11 +1371,12 @@ internal static class FluentNoteUI
                 MinHeight = 34,
                 Padding = new Thickness(6, 0, 6, 0),
                 CornerRadius = new CornerRadius(8),
-                Background = ThemeHelper.Brush(p.Bg),
-                BorderBrush = ThemeHelper.Brush(p.Line),
-                BorderThickness = new Thickness(1),
+                Background = ThemeHelper.Brush(isCurrent ? tc.AccentSoft : p.Bg),
+                BorderBrush = ThemeHelper.Brush(isCurrent ? tc.Accent : p.Line),
+                BorderThickness = new Thickness(isCurrent ? 1.5 : 1),
                 UseSystemFocusVisuals = false,
             };
+            AutomationProperties.SetName(btn, MarkStyleLabel(st));
             btn.Click += (_, _) =>
             {
                 flyout?.Hide();
@@ -1377,6 +1391,7 @@ internal static class FluentNoteUI
         UiTypography.ApplyTree(root);
 
         var presenterStyle = new Style(typeof(FlyoutPresenter));
+        presenterStyle.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, flyoutTheme));
         presenterStyle.Setters.Add(new Setter(Control.BackgroundProperty, ThemeHelper.Brush(p.Card)));
         presenterStyle.Setters.Add(new Setter(Control.BorderBrushProperty, ThemeHelper.Brush(p.Line)));
         presenterStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
@@ -1387,11 +1402,114 @@ internal static class FluentNoteUI
 
         flyout = new Flyout
         {
-            Placement = FlyoutPlacementMode.Top,
+            Placement = placement,
+            ShouldConstrainToRootBounds = true,
             FlyoutPresenterStyle = presenterStyle,
             Content = root,
         };
         return flyout;
+    }
+
+    public static Flyout BuildBatchStylePickerFlyout(bool dark, YYTint tint, Action<MarkStyle> onSelect) =>
+        BuildStylePickerFlyout(
+            dark,
+            tint,
+            onSelect,
+            currentStyle: null,
+            title: L10n.T("批量更改划线样式"),
+            placement: FlyoutPlacementMode.Top);
+
+    /// <summary>
+    /// Adds a unified「更改样式…」item to a <see cref="MenuFlyout"/> that opens the visual 3×2 style picker
+    /// after the menu finishes closing so WinUI 3 light-dismiss layers never race.
+    /// </summary>
+    public static MenuFlyoutItem AddStylePickerMenuItem(
+        MenuFlyout menu,
+        MarkStyle currentStyle,
+        bool dark,
+        YYTint tint,
+        Action<MarkStyle> onChangeStyle,
+        FrameworkElement? anchor = null,
+        Func<Point?>? positionProvider = null,
+        FlyoutPlacementMode placement = FlyoutPlacementMode.BottomEdgeAlignedRight)
+    {
+        MarkStyle activeStyle = currentStyle;
+        bool openPicker = false;
+        FrameworkElement? capturedTarget = null;
+
+        void OpenPicker(FrameworkElement target)
+        {
+            var pos = positionProvider?.Invoke();
+            ShowStylePickerFlyoutDeferred(
+                target,
+                dark,
+                tint,
+                activeStyle,
+                nextStyle =>
+                {
+                    activeStyle = nextStyle;
+                    onChangeStyle(nextStyle);
+                },
+                position: pos,
+                placement: placement);
+        }
+
+        var styleItem = new MenuFlyoutItem { Text = L10n.T("更改样式…") };
+        styleItem.Click += (_, _) =>
+        {
+            capturedTarget = anchor ?? menu.Target;
+            if (menu.IsOpen)
+            {
+                openPicker = true;
+            }
+            else if (capturedTarget is not null)
+            {
+                OpenPicker(capturedTarget);
+            }
+        };
+        menu.Closed += (_, _) =>
+        {
+            if (!openPicker) return;
+            openPicker = false;
+            var target = capturedTarget ?? anchor;
+            if (target is null) return;
+            OpenPicker(target);
+        };
+        menu.Items.Add(styleItem);
+        return styleItem;
+    }
+
+    public static void ShowStylePickerFlyoutDeferred(
+        FrameworkElement target,
+        bool dark,
+        YYTint tint,
+        MarkStyle? currentStyle,
+        Action<MarkStyle> onSelect,
+        Point? position = null,
+        FlyoutPlacementMode placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
+        string? title = null)
+    {
+        void Open()
+        {
+            if (!target.IsLoaded || target.XamlRoot is null) return;
+            var flyout = BuildStylePickerFlyout(dark, tint, onSelect, currentStyle, title, placement);
+            try
+            {
+                var opts = new FlyoutShowOptions { Placement = placement };
+                if (position is { } pt)
+                    opts.Position = pt;
+                flyout.ShowAt(target, opts);
+            }
+            catch
+            {
+                // Anchor detached before deferred Flyout could open.
+            }
+        }
+
+        if (target.DispatcherQueue is { } dq)
+            dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Open);
+        else
+            Open();
     }
 
     /// <summary>

@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
 using Windows.UI;
 using Yuyue.Core;
 using Yuyue.Design;
@@ -1321,6 +1322,22 @@ public sealed class BookRecordPageBuilder
                     item.Children.Add(tRow);
                 }
 
+                var btn = new Button
+                {
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Background = new SolidColorBrush(Colors.Transparent),
+                    BorderThickness = new Thickness(0),
+                    Padding = new Thickness(0),
+                    UseSystemFocusVisuals = false,
+                    Content = item,
+                };
+                Point? lastContextPos = null;
+                btn.ContextRequested += (_, args) =>
+                {
+                    lastContextPos = args.TryGetPosition(btn, out Point pt) ? pt : null;
+                };
+
                 var ctx = new MenuFlyout();
                 if (!book.Record)
                 {
@@ -1342,27 +1359,20 @@ public sealed class BookRecordPageBuilder
                 };
                 ctx.Items.Add(editNoteMi);
 
-                var styleSub = new MenuFlyoutSubItem { Text = L10n.T("更改样式") };
-                foreach (var (st, stName) in new[]
-                {
-                    (MarkStyle.Yellow, "黄色"),
-                    (MarkStyle.Blue, "蓝色"),
-                    (MarkStyle.Pink, "粉色"),
-                    (MarkStyle.Wave, "波浪线"),
-                    (MarkStyle.Underline, "下划线"),
-                    (MarkStyle.Dotted, "点线"),
-                })
-                {
-                    var targetStyle = st;
-                    var smi = new ToggleMenuFlyoutItem { Text = L10n.T(stName), IsChecked = mk.Style == targetStyle };
-                    smi.Click += (_, _) =>
+                global::Yuyue.Reader.FluentNoteUI.AddStylePickerMenuItem(
+                    ctx,
+                    mk.Style,
+                    dark,
+                    _library.Prefs.Tint,
+                    targetStyle =>
                     {
+                        if (mk.Style == targetStyle) return;
                         _library.SetMarkStyle(book.Id, mk.Id, targetStyle);
                         _shelf.RefreshBooks();
-                    };
-                    styleSub.Items.Add(smi);
-                }
-                ctx.Items.Add(styleSub);
+                    },
+                    anchor: btn,
+                    positionProvider: () => lastContextPos,
+                    placement: FlyoutPlacementMode.BottomEdgeAlignedLeft);
 
                 var copyMi = new MenuFlyoutItem { Text = L10n.T("复制") };
                 copyMi.Click += (_, _) =>
@@ -1397,18 +1407,8 @@ public sealed class BookRecordPageBuilder
                 ctx.Items.Add(shareMi);
                 ctx.Items.Add(new MenuFlyoutSeparator());
                 ctx.Items.Add(delMi);
-
-                var btn = new Button
-                {
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    Background = new SolidColorBrush(Colors.Transparent),
-                    BorderThickness = new Thickness(0),
-                    Padding = new Thickness(0),
-                    UseSystemFocusVisuals = false,
-                    ContextFlyout = ctx,
-                    Content = item,
-                };
+                UiTypography.ApplyFlyout(ctx);
+                btn.ContextFlyout = ctx;
                 if (!book.Record)
                     btn.Click += (_, _) => _shelf.TryOpenBook(book, section: mk.Section, sentence: (int)mk.Start.Sentence);
                 mStack.Children.Add(btn);

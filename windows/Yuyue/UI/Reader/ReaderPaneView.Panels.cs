@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
 using Windows.System;
 using Windows.UI;
 using Windows.UI.Core;
@@ -1976,7 +1977,7 @@ public sealed partial class ReaderPaneView
                         };
                         AutomationProperties.SetName(moreBtn, L10n.T("更多"));
                         ToolTipService.SetToolTip(moreBtn, L10n.T("更多"));
-                        moreBtn.Click += (_, _) => BuildNoteActions(captured, capturedChapter).ShowAt(moreBtn);
+                        moreBtn.Click += (_, _) => BuildNoteActions(captured, capturedChapter, styleAnchor: moreBtn).ShowAt(moreBtn);
 
                         var leftActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
                         leftActions.Children.Add(editBtn);
@@ -2004,7 +2005,19 @@ public sealed partial class ReaderPaneView
                     };
 
                     if (!_notesPaneSelecting)
-                        card.ContextFlyout = BuildNoteActions(captured, capturedChapter);
+                    {
+                        Point? lastContextPos = null;
+                        card.ContextRequested += (_, args) =>
+                        {
+                            lastContextPos = args.TryGetPosition(card, out Point pt) ? pt : null;
+                        };
+                        card.ContextFlyout = BuildNoteActions(
+                            captured,
+                            capturedChapter,
+                            styleAnchor: card,
+                            stylePositionProvider: () => lastContextPos,
+                            stylePlacement: FlyoutPlacementMode.BottomEdgeAlignedLeft);
+                    }
 
                     if (_notesPaneSelecting)
                     {
@@ -2105,12 +2118,18 @@ public sealed partial class ReaderPaneView
         return root;
     }
 
-    private MenuFlyout BuildNoteActions(Mark mark, string? chapterTitle = null)
+    private MenuFlyout BuildNoteActions(
+        Mark mark,
+        string? chapterTitle = null,
+        FrameworkElement? styleAnchor = null,
+        Func<Point?>? stylePositionProvider = null,
+        FlyoutPlacementMode stylePlacement = FlyoutPlacementMode.BottomEdgeAlignedRight)
     {
         bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
         return FluentNoteUI.BuildNoteMenuFlyout(
             mark: mark,
             dark: dark,
+            tint: _library.Prefs.Tint,
             onEdit: () => _ = OpenThoughtEditorAsync(mark),
             onCopy: (text, toast) => CopyTextToClipboard(text, toast),
             onChangeStyle: style =>
@@ -2137,7 +2156,10 @@ public sealed partial class ReaderPaneView
             bookTitle: _detail.Summary.Title,
             onAdjustRange: () => _ = AdjustMarkRangeFromSidebarAsync(mark),
             chapterTitle: chapterTitle,
-            onStartMultiSelect: () => ToggleNotesPaneSelection(mark.Id, extendRange: false));
+            onStartMultiSelect: () => ToggleNotesPaneSelection(mark.Id, extendRange: false),
+            styleAnchor: styleAnchor,
+            stylePositionProvider: stylePositionProvider,
+            stylePlacement: stylePlacement);
     }
 
     private void RefreshMarkViews()

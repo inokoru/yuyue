@@ -3207,23 +3207,20 @@ public sealed partial class ReaderPaneView
         {
             AddItem(string.IsNullOrWhiteSpace(existingMark.Note) ? "写想法…" : "改想法…", () => _ = OpenThoughtEditorAsync(existingMark));
 
-            var stylesSub = new MenuFlyoutSubItem { Text = L10n.T("更改样式") };
-            foreach (var (st, label) in new[]
-            {
-                (MarkStyle.Yellow, "黄色"),
-                (MarkStyle.Blue, "蓝色"),
-                (MarkStyle.Pink, "粉色"),
-                (MarkStyle.Wave, "波浪线"),
-                (MarkStyle.Underline, "下划线"),
-                (MarkStyle.Dotted, "点线"),
-            })
-            {
-                var stCap = st;
-                var radio = new RadioMenuFlyoutItem { Text = L10n.T(label), IsChecked = existingMark.Style == st };
-                radio.Click += (_, _) => ChangeMarkStyleWithUndo(existingMark, stCap);
-                stylesSub.Items.Add(radio);
-            }
-            menu.Items.Add(stylesSub);
+            bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+            FluentNoteUI.AddStylePickerMenuItem(
+                menu,
+                existingMark.Style,
+                dark,
+                _library.Prefs.Tint,
+                st =>
+                {
+                    if (existingMark.Style == st) return;
+                    ChangeMarkStyleWithUndo(existingMark, st);
+                },
+                anchor: BookStage,
+                positionProvider: () => pos,
+                placement: FlyoutPlacementMode.BottomEdgeAlignedLeft);
 
             AddItem("复制原文", () =>
             {
