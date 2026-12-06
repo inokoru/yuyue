@@ -9,6 +9,7 @@ import YuyueCore
 struct MacReaderView: View {
     @Bindable var model: ReaderModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @AppStorage("reader.panel") private var savedPanel = ""
     private var panel: ReaderPanel? {
         get { model.panel }
@@ -111,8 +112,18 @@ struct MacReaderView: View {
                 }
             }
 
-            MacCompanionDeck(layout: companionLayout, paper: paper, tint: tint) {
-                CompanionPanel(model: model, layout: companionLayout) {
+            MacCompanionDeck(
+                layout: companionLayout,
+                model: model,
+                paper: paper,
+                tint: tint,
+                onClose: { panel = nil }
+            ) {
+                CompanionPanel(
+                    model: model,
+                    layout: companionLayout,
+                    onOpenSettings: { openSettings() }
+                ) {
                     panel = nil
                 }
             }

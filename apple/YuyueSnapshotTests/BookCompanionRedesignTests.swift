@@ -520,6 +520,72 @@ struct BookCompanionRedesignTests {
         layout.toggleMode()
         #expect(layout.mode == .floating)
         #expect(layout.dockedPageInset == 0)
+        #expect(layout.isFloatingWindowActive == true)
+        #expect(layout.isSidebarMounted == false)
+    }
+
+    @Test func `CompanionGeometry places floating window outside reader when screen permits and supports multi-monitor bounds`() {
+        let primary = CGRect(x: 0, y: 0, width: 1920, height: 1055)
+        let secondary = CGRect(x: 1920, y: 0, width: 1920, height: 1055)
+        let reader = CGRect(x: 200, y: 180, width: 1040, height: 720)
+
+        // Default placement sits outside to the right of the reader window so reading text is never covered
+        let placedRight = CompanionGeometry.floatingScreenFrame(
+            width: 404,
+            height: 600,
+            screenX: nil,
+            screenY: nil,
+            readerFrame: reader,
+            visibleFrames: [primary, secondary]
+        )
+        #expect(placedRight.minX == reader.maxX + CompanionGeometry.exteriorGap)
+        #expect(placedRight.width == 404)
+
+        // When reader sits near right edge of a single display, default placement moves outside to the left
+        let rightAlignedReader = CGRect(x: 780, y: 180, width: 1040, height: 720)
+        let placedLeft = CompanionGeometry.floatingScreenFrame(
+            width: 404,
+            height: 600,
+            screenX: nil,
+            screenY: nil,
+            readerFrame: rightAlignedReader,
+            visibleFrames: [primary]
+        )
+        #expect(placedLeft.maxX == rightAlignedReader.minX - CompanionGeometry.exteriorGap)
+
+        // Saved position on secondary display stays on secondary display
+        let savedOnSecond = CompanionGeometry.floatingScreenFrame(
+            width: 420,
+            height: 640,
+            screenX: 2300,
+            screenY: 220,
+            readerFrame: reader,
+            visibleFrames: [primary, secondary]
+        )
+        #expect(savedOnSecond.minX == 2300)
+        #expect(savedOnSecond.minY == 220)
+
+        // If secondary display is unplugged, clamps safely back onto primary display
+        let recovered = CompanionGeometry.floatingScreenFrame(
+            width: 420,
+            height: 640,
+            screenX: 2300,
+            screenY: 220,
+            readerFrame: reader,
+            visibleFrames: [primary]
+        )
+        #expect(recovered.maxX <= primary.maxX - CompanionGeometry.screenEdgeMargin)
+        #expect(recovered.minX >= primary.minX + CompanionGeometry.screenEdgeMargin)
+
+        // Dragging past reader's right edge (outside the window) disarms docking instead of snapping back
+        #expect(CompanionGeometry.shouldArmRightEdgeDock(cursorScreen: CGPoint(x: reader.maxX - 18, y: 420), readerFrame: reader) == true)
+        #expect(CompanionGeometry.shouldArmRightEdgeDock(cursorScreen: CGPoint(x: reader.maxX + 24, y: 420), readerFrame: reader) == false)
+
+        // Screen-space South resize keeps top (maxY) anchored
+        let startScreen = CGRect(x: 1260, y: 260, width: 404, height: 560)
+        let southExpanded = CompanionGeometry.resizedScreenFrame(edge: .s, start: startScreen, dx: 0, dyScreen: -50, visibleFrame: primary)
+        #expect(southExpanded.maxY == startScreen.maxY)
+        #expect(southExpanded.height == 610)
     }
     #endif
 

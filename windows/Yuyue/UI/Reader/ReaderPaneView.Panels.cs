@@ -1071,6 +1071,8 @@ public sealed partial class ReaderPaneView
 
     private void ShowCompanionFlyout(Flyout flyout, FrameworkElement anchor, bool rerenderOnCloseIfNeeded = false)
     {
+        if (IsCompanionFloatingActive)
+            flyout.ShouldConstrainToRootBounds = false;
         if (rerenderOnCloseIfNeeded)
             _pendingCompanionRerender = true;
         bool counted = false;
@@ -1118,12 +1120,16 @@ public sealed partial class ReaderPaneView
         {
             RightPaneBody.Children.Clear();
             CompanionFloatBody.Children.Clear();
-            CompanionFloatBody.Children.Add(BuildCompanionPane(dark));
-            UiTypography.ApplyTree(CompanionFloatBody);
+            var win = EnsureCompanionFloatingWindow();
+            win.BodyHost.Children.Clear();
+            win.BodyHost.Children.Add(BuildCompanionPane(dark));
+            L10n.ApplyTree(win.BodyHost);
+            UiTypography.ApplyTree(win.BodyHost);
             return;
         }
 
         CompanionFloatBody.Children.Clear();
+        _companionWindow?.BodyHost.Children.Clear();
         RightPaneBody.Children.Clear();
         switch (_rightPaneTab)
         {

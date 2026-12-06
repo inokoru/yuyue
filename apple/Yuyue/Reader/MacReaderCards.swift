@@ -1565,6 +1565,7 @@ private struct Tile: View {
 struct CompanionPanel: View {
     @Bindable var model: ReaderModel
     var layout: CompanionPanelLayout? = nil
+    var onOpenSettings: (() -> Void)? = nil
     var onClose: (() -> Void)? = nil
 
     @State private var draft = ""
@@ -1829,7 +1830,19 @@ struct CompanionPanel: View {
             }
         }
         .onAppear {
-            if contextBookIDs.isEmpty {
+            if let layout {
+                if !layout.composerDraft.isEmpty && draft.isEmpty {
+                    draft = layout.composerDraft
+                }
+                if !layout.composerContextBookIDs.isEmpty {
+                    contextBookIDs = layout.composerContextBookIDs
+                } else if contextBookIDs.isEmpty {
+                    contextBookIDs = [model.bookID]
+                }
+                if activeCommand == nil, let savedCmd = layout.composerActiveCommand {
+                    activeCommand = savedCmd
+                }
+            } else if contextBookIDs.isEmpty {
                 contextBookIDs = [model.bookID]
             }
             refreshShelfBooks()
@@ -1854,10 +1867,18 @@ struct CompanionPanel: View {
         }
         .onChange(of: model.bookID) { _, newID in
             contextBookIDs = [newID]
+            layout?.composerContextBookIDs = [newID]
             refreshShelfBooks()
             companion.refreshCoverageSummary()
         }
+        .onChange(of: contextBookIDs) { _, ids in
+            layout?.composerContextBookIDs = ids
+        }
+        .onChange(of: activeCommand) { _, cmd in
+            layout?.composerActiveCommand = cmd
+        }
         .onChange(of: draft) { _, new in
+            layout?.composerDraft = new
             if slashDismissedForDraft != new { slashDismissedForDraft = nil }
             if mentionDismissedForDraft != new { mentionDismissedForDraft = nil }
             if CompanionMention.activeQuery(in: new, cursorUTF16: cursorUTF16) != nil {
@@ -3786,7 +3807,11 @@ struct CompanionPanel: View {
 
     private func openCompanionSettings() {
         UserDefaults.standard.set(SettingsPage.companion.rawValue, forKey: "settings.page")
-        openSettings()
+        if let onOpenSettings {
+            onOpenSettings()
+        } else {
+            openSettings()
+        }
     }
 }
 

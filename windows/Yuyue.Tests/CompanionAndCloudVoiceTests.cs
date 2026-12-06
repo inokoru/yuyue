@@ -572,6 +572,38 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         Assert.True(CompanionDeckGeometry.ShouldArmRightEdgeDock(1250, 1280));
         Assert.False(CompanionDeckGeometry.ShouldUndockOnDrag(3, 3));
         Assert.True(CompanionDeckGeometry.ShouldUndockOnDrag(6, 0));
+
+        // Detached OS screen-space placement: places outside reader window when screen permits
+        var primaryWork = new CompanionDeckGeometry.ScreenRectInt(0, 0, 1920, 1040);
+        var secondaryWork = new CompanionDeckGeometry.ScreenRectInt(1920, 0, 1920, 1040);
+        var ownerWin = new CompanionDeckGeometry.ScreenRectInt(180, 120, 1100, 760);
+
+        var outsideRight = CompanionDeckGeometry.ResolveFloatingScreenBounds(
+            404, 600, null, null, 1.0, ownerWin, [primaryWork, secondaryWork]);
+        Assert.Equal(ownerWin.Right + (int)CompanionDeckGeometry.ExteriorGapDip, outsideRight.X);
+        Assert.Equal(404, outsideRight.Width);
+
+        // Places outside to the left when reader sits near right edge of single display
+        var rightOwner = new CompanionDeckGeometry.ScreenRectInt(760, 120, 1100, 760);
+        var outsideLeft = CompanionDeckGeometry.ResolveFloatingScreenBounds(
+            404, 600, null, null, 1.0, rightOwner, [primaryWork]);
+        Assert.Equal(rightOwner.X - (int)CompanionDeckGeometry.ExteriorGapDip, outsideLeft.Right);
+
+        // Preserves saved position on secondary display, and recovers if secondary display is unplugged
+        var onSecondary = CompanionDeckGeometry.ResolveFloatingScreenBounds(
+            420, 640, 2300, 180, 1.0, ownerWin, [primaryWork, secondaryWork]);
+        Assert.Equal(2300, onSecondary.X);
+        Assert.Equal(180, onSecondary.Y);
+
+        var recoveredPrimary = CompanionDeckGeometry.ResolveFloatingScreenBounds(
+            420, 640, 2300, 180, 1.0, ownerWin, [primaryWork]);
+        Assert.True(recoveredPrimary.Right <= primaryWork.Right - (int)CompanionDeckGeometry.ScreenEdgeMarginDip);
+        Assert.True(recoveredPrimary.X >= primaryWork.X + (int)CompanionDeckGeometry.ScreenEdgeMarginDip);
+
+        // Moving outside reader window to the right (> stageWidth + 8) disarms dock so exterior placement never snaps back
+        Assert.True(CompanionDeckGeometry.ShouldArmRightEdgeDockInStage(1260, 400, 1280, 800));
+        Assert.False(CompanionDeckGeometry.ShouldArmRightEdgeDockInStage(1310, 400, 1280, 800));
+        Assert.False(CompanionDeckGeometry.ShouldArmRightEdgeDockInStage(1260, -30, 1280, 800));
     }
 
     [Fact]

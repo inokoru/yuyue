@@ -3,7 +3,7 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
-/// Display mode for macOS 书伴: floating glass panel over the reader, or docked right-hand sidebar.
+/// Display mode for macOS 书伴: detached OS floating window, or docked right-hand sidebar.
 nonisolated enum CompanionDisplayMode: String, Codable, Equatable, Sendable {
     case floating
     case sidebar
@@ -75,7 +75,7 @@ nonisolated enum CompanionResizeEdge: CaseIterable, Equatable, Sendable {
     }
 }
 
-/// Pure geometry & rubber-band math for 书伴's floating/sidebar layout (unit-testable without views).
+/// Pure geometry & screen-placement math for 书伴's floating window and docked sidebar layout (unit-testable without views).
 nonisolated enum CompanionGeometry {
     static let margin: CGFloat = 10
     static let topInset: CGFloat = 6
@@ -92,8 +92,10 @@ nonisolated enum CompanionGeometry {
     static let minReaderWidthWhenDocked: CGFloat = 360
     static let defaultSidebarWidth: CGFloat = 392
     static let dockArmDistance: CGFloat = 38
-    static let floatRadius: CGFloat = 16
+    static let floatRadius: CGFloat = 12
     static let sidebarRadius: CGFloat = 14
+    static let exteriorGap: CGFloat = 12
+    static let screenEdgeMargin: CGFloat = 8
 
     struct PanelRect: Equatable, Sendable {
         var x: CGFloat
@@ -187,11 +189,176 @@ nonisolated enum CompanionGeometry {
         }
         return CGRect(x: x, y: y, width: w, height: h)
     }
+
+    // MARK: - OS Screen-Space Floating Window Math (AppKit bottom-left origin)
+
+    /// Resolves the detached floating window frame in AppKit screen coordinates (bottom-left origin).
+    /// When no saved screen position exists, prefers placing 书伴 right outside the reader window
+    /// (trailing side first, then leading side) so it never covers reading text when display space permits.
+    static func floatingScreenFrame(
+        width storedW: CGFloat,
+        height storedH: CGFloat,
+        screenX: CGFloat?,
+        screenY: CGFloat?,
+        readerFrame: CGRect,
+        visibleFrames: [CGRect]
+    ) -> CGRect {
+        let fallbackScreen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let readerScreen = bestVisibleFrame(for: readerFrame, in: visibleFrames) ?? fallbackScreen
+
+        if let sx = screenX, let sy = screenY {
+            let candidate = CGRect(x: sx, y: sy, width: max(minFloatWidth, storedW), height: max(minFloatHeight, storedH))
+            let targetScreen = bestVisibleFrame(for: candidate, in: visibleFrames) ?? readerScreen
+            let maxW = max(minFloatWidth, targetScreen.width - screenEdgeMargin * 2)
+            let maxH = max(minFloatHeight, targetScreen.height - screenEdgeMargin * 2)
+            let w = clamp(storedW, minFloatWidth, maxW).rounded()
+            let h = clamp(storedH, minFloatHeight, maxH).rounded()
+            let minX = targetScreen.minX + screenEdgeMargin
+            let maxX = max(minX, targetScreen.maxX - w - screenEdgeMargin)
+            let minY = targetScreen.minY + screenEdgeMargin
+            let maxY = max(minY, targetScreen.maxY - h - screenEdgeMargin)
+            return CGRect(
+                x: clamp(sx, minX, maxX).rounded(),
+                y: clamp(sy, minY, maxY).rounded(),
+                width: w,
+                height: h
+            )
+        }
+
+        let maxW = max(minFloatWidth, readerScreen.width - screenEdgeMargin * 2)
+        let maxH = max(minFloatHeight, readerScreen.height - screenEdgeMargin * 2)
+        let w = clamp(storedW, minFloatWidth, maxW).rounded()
+        let h = min(
+            clamp(storedH, minFloatHeight, maxH),
+            max(minFloatHeight, min(readerFrame.height - 24, maxH))
+        ).rounded()
+
+        let x: CGFloat
+        let rightCandidate = readerFrame.maxX + exteriorGap
+        let leftCandidate = readerFrame.minX - w - exteriorGap
+        if rightCandidate + w <= readerScreen.maxX - screenEdgeMargin {
+            x = rightCandidate
+        } else if leftCandidate >= readerScreen.minX + screenEdgeMargin {
+            x = leftCandidate
+        } else {
+            let minX = readerScreen.minX + screenEdgeMargin
+            let maxX = max(minX, readerScreen.maxX - w - screenEdgeMargin)
+            x = clamp(readerFrame.maxX - w - 20, minX, maxX)
+        }
+
+        let minY = readerScreen.minY + screenEdgeMargin
+        let maxY = max(minY, readerScreen.maxY - h - screenEdgeMargin)
+        let desiredTop = min(readerFrame.maxY - 36, readerScreen.maxY - screenEdgeMargin)
+        let y = clamp(desiredTop - h, minY, maxY)
+
+        return CGRect(x: x.rounded(), y: y.rounded(), width: w, height: h)
+    }
+
+    /// Clamps a freely dragged screen frame so the window's top header remains reachable on an active display,
+    /// without restricting movement to the reader window's bounds.
+    static func clampedDraggedScreenOrigin(
+        origin: CGPoint,
+        size: CGSize,
+        cursorScreen: CGPoint,
+        visibleFrames: [CGRect]
+    ) -> CGPoint {
+        guard !visibleFrames.isEmpty else {
+            return CGPoint(x: origin.x.rounded(), y: origin.y.rounded())
+        }
+        let targetScreen = visibleFrames.first(where: { $0.contains(cursorScreen) })
+            ?? bestVisibleFrame(for: CGRect(origin: origin, size: size), in: visibleFrames)
+            ?? visibleFrames[0]
+
+        let headerKeepVisible: CGFloat = 64
+        let minX = targetScreen.minX - size.width + headerKeepVisible
+        let maxX = targetScreen.maxX - headerKeepVisible
+        let minY = targetScreen.minY - size.height + 48
+        let maxY = targetScreen.maxY - size.height
+        return CGPoint(
+            x: clamp(origin.x, minX, maxX).rounded(),
+            y: clamp(origin.y, minY, max(minY, maxY)).rounded()
+        )
+    }
+
+    /// 8-directional resize in AppKit screen coordinates (`minY` is bottom, `maxY` is top, `+dyScreen` is upward).
+    static func resizedScreenFrame(
+        edge: CompanionResizeEdge,
+        start: CGRect,
+        dx: CGFloat,
+        dyScreen: CGFloat,
+        visibleFrame: CGRect
+    ) -> CGRect {
+        var x = start.minX
+        var y = start.minY
+        var w = start.width
+        var h = start.height
+
+        if edge.hasEast {
+            let maxW = max(minFloatWidth, visibleFrame.maxX - start.minX)
+            w = clamp(start.width + dx, minFloatWidth, maxW)
+        }
+        if edge.hasWest {
+            let maxW = max(minFloatWidth, start.maxX - visibleFrame.minX)
+            w = clamp(start.width - dx, minFloatWidth, maxW)
+            x = start.maxX - w
+        }
+        if edge.hasNorth {
+            let maxH = max(minFloatHeight, visibleFrame.maxY - start.minY)
+            h = clamp(start.height + dyScreen, minFloatHeight, maxH)
+        }
+        if edge.hasSouth {
+            let maxH = max(minFloatHeight, start.maxY - visibleFrame.minY)
+            h = clamp(start.height - dyScreen, minFloatHeight, maxH)
+            y = start.maxY - h
+        }
+        return CGRect(x: x.rounded(), y: y.rounded(), width: w.rounded(), height: h.rounded())
+    }
+
+    /// True when the global screen cursor sits inside the reader window's inner right-edge dock strip.
+    /// Dragging past `readerFrame.maxX + 8` (outside the reader window to the right) returns `false`
+    /// so placing 书伴 beside the reader window never accidentally re-docks it.
+    static func shouldArmRightEdgeDock(cursorScreen: CGPoint, readerFrame: CGRect) -> Bool {
+        guard readerFrame.width > 120, readerFrame.height > 120 else { return false }
+        let inVerticalSpan = cursorScreen.y >= readerFrame.minY + 20 && cursorScreen.y <= readerFrame.maxY - 28
+        let inRightStrip = cursorScreen.x >= readerFrame.maxX - dockArmDistance && cursorScreen.x <= readerFrame.maxX + 8
+        return inVerticalSpan && inRightStrip
+    }
+
+    static func isNearRightEdgeDockZone(cursorScreen: CGPoint, readerFrame: CGRect, extraMargin: CGFloat = 16) -> Bool {
+        guard readerFrame.width > 120, readerFrame.height > 120 else { return false }
+        let inVerticalSpan = cursorScreen.y >= readerFrame.minY - extraMargin && cursorScreen.y <= readerFrame.maxY + extraMargin
+        let inRightStrip = cursorScreen.x >= readerFrame.maxX - dockArmDistance - extraMargin
+            && cursorScreen.x <= readerFrame.maxX + 8 + extraMargin
+        return inVerticalSpan && inRightStrip
+    }
+
+    private static func bestVisibleFrame(for rect: CGRect, in visibleFrames: [CGRect]) -> CGRect? {
+        guard !visibleFrames.isEmpty else { return nil }
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        var bestArea: CGFloat = 0
+        var best: CGRect?
+        for frame in visibleFrames {
+            let inter = frame.intersection(rect)
+            if !inter.isNull, !inter.isEmpty {
+                let area = inter.width * inter.height
+                if area > bestArea {
+                    bestArea = area
+                    best = frame
+                }
+            }
+        }
+        if let best { return best }
+        if let containing = visibleFrames.first(where: { $0.contains(center) }) {
+            return containing
+        }
+        return visibleFrames.min { a, b in
+            hypot(a.midX - center.x, a.midY - center.y) < hypot(b.midX - center.x, b.midY - center.y)
+        }
+    }
 }
 
-/// Display-link driven damped-spring physics controller for macOS 书伴:
-/// handles interruptible floating ⇄ sidebar morphs, flick momentum, edge rubber-banding,
-/// right-edge dock ghost preview, and 8-directional resizing.
+/// Controller for macOS 书伴 layout across `.sidebar` (docked inside the reader window)
+/// and `.floating` (an independent OS floating `NSPanel` movable anywhere on any display).
 @Observable
 final class CompanionPanelLayout {
     private enum Keys {
@@ -200,25 +367,19 @@ final class CompanionPanelLayout {
         static let floatH = "companion.panel.floatH.v1"
         static let floatX = "companion.panel.floatX.v1"
         static let floatY = "companion.panel.floatY.v1"
+        static let screenX = "companion.panel.screenX.v1"
+        static let screenY = "companion.panel.screenY.v1"
         static let sidebarW = "companion.panel.sidebarW.v1"
     }
 
-    private struct DragSample {
-        let x: CGFloat
-        let y: CGFloat
-        let time: CFTimeInterval
-    }
-
     private struct ActiveDrag {
-        let startScreen: NSPoint
-        let startPanelOrigin: CGPoint
-        let startPanelSize: CGSize
-        let grabLocal: CGPoint
+        var startScreen: NSPoint
+        var startScreenFrame: CGRect
         var grabRatioX: CGFloat
-        var grabOffsetY: CGFloat
-        var cursorContainer: CGPoint
+        var grabTopOffset: CGFloat
+        var startedInSidebar: Bool
+        var leftDockZone: Bool
         var live: Bool = false
-        var samples: [DragSample] = []
     }
 
     // Persisted user preferences
@@ -227,14 +388,16 @@ final class CompanionPanelLayout {
     private(set) var floatHeight: CGFloat
     private(set) var floatX: CGFloat?
     private(set) var floatY: CGFloat?
+    private(set) var screenX: CGFloat?
+    private(set) var screenY: CGFloat?
     private(set) var sidebarWidth: CGFloat
 
-    // Live animated geometry (SwiftUI container coordinates, top-left origin)
+    // Live animated sidebar geometry (SwiftUI container coordinates, top-left origin)
     private(set) var x: CGFloat = 0
     private(set) var y: CGFloat = 0
     private(set) var width: CGFloat = CompanionGeometry.defaultFloatWidth
     private(set) var height: CGFloat = CompanionGeometry.defaultFloatHeight
-    private(set) var cornerRadius: CGFloat = CompanionGeometry.floatRadius
+    private(set) var cornerRadius: CGFloat = CompanionGeometry.sidebarRadius
     private(set) var scale: CGFloat = 1
     private(set) var opacity: CGFloat = 0
 
@@ -245,13 +408,24 @@ final class CompanionPanelLayout {
     private(set) var isResizing: Bool = false
     private(set) var dockArmed: Bool = false
     private(set) var containerSize: CGSize = CGSize(width: 1040, height: 720)
+    /// Incremented whenever programmatic floating-window frame changes (open, mode switch, reset size).
+    private(set) var floatingFrameRevision: Int = 0
 
-    // Spring targets & velocities (not observed by SwiftUI directly to avoid redundant diffs)
+    // Preserved composer state across Sidebar ⇄ Floating host switches
+    @ObservationIgnored var composerDraft: String = ""
+    @ObservationIgnored var composerContextBookIDs: [String] = []
+    @ObservationIgnored var composerActiveCommand: CompanionCommand? = nil
+
+    // Window hooks set by `CompanionFloatingWindowHost`
+    @ObservationIgnored fileprivate weak var readerWindow: NSWindow?
+    @ObservationIgnored fileprivate weak var floatingPanel: CompanionFloatingPanel?
+
+    // Spring targets & velocities for docked sidebar transitions
     @ObservationIgnored private var tx: CGFloat = 0
     @ObservationIgnored private var ty: CGFloat = 0
-    @ObservationIgnored private var tw: CGFloat = CompanionGeometry.defaultFloatWidth
+    @ObservationIgnored private var tw: CGFloat = CompanionGeometry.defaultSidebarWidth
     @ObservationIgnored private var th: CGFloat = CompanionGeometry.defaultFloatHeight
-    @ObservationIgnored private var tr: CGFloat = CompanionGeometry.floatRadius
+    @ObservationIgnored private var tr: CGFloat = CompanionGeometry.sidebarRadius
     @ObservationIgnored private var ts: CGFloat = 1
     @ObservationIgnored private var to: CGFloat = 0
 
@@ -285,6 +459,8 @@ final class CompanionPanelLayout {
         self.floatHeight = fh >= CompanionGeometry.minFloatHeight ? CGFloat(fh) : CompanionGeometry.defaultFloatHeight
         self.floatX = defaults.object(forKey: Keys.floatX).map { _ in CGFloat(defaults.double(forKey: Keys.floatX)) }
         self.floatY = defaults.object(forKey: Keys.floatY).map { _ in CGFloat(defaults.double(forKey: Keys.floatY)) }
+        self.screenX = defaults.object(forKey: Keys.screenX).map { _ in CGFloat(defaults.double(forKey: Keys.screenX)) }
+        self.screenY = defaults.object(forKey: Keys.screenY).map { _ in CGFloat(defaults.double(forKey: Keys.screenY)) }
         let sbw = defaults.double(forKey: Keys.sidebarW)
         self.sidebarWidth = sbw >= CompanionGeometry.minSidebarWidth ? CGFloat(sbw) : CompanionGeometry.defaultSidebarWidth
     }
@@ -294,6 +470,16 @@ final class CompanionPanelLayout {
         guard isOpen, mode == .sidebar else { return 0 }
         let rect = CompanionGeometry.sidebarRect(sidebarWidth: sidebarWidth, container: containerSize)
         return rect.width + CompanionGeometry.sidebarTrailing + CompanionGeometry.sidebarGutter
+    }
+
+    /// True when the docked sidebar card inside `MacReaderView` should be rendered.
+    var isSidebarMounted: Bool {
+        mode == .sidebar && isMounted
+    }
+
+    /// True when the detached OS floating `NSPanel` should be visible.
+    var isFloatingWindowActive: Bool {
+        isOpen && mode == .floating
     }
 
     var dockGhostRect: CompanionGeometry.PanelRect {
@@ -315,6 +501,20 @@ final class CompanionPanelLayout {
         }
     }
 
+    @MainActor
+    func resolvedFloatingScreenFrame() -> CGRect {
+        let readerFrame = readerWindow?.frame ?? CGRect(x: 200, y: 140, width: containerSize.width, height: containerSize.height)
+        let screens = NSScreen.screens.map(\.visibleFrame)
+        return CompanionGeometry.floatingScreenFrame(
+            width: floatWidth,
+            height: floatHeight,
+            screenX: screenX,
+            screenY: screenY,
+            readerFrame: readerFrame,
+            visibleFrames: screens
+        )
+    }
+
     func bindDisplayLink(wake: @escaping () -> Void) {
         wakeDisplayLink = wake
         if needsAnimation {
@@ -328,10 +528,10 @@ final class CompanionPanelLayout {
         containerSize = newSize
         if !hasLaidOut {
             hasLaidOut = true
-            let r = rect(for: mode)
+            let r = rect(for: .sidebar)
             snapGeometry(to: r)
-            if isOpen {
-                // Begin fresh open animation from slightly scaled-down/offset state.
+            if isOpen, mode == .sidebar {
+                isMounted = true
                 if YYMotion.reduce {
                     scale = 1
                     opacity = 1
@@ -346,19 +546,28 @@ final class CompanionPanelLayout {
             }
             return
         }
-        guard changed, !isDragging, !isResizing else { return }
-        let r = rect(for: mode)
+        guard changed, mode == .sidebar, !isDragging, !isResizing else { return }
+        let r = rect(for: .sidebar)
         snapGeometry(to: r)
     }
 
     func setOpen(_ open: Bool) {
-        guard open != isOpen || (open && !isMounted) else { return }
+        guard open != isOpen || (open && mode == .sidebar && !isMounted) else { return }
         isOpen = open
         if open {
+            if mode == .floating {
+                isMounted = false
+                scale = 1
+                opacity = 1
+                ts = 1
+                to = 1
+                floatingFrameRevision &+= 1
+                return
+            }
             let wasMounted = isMounted
             isMounted = true
             guard hasLaidOut else { return }
-            let r = rect(for: mode)
+            let r = rect(for: .sidebar)
             if !wasMounted {
                 snapGeometry(to: r)
                 if !YYMotion.reduce {
@@ -373,13 +582,14 @@ final class CompanionPanelLayout {
             isDragging = false
             isResizing = false
             drag = nil
-            if YYMotion.reduce || !isMounted {
+            if mode == .floating || YYMotion.reduce || !isMounted {
                 opacity = 0
                 scale = 0.94
                 to = 0
                 ts = 0.94
                 isMounted = false
                 needsAnimation = false
+                floatingFrameRevision &+= 1
                 return
             }
             animateTo(rect: nil, scale: 0.94, opacity: 0, stiffness: 440, dampingRatio: 1.0)
@@ -387,99 +597,168 @@ final class CompanionPanelLayout {
     }
 
     func setMode(_ newMode: CompanionDisplayMode, animated: Bool = true) {
+        guard mode != newMode else { return }
         mode = newMode
+        dockArmed = false
         persist()
-        let r = rect(for: newMode)
-        if !animated || YYMotion.reduce {
-            snapGeometry(to: r)
+
+        if newMode == .floating {
+            isMounted = false
+            needsAnimation = false
+            width = floatWidth
+            height = floatHeight
             scale = 1
+            opacity = isOpen ? 1 : 0
             ts = 1
-            vs = 0
+            to = opacity
+            floatingFrameRevision &+= 1
             return
         }
-        animateTo(
-            rect: r,
-            scale: 1,
-            opacity: isOpen ? 1 : 0,
-            stiffness: newMode == .floating ? 340 : 300,
-            dampingRatio: 0.84
-        )
+
+        // Switching to docked sidebar
+        let r = rect(for: .sidebar)
+        if isOpen {
+            isMounted = true
+            snapGeometry(to: r)
+            if !animated || YYMotion.reduce {
+                scale = 1
+                opacity = 1
+                ts = 1
+                to = 1
+                vs = 0
+                vo = 0
+                return
+            }
+            scale = 0.97
+            opacity = 0.25
+            animateTo(rect: r, scale: 1, opacity: 1, stiffness: 360, dampingRatio: 0.86)
+        } else {
+            snapGeometry(to: r)
+        }
     }
 
     func toggleMode() {
         setMode(mode == .sidebar ? .floating : .sidebar)
     }
 
-    // MARK: - Header Drag (Move / Undock / Dock / Flick)
+    // MARK: - Header Drag (Free Multi-Monitor Move / Undock from Sidebar / Dock to Right Edge)
 
+    @MainActor
     func beginHeaderDrag(startScreen: NSPoint, grabLocalInPanel: CGPoint) {
-        let startOrigin = CGPoint(x: x, y: y)
-        let startSize = CGSize(width: width, height: height)
-        let ratioX = CompanionGeometry.clamp(grabLocalInPanel.x / max(1, startSize.width), 0.05, 0.95)
-        let cursor = CGPoint(x: startOrigin.x + grabLocalInPanel.x, y: startOrigin.y + grabLocalInPanel.y)
+        let currentW = mode == .sidebar ? width : (floatingPanel?.frame.width ?? floatWidth)
+        let currentH = mode == .sidebar ? height : (floatingPanel?.frame.height ?? floatHeight)
+        let ratioX = CompanionGeometry.clamp(grabLocalInPanel.x / max(1, currentW), 0.10, 0.90)
+        let topOffset = CompanionGeometry.clamp(grabLocalInPanel.y, 4, 46)
+        let initialScreenFrame = floatingPanel?.frame ?? resolvedFloatingScreenFrame()
+        let rFrame = readerWindow?.frame ?? .zero
+        let startedInSidebar = (mode == .sidebar)
+        let startsOutsideDockZone = !startedInSidebar
+            && !CompanionGeometry.isNearRightEdgeDockZone(cursorScreen: startScreen, readerFrame: rFrame)
+
         drag = ActiveDrag(
             startScreen: startScreen,
-            startPanelOrigin: startOrigin,
-            startPanelSize: startSize,
-            grabLocal: grabLocalInPanel,
+            startScreenFrame: CGRect(
+                x: initialScreenFrame.origin.x,
+                y: initialScreenFrame.origin.y,
+                width: currentW,
+                height: currentH
+            ),
             grabRatioX: ratioX,
-            grabOffsetY: max(4, min(48, grabLocalInPanel.y)),
-            cursorContainer: cursor,
-            live: false,
-            samples: [DragSample(x: cursor.x, y: cursor.y, time: CACurrentMediaTime())]
+            grabTopOffset: topOffset,
+            startedInSidebar: startedInSidebar,
+            leftDockZone: startsOutsideDockZone,
+            live: false
         )
     }
 
+    @MainActor
     func updateHeaderDrag(currentScreen: NSPoint) {
         guard var d = drag else { return }
         let dx = currentScreen.x - d.startScreen.x
-        let dy = -(currentScreen.y - d.startScreen.y)
-        let cursor = CGPoint(
-            x: d.startPanelOrigin.x + d.grabLocal.x + dx,
-            y: d.startPanelOrigin.y + d.grabLocal.y + dy
-        )
-        d.cursorContainer = cursor
-        let now = CACurrentMediaTime()
-        d.samples.append(DragSample(x: cursor.x, y: cursor.y, time: now))
-        while d.samples.count > 2, now - d.samples[0].time > 0.09 {
-            d.samples.removeFirst()
-        }
+        let dy = currentScreen.y - d.startScreen.y
 
         if !d.live {
             if hypot(dx, dy) < 4 {
-                drag = d
                 return
             }
             d.live = true
             isDragging = true
-            if mode != .floating {
-                // Undock from sidebar: morph to floating size anchored under the pointer.
+
+            if mode == .sidebar {
+                // Tear off from right sidebar directly into an OS floating window anchored under the pointer.
+                let w = max(CompanionGeometry.minFloatWidth, floatWidth)
+                let h = max(CompanionGeometry.minFloatHeight, floatHeight)
+                let grabRatio = CompanionGeometry.clamp(d.grabRatioX, 0.15, 0.85)
+                let rawOrigin = CGPoint(
+                    x: currentScreen.x - grabRatio * w,
+                    y: currentScreen.y + d.grabTopOffset - h
+                )
+                let screens = NSScreen.screens.map(\.visibleFrame)
+                let clampedOrigin = CompanionGeometry.clampedDraggedScreenOrigin(
+                    origin: rawOrigin,
+                    size: CGSize(width: w, height: h),
+                    cursorScreen: currentScreen,
+                    visibleFrames: screens
+                )
+                let tearOffFrame = CGRect(origin: clampedOrigin, size: CGSize(width: w, height: h))
+                screenX = tearOffFrame.origin.x
+                screenY = tearOffFrame.origin.y
+                width = w
+                height = h
                 mode = .floating
+                isMounted = false
+                needsAnimation = false
                 persist()
-                let f = rect(for: .floating)
-                stiffness = 320
-                dampingRatio = 0.82
-                tw = f.width
-                th = f.height
-                tr = f.cornerRadius
-                d.grabRatioX = CompanionGeometry.clamp(d.grabRatioX, 0.15, 0.85)
+
+                d.startScreen = currentScreen
+                d.startScreenFrame = tearOffFrame
+                d.grabRatioX = grabRatio
+                d.leftDockZone = false
+                drag = d
+
+                if let panel = floatingPanel {
+                    panel.setFrame(tearOffFrame, display: true)
+                    if !panel.isVisible {
+                        panel.makeKeyAndOrderFront(nil)
+                    }
+                }
+                floatingFrameRevision &+= 1
+                return
             }
-            ts = YYMotion.reduce ? 1 : 1.012
-            stiffness = max(stiffness, 320)
+        }
+
+        let rawOrigin = CGPoint(
+            x: d.startScreenFrame.origin.x + dx,
+            y: d.startScreenFrame.origin.y + dy
+        )
+        let screens = NSScreen.screens.map(\.visibleFrame)
+        let clampedOrigin = CompanionGeometry.clampedDraggedScreenOrigin(
+            origin: rawOrigin,
+            size: d.startScreenFrame.size,
+            cursorScreen: currentScreen,
+            visibleFrames: screens
+        )
+        screenX = clampedOrigin.x
+        screenY = clampedOrigin.y
+        floatingPanel?.setFrameOrigin(clampedOrigin)
+
+        if let rWin = readerWindow, rWin.isVisible, !rWin.isMiniaturized {
+            let rFrame = rWin.frame
+            if !d.leftDockZone, !CompanionGeometry.isNearRightEdgeDockZone(cursorScreen: currentScreen, readerFrame: rFrame) {
+                d.leftDockZone = true
+            }
+            let armed = d.leftDockZone && CompanionGeometry.shouldArmRightEdgeDock(cursorScreen: currentScreen, readerFrame: rFrame)
+            if armed != dockArmed {
+                dockArmed = armed
+            }
+        } else if dockArmed {
+            dockArmed = false
         }
 
         drag = d
-
-        // Direct 1:1 follow with soft rubber-banding near edges.
-        applyDragPosition(d)
-
-        let armed = cursor.x > containerSize.width - CompanionGeometry.dockArmDistance
-        if armed != dockArmed {
-            dockArmed = armed
-        }
-        kick()
     }
 
+    @MainActor
     func endHeaderDrag() {
         guard let d = drag else { return }
         drag = nil
@@ -489,78 +768,36 @@ final class CompanionPanelLayout {
         dockArmed = false
         guard wasLive else { return }
 
-        var releaseVX: CGFloat = 0
-        var releaseVY: CGFloat = 0
-        if let first = d.samples.first, let last = d.samples.last, last.time > first.time {
-            let pause = CACurrentMediaTime() - last.time
-            if pause <= 0.08 {
-                let dt = CGFloat(last.time - first.time)
-                releaseVX = CompanionGeometry.clamp((last.x - first.x) / dt, -2600, 2600)
-                releaseVY = CompanionGeometry.clamp((last.y - first.y) / dt, -2600, 2600)
-            }
-        }
-
-        ts = 1
         if shouldDock {
-            vx = releaseVX * 0.4
-            vy = releaseVY * 0.4
             setMode(.sidebar)
+            readerWindow?.makeKeyAndOrderFront(nil)
             return
         }
 
-        let minX = CompanionGeometry.margin
-        let maxX = max(minX, containerSize.width - tw - CompanionGeometry.margin)
-        let minY = CompanionGeometry.topInset + CompanionGeometry.margin
-        let maxY = max(minY, containerSize.height - th - CompanionGeometry.margin)
-        let targetX = CompanionGeometry.clamp(x + releaseVX * 0.18, minX, maxX)
-        let targetY = CompanionGeometry.clamp(y + releaseVY * 0.18, minY, maxY)
-        floatX = targetX
-        floatY = targetY
+        if let panel = floatingPanel {
+            screenX = panel.frame.origin.x.rounded()
+            screenY = panel.frame.origin.y.rounded()
+            floatWidth = max(CompanionGeometry.minFloatWidth, panel.frame.width.rounded())
+            floatHeight = max(CompanionGeometry.minFloatHeight, panel.frame.height.rounded())
+        }
         persist()
-
-        if YYMotion.reduce {
-            x = targetX
-            y = targetY
-            tx = targetX
-            ty = targetY
-            scale = 1
-            vx = 0
-            vy = 0
-            vs = 0
-            return
-        }
-
-        vx = releaseVX
-        vy = releaseVY
-        tx = targetX
-        ty = targetY
-        stiffness = 190
-        dampingRatio = 1.0
-        kick()
     }
 
-    private func applyDragPosition(_ d: ActiveDrag) {
-        let rawX = d.cursorContainer.x - d.grabRatioX * width
-        let rawY = d.cursorContainer.y - d.grabOffsetY
-        let minX = CompanionGeometry.margin
-        let maxX = max(minX, containerSize.width - width - CompanionGeometry.margin)
-        let minY = CompanionGeometry.topInset + CompanionGeometry.margin
-        let maxY = max(minY, containerSize.height - height - CompanionGeometry.margin)
-        x = CompanionGeometry.rubberBand(rawX, min: minX, max: maxX)
-        y = CompanionGeometry.rubberBand(rawY, min: minY, max: maxY)
-        tx = x
-        ty = y
-        vx = 0
-        vy = 0
-    }
+    // MARK: - Resizing (8 Directions in Floating Window, Left Edge in Docked Sidebar)
 
-    // MARK: - Resizing (8 Directions in Floating, Left Edge in Sidebar)
-
+    @MainActor
     func beginResize() -> CGRect {
         isResizing = true
+        if mode == .floating, let panel = floatingPanel {
+            let f = panel.frame
+            width = f.width
+            height = f.height
+            return f
+        }
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
+    @MainActor
     func updateResize(edge: CompanionResizeEdge, startRect: CGRect, dx: CGFloat, dy: CGFloat) {
         guard isResizing else { return }
         if mode == .sidebar {
@@ -575,29 +812,25 @@ final class CompanionPanelLayout {
             vx = 0
             vw = 0
         } else {
-            let resized = CompanionGeometry.resizedFloatingRect(
+            // `dy` passed from `StripView` is top-down (`-(now.y - start.y)`), so `-dy` is AppKit upward `dyScreen`.
+            let dyScreen = -dy
+            let vis = NSScreen.screens.first(where: { $0.frame.intersects(startRect) })?.visibleFrame
+                ?? NSScreen.main?.visibleFrame
+                ?? CGRect(x: 0, y: 0, width: 2560, height: 1440)
+            let resized = CompanionGeometry.resizedScreenFrame(
                 edge: edge,
                 start: startRect,
                 dx: dx,
-                dy: dy,
-                container: containerSize
+                dyScreen: dyScreen,
+                visibleFrame: vis
             )
-            floatX = resized.minX
-            floatY = resized.minY
+            screenX = resized.origin.x
+            screenY = resized.origin.y
             floatWidth = resized.width
             floatHeight = resized.height
-            x = resized.minX
-            y = resized.minY
             width = resized.width
             height = resized.height
-            tx = resized.minX
-            ty = resized.minY
-            tw = resized.width
-            th = resized.height
-            vx = 0
-            vy = 0
-            vw = 0
-            vh = 0
+            floatingPanel?.setFrame(resized, display: true)
         }
     }
 
@@ -607,14 +840,57 @@ final class CompanionPanelLayout {
         persist()
     }
 
+    /// Syncs live native AppKit window frame resizing (`NSWindow.didResizeNotification`).
+    @MainActor
+    fileprivate func beginNativeWindowLiveResize(frame: CGRect) {
+        isResizing = true
+        width = frame.width.rounded()
+        height = frame.height.rounded()
+    }
+
+    @MainActor
+    fileprivate func syncNativeWindowResize(frame: CGRect) {
+        guard mode == .floating else { return }
+        let w = max(CompanionGeometry.minFloatWidth, frame.width.rounded())
+        let h = max(CompanionGeometry.minFloatHeight, frame.height.rounded())
+        floatWidth = w
+        floatHeight = h
+        screenX = frame.origin.x.rounded()
+        screenY = frame.origin.y.rounded()
+        width = w
+        height = h
+    }
+
+    @MainActor
+    fileprivate func endNativeWindowLiveResize(frame: CGRect) {
+        syncNativeWindowResize(frame: frame)
+        isResizing = false
+        persist()
+    }
+
+    @MainActor
     func resetSizeForCurrentMode() {
         switch mode {
         case .floating:
-            floatWidth = CompanionGeometry.defaultFloatWidth
-            floatHeight = CompanionGeometry.defaultFloatHeight
+            let oldFrame = floatingPanel?.frame ?? resolvedFloatingScreenFrame()
+            let newW = CompanionGeometry.defaultFloatWidth
+            let newH = CompanionGeometry.defaultFloatHeight
+            // Keep top-left corner anchored while resetting size, clamped to screen visibleFrame.
+            let newOriginY = oldFrame.maxY - newH
+            floatWidth = newW
+            floatHeight = newH
+            screenX = oldFrame.minX
+            screenY = newOriginY
+            let resolved = resolvedFloatingScreenFrame()
+            screenX = resolved.origin.x
+            screenY = resolved.origin.y
+            floatWidth = resolved.width
+            floatHeight = resolved.height
+            width = resolved.width
+            height = resolved.height
             persist()
-            let r = rect(for: .floating)
-            animateTo(rect: r, scale: 1, opacity: opacity, stiffness: 300, dampingRatio: 0.84)
+            floatingPanel?.setFrame(resolved, display: true, animate: !YYMotion.reduce)
+            floatingFrameRevision &+= 1
         case .sidebar:
             sidebarWidth = CompanionGeometry.defaultSidebarWidth
             persist()
@@ -623,7 +899,7 @@ final class CompanionPanelLayout {
         }
     }
 
-    // MARK: - Spring Integration
+    // MARK: - Spring Integration (Docked Sidebar)
 
     private func snapGeometry(to r: CompanionGeometry.PanelRect) {
         x = r.x; tx = r.x; vx = 0
@@ -663,7 +939,7 @@ final class CompanionPanelLayout {
         wakeDisplayLink?()
     }
 
-    /// Advances the spring physics by one display frame. Returns `true` while further frames are needed.
+    /// Advances the sidebar spring physics by one display frame. Returns `true` while further frames are needed.
     @discardableResult
     func tick(timestamp: CFTimeInterval) -> Bool {
         let dt: CGFloat
@@ -694,21 +970,14 @@ final class CompanionPanelLayout {
         }
 
         if !isResizing {
-            if !(drag?.live ?? false) {
-                integrate(&x, &vx, target: tx, tol: 0.08)
-                integrate(&y, &vy, target: ty, tol: 0.08)
-            }
+            integrate(&x, &vx, target: tx, tol: 0.08)
+            integrate(&y, &vy, target: ty, tol: 0.08)
             integrate(&width, &vw, target: tw, tol: 0.08)
             integrate(&height, &vh, target: th, tol: 0.08)
             integrate(&cornerRadius, &vr, target: tr, tol: 0.08)
         }
         integrate(&scale, &vs, target: ts, tol: 0.0008)
         integrate(&opacity, &vo, target: to, tol: 0.001)
-
-        if let d = drag, d.live {
-            applyDragPosition(d)
-            moving = true
-        }
 
         if !moving {
             lastTickTime = 0
@@ -727,19 +996,22 @@ final class CompanionPanelLayout {
         d.set(Double(floatHeight.rounded()), forKey: Keys.floatH)
         if let fx = floatX { d.set(Double(fx.rounded()), forKey: Keys.floatX) }
         if let fy = floatY { d.set(Double(fy.rounded()), forKey: Keys.floatY) }
+        if let sx = screenX { d.set(Double(sx.rounded()), forKey: Keys.screenX) }
+        if let sy = screenY { d.set(Double(sy.rounded()), forKey: Keys.screenY) }
         d.set(Double(sidebarWidth.rounded()), forKey: Keys.sidebarW)
     }
 }
 
-// MARK: - MacCompanionDeck (Overlay Host in MacReaderView)
+// MARK: - MacCompanionDeck (Reader Host + Detached OS Floating Window Bridge)
 
-/// Hosts the single persistent `CompanionPanel` instance across `.floating` and `.sidebar` modes,
-/// rendering the dock ghost preview, layered glass/paper elevation, 8-directional resize strips,
-/// and live `W × H` resize badge.
+/// Coordinates 书伴 between docked `.sidebar` mode inside `MacReaderView` and detached `.floating` mode
+/// hosted in its own OS `NSPanel` so it can move freely outside the reader window and across displays.
 struct MacCompanionDeck<Content: View>: View {
     @Bindable var layout: CompanionPanelLayout
+    let model: ReaderModel
     let paper: YYPaper
     let tint: YYTint
+    let onClose: () -> Void
     @ViewBuilder let content: () -> Content
 
     @Environment(\.colorScheme) private var scheme
@@ -750,19 +1022,32 @@ struct MacCompanionDeck<Content: View>: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            // Invisible frame-synced display link anchor (paused whenever idle).
+            // Invisible frame-synced display link anchor for docked sidebar spring transitions.
             CompanionDisplayLinkAnchor(layout: layout)
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
 
-            // Interaction shield during live drag/resize so the WKWebView underneath never steals cursor or selection.
-            if layout.isDragging || layout.isResizing {
+            // Detached OS floating NSPanel lifecycle & frame bridge.
+            CompanionFloatingWindowHost(
+                layout: layout,
+                model: model,
+                paper: paper,
+                tint: tint,
+                flatMode: flatMode,
+                onClose: onClose,
+                content: content
+            )
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+
+            // Interaction shield during live sidebar resize so WKWebView underneath never steals cursor.
+            if layout.mode == .sidebar && (layout.isDragging || layout.isResizing) {
                 Color.clear
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(.rect)
             }
 
-            // Right-edge dashed dock ghost preview while dragging floating panel near the right margin.
+            // Right-edge dashed dock ghost preview inside the reader window while dragging floating window near right edge.
             if layout.dockArmed {
                 let ghost = layout.dockGhostRect
                 RoundedRectangle(cornerRadius: ghost.cornerRadius, style: .continuous)
@@ -780,25 +1065,16 @@ struct MacCompanionDeck<Content: View>: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
 
-            if layout.isMounted {
+            if layout.isSidebarMounted {
                 let shape = RoundedRectangle(cornerRadius: layout.cornerRadius, style: .continuous)
                 ZStack {
-                    panelSurface(shape: shape) {
+                    sidebarSurface(shape: shape) {
                         content()
                     }
                     CompanionResizeOverlay(layout: layout, tint: tint)
 
                     if layout.isResizing {
-                        Text("\(Int(layout.width.rounded())) × \(Int(layout.height.rounded()))")
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(YYColor.card)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(YYColor.t1.opacity(0.86), in: .rect(cornerRadius: 6))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                            .padding(10)
-                            .allowsHitTesting(false)
-                            .transition(.opacity)
+                        CompanionSizeBadge(width: layout.width, height: layout.height)
                     }
                 }
                 .frame(width: max(1, layout.width), height: max(1, layout.height))
@@ -814,7 +1090,7 @@ struct MacCompanionDeck<Content: View>: View {
     }
 
     @ViewBuilder
-    private func panelSurface<Inner: View>(shape: RoundedRectangle, @ViewBuilder inner: () -> Inner) -> some View {
+    private func sidebarSurface<Inner: View>(shape: RoundedRectangle, @ViewBuilder inner: () -> Inner) -> some View {
         let base = inner()
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .clipShape(shape)
@@ -826,15 +1102,15 @@ struct MacCompanionDeck<Content: View>: View {
                 .overlay(shape.strokeBorder(YYColor.line, lineWidth: 0.75))
         } else if liquidChosen, #available(macOS 26, *) {
             base
-                .glassEffect(.regular.tint(YYColor.card.opacity(layout.mode == .floating ? 0.72 : 0.80)), in: shape)
+                .glassEffect(.regular.tint(YYColor.card.opacity(0.80)), in: shape)
                 .shadow(
-                    color: .black.opacity(layout.isDragging ? (scheme == .dark ? 0.50 : 0.24) : (scheme == .dark ? 0.34 : 0.14)),
-                    radius: layout.isDragging ? 32 : 20,
-                    y: layout.isDragging ? 18 : 10
+                    color: .black.opacity(scheme == .dark ? 0.34 : 0.14),
+                    radius: 20,
+                    y: 10
                 )
         } else {
-            let fillOpacity: Double = layout.mode == .floating ? (scheme == .dark ? 0.90 : 0.92) : (scheme == .dark ? 0.94 : 0.96)
-            let ringColor: Color = scheme == .dark ? Color.white.opacity(layout.isDragging ? 0.13 : 0.10) : Color(yy: YYRGBA(60, 45, 30, layout.isDragging ? 0.18 : 0.13))
+            let fillOpacity: Double = scheme == .dark ? 0.94 : 0.96
+            let ringColor: Color = scheme == .dark ? Color.white.opacity(0.10) : Color(yy: YYRGBA(60, 45, 30, 0.13))
             base
                 .background {
                     shape
@@ -846,20 +1122,415 @@ struct MacCompanionDeck<Content: View>: View {
                 )
                 .compositingGroup()
                 .shadow(
-                    color: scheme == .dark
-                        ? .black.opacity(layout.isDragging ? 0.62 : 0.46)
-                        : Color(yy: YYRGBA(60, 40, 20, layout.isDragging ? 0.26 : 0.18)),
-                    radius: layout.isDragging ? 34 : 22,
-                    y: layout.isDragging ? 18 : 10
+                    color: scheme == .dark ? .black.opacity(0.46) : Color(yy: YYRGBA(60, 40, 20, 0.18)),
+                    radius: 22,
+                    y: 10
                 )
                 .shadow(
-                    color: scheme == .dark
-                        ? .black.opacity(0.32)
-                        : Color(yy: YYRGBA(60, 40, 20, 0.08)),
+                    color: scheme == .dark ? .black.opacity(0.32) : Color(yy: YYRGBA(60, 40, 20, 0.08)),
                     radius: 4,
                     y: 1
                 )
-                .animation(YYMotion.quick, value: layout.isDragging)
+        }
+    }
+}
+
+private struct CompanionSizeBadge: View {
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        Text("\(Int(width.rounded())) × \(Int(height.rounded()))")
+            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+            .foregroundStyle(YYColor.card)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(YYColor.t1.opacity(0.86), in: .rect(cornerRadius: 6))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .padding(10)
+            .allowsHitTesting(false)
+            .transition(.opacity)
+    }
+}
+
+// MARK: - Detached OS Floating NSPanel & SwiftUI Host
+
+fileprivate final class CompanionFloatingPanel: NSPanel {
+    var onRequestClose: (() -> Void)?
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    func tidyChrome() {
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        titlebarSeparatorStyle = .none
+        isMovable = false
+        isMovableByWindowBackground = false
+        standardWindowButton(.closeButton)?.isHidden = true
+        standardWindowButton(.miniaturizeButton)?.isHidden = true
+        standardWindowButton(.zoomButton)?.isHidden = true
+        standardWindowButton(.closeButton)?.superview?.isHidden = true
+    }
+
+    override func performClose(_ sender: Any?) {
+        onRequestClose?()
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags == .command, let chars = event.charactersIgnoringModifiers?.lowercased() {
+            if chars == "j" || chars == "w" {
+                onRequestClose?()
+                return true
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+private struct CompanionFloatingWindowRoot<Content: View>: View {
+    @Bindable var layout: CompanionPanelLayout
+    let model: ReaderModel
+    let paper: YYPaper
+    let tint: YYTint
+    let flatMode: Bool
+    let content: Content
+
+    var body: some View {
+        let isDark = paper.isDark
+        let ringColor: Color = flatMode
+            ? YYColor.line
+            : (isDark ? Color.white.opacity(0.11) : Color(yy: YYRGBA(60, 45, 30, 0.14)))
+
+        ZStack {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .environment(\.yyButtonOnPaper, false)
+                .background {
+                    if flatMode {
+                        YYColor.card
+                    } else {
+                        ZStack {
+                            Rectangle().fill(.regularMaterial)
+                            YYColor.card.opacity(isDark ? 0.90 : 0.93)
+                        }
+                    }
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: CompanionGeometry.floatRadius, style: .continuous)
+                        .strokeBorder(ringColor, lineWidth: flatMode ? 0.75 : 0.5)
+                        .allowsHitTesting(false)
+                }
+
+            CompanionResizeOverlay(layout: layout, tint: tint)
+
+            if layout.isResizing {
+                CompanionSizeBadge(width: layout.width, height: layout.height)
+            }
+        }
+        .ignoresSafeArea()
+        .preferredColorScheme(isDark ? .dark : .light)
+        .tint(tint.accent)
+        .focusedSceneValue(\.reader, model)
+        .animation(YYMotion.quick, value: layout.isResizing)
+    }
+}
+
+private struct CompanionFloatingWindowHost<Content: View>: NSViewRepresentable {
+    let layout: CompanionPanelLayout
+    let model: ReaderModel
+    let paper: YYPaper
+    let tint: YYTint
+    let flatMode: Bool
+    let onClose: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView()
+        let coordinator = context.coordinator
+        view.onWindowChanged = { [weak coordinator] win in
+            coordinator?.attachReaderWindow(win)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: AnchorView, context: Context) {
+        let _ = layout.isOpen
+        let _ = layout.mode
+        let _ = layout.floatingFrameRevision
+        context.coordinator.update(
+            layout: layout,
+            model: model,
+            paper: paper,
+            tint: tint,
+            flatMode: flatMode,
+            onClose: onClose,
+            content: content(),
+            anchorWindow: nsView.window
+        )
+    }
+
+    static func dismantleNSView(_ nsView: AnchorView, coordinator: Coordinator) {
+        nsView.onWindowChanged = nil
+        coordinator.tearDown()
+    }
+
+    final class AnchorView: NSView {
+        var onWindowChanged: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindowChanged?(window)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        private var panel: CompanionFloatingPanel?
+        private var hosting: NSHostingView<AnyView>?
+        private weak var readerWindow: NSWindow?
+        private weak var layout: CompanionPanelLayout?
+        private var onClose: (() -> Void)?
+        private var readerObservers: [NSObjectProtocol] = []
+        private var panelObservers: [NSObjectProtocol] = []
+        private var appObservers: [NSObjectProtocol] = []
+        private var lastAppliedRevision: Int = -1
+        private var wasShowing: Bool = false
+
+        func attachReaderWindow(_ window: NSWindow?) {
+            if readerWindow !== window {
+                removeReaderObservers()
+                readerWindow = window
+                layout?.readerWindow = window
+                if let window {
+                    installReaderObservers(for: window)
+                }
+            }
+            syncVisibilityAndOrdering()
+        }
+
+        func update<C: View>(
+            layout: CompanionPanelLayout,
+            model: ReaderModel,
+            paper: YYPaper,
+            tint: YYTint,
+            flatMode: Bool,
+            onClose: @escaping () -> Void,
+            content: C,
+            anchorWindow: NSWindow?
+        ) {
+            self.layout = layout
+            self.onClose = onClose
+            if anchorWindow !== readerWindow {
+                attachReaderWindow(anchorWindow)
+            } else {
+                layout.readerWindow = readerWindow
+            }
+
+            let root = AnyView(
+                CompanionFloatingWindowRoot(
+                    layout: layout,
+                    model: model,
+                    paper: paper,
+                    tint: tint,
+                    flatMode: flatMode,
+                    content: content
+                )
+            )
+
+            let shouldShow = layout.isFloatingWindowActive && readerWindow != nil && !(readerWindow?.isMiniaturized ?? false)
+            if shouldShow {
+                let p = ensurePanel()
+                p.onRequestClose = onClose
+                p.appearance = NSAppearance(named: paper.isDark ? .darkAqua : .aqua)
+                p.tidyChrome()
+                hosting?.rootView = root
+
+                if !wasShowing || lastAppliedRevision != layout.floatingFrameRevision {
+                    lastAppliedRevision = layout.floatingFrameRevision
+                    if !layout.isDragging && !layout.isResizing {
+                        let targetFrame = layout.resolvedFloatingScreenFrame()
+                        p.setFrame(targetFrame, display: true)
+                    }
+                }
+                if !p.isVisible {
+                    syncFloatingLevel()
+                    if !wasShowing {
+                        p.makeKeyAndOrderFront(nil)
+                    } else {
+                        p.orderFront(nil)
+                    }
+                } else {
+                    syncFloatingLevel()
+                }
+                wasShowing = true
+            } else {
+                if let p = panel, p.isVisible {
+                    p.orderOut(nil)
+                }
+                wasShowing = false
+            }
+        }
+
+        private func ensurePanel() -> CompanionFloatingPanel {
+            if let panel { return panel }
+            let initialFrame = layout?.resolvedFloatingScreenFrame()
+                ?? CGRect(x: 240, y: 180, width: CompanionGeometry.defaultFloatWidth, height: CompanionGeometry.defaultFloatHeight)
+            let p = CompanionFloatingPanel(
+                contentRect: initialFrame,
+                styleMask: [.titled, .fullSizeContentView, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            p.isFloatingPanel = true
+            p.level = .floating
+            p.hidesOnDeactivate = true
+            p.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle]
+            p.isOpaque = false
+            p.backgroundColor = .clear
+            p.hasShadow = true
+            p.minSize = NSSize(width: CompanionGeometry.minFloatWidth, height: CompanionGeometry.minFloatHeight)
+            p.isReleasedWhenClosed = false
+            p.tidyChrome()
+
+            let host = NSHostingView(rootView: AnyView(EmptyView()))
+            host.safeAreaRegions = []
+            host.autoresizingMask = [.width, .height]
+            p.contentView = host
+
+            self.panel = p
+            self.hosting = host
+            self.layout?.floatingPanel = p
+            installPanelObservers(for: p)
+            installAppKeyObservers()
+            return p
+        }
+
+        private func syncVisibilityAndOrdering() {
+            guard let layout else { return }
+            guard layout.isFloatingWindowActive, let rWin = readerWindow, rWin.isVisible, !rWin.isMiniaturized else {
+                if let p = panel, p.isVisible {
+                    p.orderOut(nil)
+                }
+                return
+            }
+            if let p = panel, !p.isVisible {
+                syncFloatingLevel()
+                p.orderFront(nil)
+            }
+        }
+
+        /// Keeps 书伴 floating cleanly above its reader window when the reader (or 书伴 itself / its popovers)
+        /// is active, while stepping down to `.normal` level when another app window (e.g. 设置 or 书架) is key
+        /// so Settings or Shelf windows are never covered by a background book's floating 书伴.
+        private func syncFloatingLevel() {
+            guard let p = panel else { return }
+            guard let keyWin = NSApp.keyWindow else { return }
+            let belongsToReaderContext = (keyWin === readerWindow)
+                || (keyWin === p)
+                || (keyWin.parent === p)
+                || (keyWin.sheetParent === readerWindow)
+            let desired: NSWindow.Level = belongsToReaderContext ? .floating : .normal
+            if p.level != desired {
+                p.level = desired
+            }
+        }
+
+        private func installReaderObservers(for window: NSWindow) {
+            let nc = NotificationCenter.default
+            readerObservers = [
+                nc.addObserver(forName: NSWindow.didMiniaturizeNotification, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.panel?.orderOut(nil)
+                    }
+                },
+                nc.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.syncVisibilityAndOrdering()
+                    }
+                },
+                nc.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.tearDown()
+                    }
+                },
+            ]
+        }
+
+        private func installPanelObservers(for p: CompanionFloatingPanel) {
+            let nc = NotificationCenter.default
+            panelObservers = [
+                nc.addObserver(forName: NSWindow.willStartLiveResizeNotification, object: p, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let panel = self.panel else { return }
+                        self.layout?.beginNativeWindowLiveResize(frame: panel.frame)
+                    }
+                },
+                nc.addObserver(forName: NSWindow.didResizeNotification, object: p, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let panel = self.panel else { return }
+                        panel.tidyChrome()
+                        if panel.inLiveResize {
+                            self.layout?.syncNativeWindowResize(frame: panel.frame)
+                        }
+                    }
+                },
+                nc.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: p, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let panel = self.panel else { return }
+                        self.layout?.endNativeWindowLiveResize(frame: panel.frame)
+                    }
+                },
+            ]
+        }
+
+        private func installAppKeyObservers() {
+            guard appObservers.isEmpty else { return }
+            let nc = NotificationCenter.default
+            appObservers = [
+                nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] note in
+                    let sender = note.object as? NSWindow
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.panel?.tidyChrome()
+                        self.syncFloatingLevel()
+                        if sender === self.readerWindow,
+                           self.layout?.isFloatingWindowActive == true,
+                           let p = self.panel, !p.isVisible,
+                           self.readerWindow?.isMiniaturized == false {
+                            p.orderFront(nil)
+                        }
+                    }
+                },
+            ]
+        }
+
+        private func removeReaderObservers() {
+            for token in readerObservers { NotificationCenter.default.removeObserver(token) }
+            readerObservers.removeAll()
+        }
+
+        func tearDown() {
+            removeReaderObservers()
+            for token in panelObservers { NotificationCenter.default.removeObserver(token) }
+            panelObservers.removeAll()
+            for token in appObservers { NotificationCenter.default.removeObserver(token) }
+            appObservers.removeAll()
+
+            if let p = panel {
+                p.onRequestClose = nil
+                p.orderOut(nil)
+                p.close()
+            }
+            hosting = nil
+            panel = nil
+            layout?.floatingPanel = nil
+            layout?.readerWindow = nil
         }
     }
 }
@@ -867,7 +1538,8 @@ struct MacCompanionDeck<Content: View>: View {
 // MARK: - Header Drag & Double-Click AppKit Layer
 
 /// Transparent AppKit gesture overlay placed on the draggable portion of 书伴's header.
-/// Tracks screen-space coordinates directly so panel movement never oscillates with its own frame.
+/// Uses a modal `trackEvents` loop in screen space so tearing off from Sidebar into the detached
+/// OS floating window continues tracking 1:1 without dropping a single drag frame.
 struct CompanionHeaderDragOverlay: NSViewRepresentable {
     let layout: CompanionPanelLayout
     var onDragStart: (() -> Void)? = nil
@@ -889,7 +1561,6 @@ struct CompanionHeaderDragOverlay: NSViewRepresentable {
         var onDragStart: (() -> Void)?
         private var tracking: NSTrackingArea?
         private var dragging = false
-        private var notifiedStart = false
 
         override var isFlipped: Bool { true }
         override var mouseDownCanMoveWindow: Bool { false }
@@ -925,41 +1596,49 @@ struct CompanionHeaderDragOverlay: NSViewRepresentable {
                 layout?.toggleMode()
                 return
             }
+            guard let layout, let trackWindow = self.window else { return }
             let local = convert(event.locationInWindow, from: nil)
+            let dragStartHook = onDragStart
+            var notifiedStart = false
             dragging = true
-            notifiedStart = false
             NSCursor.closedHand.push()
-            layout?.beginHeaderDrag(startScreen: NSEvent.mouseLocation, grabLocalInPanel: local)
-        }
+            layout.beginHeaderDrag(startScreen: NSEvent.mouseLocation, grabLocalInPanel: local)
 
-        override func mouseDragged(with event: NSEvent) {
-            guard dragging else { return }
-            if !notifiedStart {
-                notifiedStart = true
-                onDragStart?()
+            trackWindow.trackEvents(
+                matching: [.leftMouseDragged, .leftMouseUp],
+                timeout: NSEvent.foreverDuration,
+                mode: .eventTracking
+            ) { [weak self] dragEvent, stop in
+                guard let dragEvent else { return }
+                switch dragEvent.type {
+                case .leftMouseDragged:
+                    if !notifiedStart {
+                        notifiedStart = true
+                        dragStartHook?()
+                    }
+                    layout.updateHeaderDrag(currentScreen: NSEvent.mouseLocation)
+                case .leftMouseUp:
+                    self?.dragging = false
+                    NSCursor.pop()
+                    layout.endHeaderDrag()
+                    stop.pointee = true
+                default:
+                    break
+                }
             }
-            layout?.updateHeaderDrag(currentScreen: NSEvent.mouseLocation)
-        }
-
-        override func mouseUp(with event: NSEvent) {
-            guard dragging else { return }
-            dragging = false
-            notifiedStart = false
-            NSCursor.pop()
-            layout?.endHeaderDrag()
         }
     }
 }
 
-// MARK: - 8-Directional Resize Overlay
+// MARK: - Resize Overlay (Sidebar Left-Edge + Floating Double-Click Reset & Inner Edge Drag)
 
 private struct CompanionResizeOverlay: View {
     @Bindable var layout: CompanionPanelLayout
     let tint: YYTint
     @State private var hoverSidebarEdge = false
 
-    private let edgeThickness: CGFloat = 8
-    private let cornerSize: CGFloat = 16
+    private let edgeThickness: CGFloat = 6
+    private let cornerSize: CGFloat = 14
 
     var body: some View {
         GeometryReader { geo in
@@ -981,39 +1660,38 @@ private struct CompanionResizeOverlay: View {
                     }
                     .offset(x: -4, y: 0)
                 } else {
-                    // Edges
+                    // Inner edges & corners complement native NSPanel `.resizable` and support double-click size reset.
                     CompanionResizeStrip(edge: .n, layout: layout)
                         .frame(width: max(0, w - cornerSize * 2), height: edgeThickness)
-                        .offset(x: cornerSize, y: -edgeThickness / 2)
+                        .offset(x: cornerSize, y: 0)
 
                     CompanionResizeStrip(edge: .s, layout: layout)
                         .frame(width: max(0, w - cornerSize * 2), height: edgeThickness)
-                        .offset(x: cornerSize, y: h - edgeThickness / 2)
+                        .offset(x: cornerSize, y: max(0, h - edgeThickness))
 
                     CompanionResizeStrip(edge: .w, layout: layout)
                         .frame(width: edgeThickness, height: max(0, h - cornerSize * 2))
-                        .offset(x: -edgeThickness / 2, y: cornerSize)
+                        .offset(x: 0, y: cornerSize)
 
                     CompanionResizeStrip(edge: .e, layout: layout)
                         .frame(width: edgeThickness, height: max(0, h - cornerSize * 2))
-                        .offset(x: w - edgeThickness / 2, y: cornerSize)
+                        .offset(x: max(0, w - edgeThickness), y: cornerSize)
 
-                    // Corners
                     CompanionResizeStrip(edge: .nw, layout: layout)
                         .frame(width: cornerSize, height: cornerSize)
-                        .offset(x: -4, y: -4)
+                        .offset(x: 0, y: 0)
 
                     CompanionResizeStrip(edge: .ne, layout: layout)
                         .frame(width: cornerSize, height: cornerSize)
-                        .offset(x: w - cornerSize + 4, y: -4)
+                        .offset(x: max(0, w - cornerSize), y: 0)
 
                     CompanionResizeStrip(edge: .sw, layout: layout)
                         .frame(width: cornerSize, height: cornerSize)
-                        .offset(x: -4, y: h - cornerSize + 4)
+                        .offset(x: 0, y: max(0, h - cornerSize))
 
                     CompanionResizeStrip(edge: .se, layout: layout)
                         .frame(width: cornerSize, height: cornerSize)
-                        .offset(x: w - cornerSize + 4, y: h - cornerSize + 4)
+                        .offset(x: max(0, w - cornerSize), y: max(0, h - cornerSize))
                 }
             }
         }
@@ -1046,8 +1724,6 @@ private struct CompanionResizeStrip: NSViewRepresentable {
 
         private var tracking: NSTrackingArea?
         private var isDragging = false
-        private var startScreen: NSPoint = .zero
-        private var startRect: CGRect = .zero
 
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -1087,29 +1763,37 @@ private struct CompanionResizeStrip: NSViewRepresentable {
                 layout?.resetSizeForCurrentMode()
                 return
             }
-            guard let layout else { return }
+            guard let layout, let trackWindow = self.window else { return }
             isDragging = true
-            startScreen = NSEvent.mouseLocation
-            startRect = layout.beginResize()
+            let startScreen = NSEvent.mouseLocation
+            let startRect = layout.beginResize()
+            let resizeEdge = edge
             edge.cursor.push()
-        }
 
-        override func mouseDragged(with event: NSEvent) {
-            guard isDragging, let layout else { return }
-            let now = NSEvent.mouseLocation
-            let dx = now.x - startScreen.x
-            let dy = -(now.y - startScreen.y)
-            layout.updateResize(edge: edge, startRect: startRect, dx: dx, dy: dy)
-        }
-
-        override func mouseUp(with event: NSEvent) {
-            guard isDragging else { return }
-            isDragging = false
-            NSCursor.pop()
-            layout?.endResize()
-            if let winPt = window?.mouseLocationOutsideOfEventStream {
-                let pt = convert(winPt, from: nil)
-                if !bounds.contains(pt) { onHover?(false) }
+            trackWindow.trackEvents(
+                matching: [.leftMouseDragged, .leftMouseUp],
+                timeout: NSEvent.foreverDuration,
+                mode: .eventTracking
+            ) { [weak self] dragEvent, stop in
+                guard let dragEvent else { return }
+                switch dragEvent.type {
+                case .leftMouseDragged:
+                    let now = NSEvent.mouseLocation
+                    let dx = now.x - startScreen.x
+                    let dy = -(now.y - startScreen.y)
+                    layout.updateResize(edge: resizeEdge, startRect: startRect, dx: dx, dy: dy)
+                case .leftMouseUp:
+                    self?.isDragging = false
+                    NSCursor.pop()
+                    layout.endResize()
+                    if let self, let winPt = self.window?.mouseLocationOutsideOfEventStream {
+                        let pt = self.convert(winPt, from: nil)
+                        if !self.bounds.contains(pt) { self.onHover?(false) }
+                    }
+                    stop.pointee = true
+                default:
+                    break
+                }
             }
         }
     }

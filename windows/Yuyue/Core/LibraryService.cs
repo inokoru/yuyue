@@ -209,6 +209,8 @@ public sealed class DevicePrefs
     public double CompanionFloatHeight { get; set; } = 600.0;
     public double? CompanionFloatX { get; set; }
     public double? CompanionFloatY { get; set; }
+    public int? CompanionFloatScreenX { get; set; }
+    public int? CompanionFloatScreenY { get; set; }
 
     // 背景白噪音偏好（对齐 SoundLibrary）
     public string AmbientSoundId { get; set; } = ""; // "" | rain | fire | stream | night | cafe | wind

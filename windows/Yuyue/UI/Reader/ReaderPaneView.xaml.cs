@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
@@ -7,6 +8,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.System;
 using Windows.UI;
+using WinRT.Interop;
 using Yuyue.Core;
 using Yuyue.Design;
 using Yuyue.Reader;
@@ -78,8 +80,30 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private double _rightPaneWidth = CompanionDeckGeometry.DefaultSidebarWidth;
     private readonly HashSet<string> _expandedNoteIds = new();
 
-    // Book Companion Floating / Sidebar display mode, drag-dock, and 8-direction resize state
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Win32Point
+    {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out Win32Point lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern bool ScreenToClient(IntPtr hWnd, ref Win32Point lpPoint);
+
+    // Book Companion Floating / Sidebar display mode, detached OS window, and drag-dock state
     private CompanionDisplayMode _companionMode = CompanionDisplayMode.Sidebar;
+    private CompanionFloatingWindow? _companionWindow;
+    private bool _companionWindowBoundsInitialized;
+    private bool _isTabActive = true;
+    private bool _suppressNextCompanionActivate;
+    private UIElement? _companionDragCaptureElement;
+    private Win32Point _companionDragStartScreenPt;
+    private (int X, int Y) _companionDragStartWinPos;
+    private double _companionDragGrabRatioX = 0.5;
+    private double _companionDragGrabOffsetY = 22;
     private CompanionRect _companionFloatRect = new(0, 0, CompanionDeckGeometry.DefaultFloatWidth, CompanionDeckGeometry.DefaultFloatHeight);
     private bool _companionFloatRectInitialized;
     private bool _companionDragging;
@@ -88,9 +112,6 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private bool _companionLeftDockZone;
     private bool _companionDockArmed;
     private uint _companionDragPointerId;
-    private double _companionDragStartX;
-    private double _companionDragStartY;
-    private CompanionRect _companionDragStartRect;
     private CompanionHeaderDragStrip? _companionActiveDragStrip;
     private long _lastCompanionHeaderClickTick;
     private double _lastCompanionHeaderClickX;
@@ -152,6 +173,24 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     public void SetOwnerWindow(MainWindow owner)
     {
         _ownerWindow = owner;
+        _companionWindow?.AttachOwnerWindow(owner);
+    }
+
+    public void OnTabActivated()
+    {
+        _isTabActive = true;
+        ApplyPaperAndChrome();
+        if (IsCompanionFloatingActive)
+        {
+            _suppressNextCompanionActivate = true;
+            ApplyDockedPanesLayout();
+        }
+    }
+
+    public void OnTabDeactivated()
+    {
+        _isTabActive = false;
+        _companionWindow?.HideFloating();
     }
 
     public void SetOwnerTab(ITabContent ownerTab)
@@ -577,6 +616,13 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         var compTint = ThemeHelper.TintColors(_library.Prefs.Tint, pDark);
         CompanionFloatCard.Background = ThemeHelper.Brush(sidePaneBg);
         CompanionFloatCard.BorderBrush = ThemeHelper.Brush(pDark ? Color.FromArgb(255, 68, 64, 59) : line);
+        _companionWindow?.ApplyPaperTheme(
+            sidePaneBg,
+            pDark ? Color.FromArgb(255, 68, 64, 59) : line,
+            pDark,
+            _library.Prefs.Tint);
+        if (_companionWindow is not null && _companionWindow.BodyHost.Children.Count > 0)
+            L10n.ApplyTree(_companionWindow.BodyHost);
         CompanionDockGhost.Background = ThemeHelper.Brush(Color.FromArgb(pDark ? (byte)42 : (byte)32, compTint.Accent.R, compTint.Accent.G, compTint.Accent.B));
         CompanionDockGhost.BorderBrush = ThemeHelper.Brush(compTint.Accent);
         CompanionDockGhostPill.Background = ThemeHelper.Brush(compPal.Card);
@@ -780,12 +826,152 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         CompanionFloatHost.Margin = new Thickness(_companionFloatRect.X, _companionFloatRect.Y, 0, 0);
     }
 
+    private CompanionFloatingWindow EnsureCompanionFloatingWindow()
+    {
+        if (_companionWindow is not null)
+            return _companionWindow;
+
+        var win = new CompanionFloatingWindow(_ownerWindow, _library);
+        win.RequestCloseCompanion += () =>
+        {
+            _rightPaneOpen = false;
+            ApplyDockedPanesLayout();
+        };
+        win.RequestResetDefaultSize += ResetCompanionFloatingDefaultSize;
+        win.UserBoundsChanged += OnCompanionWindowUserBoundsChanged;
+        win.RootGrid.PointerMoved += WorkspaceGrid_PointerMoved;
+        win.RootGrid.PointerReleased += WorkspaceGrid_PointerReleased;
+        win.RootGrid.PointerCanceled += WorkspaceGrid_PointerReleased;
+        win.RootGrid.PointerCaptureLost += WorkspaceGrid_PointerCaptureLost;
+
+        if (CurrentPaperChrome is { } chrome)
+        {
+            Color sidePaneBg = ShiftColor(chrome.PaperBg, chrome.IsDark ? 4 : -3);
+            Color borderColor = chrome.IsDark ? Color.FromArgb(255, 68, 64, 59) : chrome.Line;
+            win.ApplyPaperTheme(sidePaneBg, borderColor, chrome.IsDark, _library.Prefs.Tint);
+        }
+
+        _companionWindow = win;
+        return win;
+    }
+
+    private CompanionDeckGeometry.ScreenRectInt GetOwnerWindowScreenBounds()
+    {
+        try
+        {
+            if (_ownerWindow.AppWindow is { } ownerApp && ownerApp.Size.Width > 0 && ownerApp.Size.Height > 0)
+            {
+                return new CompanionDeckGeometry.ScreenRectInt(
+                    ownerApp.Position.X,
+                    ownerApp.Position.Y,
+                    ownerApp.Size.Width,
+                    ownerApp.Size.Height);
+            }
+        }
+        catch { }
+        return new CompanionDeckGeometry.ScreenRectInt(160, 120, 1200, 800);
+    }
+
+    private double GetCompanionWindowScale() =>
+        _companionWindow is not null
+            ? ThemeHelper.GetWindowScale(_companionWindow)
+            : ThemeHelper.GetWindowScale(_ownerWindow);
+
+    private CompanionDeckGeometry.ScreenRectInt ResolveCompanionWindowScreenBounds()
+    {
+        double scale = GetCompanionWindowScale();
+        var ownerBounds = GetOwnerWindowScreenBounds();
+        var workAreas = CompanionFloatingWindow.QueryAllWorkAreas(_ownerWindow.AppWindow);
+        double wDip = _library.Prefs.CompanionFloatWidth is > 0
+            ? _library.Prefs.CompanionFloatWidth
+            : CompanionDeckGeometry.DefaultFloatWidth;
+        double hDip = _library.Prefs.CompanionFloatHeight is > 0
+            ? _library.Prefs.CompanionFloatHeight
+            : CompanionDeckGeometry.DefaultFloatHeight;
+
+        return CompanionDeckGeometry.ResolveFloatingScreenBounds(
+            wDip,
+            hDip,
+            _library.Prefs.CompanionFloatScreenX,
+            _library.Prefs.CompanionFloatScreenY,
+            scale,
+            ownerBounds,
+            workAreas);
+    }
+
+    private void OnCompanionWindowUserBoundsChanged(int screenX, int screenY, double widthDip, double heightDip)
+    {
+        if (_companionDragging) return;
+        _library.Prefs.CompanionFloatScreenX = screenX;
+        _library.Prefs.CompanionFloatScreenY = screenY;
+        _library.Prefs.CompanionFloatWidth = widthDip;
+        _library.Prefs.CompanionFloatHeight = heightDip;
+        _library.SavePrefs();
+    }
+
+    private void ResetCompanionFloatingDefaultSize()
+    {
+        _library.Prefs.CompanionFloatWidth = CompanionDeckGeometry.DefaultFloatWidth;
+        _library.Prefs.CompanionFloatHeight = CompanionDeckGeometry.DefaultFloatHeight;
+        if (_companionWindow?.AppWindow is { } appWin)
+        {
+            _library.Prefs.CompanionFloatScreenX = appWin.Position.X;
+            _library.Prefs.CompanionFloatScreenY = appWin.Position.Y;
+        }
+        _library.SavePrefs();
+
+        if (_companionWindow is not null)
+        {
+            var bounds = ResolveCompanionWindowScreenBounds();
+            _companionWindow.SetBounds(bounds);
+            _library.Prefs.CompanionFloatScreenX = bounds.X;
+            _library.Prefs.CompanionFloatScreenY = bounds.Y;
+            _library.SavePrefs();
+        }
+    }
+
+    private bool TryMapScreenPointToWorkspaceDip(Win32Point screenPt, out double stageX, out double stageY)
+    {
+        stageX = 0;
+        stageY = 0;
+        try
+        {
+            IntPtr ownerHwnd = WindowNative.GetWindowHandle(_ownerWindow);
+            if (ownerHwnd == IntPtr.Zero) return false;
+            var clientPt = screenPt;
+            if (!ScreenToClient(ownerHwnd, ref clientPt)) return false;
+
+            double ownerScale = ThemeHelper.GetWindowScale(_ownerWindow);
+            double rootDipX = clientPt.X / ownerScale;
+            double rootDipY = clientPt.Y / ownerScale;
+            var wgOrigin = WorkspaceGrid.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(0, 0));
+            stageX = rootDipX - wgOrigin.X;
+            stageY = rootDipY - wgOrigin.Y;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private void SaveCompanionFloatPrefs()
     {
-        _library.Prefs.CompanionFloatWidth = _companionFloatRect.Width;
-        _library.Prefs.CompanionFloatHeight = _companionFloatRect.Height;
-        _library.Prefs.CompanionFloatX = _companionFloatRect.X;
-        _library.Prefs.CompanionFloatY = _companionFloatRect.Y;
+        if (_companionWindow?.AppWindow is { } appWin && appWin.Size.Width > 100 && appWin.Size.Height > 100)
+        {
+            double scale = ThemeHelper.GetWindowScale(_companionWindow);
+            _library.Prefs.CompanionFloatScreenX = appWin.Position.X;
+            _library.Prefs.CompanionFloatScreenY = appWin.Position.Y;
+            _library.Prefs.CompanionFloatWidth = Math.Max(CompanionDeckGeometry.MinWidth, Math.Round(appWin.Size.Width / scale));
+            _library.Prefs.CompanionFloatHeight = Math.Max(CompanionDeckGeometry.MinHeight, Math.Round(appWin.Size.Height / scale));
+        }
+        else
+        {
+            _library.Prefs.CompanionFloatWidth = _companionFloatRect.Width;
+            _library.Prefs.CompanionFloatHeight = _companionFloatRect.Height;
+            _library.Prefs.CompanionFloatX = _companionFloatRect.X;
+            _library.Prefs.CompanionFloatY = _companionFloatRect.Y;
+        }
         _library.SavePrefs();
     }
 
@@ -793,12 +979,18 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     {
         if (_companionMode == mode && _rightPaneOpen && _rightPaneTab == "companion") return;
         _companionMode = mode;
+        if (mode == CompanionDisplayMode.Floating)
+            _companionWindowBoundsInitialized = false;
         if (save)
         {
             _library.Prefs.CompanionDisplayMode = CompanionDeckGeometry.ModeKey(mode);
             _library.SavePrefs();
         }
         ApplyDockedPanesLayout();
+        if (mode == CompanionDisplayMode.Sidebar)
+        {
+            try { _ownerWindow.Activate(); } catch { }
+        }
     }
 
     private void ToggleCompanionDisplayMode()
@@ -811,12 +1003,13 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private void BeginCompanionHeaderDrag(CompanionHeaderDragStrip strip, PointerRoutedEventArgs e)
     {
         if (!_rightPaneOpen || _rightPaneTab != "companion") return;
-        var pt = e.GetCurrentPoint(WorkspaceGrid).Position;
+        if (!GetCursorPos(out var screenPt)) return;
+
         long now = Environment.TickCount64;
-        double clickDx = pt.X - _lastCompanionHeaderClickX;
-        double clickDy = pt.Y - _lastCompanionHeaderClickY;
+        double clickDx = screenPt.X - _lastCompanionHeaderClickX;
+        double clickDy = screenPt.Y - _lastCompanionHeaderClickY;
         if (now - _lastCompanionHeaderClickTick <= 400
-            && Math.Sqrt(clickDx * clickDx + clickDy * clickDy) <= 6)
+            && Math.Sqrt(clickDx * clickDx + clickDy * clickDy) <= 8)
         {
             _lastCompanionHeaderClickTick = 0;
             e.Handled = true;
@@ -825,21 +1018,37 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         }
 
         _lastCompanionHeaderClickTick = now;
-        _lastCompanionHeaderClickX = pt.X;
-        _lastCompanionHeaderClickY = pt.Y;
+        _lastCompanionHeaderClickX = screenPt.X;
+        _lastCompanionHeaderClickY = screenPt.Y;
+
+        bool fromSidebar = _companionMode == CompanionDisplayMode.Sidebar;
+        UIElement captureHost = fromSidebar
+            ? WorkspaceGrid
+            : (UIElement?)_companionWindow?.RootGrid ?? WorkspaceGrid;
+
+        var localInStrip = e.GetCurrentPoint(strip).Position;
+        double currentPaneWidth = fromSidebar
+            ? Math.Max(1.0, RightPaneHost.ActualWidth)
+            : Math.Max(1.0, _companionWindow?.RootGrid.ActualWidth ?? CompanionDeckGeometry.DefaultFloatWidth);
+
+        _companionDragGrabRatioX = Math.Clamp(localInStrip.X / currentPaneWidth, 0.14, 0.86);
+        _companionDragGrabOffsetY = Math.Clamp(localInStrip.Y, 6.0, 42.0);
+        _companionDragStartScreenPt = screenPt;
+        if (_companionWindow?.AppWindow is { } appWin)
+            _companionDragStartWinPos = (appWin.Position.X, appWin.Position.Y);
+
+        bool nearDockInitially = TryMapScreenPointToWorkspaceDip(screenPt, out double stX, out double stY)
+            && CompanionDeckGeometry.IsNearRightEdgeDockZone(stX, stY, WorkspaceGrid.ActualWidth, WorkspaceGrid.ActualHeight);
 
         _companionDragging = true;
         _companionDragMoved = false;
-        _companionDragFromSidebar = _companionMode == CompanionDisplayMode.Sidebar;
-        _companionLeftDockZone = !_companionDragFromSidebar;
+        _companionDragFromSidebar = fromSidebar;
+        _companionLeftDockZone = !fromSidebar && !nearDockInitially;
         _companionDockArmed = false;
         _companionDragPointerId = e.Pointer.PointerId;
-        _companionDragStartX = pt.X;
-        _companionDragStartY = pt.Y;
-        EnsureCompanionFloatRect();
-        _companionDragStartRect = _companionFloatRect;
         _companionActiveDragStrip = strip;
-        WorkspaceGrid.CapturePointer(e.Pointer);
+        _companionDragCaptureElement = captureHost;
+        captureHost.CapturePointer(e.Pointer);
         e.Handled = true;
     }
 
@@ -850,12 +1059,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     private void WorkspaceGrid_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (IsCompanionFloatingActive)
-        {
-            EnsureCompanionFloatRect();
-            ApplyCompanionFloatGeometry();
-        }
-        else if (_rightPaneOpen)
+        if (_rightPaneOpen && !IsCompanionFloatingActive)
         {
             double clampedW = EffectiveRightPaneWidth();
             if (Math.Abs(RightPaneCol.Width.Value - clampedW) > 0.5)
@@ -866,29 +1070,46 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private void WorkspaceGrid_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
         if (!_companionDragging || e.Pointer.PointerId != _companionDragPointerId) return;
-        var pt = e.GetCurrentPoint(WorkspaceGrid).Position;
-        double stageW = WorkspaceGrid.ActualWidth;
-        double stageH = WorkspaceGrid.ActualHeight;
+        if (!GetCursorPos(out var curScreenPt)) return;
+
+        double scale = GetCompanionWindowScale();
+        double dxDip = (curScreenPt.X - _companionDragStartScreenPt.X) / scale;
+        double dyDip = (curScreenPt.Y - _companionDragStartScreenPt.Y) / scale;
 
         if (_companionDragFromSidebar)
         {
-            if (!CompanionDeckGeometry.ShouldUndockOnDrag(pt.X - _companionDragStartX, pt.Y - _companionDragStartY))
+            if (!CompanionDeckGeometry.ShouldUndockOnDrag(dxDip, dyDip))
                 return;
 
             _companionDragFromSidebar = false;
             _companionDragMoved = true;
             _lastCompanionHeaderClickTick = 0;
-            EnsureCompanionFloatRect();
-            double w = _companionFloatRect.Width;
-            double h = _companionFloatRect.Height;
-            _companionFloatRect = CompanionDeckGeometry.ClampFloatingRect(
-                new CompanionRect(pt.X - w * 0.5, pt.Y - 22, w, h),
-                stageW,
-                stageH);
-            _companionFloatRectInitialized = true;
-            _companionDragStartRect = _companionFloatRect;
-            _companionDragStartX = pt.X;
-            _companionDragStartY = pt.Y;
+
+            var win = EnsureCompanionFloatingWindow();
+            double winScale = ThemeHelper.GetWindowScale(win);
+            double wDip = _library.Prefs.CompanionFloatWidth is > 0
+                ? _library.Prefs.CompanionFloatWidth
+                : CompanionDeckGeometry.DefaultFloatWidth;
+            double hDip = _library.Prefs.CompanionFloatHeight is > 0
+                ? _library.Prefs.CompanionFloatHeight
+                : CompanionDeckGeometry.DefaultFloatHeight;
+            int winW = Math.Max((int)Math.Round(CompanionDeckGeometry.MinWidth * winScale), (int)Math.Round(wDip * winScale));
+            int winH = Math.Max((int)Math.Round(CompanionDeckGeometry.MinHeight * winScale), (int)Math.Round(hDip * winScale));
+
+            int rawX = curScreenPt.X - (int)Math.Round(_companionDragGrabRatioX * winW);
+            int rawY = curScreenPt.Y - (int)Math.Round(_companionDragGrabOffsetY * winScale);
+            var workAreas = CompanionFloatingWindow.QueryAllWorkAreas(_ownerWindow.AppWindow);
+            var (clampedX, clampedY) = CompanionDeckGeometry.ClampDraggedScreenOrigin(
+                rawX, rawY, winW, winH, curScreenPt.X, curScreenPt.Y, winScale, workAreas);
+
+            win.SetBounds(new CompanionDeckGeometry.ScreenRectInt(clampedX, clampedY, winW, winH));
+            _companionWindowBoundsInitialized = true;
+            _library.Prefs.CompanionFloatScreenX = clampedX;
+            _library.Prefs.CompanionFloatScreenY = clampedY;
+
+            _companionDragStartScreenPt = curScreenPt;
+            _companionDragStartWinPos = (clampedX, clampedY);
+            _companionLeftDockZone = false;
             _companionMode = CompanionDisplayMode.Floating;
             _library.Prefs.CompanionDisplayMode = CompanionDeckGeometry.ModeKey(_companionMode);
             _library.SavePrefs();
@@ -897,9 +1118,9 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             return;
         }
 
-        double dx = pt.X - _companionDragStartX;
-        double dy = pt.Y - _companionDragStartY;
-        if (!_companionDragMoved && Math.Sqrt(dx * dx + dy * dy) < 2) return;
+        int dxPx = curScreenPt.X - _companionDragStartScreenPt.X;
+        int dyPx = curScreenPt.Y - _companionDragStartScreenPt.Y;
+        if (!_companionDragMoved && Math.Sqrt(dxDip * dxDip + dyDip * dyDip) < 2) return;
         if (!_companionDragMoved)
         {
             _companionDragMoved = true;
@@ -907,16 +1128,37 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             _companionActiveDragStrip?.SetDraggingCursor(true);
         }
 
-        _companionFloatRect = CompanionDeckGeometry.ClampFloatingRect(
-            new CompanionRect(_companionDragStartRect.X + dx, _companionDragStartRect.Y + dy, _companionDragStartRect.Width, _companionDragStartRect.Height),
-            stageW,
-            stageH);
-        ApplyCompanionFloatGeometry();
+        if (_companionWindow?.AppWindow is { } floatAppWin)
+        {
+            double winScale = ThemeHelper.GetWindowScale(_companionWindow);
+            var workAreas = CompanionFloatingWindow.QueryAllWorkAreas(floatAppWin);
+            var (clampedX, clampedY) = CompanionDeckGeometry.ClampDraggedScreenOrigin(
+                _companionDragStartWinPos.X + dxPx,
+                _companionDragStartWinPos.Y + dyPx,
+                floatAppWin.Size.Width,
+                floatAppWin.Size.Height,
+                curScreenPt.X,
+                curScreenPt.Y,
+                winScale,
+                workAreas);
+            _companionWindow.MoveToScreenOrigin(clampedX, clampedY);
+        }
 
-        if (!_companionLeftDockZone && pt.X < stageW - CompanionDeckGeometry.DockThreshold - 16)
-            _companionLeftDockZone = true;
+        double stageW = WorkspaceGrid.ActualWidth;
+        double stageH = WorkspaceGrid.ActualHeight;
+        bool ownerVisible = _ownerWindow.AppWindow is { IsVisible: true } oApp
+            && !(oApp.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Minimized);
 
-        bool armDock = _companionLeftDockZone && CompanionDeckGeometry.ShouldArmRightEdgeDock(pt.X, stageW);
+        bool armDock = false;
+        if (ownerVisible && TryMapScreenPointToWorkspaceDip(curScreenPt, out double stageX, out double stageY))
+        {
+            if (!_companionLeftDockZone && !CompanionDeckGeometry.IsNearRightEdgeDockZone(stageX, stageY, stageW, stageH))
+                _companionLeftDockZone = true;
+
+            armDock = _companionLeftDockZone
+                && CompanionDeckGeometry.ShouldArmRightEdgeDockInStage(stageX, stageY, stageW, stageH);
+        }
+
         if (armDock != _companionDockArmed)
         {
             _companionDockArmed = armDock;
@@ -932,9 +1174,11 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         _companionDragging = false;
         _companionActiveDragStrip?.SetDraggingCursor(false);
         _companionActiveDragStrip = null;
-        if (pointer is not null)
+        var capEl = _companionDragCaptureElement;
+        _companionDragCaptureElement = null;
+        if (pointer is not null && capEl is not null)
         {
-            try { WorkspaceGrid.ReleasePointerCapture(pointer); } catch { }
+            try { capEl.ReleasePointerCapture(pointer); } catch { }
         }
         bool shouldDock = _companionDockArmed;
         _companionDockArmed = false;
@@ -947,6 +1191,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         else if (_companionDragMoved && _companionMode == CompanionDisplayMode.Floating)
         {
             SaveCompanionFloatPrefs();
+            try { _companionWindow?.Activate(); } catch { }
         }
         _companionDragMoved = false;
         _companionDragFromSidebar = false;
@@ -978,17 +1223,11 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         RightPaneCol.Width = rightDockedVisible ? new GridLength(EffectiveRightPaneWidth()) : new GridLength(0);
         RightSplitterCol.Width = rightDockedVisible ? new GridLength(6) : new GridLength(0);
 
-        CompanionFloatHost.Visibility = companionFloating ? Visibility.Visible : Visibility.Collapsed;
-        if (companionFloating)
-        {
-            EnsureCompanionFloatRect();
-            ApplyCompanionFloatGeometry();
-        }
-        else
-        {
+        // In-window float overlay stays collapsed; Floating mode runs in `CompanionFloatingWindow` outside the reader canvas.
+        CompanionFloatHost.Visibility = Visibility.Collapsed;
+        CompanionSizeBadge.Visibility = Visibility.Collapsed;
+        if (!companionFloating)
             CompanionDockGhost.Visibility = Visibility.Collapsed;
-            CompanionSizeBadge.Visibility = Visibility.Collapsed;
-        }
 
         UpdateWorkspaceFrame();
         if (_leftPaneOpen) RenderLeftPane();
@@ -1000,7 +1239,28 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         {
             RightPaneBody.Children.Clear();
             CompanionFloatBody.Children.Clear();
+            _companionWindow?.BodyHost.Children.Clear();
         }
+
+        if (companionFloating && _isTabActive)
+        {
+            var win = EnsureCompanionFloatingWindow();
+            if (!_companionWindowBoundsInitialized)
+            {
+                var bounds = ResolveCompanionWindowScreenBounds();
+                win.SetBounds(bounds);
+                _companionWindowBoundsInitialized = true;
+            }
+            bool activateNow = !_companionDragging && !_suppressNextCompanionActivate;
+            _suppressNextCompanionActivate = false;
+            win.ShowFloating(activate: activateNow);
+        }
+        else
+        {
+            _suppressNextCompanionActivate = false;
+            _companionWindow?.HideFloating();
+        }
+
         ApplyPaperAndChrome();
         PushGeometryToReader();
     }
@@ -2576,6 +2836,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         _bookOpening.Stop();
         _alertTimer?.Stop();
         _companionUndoTimer?.Stop();
+        try { _companionWindow?.DestroyWindow(); } catch { }
+        _companionWindow = null;
         DisposeFloatingBar();
         DisposeProgressNav();
         try { _translateCts?.Cancel(); _translateCts?.Dispose(); } catch { }
