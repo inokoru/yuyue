@@ -1048,7 +1048,7 @@ struct PhoneShelf: View {
         } label: {
             VStack(alignment: .leading, spacing: 0) {
                 BookCover(book: book)
-                    .opacity(book.available ? 1 : 0.45)
+                    .opacity(book.available ? book.status.shelfCoverOpacity : 0.45)
                     .overlay(alignment: .bottomTrailing) {
                         if selecting {
                             Image(systemName: selected.contains(book.id) ? "checkmark.circle.fill" : "circle")
@@ -1075,7 +1075,7 @@ struct PhoneShelf: View {
                     .foregroundStyle(YYColor.t1)
                     .lineLimit(1)
                     .padding(.bottom, 2)
-                if showProgress { note(book) }
+                if showProgress || book.status != .reading { note(book) }
             }
             .contentShape(.rect)
         }
@@ -1094,6 +1094,8 @@ struct PhoneShelf: View {
                 .labelStyle(TightLabel())
                 .font(regular ? SwiftUI.Font.yy(size: 13) : SwiftUI.Font.caption2)
                 .foregroundStyle(tint.accent)
+        } else if book.available && book.status != .reading {
+            ShelfStatusPill(status: book.status, text: library.shelfNote(book), tint: tint, fontSize: regular ? 11.5 : 10)
         } else {
             Text(library.shelfNote(book))
                 .font(regular ? SwiftUI.Font.yy(size: 13) : SwiftUI.Font.caption2)

@@ -50,12 +50,22 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
     private readonly HashSet<string> _selectedBookIds = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<Action> _selectionVisualUpdaters = [];
-    private readonly Dictionary<string, (Button RowBtn, Border Indicator, TextBlock Label, TextBlock? Badge, ContentPresenter Icon)> _navControls = new();
+    private readonly Dictionary<string, (Button RowBtn, Border Indicator, TextBlock Label, TextBlock? Badge, ContentPresenter Icon, string IconName)> _navControls = new();
     private readonly Dictionary<string, Border> _bookElementsById = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<(string Id, Action<bool> SetActive)> _statusPillUpdaters = [];
     private StatusPillsSignature? _statusPillsSignature;
 
-    private readonly record struct StatusPillsSignature(bool Dark, YYTint Tint);
+    private readonly record struct StatusPillsSignature(
+        bool Dark,
+        YYTint Tint,
+        int AllCount,
+        int ReadingCount,
+        int WantCount,
+        int FinishedCount,
+        int PausedCount,
+        int DroppedCount,
+        bool ShowPaused,
+        bool ShowDropped);
 
     private Border? _podcastCustomDock;
     private string? _highlightedBookId;
@@ -465,7 +475,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             }
 
             host.Children.Add(btn);
-            _navControls[key] = (btn, indicator, labelTb, badgeTb, iconHost);
+            _navControls[key] = (btn, indicator, labelTb, badgeTb, iconHost, icon);
         }
 
         int totalBooks = _shelfBooks.Count;
@@ -516,6 +526,8 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             ctrl.Indicator.Opacity = active ? 1.0 : 0.0;
             ctrl.Label.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             ctrl.Label.Foreground = ThemeHelper.Brush(active ? p.T1 : p.T2);
+            bool filledIcon = active && string.Equals(ctrl.IconName, "shelf", StringComparison.OrdinalIgnoreCase);
+            ctrl.Icon.Content = YYIcons.Make(ctrl.IconName, 15, ThemeHelper.Brush(active ? p.T1 : p.T2), filled: filledIcon);
         }
     }
 
@@ -676,14 +688,15 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         {
             case "all":
                 PageTitleText.Text = L10n.T("书");
-                BuildStatusFilterPills(dark);
+                BuildStatusFilterPills(_shelfBooks, dark);
                 RenderBooksCatalog(_shelfBooks, showContinueReading: true, dark);
                 break;
 
             case "audio":
                 PageTitleText.Text = L10n.T("有声");
-                BuildStatusFilterPills(dark);
-                RenderBooksCatalog(_shelfBooks.Where(b => b.Format == BookFormat.Audio).ToArray(), showContinueReading: false, dark);
+                var audioBooks = _shelfBooks.Where(b => b.Format == BookFormat.Audio).ToArray();
+                BuildStatusFilterPills(audioBooks, dark);
+                RenderBooksCatalog(audioBooks, showContinueReading: false, dark);
                 break;
 
             case "progress":
@@ -754,7 +767,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
                     PageTitleText.Text = col?.Name ?? L10n.T("合集");
                     if (col is not null) L10n.Skip(PageTitleText);
                     var books = _keptBooks.Where(b => b.Collections.Contains(cid, StringComparer.OrdinalIgnoreCase)).ToArray();
-                    BuildStatusFilterPills(dark);
+                    BuildStatusFilterPills(books, dark);
                     RenderBooksCatalog(books, showContinueReading: false, dark);
                 }
                 break;
@@ -764,9 +777,30 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         UiTypography.ApplyTree(MainContentStack);
     }
 
-    private void BuildStatusFilterPills(bool dark)
+    private void BuildStatusFilterPills(IReadOnlyList<BookSummary> source, bool dark)
     {
-        var sig = new StatusPillsSignature(dark, _library.Prefs.Tint);
+        var p = ThemeHelper.Palette(dark);
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        int readingCnt = source.Count(b => b.Status == ReadingStatus.Reading);
+        int wantCnt = source.Count(b => b.Status == ReadingStatus.Want);
+        int finishedCnt = source.Count(b => b.Status == ReadingStatus.Finished);
+        int pausedCnt = source.Count(b => b.Status == ReadingStatus.Paused);
+        int droppedCnt = source.Count(b => b.Status == ReadingStatus.Dropped);
+        bool showPaused = pausedCnt > 0 || _statusFilter == "paused";
+        bool showDropped = droppedCnt > 0 || _statusFilter == "dropped";
+
+        var sig = new StatusPillsSignature(
+            dark,
+            _library.Prefs.Tint,
+            source.Count,
+            readingCnt,
+            wantCnt,
+            finishedCnt,
+            pausedCnt,
+            droppedCnt,
+            showPaused,
+            showDropped);
+
         if (_statusPillsSignature == sig && StatusPillsPanel.Children.Count > 0 && _statusPillUpdaters.Count > 0)
         {
             foreach (var (pillId, setActive) in _statusPillUpdaters)
@@ -777,19 +811,23 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         StatusPillsPanel.Children.Clear();
         _statusPillUpdaters.Clear();
 
-        var p = ThemeHelper.Palette(dark);
-        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
-        (string Id, string Label)[] pills =
-        [
-            ("all", "全部"),
-            ("reading", "在读"),
-            ("want", "想读"),
-            ("finished", "读过"),
-        ];
+        var pills = new List<(string Id, string Label, int Count)>
+        {
+            ("all", "全部", source.Count),
+            ("reading", "在读", readingCnt),
+            ("want", "想读", wantCnt),
+            ("finished", "读过", finishedCnt),
+        };
+        if (showPaused)
+            pills.Add(("paused", "搁置", pausedCnt));
+        if (showDropped)
+            pills.Add(("dropped", "弃读", droppedCnt));
 
         Color activeBorderColor = dark ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(18, 42, 43, 46);
         Color inactiveHoverColor = dark ? Color.FromArgb(18, 255, 255, 255) : Color.FromArgb(12, 42, 43, 46);
         var activeBorderBrush = ThemeHelper.Brush(activeBorderColor);
+        var accentBrush = ThemeHelper.Brush(tc.Accent);
+        var countIdleBrush = ThemeHelper.Brush(p.T3);
 
         var wrap = new Border
         {
@@ -802,7 +840,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             VerticalAlignment = VerticalAlignment.Center,
         };
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-        foreach (var (id, label) in pills)
+        foreach (var (id, label, cnt) in pills)
         {
             bool on = string.Equals(_statusFilter, id, StringComparison.Ordinal);
             var bgBrush = new SolidColorBrush(on ? p.Card : Colors.Transparent);
@@ -810,17 +848,37 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             var fgBrush = new SolidColorBrush(on ? tc.Accent : p.T2);
             var hoverFgBrush = new SolidColorBrush(on ? tc.Accent : p.T1);
 
+            var labelTb = new TextBlock
+            {
+                Text = L10n.T(label),
+                FontSize = 12,
+                FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = fgBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var countTb = L10n.Skip(new TextBlock
+            {
+                Text = cnt.ToString(),
+                FontSize = 11,
+                FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = on ? accentBrush : countIdleBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = (cnt > 0 || on) ? Visibility.Visible : Visibility.Collapsed,
+            });
+
+            var contentSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            contentSp.Children.Add(labelTb);
+            contentSp.Children.Add(countTb);
+
             var btn = new Button
             {
-                Content = L10n.T(label),
+                Content = contentSp,
                 Height = 26,
                 MinHeight = 26,
-                Padding = new Thickness(11, 0, 11, 0),
+                Padding = new Thickness(10, 0, 10, 0),
                 CornerRadius = new CornerRadius(4),
                 BorderThickness = new Thickness(on ? 1 : 0),
                 BorderBrush = on ? activeBorderBrush : null,
-                FontSize = 12,
-                FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal,
                 Background = bgBrush,
                 Foreground = fgBrush,
                 UseSystemFocusVisuals = false,
@@ -833,6 +891,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             btn.Resources["ButtonForegroundPressed"] = hoverFgBrush;
 
             string cap = id;
+            int capCnt = cnt;
             void SetActive(bool active)
             {
                 bgBrush.Color = active ? p.Card : Colors.Transparent;
@@ -841,7 +900,10 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
                 hoverFgBrush.Color = active ? tc.Accent : p.T1;
                 btn.BorderThickness = new Thickness(active ? 1 : 0);
                 btn.BorderBrush = active ? activeBorderBrush : null;
-                btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+                labelTb.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+                countTb.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+                countTb.Foreground = active ? accentBrush : countIdleBrush;
+                countTb.Visibility = (capCnt > 0 || active) ? Visibility.Visible : Visibility.Collapsed;
             }
 
             _statusPillUpdaters.Add((cap, SetActive));
@@ -871,6 +933,8 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
                 "reading" => q.Where(b => b.Status == ReadingStatus.Reading),
                 "want" => q.Where(b => b.Status == ReadingStatus.Want),
                 "finished" => q.Where(b => b.Status == ReadingStatus.Finished),
+                "paused" => q.Where(b => b.Status == ReadingStatus.Paused),
+                "dropped" => q.Where(b => b.Status == ReadingStatus.Dropped),
                 _ => q,
             };
         }
@@ -946,7 +1010,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         if (!isList && showContinueReading && _statusFilter == "all" && string.IsNullOrWhiteSpace(_inlineQuery))
         {
             var recent = source
-                .Where(b => b.Status == ReadingStatus.Reading || (b.OpenedAt is not null && b.Progress > 0.005f))
+                .Where(b => b.Status == ReadingStatus.Reading)
                 .OrderByDescending(b => b.OpenedAt ?? b.AddedAt)
                 .Take(3)
                 .ToList();
@@ -1253,6 +1317,8 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             playingAccent: tc.Accent,
             shadowReceiver: CoverShadowReceiver,
             eink: _library.Prefs.GlobalEinkMode);
+        if (book.Status == ReadingStatus.Paused) coverView.Opacity = 0.74;
+        else if (book.Status == ReadingStatus.Dropped) coverView.Opacity = 0.56;
         coverHost.Children.Add(coverView);
 
         // Top-left checkbox ring (visible on hover or when selected)
@@ -1370,18 +1436,11 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         });
         metaRow.Children.Add(subTb);
 
-        if (_library.Prefs.ShowProgress && pct > 0)
+        var statusPill = BuildGridStatusPill(book, pct, dark, p, tc);
+        if (statusPill is not null)
         {
-            var pctTb = new TextBlock
-            {
-                Text = $"{pct}%",
-                FontSize = 10.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = ThemeHelper.Brush(tc.Accent),
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            Grid.SetColumn(pctTb, 1);
-            metaRow.Children.Add(pctTb);
+            Grid.SetColumn(statusPill, 1);
+            metaRow.Children.Add(statusPill);
         }
         stack.Children.Add(metaRow);
 
@@ -1658,15 +1717,9 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             Grid.SetColumn(progCell, 4);
             rg.Children.Add(progCell);
 
-            var statusTb = new TextBlock
-            {
-                Text = FormatReadingStatus(book.Status),
-                FontSize = 11.5,
-                Foreground = ThemeHelper.Brush(book.Status == ReadingStatus.Reading ? tc.Accent : p.T2),
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            Grid.SetColumn(statusTb, 5);
-            rg.Children.Add(statusTb);
+            var statusPill = BuildListStatusBadge(book.Status, dark, p, tc);
+            Grid.SetColumn(statusPill, 5);
+            rg.Children.Add(statusPill);
 
             long ts = book.OpenedAt ?? book.AddedAt;
             var dateTb = new TextBlock
@@ -1973,17 +2026,9 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         })
         {
             var sCap = st;
+            var lblCap = lbl;
             var subItem = new ToggleMenuFlyoutItem { Text = L10n.T(lbl), IsChecked = book.Status == st };
-            subItem.Click += (_, _) =>
-            {
-                if (sCap == ReadingStatus.Finished)
-                    _library.SetFinished(book.Id, true);
-                else if (book.Status == ReadingStatus.Finished && sCap == ReadingStatus.Reading)
-                    _library.SetFinished(book.Id, false);
-                else
-                    _library.SetStatus(book.Id, sCap);
-                RefreshBooks();
-            };
+            subItem.Click += (_, _) => ApplyBookStatusWithFeedback(book, sCap, lblCap);
             statusSub.Items.Add(subItem);
         }
         menu.Items.Add(statusSub);
@@ -2067,13 +2112,32 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         })
         {
             var sCap = st;
+            var lblCap = lbl;
             var mi = new MenuFlyoutItem { Text = L10n.T(lbl) };
             mi.Click += (_, _) =>
             {
-                foreach (var id in _selectedBookIds)
-                    try { _library.SetStatus(id, sCap); } catch { }
+                var snapshots = _shelfBooks
+                    .Concat(_keptBooks)
+                    .GroupBy(b => b.Id, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => g.First())
+                    .Where(b => _selectedBookIds.Contains(b.Id) && b.Status != sCap)
+                    .Select(b => (b.Id, Prev: b.Status))
+                    .ToList();
+                if (snapshots.Count == 0) return;
+                foreach (var (id, prev) in snapshots)
+                {
+                    try { ApplyBookStatusRaw(id, prev, sCap); } catch { }
+                }
                 RefreshBooks();
-                ShowToast($"已更新 {_selectedBookIds.Count} 本书的状态");
+                ShowToast(
+                    $"已将 {snapshots.Count} 本书标为「{L10n.T(lblCap)}」",
+                    canUndo: true,
+                    undo: () =>
+                    {
+                        foreach (var (id, prev) in snapshots)
+                            try { ApplyBookStatusRaw(id, sCap, prev); } catch { }
+                        RefreshBooks();
+                    });
             };
             flyout.Items.Add(mi);
         }
@@ -2420,6 +2484,145 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         BookFormat.Mobi => "Kindle",
         _ => "EPUB",
     };
+
+    private void ApplyBookStatusRaw(string bookId, ReadingStatus currentStatus, ReadingStatus targetStatus)
+    {
+        if (targetStatus == ReadingStatus.Finished)
+            _library.SetFinished(bookId, true);
+        else if (currentStatus == ReadingStatus.Finished && targetStatus == ReadingStatus.Reading)
+            _library.SetFinished(bookId, false);
+        else
+            _library.SetStatus(bookId, targetStatus);
+    }
+
+    private void ApplyBookStatusWithFeedback(BookSummary book, ReadingStatus targetStatus, string statusLabel)
+    {
+        if (book.Status == targetStatus) return;
+        var prevStatus = book.Status;
+        try
+        {
+            ApplyBookStatusRaw(book.Id, prevStatus, targetStatus);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"切换状态失败：{ex.Message}");
+            return;
+        }
+
+        _highlightedBookId = book.Id;
+        RefreshBooks();
+        ScheduleHighlightClear(1.8);
+        ShowToast(
+            $"已将《{book.Title}》标为「{L10n.T(statusLabel)}」",
+            canUndo: true,
+            undo: () =>
+            {
+                try
+                {
+                    ApplyBookStatusRaw(book.Id, targetStatus, prevStatus);
+                    _highlightedBookId = book.Id;
+                    RefreshBooks();
+                    ScheduleHighlightClear(1.4);
+                }
+                catch { }
+            });
+    }
+
+    private void ScheduleHighlightClear(double seconds)
+    {
+        _highlightTimer?.Stop();
+        _highlightTimer = new DispatcherTimer { Interval = System.TimeSpan.FromSeconds(seconds) };
+        _highlightTimer.Tick += (_, _) =>
+        {
+            _highlightTimer.Stop();
+            if (_disposed) return;
+            _highlightedBookId = null;
+            if (IsBooksSection()) RenderCurrentSection();
+        };
+        _highlightTimer.Start();
+    }
+
+    private static (Color Dot, Color Fg, Color Bg, Color Edge) ResolveReadingStatusTone(
+        ReadingStatus status, bool dark, YYTintColors tc) => status switch
+    {
+        ReadingStatus.Finished => dark
+            ? (Color.FromArgb(255, 74, 196, 130), Color.FromArgb(255, 108, 214, 156), Color.FromArgb(46, 56, 176, 112), Color.FromArgb(95, 74, 196, 130))
+            : (Color.FromArgb(255, 36, 138, 84), Color.FromArgb(255, 24, 112, 66), Color.FromArgb(30, 36, 138, 84), Color.FromArgb(88, 36, 138, 84)),
+        ReadingStatus.Want => dark
+            ? (Color.FromArgb(255, 104, 168, 245), Color.FromArgb(255, 138, 190, 252), Color.FromArgb(46, 72, 138, 224), Color.FromArgb(95, 104, 168, 245))
+            : (Color.FromArgb(255, 43, 108, 196), Color.FromArgb(255, 32, 88, 168), Color.FromArgb(26, 43, 108, 196), Color.FromArgb(82, 43, 108, 196)),
+        ReadingStatus.Paused => dark
+            ? (Color.FromArgb(255, 230, 168, 76), Color.FromArgb(255, 240, 188, 106), Color.FromArgb(46, 204, 138, 38), Color.FromArgb(95, 230, 168, 76))
+            : (Color.FromArgb(255, 183, 110, 18), Color.FromArgb(255, 148, 86, 10), Color.FromArgb(30, 183, 110, 18), Color.FromArgb(88, 183, 110, 18)),
+        ReadingStatus.Dropped => dark
+            ? (Color.FromArgb(255, 226, 124, 114), Color.FromArgb(255, 236, 148, 138), Color.FromArgb(46, 196, 86, 76), Color.FromArgb(95, 226, 124, 114))
+            : (Color.FromArgb(255, 181, 72, 62), Color.FromArgb(255, 152, 54, 46), Color.FromArgb(26, 181, 72, 62), Color.FromArgb(84, 181, 72, 62)),
+        _ => (
+            tc.Accent,
+            tc.Accent,
+            tc.Soft,
+            tc.Edge),
+    };
+
+    private Border? BuildGridStatusPill(BookSummary book, int pct, bool dark, YYPalette p, YYTintColors tc)
+    {
+        if (book.Status == ReadingStatus.Reading)
+        {
+            if (!_library.Prefs.ShowProgress || pct <= 0) return null;
+            return BuildStatusBadgeCore(ReadingStatus.Reading, $"{pct}%", dark, tc, compact: true);
+        }
+        string label = book.Status == ReadingStatus.Finished ? L10n.T("读完") : FormatReadingStatus(book.Status);
+        return BuildStatusBadgeCore(book.Status, label, dark, tc, compact: true);
+    }
+
+    private static Border BuildListStatusBadge(ReadingStatus status, bool dark, YYPalette p, YYTintColors tc) =>
+        BuildStatusBadgeCore(status, FormatReadingStatus(status), dark, tc, compact: false);
+
+    private static Border BuildStatusBadgeCore(ReadingStatus status, string label, bool dark, YYTintColors tc, bool compact)
+    {
+        var (dot, fg, bg, edge) = ResolveReadingStatusTone(status, dark, tc);
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = compact ? 3.5 : 5,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        if (status == ReadingStatus.Finished)
+        {
+            row.Children.Add(YYIcons.Make("checkmark", compact ? 8.5 : 9.5, ThemeHelper.Brush(dot)));
+        }
+        else
+        {
+            row.Children.Add(new Border
+            {
+                Width = compact ? 5 : 6,
+                Height = compact ? 5 : 6,
+                CornerRadius = new CornerRadius(3),
+                Background = ThemeHelper.Brush(dot),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+        row.Children.Add(L10n.Skip(new TextBlock
+        {
+            Text = label,
+            FontSize = compact ? 10 : 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(fg),
+            VerticalAlignment = VerticalAlignment.Center,
+        }));
+
+        return new Border
+        {
+            CornerRadius = new CornerRadius(compact ? 4 : 5),
+            Background = ThemeHelper.Brush(bg),
+            BorderBrush = ThemeHelper.Brush(edge),
+            BorderThickness = new Thickness(1),
+            Padding = compact ? new Thickness(5, 1.5, 6, 1.5) : new Thickness(8, 2.5, 9, 2.5),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = row,
+        };
+    }
 
     private static string FormatReadingStatus(ReadingStatus st) => st switch
     {

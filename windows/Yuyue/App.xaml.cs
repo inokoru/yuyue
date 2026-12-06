@@ -84,7 +84,14 @@ public partial class App : Application
             Library.SystemIntegration.RefreshTrayState();
             Library.Analytics.TrackAppReopened();
         }
-        try { host.AppWindow.Show(); } catch { }
+        try
+        {
+            host.AppWindow.Show();
+            if (host.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op
+                && op.State == Microsoft.UI.Windowing.OverlappedPresenterState.Minimized)
+                op.Restore();
+        }
+        catch { }
         host.Activate();
         BringWindowToFront(host);
         host.SelectTab(tab);
@@ -285,6 +292,7 @@ public partial class App : Application
             () => ReaderWebViewHost.PrewarmAsync(Library.DataDir));
         Library.Ecdict.PrewarmAsync();
         Speech.AudioPlayer.PrewarmVoicesAsync();
+        _ = Task.Run(() => WindowsFileAssociations.UpgradeLegacyDefaultIconsIfNeeded());
 
         if (startBackground)
             Library.SystemIntegration.EnsureTrayVisible(forceVisible: true);

@@ -433,7 +433,8 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         if (!tab.IsPinned)
             contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var icon = YYIcons.Make(tab.IsAudioPlaying ? "wave" : tab.TabIconName, 13.5, ThemeHelper.Brush(iconFg));
+        string iconKey = tab.IsAudioPlaying ? "wave" : tab.TabIconName;
+        var icon = YYIcons.Make(iconKey, 13.5, ThemeHelper.Brush(iconFg), filled: active && iconKey == "shelf");
         icon.VerticalAlignment = VerticalAlignment.Center;
         contentGrid.Children.Add(icon);
 
@@ -767,7 +768,20 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
 
     public void ShowToast(string message, string? actionLabel = null, Action? action = null, int autoHideSeconds = 4)
     {
+        bool dark = ThemeHelper.IsDark(Library.Prefs.ToElementTheme());
+        var tc = ThemeHelper.TintColors(Library.Prefs.Tint, !dark);
+        // High-contrast inverted ink pill (matches macOS/Android UndoToast so feedback is unmistakable)
+        Color pillBg = dark ? Color.FromArgb(246, 242, 239, 234) : Color.FromArgb(246, 35, 36, 39);
+        Color pillFg = dark ? Color.FromArgb(255, 28, 27, 25) : Color.FromArgb(255, 250, 248, 244);
+        Color pillEdge = dark ? Color.FromArgb(36, 0, 0, 0) : Color.FromArgb(32, 255, 255, 255);
+        Color iconColor = dark ? Color.FromArgb(255, 42, 146, 92) : Color.FromArgb(255, 93, 206, 142);
+
+        ShellToastBanner.Background = ThemeHelper.Brush(pillBg);
+        ShellToastBanner.BorderBrush = ThemeHelper.Brush(pillEdge);
+        ShellToastIcon.Content = YYIcons.Make("check-circle", 14.5, ThemeHelper.Brush(iconColor));
+        ShellToastText.Foreground = ThemeHelper.Brush(pillFg);
         ShellToastText.Text = L10n.T(message);
+        ShellToastActionBtn.Foreground = ThemeHelper.Brush(tc.Accent);
         _toastAction = action;
         if (!string.IsNullOrWhiteSpace(actionLabel) && action is not null)
         {
@@ -779,6 +793,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
             ShellToastActionBtn.Visibility = Visibility.Collapsed;
         }
         ShellToastBanner.Visibility = Visibility.Visible;
+        YYChrome.AnimateEntrance(ShellToastBanner, fromY: 10f, durationMs: 160);
 
         _toastTimer?.Stop();
         _toastTimer = new DispatcherTimer { Interval = System.TimeSpan.FromSeconds(Math.Max(2, autoHideSeconds)) };

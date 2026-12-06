@@ -331,3 +331,56 @@ struct AudioBadge: View {
             .accessibilityHidden(true)
     }
 }
+
+/// Clean color-coded status pill displayed beneath the title on shelf cards (keeps book cover artwork unobstructed).
+struct ShelfStatusPill: View {
+    let status: ReadingStatus
+    let text: String
+    var tint: YYTint = .standard
+    var fontSize: CGFloat = 10
+
+    var body: some View {
+        let tone = status.shelfTone(tint: tint)
+        HStack(spacing: 3.5) {
+            if status == .finished {
+                Image(systemName: "checkmark")
+                    .font(.yy(size: max(8, fontSize - 1.5), weight: .bold))
+                    .foregroundStyle(tone)
+            } else {
+                Circle()
+                    .fill(tone)
+                    .frame(width: 5, height: 5)
+            }
+            Text(text)
+                .font(.yy(size: fontSize, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(tone)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 5.5)
+        .padding(.vertical, 1.5)
+        .background(tone.opacity(0.13), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(tone.opacity(0.32), lineWidth: 0.75))
+    }
+}
+
+extension ReadingStatus {
+    /// Subtle cover dimming for paused/dropped books so shelf state shifts are immediately visible without stickers on covers.
+    var shelfCoverOpacity: Double {
+        switch self {
+        case .paused: 0.74
+        case .dropped: 0.56
+        case .reading, .want, .finished: 1.0
+        }
+    }
+
+    func shelfTone(tint: YYTint) -> Color {
+        switch self {
+        case .finished: YYColor.ok
+        case .want: Color(red: 43 / 255, green: 108 / 255, blue: 196 / 255)
+        case .paused: Color(red: 183 / 255, green: 110 / 255, blue: 18 / 255)
+        case .dropped: Color(red: 181 / 255, green: 72 / 255, blue: 62 / 255)
+        case .reading: tint.accent
+        }
+    }
+}

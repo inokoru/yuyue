@@ -1618,8 +1618,9 @@ struct YYSheetFooter: View {
 /// The tab bar's own icons (as Android draws them), for the places
 /// that stand for the same thing: the Mac sidebar's 全部 is the 书架 tab.
 enum PhoneTabIcon {
-    /// An asset in the catalogue, drawn as a template.
+    /// An asset in the catalogue, drawn as a template (filled when selected, outline when unselected).
     static let shelf = "tab-shelf"
+    static let shelfLine = "tab-shelf-line"
 }
 
 /// 黄 = 提醒，红 = 出错，绿 = 一般。The paper card uses one of these.

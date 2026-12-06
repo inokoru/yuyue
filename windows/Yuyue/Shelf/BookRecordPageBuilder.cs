@@ -1634,11 +1634,33 @@ public sealed class BookRecordPageBuilder
         })
         {
             var target = st;
+            var lblCap = lbl;
             var item = new ToggleMenuFlyoutItem { Text = L10n.T(lbl), IsChecked = book.Status == target };
             item.Click += (_, _) =>
             {
-                _library.SetStatus(book.Id, target);
+                if (book.Status == target) return;
+                var prev = book.Status;
+                if (target == ReadingStatus.Finished)
+                    _library.SetFinished(book.Id, true);
+                else if (prev == ReadingStatus.Finished && target == ReadingStatus.Reading)
+                    _library.SetFinished(book.Id, false);
+                else
+                    _library.SetStatus(book.Id, target);
                 _shelf.RefreshBooks();
+                _shelf.ShowToast(
+                    $"已将《{book.Title}》标为「{L10n.T(lblCap)}」",
+                    canUndo: true,
+                    undo: () =>
+                    {
+                        try
+                        {
+                            if (prev == ReadingStatus.Finished) _library.SetFinished(book.Id, true);
+                            else if (target == ReadingStatus.Finished && prev == ReadingStatus.Reading) _library.SetFinished(book.Id, false);
+                            else _library.SetStatus(book.Id, prev);
+                            _shelf.RefreshBooks();
+                        }
+                        catch { }
+                    });
             };
             menu.Items.Add(item);
         }

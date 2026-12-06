@@ -12,7 +12,7 @@
             BorderBrush="{ThemeResource YYLineBrush}"
             BorderThickness="1"
             CornerRadius="10"
-            Padding="12,10,10,10">
+            Padding="12,11,11,11">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="72" />
@@ -20,11 +20,18 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- 左侧封面（可拖动窗口） -->
-                <Grid x:Name="CoverDragHost" Grid.Column="0" Width="72" Height="96" VerticalAlignment="Center">
+                <Grid
+                    x:Name="CoverDragHost"
+                    Grid.Column="0"
+                    Width="72"
+                    Height="104"
+                    VerticalAlignment="Center"
+                    Background="Transparent"
+                    PointerPressed="DragSurface_PointerPressed">
                     <Border
                         x:Name="CoverBorder"
                         Width="72"
-                        Height="96"
+                        Height="104"
                         CornerRadius="6"
                         Background="{ThemeResource YYInsetBrush}"
                         BorderBrush="{ThemeResource YYLineBrush}"
@@ -37,23 +44,29 @@
                 </Grid>
 
                 <!-- 右侧信息 + 进度 + 播控 -->
-                <Grid Grid.Column="1" RowSpacing="6">
+                <Grid Grid.Column="1" RowSpacing="0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <!-- Row 0: 拖动标题区 + 跳转回书页 + 关闭 -->
-                    <Grid Grid.Row="0" ColumnSpacing="4">
+                    <!-- Row 0: 拖动标题区 + 回到书页 + 关闭 -->
+                    <Grid Grid.Row="0" ColumnSpacing="4" Margin="0,0,0,4">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <Grid x:Name="TitleDragArea" Grid.Column="0" Background="Transparent" VerticalAlignment="Center" Padding="0,2">
+                        <Grid
+                            x:Name="TitleDragArea"
+                            Grid.Column="0"
+                            Background="Transparent"
+                            VerticalAlignment="Center"
+                            Padding="0,2"
+                            PointerPressed="DragSurface_PointerPressed">
                             <TextBlock
                                 x:Name="TitleText"
                                 Text="正在播放"
@@ -69,11 +82,11 @@
                             Grid.Column="1"
                             Style="{StaticResource YYToolbarIconButtonStyle}"
                             Width="26"
-                            Height="24"
+                            Height="26"
                             MinWidth="26"
-                            MinHeight="24"
+                            MinHeight="26"
                             Padding="0"
-                            ToolTipService.ToolTip="回到书页"
+                            ToolTipService.ToolTip="回到书页并关闭迷你窗"
                             Click="JumpBack_Click" />
 
                         <Button
@@ -81,28 +94,38 @@
                             Grid.Column="2"
                             Style="{StaticResource YYToolbarIconButtonStyle}"
                             Width="26"
-                            Height="24"
+                            Height="26"
                             MinWidth="26"
-                            MinHeight="24"
+                            MinHeight="26"
                             Padding="0"
                             ToolTipService.ToolTip="关闭迷你窗"
                             Click="Close_Click" />
                     </Grid>
 
-                    <!-- Row 1: 当前章节/朗读句实时副标题 -->
-                    <TextBlock
-                        x:Name="SubtitleText"
-                        Grid.Row="1"
-                        Text="听书就绪"
-                        FontSize="11.5"
-                        Foreground="{ThemeResource YYText2Brush}"
-                        MaxLines="2"
-                        TextTrimming="CharacterEllipsis"
-                        TextWrapping="Wrap"
-                        Height="32" />
+                    <!-- Row 1: 当前章节/朗读句实时副标题（固定裁剪区域，不与进度条重叠） -->
+                    <Grid Grid.Row="1" VerticalAlignment="Top" Margin="0,0,0,6">
+                        <TextBlock
+                            x:Name="SubtitleText"
+                            Text="听书就绪"
+                            FontSize="11.5"
+                            LineHeight="17"
+                            Foreground="{ThemeResource YYText2Brush}"
+                            MaxLines="2"
+                            MaxHeight="34"
+                            TextTrimming="CharacterEllipsis"
+                            TextWrapping="Wrap"
+                            VerticalAlignment="Top" />
+                    </Grid>
 
                     <!-- Row 2: 细进度条 -->
-                    <Grid Grid.Row="2" Height="3" CornerRadius="1.5" Background="{ThemeResource YYInsetBrush}">
+                    <Grid
+                        x:Name="ProgressTrack"
+                        Grid.Row="2"
+                        Height="3"
+                        Margin="0,2,0,8"
+                        CornerRadius="1.5"
+                        Background="{ThemeResource YYInsetBrush}"
+                        SizeChanged="ProgressTrack_SizeChanged">
                         <Border
                             x:Name="ProgressFill"
                             HorizontalAlignment="Left"
@@ -112,7 +135,7 @@
                     </Grid>
 
                     <!-- Row 3: 播控按钮组 -->
-                    <Grid Grid.Row="3" VerticalAlignment="Bottom">
+                    <Grid Grid.Row="3" VerticalAlignment="Center">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
@@ -125,7 +148,7 @@
                             Style="{StaticResource YYTextActionButtonStyle}"
                             Content="1.0×"
                             FontSize="11.5"
-                            MinHeight="26"
+                            MinHeight="28"
                             Padding="6,2"
                             ToolTipService.ToolTip="速度"
                             Click="Rate_Click" />
@@ -136,6 +159,8 @@
                                 Style="{StaticResource YYToolbarIconButtonStyle}"
                                 Width="30"
                                 Height="28"
+                                MinWidth="30"
+                                MinHeight="28"
                                 Padding="0"
                                 ToolTipService.ToolTip="上一句 / 后退"
                                 Click="Prev_Click" />
@@ -144,6 +169,7 @@
                                 Style="{StaticResource YYFluentAccentButtonStyle}"
                                 Width="42"
                                 Height="28"
+                                MinWidth="42"
                                 MinHeight="28"
                                 Padding="0"
                                 CornerRadius="14"
@@ -154,18 +180,22 @@
                                 Style="{StaticResource YYToolbarIconButtonStyle}"
                                 Width="30"
                                 Height="28"
+                                MinWidth="30"
+                                MinHeight="28"
                                 Padding="0"
                                 ToolTipService.ToolTip="下一句 / 前进"
                                 Click="Next_Click" />
                         </StackPanel>
 
-                        <TextBlock
-                            x:Name="StatusBadge"
+                        <Button
+                            x:Name="PinToggleBtn"
                             Grid.Column="2"
-                            Text="置顶"
-                            FontSize="10.5"
-                            Foreground="{ThemeResource YYText3Brush}"
-                            VerticalAlignment="Center" />
+                            Style="{StaticResource YYTextActionButtonStyle}"
+                            MinHeight="26"
+                            Padding="6,2"
+                            FontSize="11"
+                            ToolTipService.ToolTip="切换窗口置顶"
+                            Click="PinToggle_Click" />
                     </Grid>
                 </Grid>
             </Grid>

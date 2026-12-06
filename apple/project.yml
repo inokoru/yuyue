@@ -154,12 +154,16 @@ targets:
           - UTTypeIdentifier: app.yuyue.snapshot
             UTTypeDescription: 语阅快照
             UTTypeConformsTo: [public.data, public.archive]
+            UTTypeIcons:
+              UTTypeIconText: YUYUE
             UTTypeTagSpecification:
               public.filename-extension: [yuyue]
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: net.daringfireball.markdown
             UTTypeDescription: Markdown
             UTTypeConformsTo: [public.plain-text]
+            UTTypeIcons:
+              UTTypeIconText: MD
             UTTypeTagSpecification:
               public.filename-extension: [md, markdown]
               public.mime-type: [text/markdown, text/x-markdown]
@@ -167,11 +171,15 @@ targets:
           - UTTypeIdentifier: app.yuyue.mobi
             UTTypeDescription: Kindle 电子书
             UTTypeConformsTo: [public.data, public.content]
+            UTTypeIcons:
+              UTTypeIconText: MOBI
             UTTypeTagSpecification:
               public.filename-extension: [mobi, azw, prc]
           - UTTypeIdentifier: app.yuyue.azw3
             UTTypeDescription: Kindle 电子书
             UTTypeConformsTo: [public.data, public.content]
+            UTTypeIcons:
+              UTTypeIconText: AZW3
             UTTypeTagSpecification:
               public.filename-extension: [azw3]
     settings:

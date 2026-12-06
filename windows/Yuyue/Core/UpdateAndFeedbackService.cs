@@ -1363,10 +1363,10 @@ public sealed class UpdateAndFeedbackService
         bodyStack.Children.Add(bodyToolbar);
         var bodyGroupCard = new Border
         {
-            CornerRadius = new CornerRadius(14),
+            CornerRadius = new CornerRadius(8),
             Background = ThemeHelper.Brush(p.Card),
             BorderBrush = ThemeHelper.Brush(p.Line),
-            BorderThickness = new Thickness(0.5),
+            BorderThickness = new Thickness(1),
             Child = bodyStack,
         };
 
@@ -1485,10 +1485,10 @@ public sealed class UpdateAndFeedbackService
 
         var deviceCard = new Border
         {
-            CornerRadius = new CornerRadius(14),
+            CornerRadius = new CornerRadius(8),
             Background = ThemeHelper.Brush(p.Card),
             BorderBrush = ThemeHelper.Brush(p.Line),
-            BorderThickness = new Thickness(0.5),
+            BorderThickness = new Thickness(1),
             Child = new StackPanel { Children = { devHeaderGrid, deviceDetailPanel } },
         };
 
@@ -1545,7 +1545,11 @@ public sealed class UpdateAndFeedbackService
             },
         };
 
-        var outerSwitchHost = new ContentControl { HorizontalAlignment = HorizontalAlignment.Stretch };
+        var outerSwitchHost = new ContentControl
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
         StackPanel? composerRoot = null;
 
         StackPanel BuildThanksView()
@@ -1794,10 +1798,18 @@ public sealed class UpdateAndFeedbackService
 
         while (true)
         {
-            activeDlg = YYChrome.CreateFluentDialog(xamlRoot, dark, 500, outerSwitchHost, maxHeight: 780, tint: _library.Prefs.Tint);
+            activeDlg = YYChrome.CreateFluentDialog(
+                xamlRoot,
+                dark,
+                500,
+                outerSwitchHost,
+                maxHeight: 780,
+                tint: _library.Prefs.Tint,
+                canDismiss: () => !isSending);
             activeDlg.Closing += (_, closeArgs) =>
             {
                 if (isSending) closeArgs.Cancel = true;
+                else SaveDraftState();
             };
             await activeDlg.ShowSafeAsync(_library.Prefs.Tint);
             if (activeDlg.Content is Border surf) surf.Child = null;

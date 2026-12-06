@@ -406,6 +406,24 @@ public sealed class Win11RebuildTests : IDisposable
     }
 
     [Fact]
+    public void WindowsFileAssociations_ProvideDistinctDocumentIconsForEveryFormat()
+    {
+        string assetsRoot = Path.Combine(TestPaths.RepoRoot, "windows", "Yuyue");
+        Assert.True(WindowsFileAssociations.SupportedFormats.Count >= 8);
+        foreach (var fmt in WindowsFileAssociations.SupportedFormats)
+        {
+            string? resolved = WindowsFileAssociations.ResolveIconPath(fmt.IconFileName, assetsRoot);
+            Assert.NotNull(resolved);
+            Assert.True(File.Exists(resolved!), $"Missing document icon: {resolved}");
+            Assert.DoesNotContain("AppIcon", resolved!, StringComparison.OrdinalIgnoreCase);
+            Assert.EndsWith(".ico", resolved!, StringComparison.OrdinalIgnoreCase);
+        }
+        string? fallback = WindowsFileAssociations.ResolveIconPath("nonexistent.ico", assetsRoot);
+        Assert.NotNull(fallback);
+        Assert.EndsWith("book-doc.ico", fallback!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void LibraryView_SelectAllHeaderCheckState_HandlesEmptyPartialAndFullSelection()
     {
         Assert.Equal(false, global::Yuyue.UI.Library.LibraryView.ComputeSelectAllCheckState(0, 0));

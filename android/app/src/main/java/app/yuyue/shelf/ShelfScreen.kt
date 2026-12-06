@@ -745,8 +745,14 @@ private fun Cell(
                 onLongClick = if (selecting) null else ({ haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }),
             ),
         ) {
+            val coverAlpha = when {
+                !book.available -> 0.45f
+                book.status == ReadingStatus.PAUSED -> 0.74f
+                book.status == ReadingStatus.DROPPED -> 0.56f
+                else -> 1f
+            }
             Box(Modifier.padding(bottom = 8.dp)) {
-                BookCover(book, Modifier.fillMaxWidth().alpha(if (book.available) 1f else 0.45f))
+                BookCover(book, Modifier.fillMaxWidth().alpha(coverAlpha))
                 when {
                     selecting -> Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)) {
                         Icon(
@@ -761,19 +767,56 @@ private fun Cell(
                     book.format == BookFormat.AUDIO -> AudioBadge(Modifier.align(Alignment.BottomEnd))
                 }
             }
-            Text(book.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 2.dp))
-            if (showProgress) {
+            Text(book.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 3.dp))
+            if (showProgress || book.status != ReadingStatus.READING) {
                 if (library.listening == book.id) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         Icon(Icons.headphones, null, tint = tint.accent, modifier = Modifier.size(11.dp))
                         Text(t("听中 · %@", book.percent), fontSize = 11.sp, color = tint.accent, style = YY.tnum)
                     }
+                } else if (book.available && book.status != ReadingStatus.READING) {
+                    ShelfStatusPill(book.status, book.shelfNote)
                 } else {
-                    Text(book.shelfNote, fontSize = 11.sp, color = YY.c.t3, style = YY.tnum, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        book.shelfNote,
+                        fontSize = 11.sp,
+                        color = YY.c.t3,
+                        style = YY.tnum,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
         BookMenu(library, book, menu, { menu = false }, onEdit, onPick)
+    }
+}
+
+@Composable
+private fun ShelfStatusPill(status: ReadingStatus, label: String) {
+    val tint = YY.tint
+    val tone = when (status) {
+        ReadingStatus.FINISHED -> YY.c.ok
+        ReadingStatus.WANT -> Color(0xFF2B6CC4)
+        ReadingStatus.PAUSED -> Color(0xFFB76E12)
+        ReadingStatus.DROPPED -> Color(0xFFB5483E)
+        ReadingStatus.READING -> tint.accent
+    }
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(tone.copy(alpha = 0.13f))
+            .border(0.75.dp, tone.copy(alpha = 0.34f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (status == ReadingStatus.FINISHED) {
+            Icon(Icons.check, null, tint = tone, modifier = Modifier.size(10.dp))
+        } else {
+            Box(Modifier.size(5.dp).clip(CircleShape).background(tone))
+        }
+        Text(label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = tone, maxLines = 1)
     }
 }
 

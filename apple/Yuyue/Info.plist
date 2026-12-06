@@ -171,6 +171,11 @@
 			</array>
 			<key>UTTypeDescription</key>
 			<string>语阅快照</string>
+			<key>UTTypeIcons</key>
+			<dict>
+				<key>UTTypeIconText</key>
+				<string>YUYUE</string>
+			</dict>
 			<key>UTTypeIdentifier</key>
 			<string>app.yuyue.snapshot</string>
 			<key>UTTypeTagSpecification</key>
@@ -191,6 +196,11 @@
 			</array>
 			<key>UTTypeDescription</key>
 			<string>Markdown</string>
+			<key>UTTypeIcons</key>
+			<dict>
+				<key>UTTypeIconText</key>
+				<string>MD</string>
+			</dict>
 			<key>UTTypeIdentifier</key>
 			<string>net.daringfireball.markdown</string>
 			<key>UTTypeTagSpecification</key>
@@ -215,6 +225,11 @@
 			</array>
 			<key>UTTypeDescription</key>
 			<string>Kindle 电子书</string>
+			<key>UTTypeIcons</key>
+			<dict>
+				<key>UTTypeIconText</key>
+				<string>MOBI</string>
+			</dict>
 			<key>UTTypeIdentifier</key>
 			<string>app.yuyue.mobi</string>
 			<key>UTTypeTagSpecification</key>
@@ -235,6 +250,11 @@
 			</array>
 			<key>UTTypeDescription</key>
 			<string>Kindle 电子书</string>
+			<key>UTTypeIcons</key>
+			<dict>
+				<key>UTTypeIconText</key>
+				<string>AZW3</string>
+			</dict>
 			<key>UTTypeIdentifier</key>
 			<string>app.yuyue.azw3</string>
 			<key>UTTypeTagSpecification</key>

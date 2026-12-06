@@ -345,13 +345,39 @@ final class Library {
     // MARK: Organising
 
     func setFinished(_ book: BookSummary, _ finished: Bool) {
+        let previous = book.status
+        let target: ReadingStatus = finished ? .finished : .reading
+        guard previous != target else { return }
         run { try core.setFinished(book: book.id, finished: finished) }
+        showStatusToast(book: book, to: target, previous: previous)
     }
 
     // MARK: 书的记录
 
     func setStatus(_ book: BookSummary, _ status: ReadingStatus) {
+        let previous = book.status
+        guard previous != status else { return }
         run { try core.setStatus(book: book.id, status: status) }
+        showStatusToast(book: book, to: status, previous: previous)
+    }
+
+    private func showStatusToast(book: BookSummary, to status: ReadingStatus, previous: ReadingStatus) {
+        let id = book.id
+        show(Toast(
+            icon: status.symbol,
+            title: String(localized: "已标为「\(status.name)」"),
+            detail: book.title
+        ) { [weak self] in
+            self?.run {
+                if previous == .finished {
+                    try self?.core.setFinished(book: id, finished: true)
+                } else if status == .finished && previous == .reading {
+                    try self?.core.setFinished(book: id, finished: false)
+                } else {
+                    try self?.core.setStatus(book: id, status: previous)
+                }
+            }
+        })
     }
 
     func setRating(_ book: BookSummary, _ rating: UInt8?) {

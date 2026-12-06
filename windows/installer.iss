@@ -73,16 +73,45 @@ Root: HKA; Subkey: "Software\Classes\yuyue"; ValueType: string; ValueName: ""; V
 Root: HKA; Subkey: "Software\Classes\yuyue"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\yuyue\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Yuyue.exe"" ""%1"""
 
-; File associations (.epub / .mobi / .azw3 / .pdf / .m4b)
+; File associations (.epub / .mobi / .azw3 / .pdf / .m4b / .md / .txt / .yuyue) — dedicated document icons, never app logo
 Root: HKA; Subkey: "Software\Classes\Yuyue.Book"; ValueType: string; ValueName: ""; ValueData: "语阅电子书"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\Yuyue.Book\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\Yuyue.exe"",0"
+Root: HKA; Subkey: "Software\Classes\Yuyue.Book\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\Assets\FileIcons\book-doc.ico"",0"
 Root: HKA; Subkey: "Software\Classes\Yuyue.Book\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Yuyue.exe"" ""%1"""
 
-Root: HKA; Subkey: "Software\Classes\.epub\OpenWithProgids"; ValueType: string; ValueName: "Yuyue.Book"; ValueData: ""; Tasks: assoc_epub; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.mobi\OpenWithProgids"; ValueType: string; ValueName: "Yuyue.Book"; ValueData: ""; Tasks: assoc_mobi; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.azw3\OpenWithProgids"; ValueType: string; ValueName: "Yuyue.Book"; ValueData: ""; Tasks: assoc_mobi; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "Yuyue.Book"; ValueData: ""; Tasks: assoc_pdf; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.m4b\OpenWithProgids"; ValueType: string; ValueName: "Yuyue.Book"; ValueData: ""; Tasks: assoc_m4b; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Yuyue.EPUB"; ValueType: string; ValueName: ""; ValueData: "EPUB 电子书"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Yuyue.EPUB\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\Assets\FileIcons\book-epub.ico"",0"
+Root: HKA; Subkey: "Software\Classes\Yuyue.EPUB\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Yuyue.exe"" ""%1"""
+
+Root: HKA; Subkey: "Software\Classes\Yuyue.MOBI"; ValueType: string; ValueName: ""; ValueData: "Kindle 电子书"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Yuyue.MOBI\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\Assets\FileIcons\book-mobi.ico"",0"
+Root: HKA; Subkey: "Software\Classes\Yuyue.MOBI\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Yuyue.exe"" ""%1"""
+
+Root: HKA; Subkey: "Software\Classes\Yuyue.PDF"; ValueType: string; ValueName: ""; ValueData: "PDF 文档"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Yuyue.PDF\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\Assets\FileIcons\book-pdf.ico"",0"
+Root: HKA; Subkey: "Software\Classes\Yuyue.PDF\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Yuyue.exe"" ""%1"""
+
+Root: HKA; Subkey: "Software\Classes\Yuyue.M4B"; ValueType: string; ValueName: ""; ValueData: "M4B 有声书"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Yuyue.M4B\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\Assets\FileIcons\book-audio.ico"",0"
+Root: HKA; Subkey: "Software\Classes\Yuyue.M4B\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Yuyue.exe"" ""%1"""
+
+Root: HKA; Subkey: "Software\Classes\Yuyue.TXT"; ValueType: string; ValueName: ""; ValueData: "TXT 文本书"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Yuyue.TXT\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\Assets\FileIcons\book-txt.ico"",0"
+Root: HKA; Subkey: "Software\Classes\Yuyue.TXT\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Yuyue.exe"" ""%1"""
+
+Root: HKA; Subkey: "Software\Classes\Yuyue.MD"; ValueType: string; ValueName: ""; ValueData: "Markdown 文档"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Yuyue.MD\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\Assets\FileIcons\book-md.ico"",0"
+Root: HKA; Subkey: "Software\Classes\Yuyue.MD\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Yuyue.exe"" ""%1"""
+
+Root: HKA; Subkey: "Software\Classes\Yuyue.Snapshot"; ValueType: string; ValueName: ""; ValueData: "语阅书库快照"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Yuyue.Snapshot\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\Assets\FileIcons\book-yuyue.ico"",0"
+Root: HKA; Subkey: "Software\Classes\Yuyue.Snapshot\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Yuyue.exe"" ""%1"""
+
+Root: HKA; Subkey: "Software\Classes\.epub\OpenWithProgids"; ValueType: string; ValueName: "Yuyue.EPUB"; ValueData: ""; Tasks: assoc_epub; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mobi\OpenWithProgids"; ValueType: string; ValueName: "Yuyue.MOBI"; ValueData: ""; Tasks: assoc_mobi; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.azw3\OpenWithProgids"; ValueType: string; ValueName: "Yuyue.MOBI"; ValueData: ""; Tasks: assoc_mobi; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "Yuyue.PDF"; ValueData: ""; Tasks: assoc_pdf; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.m4b\OpenWithProgids"; ValueType: string; ValueName: "Yuyue.M4B"; ValueData: ""; Tasks: assoc_m4b; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.yuyue\OpenWithProgids"; ValueType: string; ValueName: "Yuyue.Snapshot"; ValueData: ""; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\Yuyue.exe"; Description: "启动语阅 / Launch Yuyue"; Flags: nowait postinstall skipifsilent

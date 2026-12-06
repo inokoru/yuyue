@@ -21,6 +21,7 @@ namespace Yuyue.Design;
 public static class YYChrome
 {
     private static readonly ConditionalWeakTable<XamlRoot, SemaphoreSlim> _dialogLocks = new();
+    private static readonly ConditionalWeakTable<ContentDialog, object> _backdropDismissAttached = new();
 
     private static SemaphoreSlim GetDialogLock(XamlRoot xamlRoot) =>
         _dialogLocks.GetValue(xamlRoot, static _ => new SemaphoreSlim(1, 1));
@@ -391,6 +392,7 @@ public static class YYChrome
         ThemeHelper.ApplyControlThemeResources(dlg.Resources, dark, tint ?? App.CurrentApp?.Library?.Prefs.Tint ?? YYTints.Default);
         UiTypography.ApplyThemeFontResource(dlg.Resources);
         UiTypography.ApplyTree(dlg);
+        AttachBackdropDismiss(dlg, surfaceOverride: null, canDismiss: null);
         Windows.Foundation.TypedEventHandler<ContentDialog, ContentDialogOpenedEventArgs>? onOpened = null;
         onOpened = (_, _) =>
         {
@@ -434,7 +436,9 @@ public static class YYChrome
         double maxHeight = 760,
         YYTint? tint = null,
         double? maxWidth = null,
-        bool handleEscape = true)
+        bool handleEscape = true,
+        bool dismissOnBackdropClick = true,
+        Func<bool>? canDismiss = null)
     {
         var p = ThemeHelper.Palette(dark);
         Color surfaceBg = dark ? Color.FromArgb(255, 32, 30, 28) : Color.FromArgb(255, 250, 248, 244);
@@ -481,23 +485,141 @@ public static class YYChrome
         dlg.Resources["ContentDialogSeparatorBorderBrush"] = new SolidColorBrush(Colors.Transparent);
         dlg.Resources["OverlayCornerRadius"] = new CornerRadius(10);
 
+        bool TryDismiss()
+        {
+            if (canDismiss is not null && !canDismiss()) return false;
+            dlg.Hide();
+            return true;
+        }
+
         if (handleEscape)
         {
             dlg.PreviewKeyDown += (_, e) =>
             {
                 if (e.Key == VirtualKey.Escape)
                 {
-                    dlg.Hide();
+                    TryDismiss();
                     e.Handled = true;
                 }
             };
         }
+
+        if (dismissOnBackdropClick)
+            AttachBackdropDismiss(dlg, surfaceOverride: surface, canDismiss: canDismiss);
+        else
+            _backdropDismissAttached.Add(dlg, new object());
+
         dlg.Opened += (_, _) =>
         {
             UnclampDialogTemplateBounds(dlg, effectiveMaxW, maxHeight);
             AnimateEntrance(surface, fromY: 6f, durationMs: 140);
         };
         return dlg;
+    }
+
+    /// <summary>
+    /// Enables clicking the dimmed backdrop (scrim) outside a WinUI 3 <see cref="ContentDialog"/> to dismiss it cleanly.
+    /// Safe to call multiple times; attaches at most once per dialog and detaches all handlers on <see cref="ContentDialog.Closed"/>.
+    /// </summary>
+    public static void AttachBackdropDismiss(ContentDialog dlg, FrameworkElement? surfaceOverride = null, Func<bool>? canDismiss = null)
+    {
+        if (_backdropDismissAttached.TryGetValue(dlg, out _)) return;
+        _backdropDismissAttached.Add(dlg, new object());
+
+        var attachedHosts = new List<UIElement>(3);
+        PointerEventHandler? backdropHandler = null;
+        FrameworkElement? backgroundElement = null;
+        bool dismissed = false;
+
+        bool IsInsideDialog(DependencyObject? source, PointerRoutedEventArgs e)
+        {
+            FrameworkElement? target = backgroundElement ?? surfaceOverride ?? (dlg.Content as FrameworkElement);
+            if (target is null) return true;
+            for (var cur = source; cur is not null; cur = VisualTreeHelper.GetParent(cur))
+            {
+                if (ReferenceEquals(cur, target) || (surfaceOverride is not null && ReferenceEquals(cur, surfaceOverride)))
+                    return true;
+            }
+            try
+            {
+                if (target.ActualWidth > 0 && target.ActualHeight > 0)
+                {
+                    var pt = e.GetCurrentPoint(target).Position;
+                    if (pt.X >= 0 && pt.X <= target.ActualWidth && pt.Y >= 0 && pt.Y <= target.ActualHeight)
+                        return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        bool HasSubFlyoutOpen()
+        {
+            try
+            {
+                if (dlg.XamlRoot is not { } xr) return false;
+                foreach (var pop in VisualTreeHelper.GetOpenPopupsForXamlRoot(xr))
+                {
+                    if (pop.Child is FlyoutPresenter or MenuFlyoutPresenter)
+                        return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        void AttachHost(UIElement? host)
+        {
+            if (host is null || backdropHandler is null || attachedHosts.Contains(host)) return;
+            try
+            {
+                host.AddHandler(UIElement.PointerPressedEvent, backdropHandler, true);
+                attachedHosts.Add(host);
+            }
+            catch { }
+        }
+
+        dlg.Opened += (_, _) =>
+        {
+            dismissed = false;
+            backgroundElement = FindNamedDescendant<FrameworkElement>(dlg, "BackgroundElement");
+            if (backdropHandler is not null) return;
+            backdropHandler = (_, e) =>
+            {
+                if (dismissed) return;
+                try
+                {
+                    var point = e.GetCurrentPoint(null);
+                    if (!point.Properties.IsLeftButtonPressed) return;
+                    if (HasSubFlyoutOpen()) return;
+                    if (IsInsideDialog(e.OriginalSource as DependencyObject, e)) return;
+                    if (canDismiss is not null && !canDismiss()) return;
+                    dismissed = true;
+                    e.Handled = true;
+                    dlg.Hide();
+                }
+                catch { }
+            };
+
+            AttachHost(dlg);
+            var parent1 = VisualTreeHelper.GetParent(dlg);
+            AttachHost(parent1 as UIElement);
+            if (parent1 is not null)
+                AttachHost(VisualTreeHelper.GetParent(parent1) as UIElement);
+        };
+
+        dlg.Closed += (_, _) =>
+        {
+            if (backdropHandler is not null)
+            {
+                foreach (var host in attachedHosts)
+                {
+                    try { host.RemoveHandler(UIElement.PointerPressedEvent, backdropHandler); } catch { }
+                }
+                attachedHosts.Clear();
+                backdropHandler = null;
+            }
+        };
     }
 
     private static void UnclampDialogTemplateBounds(DependencyObject root, double width, double maxHeight)
@@ -790,37 +912,90 @@ public static class YYChrome
     }
 
     /// <summary>
-    /// Native Windows 11 Fluent subtle 6px-rounded dialog close button (<c>×</c>).
+    /// Native Windows 11 Fluent 2 borderless subtle dialog close button (<c>×</c>): transparent at rest with a crisp
+    /// 12px geometric cross, soft rounded hover/press plate, and no resting frame.
     /// </summary>
-    public static Button MakeDialogCloseButton(Action onClose, bool dark, double size = 30)
+    public static Button MakeDialogCloseButton(Action onClose, bool dark, double size = 32)
     {
         var p = ThemeHelper.Palette(dark);
-        Color hoverBg = dark ? Color.FromArgb(22, 255, 255, 255) : Color.FromArgb(14, 42, 43, 46);
-        Color pressBg = dark ? Color.FromArgb(34, 255, 255, 255) : Color.FromArgb(24, 42, 43, 46);
-        var btn = new Button
+        var restFg = ThemeHelper.Brush(Color.FromArgb(205, p.T1.R, p.T1.G, p.T1.B));
+        var hoverFg = ThemeHelper.Brush(p.T1);
+        double glyphSize = Math.Clamp(Math.Round(size * 0.375), 11, 14);
+
+        var line1 = new Microsoft.UI.Xaml.Shapes.Line
         {
-            Width = size,
-            Height = size,
-            MinWidth = size,
-            MinHeight = size,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(6),
-            Background = ThemeHelper.Brush(Colors.Transparent),
-            BorderThickness = new Thickness(0),
-            UseSystemFocusVisuals = false,
-            VerticalAlignment = VerticalAlignment.Center,
-            Content = YYIcons.Make("xmark", Math.Round(size * 0.40), ThemeHelper.Brush(p.T2)),
+            X1 = 1.25,
+            Y1 = 1.25,
+            X2 = 10.75,
+            Y2 = 10.75,
+            Stroke = restFg,
+            StrokeThickness = 1.35,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
         };
-        btn.Resources["ButtonBackground"] = ThemeHelper.Brush(Colors.Transparent);
-        btn.Resources["ButtonBackgroundPointerOver"] = ThemeHelper.Brush(hoverBg);
-        btn.Resources["ButtonBackgroundPressed"] = ThemeHelper.Brush(pressBg);
+        var line2 = new Microsoft.UI.Xaml.Shapes.Line
+        {
+            X1 = 10.75,
+            Y1 = 1.25,
+            X2 = 1.25,
+            Y2 = 10.75,
+            Stroke = restFg,
+            StrokeThickness = 1.35,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+        };
+        var glyph = new Viewbox
+        {
+            Width = glyphSize,
+            Height = glyphSize,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new Canvas
+            {
+                Width = 12,
+                Height = 12,
+                Children = { line1, line2 },
+            },
+        };
+
+        var btn = new Button();
+        if (Application.Current?.Resources?.TryGetValue("YYToolbarIconButtonStyle", out var styleObj) == true
+            && styleObj is Style iconBtnStyle)
+        {
+            btn.Style = iconBtnStyle;
+        }
+        btn.Width = size;
+        btn.Height = size;
+        btn.MinWidth = size;
+        btn.MinHeight = size;
+        btn.Padding = new Thickness(0);
+        btn.CornerRadius = new CornerRadius(6);
+        btn.Background = ThemeHelper.Brush(Colors.Transparent);
+        btn.BorderThickness = new Thickness(0);
+        btn.UseSystemFocusVisuals = false;
+        btn.VerticalAlignment = VerticalAlignment.Center;
+        btn.HorizontalAlignment = HorizontalAlignment.Right;
+        btn.Content = glyph;
+
+        btn.PointerEntered += (_, _) =>
+        {
+            line1.Stroke = hoverFg;
+            line2.Stroke = hoverFg;
+        };
+        btn.PointerExited += (_, _) =>
+        {
+            line1.Stroke = restFg;
+            line2.Stroke = restFg;
+        };
         AutomationProperties.SetName(btn, L10n.T("关闭面板"));
+        ToolTipService.SetToolTip(btn, L10n.T("关闭 (Esc)"));
         btn.Click += (_, _) => onClose();
         return btn;
     }
 
     /// <summary>
-    /// Standard Fluent 2 dialog header row: optional leading visual + semibold title + subtle subtitle + trailing Fluent <c>×</c>.
+    /// Standard Fluent 2 dialog header row: optional leading visual + stacked title/subtitle + top-right Fluent <c>×</c>.
     /// </summary>
     public static Grid MakeDialogHeader(
         string title,
@@ -832,44 +1007,53 @@ public static class YYChrome
         bool serifTitle = false)
     {
         var p = ThemeHelper.Palette(dark);
-        var row = new Grid { ColumnSpacing = 10 };
+        var row = new Grid { ColumnSpacing = 12 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        if (leading is not null)
-        {
-            leading.VerticalAlignment = VerticalAlignment.Center;
-            left.Children.Add(leading);
-        }
+        var titleStack = new StackPanel { Orientation = Orientation.Vertical, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         var titleTb = new TextBlock
         {
             Text = L10n.T(title),
             FontSize = titleSize,
             FontWeight = FontWeights.SemiBold,
             Foreground = ThemeHelper.Brush(p.T1),
-            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
         };
         if (serifTitle) titleTb.FontFamily = new FontFamily(YYFontFamily.Serif.WindowsFamily());
-        left.Children.Add(titleTb);
+        titleStack.Children.Add(titleTb);
 
-        if (!string.IsNullOrWhiteSpace(subtitle))
+        bool hasSubtitle = !string.IsNullOrWhiteSpace(subtitle);
+        if (hasSubtitle)
         {
-            left.Children.Add(new TextBlock
+            titleStack.Children.Add(new TextBlock
             {
-                Text = L10n.T(subtitle),
+                Text = L10n.T(subtitle!),
                 FontSize = 12.5,
                 Foreground = ThemeHelper.Brush(p.T3),
-                VerticalAlignment = VerticalAlignment.Center,
-                MaxLines = 1,
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 2,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 340,
-                Margin = new Thickness(2, 1, 0, 0),
             });
         }
-        row.Children.Add(left);
 
-        var closeBtn = MakeDialogCloseButton(onClose, dark);
+        if (leading is not null)
+        {
+            var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+            leading.VerticalAlignment = VerticalAlignment.Center;
+            left.Children.Add(leading);
+            left.Children.Add(titleStack);
+            row.Children.Add(left);
+        }
+        else
+        {
+            row.Children.Add(titleStack);
+        }
+
+        var closeBtn = MakeDialogCloseButton(onClose, dark, size: 32);
+        closeBtn.VerticalAlignment = hasSubtitle ? VerticalAlignment.Top : VerticalAlignment.Center;
+        // Pull the borderless 32x32 hover target slightly into the dialog corner so the 12px × aligns optically with content and title.
+        closeBtn.Margin = hasSubtitle ? new Thickness(0, -4, -8, 0) : new Thickness(0, -4, -8, -4);
         Grid.SetColumn(closeBtn, 1);
         row.Children.Add(closeBtn);
         return row;

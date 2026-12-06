@@ -245,21 +245,8 @@ public sealed partial class SettingsView
         {
             string exe = Environment.ProcessPath ?? "";
             if (string.IsNullOrEmpty(exe)) return;
-            const string progId = "Yuyue.Ebook";
-            using (var k = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{progId}"))
-            {
-                k.SetValue("", "语阅电子书文档");
-                using var ico = k.CreateSubKey("DefaultIcon");
-                ico.SetValue("", $"\"{exe}\",0");
-                using var cmd = k.CreateSubKey(@"shell\open\command");
-                cmd.SetValue("", $"\"{exe}\" \"%1\"");
-            }
-            foreach (var ext in new[] { ".epub", ".pdf", ".txt", ".md", ".markdown", ".mobi", ".azw3", ".yuyue" })
-            {
-                using var ek = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{ext}\OpenWithProgids");
-                ek.SetValue(progId, "", RegistryValueKind.String);
-            }
-            _ownerWindow.ShowToast("已将 .epub / .pdf / .txt / .md / .mobi / .azw3 / .yuyue 注册到 Windows 打开方式");
+            WindowsFileAssociations.RegisterCurrentUser(exe);
+            _ownerWindow.ShowToast("已将 .epub / .pdf / .txt / .md / .mobi / .azw3 / .m4b / .yuyue 注册到 Windows 打开方式（已使用独立格式文档图标）");
         }
         catch (Exception ex)
         {

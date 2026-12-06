@@ -467,7 +467,7 @@ struct MacShelfView: View {
         VStack(alignment: .leading, spacing: 0) {
             sidebarGroup(String(localized: "资料库"), key: "library")
             if !closedGroups.contains("library") {
-                sidebarRow(.all, String(localized: "书"), "asset." + PhoneTabIcon.shelf, library.shelfBooks.count)
+                sidebarRow(.all, String(localized: "书"), "asset." + (filter == .all ? PhoneTabIcon.shelf : PhoneTabIcon.shelfLine), library.shelfBooks.count)
                 // 进度: every book kept, files or not, by 在读 · 想读 · 读过 · 搁置 · 弃读; the count is 在读.
                 sidebarRow(.books, String(localized: "进度"), ProtoIcon.book.rawValue, library.keptBooks.count { $0.status == .reading })
                 // 播客: how many issues are currently on the Desk (no unread backlog count).
@@ -1292,7 +1292,7 @@ struct MacShelfView: View {
         Button { open(book, nil) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 BookCover(book: book)
-                    .opacity(book.available ? 1 : 0.45)
+                    .opacity(book.available ? book.status.shelfCoverOpacity : 0.45)
                     // The cover lifts under the pointer.
                     .yyLift()
                     .overlay {
@@ -1322,7 +1322,7 @@ struct MacShelfView: View {
                     .foregroundStyle(YYColor.t1)
                     .lineLimit(1)
                     .padding(.bottom, 2)
-                if showProgress { note(book) }
+                if showProgress || book.status != .reading { note(book) }
             }
             .contentShape(.rect)
         }
@@ -1342,6 +1342,8 @@ struct MacShelfView: View {
                 .font(.yy(size: 10.5))
                 .monospacedDigit()
                 .foregroundStyle(tint.accent)
+        } else if book.available && book.status != .reading {
+            ShelfStatusPill(status: book.status, text: library.shelfNote(book), tint: tint, fontSize: 10)
         } else {
             Text(library.shelfNote(book))
                 .font(.yy(size: 10.5))

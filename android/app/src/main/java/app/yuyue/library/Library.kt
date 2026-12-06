@@ -162,7 +162,13 @@ class Library(private val context: Context) {
 
     // MARK: Organising
 
-    fun setFinished(book: BookSummary, finished: Boolean) = run { core.setFinished(book.id, finished) }
+    fun setFinished(book: BookSummary, finished: Boolean) {
+        val prev = book.status
+        val target = if (finished) uniffi.yuyue_core.ReadingStatus.FINISHED else uniffi.yuyue_core.ReadingStatus.READING
+        if (prev == target) return
+        run { core.setFinished(book.id, finished) }
+        showStatusToast(book, target, prev)
+    }
 
     // 书的记录: 在读 · 想读 · 读过 · 搁置 · 弃读, a score, a line, tags, and how far a paper book has got.
 
@@ -172,7 +178,29 @@ class Library(private val context: Context) {
     val keptBooks: List<BookSummary> get() = books.filter { it.format != uniffi.yuyue_core.BookFormat.PODCAST }
 
     fun book(id: String): BookSummary? = books.firstOrNull { it.id == id }
-    fun setStatus(book: BookSummary, status: uniffi.yuyue_core.ReadingStatus) = run { core.setStatus(book.id, status) }
+    fun setStatus(book: BookSummary, status: uniffi.yuyue_core.ReadingStatus) {
+        val prev = book.status
+        if (prev == status) return
+        run { core.setStatus(book.id, status) }
+        showStatusToast(book, status, prev)
+    }
+
+    private fun showStatusToast(
+        book: BookSummary,
+        status: uniffi.yuyue_core.ReadingStatus,
+        previous: uniffi.yuyue_core.ReadingStatus,
+    ) {
+        val id = book.id
+        show(Toast(Toast.Icon.Check, t("已标为「%@」", status.title), book.title) {
+            run {
+                when {
+                    previous == uniffi.yuyue_core.ReadingStatus.FINISHED -> core.setFinished(id, true)
+                    status == uniffi.yuyue_core.ReadingStatus.FINISHED && previous == uniffi.yuyue_core.ReadingStatus.READING -> core.setFinished(id, false)
+                    else -> core.setStatus(id, previous)
+                }
+            }
+        })
+    }
     fun setRating(book: BookSummary, rating: Int?) = run { core.setRating(book.id, rating?.toUByte()) }
     fun setComment(book: BookSummary, comment: String) = run { core.setComment(book.id, comment.ifEmpty { null }) }
     fun setTag(book: BookSummary, tag: String, on: Boolean) = run { core.setTag(book.id, tag, on) }
