@@ -34,6 +34,10 @@ struct MacShelfView: View {
     @State private var quick: String?
     @State private var sort = ShelfSort.recent
     @State private var importerShown = false
+    @State private var importMenuShown = false
+    @State private var importTriggerBox = YYViewBox()
+    @State private var importOverlayBox = YYViewBox()
+    @State private var importTriggerRect: CGRect = .zero
     @State private var remoteForm: RemoteFormMode?
     @State private var remoteVersion = 0
     @State private var menu: OpenMenu?
@@ -284,8 +288,12 @@ struct MacShelfView: View {
                 }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .quickSearch)) { _ in quick = quick == nil ? "" : nil }
+        .onReceive(NotificationCenter.default.publisher(for: .quickSearch)) { _ in
+            importMenuShown = false
+            quick = quick == nil ? "" : nil
+        }
         .onChange(of: filter) { old, next in
+            importMenuShown = false
             UserDefaults.standard.set((next ?? .all).storageKey, forKey: ShelfFilter.prefKey)
             if case .collection = next, old != .collections {
                 // Navigated directly from the sidebar rather than the wall.
@@ -1081,7 +1089,7 @@ struct MacShelfView: View {
                     }
                     .padding(.bottom, 80)
                 }
-                .scrollDisabled(menu != nil)
+                .scrollDisabled(menu != nil || importMenuShown)
             }
         }
         // The title sits level with the window's buttons, as in the shelf's design.
@@ -1094,6 +1102,7 @@ struct MacShelfView: View {
             if abs(mainWidth - w) > 0.5 { mainWidth = w }
         }
         .overlay { menuLayer.animation(YYMotion.quick, value: menu?.book) }
+        .overlay { importMenuLayer }
         .overlay { dropHint }
         // Files held over the shelf: it softens and the hint fades up, both quickly.
         .animation(YYMotion.quick, value: dropCount != nil)
@@ -1120,11 +1129,57 @@ struct MacShelfView: View {
     private var importButton: some View {
         MacImportSplitPill(
             library: library,
-            tint: tint,
-            onImportLocal: { importerShown = true },
-            onOpenSource: { source in filter = .remote(source.id) },
-            onAddSource: { remoteForm = .add }
+            isMenuOpen: importMenuShown,
+            triggerBox: importTriggerBox,
+            onImportLocal: {
+                withAnimation(YYMotion.quick) { importMenuShown = false }
+                importerShown = true
+            },
+            onToggleMenu: {
+                if !importMenuShown {
+                    menu = nil
+                    let rect = importTriggerBox.frameInContainer(importOverlayBox.view)
+                    if rect.width > 0 { importTriggerRect = rect }
+                }
+                withAnimation(YYMotion.quick) { importMenuShown.toggle() }
+            }
         )
+    }
+
+    private var importMenuLayer: some View {
+        YYInlineMenuOverlay(
+            isPresented: importMenuShown,
+            cardWidth: 304,
+            alignment: .trailing,
+            gap: 6,
+            edgeMargin: 12,
+            fallbackOrigin: CGPoint(x: max(12, mainWidth - 304 - 28), y: 54),
+            respectTitlebar: false,
+            triggerBox: importTriggerBox,
+            overlayBox: importOverlayBox,
+            triggerRect: $importTriggerRect,
+            onDismiss: {
+                withAnimation(YYMotion.quick) { importMenuShown = false }
+            }
+        ) { width in
+            MacImportPopover(
+                library: library,
+                tint: tint,
+                width: width,
+                onImportLocal: {
+                    withAnimation(YYMotion.quick) { importMenuShown = false }
+                    importerShown = true
+                },
+                onOpenSource: { source in
+                    withAnimation(YYMotion.quick) { importMenuShown = false }
+                    filter = .remote(source.id)
+                },
+                onAddSource: {
+                    withAnimation(YYMotion.quick) { importMenuShown = false }
+                    remoteForm = .add
+                }
+            )
+        }
     }
 
     /// A status page cut into 书, 有声书: each shelf with books in it, the empty ones left out.
@@ -1369,6 +1424,7 @@ struct MacShelfView: View {
     /// asked for from the keyboard or VoiceOver.
     private func showMenu(for book: BookSummary, at point: CGPoint?) {
         picking = nil
+        importMenuShown = false
         let origin = mainOriginBox.origin
         let at = point.map { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) } ?? CGPoint(x: 40, y: 80)
         menu = OpenMenu(book: book.id, at: at)

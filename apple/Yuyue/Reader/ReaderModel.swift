@@ -240,7 +240,10 @@ final class ReaderModel {
     /// 脚注: a note marker tapped, its note in a card over the page.
     var openNote: OpenNote?
     /// 书内搜索.
-    var searchShown = false {
+    var searchShown = false
+    /// Progress jump card (`⌘⌥G`, titlebar click, or TOC percentage tap).
+    var progressJumpShown = false
+    var progressJumpEditing = false {
         didSet { syncBottomClearance() }
     }
     /// Bumped when the open search field should take the keyboard again.
@@ -991,6 +994,42 @@ final class ReaderModel {
         turnsSinceJump = 0
         guard returnTo == nil, opened, let here = pager.position else { return }
         returnTo = (here, bookPage)
+    }
+
+    /// Opens the 3-row progress jump card (optionally focused directly in numeric edit mode).
+    func openProgressJump(editing: Bool = false) {
+        if searchShown { endSearch() }
+        progressJumpEditing = editing
+        progressJumpShown = true
+    }
+
+    /// Seeks cleanly to a 0–1 whole-book fraction, recording `returnTo` before leaving.
+    func seek(toFraction rawFraction: Double) {
+        guard let detail else { return }
+        let spans = detail.sections.enumerated().map { i, s in
+            ReaderProgressNav.SectionSpan(
+                index: UInt32(i),
+                units: s.units,
+                sentences: s.sentences,
+                isCounted: s.linear && s.kind == .text
+            )
+        }
+        guard let target = ReaderProgressNav.resolvePosition(fraction: rawFraction, sections: spans) else { return }
+        leaving()
+        turnedByHand()
+        turnsSinceJump = 0
+        pinnedTocChapterID = nil
+        pendingPinnedTocID = nil
+        pinnedTocOrigin = nil
+        #if os(iOS)
+        if chromeShown { chromeShown = false }
+        #endif
+        pager.show(section: target.section, target: .sentence(target.sentence, align: .third), animated: false)
+    }
+
+    /// Dismisses the saved return anchor without jumping back.
+    func dismissReturn() {
+        returnTo = nil
     }
 
     /// 回到第 N 页.

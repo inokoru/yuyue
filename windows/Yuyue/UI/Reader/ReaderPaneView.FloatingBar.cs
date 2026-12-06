@@ -426,15 +426,13 @@ public sealed partial class ReaderPaneView
 
         string pageLabel;
         string compactPageLabel;
-        double bookPct;
+        double bookFrac = CalculateCurrentBookFraction();
+        double bookPct = Math.Clamp(bookFrac * 100.0, 0.0, 100.0);
         int remMin = 1;
 
         if (_settings.Mode == LayoutMode.Scrolled)
         {
             double secPct = Math.Clamp(_scrollProgress, 0.0, 1.0);
-            bookPct = _detail.Sections.Length > 0
-                ? Math.Clamp((_currentSection + secPct) / _detail.Sections.Length * 100.0, 0, 100)
-                : secPct * 100.0;
             int secPctInt = (int)Math.Round(secPct * 100);
             pageLabel = L10n.T($"本章 {secPctInt}%");
             compactPageLabel = pageLabel;
@@ -443,9 +441,6 @@ public sealed partial class ReaderPaneView
         {
             int pageTotal = Math.Max(1, _layout?.PageCount ?? 1);
             int pageNum = Math.Clamp(_currentPage + 1, 1, pageTotal);
-            bookPct = _detail.Sections.Length > 0
-                ? Math.Clamp((_currentSection + (double)pageNum / pageTotal) / _detail.Sections.Length * 100.0, 0, 100)
-                : 0;
             int remPages = Math.Max(0, pageTotal - pageNum);
             remMin = Math.Max(1, (int)Math.Ceiling(remPages * 1.2));
             pageLabel = L10n.T($"第 {pageNum} / {pageTotal} 页");
@@ -454,7 +449,7 @@ public sealed partial class ReaderPaneView
                 : (L10n.IsTraditional ? $"{pageNum}/{pageTotal} 頁" : $"{pageNum}/{pageTotal} 页");
         }
 
-        _floatingProgressRatio = Math.Clamp(bookPct / 100.0, 0.0, 1.0);
+        _floatingProgressRatio = Math.Clamp(bookFrac, 0.0, 1.0);
         UpdateFloatingProgressBarWidth();
 
         string pctText = $"{bookPct:0.#}%";
@@ -563,235 +558,6 @@ public sealed partial class ReaderPaneView
             _floatingOpenFlyoutCount = Math.Max(0, _floatingOpenFlyoutCount - 1);
             OnFloatingPointerSignalChanged();
         };
-    }
-
-    private void ShowJumpProgressFlyout(FrameworkElement anchor, FlyoutPlacementMode placement)
-    {
-        bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
-        var p = ThemeHelper.Palette(dark);
-        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
-        bool isScrolled = _settings.Mode == LayoutMode.Scrolled;
-        int totalPages = Math.Max(1, _layout?.PageCount ?? 1);
-        int originSection = (int)_currentSection;
-        int originPage = _currentPage;
-        int originSentence = CurrentReadingSentence();
-        double originScroll = _scrollProgress;
-        bool scrubbed = false;
-
-        var root = new StackPanel
-        {
-            Spacing = 10,
-            Width = 296,
-            Padding = new Thickness(14, 12, 14, 12),
-            Background = ThemeHelper.Brush(p.Card),
-            RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light,
-        };
-        ThemeHelper.ApplyControlThemeResources(root.Resources, dark, _library.Prefs.Tint);
-
-        // Header: chapter title + live page/percent readout
-        var header = new Grid { ColumnSpacing = 8 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var chapTb = L10n.Skip(new TextBlock
-        {
-            Text = ResolveCurrentChapterTitle(),
-            FontSize = 12.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = ThemeHelper.Brush(p.T1),
-            MaxLines = 1,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        Grid.SetColumn(chapTb, 0);
-        header.Children.Add(chapTb);
-
-        string FormatReadout(int curPageZeroBased, double scrollFrac)
-        {
-            if (isScrolled)
-            {
-                double bp = _detail.Sections.Length > 0
-                    ? Math.Clamp((_currentSection + scrollFrac) / _detail.Sections.Length * 100.0, 0, 100)
-                    : scrollFrac * 100.0;
-                return L10n.T($"本章 {(int)Math.Round(scrollFrac * 100)}% · {bp:0.#}%");
-            }
-            int pn = Math.Clamp(curPageZeroBased + 1, 1, totalPages);
-            double bPct = _detail.Sections.Length > 0
-                ? Math.Clamp((_currentSection + (double)pn / totalPages) / _detail.Sections.Length * 100.0, 0, 100)
-                : 0;
-            return $"{L10n.T($"第 {pn} / {totalPages} 页")} · {bPct:0.#}%";
-        }
-
-        var metaTb = L10n.Skip(new TextBlock
-        {
-            Text = FormatReadout(_currentPage, _scrollProgress),
-            FontSize = 11.5,
-            Foreground = ThemeHelper.Brush(p.T2),
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        Grid.SetColumn(metaTb, 1);
-        header.Children.Add(metaTb);
-        root.Children.Add(header);
-
-        var undoBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-            Content = L10n.T("↩ 返回跳前位置"),
-            FontSize = 11.5,
-            Foreground = ThemeHelper.Brush(tc.Accent),
-            Padding = new Thickness(6, 0, 6, 0),
-            MinHeight = 26,
-            Visibility = Visibility.Collapsed,
-        };
-
-        if (isScrolled)
-        {
-            var scrollSlider = new Slider
-            {
-                Minimum = 0,
-                Maximum = 100,
-                StepFrequency = 1,
-                Value = Math.Round(Math.Clamp(_scrollProgress, 0.0, 1.0) * 100.0),
-                IsThumbToolTipEnabled = false,
-            };
-            scrollSlider.ValueChanged += (_, args) =>
-            {
-                double frac = Math.Clamp(args.NewValue / 100.0, 0.0, 1.0);
-                if (!scrubbed)
-                {
-                    scrubbed = true;
-                    RecordReturnOrigin();
-                    undoBtn.Visibility = Visibility.Visible;
-                }
-                _scrollProgress = frac;
-                if (_currentSentences.Count > 0 && _pager.IsInitialized)
-                {
-                    int targetSent = Math.Clamp((int)Math.Round(frac * (_currentSentences.Count - 1)), 0, _currentSentences.Count - 1);
-                    _currentSentence = targetSent;
-                    _ = _pager.Current.ScrollToSentenceAsync(targetSent, animated: false, align: "top");
-                }
-                metaTb.Text = FormatReadout(_currentPage, frac);
-                UpdateHeaderAndStatus();
-            };
-            root.Children.Add(scrollSlider);
-        }
-        else
-        {
-            var pageSlider = new Slider
-            {
-                Minimum = 1,
-                Maximum = totalPages,
-                StepFrequency = 1,
-                Value = Math.Clamp(_currentPage + 1, 1, totalPages),
-                IsEnabled = totalPages > 1,
-                IsThumbToolTipEnabled = false,
-            };
-            pageSlider.ValueChanged += (_, args) =>
-            {
-                int targetP = Math.Clamp((int)Math.Round(args.NewValue) - 1, 0, totalPages - 1);
-                if (targetP != _currentPage && _pager.IsInitialized)
-                {
-                    if (!scrubbed)
-                    {
-                        scrubbed = true;
-                        RecordReturnOrigin();
-                        undoBtn.Visibility = Visibility.Visible;
-                    }
-                    if (_audio.IsPlaying)
-                    {
-                        _autoTurnTargetPage = null;
-                        _ttsFollowPage = false;
-                    }
-                    _currentPage = targetP;
-                    _currentSentence = _layout?.FirstSentenceOn(targetP) ?? _currentSentence;
-                    _ = _pager.Current.ScrollToPageAsync(targetP);
-                    metaTb.Text = FormatReadout(targetP, _scrollProgress);
-                    UpdateHeaderAndStatus();
-                }
-            };
-            root.Children.Add(pageSlider);
-        }
-
-        // Footer: Prev chapter · Next chapter · Undo jump
-        var footer = new Grid { ColumnSpacing = 6 };
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        Flyout? flyoutRef = null;
-
-        var prevChapBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
-            Content = L10n.T("‹ 上一章"),
-            Height = 28,
-            MinHeight = 28,
-            FontSize = 11.5,
-            Padding = new Thickness(10, 0, 10, 0),
-            IsEnabled = _library.PreviousSection(_bookId, _currentSection) is not null,
-        };
-        prevChapBtn.Click += (_, _) =>
-        {
-            RecordReturnOrigin();
-            flyoutRef?.Hide();
-            MoveToPreviousSection(joinAtEnd: false);
-        };
-        Grid.SetColumn(prevChapBtn, 0);
-        footer.Children.Add(prevChapBtn);
-
-        var nextChapBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
-            Content = L10n.T("下一章 ›"),
-            Height = 28,
-            MinHeight = 28,
-            FontSize = 11.5,
-            Padding = new Thickness(10, 0, 10, 0),
-            IsEnabled = _library.NextSection(_bookId, _currentSection) is not null,
-        };
-        nextChapBtn.Click += (_, _) =>
-        {
-            RecordReturnOrigin();
-            flyoutRef?.Hide();
-            MoveToNextSection();
-        };
-        Grid.SetColumn(nextChapBtn, 1);
-        footer.Children.Add(nextChapBtn);
-
-        undoBtn.Click += (_, _) =>
-        {
-            if (isScrolled)
-            {
-                _scrollProgress = originScroll;
-                JumpTo((uint)originSection, originSentence, recordHistory: false);
-            }
-            else if (_currentSection == (uint)originSection && _pager.IsInitialized)
-            {
-                _currentPage = originPage;
-                _currentSentence = originSentence;
-                _ = _pager.Current.ScrollToPageAsync(originPage);
-                UpdateHeaderAndStatus();
-            }
-            else
-            {
-                JumpTo((uint)originSection, originSentence, recordHistory: false);
-            }
-            flyoutRef?.Hide();
-        };
-        Grid.SetColumn(undoBtn, 3);
-        footer.Children.Add(undoBtn);
-        root.Children.Add(footer);
-
-        flyoutRef = new Flyout
-        {
-            Placement = placement,
-            ShouldConstrainToRootBounds = true,
-            FlyoutPresenterStyle = (Style)Application.Current.Resources["YYFloatFlyoutPresenterStyle"],
-            Content = root,
-        };
-        TrackFloatingFlyout(flyoutRef);
-        flyoutRef.ShowAt(anchor);
     }
 
     private void FloatMoreBtn_Click(object sender, RoutedEventArgs e)

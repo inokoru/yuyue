@@ -16,6 +16,12 @@ struct MacReaderView: View {
     }
     @State private var typesetShown = false
     @State private var translateShown = false
+    @State private var translateTriggerBox = YYViewBox()
+    @State private var translateOverlayBox = YYViewBox()
+    @State private var translateTriggerRect: CGRect = .zero
+    @State private var progressTriggerBox = YYViewBox()
+    @State private var progressOverlayBox = YYViewBox()
+    @State private var progressTriggerRect: CGRect = .zero
     @State private var moreShown = false
     @State private var infoShown = false
     @State private var listenShown = false
@@ -120,6 +126,62 @@ struct MacReaderView: View {
                 FinishedSheet(library: library, bookID: model.bookID) { model.askingFinished = false }
                     .frame(width: 400)
             }
+        }
+        .overlay {
+            YYInlineMenuOverlay(
+                isPresented: model.progressJumpShown,
+                cardWidth: 332,
+                alignment: .centered,
+                gap: 8,
+                edgeMargin: 12,
+                fallbackOrigin: CGPoint(x: max(12, (windowWidth - 332) / 2), y: 54),
+                respectTitlebar: true,
+                triggerBox: progressTriggerBox,
+                overlayBox: progressOverlayBox,
+                triggerRect: $progressTriggerRect,
+                onDismiss: {
+                    withAnimation(YYMotion.quick) {
+                        model.progressJumpShown = false
+                        model.progressJumpEditing = false
+                    }
+                }
+            ) { width in
+                ProgressJumpCard(
+                    model: model,
+                    paper: paper,
+                    tint: tint,
+                    initialEditing: model.progressJumpEditing
+                ) {
+                    withAnimation(YYMotion.quick) {
+                        model.progressJumpShown = false
+                        model.progressJumpEditing = false
+                    }
+                }
+                .frame(width: width)
+            }
+            .ignoresSafeArea(.container, edges: .top)
+        }
+        .overlay {
+            YYInlineMenuOverlay(
+                isPresented: translateShown,
+                cardWidth: 212,
+                alignment: .centered,
+                gap: 9,
+                edgeMargin: 12,
+                fallbackOrigin: CGPoint(x: max(12, windowWidth - 212 - 110), y: 52),
+                respectTitlebar: true,
+                triggerBox: translateTriggerBox,
+                overlayBox: translateOverlayBox,
+                triggerRect: $translateTriggerRect,
+                onDismiss: {
+                    withAnimation(YYMotion.quick) { translateShown = false }
+                }
+            ) { width in
+                MacReaderTranslatePopover(model: model, width: width) {
+                    withAnimation(YYMotion.quick) { translateShown = false }
+                }
+            }
+            .ignoresSafeArea(.container, edges: .top)
         }
         .overlay {
             ZStack {
@@ -388,9 +450,24 @@ struct MacReaderView: View {
             model.pager.keyHandler = { [weak box] event in box.map { Self.key(event, model: $0) } ?? false }
             companionLayout.setOpen(panel == .companion)
         }
-        .onChange(of: model.immersive) { _, on in immerse(on) }
-        .onChange(of: model.rulesShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false } }
-        .onChange(of: model.colorRulesShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false } }
+        .onChange(of: model.immersive) { _, on in
+            if on { translateShown = false; model.progressJumpShown = false }
+            immerse(on)
+        }
+        .onChange(of: model.quickSearchShown) { _, shown in
+            if shown { translateShown = false; model.progressJumpShown = false }
+        }
+        .onChange(of: model.progressJumpShown) { _, shown in
+            if shown {
+                let rect = progressTriggerBox.frameInContainer(progressOverlayBox.view)
+                if rect.width > 0 { progressTriggerRect = rect }
+                typesetShown = false
+                translateShown = false
+                moreShown = false
+            }
+        }
+        .onChange(of: model.rulesShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false; model.progressJumpShown = false } }
+        .onChange(of: model.colorRulesShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false; model.progressJumpShown = false } }
         .onChange(of: model.readHighlightShown) { _, shown in
             if shown {
                 typesetShown = false; translateShown = false
@@ -464,8 +541,14 @@ struct MacReaderView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if let back = model.returnTo, !model.immersive || peek {
-                    ReturnPill(page: back.page, paper: paper) { model.goBack() }
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    ReturnPill(
+                        page: back.page,
+                        paper: paper,
+                        direction: model.returnDirection,
+                        dismiss: { model.dismissReturn() },
+                        action: { model.goBack() }
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if let doubt = model.txtDoubt, !model.immersive || peek {
                     DoubtPill(doubt: doubt, paper: paper, open: { model.txtShown = true }, dismiss: { model.dismissDoubt() })
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -533,6 +616,20 @@ struct MacReaderView: View {
             model.player?.dismissHead()
         }
         .onReceive(NotificationCenter.default.publisher(for: Audiobooks.timingsChanged)) { _ in model.timingsChanged() }
+        .overlay(alignment: .trailing) {
+            if model.settings.mode == .scrolled,
+               !model.listenOnly,
+               !model.searchShown,
+               model.detail?.summary.format != .podcast {
+                ScrolledEdgeScrubber(
+                    model: model,
+                    paper: paper,
+                    tint: tint,
+                    topInset: 14,
+                    bottomInset: barAway ? 26 : 86
+                )
+            }
+        }
         .overlay(alignment: .bottomLeading) {
             // All that is left of the progress while the capsule is away in 沉浸阅读.
             ZStack {
@@ -619,18 +716,60 @@ struct MacReaderView: View {
             }
         } else {
             ToolbarItem(placement: .principal) {
-                VStack(spacing: 1) {
-                    Text(model.detail?.summary.title ?? "")
-                        .font(.yy(size: 13, weight: .semibold))
-                        .foregroundStyle(paper.ink)
-                    Text(subtitle)
+                let isPodcast = model.detail?.summary.format == .podcast
+                let pct = Int((model.bookFraction * 100).rounded())
+                let accent = paper.isEink ? paper.ink : (paper.isDark ? tint.paperAccentDark : tint.paperAccentLight)
+                Button {
+                    guard !isPodcast else { return }
+                    if !model.progressJumpShown {
+                        let rect = progressTriggerBox.frameInContainer(progressOverlayBox.view)
+                        if rect.width > 0 { progressTriggerRect = rect }
+                        typesetShown = false
+                        translateShown = false
+                        moreShown = false
+                        model.progressJumpEditing = false
+                    }
+                    withAnimation(YYMotion.quick) { model.progressJumpShown.toggle() }
+                } label: {
+                    VStack(spacing: 1) {
+                        Text(model.detail?.summary.title ?? "")
+                            .font(.yy(size: 13, weight: .semibold))
+                            .foregroundStyle(paper.ink)
+                        HStack(spacing: 4) {
+                            Text(subtitle)
+                                .foregroundStyle(paper.ink2)
+                            if !isPodcast {
+                                Text("·")
+                                    .foregroundStyle(paper.ink2.opacity(0.6))
+                                Text("\(pct)%")
+                                    .foregroundStyle(accent)
+                                    .fontWeight(.semibold)
+                                    .contentTransition(.numericText(value: Double(pct)))
+                                    .animation(YYMotion.quick, value: pct)
+                                Image(systemName: "chevron.down")
+                                    .font(.yy(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(paper.ink2.opacity(0.65))
+                                    .rotationEffect(.degrees(model.progressJumpShown ? 180 : 0))
+                                    .animation(YYMotion.quick, value: model.progressJumpShown)
+                            }
+                        }
                         .font(.yy(size: 10.5))
-                        .foregroundStyle(paper.ink2)
                         .monospacedDigit()
+                    }
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 3)
+                    .frame(minWidth: 200, maxWidth: 360)
+                    .background(
+                        model.progressJumpShown ? accent.opacity(paper.isDark ? 0.16 : 0.10) : .clear,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+                    .contentShape(.rect(cornerRadius: 10))
                 }
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(minWidth: 200, maxWidth: 360)
+                .buttonStyle(.plain)
+                .background(YYViewAnchor(box: progressTriggerBox))
+                .help(isPodcast ? "" : String(localized: "调节进度或跳页 ⌘⌥G"))
             }
             .withoutGlass()
         }
@@ -657,7 +796,10 @@ struct MacReaderView: View {
             tool(String(localized: "书内搜索"), "magnifyingglass", help: String(localized: "书内搜索 ⌘F"), on: model.searchShown) {
                 model.searchShown ? closeSearch() : startSearch()
             }
-            tool(String(localized: "排版"), nil, help: String(localized: "排版"), on: typesetShown) { typesetShown.toggle() }
+            tool(String(localized: "排版"), nil, help: String(localized: "排版"), on: typesetShown) {
+                translateShown = false
+                typesetShown.toggle()
+            }
                 .popover(isPresented: $typesetShown, arrowEdge: .bottom) {
                     TypesetCard(model: model)
                         .presentationBackground(YYColor.card)
@@ -669,16 +811,22 @@ struct MacReaderView: View {
                 case .only: String(localized: "译文：仅译文")
                 }
                 tool(String(localized: "译"), "translate", help: translateHelp, on: model.translateShown || translateShown) {
-                    translateShown.toggle()
+                    if !translateShown {
+                        let rect = translateTriggerBox.frameInContainer(translateOverlayBox.view)
+                        if rect.width > 0 { translateTriggerRect = rect }
+                        typesetShown = false
+                        moreShown = false
+                    }
+                    withAnimation(YYMotion.quick) { translateShown.toggle() }
                 }
-                .popover(isPresented: $translateShown, arrowEdge: .bottom) {
-                    MacReaderTranslatePopover(model: model, dismiss: { translateShown = false })
-                        .presentationBackground(YYColor.card)
-                }
+                .background(YYViewAnchor(box: translateTriggerBox))
             }
             tool(String(localized: "书伴"), "sparkle", help: String(localized: "书伴 ⌘J"), on: panel == .companion) { panel = panel == .companion ? nil : .companion }
             tool(String(localized: "笔记"), nil, asset: "tab-notes", help: String(localized: "笔记 ⌘⌥N"), on: panel == .notes) { panel = panel == .notes ? nil : .notes }
-            tool(String(localized: "更多"), "ellipsis", help: String(localized: "更多控制"), on: moreShown) { moreShown.toggle() }
+            tool(String(localized: "更多"), "ellipsis", help: String(localized: "更多控制"), on: moreShown) {
+                translateShown = false
+                moreShown.toggle()
+            }
                 .popover(isPresented: $moreShown, arrowEdge: .bottom) {
                     MacReaderMorePopover(
                         model: model,
@@ -1935,6 +2083,7 @@ private struct PanelTabs<T: Hashable>: View {
 private struct TocPanel: View {
     let model: ReaderModel
     @State private var tab = Tab.toc
+    @State private var scrubbingFraction: Double?
     private let tint = YYTint.standard
 
     enum Tab: String { case toc, summaries, bookmarks }
@@ -2017,12 +2166,52 @@ private struct TocPanel: View {
                 .lineLimit(1)
             }
             .padding(.horizontal, 2)
-            ProgressLine(value: model.bookFraction, height: 2.5)
-                .padding(.horizontal, 2).padding(.top, 12)
+            let displayFraction = scrubbingFraction ?? model.bookFraction
+            let displayPct = Int((displayFraction * 100).rounded())
+            let displayChapter = scrubbingFraction.flatMap { model.chapter(atFraction: $0)?.title } ?? model.chapterTitle
+            let totalPages = model.totalEstimatedPages
+            SegmentedBookProgressBar(
+                segments: model.progressSegments,
+                fraction: model.bookFraction,
+                originFraction: model.returnOriginFraction,
+                accent: tint.accent,
+                trackColor: YYColor.line,
+                surfaceColor: YYColor.bg,
+                previewText: { f in
+                    let title = model.chapter(atFraction: f)?.title ?? ""
+                    let p = ReaderProgressNav.estimatedPage(at: f, totalPages: totalPages)
+                    return (title, String(localized: "\(p) 页 · \(Int((f * 100).rounded()))%"))
+                },
+                onScrubbingChanged: { scrubbingFraction = $0 },
+                onCommit: { f in
+                    scrubbingFraction = nil
+                    model.seek(toFraction: f)
+                }
+            )
+            .padding(.horizontal, 2).padding(.top, 8)
             HStack(alignment: .firstTextBaseline) {
-                Text("读到\(model.chapterTitle.map { ChapterTitle($0).number ?? String(localized: "这里") } ?? String(localized: "这里")) · \(Int((model.bookFraction * 100).rounded()))%")
+                Button {
+                    model.openProgressJump(editing: true)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("读到\(displayChapter.map { ChapterTitle($0).number ?? String(localized: "这里") } ?? String(localized: "这里"))")
+                            .foregroundStyle(YYColor.t1)
+                        Text("·")
+                            .foregroundStyle(YYColor.t3)
+                        Text("\(displayPct)%")
+                            .foregroundStyle(tint.accent)
+                            .contentTransition(.numericText(value: Double(displayPct)))
+                            .animation(YYMotion.quick, value: displayPct)
+                    }
                     .font(.yy(size: 11, weight: .semibold))
-                    .foregroundStyle(YYColor.t1)
+                    .monospacedDigit()
+                    .padding(.vertical, 2)
+                    .padding(.horizontal, 5)
+                    .padding(.leading, -5)
+                    .contentShape(.rect(cornerRadius: 6))
+                }
+                .buttonStyle(YYPressStyle(scale: 0.96))
+                .help(String(localized: "点击输入页码或百分比跳页"))
                 Spacer()
                 if read + listen > 0 {
                     Text([read > 0 ? String(localized: "读 \(durationText(seconds: read))") : nil, listen > 0 ? String(localized: "听 \(durationText(seconds: listen))") : nil].compactMap { $0 }.joined(separator: " · "))
@@ -2032,7 +2221,7 @@ private struct TocPanel: View {
                 }
             }
             .lineLimit(1)
-            .padding(.horizontal, 2).padding(.top, 7)
+            .padding(.horizontal, 2).padding(.top, 3)
         }
     }
 
@@ -2046,10 +2235,11 @@ private struct TocPanel: View {
 
     private var chapterList: some View {
         let list = chapters
-        let current = model.currentChapter(in: list)
+        let scrubbedID = scrubbingFraction.flatMap { model.chapter(atFraction: $0)?.id }
+        let current = scrubbedID ?? model.currentChapter(in: list)
         let main = list.filter { !$0.isBoilerplate }
         let appendix = list.filter(\.isBoilerplate)
-        let numberWidth = ChapterTitle.columnWidth(for: (main.isEmpty ? list : main).map(\.title), minWidth: 44, maxWidth: 82, charWidth: 11.5)
+        let numberWidth = ChapterTitle.columnWidth(for: (main.isEmpty ? list : main).map(\.title), minWidth: 54, maxWidth: 86, charWidth: 11.5)
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -2077,6 +2267,9 @@ private struct TocPanel: View {
                 .padding(.bottom, 12)
             }
             .scrollIndicators(.never)
+            .onChange(of: scrubbedID) { _, id in
+                if let id { proxy.scrollTo(id, anchor: .center) }
+            }
             // Reaches 6 past the panel's padding (on the scroll view, which clips).
             .padding(.horizontal, -6)
             .onAppear {

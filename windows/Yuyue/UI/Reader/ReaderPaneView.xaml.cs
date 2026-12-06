@@ -595,6 +595,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         TopBookTitleText.Foreground = fg1;
         TopChapterSep.Foreground = fg2;
         TopChapterText.Foreground = fg2;
+        TopProgressPctText.Foreground = (resolved.Preset == Paper.Eink || _library.Prefs.GlobalEinkMode) ? fg1 : accent;
+        TopProgressChevron.Content = YYIcons.Make("chevron-down", 10, fg2);
         TopBarDivider.Background = fg2;
         TopLeftSep.Background = fg2;
         StatusSep1.Background = fg2;
@@ -625,6 +627,9 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         MoreBtn.Content = YYIcons.Make("more", 14.5, fg2);
         CloseSplitPaneBtn.Content = YYIcons.Make("xmark", 12, fg2);
         ApplyReaderLightOverlays(pDark, resolved.Preset == Paper.Eink || _library.Prefs.GlobalEinkMode);
+        ApplyScrolledEdgeScrubberTheme();
+        UpdateScrolledEdgeScrubberVisibility();
+        UpdateReturnPillUI();
 
         IconTopNotes.Content = YYIcons.Make("square.and.pencil", 14.5, (_rightPaneOpen && _rightPaneTab == "notes") ? accent : fg2);
         LabelTopNotes.Foreground = (_rightPaneOpen && _rightPaneTab == "notes") ? accent : fg2;
@@ -1143,20 +1148,20 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         {
             int curSent = CurrentReadingSentence();
             _returnFrom = (_currentSection, curSent);
-            int estPage = EstimateBookPage(_currentSection, curSent);
-            ReturnPillText.Text = estPage > 0 ? L10n.T($"↩ 回到第 {estPage} 页") : L10n.T("↩ 回到刚才位置");
         }
-        ReturnPillBtn.Visibility = Visibility.Visible;
+        UpdateReturnPillUI();
+        UpdateTocProgressHeader();
     }
 
     private void ReturnPill_Click(object sender, RoutedEventArgs e)
     {
-        ReturnPillBtn.Visibility = Visibility.Collapsed;
+        ReturnPillHost.Visibility = Visibility.Collapsed;
         if (_returnFrom is var (sec, sent))
         {
             _returnFrom = null;
             _returnTurnsRemaining = 0;
             JumpTo(sec, sent, recordHistory: false);
+            UpdateTocProgressHeader();
         }
     }
 
@@ -1167,7 +1172,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         if (_returnTurnsRemaining <= 0)
         {
             _returnFrom = null;
-            ReturnPillBtn.Visibility = Visibility.Collapsed;
+            ReturnPillHost.Visibility = Visibility.Collapsed;
+            UpdateTocProgressHeader();
         }
     }
 
@@ -1310,7 +1316,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             }
             if (key == VirtualKey.G)
             {
-                StatusProgress_Click(StatusProgressBtn, new RoutedEventArgs());
+                OpenProgressJump(initialEditing: true);
                 return true;
             }
             if (key == VirtualKey.I && !shift)
@@ -1525,21 +1531,19 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         L10n.Skip(TopChapterText);
         TopChapterSep.Visibility = string.IsNullOrWhiteSpace(chapTitle) ? Visibility.Collapsed : Visibility.Visible;
 
+        double bookFrac = CalculateCurrentBookFraction();
+        double bookPct = Math.Clamp(bookFrac * 100.0, 0.0, 100.0);
+        TopProgressPctText.Text = $"{(int)Math.Round(bookPct)}%";
+
         if (_settings.Mode == LayoutMode.Scrolled)
         {
             double secPct = Math.Clamp(_scrollProgress, 0.0, 1.0);
-            double bookPct = _detail.Sections.Length > 0
-                ? Math.Clamp((_currentSection + secPct) / _detail.Sections.Length * 100.0, 0, 100)
-                : secPct * 100.0;
             StatusProgressText.Text = L10n.T($"本章 {(int)Math.Round(secPct * 100)}% · {bookPct:0.#}%");
         }
         else
         {
             int pageTotal = Math.Max(1, _layout?.PageCount ?? 1);
             int pageNum = Math.Clamp(_currentPage + 1, 1, pageTotal);
-            double bookPct = _detail.Sections.Length > 0
-                ? Math.Clamp((_currentSection + (double)pageNum / pageTotal) / _detail.Sections.Length * 100.0, 0, 100)
-                : 0;
             int remPages = Math.Max(0, pageTotal - pageNum);
             int remMin = Math.Max(1, (int)Math.Ceiling(remPages * 1.2));
 
@@ -1549,6 +1553,9 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         StatusModeBtn.Content = L10n.T(_settings.Mode == LayoutMode.Scrolled ? "上下滚动" : "左右翻页");
         StatusColBtn.Content = L10n.T(EffectiveColumnCount() == 2 ? "双栏" : "单栏");
         UpdateFloatingBarContent();
+        UpdateTocProgressHeader();
+        UpdateScrolledEdgeScrubberVisibility();
+        UpdateReturnPillUI();
     }
 
     private string ResolveCurrentChapterTitle()
@@ -2379,15 +2386,31 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     private void CloseSplitPane_Click(object sender, RoutedEventArgs e) => RequestCloseSplitPane?.Invoke();
 
+    private void OpenProgressJump(bool initialEditing = false)
+    {
+        if (TopBar.Visibility == Visibility.Visible)
+        {
+            ShowJumpProgressFlyout(TopTitleBtn, FlyoutPlacementMode.Bottom, initialEditing);
+            return;
+        }
+        if (IsFloatingBottomBar)
+        {
+            PeekFloatingBar(3200);
+            ShowJumpProgressFlyout(FloatProgressBtn, FlyoutPlacementMode.TopEdgeAlignedLeft, initialEditing);
+            return;
+        }
+        ShowJumpProgressFlyout(StatusProgressBtn, FlyoutPlacementMode.TopEdgeAlignedLeft, initialEditing);
+    }
+
     private void StatusProgress_Click(object sender, RoutedEventArgs e)
     {
         if (IsFloatingBottomBar)
         {
             PeekFloatingBar(3200);
-            ShowJumpProgressFlyout(FloatProgressBtn, FlyoutPlacementMode.TopEdgeAlignedLeft);
+            ShowJumpProgressFlyout(FloatProgressBtn, FlyoutPlacementMode.TopEdgeAlignedLeft, initialEditing: false);
             return;
         }
-        ShowJumpProgressFlyout(StatusProgressBtn, FlyoutPlacementMode.TopEdgeAlignedLeft);
+        ShowJumpProgressFlyout(StatusProgressBtn, FlyoutPlacementMode.TopEdgeAlignedLeft, initialEditing: false);
     }
 
     private void StatusModeToggle_Click(object sender, RoutedEventArgs e)
@@ -2554,6 +2577,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         _alertTimer?.Stop();
         _companionUndoTimer?.Stop();
         DisposeFloatingBar();
+        DisposeProgressNav();
         try { _translateCts?.Cancel(); _translateCts?.Dispose(); } catch { }
         try { _sentenceTransCts?.Cancel(); _sentenceTransCts?.Dispose(); } catch { }
         CancelCompanionTurn();

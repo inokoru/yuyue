@@ -410,7 +410,7 @@ struct WalkthroughRegressionTests {
     }
 
     #if os(macOS)
-    @Test @MainActor func `macOS translate popover exposes contextual header and semantic options`() {
+    @Test @MainActor func `macOS translate popover exposes contextual header and semantic options`() throws {
         #expect(MacReaderTranslatePopover.headerTitle(bookLanguage: "zh-Hans", uiChinese: true) == String(localized: "文言 / 古文译白话"))
         #expect(MacReaderTranslatePopover.headerTitle(bookLanguage: nil, uiChinese: true) == String(localized: "文言 / 古文译白话"))
         #expect(MacReaderTranslatePopover.headerTitle(bookLanguage: "und", uiChinese: true) == String(localized: "文言 / 古文译白话"))
@@ -422,6 +422,84 @@ struct WalkthroughRegressionTests {
         let opts = MacReaderTranslatePopover.options
         #expect(opts.map(\.mode) == [.off, .bilingual, .only])
         #expect(opts.map(\.icon) == ["text.alignleft", "translate", "text.quote"])
+
+        // Inline floating card positioning: centered under toolbar trigger, trailing under shelf split pill, and clamped near edges.
+        let centered = YYInlineMenuGeometry.cardOrigin(
+            triggerRect: CGRect(x: 860, y: 16, width: 34, height: 26),
+            cardWidth: 212,
+            containerSize: CGSize(width: 1040, height: 720),
+            alignment: .centered,
+            gap: 9,
+            edgeMargin: 12,
+            fallbackOrigin: CGPoint(x: 700, y: 52)
+        )
+        #expect(centered == CGPoint(x: 771, y: 51))
+
+        let trailing = YYInlineMenuGeometry.cardOrigin(
+            triggerRect: CGRect(x: 786, y: 20, width: 86, height: 28),
+            cardWidth: 304,
+            containerSize: CGSize(width: 900, height: 680),
+            alignment: .trailing,
+            gap: 6,
+            edgeMargin: 12,
+            fallbackOrigin: CGPoint(x: 568, y: 54)
+        )
+        #expect(trailing == CGPoint(x: 568, y: 54))
+
+        let clampedRight = YYInlineMenuGeometry.cardOrigin(
+            triggerRect: CGRect(x: 980, y: 16, width: 34, height: 26),
+            cardWidth: 212,
+            containerSize: CGSize(width: 1040, height: 720),
+            alignment: .centered,
+            gap: 9,
+            edgeMargin: 12,
+            fallbackOrigin: CGPoint(x: 700, y: 52)
+        )
+        #expect(clampedRight == CGPoint(x: 816, y: 51))
+
+        let fallback = YYInlineMenuGeometry.cardOrigin(
+            triggerRect: .zero,
+            cardWidth: 212,
+            containerSize: CGSize(width: 1040, height: 720),
+            alignment: .centered,
+            gap: 9,
+            edgeMargin: 12,
+            fallbackOrigin: CGPoint(x: 700, y: 52)
+        )
+        #expect(fallback == CGPoint(x: 700, y: 52))
+
+        // Render the arrowless inline card in light and dark mode to verify layout.
+        let previewDir = ProcessInfo.processInfo.environment["YY_INLINE_MENU_PREVIEW_DIR"].map {
+            URL(filePath: $0, directoryHint: .isDirectory)
+        }
+        if let previewDir {
+            try FileManager.default.createDirectory(at: previewDir, withIntermediateDirectories: true)
+        }
+        for (name, dark) in [("translate-light", false), ("translate-dark", true)] {
+            let canvasSize = NSSize(width: 272, height: 210)
+            let view = ZStack {
+                YYColor.bg
+                MacReaderTranslateMenuContent(
+                    header: String(localized: "文言 / 古文译白话"),
+                    selectedMode: .off,
+                    onSelect: { _ in }
+                )
+            }
+            .frame(width: canvasSize.width, height: canvasSize.height)
+            .environment(\.colorScheme, dark ? .dark : .light)
+            .transaction { $0.disablesAnimations = true }
+            let hosting = NSHostingView(rootView: view)
+            hosting.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            hosting.frame = NSRect(origin: .zero, size: canvasSize)
+            hosting.layoutSubtreeIfNeeded()
+            let rep = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            let png = try #require(rep.representation(using: .png, properties: [:]))
+            #expect(png.count > 1000)
+            if let previewDir {
+                try png.write(to: previewDir.appending(path: "\(name).png"))
+            }
+        }
     }
     #endif
 

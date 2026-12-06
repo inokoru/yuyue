@@ -53,10 +53,13 @@ struct ReaderCommands: Commands {
         Divider()
         Button(model?.bookmarkHere != nil ? String(localized: "拿掉书签") : String(localized: "加书签")) { model?.toggleBookmark() }
             .keyboardShortcut("d")
-        Button("上一章") { model?.goToChapter(forward: false) }
+        Button("上一章") { model?.stepNavigableChapter(forward: false) }
             .keyboardShortcut(.upArrow, modifiers: [.command, .option])
-        Button("下一章") { model?.goToChapter(forward: true) }
+        Button("下一章") { model?.stepNavigableChapter(forward: true) }
             .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+        Button("跳到进度…") { model?.openProgressJump(editing: true) }
+            .keyboardShortcut("g", modifiers: [.command, .option])
+            .disabled(model?.detail?.summary.format == .podcast)
         Divider()
         Button("字号大一号") { model?.stepFont(1) }
             .keyboardShortcut("+")

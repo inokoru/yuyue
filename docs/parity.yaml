@@ -890,18 +890,25 @@ features:
         status: done
         tests:
           - rust:yuyue-core/src/podcast_hub/store.rs::parses_podcasting_2_rss_and_shownote_chapters
+          - rust:yuyue-core/src/podcast_hub/store.rs::imports_subtitle_bytes_and_backfills_legacy_word_timings_and_rss_transcript_url
+          - rust:yuyue-core/src/podcast_hub/parse.rs::groups_heard_words_with_exact_spans_and_cjk_char_split
       ios:
         status: done
         tests:
           - rust:yuyue-core/src/podcast_hub/store.rs::parses_podcasting_2_rss_and_shownote_chapters
+          - rust:yuyue-core/src/podcast_hub/store.rs::imports_subtitle_bytes_and_backfills_legacy_word_timings_and_rss_transcript_url
+          - rust:yuyue-core/src/podcast_hub/parse.rs::groups_heard_words_with_exact_spans_and_cjk_char_split
       android:
         status: done
         tests:
           - rust:yuyue-core/src/podcast_hub/store.rs::parses_podcasting_2_rss_and_shownote_chapters
+          - rust:yuyue-core/src/podcast_hub/store.rs::imports_subtitle_bytes_and_backfills_legacy_word_timings_and_rss_transcript_url
+          - rust:yuyue-core/src/podcast_hub/parse.rs::groups_heard_words_with_exact_spans_and_cjk_char_split
       windows:
         status: done
         tests:
           - windows:Yuyue.Tests/SyncAndPodcastTests.cs::GroupWordsIntoMagazineSentences_SplitsByPunctuationAndPause
+          - rust:yuyue-core/src/podcast_hub/store.rs::imports_subtitle_bytes_and_backfills_legacy_word_timings_and_rss_transcript_url
 
   - id: updates.in_app
     title: 应用内检查更新与中英文更新日志

@@ -153,6 +153,10 @@ class AppActivity : ComponentActivity() {
             return true
         }
 
+        if (event.repeatCount == 0 && event.isCtrlPressed && keyCode == android.view.KeyEvent.KEYCODE_G) {
+            if (app.yuyue.reader.ProgressKeys.handler?.invoke() == true) return true
+        }
+
         if (event.repeatCount == 0 && app.yuyue.reader.StepKeys.handler?.invoke(keyCode) == true) {
             return true
         }

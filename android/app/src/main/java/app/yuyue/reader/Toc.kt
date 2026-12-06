@@ -161,8 +161,10 @@ fun TocSheet(model: ReaderModel, initialTab: Int = 0, dismiss: () -> Unit) {
     var editing by remember { mutableStateOf<Mark?>(null) }
     var editingFocus by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf<app.yuyue.notes.QuoteShare?>(null) }
+    var scrubbingFraction by remember { mutableStateOf<Double?>(null) }
     val chapters = remember(model.detail) { model.tocChapters }
     val current = model.currentChapter(chapters)
+    val highlighted = scrubbingFraction?.let { model.chapterAtFraction(it)?.id } ?: current
     fun openEdit(mark: Mark, focus: Boolean) {
         editingFocus = focus
         editing = mark
@@ -183,7 +185,18 @@ fun TocSheet(model: ReaderModel, initialTab: Int = 0, dismiss: () -> Unit) {
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = YY.c.bg, dragHandle = { YYSheetDragHandle() }) {
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().padding(top = YY.s(4)), verticalArrangement = Arrangement.spacedBy(YY.s(12))) {
-                Header(model, chapters, current, dismiss)
+                Header(
+                    model = model,
+                    chapters = chapters,
+                    current = highlighted,
+                    scrubbingFraction = scrubbingFraction,
+                    onScrubbingChanged = { scrubbingFraction = it },
+                    onOpenJump = {
+                        dismiss()
+                        model.openProgressJump(editing = true)
+                    },
+                    dismiss = dismiss,
+                )
                 YYSegments(
                     listOf(0 to t("目录"), 1 to (if (model.bookmarks.isEmpty()) t("书签") else t("书签 %lld", model.bookmarks.size)), 2 to (if (model.marks.isEmpty()) t("笔记") else t("笔记 %lld", model.marks.size))),
                     tab, { tab = it }, modifier = Modifier.padding(horizontal = YY.s(14)).fillMaxWidth(),
@@ -192,7 +205,7 @@ fun TocSheet(model: ReaderModel, initialTab: Int = 0, dismiss: () -> Unit) {
                 val reduce = app.yuyue.design.YYMotion.isReduceMotion()
                 androidx.compose.animation.AnimatedContent(tab, transitionSpec = { app.yuyue.design.YYMotion.swap(reduce) }, label = "tocTab") { shownTab ->
                     when (shownTab) {
-                        0 -> Chapters(model, chapters, current, dismiss)
+                        0 -> Chapters(model, chapters, highlighted, dismiss)
                         1 -> Bookmarks(model, dismiss)
                         else -> Marks(model, ::openEdit, ::shareMark, dismiss)
                     }
@@ -225,31 +238,99 @@ fun TocSheet(model: ReaderModel, initialTab: Int = 0, dismiss: () -> Unit) {
 }
 
 @Composable
-private fun Header(model: ReaderModel, chapters: List<TocChapter>, current: Int?, dismiss: () -> Unit) {
+private fun Header(
+    model: ReaderModel,
+    chapters: List<TocChapter>,
+    current: Int?,
+    scrubbingFraction: Double?,
+    onScrubbingChanged: (Double?) -> Unit,
+    onOpenJump: () -> Unit,
+    dismiss: () -> Unit,
+) {
     val book = model.detail?.summary
-    val at = current?.let { chapters.getOrNull(it) }?.let { ChapterTitle(it.title).number ?: it.title }
+    val activeFraction = scrubbingFraction ?: model.bookFraction
+    val activeChapter = scrubbingFraction?.let { model.chapterAtFraction(it) }
+        ?: current?.let { id -> chapters.firstOrNull { it.id == id } }
+    val at = activeChapter?.let { ChapterTitle(it.title).number ?: it.title }
+    val pct = (activeFraction * 100.0).roundToInt()
+    val totalPages = model.totalEstimatedPages
+    val pageNum = if (scrubbingFraction == null && model.bookPage != null) {
+        model.bookPage!!.coerceIn(1, totalPages)
+    } else {
+        ReaderProgressNav.estimatedPage(activeFraction, totalPages)
+    }
+    val segments = remember(model.detail) { model.progressSegments }
     val here = model.bookmarkHere
-    Row(Modifier.padding(horizontal = YY.s(16)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(11))) {
-        if (book != null) BookCover(book, Modifier.width(YY.s(30)))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YY.s(3))) {
-            Text(book?.title ?: t("目录"), style = YY.font(14f, FontWeight.Bold), color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                listOfNotNull(book?.authors?.firstOrNull(), at?.let { t("读到%@", it) }, t("全书 %lld%%", (model.bookFraction * 100).roundToInt())).joinToString(" · "),
-                style = YY.font(10f, tnum = true), color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+
+    Column(Modifier.padding(horizontal = YY.s(16)), verticalArrangement = Arrangement.spacedBy(YY.s(6))) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(11))) {
+            if (book != null) BookCover(book, Modifier.width(YY.s(30)))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YY.s(2))) {
+                Text(book?.title ?: t("目录"), style = YY.font(14f, FontWeight.Bold), color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                book?.authors?.firstOrNull()?.takeIf { it.isNotBlank() }?.let { author ->
+                    Text(author, style = YY.font(10.5f), color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = if (here == null) t("加书签") else t("拿掉书签")) { model.toggleBookmark() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(YY.s(26)).background(if (here != null) YY.tint.accentSoft else YY.c.inset, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(if (here == null) Icons.bookmarkOutline else Icons.bookmark, if (here == null) t("加书签") else t("拿掉书签"), tint = if (here == null) YY.c.t1 else YY.tint.accent, modifier = Modifier.size(YY.s(13)))
+                }
+            }
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = t("关闭"), onClick = dismiss), contentAlignment = Alignment.CenterEnd) {
+                Box(Modifier.size(YY.s(26)).background(YY.c.inset, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.close, t("关闭"), tint = YY.c.t1, modifier = Modifier.size(YY.s(11)))
+                }
+            }
         }
-        Box(
-            Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = if (here == null) t("加书签") else t("拿掉书签")) { model.toggleBookmark() },
-            contentAlignment = Alignment.Center,
+
+        // Interactive micro-gapped chapter-segmented whole-book scrubber
+        SegmentedBookProgressBar(
+            segments = segments,
+            fraction = model.bookFraction,
+            originFraction = model.returnOriginFraction,
+            accent = YY.tint.accent,
+            trackColor = YY.c.line,
+            surfaceColor = YY.c.bg,
+            previewText = { f ->
+                val ch = model.chapterAtFraction(f)
+                val label = ch?.let { ChapterTitle(it.title).number ?: it.title } ?: ""
+                val p = ReaderProgressNav.estimatedPage(f, totalPages)
+                label to t("%lld 页 · %lld%%", p, (f * 100.0).roundToInt())
+            },
+            showPreviewPill = true,
+            onScrubbingChanged = onScrubbingChanged,
+            onCommit = { f -> model.seekToFraction(f) },
+        )
+
+        // Clickable progress readout: opens inline jump card directly in edit mode
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClickLabel = t("点击输入页码或百分比跳页"), onClick = onOpenJump)
+                .padding(vertical = YY.s(2)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(YY.s(5)),
         ) {
-            Box(Modifier.size(YY.s(26)).background(if (here != null) YY.tint.accentSoft else YY.c.inset, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(if (here == null) Icons.bookmarkOutline else Icons.bookmark, if (here == null) t("加书签") else t("拿掉书签"), tint = if (here == null) YY.c.t1 else YY.tint.accent, modifier = Modifier.size(YY.s(13)))
-            }
-        }
-        Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = t("关闭"), onClick = dismiss), contentAlignment = Alignment.CenterEnd) {
-            Box(Modifier.size(YY.s(26)).background(YY.c.inset, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Icons.close, t("关闭"), tint = YY.c.t1, modifier = Modifier.size(YY.s(11)))
-            }
+            Text(
+                listOfNotNull(at?.let { t("读到%@", it) }, "$pct%").joinToString(" · "),
+                style = YY.font(11f, FontWeight.SemiBold, tnum = true),
+                color = YY.tint.accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Icon(Icons.chevronRight, null, tint = YY.tint.accent.copy(alpha = 0.7f), modifier = Modifier.size(11.dp))
+            Spacer(Modifier.weight(1f))
+            Text(
+                t("第 %lld / %lld 页", pageNum, totalPages),
+                style = YY.font(10.5f, tnum = true),
+                color = YY.c.t3,
+                maxLines = 1,
+            )
         }
     }
 }

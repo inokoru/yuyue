@@ -1019,7 +1019,7 @@ public sealed partial class ReaderPaneView
         }
         if (ctrl && !alt && (k == "f" || k == "F")) { OpenLeftPane("search"); FocusLeftSearchBox(); return; }
         if (ctrl && !alt && (k == "d" || k == "D")) { ToggleBookmarkAtCurrentPosition(); return; }
-        if (ctrl && !alt && (k == "g" || k == "G")) { StatusProgress_Click(StatusProgressBtn, new RoutedEventArgs()); return; }
+        if (ctrl && !alt && (k == "g" || k == "G")) { OpenProgressJump(initialEditing: true); return; }
         if (ctrl && !alt && !shift && (k == "i" || k == "I")) { OpenBookInfo(); return; }
         if (ctrl && !alt && !shift && (k == "j" || k == "J")) { ToggleRightPaneTab("companion"); return; }
         if (ctrl && !alt && (k == "[" || c == "BracketLeft"))

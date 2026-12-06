@@ -42,6 +42,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -49,6 +50,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -221,9 +223,16 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
                 }
             } else false
         }
+        ProgressKeys.handler = {
+            if (!model.searchShown) {
+                model.openProgressJump(editing = true)
+                true
+            } else false
+        }
         onDispose {
             VolumeKeys.handler = null
             StepKeys.handler = null
+            ProgressKeys.handler = null
             // Pages closed while the voice reads on: it goes on, with the 播放条 over the tabs.
             if (model.isPlaying) {
                 model.flush(refreshShelf = true)
@@ -250,6 +259,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
     LaunchedEffect(fonts) { if (fonts != initialFonts) model.pager.reload() }
     BackHandler {
         when {
+            model.progressJumpShown -> model.progressJumpShown = false
             model.selection != null || model.openMark != null || model.openNote != null -> model.dismissCards()
             model.searchShown -> model.endSearch()
             else -> close()
@@ -313,6 +323,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
     var chromeActivity by remember { mutableIntStateOf(0) }
 
     val chromeBusy = moreShown || toolbarSettingsShown || model.listenShown || model.settingsShown || model.tocShown
+        || model.progressJumpShown
         || model.castShown || model.immersiveShown || model.rulesShown || model.colorRulesShown || model.quickColorText != null || model.txtShown
         || model.infoShown || model.companionShown || readyVoicePickerShown
         || model.searchShown || thought != null || translating != null || model.translatingSentence != null
@@ -376,6 +387,15 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
             Box(Modifier.fillMaxSize().padding(start = stepStartPad, end = stepEndPad)) {
                 AndroidView({ model.pager.also { (it.parent as? android.view.ViewGroup)?.removeView(it) } }, Modifier.fillMaxSize())
                 PageTapHint(model, paper, blocked = chromeBusy || popupOpen)
+            }
+            if (model.settings.mode == uniffi.yuyue_core.LayoutMode.SCROLLED && !model.isPodcast && !model.searchShown && !popupOpen) {
+                ScrolledEdgeScrubber(
+                    model = model,
+                    paper = paper,
+                    topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 18.dp,
+                    bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 86.dp,
+                    modifier = Modifier.padding(end = stepEndPad),
+                )
             }
             Chrome(
                 model = model,
@@ -657,7 +677,7 @@ private fun Chrome(
     LaunchedEffect(head) {
         if (head != null) { kotlinx.coroutines.delay(5000); model.player.dismissHead() }
     }
-    val topShown = (model.chromeShown || model.searchShown) && !popupOpen
+    val topShown = (model.chromeShown || model.searchShown || model.progressJumpShown) && !popupOpen
     val reduce = YYMotion.isReduceMotion()
     // The banners move down and up with the bar rather than jumping under it.
     val bannerTop by androidx.compose.animation.core.animateDpAsState(if (topShown) 52.dp else 6.dp, YYMotion.standard(), label = "bannerTop")
@@ -722,6 +742,39 @@ private fun Chrome(
                 }
             }
         }
+        AnimatedVisibility(
+            visible = model.progressJumpShown && !model.searchShown && !popupOpen,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(120)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            model.progressJumpShown = false
+                        },
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(top = 56.dp, start = 14.dp, end = 14.dp)
+                        .widthIn(max = 420.dp),
+                ) {
+                    ProgressJumpCard(
+                        model = model,
+                        paper = paper,
+                        initialEditing = model.progressJumpEditing,
+                        onDismiss = { model.progressJumpShown = false },
+                    )
+                }
+            }
+        }
         // Mutually exclusive bottom chrome state:
         // - Search → SearchCapsule
         // - Center tap / actionable recording alert / reading aloud (unless tucked) → single unified FullCapsule
@@ -764,12 +817,32 @@ private fun Chrome(
             var lastBack by remember { mutableStateOf(back) }
             if (back != null) lastBack = back
             AnimatedVisibility(back != null, enter = YYMotion.barIn(false, reduce), exit = YYMotion.barOut(false, reduce)) { lastBack?.let { (_, page) ->
+                val dirIcon = if (model.returnDirection == ProgressReturnDirection.Up) Icons.arrowUp else Icons.arrowDown
+                val dirTint = if (EInk.on) paper.ink else if (paper.isDark) app.yuyue.design.LocalTint.current.paperAccentDark else app.yuyue.design.LocalTint.current.paperAccentLight
                 Row(
-                    Modifier.padding(bottom = if (bottomMode == BottomBarMode.Footer) 10.dp else 8.dp).glass(paper, haze).pressable(scale = 0.97f, role = null) { model.goBack() }.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Modifier.padding(bottom = if (bottomMode == BottomBarMode.Footer) 10.dp else 8.dp).glass(paper, haze),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.undo, null, tint = paper.ink, modifier = Modifier.size(15.dp))
-                    Text(page?.let { t("回到第 %lld 页", it) } ?: t("回到原处"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = paper.ink, style = YY.tnum)
+                    Row(
+                        Modifier
+                            .pressable(scale = 0.97f, role = null) { model.goBack() }
+                            .padding(start = 13.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(dirIcon, null, tint = dirTint, modifier = Modifier.size(14.dp))
+                        Text(page?.let { t("回到第 %lld 页", it) } ?: t("回到原处"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = paper.ink, style = YY.tnum)
+                    }
+                    Box(Modifier.width(0.5.dp).height(14.dp).background(paper.ink.copy(alpha = 0.16f)))
+                    Box(
+                        Modifier
+                            .size(width = 30.dp, height = 34.dp)
+                            .clip(CircleShape)
+                            .clickable(onClickLabel = t("留在这里")) { model.dismissReturn() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.close, t("留在这里"), tint = paper.ink.copy(alpha = 0.5f), modifier = Modifier.size(11.dp))
+                    }
                 }
             } }
             val doubt = model.txtDoubt?.takeIf { back == null && pillsAllowed }
@@ -1039,13 +1112,39 @@ private fun TopBar(
     close: () -> Unit,
 ) {
     val line = listOfNotNull(model.chapterTitle?.takeIf { it != model.detail?.summary?.title }, model.bookPage?.let { t("第 %lld 页", it) }).joinToString(" · ")
+    val pct = (model.bookFraction * 100.0).roundToInt()
+    val accent = if (EInk.on) paper.ink else if (paper.isDark) app.yuyue.design.LocalTint.current.paperAccentDark else app.yuyue.design.LocalTint.current.paperAccentLight
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp).glass(paper, haze).pressable(label = t("返回书架"), scale = 0.92f, onClick = close), contentAlignment = Alignment.Center) {
             Icon(Icons.back, t("返回书架"), tint = paper.ink, modifier = Modifier.size(20.dp))
         }
-        Column(Modifier.weight(1f).heightIn(min = 40.dp).glass(paper, haze).padding(horizontal = 12.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Column(
+            Modifier
+                .weight(1f)
+                .heightIn(min = 40.dp)
+                .glass(paper, haze)
+                .pressable(label = t("调节进度或跳页"), scale = 0.97f) {
+                    model.progressJumpEditing = false
+                    model.progressJumpShown = !model.progressJumpShown
+                }
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
             Text(model.detail?.summary?.title ?: "", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = paper.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (line.isNotEmpty()) Text(line, fontSize = 11.sp, color = paper.ink2, style = YY.tnum, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (line.isNotEmpty()) {
+                    Text(line, fontSize = 11.sp, color = paper.ink2, style = YY.tnum, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Text("·", fontSize = 10.sp, color = paper.ink2.copy(alpha = 0.6f))
+                }
+                Text("$pct%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = accent, style = YY.tnum, maxLines = 1)
+                Icon(
+                    if (model.progressJumpShown) Icons.chevronUp else Icons.chevronDown,
+                    null,
+                    tint = paper.ink2.copy(alpha = 0.6f),
+                    modifier = Modifier.size(9.dp),
+                )
+            }
         }
         Row(Modifier.heightIn(min = 40.dp).glass(paper, haze).padding(horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             for (tool in tools) {
@@ -1801,6 +1900,11 @@ object StepKeys {
     var handler: ((keyCode: Int) -> Boolean)? = null
 }
 
+/** Hardware keyboard shortcut (Ctrl+G) to open the progress jump card. */
+object ProgressKeys {
+    var handler: (() -> Boolean)? = null
+}
+
 private const val STEP_CAPSULE_X_KEY = "listen.stepCapsuleX"
 private const val STEP_CAPSULE_Y_KEY = "listen.stepCapsuleY"
 private const val STEP_GUIDE_SEEN_KEY = "listen.stepGuideSeen"
@@ -1815,7 +1919,7 @@ private const val STEP_GUIDE_SEEN_KEY = "listen.stepGuideSeen"
  * coordinating with ReaderScreen's Mode A side clearance for zero text overlap.
  */
 @Composable
-private fun StepModeCapsule(
+internal fun StepModeCapsule(
     paper: YYPaper,
     playing: Boolean,
     showsGuide: Boolean,
