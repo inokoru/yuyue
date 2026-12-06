@@ -233,7 +233,7 @@ features:
           - conformance:07-review-stats-undo-and-rules
 
   - id: reading.color_rules
-    title: 文字着色规则（符号包裹/词句/正则、多句引号、日夜自动适配与实时预览）
+    title: 文字着色规则（符号包裹/多词指定词句/正则快捷符号条、选词快速着色、多句引号、日夜自动适配与实时预览）
     owner_layer: core+reader+native
     testing_ref: README.安静地读
     platforms:
@@ -241,29 +241,36 @@ features:
         status: done
         tests:
           - rust:yuyue-core/src/color_rules.rs::pair_rule_matches_multi_sentence_quotes_and_respects_include_delimiters
+          - rust:yuyue-core/src/color_rules.rs::keyword_rule_matches_multiple_newline_terms_longest_first_and_escapes_metachars
           - rust:yuyue-core/src/color_rules.rs::crud_priority_preview_and_section_layers_work_end_to_end
           - reader:ink.spec.ts
           - apple:YuyueSnapshotTests/MacSettingsSearchTests.swift::MacSettingsSearchTests
+          - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::color rule multi-keyword terms and regex quick symbol cursor placement
       ios:
         status: done
         tests:
           - rust:yuyue-core/src/color_rules.rs::pair_rule_matches_multi_sentence_quotes_and_respects_include_delimiters
+          - rust:yuyue-core/src/color_rules.rs::keyword_rule_matches_multiple_newline_terms_longest_first_and_escapes_metachars
           - rust:yuyue-core/src/color_rules.rs::crud_priority_preview_and_section_layers_work_end_to_end
           - reader:ink.spec.ts
+          - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::color rule multi-keyword terms and regex quick symbol cursor placement
       android:
         status: done
         tests:
           - rust:yuyue-core/src/color_rules.rs::pair_rule_matches_multi_sentence_quotes_and_respects_include_delimiters
+          - rust:yuyue-core/src/color_rules.rs::keyword_rule_matches_multiple_newline_terms_longest_first_and_escapes_metachars
           - rust:yuyue-core/src/color_rules.rs::crud_priority_preview_and_section_layers_work_end_to_end
           - reader:ink.spec.ts
           - android:app/src/test/java/app/yuyue/reader/ReaderBridgeContractTest.kt::ReaderBridgeContractTest
+          - android:app/src/test/java/app/yuyue/reader/ColorRuleHelpersTest.kt::ColorRuleHelpersTest
       windows:
         status: done
         tests:
           - rust:yuyue-core/src/color_rules.rs::pair_rule_matches_multi_sentence_quotes_and_respects_include_delimiters
+          - rust:yuyue-core/src/color_rules.rs::keyword_rule_matches_multiple_newline_terms_longest_first_and_escapes_metachars
           - rust:yuyue-core/src/color_rules.rs::crud_priority_preview_and_section_layers_work_end_to_end
           - reader:ink.spec.ts
-          - windows:Yuyue.Tests/ReaderBridgeContractTests.cs::ReaderBridgeContractTests
+          - windows:Yuyue.Tests/ReaderBridgeContractTests.cs::ColorRulesDialog_ParsesMultiKeywordTermsAndInsertsRegexSymbolsAtCaret
 
   - id: reading.eink
     title: 墨水屏模式（去纹理/无动画/灰阶图片）

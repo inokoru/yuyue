@@ -1594,6 +1594,46 @@ struct WalkthroughRegressionTests {
         window.close()
     }
     #endif
+    @Test func `color rule multi-keyword terms and regex quick symbol cursor placement`() {
+        #expect(
+            ColorRule.parseKeywordTerms(" 林黛玉 \n\n贾宝玉\n林黛玉\nMr. Darcy\n")
+                == ["林黛玉", "贾宝玉", "Mr. Darcy"]
+        )
+        #expect(
+            ColorRule.splitPastedKeywordTerms("林黛玉|黛玉、宝玉，贾宝玉\n宝玉")
+                == ["林黛玉", "黛玉", "宝玉", "贾宝玉"]
+        )
+
+        var expr = "第回"
+        let mid = expr.index(after: expr.startIndex)
+        let groupSym = QuickRegexSymbol(insert: "()", label: "捕获组", cursorOffset: -1)
+        let caret = QuickRegexSymbol.apply(groupSym, into: &expr, replacing: mid ..< mid)
+        #expect(expr == "第()回")
+        #expect(expr[caret] == ")")
+
+        let pipeSym = QuickRegexSymbol(insert: "|", label: "或", cursorOffset: 0)
+        let pipeCaret = QuickRegexSymbol.apply(pipeSym, into: &expr, replacing: caret ..< caret)
+        #expect(expr == "第(|)回")
+        #expect(expr[pipeCaret] == ")")
+
+        let rule = ColorRule(
+            id: "",
+            book: nil,
+            name: "",
+            kind: .keyword,
+            pattern: "林黛玉\n黛玉\n宝玉\n贾宝玉",
+            close: "",
+            includeDelimiters: true,
+            color: "pine",
+            darkColor: nil,
+            style: .tint,
+            enabled: true,
+            order: 0
+        )
+        #expect(rule.keywordTerms.count == 4)
+        #expect(rule.badgeGlyph == "林黛")
+        #expect(rule.patternSummary == "林黛玉、黛玉、宝玉 +1")
+    }
 }
 
 private struct StubPreviewVoice: Voice {

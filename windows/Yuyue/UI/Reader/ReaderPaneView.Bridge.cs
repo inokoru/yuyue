@@ -1838,6 +1838,26 @@ public sealed partial class ReaderPaneView
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DeleteMarkBtn, L10n.T("取消划线"));
     }
 
+    private ReaderRect? _lastSelectionRect;
+    private bool _selectionCardHasNote;
+    private bool _selectionCardExpanded;
+
+    private void RefreshSelectionExpandVisual()
+    {
+        bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        var p = ThemeHelper.Palette(dark);
+        SelectionExpandBtn.Background = ThemeHelper.Brush(_selectionCardExpanded ? tc.Soft : p.Inset);
+        SelectionExpandBtn.Content = YYIcons.Make(
+            _selectionCardExpanded ? "chevron-up" : "chevron-down",
+            11,
+            ThemeHelper.Brush(_selectionCardExpanded ? tc.Accent : p.T2));
+        string tip = L10n.T(_selectionCardExpanded ? "收起" : "更多操作");
+        ToolTipService.SetToolTip(SelectionExpandBtn, tip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SelectionExpandBtn, tip);
+        SelectionExtraRow.Visibility = _selectionCardExpanded ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void ShowSelectionCard(ReaderRect rect, Mark? existingMark, Mark? overlappingMark = null)
     {
         WordCard.Visibility = Visibility.Collapsed;
@@ -1850,6 +1870,10 @@ public sealed partial class ReaderPaneView
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
         var p = ThemeHelper.Palette(dark);
         bool hasNote = existingMark is not null && !string.IsNullOrWhiteSpace(existingMark.Note);
+        bool canQuickColor = existingMark is null && !string.IsNullOrWhiteSpace(_activeSelection?.Text);
+        _lastSelectionRect = rect;
+        _selectionCardHasNote = hasNote;
+        _selectionCardExpanded = false;
 
         // Highlight active fill swatch or elevated line capsule inside the native stone rail
         var activeStyle = existingMark?.Style;
@@ -1903,6 +1927,11 @@ public sealed partial class ReaderPaneView
         {
             SelectionNoteSection.Visibility = Visibility.Collapsed;
         }
+
+        SelectionColorBtn.Visibility = canQuickColor ? Visibility.Visible : Visibility.Collapsed;
+        SelectionCopyBtn.Visibility = canQuickColor ? Visibility.Collapsed : Visibility.Visible;
+        SelectionExpandBtn.Visibility = canQuickColor ? Visibility.Visible : Visibility.Collapsed;
+        RefreshSelectionExpandVisual();
 
         SelectionCard.Opacity = 1;
         SelectionCard.IsHitTestVisible = true;
@@ -2636,6 +2665,66 @@ public sealed partial class ReaderPaneView
         }
     }
 
+    private void SelectionExpand_Click(object sender, RoutedEventArgs e)
+    {
+        _selectionCardExpanded = !_selectionCardExpanded;
+        RefreshSelectionExpandVisual();
+        if (_lastSelectionRect is { } rect)
+        {
+            double estH = (_selectionCardHasNote ? 140 : 96) + (_selectionCardExpanded ? 42 : 0);
+            PositionOverlayCard(SelectionCard, rect, 336, estH);
+        }
+    }
+
+    private async void ColorSelection_Click(object sender, RoutedEventArgs e)
+    {
+        string text = _activeSelection?.Text ?? "";
+        DismissOverlays();
+        if (string.IsNullOrWhiteSpace(text) || RootGrid.XamlRoot is not { } xr) return;
+        await ColorRulesDialog.ShowQuickColorSelectionDialogAsync(
+            xr,
+            _library,
+            _bookId,
+            _detail.Summary.Title,
+            text,
+            onChanged: () => _ = RefreshColorLayersAsync(),
+            showFeedback: (msg, undo) =>
+            {
+                if (undo is not null) ShowUndoableMarkAlert(msg, undo);
+                else ShowReaderAlert(msg);
+            },
+            onOpenFullEditor: async draft =>
+            {
+                if (RootGrid.XamlRoot is { } xr2)
+                {
+                    await ColorRulesDialog.ShowColorRulesDialogAsync(
+                        xr2,
+                        _library,
+                        _bookId,
+                        _detail.Summary.Title,
+                        () => _ = RefreshColorLayersAsync(),
+                        initialDraft: draft);
+                }
+            });
+    }
+
+    private async void ShareSelection_Click(object sender, RoutedEventArgs e)
+    {
+        string quote = _editingMark?.Text ?? _activeSelection?.Text ?? "";
+        string? note = _editingMark?.Note;
+        DismissOverlays();
+        if (string.IsNullOrWhiteSpace(quote) || RootGrid.XamlRoot is not { } xr) return;
+        await QuoteShareDialog.ShowAsync(
+            _ownerWindow,
+            xr,
+            quote,
+            note,
+            _detail.Summary.Title,
+            _detail.Summary.Authors.FirstOrDefault(),
+            _detail.Summary.CoverPath,
+            library: _library);
+    }
+
     private void CopySelection_Click(object sender, RoutedEventArgs e)
     {
         if (_editingMark is { } mk && !string.IsNullOrWhiteSpace(mk.Note) && sender is FrameworkElement anchor)
@@ -3178,6 +3267,7 @@ public sealed partial class ReaderPaneView
             AddItem("从这听", () => SpeakFromSelection_Click(this, new RoutedEventArgs()));
             AddItem("问书伴", () => AskSelection_Click(this, new RoutedEventArgs()));
             AddItem("翻译", () => TranslateSelection_Click(this, new RoutedEventArgs()));
+            AddItem("着色…", () => ColorSelection_Click(this, new RoutedEventArgs()));
             AddItem("复制", () => CopySelection_Click(this, new RoutedEventArgs()));
             AddItem("分享…", async () =>
             {

@@ -128,13 +128,15 @@ struct Above: ViewModifier {
             .opacity(shown ? 1 : 0)
             .onAppear { withAnimation(YYMotion.standard) { shown = true } }
             .offset(x: p.origin.x, y: p.origin.y)
+            .animation(shown && !YYMotion.reduce ? .spring(duration: 0.28, bounce: 0.08) : nil, value: card)
     }
 }
 
 // MARK: - The card over selected text
 
-/// 选中文字: the four highlight colours (1–4) with the last one used ringed, the two lines, then
-/// 想法 · 从这听 · 问 · 翻译 · 复制. Over a highlight already made, it changes its colour or
+/// 选中文字: the highlight colours (1–3) with the last one used ringed, the line styles, then
+/// a compact 5-action primary row + spring-expanding `⌄` drawer for secondary actions (including
+/// 着色 / 复制 / 分享 / 谁说的 / 对准). Over a highlight already made, it changes its colour or
 /// takes it off.
 struct SelectionCard: View {
     let model: ReaderModel
@@ -142,10 +144,12 @@ struct SelectionCard: View {
     let current: Mark?
     let thought: () -> Void
     var translate: (() -> Void)? = nil
-    /// 问 and 分享, where the device has them.
+    /// 问, 着色 and 分享, where the surface supports them.
     var ask: (() -> Void)?
+    var colorRule: (() -> Void)? = nil
     var share: (() -> Void)?
     @Environment(\.colorScheme) private var scheme
+    @State private var expanded = false
     private let tint = YYTint.standard
     #if os(iOS)
     private static let touch = true
@@ -153,8 +157,83 @@ struct SelectionCard: View {
     private static let touch = false
     #endif
 
+    private enum ActionItem: Identifiable {
+        case standard(id: String, title: String, symbol: String, accent: Bool, run: () -> Void)
+        case copyMenu(current: Mark, note: String)
+
+        var id: String {
+            switch self {
+            case .standard(let id, _, _, _, _): id
+            case .copyMenu: "copy-menu"
+            }
+        }
+    }
+
+    private static var drawerSpring: Animation? {
+        YYMotion.reduce ? nil : .spring(duration: 0.28, bounce: 0.08)
+    }
+
+    private func buildActions(hasNote: Bool) -> [ActionItem] {
+        var items: [ActionItem] = [
+            .standard(
+                id: "thought",
+                title: hasNote ? String(localized: "改想法") : String(localized: "想法"),
+                symbol: "square.and.pencil",
+                accent: hasNote,
+                run: thought
+            ),
+            .standard(
+                id: "listen",
+                title: String(localized: "从这听"),
+                symbol: "speaker.wave.2",
+                accent: false,
+                run: {
+                    if let current {
+                        model.selection = TextSelection(
+                            section: current.section,
+                            start: .init(s: Int(current.start.sentence), o: 0),
+                            end: .init(s: Int(current.end.sentence), o: 0),
+                            text: current.text,
+                            rect: .zero
+                        )
+                    }
+                    model.readFromSelection()
+                }
+            ),
+        ]
+        if let ask {
+            items.append(.standard(id: "ask", title: String(localized: "问"), symbol: "sparkle", accent: true, run: ask))
+        }
+        if let translate {
+            items.append(.standard(id: "translate", title: String(localized: "翻译"), symbol: "translate", accent: false, run: translate))
+        }
+        if current == nil, let colorRule {
+            items.append(.standard(id: "color", title: String(localized: "着色"), symbol: "paintpalette", accent: false, run: colorRule))
+        }
+        if let current, hasNote, let note = current.note {
+            items.append(.copyMenu(current: current, note: note))
+        } else {
+            items.append(.standard(id: "copy", title: String(localized: "复制"), symbol: "doc.on.doc", accent: false, run: { model.copySelection() }))
+        }
+        if let share {
+            items.append(.standard(id: "share", title: String(localized: "分享"), symbol: "square.and.arrow.up", accent: false, run: share))
+        }
+        if Self.touch, current == nil, model.contextLine != nil {
+            items.append(.standard(id: "who", title: String(localized: "谁说的"), symbol: "person.crop.circle", accent: false, run: { model.pickSpeakerFromMenu() }))
+        }
+        if current == nil, let sel = model.selection, model.canPin {
+            items.append(.standard(id: "pin", title: String(localized: "对准"), symbol: "scope", accent: false, run: { model.pinHere(section: sel.section, sentence: sel.start.s) }))
+        }
+        return items
+    }
+
     var body: some View {
         let hasNote = current?.note?.isEmpty == false
+        let allActions = buildActions(hasNote: hasNote)
+        let showsExpand = allActions.count > 5
+        let primaryActions = showsExpand ? Array(allActions.prefix(5)) : allActions
+        let extraActions = showsExpand ? Array(allActions.dropFirst(5)) : []
+
         VStack(spacing: 0) {
             if let note = current?.note, !note.isEmpty {
                 #if os(macOS)
@@ -239,55 +318,87 @@ struct SelectionCard: View {
             .padding(.bottom, Self.touch ? 8 : 7)
             Rectangle().fill(YYColor.line).frame(height: 0.5)
             HStack(spacing: 0) {
-                action(hasNote ? String(localized: "改想法") : String(localized: "想法"), "square.and.pencil", thought, accent: hasNote)
-                action(String(localized: "从这听"), "speaker.wave.2") {
-                    if let current {
-                        model.selection = TextSelection(section: current.section, start: .init(s: Int(current.start.sentence), o: 0), end: .init(s: Int(current.end.sentence), o: 0), text: current.text, rect: .zero)
-                    }
-                    model.readFromSelection()
+                ForEach(primaryActions) { item in
+                    actionView(item)
                 }
-                if Self.touch, current == nil, model.contextLine != nil {
-                    action(String(localized: "谁说的"), "person.crop.circle") { model.pickSpeakerFromMenu() }
-                }
-                if current == nil, let sel = model.selection, model.canPin {
-                    action(String(localized: "对准"), "scope") { model.pinHere(section: sel.section, sentence: sel.start.s) }
-                }
-                if let ask { action(String(localized: "问"), "sparkle", ask, accent: true) }
-                if let translate { action(String(localized: "翻译"), "translate", translate) }
-                if let current, hasNote, let note = current.note {
-                    Menu {
-                        Button("复制想法") { model.copyText(note); model.dismissCards() }
-                        Button("复制原文") { model.copyText(current.text); model.dismissCards() }
-                        Divider()
-                        Button("原文 + 想法") { model.copyQuoteAndNote(current); model.dismissCards() }
-                    } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: "doc.on.doc").font(.yy(size: Self.touch ? 13.5 : 14.5)).frame(height: 16)
-                            Text("复制")
-                                .font(.yy(size: Self.touch ? 10.5 : 11))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
+                if showsExpand {
+                    Button {
+                        withAnimation(Self.drawerSpring) {
+                            expanded.toggle()
                         }
-                        .foregroundStyle(YYColor.t1)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: Self.touch ? 44 : 41)
-                        .contentShape(.rect)
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(expanded ? tint.accent : YYColor.t2)
+                            .rotationEffect(.degrees(expanded ? 180 : 0))
+                            .frame(width: 24, height: 24)
+                            .background(expanded ? tint.soft : YYColor.inset, in: .circle)
+                            .frame(width: Self.touch ? 36 : 32, height: Self.touch ? 44 : 41)
+                            .contentShape(.rect)
                     }
-                    #if os(macOS)
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    #endif
-                    .frame(maxWidth: .infinity)
-                } else {
-                    action(String(localized: "复制"), "doc.on.doc") { model.copySelection() }
+                    .buttonStyle(YYPressStyle(scale: 0.92))
+                    .accessibilityLabel(expanded ? Text("收起") : Text("更多操作"))
+                    .help(expanded ? String(localized: "收起") : String(localized: "更多操作"))
                 }
-                if let share { action(String(localized: "分享"), "square.and.arrow.up", share) }
             }
-            .padding(.horizontal, Self.touch ? 4 : 6)
-            .padding(.vertical, Self.touch ? 6 : 9)
+            .padding(.horizontal, Self.touch ? 5 : 6)
+            .padding(.vertical, Self.touch ? 5 : 7)
+
+            if showsExpand, expanded, !extraActions.isEmpty {
+                VStack(spacing: 0) {
+                    Rectangle().fill(YYColor.line).frame(height: 0.5)
+                    let cols = Array(
+                        repeating: GridItem(.flexible(), spacing: 0),
+                        count: min(4, max(2, extraActions.count))
+                    )
+                    LazyVGrid(columns: cols, spacing: 2) {
+                        ForEach(extraActions) { item in
+                            actionView(item)
+                        }
+                    }
+                    .padding(.horizontal, Self.touch ? 5 : 6)
+                    .padding(.vertical, Self.touch ? 5 : 6)
+                }
+                .transition(YYMotion.reduce ? .opacity : .opacity.combined(with: .move(edge: .top)))
+            }
         }
         .frame(width: Self.touch ? 340 : 332)
+        .clipped()
         .yyFloatCard(.rect(cornerRadius: YYRadius.block), shadow: scheme == .dark ? YYShadow.floatDark : YYShadow.floatLight)
+        .onChange(of: current?.id) { expanded = false }
+        .onChange(of: model.selection?.text) { expanded = false }
+    }
+
+    @ViewBuilder
+    private func actionView(_ item: ActionItem) -> some View {
+        switch item {
+        case .standard(_, let title, let symbol, let accent, let run):
+            action(title, symbol, run, accent: accent)
+        case .copyMenu(let current, let note):
+            Menu {
+                Button("复制想法") { model.copyText(note); model.dismissCards() }
+                Button("复制原文") { model.copyText(current.text); model.dismissCards() }
+                Divider()
+                Button("原文 + 想法") { model.copyQuoteAndNote(current); model.dismissCards() }
+            } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: "doc.on.doc").font(.yy(size: Self.touch ? 13.5 : 14.5)).frame(height: 16)
+                    Text("复制")
+                        .font(.yy(size: Self.touch ? 10.5 : 11))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .foregroundStyle(YYColor.t1)
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.touch ? 44 : 41)
+                .contentShape(.rect)
+            }
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            #endif
+            .frame(maxWidth: .infinity)
+        }
     }
 
     private func ringed(_ style: MarkStyle) -> Bool {

@@ -124,7 +124,7 @@ struct PhoneReaderChrome: View {
     /// True while any sheet, popover, panel, search bar, or morphed capsule is open so auto-hide pauses.
     private var chromeBusy: Bool {
         listenShown || readyVoicePickerShown || hitsShown || infoShown || immersiveShown || moreShown || toolbarSettingsShown
-            || model.settingsShown || model.tocShown || model.rulesShown || model.colorRulesShown || model.txtShown
+            || model.settingsShown || model.tocShown || model.rulesShown || model.colorRulesShown || model.quickColorSelection != nil || model.txtShown
             || model.panel != nil || model.askingFinished || model.searchShown
             || model.capsuleMode != .idle || exported != nil
     }
@@ -310,10 +310,36 @@ struct PhoneReaderChrome: View {
             )
             .presentationDetents([.large])
         }
-        .sheet(isPresented: $model.colorRulesShown) {
-            ColorRulesView(core: model.core, bookID: model.bookID, bookTitle: model.detail?.summary.title ?? "", done: {
-                model.colorRulesShown = false
-            })
+        .sheet(item: $model.quickColorSelection, onDismiss: {
+            if model.pendingColorRuleDraft != nil {
+                model.colorRulesShown = true
+            }
+        }) { picked in
+            SelectionColorRuleSheet(
+                core: model.core,
+                bookID: model.bookID,
+                bookTitle: model.detail?.summary.title ?? "",
+                rawText: picked.text,
+                onApplied: { toast in model.show(toast) },
+                onOpenFullEditor: { draft in
+                    model.pendingColorRuleDraft = draft
+                    model.quickColorSelection = nil
+                },
+                done: { model.quickColorSelection = nil }
+            )
+        }
+        .sheet(isPresented: $model.colorRulesShown, onDismiss: {
+            model.pendingColorRuleDraft = nil
+        }) {
+            ColorRulesView(
+                core: model.core,
+                bookID: model.bookID,
+                bookTitle: model.detail?.summary.title ?? "",
+                initialDraft: model.pendingColorRuleDraft,
+                done: {
+                    model.colorRulesShown = false
+                }
+            )
         }
         .sheet(isPresented: $model.txtShown) {
             if let library = model.library {

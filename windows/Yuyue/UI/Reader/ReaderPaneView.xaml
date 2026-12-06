@@ -392,13 +392,42 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" MinWidth="2" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <Button x:Name="SelectionThoughtBtn" Grid.Column="0" Style="{StaticResource YYTextActionButtonStyle}" Padding="7,4" MinHeight="28" Content="想法" FontSize="11.5" Click="AddThought_Click" />
                             <Button Grid.Column="2" Style="{StaticResource YYTextActionButtonStyle}" Padding="7,4" MinHeight="28" Content="从这听" FontSize="11.5" Click="SpeakFromSelection_Click" />
                             <Button Grid.Column="4" Style="{StaticResource YYTextActionButtonStyle}" Padding="7,4" MinHeight="28" Content="问书伴" FontSize="11.5" Foreground="{ThemeResource YYAccentBrush}" Click="AskSelection_Click" />
                             <Button Grid.Column="6" Style="{StaticResource YYTextActionButtonStyle}" Padding="7,4" MinHeight="28" Content="翻译" FontSize="11.5" Click="TranslateSelection_Click" />
-                            <Button x:Name="SelectionCopyBtn" Grid.Column="8" Style="{StaticResource YYTextActionButtonStyle}" Padding="7,4" MinHeight="28" Content="复制" FontSize="11.5" Click="CopySelection_Click" />
+                            <Button x:Name="SelectionColorBtn" Grid.Column="8" Style="{StaticResource YYTextActionButtonStyle}" Padding="7,4" MinHeight="28" Content="着色" FontSize="11.5" Click="ColorSelection_Click" />
+                            <Button x:Name="SelectionCopyBtn" Grid.Column="8" Visibility="Collapsed" Style="{StaticResource YYTextActionButtonStyle}" Padding="7,4" MinHeight="28" Content="复制" FontSize="11.5" Click="CopySelection_Click" />
+                            <Button
+                                x:Name="SelectionExpandBtn"
+                                Grid.Column="9"
+                                Width="26"
+                                Height="26"
+                                MinWidth="26"
+                                MinHeight="26"
+                                Margin="4,0,0,0"
+                                Padding="0"
+                                CornerRadius="13"
+                                Background="{ThemeResource YYInsetBrush}"
+                                BorderThickness="0"
+                                VerticalAlignment="Center"
+                                ToolTipService.ToolTip="更多操作"
+                                Click="SelectionExpand_Click" />
                         </Grid>
+
+                        <StackPanel x:Name="SelectionExtraRow" Visibility="Collapsed" Spacing="6">
+                            <Border Height="1" Background="{ThemeResource YYLineBrush}" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="0" HorizontalAlignment="Stretch" Style="{StaticResource YYTextActionButtonStyle}" Padding="7,4" MinHeight="28" Content="复制" FontSize="11.5" Click="CopySelection_Click" />
+                                <Button Grid.Column="1" HorizontalAlignment="Stretch" Style="{StaticResource YYTextActionButtonStyle}" Padding="7,4" MinHeight="28" Content="分享" FontSize="11.5" Click="ShareSelection_Click" />
+                            </Grid>
+                        </StackPanel>
                     </StackPanel>
                 </Border>
 

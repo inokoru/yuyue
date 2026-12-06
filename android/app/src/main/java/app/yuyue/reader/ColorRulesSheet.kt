@@ -16,6 +16,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,7 +28,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -98,18 +107,67 @@ fun ColorRuleStyle.title(): String = when (this) {
     ColorRuleStyle.UNDERLINE -> t("细下划线")
 }
 
+internal object ColorRuleHelpers {
+    fun parseKeywordTerms(raw: String): List<String> {
+        val seen = LinkedHashSet<String>()
+        for (line in raw.split('\n')) {
+            val term = line.trim()
+            if (term.isNotEmpty()) seen.add(term)
+        }
+        return seen.toList()
+    }
+
+    fun splitPastedKeywordTerms(raw: String): List<String> {
+        val seen = LinkedHashSet<String>()
+        for (piece in raw.split('\n', '|', '、', '，')) {
+            val term = piece.trim()
+            if (term.isNotEmpty()) seen.add(term)
+        }
+        return seen.toList()
+    }
+
+    fun applyRegexSymbol(value: TextFieldValue, insert: String, cursorOffset: Int): TextFieldValue {
+        val text = value.text
+        val start = value.selection.min.coerceIn(0, text.length)
+        val end = value.selection.max.coerceIn(start, text.length)
+        val next = text.substring(0, start) + insert + text.substring(end)
+        val caret = (start + insert.length + cursorOffset).coerceIn(0, next.length)
+        return TextFieldValue(text = next, selection = TextRange(caret))
+    }
+}
+
+private fun ColorRule.keywordTerms(): List<String> = ColorRuleHelpers.parseKeywordTerms(pattern)
+
 private fun ColorRule.displayTitle(): String {
     val trimmed = name.trim()
     if (trimmed.isNotEmpty()) return trimmed
-    return if (kind == ColorRuleKind.PAIR) "$pattern…$close" else pattern
+    return when (kind) {
+        ColorRuleKind.PAIR -> "$pattern…$close"
+        ColorRuleKind.KEYWORD -> {
+            val terms = keywordTerms()
+            when {
+                terms.isEmpty() -> t("指定词句")
+                terms.size <= 2 -> terms.joinToString("、")
+                else -> t("%@、%@ 等 %lld 词", terms[0], terms[1], terms.size.toLong())
+            }
+        }
+        ColorRuleKind.REGEX -> pattern
+    }
 }
 
-private fun ColorRule.patternSummary(): String =
-    if (kind == ColorRuleKind.PAIR) "$pattern…$close" else pattern
+private fun ColorRule.patternSummary(): String = when (kind) {
+    ColorRuleKind.PAIR -> "$pattern…$close"
+    ColorRuleKind.KEYWORD -> {
+        val terms = keywordTerms()
+        if (terms.size <= 3) terms.joinToString("、")
+        else "${terms.take(3).joinToString("、")} +${terms.size - 3}"
+    }
+    ColorRuleKind.REGEX -> pattern
+}
 
 private fun ColorRule.badgeGlyph(): String = when (kind) {
     ColorRuleKind.PAIR -> if (includeDelimiters) "${pattern.take(1)}文${close.take(1)}" else "文字"
-    ColorRuleKind.KEYWORD -> pattern.trim().take(2).ifEmpty { "词" }
+    ColorRuleKind.KEYWORD -> keywordTerms().firstOrNull()?.take(2)?.ifEmpty { "词" } ?: "词"
     ColorRuleKind.REGEX -> ".*"
 }
 
@@ -123,6 +181,18 @@ private val QUICK_PAIRS = listOf(
     QuickPair("（", "）", "（ ）"),
     QuickPair("【", "】", "【 】"),
     QuickPair("\"", "\"", "\" \""),
+)
+
+private data class QuickRegexSymbol(val insert: String, val label: String, val cursorOffset: Int = 0)
+
+private val QUICK_REGEX_SYMBOLS = listOf(
+    QuickRegexSymbol("|", "或", 0),
+    QuickRegexSymbol("()", "捕获组", -1),
+    QuickRegexSymbol("[]", "字符集", -1),
+    QuickRegexSymbol(".*?", "任意字", 0),
+    QuickRegexSymbol("\\d+", "数字", 0),
+    QuickRegexSymbol("^", "段首", 0),
+    QuickRegexSymbol("$", "段尾", 0),
 )
 
 private sealed interface ColorRulesRoute {
@@ -143,12 +213,21 @@ private val SheetEaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
 fun ColorRulesSheet(
     core: YuyueCore,
     bookID: String?,
+    initialDraft: ColorRule? = null,
     changed: () -> Unit,
     dismiss: () -> Unit,
 ) {
-    var forBook by remember { mutableStateOf(bookID != null) }
+    var forBook by remember(initialDraft) {
+        mutableStateOf(
+            if (initialDraft != null && bookID != null) initialDraft.book != null else bookID != null
+        )
+    }
     var version by remember { mutableIntStateOf(0) }
-    var route by remember { mutableStateOf<ColorRulesRoute>(ColorRulesRoute.List) }
+    var route by remember(initialDraft) {
+        mutableStateOf<ColorRulesRoute>(
+            if (initialDraft != null) ColorRulesRoute.Edit(initialDraft) else ColorRulesRoute.List
+        )
+    }
     var toast by remember { mutableStateOf<app.yuyue.library.Library.Toast?>(null) }
     LaunchedEffect(toast?.id) {
         val current = toast ?: return@LaunchedEffect
@@ -484,6 +563,106 @@ private fun ColorRuleBadge(rule: ColorRule, dark: Boolean) {
 }
 
 @Composable
+private fun ColorRuleLivePreviewCard(
+    rule: ColorRule,
+    bookID: String?,
+    preview: ColorRulePreview?,
+    detail: uniffi.yuyue_core.BookDetail?,
+    canSave: Boolean,
+    previewDark: Boolean,
+    onTogglePreviewDark: () -> Unit,
+) {
+    val paper = remember(previewDark) { (if (previewDark) Paper.KAMI_NIGHT else Paper.KAMI).tokens }
+    val pair = remember(rule.color, rule.darkColor) { resolveColorPair(rule.color, rule.darkColor) }
+    val fg = hexColor(if (previewDark) pair.dark else pair.light)
+    val bg = fg.copy(alpha = if (previewDark) 0.22f else 0.14f)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(13.dp))
+            .background(paper.bg)
+            .border(0.5.dp, if (previewDark) Color.White.copy(alpha = 0.12f) else YY.c.line, RoundedCornerShape(13.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            val statusText = when {
+                preview?.error != null -> preview.error!!
+                preview != null && canSave -> if (bookID != null) {
+                    if (preview.count == 0u) t("这本书暂未匹配到") else t("本书匹配 %u%@ 处", preview.count.toInt(), if (preview.more) "+" else "")
+                } else {
+                    if (preview.count == 0u) t("示例预览") else t("示例匹配 %u 处", preview.count.toInt())
+                }
+                else -> t("实时预览")
+            }
+            Text(
+                statusText,
+                style = YY.font(10.5f, FontWeight.SemiBold),
+                color = if (preview?.error != null) YY.c.danger else paper.ink.copy(alpha = 0.72f),
+                modifier = Modifier.weight(1f),
+            )
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(paper.ink.copy(alpha = 0.08f))
+                    .clickable(onClick = onTogglePreviewDark)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(if (previewDark) Icons.moon else Icons.appearance, null, tint = paper.ink.copy(alpha = 0.75f), modifier = Modifier.size(11.dp))
+                Text(if (previewDark) t("夜间纸") else t("日间纸"), style = YY.font(9.5f, FontWeight.Medium), color = paper.ink.copy(alpha = 0.75f))
+            }
+        }
+
+        val first = preview?.first
+        val (lead, matched, tail) = if (first != null) {
+            Triple(first.lead, first.matched, first.tail)
+        } else when {
+            rule.kind == ColorRuleKind.PAIR && rule.pattern.isNotEmpty() && rule.close.isNotEmpty() -> {
+                val word = t("我买几个橘子去。")
+                if (rule.includeDelimiters) Triple(t("他说："), "${rule.pattern}$word${rule.close}", t("我看那边月台。"))
+                else Triple("${t("他说：")}${rule.pattern}", word, "${rule.close}${t("我看那边月台。")}")
+            }
+            rule.kind == ColorRuleKind.KEYWORD && rule.keywordTerms().isNotEmpty() ->
+                Triple(t("文中出现的"), rule.keywordTerms().first(), t("都会按此颜色显示。"))
+            else -> Triple(t("他说："), t("“我买几个橘子去。”"), t("（实时效果预览）"))
+        }
+
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = paper.ink)) { append(lead) }
+                withStyle(
+                    SpanStyle(
+                        color = fg,
+                        background = if (rule.style == ColorRuleStyle.TINT) bg else Color.Unspecified,
+                        textDecoration = if (rule.style == ColorRuleStyle.UNDERLINE) TextDecoration.Underline else TextDecoration.None,
+                    )
+                ) { append(matched) }
+                withStyle(SpanStyle(color = paper.ink)) { append(tail) }
+            },
+            fontFamily = FontFamily.Serif,
+            fontSize = 13.5.sp,
+            lineHeight = 22.sp,
+        )
+
+        val chapterTitle = first?.let { s ->
+            detail?.toc?.lastOrNull { it.section <= s.section }?.title
+        }
+        if (!chapterTitle.isNullOrBlank()) {
+            Text(
+                t("来自：%@", chapterTitle),
+                style = YY.font(9.5f),
+                color = paper.ink.copy(alpha = 0.48f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun ColorRuleEditorSubpage(
     core: YuyueCore,
     bookID: String?,
@@ -494,6 +673,10 @@ private fun ColorRuleEditorSubpage(
     onDeleted: (ColorRule) -> Unit,
 ) {
     var rule by remember(initial) { mutableStateOf(initial) }
+    var pendingTerm by remember(initial) { mutableStateOf("") }
+    var regexFieldValue by remember(initial) {
+        mutableStateOf(TextFieldValue(initial.pattern, TextRange(initial.pattern.length)))
+    }
     var preview by remember(initial) { mutableStateOf<ColorRulePreview?>(null) }
     val detail = remember(bookID) { bookID?.let { runCatching { core.book(it) }.getOrNull() } }
     val darkSystem = YY.dark
@@ -501,15 +684,36 @@ private fun ColorRuleEditorSubpage(
     val palette = remember { colorPalette() }
     val isNew = initial.id.isEmpty()
 
-    val canSave = preview?.error == null && when (rule.kind) {
-        ColorRuleKind.PAIR -> rule.pattern.isNotEmpty() && rule.close.isNotEmpty()
-        ColorRuleKind.KEYWORD, ColorRuleKind.REGEX -> rule.pattern.isNotEmpty()
+    fun effectiveRule(): ColorRule {
+        if (rule.kind != ColorRuleKind.KEYWORD) return rule
+        val extra = pendingTerm.trim()
+        if (extra.isEmpty()) return rule
+        val merged = (rule.keywordTerms() + extra).distinct()
+        return rule.copy(pattern = merged.joinToString("\n"))
     }
 
-    LaunchedEffect(rule.kind, rule.pattern, rule.close, rule.includeDelimiters) {
+    fun commitPendingTerm(overrideRaw: String? = null) {
+        val raw = overrideRaw ?: pendingTerm
+        val hasDelims = raw.any { it == '\n' || it == '|' || it == '、' || it == '，' }
+        val incoming = if (hasDelims) ColorRuleHelpers.splitPastedKeywordTerms(raw) else ColorRuleHelpers.parseKeywordTerms(raw)
+        pendingTerm = ""
+        if (incoming.isEmpty()) return
+        val merged = (rule.keywordTerms() + incoming).distinct()
+        rule = rule.copy(pattern = merged.joinToString("\n"))
+    }
+
+    val previewTarget = effectiveRule()
+    val canSave = preview?.error == null && when (rule.kind) {
+        ColorRuleKind.PAIR -> rule.pattern.isNotEmpty() && rule.close.isNotEmpty()
+        ColorRuleKind.KEYWORD -> previewTarget.keywordTerms().isNotEmpty()
+        ColorRuleKind.REGEX -> rule.pattern.isNotEmpty()
+    }
+
+    LaunchedEffect(rule.kind, rule.pattern, pendingTerm, rule.close, rule.includeDelimiters) {
         delay(160)
+        val snap = effectiveRule()
         preview = withContext(Dispatchers.IO) {
-            runCatching { core.previewColorRule(bookID, rule) }.getOrNull()
+            runCatching { core.previewColorRule(bookID, snap) }.getOrNull()
         }
     }
 
@@ -529,95 +733,15 @@ private fun ColorRuleEditorSubpage(
                 .padding(top = 2.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Live Paper Preview Card
-            val paper = remember(previewDark) { (if (previewDark) Paper.KAMI_NIGHT else Paper.KAMI).tokens }
-            val pair = remember(rule.color, rule.darkColor) { resolveColorPair(rule.color, rule.darkColor) }
-            val fg = hexColor(if (previewDark) pair.dark else pair.light)
-            val bg = fg.copy(alpha = if (previewDark) 0.22f else 0.14f)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(paper.bg)
-                    .border(0.5.dp, if (previewDark) Color.White.copy(alpha = 0.12f) else YY.c.line, RoundedCornerShape(13.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    val p = preview
-                    val statusText = when {
-                        p?.error != null -> p.error!!
-                        p != null && canSave -> if (bookID != null) {
-                            if (p.count == 0u) t("这本书暂未匹配到") else t("本书匹配 %u%@ 处", p.count.toInt(), if (p.more) "+" else "")
-                        } else {
-                            if (p.count == 0u) t("示例预览") else t("示例匹配 %u 处", p.count.toInt())
-                        }
-                        else -> t("实时预览")
-                    }
-                    Text(
-                        statusText,
-                        style = YY.font(10.5f, FontWeight.SemiBold),
-                        color = if (p?.error != null) YY.c.danger else paper.ink.copy(alpha = 0.72f),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(paper.ink.copy(alpha = 0.08f))
-                            .clickable { previewDark = !previewDark }
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(if (previewDark) Icons.moon else Icons.appearance, null, tint = paper.ink.copy(alpha = 0.75f), modifier = Modifier.size(11.dp))
-                        Text(if (previewDark) t("夜间纸") else t("日间纸"), style = YY.font(9.5f, FontWeight.Medium), color = paper.ink.copy(alpha = 0.75f))
-                    }
-                }
-
-                val first = preview?.first
-                val (lead, matched, tail) = if (first != null) {
-                    Triple(first.lead, first.matched, first.tail)
-                } else when {
-                    rule.kind == ColorRuleKind.PAIR && rule.pattern.isNotEmpty() && rule.close.isNotEmpty() -> {
-                        val word = t("我买几个橘子去。")
-                        if (rule.includeDelimiters) Triple(t("他说："), "${rule.pattern}$word${rule.close}", t("我看那边月台。"))
-                        else Triple("${t("他说：")}${rule.pattern}", word, "${rule.close}${t("我看那边月台。")}")
-                    }
-                    rule.kind == ColorRuleKind.KEYWORD && rule.pattern.isNotEmpty() ->
-                        Triple(t("文中出现的"), rule.pattern, t("都会按此颜色显示。"))
-                    else -> Triple(t("他说："), t("“我买几个橘子去。”"), t("（实时效果预览）"))
-                }
-
-                Text(
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(color = paper.ink)) { append(lead) }
-                        withStyle(
-                            SpanStyle(
-                                color = fg,
-                                background = if (rule.style == ColorRuleStyle.TINT) bg else Color.Unspecified,
-                                textDecoration = if (rule.style == ColorRuleStyle.UNDERLINE) TextDecoration.Underline else TextDecoration.None,
-                            )
-                        ) { append(matched) }
-                        withStyle(SpanStyle(color = paper.ink)) { append(tail) }
-                    },
-                    fontFamily = FontFamily.Serif,
-                    fontSize = 13.5.sp,
-                    lineHeight = 22.sp,
-                )
-
-                val chapterTitle = first?.let { s ->
-                    detail?.toc?.lastOrNull { it.section <= s.section }?.title
-                }
-                if (!chapterTitle.isNullOrBlank()) {
-                    Text(
-                        t("来自：%@", chapterTitle),
-                        style = YY.font(9.5f),
-                        color = paper.ink.copy(alpha = 0.48f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            ColorRuleLivePreviewCard(
+                rule = previewTarget,
+                bookID = bookID,
+                preview = preview,
+                detail = detail,
+                canSave = canSave,
+                previewDark = previewDark,
+                onTogglePreviewDark = { previewDark = !previewDark },
+            )
 
             // 1. Match mode + inputs
             YYGroup {
@@ -636,10 +760,14 @@ private fun ColorRuleEditorSubpage(
                                     QUICK_PAIRS.any { it.open == rule.pattern && it.close == rule.close }
                                 ) {
                                     rule = rule.copy(kind = nextKind, pattern = "", close = "")
+                                    regexFieldValue = TextFieldValue("")
                                 } else if (isNew && nextKind == ColorRuleKind.PAIR && rule.pattern.isEmpty() && rule.close.isEmpty()) {
                                     rule = rule.copy(kind = nextKind, pattern = "“", close = "”")
                                 } else {
                                     rule = rule.copy(kind = nextKind)
+                                    if (nextKind == ColorRuleKind.REGEX) {
+                                        regexFieldValue = TextFieldValue(rule.pattern, TextRange(rule.pattern.length))
+                                    }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -690,13 +818,158 @@ private fun ColorRuleEditorSubpage(
                                 }
                             }
                             ColorRuleKind.KEYWORD -> {
-                                YYField(t("词句"), 44f) {
-                                    Field(rule.pattern, t("输入要着色的人名、词语或句子")) { rule = rule.copy(pattern = it) }
+                                val terms = rule.keywordTerms()
+                                val pair = remember(rule.color, rule.darkColor) { resolveColorPair(rule.color, rule.darkColor) }
+                                val fg = hexColor(if (darkSystem) pair.dark else pair.light)
+                                val paperBg = if (darkSystem) Color(0xFF25262B) else Color(0xFFFAF8F3)
+                                val chipBg = if (rule.style == ColorRuleStyle.TINT) fg.copy(alpha = if (darkSystem) 0.22f else 0.14f) else paperBg
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Box(Modifier.weight(1f)) {
+                                        YYField(t("词句"), 44f) {
+                                            BasicTextField(
+                                                value = pendingTerm,
+                                                onValueChange = { next ->
+                                                    if (next.any { it == '\n' || it == '|' || it == '、' || it == '，' }) {
+                                                        commitPendingTerm(next)
+                                                    } else {
+                                                        pendingTerm = next
+                                                    }
+                                                },
+                                                singleLine = true,
+                                                textStyle = YY.font(11.5f).copy(color = YY.c.t1),
+                                                cursorBrush = SolidColor(YY.tint.accent),
+                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                                keyboardActions = KeyboardActions(onDone = { commitPendingTerm() }),
+                                                decorationBox = { inner ->
+                                                    if (pendingTerm.isEmpty()) {
+                                                        Text(
+                                                            if (terms.isEmpty()) t("输入词句后回车，支持添加多个") else t("继续添加同色词句"),
+                                                            style = YY.font(11.5f),
+                                                            color = YY.c.t3,
+                                                        )
+                                                    }
+                                                    inner()
+                                                },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                    }
+                                    if (pendingTerm.trim().isNotEmpty()) {
+                                        YYButton(t("＋ 添加"), ButtonKind.Raised, ButtonSize.Small) {
+                                            commitPendingTerm()
+                                        }
+                                    }
+                                }
+                                if (terms.isNotEmpty()) {
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        for (term in terms) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(chipBg)
+                                                    .border(0.75.dp, fg.copy(alpha = if (darkSystem) 0.35f else 0.24f), CircleShape)
+                                                    .padding(start = 9.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Text(
+                                                    term,
+                                                    fontFamily = FontFamily.Serif,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = fg,
+                                                    textDecoration = if (rule.style == ColorRuleStyle.UNDERLINE) TextDecoration.Underline else TextDecoration.None,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(16.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable {
+                                                            val rest = terms.filterNot { it == term }
+                                                            rule = rule.copy(pattern = rest.joinToString("\n"))
+                                                        },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(Icons.close, t("移出 %@", term), tint = fg.copy(alpha = 0.65f), modifier = Modifier.size(9.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        t("已添 %lld 个词 · 共享同一配色，空格可直接用于英文短语", terms.size.toLong()),
+                                        style = YY.font(10f),
+                                        color = YY.c.t3,
+                                    )
                                 }
                             }
                             ColorRuleKind.REGEX -> {
                                 YYField(t("正则"), 44f) {
-                                    Field(rule.pattern, t("例如：林黛玉|贾宝玉")) { rule = rule.copy(pattern = it) }
+                                    BasicTextField(
+                                        value = regexFieldValue,
+                                        onValueChange = { next ->
+                                            regexFieldValue = next
+                                            if (next.text != rule.pattern) {
+                                                rule = rule.copy(pattern = next.text)
+                                            }
+                                        },
+                                        singleLine = true,
+                                        textStyle = YY.font(11.5f, family = FontFamily.Monospace).copy(color = YY.c.t1),
+                                        cursorBrush = SolidColor(YY.tint.accent),
+                                        decorationBox = { inner ->
+                                            if (regexFieldValue.text.isEmpty()) {
+                                                Text(
+                                                    t("例如：第[一二三四五六七八九十百]+回 或 “([^”]*)”"),
+                                                    style = YY.font(11.5f, family = FontFamily.Monospace),
+                                                    color = YY.c.t3,
+                                                )
+                                            }
+                                            inner()
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    for (sym in QUICK_REGEX_SYMBOLS) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(YY.c.inset)
+                                                .clickable {
+                                                    val next = ColorRuleHelpers.applyRegexSymbol(regexFieldValue, sym.insert, sym.cursorOffset)
+                                                    regexFieldValue = next
+                                                    rule = rule.copy(pattern = next.text)
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Text(
+                                                sym.insert,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = YY.c.t1,
+                                            )
+                                            Text(
+                                                t(sym.label),
+                                                style = YY.font(10f),
+                                                color = YY.c.t3,
+                                            )
+                                        }
+                                    }
                                 }
                                 if (rule.pattern.contains("(")) {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -797,8 +1070,315 @@ private fun ColorRuleEditorSubpage(
             Spacer(Modifier.weight(1f))
             YYButton(t("取消"), ButtonKind.Ghost, ButtonSize.Regular, onClick = onBack)
             YYButton(t("保存"), ButtonKind.Main, ButtonSize.Regular, enabled = canSave) {
-                val saved = runCatching { core.saveColorRule(rule) }.getOrDefault(rule)
+                val finalRule = effectiveRule()
+                pendingTerm = ""
+                val saved = runCatching { core.saveColorRule(finalRule) }.getOrDefault(finalRule)
                 onSaved(saved)
+            }
+        }
+    }
+}
+
+/**
+ * Native quick-color sheet opened from SelectionCard's 「着色」 action:
+ * reuses live paper preview, appendable keyword rules (`＋ 加入` / `已加入`),
+ * and inline `ColorSwatchStrip` + style + scope, plus 「更多设置」 to open the full rule editor.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuickColorRuleSheet(
+    core: YuyueCore,
+    bookID: String,
+    rawText: String,
+    onChanged: () -> Unit,
+    onToast: (app.yuyue.library.Library.Toast) -> Unit,
+    onOpenFullEditor: (ColorRule) -> Unit,
+    dismiss: () -> Unit,
+) {
+    val trimmed = remember(rawText) { rawText.trim() }
+    val multiParagraph = remember(trimmed) { trimmed.contains('\n') || trimmed.contains('\r') }
+    val displayWord = remember(trimmed) { if (trimmed.length > 14) trimmed.take(14) + "…" else trimmed }
+    val darkSystem = YY.dark
+    val palette = remember { colorPalette() }
+    val mine = remember(bookID) { runCatching { core.colorRules(bookID) }.getOrDefault(emptyList()) }
+    val shared = remember { runCatching { core.colorRules(null) }.getOrDefault(emptyList()) }
+    val appendable = remember(mine, shared) { (mine + shared).filter { it.kind == ColorRuleKind.KEYWORD } }
+    val initialColor = remember(mine, palette) {
+        val used = mine.map { it.color }.toSet()
+        palette.firstOrNull { it.id !in used }?.id ?: palette.getOrNull(3)?.id ?: "indigo"
+    }
+
+    var colorSpec by remember(rawText) { mutableStateOf(initialColor) }
+    var style by remember(rawText) { mutableStateOf(ColorRuleStyle.TEXT) }
+    var forBook by remember(rawText) { mutableStateOf(true) }
+    var previewDark by remember { mutableStateOf(darkSystem) }
+    var preview by remember(rawText) { mutableStateOf<ColorRulePreview?>(null) }
+    val detail = remember(bookID) { runCatching { core.book(bookID) }.getOrNull() }
+
+    val draftRule = ColorRule(
+        id = "",
+        book = if (forBook) bookID else null,
+        name = "",
+        kind = ColorRuleKind.KEYWORD,
+        pattern = trimmed,
+        close = "",
+        includeDelimiters = true,
+        color = colorSpec,
+        darkColor = null,
+        style = style,
+        enabled = true,
+        order = 0.0,
+    )
+
+    LaunchedEffect(trimmed) {
+        if (multiParagraph || trimmed.isEmpty()) return@LaunchedEffect
+        preview = withContext(Dispatchers.IO) {
+            runCatching { core.previewColorRule(bookID, draftRule) }.getOrNull()
+        }
+    }
+
+    fun toggleRuleMembership(target: ColorRule) {
+        val prev = target
+        val terms = target.keywordTerms()
+        if (trimmed in terms) {
+            if (terms.size <= 1) {
+                onToast(app.yuyue.library.Library.Toast(
+                    app.yuyue.library.Library.Toast.Icon.Error,
+                    t("规则中仅剩这一个词"),
+                    t("请在着色规则列表中删除整条规则"),
+                ))
+                return
+            }
+            val updated = target.copy(pattern = terms.filterNot { it == trimmed }.joinToString("\n"))
+            val saved = runCatching { core.saveColorRule(updated) }.getOrNull() ?: return
+            onChanged()
+            dismiss()
+            onToast(app.yuyue.library.Library.Toast(
+                app.yuyue.library.Library.Toast.Icon.Highlight,
+                t("已从“%@”移出", saved.displayTitle()),
+                t("“%@”已恢复默认墨色", displayWord),
+            ) {
+                runCatching { core.saveColorRule(prev) }
+                onChanged()
+            })
+        } else {
+            val updated = target.copy(pattern = (terms + trimmed).joinToString("\n"), enabled = true)
+            val saved = runCatching { core.saveColorRule(updated) }.getOrNull() ?: return
+            onChanged()
+            dismiss()
+            onToast(app.yuyue.library.Library.Toast(
+                app.yuyue.library.Library.Toast.Icon.Highlight,
+                t("已加入“%@”", saved.displayTitle()),
+                t("“%@”全书已实时着色", displayWord),
+            ) {
+                runCatching { core.saveColorRule(prev) }
+                onChanged()
+            })
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = dismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = YY.c.bg,
+        dragHandle = { YYSheetDragHandle() },
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(t("着色规则"), style = YY.font(14.5f, FontWeight.Bold), color = YY.c.t1)
+                Text(
+                    "“$displayWord”",
+                    style = YY.font(12f),
+                    color = YY.c.t3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (multiParagraph) {
+                    YYGroup {
+                        row {
+                            Text(
+                                t("着色规则按段落匹配正文，当前选中的内容跨了多个段落，请重新选中同一段内的词句。"),
+                                style = YY.font(11.5f),
+                                color = YY.c.warn,
+                                modifier = Modifier.padding(vertical = 10.dp),
+                            )
+                        }
+                    }
+                } else {
+                    ColorRuleLivePreviewCard(
+                        rule = draftRule,
+                        bookID = bookID,
+                        preview = preview,
+                        detail = detail,
+                        canSave = trimmed.isNotEmpty(),
+                        previewDark = previewDark,
+                        onTogglePreviewDark = { previewDark = !previewDark },
+                    )
+
+                    if (trimmed.length > 30) {
+                        Text(
+                            t("选中内容较长（%lld 字），着色规则更适合人名与短词；标记单句建议直接划线。", trimmed.length.toLong()),
+                            style = YY.font(10.5f),
+                            color = YY.c.t2,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
+
+                    if (appendable.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                t("补充到已有规则"),
+                                style = YY.font(11f, FontWeight.Medium),
+                                color = YY.c.t3,
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
+                            YYGroup {
+                                for (r in appendable) {
+                                    val already = trimmed in r.keywordTerms()
+                                    row {
+                                        Row(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clickable { toggleRuleMembership(r) }
+                                                .padding(vertical = YY.s(9)),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            ColorRuleBadge(r, darkSystem)
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    r.displayTitle(),
+                                                    style = YY.font(12f, FontWeight.SemiBold),
+                                                    color = YY.c.t1,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        r.patternSummary(),
+                                                        style = YY.font(10.5f),
+                                                        color = YY.c.t2,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    if (r.style != ColorRuleStyle.TEXT) YYTag(r.style.title())
+                                                    if (r.book == null) YYTag(t("全部书"))
+                                                }
+                                            }
+                                            YYButton(
+                                                if (already) t("已加入") else t("＋ 加入"),
+                                                if (already) ButtonKind.Plain else ButtonKind.Raised,
+                                                ButtonSize.Small,
+                                            ) { toggleRuleMembership(r) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            t("新建着色规则"),
+                            style = YY.font(11f, FontWeight.Medium),
+                            color = YY.c.t3,
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
+                        YYGroup {
+                            row {
+                                Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(t("文字颜色"), style = YY.font(11.5f, FontWeight.Medium), color = YY.c.t1)
+                                        Spacer(Modifier.weight(1f))
+                                        Text(swatchLabel(colorSpec, palette), style = YY.font(10.5f, FontWeight.Medium), color = YY.c.t2)
+                                    }
+                                    ColorSwatchStrip(selectedSpec = colorSpec, allowAuto = false, dark = previewDark) { picked ->
+                                        if (picked != null) colorSpec = picked
+                                    }
+                                }
+                            }
+                            row {
+                                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(t("强调样式"), style = YY.font(11.5f), color = YY.c.t1, modifier = Modifier.weight(1f))
+                                    YYSegments(
+                                        listOf(
+                                            ColorRuleStyle.TEXT to t("纯变色"),
+                                            ColorRuleStyle.TINT to t("淡底色"),
+                                            ColorRuleStyle.UNDERLINE to t("细下划线"),
+                                        ),
+                                        style,
+                                        { style = it },
+                                        small = true,
+                                    )
+                                }
+                            }
+                            row {
+                                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(t("用于"), style = YY.font(11.5f), color = YY.c.t1, modifier = Modifier.weight(1f))
+                                    YYSegments(
+                                        listOf(true to t("这本书"), false to t("全部书")),
+                                        forBook,
+                                        { forBook = it },
+                                        small = true,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = YY.c.line)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .padding(bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (multiParagraph) {
+                    Spacer(Modifier.weight(1f))
+                    YYButton(t("好了"), ButtonKind.Main, ButtonSize.Regular, onClick = dismiss)
+                } else {
+                    YYButton(t("更多设置"), ButtonKind.Plain, ButtonSize.Small) {
+                        onOpenFullEditor(draftRule)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    YYButton(t("新建并着色"), ButtonKind.Main, ButtonSize.Regular, enabled = trimmed.isNotEmpty()) {
+                        val saved = runCatching { core.saveColorRule(draftRule) }.getOrNull() ?: return@YYButton
+                        onChanged()
+                        dismiss()
+                        val scopeLabel = if (forBook) t("仅用于这本书") else t("用于全部书")
+                        onToast(app.yuyue.library.Library.Toast(
+                            app.yuyue.library.Library.Toast.Icon.Highlight,
+                            t("已给“%@”全书着色", displayWord),
+                            "${swatchLabel(saved.color, palette)} · $scopeLabel",
+                        ) {
+                            runCatching { core.deleteColorRule(saved.id) }
+                            onChanged()
+                        })
+                    }
+                }
             }
         }
     }

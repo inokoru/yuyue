@@ -34,6 +34,102 @@ public static class ColorRulesDialog
         ("『", "』", "『 』"),
     ];
 
+    internal static readonly (string Insert, string Label, int CursorOffset)[] QuickRegexSymbols =
+    [
+        ("|", "或", 0),
+        ("()", "捕获组", -1),
+        ("[]", "字符集", -1),
+        (".*?", "任意字", 0),
+        ("\\d+", "数字", 0),
+        ("^", "段首", 0),
+        ("$", "段尾", 0),
+    ];
+
+    internal static List<string> ParseKeywordTerms(string? raw)
+    {
+        var outList = new List<string>();
+        if (string.IsNullOrEmpty(raw)) return outList;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var line in raw.Split('\n'))
+        {
+            var term = line.Trim();
+            if (term.Length > 0 && seen.Add(term))
+                outList.Add(term);
+        }
+        return outList;
+    }
+
+    internal static List<string> SplitPastedKeywordTerms(string? raw)
+    {
+        var outList = new List<string>();
+        if (string.IsNullOrEmpty(raw)) return outList;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var piece in raw.Split(['\n', '|', '、', '，']))
+        {
+            var term = piece.Trim();
+            if (term.Length > 0 && seen.Add(term))
+                outList.Add(term);
+        }
+        return outList;
+    }
+
+    internal static (string Text, int Caret) ApplyRegexSymbol(string current, int selStart, int selLength, string insert, int cursorOffset)
+    {
+        current ??= "";
+        int start = Math.Clamp(selStart, 0, current.Length);
+        int end = Math.Clamp(start + Math.Max(0, selLength), start, current.Length);
+        string next = current[..start] + insert + current[end..];
+        int caret = Math.Clamp(start + insert.Length + cursorOffset, 0, next.Length);
+        return (next, caret);
+    }
+
+    private sealed class ChipWrapPanel : Panel
+    {
+        public double HorizontalSpacing { get; set; } = 6;
+        public double VerticalSpacing { get; set; } = 6;
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            double maxW = double.IsInfinity(availableSize.Width) || availableSize.Width <= 0 ? 440 : availableSize.Width;
+            double x = 0, y = 0, rowH = 0, usedW = 0;
+            foreach (var child in Children)
+            {
+                child.Measure(new Size(maxW, double.PositiveInfinity));
+                var sz = child.DesiredSize;
+                if (x > 0 && x + sz.Width > maxW)
+                {
+                    x = 0;
+                    y += rowH + VerticalSpacing;
+                    rowH = 0;
+                }
+                usedW = Math.Max(usedW, x + sz.Width);
+                x += sz.Width + HorizontalSpacing;
+                rowH = Math.Max(rowH, sz.Height);
+            }
+            return new Size(Math.Min(maxW, usedW), y + rowH);
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            double maxW = finalSize.Width > 0 ? finalSize.Width : 440;
+            double x = 0, y = 0, rowH = 0;
+            foreach (var child in Children)
+            {
+                var sz = child.DesiredSize;
+                if (x > 0 && x + sz.Width > maxW)
+                {
+                    x = 0;
+                    y += rowH + VerticalSpacing;
+                    rowH = 0;
+                }
+                child.Arrange(new Rect(x, y, Math.Min(sz.Width, maxW), sz.Height));
+                x += sz.Width + HorizontalSpacing;
+                rowH = Math.Max(rowH, sz.Height);
+            }
+            return new Size(maxW, y + rowH);
+        }
+    }
+
     private static readonly Color AutoLightInk = Color.FromArgb(255, 31, 92, 196);
     private static readonly Color AutoDarkInk = Color.FromArgb(255, 123, 182, 250);
 
@@ -161,12 +257,25 @@ public static class ColorRulesDialog
         }
     }
 
+    private static string KeywordPatternSummary(string pattern, int maxShown = 3)
+    {
+        var terms = ParseKeywordTerms(pattern);
+        if (terms.Count == 0) return "";
+        if (terms.Count <= maxShown) return string.Join("、", terms);
+        return $"{string.Join("、", terms.Take(maxShown))} +{terms.Count - maxShown}";
+    }
+
     private static string DefaultRuleName(ColorRule rule) => rule.Kind switch
     {
         ColorRuleKind.Pair => !string.IsNullOrEmpty(rule.Pattern) && !string.IsNullOrEmpty(rule.Close)
             ? $"{rule.Pattern}…{rule.Close}"
             : L10n.T("符号着色"),
-        ColorRuleKind.Keyword => !string.IsNullOrEmpty(rule.Pattern) ? rule.Pattern : L10n.T("词句着色"),
+        ColorRuleKind.Keyword => ParseKeywordTerms(rule.Pattern) switch
+        {
+            { Count: 0 } => L10n.T("词句着色"),
+            { Count: <= 2 } ts => string.Join("、", ts),
+            var ts => $"{ts[0]}、{ts[1]} {L10n.T("等")} {ts.Count} {L10n.T("词")}",
+        },
         ColorRuleKind.Regex => !string.IsNullOrEmpty(rule.Pattern) ? rule.Pattern : L10n.T("正则着色"),
         _ => L10n.T("着色规则"),
     };
@@ -176,9 +285,9 @@ public static class ColorRulesDialog
         ColorRuleKind.Pair => rule.IncludeDelimiters
             ? $"{rule.Pattern}{L10n.T("字")}{rule.Close}"
             : $"{rule.Pattern}{L10n.T("色")}{rule.Close}",
-        ColorRuleKind.Keyword => string.IsNullOrWhiteSpace(rule.Pattern)
-            ? L10n.T("词句")
-            : (rule.Pattern.Length > 5 ? rule.Pattern[..5] + "…" : rule.Pattern),
+        ColorRuleKind.Keyword => ParseKeywordTerms(rule.Pattern).FirstOrDefault() is { Length: > 0 } first
+            ? (first.Length > 4 ? first[..4] + "…" : first)
+            : L10n.T("词句"),
         ColorRuleKind.Regex => ".*",
         _ => L10n.T("文"),
     };
@@ -880,7 +989,8 @@ public static class ColorRulesDialog
         LibraryService library,
         string? bookId,
         string? bookTitle,
-        Action? onChanged = null)
+        Action? onChanged = null,
+        ColorRule? initialDraft = null)
     {
         bool anyChanged = false;
         void NotifyChanged()
@@ -890,10 +1000,10 @@ public static class ColorRulesDialog
         }
 
         bool hasBook = !string.IsNullOrWhiteSpace(bookId);
-        bool scopeBook = hasBook;
+        bool scopeBook = initialDraft is not null && hasBook ? initialDraft.Book is not null : hasBook;
         bool showsCommon = false;
-        ColorRule? activeDraft = null;
-        string? selectedRuleId = null;
+        ColorRule? activeDraft = initialDraft;
+        string? selectedRuleId = initialDraft is not null && !string.IsNullOrEmpty(initialDraft.Id) ? initialDraft.Id : null;
         List<ColorRule> removedRules = [];
         Guid removedToken = Guid.Empty;
         CancellationTokenSource? previewCts = null;
@@ -1151,7 +1261,7 @@ public static class ColorRulesDialog
                     string desc = rule.Kind switch
                     {
                         ColorRuleKind.Pair => $"{rule.Pattern}…{rule.Close} · {(rule.IncludeDelimiters ? L10n.T("含符号") : L10n.T("仅内部文字"))}",
-                        ColorRuleKind.Keyword => $"{L10n.T("词句")} · {rule.Pattern}",
+                        ColorRuleKind.Keyword => $"{L10n.T("词句")} · {KeywordPatternSummary(rule.Pattern)}",
                         ColorRuleKind.Regex => $"{L10n.T("正则")} · {rule.Pattern}",
                         _ => rule.Pattern,
                     };
@@ -1408,8 +1518,19 @@ public static class ColorRulesDialog
             previewCts?.Cancel();
             bool isNew = string.IsNullOrEmpty(initial.Id);
             var draft = initial;
+            string pendingKeywordInput = "";
             bool previewDark = dark;
             ColorRulePreview? lastPreview = null;
+
+            ColorRule EffectiveDraft()
+            {
+                if (draft.Kind != ColorRuleKind.Keyword) return draft;
+                var extra = pendingKeywordInput.Trim();
+                if (extra.Length == 0) return draft;
+                var merged = ParseKeywordTerms(draft.Pattern);
+                if (!merged.Contains(extra, StringComparer.Ordinal)) merged.Add(extra);
+                return draft with { Pattern = string.Join("\n", merged) };
+            }
 
             var currentRules = ActiveRules(out _, out _);
             int curIdx = isNew ? -1 : Array.FindIndex(currentRules, r => r.Id == initial.Id);
@@ -1450,10 +1571,14 @@ public static class ColorRulesDialog
 
             void UpdateSaveEnabled()
             {
-                bool valid = !string.IsNullOrEmpty(draft.Pattern)
-                    && (draft.Kind != ColorRuleKind.Pair || !string.IsNullOrEmpty(draft.Close))
-                    && string.IsNullOrEmpty(lastPreview?.Error);
-                saveBtn.IsEnabled = valid;
+                var eff = EffectiveDraft();
+                bool valid = eff.Kind switch
+                {
+                    ColorRuleKind.Pair => !string.IsNullOrEmpty(eff.Pattern) && !string.IsNullOrEmpty(eff.Close),
+                    ColorRuleKind.Keyword => ParseKeywordTerms(eff.Pattern).Count > 0,
+                    _ => !string.IsNullOrEmpty(eff.Pattern),
+                };
+                saveBtn.IsEnabled = valid && string.IsNullOrEmpty(lastPreview?.Error);
             }
 
             void MarkDraftDirty()
@@ -1465,8 +1590,11 @@ public static class ColorRulesDialog
 
             void PerformSave()
             {
-                if (string.IsNullOrEmpty(draft.Pattern)) return;
-                if (draft.Kind == ColorRuleKind.Pair && string.IsNullOrEmpty(draft.Close)) return;
+                draft = EffectiveDraft();
+                pendingKeywordInput = "";
+                if (draft.Kind == ColorRuleKind.Pair && (string.IsNullOrEmpty(draft.Pattern) || string.IsNullOrEmpty(draft.Close))) return;
+                if (draft.Kind == ColorRuleKind.Keyword && ParseKeywordTerms(draft.Pattern).Count == 0) return;
+                if (draft.Kind == ColorRuleKind.Regex && string.IsNullOrEmpty(draft.Pattern)) return;
                 try
                 {
                     var toSave = draft with
@@ -1727,7 +1855,7 @@ public static class ColorRulesDialog
                 previewCts?.Cancel();
                 previewCts = new CancellationTokenSource();
                 var token = previewCts.Token;
-                var snap = draft;
+                var snap = EffectiveDraft();
                 _ = Task.Run(async () =>
                 {
                     if (!immediate)
@@ -1853,14 +1981,150 @@ public static class ColorRulesDialog
                 }
                 else if (draft.Kind == ColorRuleKind.Keyword)
                 {
+                    var terms = ParseKeywordTerms(draft.Pattern);
+                    var inputRow = new Grid { ColumnSpacing = 6 };
+                    inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
                     var kwBox = new TextBox
                     {
                         Header = L10n.T("要着色的词句"),
-                        Text = draft.Pattern,
-                        PlaceholderText = L10n.T("输入人名、地名或特定短语"),
+                        Text = pendingKeywordInput,
+                        PlaceholderText = terms.Count == 0
+                            ? L10n.T("输入人名或词句后按回车，支持添加多个")
+                            : L10n.T("继续添加同色词句，按回车确认"),
                     };
-                    kwBox.TextChanged += (_, _) => { draft = draft with { Pattern = kwBox.Text }; MarkDraftDirty(); SchedulePreview(); };
-                    matchHost.Children.Add(kwBox);
+
+                    void CommitKeywordText(string? overrideText = null)
+                    {
+                        string src = overrideText ?? kwBox.Text;
+                        bool hasDelims = src.IndexOfAny(['\n', '|', '、', '，']) >= 0;
+                        var incoming = hasDelims ? SplitPastedKeywordTerms(src) : ParseKeywordTerms(src);
+                        pendingKeywordInput = "";
+                        if (incoming.Count == 0)
+                        {
+                            kwBox.Text = "";
+                            return;
+                        }
+                        var merged = ParseKeywordTerms(draft.Pattern);
+                        foreach (var item in incoming)
+                        {
+                            if (!merged.Contains(item, StringComparer.Ordinal))
+                                merged.Add(item);
+                        }
+                        draft = draft with { Pattern = string.Join("\n", merged) };
+                        MarkDraftDirty();
+                        RenderKindAndMatch();
+                        SchedulePreview(immediate: true);
+                    }
+
+                    var addTermBtn = YYChrome.MakeDialogButton(
+                        L10n.T("＋ 添加"),
+                        () => CommitKeywordText(),
+                        dark,
+                        library.Prefs.Tint,
+                        kind: "secondary",
+                        height: 32,
+                        horizontalPadding: 10);
+                    addTermBtn.VerticalAlignment = VerticalAlignment.Bottom;
+                    addTermBtn.Visibility = string.IsNullOrWhiteSpace(pendingKeywordInput) ? Visibility.Collapsed : Visibility.Visible;
+
+                    kwBox.TextChanged += (_, _) =>
+                    {
+                        if (kwBox.Text.IndexOfAny(['\n', '|', '、', '，']) >= 0)
+                        {
+                            CommitKeywordText(kwBox.Text);
+                            return;
+                        }
+                        pendingKeywordInput = kwBox.Text;
+                        addTermBtn.Visibility = string.IsNullOrWhiteSpace(pendingKeywordInput) ? Visibility.Collapsed : Visibility.Visible;
+                        MarkDraftDirty();
+                        SchedulePreview();
+                    };
+                    kwBox.KeyDown += (_, ke) =>
+                    {
+                        if (ke.Key == VirtualKey.Enter)
+                        {
+                            ke.Handled = true;
+                            CommitKeywordText();
+                        }
+                    };
+
+                    Grid.SetColumn(kwBox, 0);
+                    Grid.SetColumn(addTermBtn, 1);
+                    inputRow.Children.Add(kwBox);
+                    inputRow.Children.Add(addTermBtn);
+                    matchHost.Children.Add(inputRow);
+
+                    if (terms.Count > 0)
+                    {
+                        Color col = ResolvePreviewInk(draft.Color, draft.DarkColor, dark, tint.Accent);
+                        Color chipPaper = dark ? YYPapers.Kaminight.Bg : YYPapers.Kami.Bg;
+                        Color chipBg = draft.Style == ColorRuleStyle.Tint
+                            ? WithAlpha(col, (byte)(dark ? 52 : 34))
+                            : chipPaper;
+                        var wrap = new ChipWrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6 };
+                        foreach (var term in terms)
+                        {
+                            string tCap = term;
+                            var lbl = L10n.Skip(new TextBlock
+                            {
+                                Text = tCap,
+                                FontFamily = serif,
+                                FontSize = 11.5,
+                                FontWeight = FontWeights.SemiBold,
+                                Foreground = ThemeHelper.Brush(col),
+                                VerticalAlignment = VerticalAlignment.Center,
+                            });
+                            if (draft.Style == ColorRuleStyle.Underline)
+                                lbl.TextDecorations = TextDecorations.Underline;
+
+                            var rmBtn = new Button
+                            {
+                                Width = 16,
+                                Height = 16,
+                                MinWidth = 16,
+                                MinHeight = 16,
+                                Padding = new Thickness(0),
+                                CornerRadius = new CornerRadius(8),
+                                Background = new SolidColorBrush(Colors.Transparent),
+                                BorderThickness = new Thickness(0),
+                                UseSystemFocusVisuals = false,
+                                Content = YYIcons.Make("xmark", 8, ThemeHelper.Brush(WithAlpha(col, 175))),
+                            };
+                            rmBtn.Click += (_, _) =>
+                            {
+                                var rest = ParseKeywordTerms(draft.Pattern).Where(x => x != tCap).ToList();
+                                draft = draft with { Pattern = string.Join("\n", rest) };
+                                MarkDraftDirty();
+                                RenderKindAndMatch();
+                                SchedulePreview(immediate: true);
+                            };
+
+                            var pill = new Border
+                            {
+                                CornerRadius = new CornerRadius(12),
+                                Background = ThemeHelper.Brush(chipBg),
+                                BorderBrush = ThemeHelper.Brush(WithAlpha(col, (byte)(dark ? 90 : 70))),
+                                BorderThickness = new Thickness(1),
+                                Padding = new Thickness(9, 3, 5, 3),
+                                Child = new StackPanel
+                                {
+                                    Orientation = Orientation.Horizontal,
+                                    Spacing = 4,
+                                    Children = { lbl, rmBtn },
+                                },
+                            };
+                            wrap.Children.Add(pill);
+                        }
+                        matchHost.Children.Add(wrap);
+                        matchHost.Children.Add(new TextBlock
+                        {
+                            Text = $"{L10n.T("已添")} {terms.Count} {L10n.T("个词 · 共享同一配色，空格可直接用于英文短语")}",
+                            FontSize = 10.5,
+                            Foreground = ThemeHelper.Brush(p.T3),
+                        });
+                    }
                 }
                 else
                 {
@@ -1868,11 +2132,67 @@ public static class ColorRulesDialog
                     {
                         Header = L10n.T("正则表达式"),
                         Text = draft.Pattern,
-                        PlaceholderText = "“([^”]+)”",
+                        PlaceholderText = L10n.T("例如：第[一二三四五六七八九十百]+回 或 “([^”]*)”"),
                         FontFamily = new FontFamily(YYFontFamily.Mono.WindowsFamily()),
                     };
                     rxBox.TextChanged += (_, _) => { draft = draft with { Pattern = rxBox.Text }; MarkDraftDirty(); SchedulePreview(); };
                     matchHost.Children.Add(rxBox);
+
+                    var symRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+                    foreach (var (ins, lbl, offset) in QuickRegexSymbols)
+                    {
+                        string insCap = ins;
+                        int offCap = offset;
+                        var symBtn = new Button
+                        {
+                            Height = 26,
+                            MinHeight = 26,
+                            Padding = new Thickness(9, 0, 9, 0),
+                            CornerRadius = new CornerRadius(13),
+                            Background = ThemeHelper.Brush(p.Inset),
+                            BorderBrush = ThemeHelper.Brush(p.Line),
+                            BorderThickness = new Thickness(0.5),
+                            UseSystemFocusVisuals = false,
+                            Content = new StackPanel
+                            {
+                                Orientation = Orientation.Horizontal,
+                                Spacing = 4,
+                                Children =
+                                {
+                                    L10n.Skip(new TextBlock
+                                    {
+                                        Text = insCap,
+                                        FontFamily = new FontFamily(YYFontFamily.Mono.WindowsFamily()),
+                                        FontSize = 11.5,
+                                        FontWeight = FontWeights.SemiBold,
+                                        Foreground = ThemeHelper.Brush(p.T1),
+                                        VerticalAlignment = VerticalAlignment.Center,
+                                    }),
+                                    new TextBlock
+                                    {
+                                        Text = L10n.T(lbl),
+                                        FontSize = 10,
+                                        Foreground = ThemeHelper.Brush(p.T3),
+                                        VerticalAlignment = VerticalAlignment.Center,
+                                    },
+                                },
+                            },
+                        };
+                        symBtn.Click += (_, _) =>
+                        {
+                            var (nextText, caret) = ApplyRegexSymbol(rxBox.Text, rxBox.SelectionStart, rxBox.SelectionLength, insCap, offCap);
+                            rxBox.Text = nextText;
+                            rxBox.Focus(FocusState.Programmatic);
+                            rxBox.Select(caret, 0);
+                        };
+                        symRow.Children.Add(symBtn);
+                    }
+                    matchHost.Children.Add(new ScrollViewer
+                    {
+                        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                        Content = symRow,
+                    });
 
                     var capRow = new Grid();
                     capRow.Children.Add(new TextBlock
@@ -1917,6 +2237,7 @@ public static class ColorRulesDialog
                     draft = draft with { Color = picked, DarkColor = null };
                     MarkDraftDirty();
                     RenderAppearance();
+                    if (draft.Kind == ColorRuleKind.Keyword) RenderKindAndMatch();
                     RenderPreview();
                 }, singleRow: true));
 
@@ -1981,6 +2302,7 @@ public static class ColorRulesDialog
                         draft = draft with { Style = stCap };
                         MarkDraftDirty();
                         RenderAppearance();
+                        if (draft.Kind == ColorRuleKind.Keyword) RenderKindAndMatch();
                         RenderPreview();
                     };
                     Grid.SetColumn(stBtn, i);
@@ -2028,7 +2350,8 @@ public static class ColorRulesDialog
                 RenderRightEditor(activeDraft);
         }
 
-        SyncSelection(reset: true);
+        if (initialDraft is null)
+            SyncSelection(reset: true);
         RenderStudio();
 
         dlgRef = YYChrome.CreateFluentDialog(xamlRoot, dark, RulesStudioChrome.StudioWidth, shell, maxHeight: RulesStudioChrome.StudioHeight + 24, tint: library.Prefs.Tint);
@@ -2044,5 +2367,463 @@ public static class ColorRulesDialog
         await dlgRef.ShowSafeAsync(library.Prefs.Tint);
         previewCts?.Cancel();
         return anyChanged;
+    }
+
+    // =========================================================================
+    // 4. Selection Quick-Color Dialog (Triggered from Reader SelectionCard 「着色」)
+    // =========================================================================
+
+    public static async Task ShowQuickColorSelectionDialogAsync(
+        XamlRoot xamlRoot,
+        LibraryService library,
+        string bookId,
+        string bookTitle,
+        string rawText,
+        Action onChanged,
+        Action<string, Action?> showFeedback,
+        Func<ColorRule, Task> onOpenFullEditor)
+    {
+        string trimmed = (rawText ?? "").Trim();
+        bool multiParagraph = trimmed.Contains('\n') || trimmed.Contains('\r');
+        string displayWord = trimmed.Length > 14 ? trimmed[..14] + "…" : trimmed;
+
+        bool dark = xamlRoot.Content is FrameworkElement fe && ThemeHelper.IsDark(fe.ActualTheme);
+        var p = ThemeHelper.Palette(dark);
+        var tint = ThemeHelper.TintColors(library.Prefs.Tint, dark);
+        var serif = new FontFamily(YYFontFamily.Serif.WindowsFamily());
+
+        ColorSwatch[] palette;
+        try { palette = YuyueCoreMethods.ColorPalette(); } catch { palette = []; }
+        ColorRule[] mine;
+        try { mine = library.Core.ColorRules(bookId); } catch { mine = []; }
+        ColorRule[] shared;
+        try { shared = library.Core.ColorRules(null); } catch { shared = []; }
+        var appendable = mine.Concat(shared).Where(r => r.Kind == ColorRuleKind.Keyword).ToArray();
+
+        var usedColors = new HashSet<string>(mine.Select(r => r.Color), StringComparer.OrdinalIgnoreCase);
+        string colorSpec = palette.FirstOrDefault(sw => !usedColors.Contains(sw.Id))?.Id
+            ?? (palette.Length > 3 ? palette[3].Id : "indigo");
+        ColorRuleStyle style = ColorRuleStyle.Text;
+        bool forBook = true;
+        bool previewDark = dark;
+        ColorRulePreview? preview = null;
+        ColorRule? openFullDraft = null;
+        ContentDialog? dlgRef = null;
+
+        ColorRule BuildDraft() => new(
+            Id: "",
+            Book: forBook ? bookId : null,
+            Name: "",
+            Kind: ColorRuleKind.Keyword,
+            Pattern: trimmed,
+            Close: "",
+            IncludeDelimiters: true,
+            Color: colorSpec,
+            DarkColor: null,
+            Style: style,
+            Enabled: true,
+            Order: 0);
+
+        if (!multiParagraph && trimmed.Length > 0)
+        {
+            try { preview = library.Core.PreviewColorRule(bookId, BuildDraft()); } catch { }
+        }
+
+        Border MakeBadge(ColorRule rule)
+        {
+            Color col = ResolvePreviewInk(rule.Color, rule.DarkColor, dark, tint.Accent);
+            Color badgeBg = rule.Style == ColorRuleStyle.Tint
+                ? WithAlpha(col, (byte)(dark ? 52 : 34))
+                : (dark ? YYPapers.Kaminight.Bg : YYPapers.Kami.Bg);
+            var tb = L10n.Skip(new TextBlock
+            {
+                Text = RuleSampleBadgeText(rule),
+                FontFamily = serif,
+                FontSize = 11.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = ThemeHelper.Brush(col),
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            });
+            if (rule.Style == ColorRuleStyle.Underline) tb.TextDecorations = TextDecorations.Underline;
+            return new Border
+            {
+                MinWidth = 42,
+                Height = 26,
+                Padding = new Thickness(6, 0, 6, 0),
+                CornerRadius = new CornerRadius(6),
+                Background = ThemeHelper.Brush(badgeBg),
+                BorderBrush = ThemeHelper.Brush(WithAlpha(col, (byte)(dark ? 90 : 75))),
+                BorderThickness = new Thickness(1),
+                Child = tb,
+            };
+        }
+
+        var root = new StackPanel { Spacing = 12 };
+        var header = new Grid { ColumnSpacing = 8 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new TextBlock { Text = L10n.T("着色规则"), FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) },
+                L10n.Skip(new TextBlock { Text = $"“{displayWord}”", FontSize = 12.5, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis }),
+            },
+        });
+        var closeBtn = new Button
+        {
+            Width = 28,
+            Height = 28,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(14),
+            Background = ThemeHelper.Brush(p.Inset),
+            BorderThickness = new Thickness(0),
+            Content = YYIcons.Make("xmark", 10, ThemeHelper.Brush(p.T2)),
+        };
+        closeBtn.Click += (_, _) => dlgRef?.Hide();
+        Grid.SetColumn(closeBtn, 1);
+        header.Children.Add(closeBtn);
+        root.Children.Add(header);
+
+        if (multiParagraph)
+        {
+            root.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Background = ThemeHelper.Brush(p.Card),
+                BorderBrush = ThemeHelper.Brush(p.Line),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 10, 12, 10),
+                Child = new TextBlock
+                {
+                    Text = L10n.T("着色规则按段落匹配正文，当前选中的内容跨了多个段落，请重新选中同一段内的词句。"),
+                    FontSize = 12,
+                    Foreground = ThemeHelper.Brush(p.Warn),
+                    TextWrapping = TextWrapping.Wrap,
+                },
+            });
+            var okBtn = YYChrome.MakeDialogButton(L10n.T("好了"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, kind: "primary", height: 32, horizontalPadding: 18);
+            okBtn.HorizontalAlignment = HorizontalAlignment.Right;
+            root.Children.Add(okBtn);
+        }
+        else
+        {
+            var previewHost = new Border();
+            var creatorHost = new StackPanel { Spacing = 10 };
+
+            void RenderPreview()
+            {
+                Color paperBg = previewDark ? YYPapers.Kaminight.Bg : YYPapers.Kami.Bg;
+                Color paperInk = previewDark ? YYPapers.Kaminight.Ink : YYPapers.Kami.Ink;
+                Color paperLine = previewDark ? WithAlpha(Colors.White, 28) : WithAlpha(Colors.Black, 22);
+                Color hlInk = ResolvePreviewInk(colorSpec, null, previewDark, tint.Accent);
+                Color hlBg = WithAlpha(hlInk, (byte)(previewDark ? 52 : 34));
+
+                var st = new StackPanel { Spacing = 8 };
+                var top = new Grid { ColumnSpacing = 8 };
+                top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                string countText = preview is { Count: > 0 } pv
+                    ? (pv.More ? $"{L10n.T("本书命中")} {pv.Count}+ {L10n.T("处")}" : $"{L10n.T("本书命中")} {pv.Count} {L10n.T("处")}")
+                    : L10n.T("实时预览");
+                top.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = countText,
+                    FontSize = 11,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = ThemeHelper.Brush(WithAlpha(paperInk, 175)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                }));
+                var togglePaperBtn = new Button
+                {
+                    Height = 22,
+                    MinHeight = 22,
+                    Padding = new Thickness(8, 0, 8, 0),
+                    CornerRadius = new CornerRadius(11),
+                    Background = ThemeHelper.Brush(WithAlpha(paperInk, 22)),
+                    BorderThickness = new Thickness(0),
+                    Content = new TextBlock
+                    {
+                        Text = L10n.T(previewDark ? "夜间纸" : "日间纸"),
+                        FontSize = 10,
+                        Foreground = ThemeHelper.Brush(WithAlpha(paperInk, 200)),
+                    },
+                };
+                togglePaperBtn.Click += (_, _) => { previewDark = !previewDark; RenderPreview(); RenderCreator(); };
+                Grid.SetColumn(togglePaperBtn, 1);
+                top.Children.Add(togglePaperBtn);
+                st.Children.Add(top);
+
+                var rtb = new RichTextBlock
+                {
+                    FontFamily = serif,
+                    FontSize = 14,
+                    LineHeight = 23,
+                    Foreground = ThemeHelper.Brush(paperInk),
+                    IsTextSelectionEnabled = false,
+                };
+                var para = new Paragraph();
+                string lead = preview?.First?.Lead ?? L10n.T("文中出现的");
+                string matched = preview?.First?.Matched ?? trimmed;
+                string tail = preview?.First?.Tail ?? L10n.T("都会按此颜色显示。");
+                if (!string.IsNullOrEmpty(lead)) para.Inlines.Add(new Run { Text = lead });
+                if (style == ColorRuleStyle.Tint)
+                {
+                    para.Inlines.Add(new InlineUIContainer
+                    {
+                        Child = new Border
+                        {
+                            CornerRadius = new CornerRadius(4),
+                            Background = ThemeHelper.Brush(hlBg),
+                            Padding = new Thickness(4, 0, 4, 1),
+                            Child = L10n.Skip(new TextBlock { Text = matched, FontFamily = serif, FontSize = 14, Foreground = ThemeHelper.Brush(hlInk) }),
+                        },
+                    });
+                }
+                else
+                {
+                    var run = new Run { Text = matched, Foreground = ThemeHelper.Brush(hlInk) };
+                    if (style == ColorRuleStyle.Underline) run.TextDecorations = TextDecorations.Underline;
+                    para.Inlines.Add(run);
+                }
+                if (!string.IsNullOrEmpty(tail)) para.Inlines.Add(new Run { Text = tail });
+                rtb.Blocks.Add(para);
+                st.Children.Add(L10n.Skip(rtb));
+
+                previewHost.Child = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Background = ThemeHelper.Brush(paperBg),
+                    BorderBrush = ThemeHelper.Brush(paperLine),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(14, 10, 14, 12),
+                    Child = st,
+                };
+            }
+
+            void RenderCreator()
+            {
+                creatorHost.Children.Clear();
+                creatorHost.Children.Add(BuildColorSwatchStrip(palette, colorSpec, allowAuto: false, previewDark, library.Prefs.Tint, picked =>
+                {
+                    if (string.IsNullOrWhiteSpace(picked)) return;
+                    colorSpec = picked;
+                    RenderCreator();
+                    RenderPreview();
+                }, singleRow: true));
+                creatorHost.Children.Add(YYChrome.MakeSegmentedBar(
+                    [("text", "纯变色"), ("tint", "淡底色"), ("underline", "细下划线")],
+                    style switch { ColorRuleStyle.Tint => "tint", ColorRuleStyle.Underline => "underline", _ => "text" },
+                    v =>
+                    {
+                        style = v switch { "tint" => ColorRuleStyle.Tint, "underline" => ColorRuleStyle.Underline, _ => ColorRuleStyle.Text };
+                        RenderPreview();
+                    },
+                    dark,
+                    fontSize: 11.5,
+                    height: 28,
+                    stretch: true));
+                creatorHost.Children.Add(YYChrome.MakeSegmentedBar(
+                    [("book", "仅用于这本书"), ("all", "用于全部书")],
+                    forBook ? "book" : "all",
+                    v => { forBook = v == "book"; },
+                    dark,
+                    fontSize: 11.5,
+                    height: 28,
+                    stretch: true));
+            }
+
+            RenderPreview();
+            RenderCreator();
+
+            var bodyStack = new StackPanel { Spacing = 10 };
+            bodyStack.Children.Add(previewHost);
+
+            if (trimmed.Length > 30)
+            {
+                bodyStack.Children.Add(new TextBlock
+                {
+                    Text = $"{L10n.T("选中内容较长")}（{trimmed.Length}），{L10n.T("着色规则更适合人名与短词；标记单句建议直接划线。")}",
+                    FontSize = 11,
+                    Foreground = ThemeHelper.Brush(p.T2),
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
+
+            if (appendable.Length > 0)
+            {
+                bodyStack.Children.Add(new TextBlock
+                {
+                    Text = L10n.T("补充到已有规则"),
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                });
+                var existGroup = new StackPanel { Spacing = 0 };
+                for (int i = 0; i < appendable.Length; i++)
+                {
+                    if (i > 0)
+                        existGroup.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line), Opacity = 0.6 });
+                    var rule = appendable[i];
+                    var terms = ParseKeywordTerms(rule.Pattern);
+                    bool already = terms.Contains(trimmed, StringComparer.Ordinal);
+                    var rowGrid = new Grid { ColumnSpacing = 10, Padding = new Thickness(10, 8, 10, 8) };
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    var badge = MakeBadge(rule);
+                    Grid.SetColumn(badge, 0);
+                    rowGrid.Children.Add(badge);
+                    var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+                    info.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = string.IsNullOrWhiteSpace(rule.Name) ? DefaultRuleName(rule) : rule.Name,
+                        FontSize = 12.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeHelper.Brush(p.T1),
+                        MaxLines = 1,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                    }));
+                    info.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = KeywordPatternSummary(rule.Pattern),
+                        FontSize = 10.5,
+                        Foreground = ThemeHelper.Brush(p.T2),
+                        MaxLines = 1,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                    }));
+                    Grid.SetColumn(info, 1);
+                    rowGrid.Children.Add(info);
+
+                    var actBtn = YYChrome.MakeDialogButton(
+                        L10n.T(already ? "已加入" : "＋ 加入"),
+                        () =>
+                        {
+                            var prev = rule;
+                            var curTerms = ParseKeywordTerms(rule.Pattern);
+                            if (already)
+                            {
+                                if (curTerms.Count <= 1)
+                                {
+                                    showFeedback(L10n.T("规则中仅剩这一个词，请在着色规则列表中删除整条规则"), null);
+                                    return;
+                                }
+                                var updated = rule with { Pattern = string.Join("\n", curTerms.Where(t => t != trimmed)) };
+                                try
+                                {
+                                    var saved = library.Core.SaveColorRule(updated);
+                                    onChanged();
+                                    dlgRef?.Hide();
+                                    showFeedback($"{L10n.T("已从")}“{(string.IsNullOrWhiteSpace(saved.Name) ? DefaultRuleName(saved) : saved.Name)}”{L10n.T("移出")}", () =>
+                                    {
+                                        try { library.Core.SaveColorRule(prev); onChanged(); } catch { }
+                                    });
+                                }
+                                catch { }
+                            }
+                            else
+                            {
+                                curTerms.Add(trimmed);
+                                var updated = rule with { Pattern = string.Join("\n", curTerms), Enabled = true };
+                                try
+                                {
+                                    var saved = library.Core.SaveColorRule(updated);
+                                    onChanged();
+                                    dlgRef?.Hide();
+                                    showFeedback($"{L10n.T("已加入")}“{(string.IsNullOrWhiteSpace(saved.Name) ? DefaultRuleName(saved) : saved.Name)}”", () =>
+                                    {
+                                        try { library.Core.SaveColorRule(prev); onChanged(); } catch { }
+                                    });
+                                }
+                                catch { }
+                            }
+                        },
+                        dark,
+                        library.Prefs.Tint,
+                        kind: already ? "secondary" : "warm",
+                        height: 28,
+                        horizontalPadding: 10);
+                    Grid.SetColumn(actBtn, 2);
+                    rowGrid.Children.Add(actBtn);
+                    existGroup.Children.Add(rowGrid);
+                }
+                bodyStack.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Background = ThemeHelper.Brush(p.Card),
+                    BorderBrush = ThemeHelper.Brush(p.Line),
+                    BorderThickness = new Thickness(1),
+                    Child = existGroup,
+                });
+            }
+
+            bodyStack.Children.Add(new TextBlock
+            {
+                Text = L10n.T("新建着色规则"),
+                FontSize = 11.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = ThemeHelper.Brush(p.T3),
+            });
+            bodyStack.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Background = ThemeHelper.Brush(p.Card),
+                BorderBrush = ThemeHelper.Brush(p.Line),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 10, 12, 10),
+                Child = creatorHost,
+            });
+
+            root.Children.Add(new ScrollViewer
+            {
+                MaxHeight = 420,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = bodyStack,
+            });
+
+            var footer = new Grid { ColumnSpacing = 8 };
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var moreBtn = YYChrome.MakeDialogButton(L10n.T("更多设置"), () =>
+            {
+                openFullDraft = BuildDraft();
+                dlgRef?.Hide();
+            }, dark, library.Prefs.Tint, kind: "secondary", height: 32, horizontalPadding: 12);
+            Grid.SetColumn(moreBtn, 0);
+            footer.Children.Add(moreBtn);
+
+            var createBtn = YYChrome.MakeDialogButton(L10n.T("新建并着色"), () =>
+            {
+                if (trimmed.Length == 0) return;
+                try
+                {
+                    var saved = library.Core.SaveColorRule(BuildDraft());
+                    onChanged();
+                    dlgRef?.Hide();
+                    showFeedback($"{L10n.T("已给")}“{displayWord}”{L10n.T("全书着色")}", () =>
+                    {
+                        try { library.Core.DeleteColorRule(saved.Id); onChanged(); } catch { }
+                    });
+                }
+                catch { }
+            }, dark, library.Prefs.Tint, kind: "primary", height: 32, horizontalPadding: 16);
+            Grid.SetColumn(createBtn, 2);
+            footer.Children.Add(createBtn);
+            root.Children.Add(footer);
+        }
+
+        dlgRef = YYChrome.CreateFluentDialog(xamlRoot, dark, 460, root, maxHeight: 590, tint: library.Prefs.Tint);
+        L10n.ApplyTree(root);
+        await dlgRef.ShowSafeAsync(library.Prefs.Tint);
+
+        if (openFullDraft is not null)
+        {
+            await onOpenFullEditor(openFullDraft);
+        }
     }
 }

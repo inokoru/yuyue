@@ -172,10 +172,36 @@ struct MacReaderView: View {
                 model.rulesShown = false
             }
         }
-        .sheet(isPresented: $model.colorRulesShown) {
-            ColorRulesView(core: model.core, bookID: model.bookID, bookTitle: model.detail?.summary.title ?? "", done: {
-                model.colorRulesShown = false
-            })
+        .sheet(item: $model.quickColorSelection, onDismiss: {
+            if model.pendingColorRuleDraft != nil {
+                model.colorRulesShown = true
+            }
+        }) { picked in
+            SelectionColorRuleSheet(
+                core: model.core,
+                bookID: model.bookID,
+                bookTitle: model.detail?.summary.title ?? "",
+                rawText: picked.text,
+                onApplied: { toast in model.show(toast) },
+                onOpenFullEditor: { draft in
+                    model.pendingColorRuleDraft = draft
+                    model.quickColorSelection = nil
+                },
+                done: { model.quickColorSelection = nil }
+            )
+        }
+        .sheet(isPresented: $model.colorRulesShown, onDismiss: {
+            model.pendingColorRuleDraft = nil
+        }) {
+            ColorRulesView(
+                core: model.core,
+                bookID: model.bookID,
+                bookTitle: model.detail?.summary.title ?? "",
+                initialDraft: model.pendingColorRuleDraft,
+                done: {
+                    model.colorRulesShown = false
+                }
+            )
         }
         .sheet(isPresented: $infoShown) {
             if let library = model.library, let book = library.books.first(where: { $0.id == model.bookID }) {
@@ -1156,7 +1182,16 @@ struct MacReaderView: View {
     @ViewBuilder private var cards: some View {
         if let selection = model.selection {
             GeometryReader { g in
-                SelectionCard(model: model, current: nil, thought: { startThought() }, translate: Translator.supportsSystemPresentation ? { translate(selection.text) } : nil, ask: { ask(selection.text) })
+                SelectionCard(
+                    model: model,
+                    current: nil,
+                    thought: { startThought() },
+                    translate: Translator.supportsSystemPresentation ? { translate(selection.text) } : nil,
+                    ask: { ask(selection.text) },
+                    colorRule: selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? nil
+                        : { model.openQuickColor(for: selection.text) }
+                )
                     .fixedSize()
                     .modifier(Above(rect: selection.rect, in: g.size, insets: cardInsets))
             }

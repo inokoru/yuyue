@@ -151,6 +151,19 @@ final class ReaderModel {
         playerTucked = false
         chromeShown = true
     }
+
+    /// Opens the in-sheet quick coloring flow for a freshly selected passage.
+    func openQuickColor(for rawText: String) {
+        dismissCards()
+        chromeShown = false
+        quickColorSelection = QuickColorSelection(text: rawText)
+    }
+
+    /// Opens the full 着色规则 sheet, optionally pre-opening the editor with `draft`.
+    func openColorRules(prefill draft: ColorRule? = nil) {
+        pendingColorRuleDraft = draft
+        colorRulesShown = true
+    }
     var tocShown = false
     /// Initial tab when opening TOC sheet: 0 = 目录, 1 = 书签, 2 = 笔记.
     var tocInitialTab = 0
@@ -159,6 +172,14 @@ final class ReaderModel {
     var rulesShown = false
     /// 着色规则, from 更多.
     var colorRulesShown = false
+    /// 选词快速着色（原生弹层内配色），传入当前划选词句。
+    struct QuickColorSelection: Identifiable, Equatable {
+        let id = UUID()
+        let text: String
+    }
+    var quickColorSelection: QuickColorSelection?
+    /// 从选词着色弹层点「更多设置」时，带草稿直达完整着色规则编辑页。
+    var pendingColorRuleDraft: ColorRule?
     /// 朗读高亮独立设置卡, from 更多.
     var readHighlightShown = false
     /// 替换规则 was opened from 排版, so its ‹ goes back there. From the menu it has no ‹.

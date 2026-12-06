@@ -196,6 +196,8 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     var infoShown by mutableStateOf(false)
     var rulesShown by mutableStateOf(false)
     var colorRulesShown by mutableStateOf(false)
+    var quickColorText by mutableStateOf<String?>(null)
+    var pendingColorRuleDraft by mutableStateOf<uniffi.yuyue_core.ColorRule?>(null)
     var txtShown by mutableStateOf(false)
     /** Why a TXT may have been decoded or split wrong, for the hint pill leading to 编码和目录. */
     var txtDoubt by mutableStateOf<String?>(null)

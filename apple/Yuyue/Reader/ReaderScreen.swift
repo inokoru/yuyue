@@ -488,6 +488,7 @@ private struct ReaderContent: View {
     private var tapHintBlocked: Bool {
         chromeBusy || model.listenOnly || model.selection != nil || model.openMark != nil
             || model.lookup != nil || model.sentenceTranslation != nil
+            || model.quickColorSelection != nil
             || thought != nil || translating != nil || sharing != nil
     }
 
@@ -523,10 +524,19 @@ private struct ReaderContent: View {
     @ViewBuilder private var cards: some View {
         if let selection = model.selection {
             GeometryReader { g in
-                SelectionCard(model: model, current: nil, thought: {
-                    if let mark = model.mark() { thought = mark }
-                }, translate: Translator.supportsSystemPresentation ? { translate(selection.text) } : nil, ask: { askCompanion(selection.text) },
-                share: { share(selection.text, note: nil, section: selection.section) })
+                SelectionCard(
+                    model: model,
+                    current: nil,
+                    thought: {
+                        if let mark = model.mark() { thought = mark }
+                    },
+                    translate: Translator.supportsSystemPresentation ? { translate(selection.text) } : nil,
+                    ask: { askCompanion(selection.text) },
+                    colorRule: selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? nil
+                        : { model.openQuickColor(for: selection.text) },
+                    share: { share(selection.text, note: nil, section: selection.section) }
+                )
                 .fixedSize()
                 .modifier(Above(rect: selection.rect, in: g.size, insets: cardInsets))
             }
