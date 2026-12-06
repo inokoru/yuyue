@@ -298,7 +298,7 @@ public sealed partial class ReaderPaneView
             Font.Serif => "var(--yy-serif)",
             Font.Kai => "var(--yy-kaiti)",
             Font.WenKai => "var(--yy-wenkai)",
-            _ => "var(--yy-p-font)",
+            Font.Publisher or _ => "var(--yy-p-font)",
         };
 
         if (!string.IsNullOrWhiteSpace(face))
@@ -349,6 +349,7 @@ public sealed partial class ReaderPaneView
             Font.Serif => "serif",
             Font.Kai => "kai",
             Font.WenKai => "wenkai",
+            Font.Publisher => "publisher",
             _ => null,
         };
     }

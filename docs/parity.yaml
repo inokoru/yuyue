@@ -145,7 +145,7 @@ features:
           - midscene:02-reading-and-typography.yaml
 
   - id: reading.typography
-    title: 纸张主题、字体字号行距、单双栏与我的纸
+    title: 纸张主题、字体字号行距（含精排原书字体）、单双栏与我的纸
     owner_layer: core+reader+native
     testing_ref: 一.6
     platforms:
@@ -155,6 +155,9 @@ features:
           - reader:settings.spec.ts
           - reader:visual.spec.ts
           - conformance:02-progress-and-settings
+          - rust:yuyue-core/src/document.rs::publisher_font_sets_attribute_without_forcing_reader_font_vars
+          - rust:yuyue-core/src/normalize.rs::preserves_safe_inline_font_family_and_legacy_font_face
+          - rust:yuyue-core/src/api.rs::serve_sniffs_embedded_fonts_and_publisher_font_mode_persists
           - rust:yuyue-core/tests/snapshots.rs::snapshot_section_document_html_contract_headers
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::paper appearance pairs day and night
           - midscene:02-reading-and-typography.yaml
@@ -163,12 +166,14 @@ features:
         tests:
           - reader:settings.spec.ts
           - conformance:02-progress-and-settings
+          - rust:yuyue-core/src/document.rs::publisher_font_sets_attribute_without_forcing_reader_font_vars
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::paper appearance rewrites initial section HTML
       android:
         status: done
         tests:
           - reader:settings.spec.ts
           - conformance:02-progress-and-settings
+          - rust:yuyue-core/src/document.rs::publisher_font_sets_attribute_without_forcing_reader_font_vars
           - android:app/src/test/java/app/yuyue/reader/PaperAppearanceTest.kt::PaperAppearanceTest
           - android:app/src/test/java/app/yuyue/reader/FontShelfTest.kt::FontShelfTest
       windows:
@@ -177,6 +182,7 @@ features:
           - reader:settings.spec.ts
           - reader:visual.spec.ts
           - conformance:02-progress-and-settings
+          - rust:yuyue-core/src/document.rs::publisher_font_sets_attribute_without_forcing_reader_font_vars
           - windows:Yuyue.Tests/UpstreamParityTests.cs::PaperAppearance_AutoMatchesLightAndDarkPapers
           - windows:Yuyue.Tests/WaveDParityTests.cs::FontShelfService_ImportsDeletesCustomFontsAndDiscoversSystemCjkFonts
           - midscene:02-reading-and-typography.yaml

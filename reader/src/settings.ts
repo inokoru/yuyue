@@ -171,6 +171,10 @@ export function applyToRoot(s: Settings): boolean {
       setVar('--yy-font', null);
       setVar('--yy-font-en', null);
       setAttr('data-yy-font', null);
+    } else if (String(f) === 'publisher') {
+      setVar('--yy-font', null);
+      setVar('--yy-font-en', null);
+      setAttr('data-yy-font', 'publisher');
     } else {
       const str = String(f);
       const k = FONTS[str] ? str : keywordOf(str);
@@ -203,7 +207,9 @@ export function normalizeRoot(): void {
   else root.removeAttribute('data-yy-fw');
   const f = root.style.getPropertyValue('--yy-font').trim();
   if (!f) {
-    root.removeAttribute('data-yy-font');
+    if (root.getAttribute('data-yy-font') !== 'publisher') {
+      root.removeAttribute('data-yy-font');
+    }
     return;
   }
   root.setAttribute('data-yy-font', '1');
@@ -219,7 +225,7 @@ export function currentSettings(): { [k: string]: string | null } {
   for (const key in ATTRS) out[key] = root.getAttribute(ATTRS[key].attr);
   for (const key in VARS) out[key] = root.style.getPropertyValue(VARS[key][0]).trim() || null;
   const f = root.style.getPropertyValue('--yy-font').trim();
-  out.font = f ? keywordOf(f) || f : null;
+  out.font = f ? keywordOf(f) || f : root.getAttribute('data-yy-font') === 'publisher' ? 'publisher' : null;
   out.fontWeight = root.style.getPropertyValue('--yy-fw').trim() || null;
   return out;
 }
