@@ -412,4 +412,42 @@ public sealed class Win11RebuildTests : IDisposable
         Assert.NotNull(mask);
         Assert.True(mask![0] && mask[1] && !mask[2] && mask[4] && mask[5]);
     }
+
+    [Fact]
+    public void MainWindow_PrototypeWin11TabSurfaceAndScrollBudget_MatchContract()
+    {
+        // Library fuses into Warm Mica Base when sidebar is expanded (214px), and into Canvas (with 1px seam bridge) when compact (54px)
+        var libOpen = global::Yuyue.UI.Shell.MainWindow.ResolveActiveTabSurface("library", hasPaperChrome: false, isLeftSidebarOpen: true);
+        Assert.Equal(global::Yuyue.UI.Shell.MainWindow.ActiveTabSurfaceKind.MicaBase, libOpen);
+        Assert.False(global::Yuyue.UI.Shell.MainWindow.ShouldExtendActiveTabSeam(libOpen, isLeftSidebarOpen: true));
+
+        var libCompact = global::Yuyue.UI.Shell.MainWindow.ResolveActiveTabSurface("library", hasPaperChrome: false, isLeftSidebarOpen: false);
+        Assert.Equal(global::Yuyue.UI.Shell.MainWindow.ActiveTabSurfaceKind.Canvas, libCompact);
+        Assert.True(global::Yuyue.UI.Shell.MainWindow.ShouldExtendActiveTabSeam(libCompact, isLeftSidebarOpen: false));
+
+        // Settings fuses into Mica Base when nav sidebar is open, or Canvas (with 1px seam bridge) when collapsed
+        var setOpen = global::Yuyue.UI.Shell.MainWindow.ResolveActiveTabSurface("settings", hasPaperChrome: false, isLeftSidebarOpen: true);
+        Assert.Equal(global::Yuyue.UI.Shell.MainWindow.ActiveTabSurfaceKind.MicaBase, setOpen);
+        Assert.False(global::Yuyue.UI.Shell.MainWindow.ShouldExtendActiveTabSeam(setOpen, isLeftSidebarOpen: true));
+
+        var setClosed = global::Yuyue.UI.Shell.MainWindow.ResolveActiveTabSurface("settings", hasPaperChrome: false, isLeftSidebarOpen: false);
+        Assert.Equal(global::Yuyue.UI.Shell.MainWindow.ActiveTabSurfaceKind.Canvas, setClosed);
+        Assert.True(global::Yuyue.UI.Shell.MainWindow.ShouldExtendActiveTabSeam(setClosed, isLeftSidebarOpen: false));
+
+        // Reader / PDF fuse into paper; extend 1px seam only when full-width paper is directly below (TOC closed)
+        var readerClosed = global::Yuyue.UI.Shell.MainWindow.ResolveActiveTabSurface("reader", hasPaperChrome: true, isLeftSidebarOpen: false);
+        Assert.Equal(global::Yuyue.UI.Shell.MainWindow.ActiveTabSurfaceKind.Paper, readerClosed);
+        Assert.True(global::Yuyue.UI.Shell.MainWindow.ShouldExtendActiveTabSeam(readerClosed, isLeftSidebarOpen: false));
+        Assert.False(global::Yuyue.UI.Shell.MainWindow.ShouldExtendActiveTabSeam(readerClosed, isLeftSidebarOpen: true));
+
+        // Audiobook fuses into full-width Canvas with 1px seam bridge
+        var audio = global::Yuyue.UI.Shell.MainWindow.ResolveActiveTabSurface("audiobook", hasPaperChrome: false, isLeftSidebarOpen: false);
+        Assert.Equal(global::Yuyue.UI.Shell.MainWindow.ActiveTabSurfaceKind.Canvas, audio);
+        Assert.True(global::Yuyue.UI.Shell.MainWindow.ShouldExtendActiveTabSeam(audio, isLeftSidebarOpen: false));
+
+        // Tab strip scroll budget reserves fixed 54px sidebar slot + 34px '+' button + 168px right drag/captions
+        Assert.Equal(944, global::Yuyue.UI.Shell.MainWindow.ComputeTabStripMaxWidth(1200), 3);
+        Assert.Equal(120, global::Yuyue.UI.Shell.MainWindow.ComputeTabStripMaxWidth(320), 3);
+        Assert.True(double.IsPositiveInfinity(global::Yuyue.UI.Shell.MainWindow.ComputeTabStripMaxWidth(0)));
+    }
 }
