@@ -404,4 +404,18 @@ public sealed class Win11RebuildTests : IDisposable
         Assert.NotNull(mask);
         Assert.True(mask![0] && mask[1] && !mask[2] && mask[4] && mask[5]);
     }
+
+    [Fact]
+    public void LibraryView_SelectAllHeaderCheckState_HandlesEmptyPartialAndFullSelection()
+    {
+        Assert.Equal(false, global::Yuyue.UI.Library.LibraryView.ComputeSelectAllCheckState(0, 0));
+        Assert.Equal(false, global::Yuyue.UI.Library.LibraryView.ComputeSelectAllCheckState(2, 0));
+        Assert.Null(global::Yuyue.UI.Library.LibraryView.ComputeSelectAllCheckState(2, 1));
+        Assert.Equal(true, global::Yuyue.UI.Library.LibraryView.ComputeSelectAllCheckState(2, 2));
+
+        Assert.False(global::Yuyue.UI.Library.LibraryView.ShouldSelectAllOnHeaderToggle(0, 0));
+        Assert.True(global::Yuyue.UI.Library.LibraryView.ShouldSelectAllOnHeaderToggle(2, 0));
+        Assert.True(global::Yuyue.UI.Library.LibraryView.ShouldSelectAllOnHeaderToggle(2, 1));
+        Assert.False(global::Yuyue.UI.Library.LibraryView.ShouldSelectAllOnHeaderToggle(2, 2));
+    }
 }

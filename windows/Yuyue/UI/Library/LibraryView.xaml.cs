@@ -857,6 +857,11 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
         var filtered = FilterAndSortBooks(source);
+        if (_selectedBookIds.Count > 0)
+        {
+            var visibleIds = filtered.Select(b => b.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            _selectedBookIds.RemoveWhere(id => !visibleIds.Contains(id));
+        }
         _lastCatalogFilteredCount = filtered.Count;
         _lastCatalogReadingCount = source.Count(b => b.Status == ReadingStatus.Reading);
 
@@ -1390,6 +1395,8 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             CornerRadius = new CornerRadius(6),
             ColumnSpacing = 12,
         };
+        headerGrid.Tapped += (_, e) => e.Handled = true;
+        headerGrid.DoubleTapped += (_, e) => e.Handled = true;
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.6, GridUnitType.Star) });
@@ -1400,7 +1407,6 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
         var allCb = new CheckBox
         {
-            IsChecked = books.Count > 0 && books.All(b => _selectedBookIds.Contains(b.Id)),
             MinWidth = 0,
             Width = 22,
             Padding = new Thickness(0),
@@ -1409,14 +1415,19 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         };
         void SyncAllCheckBox()
         {
-            bool allSelected = books.Count > 0 && books.All(b => _selectedBookIds.Contains(b.Id));
-            if (allCb.IsChecked != allSelected)
-                allCb.IsChecked = allSelected;
+            int selectedVisible = books.Count(b => _selectedBookIds.Contains(b.Id));
+            bool? state = ComputeSelectAllCheckState(books.Count, selectedVisible);
+            if (allCb.IsChecked != state)
+                allCb.IsChecked = state;
+            ToolTipService.SetToolTip(allCb, L10n.T(state == true ? "取消全选" : "全选"));
         }
+        SyncAllCheckBox();
         _selectionVisualUpdaters.Add(SyncAllCheckBox);
         allCb.Click += (_, _) =>
         {
-            if (allCb.IsChecked == true)
+            _lastClickedBookId = null;
+            int selectedVisible = books.Count(b => _selectedBookIds.Contains(b.Id));
+            if (ShouldSelectAllOnHeaderToggle(books.Count, selectedVisible))
             {
                 foreach (var b in books) _selectedBookIds.Add(b.Id);
             }
@@ -1426,6 +1437,8 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             }
             UpdateBatchBarAndSelectionVisuals();
         };
+        allCb.Tapped += (_, e) => e.Handled = true;
+        allCb.DoubleTapped += (_, e) => e.Handled = true;
         Grid.SetColumn(allCb, 0);
         headerGrid.Children.Add(allCb);
 
@@ -1717,6 +1730,16 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             _selectedBookIds.Remove(bookId);
         UpdateBatchBarAndSelectionVisuals();
     }
+
+    internal static bool? ComputeSelectAllCheckState(int visibleCount, int selectedVisibleCount)
+    {
+        if (visibleCount <= 0 || selectedVisibleCount <= 0) return false;
+        if (selectedVisibleCount >= visibleCount) return true;
+        return null;
+    }
+
+    internal static bool ShouldSelectAllOnHeaderToggle(int visibleCount, int selectedVisibleCount)
+        => visibleCount > 0 && selectedVisibleCount < visibleCount;
 
     private void SelectAllVisibleBooks()
     {
