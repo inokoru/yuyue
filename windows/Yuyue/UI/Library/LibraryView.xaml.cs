@@ -546,6 +546,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
     private void ApplyNavCompactState()
     {
         NavColumn.Width = new GridLength(_navCompact ? 54 : 214);
+        CanvasShell.CornerRadius = _navCompact ? new CornerRadius(0) : new CornerRadius(10, 0, 0, 0);
         var labelVis = _navCompact ? Visibility.Collapsed : Visibility.Visible;
         QuickSearchLabel.Visibility = labelVis;
         QuickSearchHint.Visibility = labelVis;

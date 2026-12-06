@@ -5,7 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="语阅">
 
-    <!-- Windows 11 原生单主窗口 + 40px Warm Mica Alt 标题栏与悬浮式 Fluent 2 多标签条 -->
+    <!-- Windows 11 原生单主窗口 + 40px Warm Mica Alt 标题栏与 prototype-win11 贴底多标签条 -->
     <Grid
         x:Name="RootGrid"
         Background="{ThemeResource YYMicaTintBrush}"
@@ -19,8 +19,19 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 顶部 40px 全局固定标题栏与多标签条：左侧恒定 54px 槽（与书架收起图标轨严格同轴），切换任意标签/侧栏状态 Tab 零跳变；所有标签命中热区撑满 40px -->
-        <Grid x:Name="TitleBarChrome" Grid.Row="0" Background="Transparent" Padding="0">
+        <!-- 主内容舞台：承载当前激活标签页（书库 / 书籍 / PDF / 有声书 / 设置） -->
+        <Grid x:Name="ContentStage" Grid.Row="1" Canvas.ZIndex="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+
+        <!-- 顶部 40px 标题栏与 prototype-win11 贴底多标签条：左侧固定 54px 槽仅放侧边栏图标（不放 logo），标签紧随其后零跳变；激活标签与下方 Mica Base / 纸面 / 画布无缝融合 -->
+        <Grid
+            x:Name="TitleBarChrome"
+            Grid.Row="0"
+            Grid.RowSpan="2"
+            Canvas.ZIndex="2"
+            Height="41"
+            VerticalAlignment="Top"
+            Padding="0"
+            SizeChanged="TitleBarChrome_SizeChanged">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="TitleBarLeftSlotCol" Width="54" />
                 <ColumnDefinition Width="Auto" />
@@ -28,28 +39,30 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- 左侧恒定 54px 全局槽：全角 54×40 命中热区（含屏幕左上角 0,0），视觉悬停框居中 36×28 与下方 54px 图标轨同轴 -->
-            <Grid x:Name="TitleBarLeftSlot" Grid.Column="0" VerticalAlignment="Stretch">
+            <!-- 左侧固定 54px 槽：仅放侧边栏图标（不放 logo），全高 54×40 命中热区，与下方 54px 图标轨同轴 -->
+            <Grid x:Name="TitleBarLeftSlot" Grid.Column="0" Height="40" VerticalAlignment="Top">
                 <Button
                     x:Name="SidebarToggleBtn"
                     Style="{StaticResource YYTitleBarIconButtonStyle}"
                     Width="54"
                     MinWidth="54"
-                    Padding="9,6,9,6"
+                    Padding="9,10,9,2"
                     HorizontalAlignment="Stretch"
                     ToolTipService.ToolTip="显示或隐藏侧栏 (Ctrl+B)"
                     Click="SidebarToggleBtn_Click" />
             </Grid>
 
-            <!-- 水平多标签滚动区（全高 40px 命中热区，标签起点锁定在 x=54px，与收起态画布左边线齐平） -->
+            <!-- 水平多标签滚动区：贴底 7px 上圆角无底边 Win11 TabView 样式（Height=41 供纸面/画布激活标签下探 1px 无缝衔接） -->
             <ScrollViewer
                 x:Name="TabStripScroller"
                 Grid.Column="1"
+                Height="41"
+                VerticalAlignment="Top"
+                Background="Transparent"
                 HorizontalScrollMode="Auto"
                 HorizontalScrollBarVisibility="Hidden"
                 VerticalScrollMode="Disabled"
-                VerticalScrollBarVisibility="Disabled"
-                VerticalAlignment="Stretch">
+                VerticalScrollBarVisibility="Disabled">
                 <StackPanel
                     x:Name="TabStripPanel"
                     Orientation="Horizontal"
@@ -57,37 +70,39 @@
                     VerticalAlignment="Stretch" />
             </ScrollViewer>
 
-            <!-- 新建 / 快搜打开按钮 (+)（无缝衔接最后一个标签，命中热区 34×40 满高，视觉仍为 28×28 居中图标） -->
-            <Button
-                x:Name="AddTabBtn"
-                Style="{StaticResource YYTitleBarIconButtonStyle}"
-                Grid.Column="2"
-                Width="34"
-                MinWidth="34"
-                Margin="0"
-                Padding="3,6,3,6"
-                ToolTipService.ToolTip="搜书名、原文、笔记，或者问书伴 (Ctrl+K)"
-                Click="AddTabBtn_Click" />
+            <!-- 新建 / 快搜打开按钮 (+)（prototype-win11 26×26 贴底圆角 5px，命中热区 34×40 满高） -->
+            <Grid x:Name="AddTabHost" Grid.Column="2" Height="40" VerticalAlignment="Top">
+                <Button
+                    x:Name="AddTabBtn"
+                    Style="{StaticResource YYTitleBarIconButtonStyle}"
+                    Width="34"
+                    MinWidth="34"
+                    Height="40"
+                    CornerRadius="5"
+                    Margin="0"
+                    Padding="4,11,4,3"
+                    ToolTipService.ToolTip="搜书名、原文、笔记，或者问书伴 (Ctrl+K)"
+                    Click="AddTabBtn_Click" />
+            </Grid>
 
             <!-- 右侧空白标题栏拖动区，留出 146px 给 Windows 11 原生 [ — □ × ] 窗控键 -->
             <Grid
                 x:Name="TabDragRegion"
                 Grid.Column="3"
+                Height="40"
+                VerticalAlignment="Top"
                 MinWidth="168"
                 HorizontalAlignment="Stretch"
-                VerticalAlignment="Stretch"
                 Background="Transparent">
                 <Grid Width="146" HorizontalAlignment="Right" IsHitTestVisible="False" />
             </Grid>
         </Grid>
 
-        <!-- 主内容舞台：承载当前激活标签页（书库 / 书籍 / PDF / 有声书 / 设置） -->
-        <Grid x:Name="ContentStage" Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
-
         <!-- F11 沉浸全屏时的顶部边缘悬停呼出条 -->
         <Border
             x:Name="FullScreenPeekZone"
             Grid.RowSpan="2"
+            Canvas.ZIndex="10"
             Height="10"
             VerticalAlignment="Top"
             Background="Transparent"
@@ -97,6 +112,7 @@
         <Border
             x:Name="FullScreenPeekBar"
             Grid.RowSpan="2"
+            Canvas.ZIndex="11"
             Height="36"
             VerticalAlignment="Top"
             HorizontalAlignment="Center"
@@ -131,6 +147,7 @@
         <Grid
             x:Name="DropOverlay"
             Grid.RowSpan="2"
+            Canvas.ZIndex="20"
             Visibility="Collapsed"
             IsHitTestVisible="False"
             Background="#88181614">
@@ -164,6 +181,7 @@
         <Border
             x:Name="ShellToastBanner"
             Grid.Row="1"
+            Canvas.ZIndex="30"
             Visibility="Collapsed"
             HorizontalAlignment="Center"
             VerticalAlignment="Bottom"

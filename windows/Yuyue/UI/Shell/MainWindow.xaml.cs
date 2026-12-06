@@ -22,14 +22,72 @@ using Yuyue.UI.Controls;
 namespace Yuyue.UI.Shell;
 
 /// <summary>
-/// Native Windows 11 single-window shell with a seamless 40px Warm Mica Alt titlebar,
-/// floating 6px Fluent 2 tab pills, paper-matched Reader/PDF header integration,
+/// Native Windows 11 single-window shell matching <c>prototype-win11</c>:
+/// 40px Warm Mica Alt titlebar, fixed 54px top-left sidebar toggle icon (no logo),
+/// bottom-attached 7px top-corner Win11 TabView strip seamlessly fusing active tabs
+/// into Mica Base (Library/Settings), reading paper (Reader/PDF), or canvas (Audiobook),
 /// pinned Library tab, closeable Settings tab, drag-reorder, tab tear-out, middle-click close,
 /// closed-tab history (<c>Ctrl+Shift+T</c>), <c>F11</c> full-screen, mouse side-buttons,
 /// and Windows 11 Taskbar Thumbnail Toolbar (<c>ITaskbarList3</c>).
 /// </summary>
 public sealed partial class MainWindow : Window, IDebugScreenshotCapable
 {
+    public enum ActiveTabSurfaceKind
+    {
+        MicaBase,
+        Paper,
+        Canvas,
+    }
+
+    public const double SidebarToggleSlotWidth = 54.0;
+
+    /// <summary>
+    /// Resolves which background surface the active bottom-attached Win11 tab should fuse into
+    /// (matching <c>prototype-win11</c>: Mica Base for Library/Settings sidebar, Paper for Reader/PDF,
+    /// Canvas for Audiobook or sidebar-less Settings).
+    /// </summary>
+    public static ActiveTabSurfaceKind ResolveActiveTabSurface(
+        string? tabKind,
+        bool hasPaperChrome,
+        bool isLeftSidebarOpen)
+    {
+        if (hasPaperChrome)
+            return ActiveTabSurfaceKind.Paper;
+        if (isLeftSidebarOpen &&
+            (string.Equals(tabKind, "library", StringComparison.OrdinalIgnoreCase)
+             || string.Equals(tabKind, "settings", StringComparison.OrdinalIgnoreCase)))
+            return ActiveTabSurfaceKind.MicaBase;
+        return ActiveTabSurfaceKind.Canvas;
+    }
+
+    /// <summary>
+    /// Returns true when the active tab sits directly over a full-width 1px top canvas/paper border
+    /// and should extend 1px downward (y=40..41) to bridge the border seamlessly.
+    /// </summary>
+    public static bool ShouldExtendActiveTabSeam(ActiveTabSurfaceKind surface, bool isLeftSidebarOpen) =>
+        surface switch
+        {
+            ActiveTabSurfaceKind.Canvas => true,
+            ActiveTabSurfaceKind.Paper => !isLeftSidebarOpen,
+            _ => false,
+        };
+
+    /// <summary>
+    /// Computes the horizontal scroll budget for the tab strip so many open tabs never crowd
+    /// the '+' button or Windows 11 native caption buttons.
+    /// </summary>
+    public static double ComputeTabStripMaxWidth(
+        double titleBarWidth,
+        double leftSlotWidth = SidebarToggleSlotWidth,
+        double addButtonTotalWidth = 34.0,
+        double rightDragMinWidth = 168.0)
+    {
+        if (!double.IsFinite(titleBarWidth) || titleBarWidth <= 0)
+            return double.PositiveInfinity;
+        double left = double.IsFinite(leftSlotWidth) && leftSlotWidth > 0 ? leftSlotWidth : SidebarToggleSlotWidth;
+        return Math.Max(120.0, titleBarWidth - left - addButtonTotalWidth - rightDragMinWidth);
+    }
+
     public LibraryService Library { get; }
     public bool IsPrimaryShell { get; }
 
@@ -48,6 +106,8 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
     private IntPtr _hwnd;
     private bool _subclassAttached;
     private uint _wmTaskbarCreated;
+    private ActiveTabSurfaceKind _lastTabSurface = ActiveTabSurfaceKind.MicaBase;
+    private bool _lastTabExtendSeam;
 
     [DllImport("comctl32.dll", SetLastError = true)]
     private static extern bool SetWindowSubclass(IntPtr hWnd, SubclassProc pfnSubclass, nuint uIdSubclass, nuint dwRefData);
@@ -365,6 +425,59 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         UpdateWindowTitle();
     }
 
+    private Color ComputeTitleBarVeilColor(bool appDark, PaperChromeTheme? paper)
+    {
+        if (paper is not null)
+            return paper.TabStripBg;
+        // Subtle Warm Mica Alt veil over Warm Mica Base (#F3EFE9 -> ~#EBE7E0 Light, #1C1B19 -> ~#161514 Dark),
+        // matching prototype-win11 --mica-alt vs --mica-base while preserving live Windows 11 Mica translucency.
+        return appDark
+            ? Color.FromArgb(62, 0, 0, 0)
+            : Color.FromArgb(14, 46, 40, 34);
+    }
+
+    private static Microsoft.UI.Xaml.Shapes.Path CreateInverseCornerCutout(double radius, bool isTopRight, Brush fill)
+    {
+        var figure = new PathFigure
+        {
+            StartPoint = new Windows.Foundation.Point(0, 0),
+            IsClosed = true,
+            IsFilled = true,
+        };
+        figure.Segments.Add(new LineSegment { Point = new Windows.Foundation.Point(radius, 0) });
+        if (isTopRight)
+        {
+            figure.Segments.Add(new LineSegment { Point = new Windows.Foundation.Point(radius, radius) });
+            figure.Segments.Add(new ArcSegment
+            {
+                Point = new Windows.Foundation.Point(0, 0),
+                Size = new Windows.Foundation.Size(radius, radius),
+                SweepDirection = SweepDirection.Counterclockwise,
+                IsLargeArc = false,
+            });
+        }
+        else
+        {
+            figure.Segments.Add(new ArcSegment
+            {
+                Point = new Windows.Foundation.Point(0, radius),
+                Size = new Windows.Foundation.Size(radius, radius),
+                SweepDirection = SweepDirection.Counterclockwise,
+                IsLargeArc = false,
+            });
+        }
+        var geo = new PathGeometry();
+        geo.Figures.Add(figure);
+        return new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Width = radius,
+            Height = radius,
+            Data = geo,
+            Fill = fill,
+            IsHitTestVisible = false,
+        };
+    }
+
     private void RebuildTabStrip()
     {
         TabStripPanel.Children.Clear();
@@ -375,67 +488,111 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         var p = ThemeHelper.Palette(isDark);
         var tc = ThemeHelper.TintColors(Library.Prefs.Tint, isDark);
 
-        Color activeBg = paper is not null
-            ? paper.PaperBg
-            : (isDark ? Color.FromArgb(255, 42, 40, 37) : Color.FromArgb(255, 255, 254, 252));
-        Color activeBorder = paper is not null
-            ? paper.Line
-            : (isDark ? Color.FromArgb(34, 255, 255, 255) : Color.FromArgb(26, 42, 43, 46));
+        bool leftOpen = _activeTab?.IsLeftSidebarOpen == true;
+        var surface = ResolveActiveTabSurface(_activeTab?.TabKind, paper is not null, leftOpen);
+        bool extendSeam = ShouldExtendActiveTabSeam(surface, leftOpen);
+        _lastTabSurface = surface;
+        _lastTabExtendSeam = extendSeam;
+
+        Color stripVeilColor = ComputeTitleBarVeilColor(appDark, paper);
+        Brush activeBgBrush = surface switch
+        {
+            ActiveTabSurfaceKind.Paper => ThemeHelper.Brush(paper!.PaperBg),
+            ActiveTabSurfaceKind.Canvas => ThemeHelper.Brush(isDark
+                ? Color.FromArgb(255, 28, 26, 24)
+                : Color.FromArgb(255, 249, 247, 243)),
+            // MicaBase: Transparent reveals RootGrid's exact live Warm Mica Base directly into the sidebar below.
+            _ => new SolidColorBrush(Colors.Transparent),
+        };
+        Color activeBorder = surface switch
+        {
+            ActiveTabSurfaceKind.Paper => paper!.Line,
+            ActiveTabSurfaceKind.Canvas => isDark
+                ? Color.FromArgb(255, 52, 49, 46)
+                : Color.FromArgb(255, 228, 223, 216),
+            _ => isDark
+                ? Color.FromArgb(22, 255, 255, 255)
+                : Color.FromArgb(22, 46, 40, 34),
+        };
         Color hoverBg = paper is not null
             ? (paper.IsDark ? Color.FromArgb(20, 255, 255, 255) : Color.FromArgb(14, paper.Ink1.R, paper.Ink1.G, paper.Ink1.B))
-            : (isDark ? Color.FromArgb(18, 255, 255, 255) : Color.FromArgb(13, 42, 43, 46));
+            : (isDark ? Color.FromArgb(16, 255, 252, 245) : Color.FromArgb(12, 46, 40, 34));
+        Color pressBg = paper is not null
+            ? (paper.IsDark ? Color.FromArgb(30, 255, 255, 255) : Color.FromArgb(22, paper.Ink1.R, paper.Ink1.G, paper.Ink1.B))
+            : (isDark ? Color.FromArgb(24, 255, 252, 245) : Color.FromArgb(21, 46, 40, 34));
         Color textPrimary = paper is not null ? paper.Ink1 : p.T1;
         Color textMuted = paper is not null ? paper.Ink2 : p.T2;
         Color sepColor = paper is not null
-            ? Color.FromArgb(36, paper.Ink2.R, paper.Ink2.G, paper.Ink2.B)
-            : (isDark ? Color.FromArgb(28, 255, 255, 255) : Color.FromArgb(26, 42, 43, 46));
+            ? Color.FromArgb(40, paper.Ink2.R, paper.Ink2.G, paper.Ink2.B)
+            : (isDark ? Color.FromArgb(28, 255, 255, 255) : Color.FromArgb(24, 46, 40, 34));
 
         // Update + button visual to match active strip
         AddTabBtn.Content = YYIcons.Make("plus", 12, ThemeHelper.Brush(textMuted));
         AddTabBtn.Resources["ButtonBackground"] = new SolidColorBrush(Colors.Transparent);
         AddTabBtn.Resources["ButtonBackgroundPointerOver"] = ThemeHelper.Brush(hoverBg);
-        AddTabBtn.Resources["ButtonBackgroundPressed"] = ThemeHelper.Brush(hoverBg);
+        AddTabBtn.Resources["ButtonBackgroundPressed"] = ThemeHelper.Brush(pressBg);
 
         for (int i = 0; i < _tabs.Count; i++)
         {
             var tab = _tabs[i];
             bool active = ReferenceEquals(tab, _activeTab);
             bool nextActive = i + 1 < _tabs.Count && ReferenceEquals(_tabs[i + 1], _activeTab);
-            bool showTrailingSep = i + 1 < _tabs.Count && !active && !nextActive;
+            bool showTrailingSep = !active && !nextActive;
 
-            var tabItem = BuildTabPill(tab, active, showTrailingSep, isDark, activeBg, activeBorder, hoverBg, textPrimary, textMuted, sepColor, tc.Accent);
+            var tabItem = BuildTabItem(
+                tab,
+                isFirstTab: i == 0,
+                active,
+                extendSeam,
+                showTrailingSep,
+                stripVeilColor,
+                activeBgBrush,
+                activeBorder,
+                hoverBg,
+                pressBg,
+                textPrimary,
+                textMuted,
+                sepColor,
+                tc.Accent);
             TabStripPanel.Children.Add(tabItem);
         }
         UiTypography.ApplyTree(TabStripPanel);
     }
 
-    private Grid BuildTabPill(
+    private Grid BuildTabItem(
         ITabContent tab,
+        bool isFirstTab,
         bool active,
+        bool extendSeam,
         bool showTrailingSep,
-        bool dark,
-        Color activeBg,
+        Color stripVeilColor,
+        Brush activeBgBrush,
         Color activeBorder,
         Color hoverBg,
+        Color pressBg,
         Color textPrimary,
         Color textMuted,
         Color sepColor,
         Color accentColor)
     {
-        Color iconFg = tab.IsAudioPlaying
-            ? accentColor
-            : (active ? (tab.TabKind == "settings" ? accentColor : textPrimary) : textMuted);
+        // prototype-win11: active tab icon uses accent color; inactive uses muted ink at subtle opacity.
+        Color iconFg = (active || tab.IsAudioPlaying) ? accentColor : textMuted;
         Color titleFg = active ? textPrimary : textMuted;
 
-        var contentGrid = new Grid { ColumnSpacing = 7 };
+        var contentGrid = new Grid
+        {
+            ColumnSpacing = 7,
+            HorizontalAlignment = tab.IsPinned ? HorizontalAlignment.Center : HorizontalAlignment.Stretch,
+        };
         contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = tab.IsPinned ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
         if (!tab.IsPinned)
             contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         string iconKey = tab.IsAudioPlaying ? "wave" : tab.TabIconName;
         var icon = YYIcons.Make(iconKey, 13.5, ThemeHelper.Brush(iconFg), filled: active && iconKey == "shelf");
         icon.VerticalAlignment = VerticalAlignment.Center;
+        icon.Opacity = (active || tab.IsAudioPlaying) ? 1.0 : 0.80;
         contentGrid.Children.Add(icon);
 
         var titleTb = new TextBlock
@@ -455,54 +612,113 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         Button? closeBtn = null;
         if (!tab.IsPinned)
         {
+            double restCloseOpacity = active ? 0.62 : 0.55;
             closeBtn = new Button
             {
-                Width = 20,
-                Height = 20,
-                MinWidth = 20,
-                MinHeight = 20,
+                Width = 19,
+                Height = 19,
+                MinWidth = 19,
+                MinHeight = 19,
                 Padding = new Thickness(0),
                 CornerRadius = new CornerRadius(4),
                 BorderThickness = new Thickness(0),
                 Background = new SolidColorBrush(Colors.Transparent),
                 VerticalAlignment = VerticalAlignment.Center,
                 UseSystemFocusVisuals = false,
-                Opacity = active ? 0.72 : 0.0,
+                Opacity = restCloseOpacity,
                 Content = YYIcons.Make("xmark", 9, ThemeHelper.Brush(textMuted)),
             };
             closeBtn.Resources["ButtonBackground"] = new SolidColorBrush(Colors.Transparent);
-            closeBtn.Resources["ButtonBackgroundPointerOver"] = ThemeHelper.Brush(hoverBg);
-            closeBtn.Resources["ButtonBackgroundPressed"] = ThemeHelper.Brush(hoverBg);
+            closeBtn.Resources["ButtonBackgroundPointerOver"] = ThemeHelper.Brush(pressBg);
+            closeBtn.Resources["ButtonBackgroundPressed"] = ThemeHelper.Brush(pressBg);
             closeBtn.Click += (_, _) => _ = CloseTabAsync(tab);
             Grid.SetColumn(closeBtn, 2);
             contentGrid.Children.Add(closeBtn);
         }
 
-        // Visual tab pill keeps the exact original 28px Fluent 2 look; outer hitHost stretches full 40px (y=0..40) for Fitts's Law top-edge clickability.
-        var pill = new Border
+        const double tabCornerRadius = 7.0;
+        double leftGap = isFirstTab ? 0 : 1;
+        bool activeSeam = active && extendSeam;
+        double bottomPad = activeSeam ? 1 : 0;
+
+        // prototype-win11 .win-tab: 32px bottom-attached folder tab, 7px top corners, no bottom border.
+        // First tab flushes left edge to x=54 so its 1px left border aligns 0px-exact with compact CanvasShell.
+        var tabCard = new Border
         {
-            Height = 28,
-            MinWidth = tab.IsPinned ? 84 : 112,
-            MaxWidth = tab.IsPinned ? 128 : 228,
-            Padding = tab.IsPinned ? new Thickness(11, 0, 11, 0) : new Thickness(10, 0, 5, 0),
-            Margin = new Thickness(1.5, 0, 1.5, 0),
-            CornerRadius = new CornerRadius(6),
-            Background = active ? ThemeHelper.Brush(activeBg) : new SolidColorBrush(Colors.Transparent),
+            Height = activeSeam ? 33 : 32,
+            MinWidth = tab.IsPinned ? 78 : 112,
+            MaxWidth = tab.IsPinned ? 96 : 204,
+            Margin = new Thickness(leftGap, 0, 1, 0),
+            Padding = tab.IsPinned
+                ? new Thickness(12, 0, 12, bottomPad)
+                : new Thickness(11, 0, 7, bottomPad),
+            CornerRadius = new CornerRadius(tabCornerRadius, tabCornerRadius, 0, 0),
+            Background = active ? activeBgBrush : new SolidColorBrush(Colors.Transparent),
             BorderBrush = active ? ThemeHelper.Brush(activeBorder) : new SolidColorBrush(Colors.Transparent),
-            BorderThickness = new Thickness(1),
-            VerticalAlignment = VerticalAlignment.Center,
+            BorderThickness = new Thickness(1, 1, 1, 0),
+            VerticalAlignment = VerticalAlignment.Bottom,
             Child = contentGrid,
         };
 
+        var stripVeilBrush = ThemeHelper.Brush(stripVeilColor);
         var hitHost = new Grid
         {
-            Height = 40,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            Background = new SolidColorBrush(Colors.Transparent),
+            Height = activeSeam ? 41 : 40,
+            VerticalAlignment = VerticalAlignment.Top,
+            Background = active ? new SolidColorBrush(Colors.Transparent) : stripVeilBrush,
             CanDrag = !tab.IsPinned,
             AllowDrop = true,
         };
-        hitHost.Children.Add(pill);
+
+        if (active)
+        {
+            // Paint Mica Alt / Paper Chrome strictly OUTSIDE the active tab's 7,7,0,0 silhouette
+            // so its interior lets live Warm Mica Base shine straight through into the sidebar with zero seam.
+            hitHost.Children.Add(new Border
+            {
+                Height = 8,
+                VerticalAlignment = VerticalAlignment.Top,
+                Background = stripVeilBrush,
+                IsHitTestVisible = false,
+            });
+            if (leftGap > 0)
+            {
+                hitHost.Children.Add(new Border
+                {
+                    Width = leftGap,
+                    Height = 32,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, 8, 0, 0),
+                    Background = stripVeilBrush,
+                    IsHitTestVisible = false,
+                });
+            }
+            hitHost.Children.Add(new Border
+            {
+                Width = 1,
+                Height = 32,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 8, 0, 0),
+                Background = stripVeilBrush,
+                IsHitTestVisible = false,
+            });
+
+            var tlCorner = CreateInverseCornerCutout(tabCornerRadius, isTopRight: false, stripVeilBrush);
+            tlCorner.HorizontalAlignment = HorizontalAlignment.Left;
+            tlCorner.VerticalAlignment = VerticalAlignment.Top;
+            tlCorner.Margin = new Thickness(leftGap, 8, 0, 0);
+            hitHost.Children.Add(tlCorner);
+
+            var trCorner = CreateInverseCornerCutout(tabCornerRadius, isTopRight: true, stripVeilBrush);
+            trCorner.HorizontalAlignment = HorizontalAlignment.Right;
+            trCorner.VerticalAlignment = VerticalAlignment.Top;
+            trCorner.Margin = new Thickness(0, 8, 1, 0);
+            hitHost.Children.Add(trCorner);
+        }
+
+        hitHost.Children.Add(tabCard);
 
         if (showTrailingSep)
         {
@@ -511,7 +727,8 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
                 Width = 1,
                 Height = 14,
                 HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 0, 9),
                 Background = ThemeHelper.Brush(sepColor),
                 IsHitTestVisible = false,
             });
@@ -519,13 +736,21 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
 
         hitHost.PointerEntered += (_, _) =>
         {
-            if (!active) pill.Background = ThemeHelper.Brush(hoverBg);
-            if (closeBtn is not null) closeBtn.Opacity = 0.9;
+            if (!active)
+            {
+                tabCard.Background = ThemeHelper.Brush(hoverBg);
+                titleTb.Foreground = ThemeHelper.Brush(textPrimary);
+            }
+            if (closeBtn is not null) closeBtn.Opacity = 0.95;
         };
         hitHost.PointerExited += (_, _) =>
         {
-            if (!active) pill.Background = new SolidColorBrush(Colors.Transparent);
-            if (closeBtn is not null) closeBtn.Opacity = active ? 0.72 : 0.0;
+            if (!active)
+            {
+                tabCard.Background = new SolidColorBrush(Colors.Transparent);
+                titleTb.Foreground = ThemeHelper.Brush(textMuted);
+            }
+            if (closeBtn is not null) closeBtn.Opacity = active ? 0.62 : 0.55;
         };
         hitHost.PointerPressed += (_, e) =>
         {
@@ -609,7 +834,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
                 menu.Items.Add(reopenItem);
             }
             if (menu.Items.Count > 0)
-                menu.ShowAt(pill, e.GetPosition(pill));
+                menu.ShowAt(tabCard, e.GetPosition(tabCard));
         };
 
         return hitHost;
@@ -664,26 +889,31 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         if (paper is not null)
         {
             TitleBarChrome.RequestedTheme = paper.IsDark ? ElementTheme.Dark : ElementTheme.Light;
-            TitleBarChrome.Background = ThemeHelper.Brush(paper.TabStripBg);
             RootGrid.Background = ThemeHelper.Brush(paper.PaperBg);
             ThemeHelper.ConfigureTitleBarForPaper(this, paper.Ink1, paper.Ink2, paper.IsDark);
         }
         else
         {
             TitleBarChrome.RequestedTheme = Library.Prefs.ToElementTheme();
-            TitleBarChrome.Background = new SolidColorBrush(Colors.Transparent);
-            Color micaFallback = Library.Prefs.UseWarmMica
-                ? (appDark ? Color.FromArgb(220, 22, 21, 20) : Color.FromArgb(216, 242, 239, 234))
-                : (appDark ? Color.FromArgb(255, 20, 19, 18) : Color.FromArgb(255, 239, 236, 230));
-            RootGrid.Background = ThemeHelper.Brush(micaFallback);
+            Color micaBase = Library.Prefs.UseWarmMica
+                ? (appDark ? Color.FromArgb(222, 28, 27, 25) : Color.FromArgb(216, 243, 239, 233))
+                : (appDark ? Color.FromArgb(255, 28, 27, 25) : Color.FromArgb(255, 243, 239, 233));
+            RootGrid.Background = ThemeHelper.Brush(micaBase);
             ThemeHelper.ConfigureTitleBar(this, appDark);
         }
 
-        SyncTitleBarLeftSlot();
+        var veilBrush = ThemeHelper.Brush(ComputeTitleBarVeilColor(appDark, paper));
+        TitleBarLeftSlot.Background = veilBrush;
+        AddTabHost.Background = veilBrush;
+        TabDragRegion.Background = veilBrush;
+
+        SyncTitleBarLeftSlot(rebuildIfSurfaceChanged: false);
         RebuildTabStrip();
     }
 
-    public void SyncTitleBarLeftSlot()
+    public void SyncTitleBarLeftSlot() => SyncTitleBarLeftSlot(rebuildIfSurfaceChanged: true);
+
+    private void SyncTitleBarLeftSlot(bool rebuildIfSurfaceChanged)
     {
         bool appDark = ThemeHelper.IsDark(Library.Prefs.ToElementTheme());
         var paper = _activeTab?.ActivePaperChrome;
@@ -696,9 +926,10 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         bool sidebarOpen = supportsSidebar && _activeTab!.IsLeftSidebarOpen;
 
         // Keep fixed 54px left slot coaxial with the 54px compact icon rail across every tab & sidebar state.
-        TitleBarLeftSlotCol.Width = new GridLength(54);
+        TitleBarLeftSlotCol.Width = new GridLength(SidebarToggleSlotWidth);
         TitleBarLeftSlot.Visibility = Visibility.Visible;
         TabStripScroller.Margin = new Thickness(0);
+        UpdateTabStripMaxWidth();
 
         SidebarToggleBtn.IsEnabled = supportsSidebar;
         SidebarToggleBtn.Content = YYIcons.Make("panel-left", 15, ThemeHelper.Brush(sidebarOpen ? tc.Accent : mutedFg));
@@ -706,6 +937,24 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         ToolTipService.SetToolTip(
             SidebarToggleBtn,
             L10n.T(_activeTab?.LeftSidebarToolTip ?? "显示或隐藏侧栏 (Ctrl+B)"));
+
+        if (rebuildIfSurfaceChanged)
+        {
+            var surface = ResolveActiveTabSurface(_activeTab?.TabKind, paper is not null, sidebarOpen);
+            bool extendSeam = ShouldExtendActiveTabSeam(surface, sidebarOpen);
+            if (surface != _lastTabSurface || extendSeam != _lastTabExtendSeam)
+                RebuildTabStrip();
+        }
+    }
+
+    private void UpdateTabStripMaxWidth()
+    {
+        TabStripScroller.MaxWidth = ComputeTabStripMaxWidth(TitleBarChrome.ActualWidth);
+    }
+
+    private void TitleBarChrome_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateTabStripMaxWidth();
     }
 
     private void SidebarToggleBtn_Click(object sender, RoutedEventArgs e)
@@ -764,6 +1013,8 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
 
         foreach (var tab in _tabs)
             tab.SetFullScreenChrome(fullScreen);
+        if (!fullScreen)
+            SyncTitleBarLeftSlot();
     }
 
     public void ShowToast(string message, string? actionLabel = null, Action? action = null, int autoHideSeconds = 4)
