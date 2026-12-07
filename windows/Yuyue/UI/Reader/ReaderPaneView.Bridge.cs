@@ -1792,6 +1792,75 @@ public sealed partial class ReaderPaneView
         }
     }
 
+    internal static (double X, double Y) ComputeOverlayCardPosition(
+        double rectX,
+        double rectY,
+        double rectWidth,
+        double rectHeight,
+        double cardWidth,
+        double cardHeight,
+        double stageWidth,
+        double stageHeight)
+    {
+        double safeStageW = Math.Max(400, stageWidth);
+        double safeStageH = Math.Max(300, stageHeight);
+        double maxX = Math.Max(14, safeStageW - cardWidth - 14);
+        double maxY = Math.Max(10, safeStageH - cardHeight - 12);
+        double x = Math.Clamp(rectX + rectWidth / 2.0 - cardWidth / 2.0, 14, maxX);
+        double y = rectY - cardHeight - 10;
+        if (y < 10)
+            y = Math.Min(maxY, rectY + rectHeight + 10);
+        y = Math.Clamp(y, 10, maxY);
+        return (Math.Round(x), Math.Round(y));
+    }
+
+    internal static (double X, double Y) ClampOverlayCardPosition(
+        double currentX,
+        double currentY,
+        double cardWidth,
+        double cardHeight,
+        double stageWidth,
+        double stageHeight)
+    {
+        double safeStageW = Math.Max(400, stageWidth);
+        double safeStageH = Math.Max(300, stageHeight);
+        double maxX = Math.Max(14, safeStageW - cardWidth - 14);
+        double maxY = Math.Max(10, safeStageH - cardHeight - 12);
+        double nextX = Math.Clamp(currentX, 14, maxX);
+        double nextY = Math.Clamp(currentY, 10, maxY);
+        return (Math.Round(nextX), Math.Round(nextY));
+    }
+
+    private static (double Width, double Height) MeasureOverlayCardSize(
+        Border card,
+        double maxW,
+        double maxH,
+        double minWidth,
+        double minHeight)
+    {
+        // WinUI's DesiredSize includes FrameworkElement.Margin; clear Margin while measuring
+        // so previously positioned cards do not inflate subsequent measurements.
+        var savedMargin = card.Margin;
+        Size measured = default;
+        try
+        {
+            if (savedMargin != default)
+                card.Margin = default;
+            card.Measure(new Size(maxW, maxH));
+            measured = card.DesiredSize;
+        }
+        catch { }
+        finally
+        {
+            if (card.Margin != savedMargin)
+                card.Margin = savedMargin;
+        }
+
+        double width = Math.Min(maxW, Math.Max(minWidth, double.IsFinite(measured.Width) && measured.Width > 0 ? measured.Width : minWidth));
+        double height = Math.Max(minHeight, double.IsFinite(measured.Height) && measured.Height > 0 ? measured.Height : minHeight);
+        return (width, height);
+    }
+
     private void PositionOverlayCard(Border card, ReaderRect rect, double minWidth, double minHeight)
     {
         double stageW = Math.Max(400, BookStage.ActualWidth);
@@ -1801,18 +1870,25 @@ public sealed partial class ReaderPaneView
             card.MaxWidth = Math.Min(520, maxW);
 
         card.Visibility = Visibility.Visible;
-        try
-        {
-            card.Measure(new Size(maxW, Math.Max(160, stageH - 24)));
-        }
-        catch { }
+        var (cardWidth, estHeight) = MeasureOverlayCardSize(card, maxW, Math.Max(160, stageH - 24), minWidth, minHeight);
+        var (x, y) = ComputeOverlayCardPosition(rect.X, rect.Y, rect.Width, rect.Height, cardWidth, estHeight, stageW, stageH);
+        card.Margin = new Thickness(x, y, 0, 0);
+    }
 
-        double cardWidth = Math.Min(maxW, Math.Max(minWidth, double.IsFinite(card.DesiredSize.Width) ? card.DesiredSize.Width : minWidth));
-        double estHeight = Math.Max(minHeight, double.IsFinite(card.DesiredSize.Height) ? card.DesiredSize.Height : minHeight);
-        double x = Math.Clamp(rect.X + rect.Width / 2.0 - cardWidth / 2.0, 14, Math.Max(14, stageW - cardWidth - 14));
-        double y = rect.Y - estHeight - 10;
-        if (y < 10) y = Math.Min(stageH - estHeight - 12, rect.Y + rect.Height + 10);
-        card.Margin = new Thickness(Math.Round(x), Math.Round(Math.Max(10, y)), 0, 0);
+    private void KeepOverlayCardInBounds(Border card, double minWidth, double minHeight)
+    {
+        double stageW = Math.Max(400, BookStage.ActualWidth);
+        double stageH = Math.Max(300, BookStage.ActualHeight);
+        double maxW = Math.Max(260, stageW - 28);
+        if (double.IsNaN(card.Width))
+            card.MaxWidth = Math.Min(520, maxW);
+
+        var (cardWidth, estHeight) = MeasureOverlayCardSize(card, maxW, Math.Max(160, stageH - 24), minWidth, minHeight);
+        double curX = card.Margin.Left;
+        double curY = card.Margin.Top;
+        var (nextX, nextY) = ClampOverlayCardPosition(curX, curY, cardWidth, estHeight, stageW, stageH);
+        if (Math.Abs(nextX - curX) > 0.5 || Math.Abs(nextY - curY) > 0.5)
+            card.Margin = new Thickness(nextX, nextY, 0, 0);
     }
 
     private void RefreshDeleteMarkButtonVisual(bool dark, bool overlappingOnly = false)
@@ -1843,7 +1919,6 @@ public sealed partial class ReaderPaneView
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DeleteMarkBtn, L10n.T("取消划线"));
     }
 
-    private ReaderRect? _lastSelectionRect;
     private bool _selectionCardHasNote;
     private bool _selectionCardExpanded;
 
@@ -1876,7 +1951,6 @@ public sealed partial class ReaderPaneView
         var p = ThemeHelper.Palette(dark);
         bool hasNote = existingMark is not null && !string.IsNullOrWhiteSpace(existingMark.Note);
         bool canQuickColor = existingMark is null && !string.IsNullOrWhiteSpace(_activeSelection?.Text);
-        _lastSelectionRect = rect;
         _selectionCardHasNote = hasNote;
         _selectionCardExpanded = false;
 
@@ -2674,10 +2748,10 @@ public sealed partial class ReaderPaneView
     {
         _selectionCardExpanded = !_selectionCardExpanded;
         RefreshSelectionExpandVisual();
-        if (_lastSelectionRect is { } rect)
+        if (_selectionCardExpanded)
         {
-            double estH = (_selectionCardHasNote ? 140 : 96) + (_selectionCardExpanded ? 42 : 0);
-            PositionOverlayCard(SelectionCard, rect, 336, estH);
+            double estH = (_selectionCardHasNote ? 140 : 96) + 42;
+            KeepOverlayCardInBounds(SelectionCard, 336, estH);
         }
     }
 

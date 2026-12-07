@@ -642,10 +642,24 @@ public sealed partial class PdfTabView
         PdfSelectionCard.MaxWidth = maxW;
         UiTypography.ApplyTree(PdfSelectionCard);
         PdfSelectionCard.Visibility = Visibility.Visible;
-        try { PdfSelectionCard.Measure(new Size(maxW, Math.Max(160, hostH - 24))); } catch { }
+        var savedMargin = PdfSelectionCard.Margin;
+        Size measuredCard = default;
+        try
+        {
+            if (savedMargin != default)
+                PdfSelectionCard.Margin = default;
+            PdfSelectionCard.Measure(new Size(maxW, Math.Max(160, hostH - 24)));
+            measuredCard = PdfSelectionCard.DesiredSize;
+        }
+        catch { }
+        finally
+        {
+            if (PdfSelectionCard.Margin != savedMargin)
+                PdfSelectionCard.Margin = savedMargin;
+        }
 
-        double cardW = Math.Min(maxW, Math.Max(352, double.IsFinite(PdfSelectionCard.DesiredSize.Width) ? PdfSelectionCard.DesiredSize.Width : 352));
-        double cardH = Math.Max(hasNote ? 148 : 96, double.IsFinite(PdfSelectionCard.DesiredSize.Height) ? PdfSelectionCard.DesiredSize.Height : (hasNote ? 148 : 96));
+        double cardW = Math.Min(maxW, Math.Max(352, double.IsFinite(measuredCard.Width) && measuredCard.Width > 0 ? measuredCard.Width : 352));
+        double cardH = Math.Max(hasNote ? 148 : 96, double.IsFinite(measuredCard.Height) && measuredCard.Height > 0 ? measuredCard.Height : (hasNote ? 148 : 96));
         double ow = overlay.Width > 0 ? overlay.Width : overlay.ActualWidth;
         double oh = overlay.Height > 0 ? overlay.Height : overlay.ActualHeight;
         var first = rects[0];

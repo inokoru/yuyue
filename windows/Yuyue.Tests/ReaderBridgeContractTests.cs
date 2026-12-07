@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Xunit;
 using Yuyue.Reader;
+using Yuyue.UI.Reader;
 
 namespace Yuyue.Tests;
 
@@ -153,5 +154,41 @@ public sealed class ReaderBridgeContractTests
         Assert.Equal("waitOnce const", ColorRulesDialog.FormatQuickColorDisplayWord("waitOnce\r\n  const "));
         Assert.Equal("第一段 第二段", ColorRulesDialog.FormatQuickColorDisplayWord("第一段\n\n第二段"));
         Assert.Equal("a123456789012…", ColorRulesDialog.FormatQuickColorDisplayWord("a123456789012😀tail"));
+    }
+
+    [Fact]
+    public void SelectionCardExpand_KeepsPositionAnchoredInPlaceAndOnlyClampsViewportOverflow()
+    {
+        // Normal selection in mid-page: card starts above the selection.
+        var initial = ReaderPaneView.ComputeOverlayCardPosition(
+            rectX: 240, rectY: 300, rectWidth: 500, rectHeight: 120,
+            cardWidth: 336, cardHeight: 96, stageWidth: 1000, stageHeight: 700);
+        Assert.Equal((322.0, 194.0), initial);
+
+        // Expanding (+42px downward) keeps exact top-left (X, Y) unchanged when it fits in viewport.
+        var expanded = ReaderPaneView.ClampOverlayCardPosition(
+            initial.X, initial.Y, cardWidth: 336, cardHeight: 138, stageWidth: 1000, stageHeight: 700);
+        Assert.Equal(initial, expanded);
+
+        // Near-top selection: collapsed card fits above (y = 24), expanding does not flip below selection.
+        var nearTop = ReaderPaneView.ComputeOverlayCardPosition(
+            rectX: 240, rectY: 130, rectWidth: 500, rectHeight: 180,
+            cardWidth: 336, cardHeight: 96, stageWidth: 1000, stageHeight: 700);
+        Assert.Equal((322.0, 24.0), nearTop);
+
+        var nearTopExpanded = ReaderPaneView.ClampOverlayCardPosition(
+            nearTop.X, nearTop.Y, cardWidth: 336, cardHeight: 138, stageWidth: 1000, stageHeight: 700);
+        Assert.Equal(nearTop, nearTopExpanded);
+
+        // Bottom-edge card: expanding downward would clip past bottom edge, so only nudge minimally upward.
+        var bottomEdgeExpanded = ReaderPaneView.ClampOverlayCardPosition(
+            currentX: 322, currentY: 592, cardWidth: 336, cardHeight: 138, stageWidth: 1000, stageHeight: 700);
+        Assert.Equal((322.0, 550.0), bottomEdgeExpanded);
+
+        // Selection past viewport bottom still clamps inside stage bounds.
+        var pastBottom = ReaderPaneView.ComputeOverlayCardPosition(
+            rectX: 240, rectY: 760, rectWidth: 500, rectHeight: 30,
+            cardWidth: 336, cardHeight: 96, stageWidth: 1000, stageHeight: 700);
+        Assert.Equal((322.0, 592.0), pastBottom);
     }
 }
