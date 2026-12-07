@@ -43,6 +43,7 @@ public sealed partial class ReaderPaneView
     private int _wheelAccum;
     private bool _ttsFollowPage = true;
     private int? _autoTurnTargetPage;
+    private readonly ReaderLivePageTracker _livePageTracker = new();
 
     partial void TocProbeOnJumpStart(uint section, string? anchor);
     partial void TocProbeOnLoadSectionReturned();
@@ -123,12 +124,46 @@ public sealed partial class ReaderPaneView
             _pendingTocTarget = null;
         _pendingContinuousCarry = continuousCarry;
         _currentSection = section;
-        _currentPage = 0;
-        _currentSentence = 0;
-        _scrollProgress = 0;
         _autoTurnTargetPage = null;
-        _layout = null;
+        _livePageTracker.Reset();
         _currentSentences = [];
+        if (!forceReload && _pager.TryGetPreloadedLayout(section, out var preloadedLayout) && preloadedLayout is not null)
+        {
+            _layout = preloadedLayout;
+            if (_settings.Mode == LayoutMode.Scrolled)
+            {
+                _currentPage = _pendingEndOfSection ? Math.Max(0, preloadedLayout.PageCount - 1) : 0;
+                _scrollProgress = _pendingEndOfSection ? 1.0 : 0.0;
+                _currentSentence = _pendingEndOfSection
+                    ? Math.Max(0, preloadedLayout.FirstSentenceOn(_currentPage))
+                    : (_pendingJumpSentence is int sj && sj > 0 && _pendingTocTarget is null ? sj : 0);
+            }
+            else if (_pendingEndOfSection)
+            {
+                _currentPage = Math.Max(0, preloadedLayout.PageCount - 1);
+                _scrollProgress = 0;
+                _currentSentence = preloadedLayout.FirstSentenceOn(_currentPage);
+            }
+            else if (_pendingJumpSentence is int jumpSent && jumpSent > 0 && _pendingTocTarget is null)
+            {
+                _currentPage = Math.Clamp(preloadedLayout.PageOf(jumpSent), 0, Math.Max(0, preloadedLayout.PageCount - 1));
+                _scrollProgress = 0;
+                _currentSentence = jumpSent;
+            }
+            else
+            {
+                _currentPage = 0;
+                _scrollProgress = 0;
+                _currentSentence = preloadedLayout.FirstSentenceOn(0);
+            }
+        }
+        else
+        {
+            _currentPage = 0;
+            _currentSentence = 0;
+            _scrollProgress = 0;
+            _layout = null;
+        }
         _ = LoadSpokenSentencesAsync(section, _sectionNavigation, syncAudio);
 
         DismissOverlays();
@@ -198,6 +233,7 @@ public sealed partial class ReaderPaneView
         if (!StillCurrent()) return;
         _currentPage = page;
         _currentSentence = sentence ?? _layout?.FirstSentenceOn(page) ?? 0;
+        _livePageTracker.Reset();
         UpdateHeaderAndStatus();
         SaveCurrentProgress();
     }
@@ -525,6 +561,7 @@ public sealed partial class ReaderPaneView
                 case "ready":
                 case "layout":
                     _layout = new SectionLayout(msg.PageCount ?? 1, msg.SentencePages, msg.PageFirstSentence);
+                    _livePageTracker.Reset();
                     if (msg.Type == "ready")
                     {
                         uint sectionAtStart = _currentSection;
@@ -588,6 +625,7 @@ public sealed partial class ReaderPaneView
                             }
                         }
 
+                        UpdateHeaderAndStatus();
                         _ = _pager.PreloadNeighborsAsync(_currentSection);
                         await DecorateSectionHostAsync(host, sectionAtStart);
                         TocProbeOnDecorated();
@@ -638,14 +676,30 @@ public sealed partial class ReaderPaneView
                     break;
 
                 case "page":
-                    _currentPage = Math.Max(0, msg.Page ?? 0);
+                {
+                    int settledPage = Math.Max(0, msg.Page ?? 0);
+                    if (_layout is not null)
+                        settledPage = Math.Clamp(settledPage, 0, Math.Max(0, _layout.PageCount - 1));
+
+                    var decision = _livePageTracker.EvaluateSettledPage(settledPage);
+                    if (decision.Action == SettledPageAction.VerifyWithWebView)
+                    {
+                        long navAtCheck = _sectionNavigation;
+                        var hostAtCheck = _pager.Current;
+                        int livePage = await hostAtCheck.CurrentPageAsync();
+                        if (_disposed || navAtCheck != _sectionNavigation || hostAtCheck != _pager.Current) return;
+                        if (!_livePageTracker.ConfirmVerifiedSettledPage(settledPage, livePage))
+                            break;
+                    }
+
+                    _currentPage = settledPage;
                     _currentSentence = _layout?.FirstSentenceOn(_currentPage) ?? _currentSentence;
                     SyncPinnedTocOnLocationChanged();
                     if (_autoTurnTargetPage == _currentPage)
                     {
                         _autoTurnTargetPage = null;
                     }
-                    else
+                    else if (decision.ShouldApplyTurnSideEffects)
                     {
                         TickReturnPillTurn();
                         if (_audio.IsPlaying && _speakingSentence >= 0 && _layout is not null)
@@ -658,6 +712,49 @@ public sealed partial class ReaderPaneView
                     if (_leftPaneOpen && _leftPaneTab == "toc") UpdateTocCurrentHighlight();
                     SaveCurrentProgress();
                     break;
+                }
+
+                case "winPage":
+                {
+                    if (_settings.Mode == LayoutMode.Paginated && msg.Page is int livePg && livePg >= 0)
+                    {
+                        int clamped = _layout is not null
+                            ? Math.Clamp(livePg, 0, Math.Max(0, _layout.PageCount - 1))
+                            : livePg;
+                        if (_livePageTracker.ShouldAcceptLivePage(clamped, msg.Seq ?? 0) && clamped != _currentPage)
+                        {
+                            _currentPage = clamped;
+                            _currentSentence = _layout?.FirstSentenceOn(_currentPage) ?? _currentSentence;
+                            SyncPinnedTocOnLocationChanged();
+                            UpdateHeaderAndStatus();
+                            if (_leftPaneOpen && _leftPaneTab == "toc") UpdateTocCurrentHighlight();
+                        }
+                    }
+                    break;
+                }
+
+                case "winScroll":
+                {
+                    if (_settings.Mode == LayoutMode.Scrolled
+                        && msg.Progress is double liveProg
+                        && _livePageTracker.ShouldAcceptLiveScroll(msg.Seq ?? 0))
+                    {
+                        double clamped = Math.Clamp(liveProg, 0.0, 1.0);
+                        if (Math.Abs(clamped - _scrollProgress) >= 0.0005)
+                        {
+                            _scrollProgress = clamped;
+                            if (_layout is not null)
+                            {
+                                _currentPage = Math.Clamp(
+                                    (int)Math.Round(clamped * Math.Max(0, _layout.PageCount - 1)),
+                                    0,
+                                    Math.Max(0, _layout.PageCount - 1));
+                            }
+                            UpdateHeaderAndStatus();
+                        }
+                    }
+                    break;
+                }
 
                 case "scroll":
                     if (msg.Sentence is int scrollSent && scrollSent >= 0)
@@ -980,7 +1077,7 @@ public sealed partial class ReaderPaneView
             DeleteMarkWithUndo(keyDelMark);
             return;
         }
-        if (k == " " || k == "Spacebar") { HandleSpaceKey(); return; }
+        if (!ctrl && !alt && (k == " " || k == "Spacebar" || c == "Space")) { HandleSpaceKey(shift); return; }
         if (!ctrl && !alt && (_activeSelection is not null || _editingMark is not null))
         {
             if (k == "1" || c == "Numpad1") { ApplySelectionStyle(MarkStyle.Yellow); return; }
@@ -1094,11 +1191,49 @@ public sealed partial class ReaderPaneView
         _autoTurnTargetPage = clamped;
         _currentPage = clamped;
         _currentSentence = _layout?.FirstSentenceOn(clamped) ?? _currentSentence;
+        UpdateHeaderAndStatus();
         bool smoothJump = !IsPageTurnReducedMotion && _library.Prefs.EffectivePageTurnStyle() == PageTurnStyle.Slide;
-        await _pager.Current.ScrollToPageAsync(clamped, animated: smoothJump);
-        if (_disposed) return;
+        long navAtJump = _sectionNavigation;
+        var host = _pager.Current;
+        long seq = await host.ScrollToPageAsync(clamped, animated: smoothJump);
+        if (_disposed || navAtJump != _sectionNavigation || host != _pager.Current) return;
+        _livePageTracker.RecordProgrammaticTurn(clamped, seq, appliedTurnSideEffects: true);
         UpdateHeaderAndStatus();
         SaveCurrentProgress();
+    }
+
+    private void ApplyImmediatePageTurn(TurnPageResult turn)
+    {
+        if (!turn.Moved) return;
+
+        if (_settings.Mode == LayoutMode.Scrolled)
+        {
+            if (turn.ScrollProgress is double sp)
+            {
+                _scrollProgress = Math.Clamp(sp, 0.0, 1.0);
+                _currentPage = Math.Max(0, turn.Page);
+                UpdateHeaderAndStatus();
+            }
+            return;
+        }
+
+        int clamped = _layout is not null
+            ? Math.Clamp(turn.Page, 0, Math.Max(0, _layout.PageCount - 1))
+            : Math.Max(0, turn.Page);
+        if (!_livePageTracker.RecordProgrammaticTurn(clamped, turn.Seq, appliedTurnSideEffects: true))
+            return;
+
+        _currentPage = clamped;
+        _currentSentence = _layout?.FirstSentenceOn(_currentPage) ?? _currentSentence;
+        SyncPinnedTocOnLocationChanged();
+        _autoTurnTargetPage = null;
+        TickReturnPillTurn();
+        if (_audio.IsPlaying && _speakingSentence >= 0 && _layout is not null)
+        {
+            _ttsFollowPage = _currentPage == _layout.PageOf(_speakingSentence);
+        }
+        UpdateHeaderAndStatus();
+        if (_leftPaneOpen && _leftPaneTab == "toc") UpdateTocCurrentHighlight();
     }
 
     private Task NextPageOrSectionAsync() => TurnPageOrSectionAsync(forward: true);
@@ -1131,10 +1266,11 @@ public sealed partial class ReaderPaneView
 
         ++_pageTurnToken;
         _pageTurnOverlay.Cancel();
-        bool moved = await host.TurnPageAsync(forward, animated: !IsPageTurnReducedMotion);
+        var turn = await host.TurnPageAsync(forward, animated: !IsPageTurnReducedMotion);
         if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return;
-        if (moved)
+        if (turn.Moved)
         {
+            ApplyImmediatePageTurn(turn);
             _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
         }
         else if (forward)
@@ -1227,10 +1363,13 @@ public sealed partial class ReaderPaneView
         double h = BookStage.ActualHeight;
         if (w <= 1 || h <= 1)
         {
-            bool fallbackMoved = await host.TurnPageAsync(forward, animated: false);
+            var fallbackTurn = await host.TurnPageAsync(forward, animated: false);
             if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return false;
-            if (fallbackMoved)
+            if (fallbackTurn.Moved)
+            {
+                ApplyImmediatePageTurn(fallbackTurn);
                 _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
+            }
             else if (forward)
             {
                 if (_library.NextSection(_bookId, _currentSection) is not null)
@@ -1286,10 +1425,13 @@ public sealed partial class ReaderPaneView
         if (outgoing is null)
         {
             _pageTurnOverlay.Cancel();
-            bool movedNoShot = await host.TurnPageAsync(forward, animated: false);
+            var noShotTurn = await host.TurnPageAsync(forward, animated: false);
             if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return false;
-            if (movedNoShot)
+            if (noShotTurn.Moved)
+            {
+                ApplyImmediatePageTurn(noShotTurn);
                 _library.PageTurnSounds.PlayManualTurn(isReadingAloud: readingAloud);
+            }
             else if (forward)
             {
                 if (_library.NextSection(_bookId, _currentSection) is not null)
@@ -1328,13 +1470,13 @@ public sealed partial class ReaderPaneView
             bool crossedForwardSection = !sameSection;
             if (sameSection)
             {
-                bool moved = await host.TurnPageAsync(forward: true, animated: false);
+                var turn = await host.TurnPageAsync(forward: true, animated: false);
                 if (_disposed || token != _pageTurnToken || navigation != _sectionNavigation || host != _pager.Current)
                 {
                     if (!_disposed && token == _pageTurnToken) _pageTurnOverlay.Cancel();
                     return false;
                 }
-                if (!moved)
+                if (!turn.Moved)
                 {
                     if (_library.NextSection(_bookId, fromSection) is uint nextSec && _pager.TryGetPreloadedPageCount(nextSec, out _))
                     {
@@ -1357,7 +1499,8 @@ public sealed partial class ReaderPaneView
                 }
                 else
                 {
-                    _currentPage = forwardTargetPage;
+                    forwardTargetPage = turn.Page;
+                    ApplyImmediatePageTurn(turn);
                 }
             }
             else if (neighborSection is uint nextSec)
@@ -1443,13 +1586,13 @@ public sealed partial class ReaderPaneView
         bool crossedSection = !sameSection;
         if (sameSection)
         {
-            bool moved = await host.TurnPageAsync(forward: false, animated: false);
+            var turn = await host.TurnPageAsync(forward: false, animated: false);
             if (_disposed || token != _pageTurnToken || navigation != _sectionNavigation || host != _pager.Current)
             {
                 if (!_disposed && token == _pageTurnToken) _pageTurnOverlay.Cancel();
                 return false;
             }
-            if (!moved)
+            if (!turn.Moved)
             {
                 if (_library.PreviousSection(_bookId, fromSection) is uint prevSec && _pager.TryGetPreloadedPageCount(prevSec, out int prevCount))
                 {
@@ -1471,7 +1614,8 @@ public sealed partial class ReaderPaneView
             }
             else
             {
-                _currentPage = targetPage;
+                targetPage = turn.Page;
+                ApplyImmediatePageTurn(turn);
             }
         }
         else if (neighborSection is uint prevSec)

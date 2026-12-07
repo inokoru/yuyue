@@ -508,7 +508,7 @@ public sealed class ReaderWebViewHost : IDisposable
                     const isAltShortcut = !ctrl && alt && (k === 'ArrowLeft' || k === 'ArrowRight');
                     const isNavKey = !ctrl && !alt && (
                         ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','PageUp','PageDown',' ','Escape','F3','F11','1','2','3','4','c','C','n','N','Delete','Backspace'].includes(k) ||
-                        c === 'Numpad1' || c === 'Numpad2' || c === 'Numpad3' || c === 'Numpad4'
+                        c === 'Space' || c === 'Numpad1' || c === 'Numpad2' || c === 'Numpad3' || c === 'Numpad4'
                     );
                     if (isCtrlShortcut || isAltShortcut || isNavKey) {
                         e.preventDefault();
@@ -516,6 +516,41 @@ public sealed class ReaderWebViewHost : IDisposable
                         window.chrome?.webview?.postMessage({ type: 'winKey', key: k, code: c, ctrl, shift, alt });
                     }
                 }, true);
+                window.__yyWinTurnSeq = 0;
+                window.__yyScrollProgress = () => {
+                    const ch = document.getElementById('yy-continuous-chapter');
+                    const start = ch ? ch.offsetTop : 0;
+                    const end = ch ? start + ch.offsetHeight : (document.scrollingElement ? document.scrollingElement.scrollHeight : 0);
+                    const max = end - start - window.innerHeight;
+                    const raw = max > 0 ? Math.max(0, Math.min(1, (window.pageYOffset - start) / max)) : 0;
+                    return Math.round(raw * 1000) / 1000;
+                };
+                let liveScrollRaf = 0;
+                let lastLivePage = -1;
+                let lastLiveProgress = -1;
+                const emitLiveProgress = () => {
+                    liveScrollRaf = 0;
+                    if (!window.yy || !document.documentElement.hasAttribute('data-yy-ready')) return;
+                    const seq = window.__yyWinTurnSeq || 0;
+                    if (document.documentElement.dataset.yyMode === 'scrolled') {
+                        lastLivePage = -1;
+                        const progress = window.__yyScrollProgress();
+                        if (progress !== lastLiveProgress) {
+                            lastLiveProgress = progress;
+                            window.chrome?.webview?.postMessage({ type: 'winScroll', progress, seq });
+                        }
+                        return;
+                    }
+                    lastLiveProgress = -1;
+                    const page = window.yy.currentPage();
+                    if (typeof page === 'number' && page >= 0 && page !== lastLivePage) {
+                        lastLivePage = page;
+                        window.chrome?.webview?.postMessage({ type: 'winPage', page, seq });
+                    }
+                };
+                window.addEventListener('scroll', () => {
+                    if (!liveScrollRaf) liveScrollRaf = requestAnimationFrame(emitLiveProgress);
+                }, { passive: true });
                 let bottomHot = false;
                 const setBottomHot = (next) => {
                     if (next === bottomHot) return;
@@ -613,19 +648,36 @@ public sealed class ReaderWebViewHost : IDisposable
 
     private const string ClearReaderSelectionScript = "window.yy.clearSelection(); window.yy.setLooking(null, null);";
 
-    public async Task<bool> TurnPageAsync(bool forward, bool animated)
+    public async Task<TurnPageResult> TurnPageAsync(bool forward, bool animated)
     {
         string method = forward ? "nextPage" : "prevPage";
+        string animJs = animated ? "true" : "false";
         var result = await CallAsync($@"(() => {{
-            if (!window.yy) return false;
+            if (!window.yy) return null;
             {ClearReaderSelectionScript}
-            return window.yy.{method}({(animated ? "true" : "false")});
+            const ok = window.yy.{method}({animJs});
+            if (!ok) return {{ moved: false }};
+            const seq = (window.__yyWinTurnSeq = (window.__yyWinTurnSeq || 0) + 1);
+            const scrolled = document.documentElement.dataset.yyMode === 'scrolled';
+            return {{
+                moved: true,
+                page: window.yy.currentPage(),
+                progress: scrolled && !{animJs} && typeof window.__yyScrollProgress === 'function' ? window.__yyScrollProgress() : null,
+                seq
+            }};
         }})();");
-        return result.Trim() == "true";
+        return TurnPageResult.Parse(result);
     }
 
-    public Task ScrollToPageAsync(int page, bool animated = false) =>
-        CallAsync($"window.yy && window.yy.scrollToPage({page}, {(animated ? "true" : "false")});");
+    public async Task<long> ScrollToPageAsync(int page, bool animated = false)
+    {
+        var raw = await CallAsync($@"(() => {{
+            if (!window.yy) return 0;
+            window.yy.scrollToPage({page}, {(animated ? "true" : "false")});
+            return (window.__yyWinTurnSeq = (window.__yyWinTurnSeq || 0) + 1);
+        }})();");
+        return long.TryParse(raw.Trim(), out long seq) && seq > 0 ? seq : 0;
+    }
 
     public Task SetContinuousNeighborsAsync(IReadOnlyList<uint>? previous, IReadOnlyList<uint>? next)
     {

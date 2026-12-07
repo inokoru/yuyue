@@ -66,6 +66,27 @@ public sealed class ReaderPagerHost : IDisposable
     }
 
     /// <summary>
+    /// Returns true when <paramref name="section"/> already has a measured <see cref="SectionLayout"/>
+    /// in a neighbor slot so cross-chapter navigation can display the exact page count and destination
+    /// page immediately without flashing <c>1 / 1</c>.
+    /// </summary>
+    public bool TryGetPreloadedLayout(uint section, out SectionLayout? layout)
+    {
+        var slot = _pool.FirstOrDefault(s =>
+            !ReferenceEquals(s, _current)
+            && s.Section == section
+            && (s.IsReady || s.HtmlReady)
+            && s.Layout is not null);
+        if (slot?.Layout is { } readyLayout)
+        {
+            layout = readyLayout;
+            return true;
+        }
+        layout = null;
+        return false;
+    }
+
+    /// <summary>
     /// Optional decorator invoked on preloaded neighbor slots right after <c>ApplySettingsAsync</c>
     /// so bubbles, marks, vocab, glosses, and cached translations settle before <c>IsReady</c> and <c>JoinAtEnd</c> page calculation.
     /// </summary>

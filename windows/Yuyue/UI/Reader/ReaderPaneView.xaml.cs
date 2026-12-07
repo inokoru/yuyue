@@ -1394,6 +1394,10 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         if (section == _currentSection && _pager.IsInitialized)
         {
             _currentSentence = clampedSent;
+            if (_settings.Mode == LayoutMode.Paginated && _layout is not null)
+                _currentPage = Math.Clamp(_layout.PageOf(clampedSent), 0, Math.Max(0, _layout.PageCount - 1));
+            _livePageTracker.Reset();
+            UpdateHeaderAndStatus();
             _ = _pager.Current.ScrollToSentenceAsync(clampedSent, animated: false, align: "top");
             return;
         }
@@ -1698,7 +1702,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             }
             if (key == VirtualKey.Space)
             {
-                HandleSpaceKey();
+                HandleSpaceKey(shift);
                 return true;
             }
             if (key == VirtualKey.Escape)
@@ -1736,21 +1740,44 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     public bool HandleMouseBackForward(bool isBack) => NavigateHistory(isBack);
 
+    internal enum ReaderSpaceKeyAction
+    {
+        ToggleListen,
+        NextPage,
+        PrevPage,
+    }
+
+    internal static ReaderSpaceKeyAction ResolveSpaceKeyAction(
+        bool shift,
+        string? readerSpaceAction,
+        bool ttsSessionActive,
+        bool audioPlaying)
+    {
+        if (shift) return ReaderSpaceKeyAction.PrevPage;
+        bool alwaysListen = string.Equals(readerSpaceAction, "listen", StringComparison.OrdinalIgnoreCase);
+        if (alwaysListen || ttsSessionActive || audioPlaying)
+            return ReaderSpaceKeyAction.ToggleListen;
+        return ReaderSpaceKeyAction.NextPage;
+    }
+
     /// <summary>
     /// Locked-in Windows 11 Smart Space decision:
-    /// Default ("smart"): Space pages down during quiet reading, and toggles play/pause while TTS/audio is active.
-    /// Optional ("listen"): Always toggles read-aloud (matching macOS habit).
+    /// Default ("smart"): Space pages down and Shift+Space pages up during quiet reading; Space toggles play/pause while TTS/audio is active.
+    /// Optional ("listen"): Space always toggles read-aloud (matching macOS habit); Shift+Space still pages up.
     /// </summary>
-    private void HandleSpaceKey()
+    private void HandleSpaceKey(bool shift = false)
     {
-        bool alwaysListen = string.Equals(_library.Prefs.ReaderSpaceAction, "listen", StringComparison.OrdinalIgnoreCase);
-        if (alwaysListen || _ttsSessionActive || _audio.IsPlaying)
+        switch (ResolveSpaceKeyAction(shift, _library.Prefs.ReaderSpaceAction, _ttsSessionActive, _audio.IsPlaying))
         {
-            ToggleListenPlayback();
-        }
-        else
-        {
-            _ = NextPageOrSectionAsync();
+            case ReaderSpaceKeyAction.ToggleListen:
+                ToggleListenPlayback();
+                break;
+            case ReaderSpaceKeyAction.PrevPage:
+                _ = PrevPageOrSectionAsync();
+                break;
+            default:
+                _ = NextPageOrSectionAsync();
+                break;
         }
     }
 
@@ -1784,22 +1811,29 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     private void UpdateHeaderAndStatus()
     {
-        TopBookTitleText.Text = _detail.Summary.Title;
+        if (TopBookTitleText.Text != _detail.Summary.Title)
+            TopBookTitleText.Text = _detail.Summary.Title;
         L10n.Skip(TopBookTitleText);
 
         string chapTitle = ResolveCurrentChapterTitle();
-        TopChapterText.Text = chapTitle;
+        if (TopChapterText.Text != chapTitle)
+            TopChapterText.Text = chapTitle;
         L10n.Skip(TopChapterText);
-        TopChapterSep.Visibility = string.IsNullOrWhiteSpace(chapTitle) ? Visibility.Collapsed : Visibility.Visible;
+        var sepVis = string.IsNullOrWhiteSpace(chapTitle) ? Visibility.Collapsed : Visibility.Visible;
+        if (TopChapterSep.Visibility != sepVis)
+            TopChapterSep.Visibility = sepVis;
 
         double bookFrac = CalculateCurrentBookFraction();
         double bookPct = Math.Clamp(bookFrac * 100.0, 0.0, 100.0);
-        TopProgressPctText.Text = $"{(int)Math.Round(bookPct)}%";
+        string topPctText = $"{(int)Math.Round(bookPct)}%";
+        if (TopProgressPctText.Text != topPctText)
+            TopProgressPctText.Text = topPctText;
 
+        string statusText;
         if (_settings.Mode == LayoutMode.Scrolled)
         {
             double secPct = Math.Clamp(_scrollProgress, 0.0, 1.0);
-            StatusProgressText.Text = L10n.T($"本章 {(int)Math.Round(secPct * 100)}% · {bookPct:0.#}%");
+            statusText = L10n.T($"本章 {(int)Math.Round(secPct * 100)}% · {bookPct:0.#}%");
         }
         else
         {
@@ -1808,11 +1842,23 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             int remPages = Math.Max(0, pageTotal - pageNum);
             int remMin = Math.Max(1, (int)Math.Ceiling(remPages * 1.2));
 
-            StatusProgressText.Text = L10n.T($"第 {pageNum} / {pageTotal} 页 · {bookPct:0.#}% · 本章还剩 {remMin} 分钟");
+            statusText = L10n.T($"第 {pageNum} / {pageTotal} 页 · {bookPct:0.#}% · 本章还剩 {remMin} 分钟");
         }
-        StatusFontSizeText.Text = $"{Math.Round(_settings.FontSize)}px";
-        StatusModeBtn.Content = L10n.T(_settings.Mode == LayoutMode.Scrolled ? "上下滚动" : "左右翻页");
-        StatusColBtn.Content = L10n.T(EffectiveColumnCount() == 2 ? "双栏" : "单栏");
+        if (StatusProgressText.Text != statusText)
+            StatusProgressText.Text = statusText;
+
+        string fontSizeText = $"{Math.Round(_settings.FontSize)}px";
+        if (StatusFontSizeText.Text != fontSizeText)
+            StatusFontSizeText.Text = fontSizeText;
+
+        string modeLabel = L10n.T(_settings.Mode == LayoutMode.Scrolled ? "上下滚动" : "左右翻页");
+        if (!Equals(StatusModeBtn.Content, modeLabel))
+            StatusModeBtn.Content = modeLabel;
+
+        string colLabel = L10n.T(EffectiveColumnCount() == 2 ? "双栏" : "单栏");
+        if (!Equals(StatusColBtn.Content, colLabel))
+            StatusColBtn.Content = colLabel;
+
         UpdateFloatingBarContent();
         UpdateTocProgressHeader();
         UpdateScrolledEdgeScrubberVisibility();

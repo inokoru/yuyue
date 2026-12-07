@@ -125,6 +125,9 @@ public sealed class ReaderMessage
     [JsonPropertyName("action")]
     public string? Action { get; set; }
 
+    [JsonPropertyName("seq")]
+    public long? Seq { get; set; }
+
     public static ReaderMessage? Parse(string json)
     {
         try

@@ -242,4 +242,111 @@ public sealed class ReaderBridgeContractTests
             ReaderPaneView.WordLookupTapAction.LookUp,
             ReaderPaneView.ResolveWordLookupTap(false, null, null, next, 1, hasLink: false, hasMark: false));
     }
+
+    [Fact]
+    public void SpaceKeyAction_SupportsShiftSpacePageUpAndPreservesSmartListenBehavior()
+    {
+        // Quiet reading with default "smart" mode: Space pages down, Shift+Space pages up.
+        Assert.Equal(
+            ReaderPaneView.ReaderSpaceKeyAction.NextPage,
+            ReaderPaneView.ResolveSpaceKeyAction(shift: false, readerSpaceAction: "smart", ttsSessionActive: false, audioPlaying: false));
+        Assert.Equal(
+            ReaderPaneView.ReaderSpaceKeyAction.PrevPage,
+            ReaderPaneView.ResolveSpaceKeyAction(shift: true, readerSpaceAction: "smart", ttsSessionActive: false, audioPlaying: false));
+
+        // Active TTS session / playback: bare Space toggles playback, Shift+Space still pages up.
+        Assert.Equal(
+            ReaderPaneView.ReaderSpaceKeyAction.ToggleListen,
+            ReaderPaneView.ResolveSpaceKeyAction(shift: false, readerSpaceAction: "smart", ttsSessionActive: true, audioPlaying: false));
+        Assert.Equal(
+            ReaderPaneView.ReaderSpaceKeyAction.ToggleListen,
+            ReaderPaneView.ResolveSpaceKeyAction(shift: false, readerSpaceAction: "smart", ttsSessionActive: false, audioPlaying: true));
+        Assert.Equal(
+            ReaderPaneView.ReaderSpaceKeyAction.PrevPage,
+            ReaderPaneView.ResolveSpaceKeyAction(shift: true, readerSpaceAction: "smart", ttsSessionActive: true, audioPlaying: true));
+
+        // Explicit "listen" mode: bare Space always toggles read-aloud, Shift+Space still pages up.
+        Assert.Equal(
+            ReaderPaneView.ReaderSpaceKeyAction.ToggleListen,
+            ReaderPaneView.ResolveSpaceKeyAction(shift: false, readerSpaceAction: "listen", ttsSessionActive: false, audioPlaying: false));
+        Assert.Equal(
+            ReaderPaneView.ReaderSpaceKeyAction.PrevPage,
+            ReaderPaneView.ResolveSpaceKeyAction(shift: true, readerSpaceAction: "listen", ttsSessionActive: false, audioPlaying: false));
+    }
+
+    [Fact]
+    public void TurnPageResult_AndLiveBridgeMessages_ParseCleanly()
+    {
+        var paginated = TurnPageResult.Parse("""{"moved":true,"page":23,"progress":null,"seq":7}""");
+        Assert.True(paginated.Moved);
+        Assert.Equal(23, paginated.Page);
+        Assert.Null(paginated.ScrollProgress);
+        Assert.Equal(7, paginated.Seq);
+
+        var scrolled = TurnPageResult.Parse("""{"moved":true,"page":4,"progress":0.425,"seq":8}""");
+        Assert.True(scrolled.Moved);
+        Assert.Equal(4, scrolled.Page);
+        Assert.Equal(0.425, scrolled.ScrollProgress);
+        Assert.Equal(8, scrolled.Seq);
+
+        Assert.False(TurnPageResult.Parse("""{"moved":false}""").Moved);
+        Assert.False(TurnPageResult.Parse("null").Moved);
+        Assert.False(TurnPageResult.Parse("not-json").Moved);
+
+        var winPage = ReaderMessage.Parse("""{"type":"winPage","page":15,"seq":9}""");
+        Assert.NotNull(winPage);
+        Assert.Equal("winPage", winPage!.Type);
+        Assert.Equal(15, winPage.Page);
+        Assert.Equal(9, winPage.Seq);
+
+        var winScroll = ReaderMessage.Parse("""{"type":"winScroll","progress":0.612,"seq":10}""");
+        Assert.NotNull(winScroll);
+        Assert.Equal("winScroll", winScroll!.Type);
+        Assert.Equal(0.612, winScroll.Progress);
+        Assert.Equal(10, winScroll.Seq);
+    }
+
+    [Fact]
+    public void LivePageTracker_UpdatesImmediatelyWithoutStaleFlickerOrDoubleSideEffects()
+    {
+        var tracker = new ReaderLivePageTracker();
+
+        // Single programmatic turn 22 -> 23 applies side effects immediately; settled page 23 must not double-tick.
+        Assert.True(tracker.RecordProgrammaticTurn(targetPage: 23, seq: 1, appliedTurnSideEffects: true));
+        Assert.Equal(23, tracker.PendingTargetPage);
+
+        var settledMatch = tracker.EvaluateSettledPage(23);
+        Assert.Equal(SettledPageAction.Accept, settledMatch.Action);
+        Assert.False(settledMatch.ShouldApplyTurnSideEffects);
+        Assert.Null(tracker.PendingTargetPage);
+
+        // Rapid multi-page burst 23 -> 24 -> 25: stale winPage/page for 24 must be dropped, final 25 accepted.
+        Assert.True(tracker.RecordProgrammaticTurn(targetPage: 24, seq: 2, appliedTurnSideEffects: true));
+        Assert.True(tracker.RecordProgrammaticTurn(targetPage: 25, seq: 3, appliedTurnSideEffects: true));
+        Assert.False(tracker.RecordProgrammaticTurn(targetPage: 24, seq: 2, appliedTurnSideEffects: true)); // out-of-order rejected
+        Assert.False(tracker.ShouldAcceptLivePage(page: 24, seq: 2)); // stale live page rejected
+        Assert.True(tracker.ShouldAcceptLivePage(page: 25, seq: 3));
+
+        var staleSettled = tracker.EvaluateSettledPage(24);
+        Assert.Equal(SettledPageAction.VerifyWithWebView, staleSettled.Action);
+        Assert.False(tracker.ConfirmVerifiedSettledPage(settledPage: 24, webViewCurrentPage: 25)); // WebView is at 25 -> drop
+        Assert.Equal(25, tracker.PendingTargetPage);
+
+        var finalSettled = tracker.EvaluateSettledPage(25);
+        Assert.Equal(SettledPageAction.Accept, finalSettled.Action);
+        Assert.False(finalSettled.ShouldApplyTurnSideEffects);
+
+        // Manual touchpad swipe after settle (seq unchanged at 3): live winPage updates immediately and settle ticks once.
+        Assert.True(tracker.ShouldAcceptLivePage(page: 26, seq: 3));
+        var manualSettled = tracker.EvaluateSettledPage(26);
+        Assert.Equal(SettledPageAction.Accept, manualSettled.Action);
+        Assert.True(manualSettled.ShouldApplyTurnSideEffects);
+
+        // Genuine manual override while a programmatic target was never settled (e.g., forward then back to postedPage):
+        Assert.True(tracker.RecordProgrammaticTurn(targetPage: 22, seq: 4, appliedTurnSideEffects: true));
+        var manualOverride = tracker.EvaluateSettledPage(20);
+        Assert.Equal(SettledPageAction.VerifyWithWebView, manualOverride.Action);
+        Assert.True(tracker.ConfirmVerifiedSettledPage(settledPage: 20, webViewCurrentPage: 20));
+        Assert.Null(tracker.PendingTargetPage);
+    }
 }
