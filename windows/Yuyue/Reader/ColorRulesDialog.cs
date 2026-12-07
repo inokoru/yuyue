@@ -73,6 +73,17 @@ public static class ColorRulesDialog
         return outList;
     }
 
+    internal static string FormatQuickColorDisplayWord(string? raw, int maxLen = 14)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var parts = raw.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        string singleLine = string.Join(" ", parts.Select(s => s.Trim()).Where(s => s.Length > 0));
+        if (singleLine.Length <= maxLen) return singleLine;
+        int cut = maxLen;
+        if (cut > 0 && char.IsHighSurrogate(singleLine[cut - 1])) cut--;
+        return singleLine[..cut] + "…";
+    }
+
     internal static (string Text, int Caret) ApplyRegexSymbol(string current, int selStart, int selLength, string insert, int cursorOffset)
     {
         current ??= "";
@@ -201,29 +212,31 @@ public static class ColorRulesDialog
         var p = ThemeHelper.Palette(dark);
         ContentDialog? dlgRef = null;
 
-        var body = new StackPanel { Spacing = 12 };
-        var header = new StackPanel { Spacing = 2 };
-        header.Children.Add(new TextBlock
-        {
-            Text = L10n.T("朗读高亮"),
-            FontSize = 15,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = ThemeHelper.Brush(p.T1),
-        });
-        header.Children.Add(new TextBlock
-        {
-            Text = L10n.T("作用于全部书 · 自动适配日夜纸色"),
-            FontSize = 12,
-            Foreground = ThemeHelper.Brush(p.T3),
-        });
-        body.Children.Add(header);
+        var root = new StackPanel { Spacing = 0 };
+        var body = new StackPanel { Spacing = 12, Padding = new Thickness(22, 18, 22, 18) };
+        body.Children.Add(YYChrome.MakeDialogHeader(
+            "朗读高亮",
+            "作用于全部书 · 自动适配日夜纸色",
+            () => dlgRef?.Hide(),
+            dark,
+            titleSize: 16));
         body.Children.Add(BuildReadHighlightSettingsPanel(library, dark, onChanged));
+        root.Children.Add(body);
 
-        var okBtn = YYChrome.MakeDialogButton(L10n.T("完成"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, "warm", height: 34, horizontalPadding: 20);
+        var okBtn = YYChrome.MakeDialogButton(L10n.T("完成"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, "warm", height: 32, horizontalPadding: 20);
+        okBtn.MinWidth = 84;
         okBtn.HorizontalAlignment = HorizontalAlignment.Right;
-        body.Children.Add(okBtn);
+        root.Children.Add(new Border
+        {
+            Background = ThemeHelper.Brush(RulesStudioChrome.FooterBg(dark)),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            CornerRadius = new CornerRadius(0, 0, 10, 10),
+            Padding = new Thickness(22, 12, 22, 14),
+            Child = okBtn,
+        });
 
-        dlgRef = YYChrome.CreateFluentDialog(xamlRoot, dark, 460, body, tint: library.Prefs.Tint);
+        dlgRef = YYChrome.CreateFluentDialog(xamlRoot, dark, 460, root, tint: library.Prefs.Tint);
         await dlgRef.ShowSafeAsync(library.Prefs.Tint);
     }
 
@@ -303,8 +316,10 @@ public static class ColorRulesDialog
         bool dark,
         YYTint tint,
         Action<string?> onPick,
-        bool singleRow = false)
+        bool singleRow = false,
+        bool? swatchDark = null)
     {
+        bool dotDark = swatchDark ?? dark;
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(tint, dark);
         bool isAuto = allowAuto && string.IsNullOrWhiteSpace(selected);
@@ -374,7 +389,7 @@ public static class ColorRulesDialog
         {
             var swCap = sw;
             bool sel = string.Equals(selected, swCap.Id, StringComparison.OrdinalIgnoreCase);
-            Color dotCol = CustomPaperDialog.ParseHexColor(dark ? swCap.Dark : swCap.Light, tc.Accent);
+            Color dotCol = CustomPaperDialog.ParseHexColor(dotDark ? swCap.Dark : swCap.Light, tc.Accent);
             var ring = new Border
             {
                 Width = 26,
@@ -387,7 +402,7 @@ public static class ColorRulesDialog
                 {
                     CornerRadius = new CornerRadius(10),
                     Background = ThemeHelper.Brush(dotCol),
-                    BorderBrush = ThemeHelper.Brush(WithAlpha(dark ? Colors.White : Colors.Black, 36)),
+                    BorderBrush = ThemeHelper.Brush(WithAlpha(dotDark ? Colors.White : Colors.Black, 36)),
                     BorderThickness = new Thickness(0.75),
                 },
             };
@@ -528,6 +543,84 @@ public static class ColorRulesDialog
         wrap.Children.Add(row1);
         if (row2.Children.Count > 0) wrap.Children.Add(row2);
         return wrap;
+    }
+
+    private static Grid BuildRuleStylePicker(
+        ColorRuleStyle selected,
+        string? colorSpec,
+        string? darkColorOverride,
+        bool dark,
+        YYTint tint,
+        FontFamily serif,
+        Action<ColorRuleStyle> onPick)
+    {
+        var p = ThemeHelper.Palette(dark);
+        var tc = ThemeHelper.TintColors(tint, dark);
+        var styleGrid = new Grid { ColumnSpacing = 6 };
+        for (int i = 0; i < RuleStyles.Length; i++)
+            styleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        Color col = ResolvePreviewInk(colorSpec, darkColorOverride, dark, tc.Accent);
+        for (int i = 0; i < RuleStyles.Length; i++)
+        {
+            var (st, lbl) = RuleStyles[i];
+            var stCap = st;
+            bool sel = selected == st;
+
+            var sampleTb = L10n.Skip(new TextBlock
+            {
+                Text = L10n.T("示例"),
+                FontFamily = serif,
+                FontSize = 12,
+                Foreground = ThemeHelper.Brush(col),
+                HorizontalAlignment = HorizontalAlignment.Center,
+            });
+            if (st == ColorRuleStyle.Underline) sampleTb.TextDecorations = TextDecorations.Underline;
+            var sampleView = new Border
+            {
+                CornerRadius = new CornerRadius(4),
+                Background = st == ColorRuleStyle.Tint
+                    ? ThemeHelper.Brush(WithAlpha(col, (byte)(dark ? 52 : 34)))
+                    : new SolidColorBrush(Colors.Transparent),
+                Padding = new Thickness(5, 1, 5, 1),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Child = sampleTb,
+            };
+
+            var stBtn = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Height = 48,
+                Padding = new Thickness(6, 4, 6, 4),
+                CornerRadius = new CornerRadius(6),
+                Background = ThemeHelper.Brush(sel ? tc.Soft : p.Card),
+                BorderBrush = ThemeHelper.Brush(sel ? tc.Accent : p.Line),
+                BorderThickness = new Thickness(sel ? 1.5 : 1),
+                UseSystemFocusVisuals = false,
+                Content = new StackPanel
+                {
+                    Spacing = 2,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Children =
+                    {
+                        sampleView,
+                        new TextBlock
+                        {
+                            Text = L10n.T(lbl),
+                            FontSize = 10.5,
+                            Foreground = ThemeHelper.Brush(sel ? tc.Accent : p.T2),
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                        },
+                    },
+                },
+            };
+            stBtn.Click += (_, _) => onPick(stCap);
+            Grid.SetColumn(stBtn, i);
+            styleGrid.Children.Add(stBtn);
+        }
+        return styleGrid;
     }
 
     // =========================================================================
@@ -2248,67 +2341,21 @@ public static class ColorRulesDialog
                     FontWeight = FontWeights.Medium,
                     Foreground = ThemeHelper.Brush(p.T2),
                 });
-                var styleGrid = new Grid { ColumnSpacing = 6 };
-                for (int i = 0; i < RuleStyles.Length; i++)
-                    styleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-                Color col = ResolvePreviewInk(draft.Color, draft.DarkColor, dark, tint.Accent);
-                for (int i = 0; i < RuleStyles.Length; i++)
-                {
-                    var (st, lbl) = RuleStyles[i];
-                    var stCap = st;
-                    bool sel = draft.Style == st;
-
-                    var sampleTb = L10n.Skip(new TextBlock
+                appearanceHost.Children.Add(BuildRuleStylePicker(
+                    draft.Style,
+                    draft.Color,
+                    draft.DarkColor,
+                    dark,
+                    library.Prefs.Tint,
+                    serif,
+                    picked =>
                     {
-                        Text = L10n.T("示例"),
-                        FontFamily = serif,
-                        FontSize = 12,
-                        Foreground = ThemeHelper.Brush(col),
-                    });
-                    if (st == ColorRuleStyle.Underline) sampleTb.TextDecorations = TextDecorations.Underline;
-                    FrameworkElement sampleView = st == ColorRuleStyle.Tint
-                        ? new Border
-                        {
-                            CornerRadius = new CornerRadius(4),
-                            Background = ThemeHelper.Brush(WithAlpha(col, (byte)(dark ? 52 : 34))),
-                            Padding = new Thickness(5, 1, 5, 1),
-                            Child = sampleTb,
-                        }
-                        : sampleTb;
-
-                    var stBtn = new Button
-                    {
-                        HorizontalAlignment = HorizontalAlignment.Stretch,
-                        Height = 46,
-                        CornerRadius = new CornerRadius(6),
-                        Background = ThemeHelper.Brush(sel ? tint.Soft : p.Card),
-                        BorderBrush = ThemeHelper.Brush(sel ? tint.Accent : p.Line),
-                        BorderThickness = new Thickness(sel ? 1.5 : 1),
-                        UseSystemFocusVisuals = false,
-                        Content = new StackPanel
-                        {
-                            Spacing = 2,
-                            HorizontalAlignment = HorizontalAlignment.Center,
-                            Children =
-                            {
-                                sampleView,
-                                new TextBlock { Text = L10n.T(lbl), FontSize = 10.5, Foreground = ThemeHelper.Brush(sel ? tint.Accent : p.T2), HorizontalAlignment = HorizontalAlignment.Center },
-                            },
-                        },
-                    };
-                    stBtn.Click += (_, _) =>
-                    {
-                        draft = draft with { Style = stCap };
+                        draft = draft with { Style = picked };
                         MarkDraftDirty();
                         RenderAppearance();
                         if (draft.Kind == ColorRuleKind.Keyword) RenderKindAndMatch();
                         RenderPreview();
-                    };
-                    Grid.SetColumn(stBtn, i);
-                    styleGrid.Children.Add(stBtn);
-                }
-                appearanceHost.Children.Add(styleGrid);
+                    }));
             }
 
             void RenderScope()
@@ -2385,7 +2432,7 @@ public static class ColorRulesDialog
     {
         string trimmed = (rawText ?? "").Trim();
         bool multiParagraph = trimmed.Contains('\n') || trimmed.Contains('\r');
-        string displayWord = trimmed.Length > 14 ? trimmed[..14] + "…" : trimmed;
+        string displayWord = FormatQuickColorDisplayWord(trimmed);
 
         bool dark = xamlRoot.Content is FrameworkElement fe && ThemeHelper.IsDark(fe.ActualTheme);
         var p = ThemeHelper.Palette(dark);
@@ -2459,56 +2506,88 @@ public static class ColorRulesDialog
             };
         }
 
-        var root = new StackPanel { Spacing = 12 };
+        var root = new StackPanel { Spacing = 0 };
         var header = new Grid { ColumnSpacing = 8 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(new StackPanel
+        header.Children.Add(new TextBlock
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
+            Text = L10n.T("着色规则"),
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T1),
             VerticalAlignment = VerticalAlignment.Center,
-            Children =
-            {
-                new TextBlock { Text = L10n.T("着色规则"), FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) },
-                L10n.Skip(new TextBlock { Text = $"“{displayWord}”", FontSize = 12.5, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis }),
-            },
         });
-        var closeBtn = new Button
+        var wordTb = L10n.Skip(new TextBlock
         {
-            Width = 28,
-            Height = 28,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(14),
-            Background = ThemeHelper.Brush(p.Inset),
-            BorderThickness = new Thickness(0),
-            Content = YYIcons.Make("xmark", 10, ThemeHelper.Brush(p.T2)),
-        };
-        closeBtn.Click += (_, _) => dlgRef?.Hide();
-        Grid.SetColumn(closeBtn, 1);
+            Text = $"“{displayWord}”",
+            FontSize = 12.5,
+            Foreground = ThemeHelper.Brush(p.T3),
+            VerticalAlignment = VerticalAlignment.Center,
+            MaxLines = 1,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        Grid.SetColumn(wordTb, 1);
+        header.Children.Add(wordTb);
+        var closeBtn = YYChrome.MakeDialogCloseButton(() => dlgRef?.Hide(), dark, size: 32);
+        closeBtn.Margin = new Thickness(0, -4, -8, -4);
+        Grid.SetColumn(closeBtn, 2);
         header.Children.Add(closeBtn);
-        root.Children.Add(header);
+        root.Children.Add(new Border
+        {
+            Padding = new Thickness(22, 18, 22, 12),
+            Child = header,
+        });
+
+        var footerBand = new Border
+        {
+            Background = ThemeHelper.Brush(RulesStudioChrome.FooterBg(dark)),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            CornerRadius = new CornerRadius(0, 0, 10, 10),
+            Padding = new Thickness(22, 12, 22, 14),
+        };
 
         if (multiParagraph)
         {
+            var warnRow = new Grid { ColumnSpacing = 10 };
+            warnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            warnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var warnIcon = YYIcons.Make("alert-triangle", 15, ThemeHelper.Brush(p.Warn));
+            warnIcon.VerticalAlignment = VerticalAlignment.Top;
+            warnIcon.Margin = new Thickness(0, 2, 0, 0);
+            warnRow.Children.Add(warnIcon);
+            var warnTb = new TextBlock
+            {
+                Text = L10n.T("着色规则按段落匹配正文，当前选中的内容跨了多个段落，请重新选中同一段内的词句。"),
+                FontSize = 12.5,
+                LineHeight = 19,
+                Foreground = ThemeHelper.Brush(p.Warn),
+                TextWrapping = TextWrapping.Wrap,
+            };
+            Grid.SetColumn(warnTb, 1);
+            warnRow.Children.Add(warnTb);
+
             root.Children.Add(new Border
             {
-                CornerRadius = new CornerRadius(8),
-                Background = ThemeHelper.Brush(p.Card),
-                BorderBrush = ThemeHelper.Brush(p.Line),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 10, 12, 10),
-                Child = new TextBlock
+                Padding = new Thickness(22, 0, 22, 18),
+                Child = new Border
                 {
-                    Text = L10n.T("着色规则按段落匹配正文，当前选中的内容跨了多个段落，请重新选中同一段内的词句。"),
-                    FontSize = 12,
-                    Foreground = ThemeHelper.Brush(p.Warn),
-                    TextWrapping = TextWrapping.Wrap,
+                    CornerRadius = new CornerRadius(8),
+                    Background = ThemeHelper.Brush(WithAlpha(p.Warn, (byte)(dark ? 22 : 14))),
+                    BorderBrush = ThemeHelper.Brush(WithAlpha(p.Warn, (byte)(dark ? 72 : 58))),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(14, 12, 14, 12),
+                    Child = warnRow,
                 },
             });
+
             var okBtn = YYChrome.MakeDialogButton(L10n.T("好了"), () => dlgRef?.Hide(), dark, library.Prefs.Tint, kind: "primary", height: 32, horizontalPadding: 18);
+            okBtn.MinWidth = 84;
             okBtn.HorizontalAlignment = HorizontalAlignment.Right;
-            root.Children.Add(okBtn);
+            footerBand.Child = okBtn;
+            root.Children.Add(footerBand);
         }
         else
         {
@@ -2608,25 +2687,26 @@ public static class ColorRulesDialog
             void RenderCreator()
             {
                 creatorHost.Children.Clear();
-                creatorHost.Children.Add(BuildColorSwatchStrip(palette, colorSpec, allowAuto: false, previewDark, library.Prefs.Tint, picked =>
+                creatorHost.Children.Add(BuildColorSwatchStrip(palette, colorSpec, allowAuto: false, dark, library.Prefs.Tint, picked =>
                 {
                     if (string.IsNullOrWhiteSpace(picked)) return;
                     colorSpec = picked;
                     RenderCreator();
                     RenderPreview();
-                }, singleRow: true));
-                creatorHost.Children.Add(YYChrome.MakeSegmentedBar(
-                    [("text", "纯变色"), ("tint", "淡底色"), ("underline", "细下划线")],
-                    style switch { ColorRuleStyle.Tint => "tint", ColorRuleStyle.Underline => "underline", _ => "text" },
-                    v =>
-                    {
-                        style = v switch { "tint" => ColorRuleStyle.Tint, "underline" => ColorRuleStyle.Underline, _ => ColorRuleStyle.Text };
-                        RenderPreview();
-                    },
+                }, singleRow: true, swatchDark: previewDark));
+                creatorHost.Children.Add(BuildRuleStylePicker(
+                    style,
+                    colorSpec,
+                    darkColorOverride: null,
                     dark,
-                    fontSize: 11.5,
-                    height: 28,
-                    stretch: true));
+                    library.Prefs.Tint,
+                    serif,
+                    picked =>
+                    {
+                        style = picked;
+                        RenderCreator();
+                        RenderPreview();
+                    }));
                 creatorHost.Children.Add(YYChrome.MakeSegmentedBar(
                     [("book", "仅用于这本书"), ("all", "用于全部书")],
                     forBook ? "book" : "all",
@@ -2640,7 +2720,7 @@ public static class ColorRulesDialog
             RenderPreview();
             RenderCreator();
 
-            var bodyStack = new StackPanel { Spacing = 10 };
+            var bodyStack = new StackPanel { Spacing = 10, Padding = new Thickness(22, 0, 22, 16) };
             bodyStack.Children.Add(previewHost);
 
             if (trimmed.Length > 30)
@@ -2814,11 +2894,11 @@ public static class ColorRulesDialog
             }, dark, library.Prefs.Tint, kind: "primary", height: 32, horizontalPadding: 16);
             Grid.SetColumn(createBtn, 2);
             footer.Children.Add(createBtn);
-            root.Children.Add(footer);
+            footerBand.Child = footer;
+            root.Children.Add(footerBand);
         }
 
         dlgRef = YYChrome.CreateFluentDialog(xamlRoot, dark, 460, root, maxHeight: 590, tint: library.Prefs.Tint);
-        L10n.ApplyTree(root);
         await dlgRef.ShowSafeAsync(library.Prefs.Tint);
 
         if (openFullDraft is not null)

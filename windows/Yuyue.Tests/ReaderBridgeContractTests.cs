@@ -148,5 +148,10 @@ public sealed class ReaderBridgeContractTests
         var (withPipe, pipeCaret) = ColorRulesDialog.ApplyRegexSymbol(withGroup, groupCaret, 0, "|", 0);
         Assert.Equal("第(|)回", withPipe);
         Assert.Equal(3, pipeCaret);
+
+        Assert.Equal(": ActionGenera…", ColorRulesDialog.FormatQuickColorDisplayWord(": ActionGenerator<ActionTemplate>"));
+        Assert.Equal("waitOnce const", ColorRulesDialog.FormatQuickColorDisplayWord("waitOnce\r\n  const "));
+        Assert.Equal("第一段 第二段", ColorRulesDialog.FormatQuickColorDisplayWord("第一段\n\n第二段"));
+        Assert.Equal("a123456789012…", ColorRulesDialog.FormatQuickColorDisplayWord("a123456789012😀tail"));
     }
 }
