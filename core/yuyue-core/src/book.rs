@@ -1812,7 +1812,7 @@ fn build_txt(
         .clone()
         .filter(|t| !t.is_empty())
         .or_else(|| parsed_fallback.as_ref().map(|(t, _)| t.clone()))
-        .unwrap_or_else(|| fallback_title.trim_matches(['《', '》']).to_string());
+        .unwrap_or_else(|| txt::strip_book_marks(fallback_title).to_string());
     let authors = structured
         .author
         .clone()
@@ -2144,5 +2144,28 @@ mod tests {
         assert!(resolve_relative_path(&base, "a\0b").is_none());
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn txt_import_preserves_unmatched_book_marks_in_filename() {
+        let books = temp_dir("txt-book-marks");
+        let body = "第一章 开始\n正文第一段。\n";
+
+        let author_title = books.join("作者《作品名》.txt");
+        fs::write(&author_title, body).unwrap();
+        let imported = import(&books, &author_title).unwrap();
+        assert_eq!(imported.title, "作者《作品名》");
+
+        let wrapped = books.join("《纯书名》.txt");
+        fs::write(&wrapped, "第一章 开始\n另一段正文。\n").unwrap();
+        let imported_wrapped = import(&books, &wrapped).unwrap();
+        assert_eq!(imported_wrapped.title, "纯书名");
+
+        let pair_titles = books.join("《上卷》《下卷》.txt");
+        fs::write(&pair_titles, "第一章 开始\n第三段正文。\n").unwrap();
+        let imported_pair = import(&books, &pair_titles).unwrap();
+        assert_eq!(imported_pair.title, "《上卷》《下卷》");
+
+        fs::remove_dir_all(&books).unwrap();
     }
 }

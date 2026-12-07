@@ -611,13 +611,43 @@ fn chapters_from(lines: &[&str], start: usize, headings: &Headings) -> Vec<Chapt
 const TITLE_LABELS: &[&str] = &["书名", "書名", "Title"];
 const AUTHOR_LABELS: &[&str] = &["作者", "著者", "Author"];
 
+/// Strips `open` and `close` only when they form a single balanced outer pair wrapping all of `s`.
+/// Preserves strings with separate bracketed segments like `《上》《下》` or `【甲】【乙】`.
+fn strip_matching_pair(s: &str, open: char, close: char) -> Option<&str> {
+    let inner = s.strip_prefix(open)?.strip_suffix(close)?;
+    let mut depth: i32 = 1;
+    for c in inner.chars() {
+        if c == open {
+            depth += 1;
+        } else if c == close {
+            depth -= 1;
+            if depth == 0 {
+                return None;
+            }
+        }
+    }
+    (depth == 1).then_some(inner)
+}
+
+/// Strips enclosing pairs of Chinese book-title marks (`《…》`) only when they wrap the whole
+/// string (e.g. `《三体》` → `三体`), preserving `作者《作品名》`, `《作品名》作者`, and `《上》《下》`.
+pub(crate) fn strip_book_marks(mut s: &str) -> &str {
+    loop {
+        let trimmed = trim(s);
+        match strip_matching_pair(trimmed, '《', '》') {
+            Some(inner) if !trim(inner).is_empty() => s = trim(inner),
+            _ => return trimmed,
+        }
+    }
+}
+
 /// Strips one or two pairs of matching decorative brackets ("『…』", "【…】", "《…》"…).
 fn strip_brackets(mut s: &str) -> &str {
     for _ in 0..2 {
         let before = s;
         s = trim(s);
         for (open, close) in [('『', '』'), ('【', '】'), ('「', '」'), ('《', '》'), ('[', ']'), ('（', '）'), ('(', ')')] {
-            if let Some(inner) = s.strip_prefix(open).and_then(|r| r.strip_suffix(close)) {
+            if let Some(inner) = strip_matching_pair(s, open, close) {
                 s = trim(inner);
                 break;
             }
@@ -753,7 +783,7 @@ fn front_matter(lines: &[&str], headings: &Headings) -> (Option<String>, Option<
             && line.chars().count() <= 30
             && !line.ends_with(['。', '！', '？', '，', '；', '.', '!', '?', ',', ';'])
         {
-            title = Some(line.trim_matches(['《', '》']).to_string());
+            title = Some(strip_book_marks(line).to_string());
             true
         } else if seen == 2 && start > 0 && author.is_none() && !headings.is(line) {
             let name = line.strip_prefix("by ").or_else(|| line.strip_prefix("By ")).unwrap_or(line);
@@ -1140,5 +1170,27 @@ mod tests {
             book.chapters[0].paragraphs,
             vec!["他推开门走了进去。", "屋子里一片安静。", "桌上放着一封信。"]
         );
+    }
+
+    #[test]
+    fn strip_book_marks_only_removes_enclosing_pairs() {
+        assert_eq!(strip_book_marks("《作品名》"), "作品名");
+        assert_eq!(strip_book_marks("《《作品名》》"), "作品名");
+        assert_eq!(strip_book_marks("《评《红楼梦》》"), "评《红楼梦》");
+        assert_eq!(strip_book_marks("作者《作品名》"), "作者《作品名》");
+        assert_eq!(strip_book_marks("《作品名》作者"), "《作品名》作者");
+        assert_eq!(strip_book_marks("《上卷》《下卷》"), "《上卷》《下卷》");
+        assert_eq!(strip_book_marks("《三体》与《球状闪电》"), "《三体》与《球状闪电》");
+        assert_eq!(strip_book_marks("《》"), "《》");
+
+        // First-line title in TXT front matter preserves inner/partial book marks.
+        let book = structure("作者《作品名》\n\n第一章 开始\n正文。\n");
+        assert_eq!(book.title.as_deref(), Some("作者《作品名》"));
+
+        let book2 = structure("《作品名》\n\n第一章 开始\n正文。\n");
+        assert_eq!(book2.title.as_deref(), Some("作品名"));
+
+        let book3 = structure("书名：《上卷》《下卷》\n\n第一章 开始\n正文。\n");
+        assert_eq!(book3.title.as_deref(), Some("《上卷》《下卷》"));
     }
 }
