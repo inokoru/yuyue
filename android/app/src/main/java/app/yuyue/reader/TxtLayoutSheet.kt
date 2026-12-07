@@ -68,7 +68,10 @@ fun TxtLayoutSheet(library: Library, bookID: String, title: String, rebuilt: () 
     LaunchedEffect(choice) {
         // A rule being typed is tried once the typing pauses; a tapped encoding at once.
         if (layout != null) delay(250)
-        layout = withContext(Dispatchers.IO) { runCatching { core.txtLayout(bookID, choice) }.getOrNull() }
+        layout = withContext(Dispatchers.IO) {
+            library.prepareExternalBook(bookID)
+            runCatching { core.txtLayout(bookID, choice) }.getOrNull()
+        }
     }
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = YY.c.bg, dragHandle = { YYSheetDragHandle() }) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
@@ -105,7 +108,10 @@ fun TxtLayoutSheet(library: Library, bookID: String, title: String, rebuilt: () 
                     working = true
                     scope.launch {
                         try {
-                            withContext(Dispatchers.IO) { core.setTxtChoice(bookID, choice) }
+                            withContext(Dispatchers.IO) {
+                                library.prepareExternalBook(bookID)
+                                core.setTxtChoice(bookID, choice)
+                            }
                             library.reload()
                             rebuilt()
                         } catch (e: Exception) {

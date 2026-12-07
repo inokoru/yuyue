@@ -18,33 +18,39 @@ object PdfInfoReader {
     class Locked : Exception()
     class Unreadable : Exception()
 
-    fun read(file: File): PdfInfo {
-        val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+    fun read(file: File): PdfInfo =
+        read(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY))
+
+    fun read(fd: ParcelFileDescriptor): PdfInfo {
         val renderer = try {
             PdfRenderer(fd)
         } catch (e: SecurityException) {
-            fd.close()
+            runCatching { fd.close() }
             throw Locked()
         } catch (e: Exception) {
-            fd.close()
+            runCatching { fd.close() }
             throw Unreadable()
         }
         renderer.use { r ->
-            if (r.pageCount == 0) throw Unreadable()
-            // Counting a thousand pages takes a while; the first hundred tell enough.
-            val sample = minOf(r.pageCount, 100)
-            var characters = 0L
-            if (Build.VERSION.SDK_INT >= 35) {
-                for (i in 0 until sample) r.openPage(i).use { p -> characters += p.textContents.sumOf { c -> c.text.count { !it.isWhitespace() } } }
-                characters = characters * r.pageCount / sample
-            } else {
-                // Without the text, a page of a book is about six hundred characters.
-                characters = r.pageCount * 600L
+            try {
+                if (r.pageCount == 0) throw Unreadable()
+                // Counting a thousand pages takes a while; the first hundred tell enough.
+                val sample = minOf(r.pageCount, 100)
+                var characters = 0L
+                if (Build.VERSION.SDK_INT >= 35) {
+                    for (i in 0 until sample) r.openPage(i).use { p -> characters += p.textContents.sumOf { c -> c.text.count { !it.isWhitespace() } } }
+                    characters = characters * r.pageCount / sample
+                } else {
+                    // Without the text, a page of a book is about six hundred characters.
+                    characters = r.pageCount * 600L
+                }
+                // A first page full of text shrunk down is a grey smudge; such a PDF gets the
+                // paper cover with its title. (Before Android 15 the text can't be read: the page it is.)
+                val wordy = Build.VERSION.SDK_INT >= 35 && r.openPage(0).use { p -> p.textContents.sumOf { c -> c.text.count { !it.isWhitespace() } } } > 400
+                return PdfInfo(r.pageCount.toUInt(), null, emptyList(), characters.toULong(), if (wordy) null else cover(r))
+            } finally {
+                runCatching { fd.close() }
             }
-            // A first page full of text shrunk down is a grey smudge; such a PDF gets the
-            // paper cover with its title. (Before Android 15 the text can't be read: the page it is.)
-            val wordy = Build.VERSION.SDK_INT >= 35 && r.openPage(0).use { p -> p.textContents.sumOf { c -> c.text.count { !it.isWhitespace() } } } > 400
-            return PdfInfo(r.pageCount.toUInt(), null, emptyList(), characters.toULong(), if (wordy) null else cover(r))
         }
     }
 

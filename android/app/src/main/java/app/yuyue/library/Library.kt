@@ -116,6 +116,7 @@ class Library(private val context: Context) {
         scope.launch(Dispatchers.IO) {
             delay(3000)
             runCatching { core.purgeDeleted(30L * 24 * 3600 * 1000) }
+            runCatching { core.pruneSectionCache(50u, 300UL * 1024UL * 1024UL) }
         }
     }
     private val initCompleted = true
@@ -304,8 +305,10 @@ class Library(private val context: Context) {
 
     /** Deletes straight away; the note at the bottom can put it back. */
     fun delete(book: BookSummary) {
+        val linked = runCatching { core.isLinkedBook(book.id) }.getOrDefault(false)
         run { core.deleteBook(book.id) }
-        show(Toast(Toast.Icon.Delete, t("已删除《%@》", book.title), t("笔记和进度都留着"), danger = true) { run { core.restoreBook(book.id) } })
+        val detail = if (linked) t("原文件不会被删除，笔记和进度都留着") else t("笔记和进度都留着")
+        show(Toast(Toast.Icon.Delete, t("已删除《%@》", book.title), detail, danger = true) { run { core.restoreBook(book.id) } })
     }
 
     fun restoreBook(id: String) = run { core.restoreBook(id) }
@@ -449,6 +452,7 @@ class Library(private val context: Context) {
         collection: String? = null,
         folder: String? = null,
         treeUri: Uri? = null,
+        linkSource: Boolean = false,
         source: String = "other",
         onHandled: ((Uri) -> Unit)? = null,
     ): Job = scope.launch {
@@ -497,32 +501,64 @@ class Library(private val context: Context) {
                     var keepRecording = false
                     try {
                         val zip = File(scratch, "archive.zip")
-                        val archive = withContext(Dispatchers.IO) {
+                        val copyZipToScratch: () -> Unit = {
                             scratch.mkdirs()
                             context.contentResolver.openInputStream(uri)?.use { input ->
                                 zip.outputStream().use { input.copyTo(it) }
                             } ?: throw CoreException.NotFound(name)
-                            core.unzipBooks(zip.path, File(scratch, "books").path)
                         }
-                        if (archive.hasAudio) {
-                            val pending = withContext(Dispatchers.IO) { unzipRecording(zip, scratch, name, source) }
-                            if (pending != null) {
-                                keepRecording = true
-                                zippedRecordings += pending
-                                onHandled?.invoke(uri)
+                        if (linkSource) {
+                            val inspected = withContext(Dispatchers.IO) {
+                                copyZipToScratch()
+                                core.inspectBookArchive(zip.path)
+                            }
+                            if (inspected.hasAudio) {
+                                val pending = withContext(Dispatchers.IO) { unzipRecording(zip, scratch, name, source) }
+                                if (pending != null) {
+                                    keepRecording = true
+                                    zippedRecordings += pending
+                                    onHandled?.invoke(uri)
+                                    continue
+                                }
+                            }
+                            if (inspected.entries.isNotEmpty() || inspected.failures.isNotEmpty()) {
+                                hasArchiveBooks = true
+                                var handled = false
+                                failures += inspected.failures.map { t("%@：%@", it.name, it.reason) }
+                                for (entry in inspected.entries) {
+                                    if (addBook(entry.name, had) { linkZipEntryFromScratch(zip, uri, entry, scratch) }) {
+                                        handled = true
+                                    }
+                                }
+                                reload()
+                                if (handled) onHandled?.invoke(uri)
                                 continue
                             }
-                        }
-                        if (archive.files.isNotEmpty() || archive.failures.isNotEmpty()) {
-                            hasArchiveBooks = true
-                            var handled = false
-                            failures += archive.failures.map { t("%@：%@", it.name, it.reason) }
-                            for (path in archive.files) {
-                                if (addBook(File(path).name, had) { importPath(path) }) handled = true
+                        } else {
+                            val archive = withContext(Dispatchers.IO) {
+                                copyZipToScratch()
+                                core.unzipBooks(zip.path, File(scratch, "books").path)
                             }
-                            reload()
-                            if (handled) onHandled?.invoke(uri)
-                            continue
+                            if (archive.hasAudio) {
+                                val pending = withContext(Dispatchers.IO) { unzipRecording(zip, scratch, name, source) }
+                                if (pending != null) {
+                                    keepRecording = true
+                                    zippedRecordings += pending
+                                    onHandled?.invoke(uri)
+                                    continue
+                                }
+                            }
+                            if (archive.files.isNotEmpty() || archive.failures.isNotEmpty()) {
+                                hasArchiveBooks = true
+                                var handled = false
+                                failures += archive.failures.map { t("%@：%@", it.name, it.reason) }
+                                for (path in archive.files) {
+                                    if (addBook(File(path).name, had) { importPath(path) }) handled = true
+                                }
+                                reload()
+                                if (handled) onHandled?.invoke(uri)
+                                continue
+                            }
                         }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
@@ -545,7 +581,7 @@ class Library(private val context: Context) {
                     }
                     continue
                 }
-                if (addBook(name, had) { importOne(uri, name, treeUri) }) onHandled?.invoke(uri)
+                if (addBook(name, had) { if (linkSource) linkOneExternal(uri, name, treeUri) else importOne(uri, name, treeUri) }) onHandled?.invoke(uri)
                 reload()
             }
         } finally {
@@ -679,6 +715,128 @@ class Library(private val context: Context) {
         }
     }
 
+    /** Ensures an SAF-linked book is materialized into the bounded LRU cache when core needs its original bytes. */
+    fun prepareExternalBook(bookID: String, skipPrune: Boolean = false): File? =
+        ExternalSourceCache.ensureMaterialized(context, core, bookID, skipPrune = skipPrune)
+
+    /**
+     * Materializes all live SAF-linked books without mid-batch LRU eviction before a full snapshot
+     * that includes book files, grouping ZIP-linked books by archive URI so each SAF ZIP is
+     * streamed once instead of once per book. Call [ExternalSourceCache.endBatch] in `finally`.
+     */
+    fun prepareExternalBooksForSnapshot(): Pair<List<String>, File?> {
+        val missing = mutableListOf<String>()
+        var cacheDir: File? = null
+        val live = runCatching { core.books() }.getOrDefault(emptyList()).filter { it.available && !it.record }
+        val directBooks = mutableListOf<BookSummary>()
+        val zipGroups = LinkedHashMap<String, MutableList<Pair<BookSummary, String>>>()
+
+        for (book in live) {
+            val ext = runCatching { core.externalSource(book.id) }.getOrNull() ?: continue
+            val entry = ext.entry
+            if (entry == null) {
+                directBooks += book
+            } else {
+                zipGroups.getOrPut(ext.uri) { mutableListOf() } += book to entry
+            }
+        }
+
+        for (book in directBooks) {
+            val materialized = ExternalSourceCache.ensureMaterialized(context, core, book.id, skipPrune = true)
+            if (materialized != null) cacheDir = materialized.parentFile else missing += book.title
+        }
+        for ((uri, group) in zipGroups) {
+            val materialized = ExternalSourceCache.ensureZipBatchMaterialized(
+                context,
+                core,
+                uri,
+                group.map { (b, entry) -> b.id to entry },
+            )
+            for ((book, _) in group) {
+                val file = materialized[book.id]
+                if (file != null) cacheDir = file.parentFile else missing += book.title
+            }
+        }
+        return missing to cacheDir
+    }
+
+    /** Links a single book inside a watched SAF folder without storing `original.*` inside the library.
+     *  PDFs are validated and hashed by streaming directly from SAF (zero disk copy). */
+    private fun linkOneExternal(uri: Uri, name: String, treeUri: Uri?): BookSummary {
+        val safeName = name.replace('/', '-')
+        if (safeName.endsWith(".pdf", ignoreCase = true)) {
+            val id = ExternalSourceCache.hashUri(context, uri, requirePdfMagic = true)
+            val stem = safeName.substringBeforeLast('.', safeName)
+            val book = core.linkExternalPdf(id, stem, uri.toString(), null)
+            return enrichPdfOrDelete(book) {
+                val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                    ?: throw CoreException.NotFound(name)
+                PdfInfoReader.read(pfd)
+            }
+        }
+        val tmp = File(context.cacheDir, "link-${UUID.randomUUID()}").apply { mkdirs() }
+        try {
+            val isMd = safeName.endsWith(".md", ignoreCase = true) || safeName.endsWith(".markdown", ignoreCase = true)
+            if (isMd && treeUri != null) {
+                val staged = stageMarkdownFromTree(uri, safeName, treeUri, tmp)
+                if (staged != null) {
+                    return core.linkExternalBook(staged.path, uri.toString(), null, tmp.path)
+                }
+            }
+            val file = File(tmp, safeName)
+            context.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
+                ?: throw CoreException.NotFound(name)
+            return linkExternalStaged(file, uri.toString(), null, null)
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+
+    /** Links a single entry inside a watched SAF ZIP archive without keeping `original.*` in the library. */
+    private fun linkZipEntryFromScratch(
+        zipFile: File,
+        archiveUri: Uri,
+        entry: uniffi.yuyue_core.BookArchiveEntry,
+        scratchRoot: File,
+    ): BookSummary {
+        val entryDir = File(scratchRoot, "entry-${entry.index}").apply { mkdirs() }
+        val staged = File(entryDir, entry.name)
+        try {
+            if (!ExternalSourceCache.extractZipEntryFromFile(zipFile, entry.entry, staged) || !staged.isFile) {
+                throw CoreException.BadBook("unreadable")
+            }
+            return linkExternalStaged(staged, archiveUri.toString(), entry.entry, null)
+        } finally {
+            entryDir.deleteRecursively()
+        }
+    }
+
+    private fun linkExternalStaged(
+        staged: File,
+        externalUri: String,
+        externalEntry: String?,
+        resourceDir: String?,
+    ): BookSummary {
+        val book = core.linkExternalBook(staged.path, externalUri, externalEntry, resourceDir)
+        if (book.format == BookFormat.PDF) {
+            return enrichPdfOrDelete(book) { PdfInfoReader.read(staged) }
+        }
+        return book
+    }
+
+    private inline fun enrichPdfOrDelete(
+        book: BookSummary,
+        readInfo: () -> uniffi.yuyue_core.PdfInfo,
+    ): BookSummary {
+        if (book.readMinutes != 0u) return book
+        return try {
+            core.setPdfInfo(book.id, readInfo())
+        } catch (e: Exception) {
+            runCatching { core.deleteBook(book.id) }
+            throw e
+        }
+    }
+
     /** Copies the picked file next to the library (the core reads paths) and imports it.
      *  When `treeUri` is non-null (an explicitly authorized watched folder) and the file is Markdown,
      *  also stages relative raster images inside that folder so `importBookInDir` can embed them safely. */
@@ -784,17 +942,12 @@ class Library(private val context: Context) {
         }
         var book = if (resourceDir != null) core.importBookInDir(path, resourceDir) else core.importBook(path)
         if (book.format == BookFormat.PDF) {
-            if (book.readMinutes != 0u) return book
-            // The core keeps a PDF as it is; the system's renderer says what is in it.
-            return try {
+            return enrichPdfOrDelete(book) {
                 var info = PdfInfoReader.read(file)
                 if (info.title.isNullOrBlank() && cleanTitle != null) info = info.copy(title = cleanTitle)
                 if (info.authors.isEmpty() && cleanAuthors.isNotEmpty()) info = info.copy(authors = cleanAuthors)
                 if (info.cover == null && cover != null) info = info.copy(cover = cover)
-                core.setPdfInfo(book.id, info)
-            } catch (e: Exception) {
-                runCatching { core.deleteBook(book.id) }
-                throw e
+                info
             }
         }
         val needsTitle = cleanTitle != null && (book.title.isBlank() || book.title == stem)
@@ -823,7 +976,8 @@ class Library(private val context: Context) {
     }
 
     fun originalFile(book: BookSummary): File? =
-        File(dataDir, "books/${book.id}").listFiles()?.firstOrNull { it.name.startsWith("original.") }
+        runCatching { core.originalFile(book.id) }.getOrNull()?.let(::File)?.takeIf { it.isFile }
+            ?: File(dataDir, "books/${book.id}").listFiles()?.firstOrNull { it.name.startsWith("original.") }
 
     /** Typed local disk-full signal so callers don't throw/match magic strings like `"ENOSPC"`. */
     class OutOfSpaceException : java.io.IOException()

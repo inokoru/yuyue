@@ -178,7 +178,7 @@ internal val GLOSS_LEVELS = listOf(2 to "四级", 3 to "六级", 4 to "考研", 
 
 private class Usage(
     val total: Long, val free: Long, val books: List<Pair<String, Long>>, val deleted: List<uniffi.yuyue_core.BookSummary>, val deletedBytes: Long,
-    val audio: Long, val voiceModel: Long, val aligner: Long, val fonts: Long, val companion: Long,
+    val audio: Long, val voiceModel: Long, val aligner: Long, val fonts: Long, val companion: Long, val sectionCacheClearable: Long,
 )
 
 private fun bytes(f: File): Long = if (f.isFile) f.length() else f.listFiles()?.sumOf(::bytes) ?: 0
@@ -194,11 +194,13 @@ private fun measure(library: Library): Usage {
     val alignerFile = app.yuyue.speech.Aligner.file(library.dataDir)
     val aligner = bytes(alignerFile) + bytes(File(alignerFile.parentFile, ".${alignerFile.name}.part"))
     val voiceModel = maxOf(0L, bytes(File(library.dataDir, "models")) - aligner)
+    val sectionCacheClearable = runCatching { library.core.sectionCacheStats().clearableBytes.toLong() }.getOrDefault(0L)
     return Usage(
         bytes(library.dataDir), StatFs(library.dataDir.path).availableBytes, kept.sortedByDescending { it.second }, deleted, deletedBytes,
         audio = bytes(File(library.dataDir, "audiobooks")), voiceModel = voiceModel, aligner = aligner,
         fonts = bytes(File(library.dataDir, "fonts")),
         companion = bytes(File(library.dataDir, "companion")),
+        sectionCacheClearable = sectionCacheClearable,
     )
 }
 
@@ -207,6 +209,7 @@ private fun measure(library: Library): Usage {
 @Composable
 fun StoragePage(library: Library) {
     val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var version by remember { mutableIntStateOf(0) }
     var usage by remember { mutableStateOf<Usage?>(null) }
     LaunchedEffect(version, library.books) {
@@ -311,12 +314,23 @@ fun StoragePage(library: Library) {
         }
         Spacer(Modifier.height(YY.s(12)))
         YYGroup {
+            row { DetailRow(t("阅读排版缓存 · %@", size(u?.sectionCacheClearable ?: 0)), t("仅清理章节排版与分句缓存，不影响书籍原文件、进度和笔记，下次打开自动重建")) }
+            row { DestructiveRow(t("清理"), enabled = (u?.sectionCacheClearable ?: 0) > 0) { asking = "sectionCache" } }
+        }
+        Spacer(Modifier.height(YY.s(12)))
+        YYGroup {
             row { DetailRow(t("书伴问答缓存 · %@", size(u?.companion ?: 0)), t("同章节重复提问直接读取本地缓存，不重复调用模型")) }
             row { DestructiveRow(t("清理"), enabled = (u?.companion ?: 0) > 0) { asking = "companion" } }
         }
         when (asking) {
             "deleted" -> ConfirmDialog(t("清空最近删除的 %lld 本书？", deleted.size), t("清空后文件将彻底删除，无法恢复。"), t("立即清空"),
                 { runCatching { library.core.purgeDeleted(0) }; version++ }) { asking = null }
+            "sectionCache" -> ConfirmDialog(t("清理阅读排版缓存？"), t("仅清理章节排版与分句缓存，不影响书籍原文件、进度和笔记，下次打开书籍时会自动重新生成。"), t("清理"), {
+                scope.launch {
+                    withContext(Dispatchers.IO) { runCatching { library.core.pruneSectionCache(0u, 0UL) } }
+                    version++
+                }
+            }) { asking = null }
             "voiceModel" -> ConfirmDialog(t("移除朗读模型与声音包？"), t("移除后将改用在线或系统声音朗读，随时可以在听书设置里重新下载。"), t("移除"), {
                 app.yuyue.speech.KokoroVoice.Engine.close()
                 val modelsDir = File(library.dataDir, "models")

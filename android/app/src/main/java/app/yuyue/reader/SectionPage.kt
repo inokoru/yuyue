@@ -294,7 +294,13 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
                     WebResourceResponse(if (name.endsWith(".css")) "text/css" else "text/javascript", "utf-8", ByteArrayInputStream(bytes)).cacheable()
                 }.getOrElse { notFound() }
             }
-            return when (val served = runCatching { core.serve(path, geometry()) }.getOrElse { Served.NotFound }) {
+            var served = runCatching { core.serve(path, geometry()) }.getOrElse { Served.NotFound }
+            if (served == Served.NotFound && (path.startsWith("/book/$bookID/r/") || path.startsWith("/book/$bookID/s/"))) {
+                if (app.yuyue.library.ExternalSourceCache.ensureMaterialized(view.context.applicationContext, core, bookID) != null) {
+                    served = runCatching { core.serve(path, geometry()) }.getOrElse { Served.NotFound }
+                }
+            }
+            return when (served) {
                 // Android WebView's wide-viewport quirk expands window.innerWidth to horizontal multi-column
                 // overflow unless useWideViewPort is paired with a non-scalable scale=1 viewport meta.
                 is Served.Html -> {

@@ -657,7 +657,31 @@ fun SnapshotPage(library: Library) {
                         problem = null
                         scope.launch {
                             try {
-                                withContext(Dispatchers.IO) { library.core.makeSnapshot(File(snapshotsDir(), snapshotName()).path, parts) }
+                                withContext(Dispatchers.IO) {
+                                    var cacheDirToPrune: File? = null
+                                    var batchPinned = false
+                                    try {
+                                        if (parts.files) {
+                                            app.yuyue.library.ExternalSourceCache.beginBatch()
+                                            batchPinned = true
+                                            val (missing, cacheDir) = library.prepareExternalBooksForSnapshot()
+                                            cacheDirToPrune = cacheDir
+                                            if (missing.isNotEmpty()) {
+                                                throw IllegalStateException(
+                                                    t(
+                                                        "以下关联书的原文件已移走或权限失效，无法打包进快照：%@。请重新授权监听文件夹，或关闭“书文件”仅备份进度与笔记。",
+                                                        missing.take(3).joinToString("、"),
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                        library.core.makeSnapshot(File(snapshotsDir(), snapshotName()).path, parts)
+                                    } finally {
+                                        if (batchPinned) {
+                                            app.yuyue.library.ExternalSourceCache.endBatch(cacheDirToPrune)
+                                        }
+                                    }
+                                }
                                 version++
                                 library.note(Library.Toast.Icon.Check, t("已生成快照"), "")
                             } catch (e: Exception) {

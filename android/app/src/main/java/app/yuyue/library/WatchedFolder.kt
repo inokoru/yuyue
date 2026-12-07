@@ -18,7 +18,15 @@ class WatchedFolder(private val context: Context) {
     /** The folder's name, while there is one. */
     var name by mutableStateOf(Prefs.string(NAME).ifEmpty { null })
         private set
+    /** When true, books from the watched SAF tree are linked in place without copying `original.*`. */
+    var linkSource by mutableStateOf(Prefs.bool(LINK_SOURCE, false))
+        private set
     @Volatile private var scanning = false
+
+    fun updateLinkSource(enabled: Boolean) {
+        linkSource = enabled
+        Prefs.set(LINK_SOURCE, enabled)
+    }
 
     /** Starts watching the folder the system's picker gave, and takes in what is there already. */
     suspend fun choose(uri: Uri, library: Library) {
@@ -72,6 +80,7 @@ class WatchedFolder(private val context: Context) {
                     fresh.map { it.first },
                     folder = name,
                     treeUri = tree,
+                    linkSource = linkSource,
                     source = "other",
                 ) { uri ->
                     if (Prefs.shared.getString(TREE, null) != treeString) return@importUrisJob
@@ -88,9 +97,10 @@ class WatchedFolder(private val context: Context) {
     }
 
     companion object {
-        val EXTENSIONS = setOf("epub", "azw3", "mobi", "azw", "pdf", "txt", "md", "markdown")
+        val EXTENSIONS = setOf("epub", "azw3", "mobi", "azw", "pdf", "txt", "md", "markdown", "zip")
         private const val TREE = "watch.tree"
         private const val NAME = "watch.name"
         private const val SEEN = "watch.seen"
+        private const val LINK_SOURCE = "watch.linkSource"
     }
 }

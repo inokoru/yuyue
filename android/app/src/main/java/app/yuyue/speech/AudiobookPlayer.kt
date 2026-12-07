@@ -1148,7 +1148,13 @@ class AudiobookPlayer(private val context: Context, private val library: Library
     suspend fun exportEpub(): java.io.File? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val dir = java.io.File(context.cacheDir, "export").apply { mkdirs() }
         val file = java.io.File(dir, summary.title.replace('/', '-') + ".epub")
-        runCatching { core.audiobookExportEpub(bookID, file.path); file }.getOrNull()
+        runCatching {
+            core.audiobookMap(bookID)?.bookId?.let { ebookID ->
+                app.yuyue.library.ExternalSourceCache.ensureMaterialized(context, core, ebookID)
+            }
+            core.audiobookExportEpub(bookID, file.path)
+            file
+        }.getOrNull()
     }
 
     fun share(file: java.io.File) {

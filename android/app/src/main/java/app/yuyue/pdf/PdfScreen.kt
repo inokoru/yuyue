@@ -173,16 +173,41 @@ class PdfModel(private val library: Library, val bookID: String, private val con
     }
 
     init {
-        val file = runCatching { core.originalFile(bookID) }.getOrNull()?.let(::File)
+        val ext = runCatching { core.externalSource(bookID) }.getOrNull()
+        val file = when {
+            ext != null && ext.entry == null -> null
+            ext != null -> library.prepareExternalBook(bookID)
+            else -> runCatching { core.originalFile(bookID) }.getOrNull()?.let(::File)
+        }
+        var safPermissionDenied = false
         try {
-            fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            fd = if (ext != null && ext.entry == null) {
+                try {
+                    context.contentResolver.openFileDescriptor(android.net.Uri.parse(ext.uri), "r")
+                        ?: throw java.io.FileNotFoundException(ext.uri)
+                } catch (e: SecurityException) {
+                    safPermissionDenied = true
+                    throw e
+                }
+            } else {
+                val targetFile = file?.takeIf { it.exists() }
+                if (targetFile == null) {
+                    if (ext != null) safPermissionDenied = true
+                    throw java.io.FileNotFoundException(bookID)
+                }
+                ParcelFileDescriptor.open(targetFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
             renderer = PdfRenderer(fd!!).also { r ->
                 pageCount = r.pageCount
                 aspects = DoubleArray(r.pageCount) { i -> r.openPage(i).use { p -> p.width.toDouble() / maxOf(1, p.height) } }
             }
         } catch (e: Exception) {
+            runCatching { fd?.close() }
+            fd = null
             failure = when {
-                file == null || !file.exists() -> t("找不到此书文件，可能已被移动或删除。请从书架移除后重新导入。")
+                safPermissionDenied -> t("原文件权限已失效或已被移走，请重新授权监听文件夹。")
+                e is java.io.FileNotFoundException || (ext == null && (file == null || !file.exists())) ->
+                    t("找不到此书文件，可能已被移动或删除。请从书架移除后重新导入。")
                 e is SecurityException -> t("此 PDF 受密码保护，无法打开")
                 else -> t("无法读取此 PDF，文件可能已损坏")
             }

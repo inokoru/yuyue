@@ -580,6 +580,9 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             val prefix = if (isMd) b.id + ".mdbook." else b.id + ".book."
             if (files.keys.any { it.startsWith(prefix) }) continue
             coroutineContext.ensureActive()
+            if (runCatching { core.externalSource(b.id) }.getOrNull() != null) {
+                library.prepareExternalBook(b.id)
+            }
             val path = runCatching { core.originalFile(b.id) }.getOrNull() ?: continue
             val ext = if (isMd) "md" else File(path).extension
             runCatching { folder.upload("$prefix$ext", File(path)) }

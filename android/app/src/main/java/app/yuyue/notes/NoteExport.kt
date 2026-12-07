@@ -410,6 +410,7 @@ object NoteExport {
     suspend fun epub(context: Context, library: Library, book: BookSummary): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "export/${UUID.randomUUID()}").apply { mkdirs() }
         val file = File(dir, t("%@（带笔记）.epub", book.title.replace(Regex("""[/\\:]"""), "-")))
+        library.prepareExternalBook(book.id)
         library.core.exportEpub(book.id, true, file.path)
         file
     }

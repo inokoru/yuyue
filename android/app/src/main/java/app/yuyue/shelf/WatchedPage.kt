@@ -5,6 +5,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -50,7 +52,27 @@ fun WatchedPage(library: Library) {
             t("放进这个文件夹的书，下次打开语阅时自动导入。可以是手机里的任何文件夹，比如“下载”或者网盘 App 同步下来的文件夹。"),
             style = YY.font(10.5f), color = YY.c.t2, modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = YY.s(10), bottom = YY.s(14)),
         )
-        YYGroup { row { YYRow(t("文件夹"), Icons.folder, watched.name ?: t("未选择")) } }
+        YYGroup {
+            row { YYRow(t("文件夹"), Icons.folder, watched.name ?: t("未选择")) }
+            row {
+                YYRow(
+                    t("仅关联原文件（不复制）"),
+                    trailing = {
+                        Switch(
+                            checked = watched.linkSource,
+                            onCheckedChange = { watched.updateLinkSource(it) },
+                            colors = SwitchDefaults.colors(
+                                checkedTrackColor = YY.tint.fill,
+                                checkedThumbColor = YY.c.card,
+                                uncheckedTrackColor = YY.c.inset,
+                                uncheckedBorderColor = YY.c.line,
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+        YYNote(t("开启后，文件夹里的 PDF、TXT、EPUB 和 ZIP 小说不复制原文件到书库，节省手机存储；从书架移除书籍不会删除原文件。"))
         Spacer(Modifier.height(YY.s(14)))
         YYButton(if (working) "…" else if (watched.name == null) t("选择文件夹") else t("更换文件夹"), ButtonKind.Main, ButtonSize.Large, wide = true, enabled = !working) { picker.launch(null) }
         if (watched.name != null) {

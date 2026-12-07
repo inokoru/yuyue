@@ -45,7 +45,14 @@ data class OpenMark(val mark: Mark, val x: Double, val y: Double, val rect: Text
 /** One open book: where the reader is, how the pages look, the notes in it (as `ReaderModel` on iPhone). */
 class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPager, val context: Context) : ReaderPager.Listener {
     val core = library.core
-    private val opening = runCatching { core.book(bookID) }
+    private val opening = runCatching { core.book(bookID) }.let { first ->
+        if (first.isFailure && runCatching { core.externalSource(bookID) }.getOrNull() != null) {
+            library.prepareExternalBook(bookID)
+            runCatching { core.book(bookID) }
+        } else {
+            first
+        }
+    }
     var detail: BookDetail? by mutableStateOf(opening.getOrNull())
         private set
     var failure by mutableStateOf<String?>(null)
