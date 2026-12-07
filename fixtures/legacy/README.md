@@ -1,4 +1,4 @@
-# Legacy Library Compatibility Fixtures (Layer 5 & ROADMAP 0.5)
+# Legacy Library Compatibility Fixtures (Layer 5)
 
 Every subdirectory `fixtures/legacy/<version>-sample/` holds a frozen minimal library created by an older release of Yuyue (`library.db`, `books/`, `snapshot.yuyue`, and `expected.json`).
 
@@ -8,4 +8,4 @@ Every subdirectory `fixtures/legacy/<version>-sample/` holds a frozen minimal li
 
 ## Adding a new release sample
 
-Before tagging a release (e.g. `v0.2.0`), generate a small sample with `beiying.txt`, progress, one highlight + thought, one word, and custom settings, commit it under `fixtures/legacy/v0.2.0-sample/`, and run `cargo test -p yuyue-core --test legacy_compat`.
+Before tagging a release (e.g. `v0.2.4`), generate a small sample with `beiying.txt`, progress, one highlight + thought, one word, and custom settings, commit it under `fixtures/legacy/v0.2.4-sample/`, and run `cargo test -p yuyue-core --test legacy_compat`.

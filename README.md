@@ -26,12 +26,12 @@
 
 一本书，可以看、可以听、可以记，三件事对着同一句话。
 
-- **安静地读** — 支持 EPUB、PDF、TXT、MOBI / AZW3，多种纸张和日夜模式，翻页方式随你选；可以用局域网 Wi‑Fi 传书，也能连 OPDS / WebDAV 书库（Calibre、Kavita、Komga）。
-- **读着听，听着读** — 点哪句就从哪句开始朗读，高亮跟着声音走，自动翻页；有本机离线语音（含声音克隆）、免 Key 的微软在线语音和系统声音，还有双语播客和有声书。听到一半拿起来看，正好停在同一行。
-- **记下来，随时带走** — 划线、写想法、今日回顾、年度阅读热力图和书摘卡片；笔记可以导出为 Markdown、EPUB、CSV，或直接发到 Obsidian、Notion、flomo、Anki。
+- **安静地读** — 支持 EPUB、PDF、TXT、Markdown、MOBI / AZW3，多种纸张和日夜模式，翻页方式随你选；可以用局域网 Wi‑Fi 传书，也能连 OPDS / WebDAV 书库（Calibre、Kavita、Komga）。
+- **读着听，听着读** — 点哪句就从哪句开始朗读，高亮跟着声音走，自动翻页；有本机离线语音（含声音克隆）、免 Key 在线语音和系统声音，还有双语播客和有声书。听到一半拿起来看，正好停在同一行。
+- **记下来，随时带走** — 划线、写想法、今日回顾、年度阅读热力图和书摘卡片；笔记可以导出为 Markdown、EPUB、CSV，或直接发到 Obsidian、Notion、flomo、新枝、Anki。
 - **读外文原著** — 点词查释义，整句翻译，原文、双语对照、仅译文一键切换；可以导入 MDict 词典，带生词本和四六级、雅思、GRE 难词注释。
 - **不剧透的 AI 书伴** — 可以用 Apple 智能、本机的 Ollama / LM Studio，或你自己的 DeepSeek、OpenAI、Claude 等 API。隔天打开有前情提要，只根据已读部分回答，每句都能点回原文。
-- **不用服务器的同步** — 用你自己的 iCloud Drive 或 WebDAV（坚果云、群晖、Nextcloud 等）同步进度、笔记和书；有冲突时交给你选，不偷偷覆盖，还能整库备份成 `.yuyue` 快照。
+- **不用服务器的同步** — 用你自己的 iCloud Drive、WebDAV（坚果云、群晖、Nextcloud 等）或 S3 对象存储同步进度、笔记和书；有冲突时交给你选，不偷偷覆盖，还能整库备份成 `.yuyue` 快照。
 
 <p align="center">
   <img src="assets/listening.png" alt="听书时逐句高亮，并可在手机上调节声音与语速" width="100%" />
@@ -44,7 +44,7 @@
   <img src="assets/platforms.png" alt="同一页书在 macOS、Windows、iPad、iPhone 和 Android 上的阅读界面" width="100%" />
 </p>
 
-> 语阅不做账号、书城、广告和推荐流，书、进度和笔记只留在你自己的设备或网盘里。应用默认开启匿名的功能使用统计，不收集书名、笔记、划线和搜索词，可以在「关于」页关闭。还在打磨的功能见 [ROADMAP.md](ROADMAP.md)。
+> 语阅不做账号、书城、广告和推荐流，书、进度和笔记只留在你自己的设备或网盘里。应用默认开启匿名的功能使用统计，不收集书名、笔记、划线和搜索词，可以在「关于」页关闭。
 
 ## 构成
 
@@ -61,7 +61,7 @@
 
 ## 下载与安装
 
-从 [国内高速镜像](https://cnb.cool/inokoru/yuyue/-/releases)（无需登录、大陆直连）或 [GitHub Releases](https://github.com/inokoru/yuyue/releases) 下载。语阅目前不上架应用商店，也没有购买商业代码签名证书，首次安装时会多一两步系统确认。现阶段 **Mac、Windows 和 Android 都可直接下载安装**（均支持应用内检查更新，国内网络优先走镜像源），iPhone 与 iPad 适合愿意自行签名的进阶用户；Linux 桌面端规划见 [ROADMAP.md](ROADMAP.md)。
+从 [国内高速镜像](https://cnb.cool/inokoru/yuyue/-/releases)（无需登录、大陆直连）或 [GitHub Releases](https://github.com/inokoru/yuyue/releases) 下载。语阅目前不上架应用商店，也没有购买商业代码签名证书，首次安装时会多一两步系统确认。现阶段 **Mac、Windows 和 Android 都可直接下载安装**（均支持应用内检查更新，国内网络优先走镜像源），iPhone 与 iPad 适合愿意自行签名的进阶用户。
 
 ### Mac（Apple 芯片 / Intel，macOS 14 及以上）
 
@@ -113,7 +113,7 @@ API Key 与网盘密码使用 Windows DPAPI（当前用户范围）加密保存�
 
 ## 给开发者
 
-接下来做什么见 [ROADMAP.md](ROADMAP.md)，怎么参与见 [CONTRIBUTING.md](CONTRIBUTING.md)，多端一致性工程架构见 [docs/dev/multi-platform-architecture.md](docs/dev/multi-platform-architecture.md)。感谢 [LINUX DO](https://linux.do/) 社区的交流与反馈。
+怎么参与见 [CONTRIBUTING.md](CONTRIBUTING.md)，多端一致性工程架构见 [docs/dev/multi-platform-architecture.md](docs/dev/multi-platform-architecture.md)。感谢 [LINUX DO](https://linux.do/) 社区的交流与反馈。
 
 <details>
 <summary>目录结构与本地构建说明</summary>
@@ -165,6 +165,7 @@ node scripts/check-parity.mjs
 node scripts/audit-api-parity.mjs
 node e2e/midscene/scripts/validate-flows.mjs
 node scripts/sync-webdav-e2e.mjs
+node scripts/sync-s3-e2e.mjs
 ```
 
 Windows 单元测试：`dotnet test windows/Yuyue.Tests/Yuyue.Tests.csproj -c Release -p:Platform=x64`。界面快照与手动测试说明见 [docs/dev/testing.md](docs/dev/testing.md)。打包发布见 `scripts/package-release.sh`（Mac / iOS / Android）与 `windows/package-release.ps1`（Windows）。

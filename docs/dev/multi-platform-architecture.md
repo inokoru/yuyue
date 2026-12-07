@@ -20,10 +20,10 @@
 |---|---|---|---|---|
 | **第 0 层：逻辑下沉** | 杜绝三端各写一份业务逻辑 | 借鉴 Element X / Mozilla UniFFI / Crux 思路：非界面逻辑一律下沉到 `yuyue-core`，原生壳只管显示与系统接入 | 本文规范 + [PR 模板](../../.github/PULL_REQUEST_TEMPLATE.md) | 代码评审 + `audit-api-parity.mjs` |
 | **第 1 层：功能对照表** | 防止"某端漏做"，欠账显式可见 | 维护功能 × 四端矩阵；CI 强检 `done` 项必须有真实存在的测试证据，`partial`/`planned`/`na` 必须说明原因；配合 UniFFI/书页 API 自动审计 | [docs/parity.yaml](../parity.yaml)<br>[scripts/check-parity.mjs](../../scripts/check-parity.mjs)<br>[scripts/audit-api-parity.mjs](../../scripts/audit-api-parity.mjs) | `node scripts/check-parity.mjs`<br>`node scripts/audit-api-parity.mjs` |
-| **第 2 层：核心共享用例** | 同样输入，四语言输出完全一致 | 声明式 JSON 共享场景 + 四语言 UniFFI 运行器（Rust / C# / Swift / Kotlin）+ Rust `proptest` 属性测试 + `insta` 快照锁定 | [fixtures/conformance/](../../fixtures/conformance/)<br>[conformance.rs](../../core/yuyue-core/tests/conformance.rs) · [sync_properties.rs](../../core/yuyue-core/tests/sync_properties.rs) · [snapshots.rs](../../core/yuyue-core/tests/snapshots.rs)<br>[ConformanceTests.cs](../../windows/Yuyue.Tests/ConformanceTests.cs)<br>[ConformanceTests.swift](../../apple/YuyueSnapshotTests/ConformanceTests.swift)<br>[ConformanceTest.kt](../../android/app/src/test/java/app/yuyue/core/ConformanceTest.kt) | `cd core && cargo test --workspace --locked`<br>`dotnet test windows/Yuyue.Tests/Yuyue.Tests.csproj -c Release -p:Platform=x64`<br>Apple `xcodebuild test`<br>Android `./gradlew testDebugUnitTest` |
+| **第 2 层：核心共享用例** | 同样输入，四语言输出完全一致 | 声明式 JSON 共享场景 + 四语言 UniFFI 运行器（Rust / C# / Swift / Kotlin）+ Rust `proptest` 属性测试 + `insta` 快照锁定 | [fixtures/conformance/](../../fixtures/conformance/)<br>[conformance.rs](../../core/yuyue-core/tests/conformance.rs) · [sync_properties.rs](../../core/yuyue-core/tests/sync_properties.rs) · [companion_properties.rs](../../core/yuyue-core/tests/companion_properties.rs) · [invariant_properties.rs](../../core/yuyue-core/tests/invariant_properties.rs) · [snapshots.rs](../../core/yuyue-core/tests/snapshots.rs)<br>[ConformanceTests.cs](../../windows/Yuyue.Tests/ConformanceTests.cs)<br>[ConformanceTests.swift](../../apple/YuyueSnapshotTests/ConformanceTests.swift)<br>[ConformanceTest.kt](../../android/app/src/test/java/app/yuyue/core/ConformanceTest.kt) | `cd core && cargo test --workspace --locked`<br>`dotnet test windows/Yuyue.Tests/Yuyue.Tests.csproj -c Release -p:Platform=x64`<br>Apple `xcodebuild test`<br>Android `./gradlew testDebugUnitTest` |
 | **第 3 层：书页通信约定** | 约束 WebView 内核差异与 JS ↔ 原生消息格式 | 直接从 TS 类型生成 JSON Schema；Playwright 在 WebKit 与 Chromium 上做实时消息校验 + 三端桥接传输模拟 + 视觉不变量 / `toHaveScreenshot`；三端原生解析器各自跑契约单测 | [generate-schema.mjs](../../reader/scripts/generate-schema.mjs)<br>[bridge-messages.schema.json](../../reader/schema/bridge-messages.schema.json)<br>[reader-messages.json](../../fixtures/conformance/reader-messages.json)<br>[contract.spec.ts](../../reader/test/contract.spec.ts) · [visual.spec.ts](../../reader/test/visual.spec.ts)<br>三端 `ReaderBridgeContractTest*` | `cd reader && pnpm schema:check && pnpm typecheck && pnpm test` |
 | **第 4 层：跨端界面冒烟（Midscene）** | 真实用户主线在四端都能走通 | 采用 **Midscene.js**（`@midscene/cli`），用一份自然语言剧本覆盖 Windows / macOS（`@midscene/computer`）、Android（`@midscene/android`）、iOS（`@midscene/ios`）与 Web；CI 离线校验剧本、夹具与 `parity_ids` | [e2e/midscene/](../../e2e/midscene/README.md)<br>[scenarios/*.yaml](../../e2e/midscene/scenarios/)<br>[run-midscene.mjs](../../e2e/midscene/scripts/run-midscene.mjs)<br>[validate-flows.mjs](../../e2e/midscene/scripts/validate-flows.mjs) | `node e2e/midscene/scripts/validate-flows.mjs`<br>`pnpm --dir e2e/midscene run:<platform>` |
-| **第 5 层：跨设备同步与旧库兼容** | 多端互相同步不出错、升级不丢旧数据 | 内置 RFC 4918 WebDAV 服务 + 真实 `yuyue` CLI 多设备同步冲突模拟；冻结旧版本书库与 `.yuyue` 快照样本自动回归 | [scripts/sync-webdav-e2e.mjs](../../scripts/sync-webdav-e2e.mjs)<br>[fixtures/legacy/](../../fixtures/legacy/README.md)<br>[legacy_compat.rs](../../core/yuyue-core/tests/legacy_compat.rs) | `node scripts/sync-webdav-e2e.mjs`<br>`cd core && cargo test -p yuyue-core --test legacy_compat --locked` |
+| **第 5 层：跨设备同步与旧库兼容** | 多端互相同步不出错、升级不丢旧数据 | 内置 RFC 4918 WebDAV 与 S3 SigV4 模拟服务 + 真实 `yuyue` CLI 多设备同步冲突模拟；冻结旧版本书库与 `.yuyue` 快照样本自动回归 | [scripts/sync-webdav-e2e.mjs](../../scripts/sync-webdav-e2e.mjs)<br>[scripts/sync-s3-e2e.mjs](../../scripts/sync-s3-e2e.mjs)<br>[fixtures/legacy/](../../fixtures/legacy/README.md)<br>[legacy_compat.rs](../../core/yuyue-core/tests/legacy_compat.rs) | `node scripts/sync-webdav-e2e.mjs`<br>`node scripts/sync-s3-e2e.mjs`<br>`cd core && cargo test -p yuyue-core --test legacy_compat --locked` |
 
 ### 工具选型说明
 
@@ -65,7 +65,7 @@
 - `status` 仅允许 `done`、`partial`、`planned`、`na`。
 - `done` 必须提供至少一条 `tests` 证据，`scripts/check-parity.mjs` 会校验目标文件与符号真实存在（支持 `rust:`、`conformance:`、`reader:`、`apple:`、`android:`、`windows:`、`midscene:`、`sync-e2e:`、`script:`、`manual:`）。
 - `partial`、`planned`、`na` 必须填写非空 `note` 说明缺口或原因。
-- `scripts/audit-api-parity.mjs` 自动扫描三端源码对所有导出 UniFFI 方法、书页 `window.yy.*` 接口与 11 种桥接消息的覆盖情况，防止对照表与真实代码脱节。
+- `scripts/audit-api-parity.mjs` 自动扫描三端源码对所有导出 UniFFI 方法、书页 `window.yy.*` 接口与 16 种桥接消息的覆盖情况，防止对照表与真实代码脱节。
 
 ### 第 2 层：核心共享用例 + 属性测试 + 快照
 - 共享用例放在 `fixtures/conformance/*.json`（格式见 [fixtures/conformance/README.md](../../fixtures/conformance/README.md)），当前覆盖：
@@ -76,7 +76,10 @@
   - `05-snapshot-and-sync-parts`（`SyncPart` 过滤回补、`.yuyue` 快照导出合并恢复）
   - `06-sentences-and-versions`（`page_sentences` 与 `compare_versions` 纯函数）
   - `07-review-stats-undo-and-rules`（今日回顾、每日阅读统计、书签/合集/我的纸/生词撤销、单书词频、替换规则排序、只留记录与清理已删文件）
-- `core/yuyue-core/tests/sync_properties.rs` 用 `proptest` 验证 CRDT 同步的**幂等性**、**乱序交换律**以及 **±24 小时时钟偏差下离线并发想法不丢失**。
+  - `08-sentence-step-playback`（逐句朗读状态机、媒体键映射、智能回退抑制与悬浮胶囊坐标夹取）
+  - `09-book-companion`（书伴文本版本、保守已读覆盖与防剧透边界、工具循环、引用核验与全书偏好）
+  - `10-markdown-reading`（Markdown 域隔离 ID、GFM/标题锚点 HTML、代码+Emoji 搜索、UTF-16 划线、双设备同步与快照恢复）
+- 属性测试覆盖：`sync_properties.rs`（CRDT 幂等性、乱序交换律与 ±24h 时钟偏差下并发想法不丢）、`companion_properties.rs`（严格防剧透不变量）、`invariant_properties.rs`（核心热路径与数据结构不变量）。
 - `core/yuyue-core/tests/snapshots.rs` 用 `insta` 锁定中英混排断句、4 套纸张 HTML 头部与更新日志解析输出。
 
 ### 第 3 层：书页与原生通信契约
@@ -86,39 +89,31 @@
 - Windows（`ReaderBridgeContractTests.cs`）、Apple（`ReaderBridgeContractTests.swift`）、Android（`ReaderBridgeContractTest.kt`）各自校验规范消息样例。
 
 ### 第 4 层：Midscene 跨端主线测试
-- 共享剧本位于 `e2e/midscene/scenarios/`（8 套共享剧本、101 步、32 个 `aiAssert`），覆盖 Windows / macOS / Android / iOS / Web 五端，与 [testing.md](testing.md) 和 [docs/parity.yaml](../parity.yaml) 一一对应。
+- 共享剧本位于 `e2e/midscene/scenarios/`（8 套共享剧本、114 步、37 个 `aiAssert`），覆盖 Windows / macOS / Android / iOS / Web 五端，与 [testing.md](testing.md) 和 [docs/parity.yaml](../parity.yaml) 一一对应。
 - `e2e/midscene/scripts/run-midscene.mjs` 按目标平台渲染 `@midscene/cli` YAML，在 Windows 上自动以 `Yuyue.exe --library <临时目录>`、在 macOS 上以 `-debugLibrary <临时目录>` 拉起隔离实例并在结束时清理，绝不触碰真实书库；Windows 端另配有发版前专项视觉套件 [tests/midscene/](../../tests/midscene/README.md)（6 组 17 条用例）。
 - `e2e/midscene/scripts/validate-flows.mjs` 在 CI 离线校验所有剧本语法、`parity_ids`、`fixtures` 与断言完整性（不消耗模型额度）。
 
-### 第 5 层：WebDAV 同步模拟与旧书库兼容
+### 第 5 层：WebDAV / S3 同步模拟与旧书库兼容
 - `scripts/sync-webdav-e2e.mjs` 内置 RFC 4918 WebDAV 服务（Basic Auth、`OPTIONS`/`MKCOL`/`PROPFIND`/`GET`/`PUT`/`DELETE`），也支持 `--webdav-url` 对接外部 WebDAV，使用真实 `yuyue` CLI 进程跑 4 条跨设备场景（双向同步含书文件、设置无冲突合并、离线想法冲突与 `both` 解决、删书传播不复活与幂等性）。
+- `scripts/sync-s3-e2e.mjs` 内置 S3 对象存储模拟服务，校验 AWS Signature V4 签名、分页列举、自定义 `User-Agent`、双向同步与重收敛幂等性。
 - `fixtures/legacy/` 冻结各历史版本的小书库与 `.yuyue` 快照（当前已冻结 `v0.1.3-sample`），由 `core/yuyue-core/tests/legacy_compat.rs` 在每次 `cargo test` 时自动验证原地打开与快照恢复零丢数。
 
 ---
 
-## 五、代码级审计基线与缺口清零记录（最近核对：2026-11-27）
+## 五、代码级审计基线（最近核对：2026-12-07）
 
 运行 `node scripts/audit-api-parity.mjs` 与 `node scripts/check-parity.mjs` 得到的全仓覆盖现状：
 
 | 维度 | Apple | Android | Windows |
 |---|---:|---:|---:|
-| `YuyueCore` UniFFI（272 个导出方法） | 261 / 272 | 257 / 272 | 257 / 272 |
-| 书页 `window.yy.*`（26 个接口） | 25 / 26 | 20 / 26 | 26 / 26 |
-| 桥接消息（11 种 Schema 类型） | 11 / 11 | 9 / 11 | 11 / 11 |
-| [docs/parity.yaml](../parity.yaml)（31 项功能） | mac 30 done / 1 partial；ios 29 done / 1 partial / 1 N/A | 29 done / 1 partial / 1 N/A | 27 done / 3 partial / 1 N/A |
+| `YuyueCore` UniFFI（339 个导出方法） | 317 / 339 | 307 / 339 | 314 / 339 |
+| 书页 `window.yy.*`（38 个接口） | 33 / 38 | 29 / 38 | 32 / 38 |
+| 桥接消息（16 种 Schema 类型） | 16 / 16 | 14 / 16 | 15 / 16 |
+| [docs/parity.yaml](../parity.yaml)（36 项功能） | mac 35 done / 1 partial；ios 34 done / 1 partial / 1 N/A | 34 done / 1 partial / 1 N/A | 32 done / 3 partial / 1 N/A |
 
-已全部补齐并入库的原审计缺口（`[A K -]` 缺口清零，Android 功能型 `[A - W]` 缺口清零）：
-
-- **Android（已补齐）**：
-  1. 同步想法冲突并排解决界面（`note_conflicts` / `resolve_note_conflict`，`ConflictSheet.kt` + `Sync.kt` + `DataPages.kt`）
-  2. 替换规则上移/下移排序（`move_replace_rule`，`ReplaceRulesSheet.kt`）与 TXT 排版疑点检测提示（`txt_doubt`，`ReaderModel.kt` / `ReaderScreen.kt` / `ShelfSheets.kt`）
-- **Windows（已补齐）**：
-  1. 今日回顾（`review_today` / `set_mark_review`，`LibraryView.SubViews.cs`）
-  2. 阅读统计与 26 周热力图（`day_times`，`ReadingHeatmapBuilder.cs` + `BookRecordPageBuilder.cs`）
-  3. 只留记录、标记读完与定时/手动清理已删文件（`keep_record_only` / `set_finished` / `purge_deleted`）
-  4. 书签 / 合集 / 我的纸 / 生词删除撤销（`restore_bookmark` / `restore_collection` / `restore_custom_paper` / `restore_word`）
-  5. 单书生词出现次数（`book_word_count`）与听读书对齐时间轴同步（`save_listening`）
-  6. 有声书章节重命名、声学缓存快速重对齐、跳过/停顿省时、同步时间轴 EPUB 导出、录音转写文字版提示、搜索按词定位及声剧模式/层/角色/局域网借用片段与音色卡导入（共 18 项接口）
+说明：首轮（2026-11-27）检出的 Android 冲突解决/规则排序与 Windows 今日回顾/热力图/撤销/声剧基础缺口均已补齐入库；当前尚未三端拉平的接口由 `audit-api-parity.mjs` 持续暴露，主要集中在：
+- **平台特性路径差异**：macOS/Windows 的原文件/ZIP 关联（`link_book` / `link_zip_entry`）vs Android SAF 外链（`link_external_book` / `materialize_cache_path`）、桌面专属的 `context` 右键消息等。
+- **阶段性先行上线能力**：每章摘要（`chapter_summaries` / `yy.setChapterSummary` / `chapterSummary` 目前先行接入 Apple）、全局划线索引与多书研究笔记导出（`mark_index_*` / `companion_research_*` 目前先行接入 Windows），后续按排期逐步向其余端补齐。
 
 ---
 
@@ -137,6 +132,7 @@
    cd core && cargo test --workspace --locked
    cd reader && pnpm schema:check && pnpm typecheck && pnpm test
    node scripts/sync-webdav-e2e.mjs
+   node scripts/sync-s3-e2e.mjs
    ```
    Windows 端额外执行：
    ```powershell

@@ -14,7 +14,7 @@ Each scenario JSON has `{ "id", "description", "steps": [ ... ] }`.
 Supported `op` values:
 - `open`: `{ device, name, platform, fresh?: true }` — opens/reopens `YuyueCore` for `device`
 - `close`: `{ device }` — drops/disposes the `YuyueCore` handle (keeps its temp dir for reopen tests)
-- `import_book`: `{ device, fixture, save_as?, expect_error?, expect?: { format?, available?, same_id_as?, title_contains? } }`
+- `import_book`: `{ device, fixture, save_as?, expect_error?, expect?: { format?, available?, exact_id?, same_id_as?, title_contains? } }` (`format` supports `epub`, `txt`, `markdown`, `pdf`, `mobi`, `audio`, `podcast`)
 - `assert_books`: `{ device, count?, first_id_ref? }`
 - `assert_sentences`: `{ device, book, section, min_count?, any_contains? }`
 - `save_progress`: `{ device, book, section, sentence }`
@@ -39,6 +39,10 @@ Supported `op` values:
 - `assert_snapshot_counts`: `{ device, min_books?, min_notes? }`
 - `assert_page_sentences`: `{ text, expected_texts: string[] }`
 - `assert_compare_versions`: `{ cases: [{ a, b, sign: -1 | 0 | 1 }] }`
+- `assert_playback_after_sentence_end`: `{ cases: [{ step_mode, sleep_triggered, loop_enabled, loop_wraps, expected }] }`
+- `assert_playback_control_action`: `{ cases: [{ state, step_mode, input, headphone_marks_heard, expected }] }`
+- `assert_playback_smart_rewind`: `{ cases: [{ step_mode, enabled, paused_seconds, threshold_seconds, expected }] }`
+- `assert_capsule_geometry`: `{ viewport_w, viewport_h, capsule_w, capsule_h, inset_left, inset_top, inset_right, inset_bottom, x_ratio, y_ratio, expected_center_x, drag_dx, drag_dy, expected_clamped_x, expected_clamped_y, slop_tap, slop_drag }`
 - `assert_review_today`: `{ device, day_start, count, exact_items?, exact_done_today? }`
 - `set_mark_review`: `{ device, book, mark, keep }`
 - `add_time`: `{ device, book, section, read_seconds, listen_seconds, day }`
@@ -51,3 +55,5 @@ Supported `op` values:
 - `set_finished`: `{ device, book, finished }`
 - `keep_record_only`: `{ device, book }`
 - `purge_deleted`: `{ device, older_than_ms, min_purged }`
+- `companion_coverage_lifecycle`: `{ device, peer, book, confirm_section, confirm_sentence, expect_canary_blocked }`
+- `companion_scoped_turn`: `{ device, book, query, canary, expect_route }`
