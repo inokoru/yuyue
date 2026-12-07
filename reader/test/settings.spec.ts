@@ -639,3 +639,164 @@ test('publisher outer horizontal margins do not stack on --yy-margin while boxed
   expect(m32.pLeft).toBe(32);
   expect(m32.pRight).toBe(32);
 });
+
+test('inline rare-character glyph images match line height and blend cleanly without shrinking real illustrations', async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 820 });
+  // Crisp monochrome black-on-white rare character glyph (120×120) and a red colored seal (100×100).
+  const monoGlyphSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+    <rect width="120" height="120" fill="#ffffff"/>
+    <path d="M18 22 H102 V32 H30 V92 H102 V102 H18 Z M46 44 H94 V54 H46 Z M44 64 H96 V74 H44 Z M66 36 V86 H76 V36 Z" fill="#111111"/>
+  </svg>`;
+  const redSealSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+    <rect width="100" height="100" fill="#ffffff"/>
+    <rect x="12" y="12" width="76" height="76" rx="8" fill="#c82828"/>
+    <circle cx="50" cy="50" r="18" fill="#ffffff"/>
+  </svg>`;
+  const largePicSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+    <rect width="400" height="400" fill="#3a6ea5"/>
+  </svg>`;
+  const wideFormulaSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="60" viewBox="0 0 240 60">
+    <rect width="240" height="60" fill="#ffffff"/>
+    <rect x="12" y="24" width="216" height="12" fill="#111111"/>
+  </svg>`;
+
+  const customHtml = `<!DOCTYPE html>
+<html lang="zh-CN" data-yy-paper="kami" data-yy-mode="scrolled" data-yy-paging="snap"
+      data-yy-justify="auto" data-yy-indent="auto" data-yy-compress="1" data-yy-motion="full"
+      style="--yy-fs:18px;--yy-margin:24px;--yy-top:56px;--yy-bottom:88px;--yy-cols:1">
+<head>
+<meta charset="utf-8">
+<style>
+  .zi-css { height: 1em; }
+  .zi-mid { height: 1.2em; vertical-align: middle; }
+  .raised { height: 2.5em; }
+</style>
+<link rel="stylesheet" href="/app/reader.css">
+</head>
+<body>
+<main id="yy-content" class="yy-section" data-section="0">
+  <p id="p-ref"><span class="s" data-s="0">前面留饭，不可久待，遂从夹道中自便出门去了。</span></p>
+  <p id="p-raw"><span class="s" data-s="1">玉在</span><img id="raw-zi" src="../r/mono.svg" alt="匵"><span class="s" data-s="1">中求善价，钗于奁内待时飞。</span></p>
+  <p id="p-css"><span class="s" data-s="2">圣上亲赐</span><img id="css-zi" class="zi-css" src="../r/mono.svg"><span class="s" data-s="2">苓香念珠，岂可越仙</span><img id="mid-zi" class="zi-mid" src="../r/mono.svg"><span class="s" data-s="2">而进也？</span></p>
+  <p id="p-inline"><span class="s" data-s="3">内联</span><img id="inline-zi" src="../r/mono.svg" style="height: 1em; vertical-align: -0.1em"><span class="s" data-s="3">字图与属性</span><img id="attr-zi" src="../r/mono.svg" width="100" height="100"><span class="s" data-s="3">字图和晚载</span><img id="late-zi" src="../r/late.svg"><span class="s" data-s="3">字图。</span></p>
+  <p id="p-red"><span class="s" data-s="4">盖上</span><img id="red-seal" src="../r/red.svg"><span class="s" data-s="4">朱文印章。</span></p>
+  <p id="p-guards"><img id="en-drop" src="../r/mono.svg"><span class="s" data-s="5">he quick brown fox.</span></p>
+  <p id="p-raised"><img id="raised-init" class="raised" src="../r/mono.svg"><span class="s" data-s="6">首字抬高样式。</span></p>
+  <p id="p-colon"><span class="s" data-s="7">扫码关注：</span><img id="colon-qr" src="../r/mono.svg"></p>
+  <p id="p-br"><span class="s" data-s="8">前文。</span><br><img id="br-pic" src="../r/mono.svg"><br><span class="s" data-s="9">后文。</span></p>
+  <p id="p-standalone"><img id="standalone" src="../r/mono.svg"></p>
+  <p id="p-large"><span class="s" data-s="10">大图</span><img id="large-pic" src="../r/large.svg"><span class="s" data-s="10">不应缩成字。</span></p>
+  <p id="p-wide"><span class="s" data-s="11">公式</span><img id="wide-pic" src="../r/wide.svg"><span class="s" data-s="11">不应误判为单字。</span></p>
+</main>
+<script src="/app/reader.js"></script>
+</body>
+</html>`;
+
+  await page.route('**/book/glyph-test/s/0.html', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: customHtml }),
+  );
+  await page.route('**/book/glyph-test/r/mono.svg', (route) =>
+    route.fulfill({ status: 200, contentType: 'image/svg+xml', body: monoGlyphSvg }),
+  );
+  await page.route('**/book/glyph-test/r/late.svg', async (route) => {
+    await new Promise((r) => setTimeout(r, 80));
+    await route.fulfill({ status: 200, contentType: 'image/svg+xml', body: monoGlyphSvg });
+  });
+  await page.route('**/book/glyph-test/r/red.svg', (route) =>
+    route.fulfill({ status: 200, contentType: 'image/svg+xml', body: redSealSvg }),
+  );
+  await page.route('**/book/glyph-test/r/large.svg', (route) =>
+    route.fulfill({ status: 200, contentType: 'image/svg+xml', body: largePicSvg }),
+  );
+  await page.route('**/book/glyph-test/r/wide.svg', (route) =>
+    route.fulfill({ status: 200, contentType: 'image/svg+xml', body: wideFormulaSvg }),
+  );
+
+  await open(page, 'glyph-test/s/0.html');
+  // Wait for the delayed inline glyph image to load and relayout.
+  await page.waitForFunction(() => {
+    const el = document.getElementById('late-zi') as HTMLImageElement | null;
+    return !!el && el.complete && el.classList.contains('yy-glyph-fit');
+  });
+
+  const snap = () =>
+    page.evaluate(() => {
+      const info = (id: string) => {
+        const el = document.getElementById(id)!;
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return {
+          w: Math.round(r.width * 10) / 10,
+          h: Math.round(r.height * 10) / 10,
+          va: cs.verticalAlign,
+          blend: cs.mixBlendMode,
+          filter: cs.filter,
+          fit: el.classList.contains('yy-glyph-fit'),
+          blended: el.classList.contains('yy-glyph-blend'),
+        };
+      };
+      const fs = parseFloat(getComputedStyle(document.getElementById('p-raw')!).fontSize);
+      return {
+        fs,
+        raw: info('raw-zi'),
+        css: info('css-zi'),
+        mid: info('mid-zi'),
+        inline: info('inline-zi'),
+        attr: info('attr-zi'),
+        late: info('late-zi'),
+        red: info('red-seal'),
+        enDrop: info('en-drop'),
+        raised: info('raised-init'),
+        colonQr: info('colon-qr'),
+        brPic: info('br-pic'),
+        standalone: info('standalone'),
+        largePic: info('large-pic'),
+        widePic: info('wide-pic'),
+      };
+    });
+
+  const s18 = await snap();
+  // Unsized, attribute-sized, and late-loaded rare-character images match ~1.05em text height.
+  for (const item of [s18.raw, s18.attr, s18.late]) {
+    expect(item.fit).toBe(true);
+    expect(item.h).toBeGreaterThanOrEqual(s18.fs * 0.95);
+    expect(item.h).toBeLessThanOrEqual(s18.fs * 1.15);
+    expect(item.blended).toBe(true);
+    expect(item.blend).toBe('multiply');
+  }
+  // Publisher CSS & inline style sizes are respected (not clobbered back to raw 120px).
+  expect(s18.css.fit).toBe(false);
+  expect(Math.abs(s18.css.h - s18.fs)).toBeLessThanOrEqual(1.5);
+  expect(s18.css.va).not.toBe('bottom');
+  expect(s18.css.blended).toBe(true);
+  expect(s18.mid.fit).toBe(false);
+  expect(Math.abs(s18.mid.h - s18.fs * 1.2)).toBeLessThanOrEqual(1.5);
+  expect(s18.mid.va).toBe('middle');
+  expect(s18.inline.fit).toBe(false);
+  expect(Math.abs(s18.inline.h - s18.fs)).toBeLessThanOrEqual(1.5);
+
+  // Colored red seal is still sized to line height, but NOT monochrome-blended/inverted.
+  expect(s18.red.fit).toBe(true);
+  expect(s18.red.blended).toBe(false);
+  expect(s18.red.blend).toBe('normal');
+
+  // Non-glyph illustrations, drop-caps, raised initials, colon QR, <br>-isolated & wide formulas stay intact.
+  expect(s18.enDrop.h).toBeGreaterThanOrEqual(100);
+  expect(Math.abs(s18.raised.h - s18.fs * 2.5)).toBeLessThanOrEqual(2);
+  expect(s18.colonQr.h).toBeGreaterThanOrEqual(100);
+  expect(s18.brPic.h).toBeGreaterThanOrEqual(100);
+  expect(s18.standalone.h).toBeGreaterThanOrEqual(100);
+  expect(s18.largePic.h).toBeGreaterThanOrEqual(200);
+  expect(s18.widePic.h).toBeGreaterThanOrEqual(55);
+
+  // Scaling font size up scales all inline glyphs cleanly, and dark mode inverts monochrome glyphs only.
+  await apply(page, { fontSize: 28, paper: 'dark' });
+  const s28 = await snap();
+  expect(s28.raw.h).toBeGreaterThanOrEqual(s28.fs * 0.95);
+  expect(s28.raw.h).toBeLessThanOrEqual(s28.fs * 1.15);
+  expect(Math.abs(s28.css.h - s28.fs)).toBeLessThanOrEqual(1.5);
+  expect(s28.raw.blend).toBe('screen');
+  expect(s28.raw.filter).toContain('invert');
+  expect(s28.red.filter).toBe('none');
+  expect(s28.red.blend).toBe('normal');
+});

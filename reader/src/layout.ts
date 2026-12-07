@@ -9,6 +9,7 @@
 import { log } from './bridge';
 import * as continuous from './continuous';
 import { syncTableWheelListeners } from './taps';
+import { fitInlineGlyphs } from './typography';
 
 type Mode = 'paginated' | 'scrolled';
 
@@ -140,7 +141,7 @@ function fitPictures(): void {
 
   const header = (content.querySelector('.yy-meta') || content.querySelector('.yy-t')) as HTMLElement | null;
   if (!header) return;
-  const pic = content.querySelector('img, svg') as HTMLElement | null;
+  const pic = content.querySelector('img:not(.yy-glyph-fit):not(.yy-glyph-va):not(.yy-glyph-blend), svg') as HTMLElement | null;
   if (!pic || !(header.compareDocumentPosition(pic) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
   // Only apply when the picture immediately opens the chapter (no substantial prose before it).
   const between = document.createRange();
@@ -258,6 +259,7 @@ export function measure(): void {
   state.H = H;
   setVar('--yy-pw', W + 'px');
   setVar('--yy-ph', H + 'px');
+  fitInlineGlyphs(content);
 
   if (mode() === 'paginated') {
     fitPictures();

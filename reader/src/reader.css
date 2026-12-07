@@ -322,8 +322,24 @@ html[data-yy-preview="1"][data-yy-bg-img="1"]:not([data-yy-eink="1"]) {
   -webkit-column-break-inside: avoid;
   break-inside: avoid;
 }
-#yy-content img { height: auto; vertical-align: bottom; }
-#yy-content svg[viewBox] { height: auto; }
+:where(#yy-content img) { height: auto; vertical-align: bottom; }
+:where(#yy-content svg[viewBox]) { height: auto; }
+#yy-content img.yy-glyph-fit {
+  height: 1.05em !important;
+  width: auto !important;
+  vertical-align: -0.15em !important;
+}
+#yy-content img.yy-glyph-va {
+  vertical-align: -0.15em;
+}
+html:not([data-yy-paper="dark"]):not([data-yy-paper="kaminight"]):not([data-yy-eink="1"]) #yy-content img.yy-glyph-blend {
+  mix-blend-mode: multiply;
+}
+html[data-yy-paper="dark"]:not([data-yy-eink="1"]) #yy-content img.yy-glyph-blend,
+html[data-yy-paper="kaminight"]:not([data-yy-eink="1"]) #yy-content img.yy-glyph-blend {
+  filter: invert(1) brightness(0.88);
+  mix-blend-mode: screen;
+}
 #yy-content .yy-pic { text-indent: 0 !important; text-align: center; }
 #yy-content .yy-pic > img,
 #yy-content .yy-pic > picture > img,

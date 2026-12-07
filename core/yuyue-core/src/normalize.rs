@@ -249,6 +249,12 @@ const KEEP_STYLE: &[&str] = &[
     "vertical-align", "text-transform", "white-space",
 ];
 
+/// Sizing properties kept on inline media (`<img>`, `<svg>`) when expressed in font-relative
+/// units (`em`/`rem`/`ex`/`ch`/`cap`/`ic`/`lh`/`rlh`) or `auto`, so publisher-sized inline
+/// rare-character and formula graphics scale with the reader's font size instead of snapping
+/// back to raw intrinsic pixel dimensions.
+const KEEP_MEDIA_SIZE_STYLE: &[&str] = &["width", "height", "max-width", "max-height"];
+
 fn sanitize(el: &mut Element, ctx: &Context, opts: &Options) {
     let children = std::mem::take(&mut el.children);
     for child in children {
@@ -297,6 +303,7 @@ fn clean_attrs(e: &mut Element, ctx: &Context, opts: &Options) {
     let attrs = std::mem::take(&mut e.attrs);
     let mut cjk_text_cache: Option<bool> = None;
     let is_a = e.is("a");
+    let is_media = e.is("img") || (e.ns == crate::dom::Ns::Svg && e.name == "svg");
     let mut new_attrs: Vec<(String, String)> = Vec::with_capacity(attrs.len());
     let mut keep_lang_cached = |declared: &str| -> bool {
         let d = declared.trim();
@@ -330,7 +337,7 @@ fn clean_attrs(e: &mut Element, ctx: &Context, opts: &Options) {
                 }
             }
             "style" => {
-                if let Some(style) = filter_style(&v) {
+                if let Some(style) = filter_style(&v, is_media) {
                     new_attrs.push(("style".into(), style));
                 }
             }
@@ -374,7 +381,39 @@ fn sanitize_font_family(raw: &str) -> Option<String> {
     Some(trimmed.to_string())
 }
 
-fn filter_style(style: &str) -> Option<String> {
+fn sanitize_relative_size(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let val = if let Some((before, after)) = trimmed.split_once('!') {
+        if !after.trim().eq_ignore_ascii_case("important") {
+            return None;
+        }
+        before.trim()
+    } else {
+        trimmed
+    };
+    if val.eq_ignore_ascii_case("auto") {
+        return Some("auto".into());
+    }
+    let split = val
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(val.len());
+    let (num_str, unit) = val.split_at(split);
+    if num_str.is_empty() || unit.is_empty() {
+        return None;
+    }
+    let num: f64 = num_str.parse().ok()?;
+    if !num.is_finite() || num <= 0.0 || num > 100.0 {
+        return None;
+    }
+    let unit_lower = unit.to_ascii_lowercase();
+    if matches!(unit_lower.as_str(), "em" | "rem" | "ex" | "ch" | "cap" | "ic" | "lh" | "rlh") {
+        Some(format!("{num_str}{unit_lower}"))
+    } else {
+        None
+    }
+}
+
+fn filter_style(style: &str, keep_media_size: bool) -> Option<String> {
     let lower_all = style.to_ascii_lowercase();
     if lower_all.contains("url(") || lower_all.contains("expression") || lower_all.contains("@import") {
         return None;
@@ -384,6 +423,9 @@ fn filter_style(style: &str) -> Option<String> {
         .filter_map(|decl| {
             let (prop, value) = decl.split_once(':')?;
             let prop = prop.trim().to_ascii_lowercase();
+            if keep_media_size && KEEP_MEDIA_SIZE_STYLE.contains(&prop.as_str()) {
+                return sanitize_relative_size(value).map(|v| format!("{prop}: {v}"));
+            }
             if !KEEP_STYLE.contains(&prop.as_str()) {
                 return None;
             }
@@ -927,5 +969,27 @@ mod tests {
         assert!(!html.contains("color:"), "{html}");
         assert!(!html.contains("<font"), "{html}");
         assert!(html.contains("无字体。"), "{html}");
+    }
+
+    #[test]
+    fn preserves_font_relative_sizes_on_inline_media_only() {
+        let n = run(
+            r#"<p style="width: 12em; height: 4em">玉在<img src="../images/du.png" style="height: 1.05em !important; width: auto; vertical-align: -0.15em; color: red" alt="匵"/>中求善价。<img src="../images/big.jpg" style="width: 800px; height: 600px; max-height: 2rem"/><svg style="height: 1em; width: 1em" viewBox="0 0 100 100"></svg></p>"#,
+            "zh-CN",
+        );
+        let html = to_html(&n.content);
+        assert!(!html.contains(r#"<p style="#), "block elements must still drop width/height: {html}");
+        assert!(
+            html.contains(r#"<img src="../r/OEBPS/images/du.png" style="height: 1.05em; width: auto; vertical-align: -0.15em" alt="匵">"#),
+            "relative media sizes should be kept without !important or color: {html}"
+        );
+        assert!(
+            html.contains(r#"<img src="../r/OEBPS/images/big.jpg" style="max-height: 2rem">"#),
+            "fixed px media sizes must be dropped while keeping font-relative sizes: {html}"
+        );
+        assert!(
+            html.contains(r#"<svg style="height: 1em; width: 1em" viewBox="0 0 100 100"/>"#),
+            "inline svg font-relative sizes should be kept: {html}"
+        );
     }
 }

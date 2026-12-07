@@ -3,7 +3,7 @@
 
 import { post, log, Geometry, VisibleSpan } from './bridge';
 import * as L from './layout';
-import { classify } from './typography';
+import { classify, fitInlineGlyphs } from './typography';
 import * as ink from './ink';
 import { applyToRoot, applyToRootDetailed, currentSettings, normalizeRoot, Settings } from './settings';
 import { initTaps, canScrollTableAt } from './taps';
@@ -618,8 +618,18 @@ function boot(): void {
   if (continuous.isPreview) {
     root.setAttribute('data-yy-preview', '1');
     applyToRoot({ mode: 'scrolled' });
+    fitInlineGlyphs(content);
     fitCompression(content);
+    document.addEventListener(
+      'load',
+      (e) => {
+        const t = e.target as Element;
+        if (t && t.nodeName === 'IMG') fitInlineGlyphs(content);
+      },
+      true,
+    );
     fontsReady().then(() => {
+      fitInlineGlyphs(content);
       fitCompression(content);
       root.setAttribute('data-yy-ready', '');
     });

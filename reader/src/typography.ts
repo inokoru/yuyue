@@ -475,3 +475,210 @@ function hideLeadingBreaks(el: HTMLElement): void {
     else if ((e.textContent || '').trim() || e.querySelector('img,svg,video')) return;
   }
 }
+
+const inspectedInlineImgs = new WeakSet<HTMLImageElement>();
+let glyphCanvas: HTMLCanvasElement | null = null;
+let glyphCtx: CanvasRenderingContext2D | null = null;
+
+function nearestInlineBlock(img: HTMLImageElement, content: HTMLElement): HTMLElement {
+  for (let p = img.parentElement; p && p !== content; p = p.parentElement) {
+    const tag = p.nodeName.toUpperCase();
+    if (!INLINE.test(tag) || getComputedStyle(p).display.indexOf('inline') !== 0) {
+      return p;
+    }
+  }
+  return content;
+}
+
+interface InlineSegmentContext {
+  beforeCount: number;
+  afterCount: number;
+  lastBeforeChar: string;
+  firstAfterChar: string;
+}
+
+/** Counts visible prose characters in the same `<br>`-delimited inline line segment as `img`. */
+function inlineSegmentContext(block: HTMLElement, img: HTMLImageElement): InlineSegmentContext {
+  let seenImg = false;
+  let stopped = false;
+  let beforeCount = 0;
+  let afterCount = 0;
+  let lastBeforeChar = '';
+  let firstAfterChar = '';
+
+  const walk = (parent: Node): void => {
+    for (let n = parent.firstChild; n && !stopped; n = n.nextSibling) {
+      if (n === img) {
+        seenImg = true;
+        continue;
+      }
+      if (n.nodeType === 3) {
+        const s = (n as Text).data.replace(/\s+/g, '');
+        if (!s) continue;
+        if (!seenImg) {
+          beforeCount += s.length;
+          lastBeforeChar = s[s.length - 1];
+        } else {
+          if (!firstAfterChar) firstAfterChar = s[0];
+          afterCount += s.length;
+        }
+      } else if (n.nodeType === 1) {
+        const el = n as HTMLElement;
+        const tag = el.nodeName.toUpperCase();
+        if (tag === 'BR' || !INLINE.test(tag)) {
+          if (!seenImg) {
+            beforeCount = 0;
+            lastBeforeChar = '';
+          } else {
+            stopped = true;
+          }
+          continue;
+        }
+        if (
+          tag === 'RT'
+          || tag === 'RP'
+          || tag === 'SCRIPT'
+          || tag === 'STYLE'
+          || tag === 'SVG'
+          || tag === 'MATH'
+          || el.classList.contains('yy-noteref')
+        ) {
+          if (!seenImg && el.contains(img)) seenImg = true;
+          continue;
+        }
+        walk(el);
+      }
+    }
+  };
+  walk(block);
+  return { beforeCount, afterCount, lastBeforeChar, firstAfterChar };
+}
+
+/** True when a loaded inline glyph image is monochrome dark ink on white/transparent background
+ *  (so white boxes can multiply-blend on light papers and invert cleanly on dark papers without
+ *  distorting colored inline icons, seals, or emoji). */
+function isMonochromeGlyph(img: HTMLImageElement): boolean {
+  try {
+    const size = 24;
+    if (!glyphCanvas) {
+      glyphCanvas = document.createElement('canvas');
+      glyphCanvas.width = size;
+      glyphCanvas.height = size;
+      glyphCtx = glyphCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (!glyphCtx) return false;
+    glyphCtx.clearRect(0, 0, size, size);
+    glyphCtx.drawImage(img, 0, 0, size, size);
+    const data = glyphCtx.getImageData(0, 0, size, size).data;
+    let darkInk = 0;
+    let nonWhite = 0;
+    let chromatic = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const a = data[i + 3];
+      if (a < 32) continue;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const max = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const min = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      if (min > 235 && max > 240) continue;
+      nonWhite += 1;
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (luma < 210) darkInk += 1;
+      if (max - min >= 45) chromatic += 1;
+    }
+    return darkInk > 0 && nonWhite > 0 && chromatic / nonWhite <= 0.12;
+  } catch {
+    return false;
+  }
+}
+
+/** Fits inline rare-character / glyph images embedded in prose text:
+ *  - Publisher-sized inline images (`height: 1em` etc.) keep their size, rescue `vertical-align`
+ *    when it fell through to reader's default `bottom`, and blend monochrome white boxes into paper.
+ *  - Unsized square-ish inline glyph images that blew up to raw pixel dimensions inside a line of
+ *    text are scaled to match the line's text height (`.yy-glyph-fit`) while leaving standalone
+ *    pictures, `<figure>`, `<br>`-isolated images, floated drop-caps and large illustrations alone. */
+export function fitInlineGlyphs(content: HTMLElement): void {
+  if (content.getAttribute('data-kind') === 'image') return;
+  const imgs = content.getElementsByTagName('img');
+  if (!imgs.length) return;
+
+  const actions: { img: HTMLImageElement; fit: boolean; va: boolean; blend: boolean }[] = [];
+  for (let i = 0; i < imgs.length; i++) {
+    const img = imgs[i] as HTMLImageElement;
+    if (inspectedInlineImgs.has(img)) continue;
+    if (!img.complete || !(img.naturalWidth > 0) || !(img.naturalHeight > 0)) continue;
+
+    if (img.closest('figure, .yy-pic, .yy-open-pic, .yy-md-img-block, .yy-md-img-fallback, .yy-md-net-img, pre, code')) {
+      inspectedInlineImgs.add(img);
+      continue;
+    }
+    const cs = getComputedStyle(img);
+    if (
+      (cs.display !== 'inline' && cs.display !== 'inline-block')
+      || cs.cssFloat !== 'none'
+      || (cs.position !== 'static' && cs.position !== 'relative')
+    ) {
+      inspectedInlineImgs.add(img);
+      continue;
+    }
+
+    const block = nearestInlineBlock(img, content);
+    const seg = inlineSegmentContext(block, img);
+    if (seg.beforeCount === 0 && seg.afterCount === 0) {
+      inspectedInlineImgs.add(img);
+      continue;
+    }
+
+    const rect = img.getBoundingClientRect();
+    if (!(rect.width > 0) || !(rect.height > 0)) continue;
+    inspectedInlineImgs.add(img);
+
+    const nw = img.naturalWidth;
+    const nh = img.naturalHeight;
+    const aspect = nw / nh;
+    const parentFs = px(getComputedStyle(img.parentElement || block).fontSize) || 18;
+
+    // Already inline-sized by publisher CSS/style or small intrinsic glyph dimensions.
+    if (rect.height <= parentFs * 1.45) {
+      const glyphAspect = aspect >= 0.45 && aspect <= 2.2;
+      const va = glyphAspect && cs.verticalAlign === 'bottom';
+      const blend = glyphAspect && isMonochromeGlyph(img);
+      if (va || blend) actions.push({ img, fit: false, va, blend });
+      continue;
+    }
+
+    // Oversized inline image: check structural + geometric signals for a rare-character glyph.
+    if (aspect < 0.5 || aspect > 1.65) continue;
+    const surrounded = seg.beforeCount > 0 && seg.afterCount > 0;
+    const maxDim = Math.max(nw, nh);
+    if (surrounded) {
+      if (maxDim > 320) continue;
+    } else {
+      if (maxDim > 256) continue;
+      // Leave unfloated Latin drop-caps (`[T]he …`) and colon-introduced graphics (`扫码：[qr]`) alone.
+      if (seg.beforeCount === 0 && /^[a-z]/.test(seg.firstAfterChar)) continue;
+      if (seg.afterCount === 0 && (seg.lastBeforeChar === ':' || seg.lastBeforeChar === '：')) continue;
+    }
+
+    const blockW = block.getBoundingClientRect().width || window.innerWidth;
+    const atNatural = Math.abs(rect.height - nh) <= 2 && Math.abs(rect.width - nw) <= 2;
+    const clampedToCol = rect.width >= blockW - 2 && nw >= blockW - 2;
+    const htmlW = parseFloat(img.getAttribute('width') || '');
+    const htmlH = parseFloat(img.getAttribute('height') || '');
+    const fromHtmlAttr =
+      (isFinite(htmlW) && Math.abs(rect.width - htmlW) <= 2)
+      || (isFinite(htmlH) && Math.abs(rect.height - htmlH) <= 2);
+    if (!atNatural && !clampedToCol && !fromHtmlAttr) continue;
+
+    actions.push({ img, fit: true, va: false, blend: isMonochromeGlyph(img) });
+  }
+
+  for (let i = 0; i < actions.length; i++) {
+    const a = actions[i];
+    if (a.fit) a.img.classList.add('yy-glyph-fit');
+    if (a.va) a.img.classList.add('yy-glyph-va');
+    if (a.blend) a.img.classList.add('yy-glyph-blend');
+  }
+}
