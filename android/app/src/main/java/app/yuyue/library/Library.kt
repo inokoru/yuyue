@@ -997,17 +997,14 @@ class Library(private val context: Context) {
             is PdfInfoReader.Unreadable -> t("无法读取此 PDF 文件")
             is CoreException.Unsupported -> t("不支持这种文件，目前能打开 EPUB、PDF、MOBI、AZW3、TXT 和 MD")
             is CoreException.Protected -> t("此书受 DRM 版权保护，暂无法打开")
-            is CoreException.BadBook -> when {
-                e.detail == "empty" -> t("这个文件是空的，里面没有内容")
-                e.detail.contains("password", ignoreCase = true) -> t("此压缩包受密码保护，无法打开")
-                e.detail.contains("too large") -> t("这本书太大了，读不进来")
-                else -> t("无法读取此书，文件可能已损坏或格式不匹配")
-            }
+            is CoreException.Empty -> t("这个文件是空的，里面没有内容")
+            is CoreException.TooLarge -> t("这本书太大了，读不进来")
+            is CoreException.PasswordProtected -> t("此压缩包受密码保护，无法打开")
+            is CoreException.PermissionDenied -> t("读不到这个文件")
+            is CoreException.OutOfSpace -> t("磁盘空间不足，请清理空间后重新导入")
+            is CoreException.BadBook -> t("无法读取此书，文件可能已损坏或格式不匹配")
             is CoreException.NotFound -> t("找不到此书文件，可能已被移动或删除。请从书架移除后重新导入。")
-            is CoreException.Io -> when {
-                e.detail.contains("os error 28)") -> t("磁盘空间不足，请清理空间后重新导入")
-                else -> t("出错了（%@）", e.detail)
-            }
+            is CoreException.Io -> t("出错了（%@）", e.detail)
             is CoreException.Db -> t("出错了（%@）", e.detail)
             is CoreException.Invalid -> t("出错了（%@）", e.detail)
             is java.net.UnknownHostException -> t("没有联网，连上网再试")

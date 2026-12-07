@@ -193,10 +193,39 @@ public static class ReaderRecapAndSleepHelper
             detail = "暂不支持该电子书的内部封装格式，建议转换为标准 EPUB 或 PDF 后重新导入。";
             return false;
         }
+        catch (CoreException.Empty)
+        {
+            title = "这个文件是空的";
+            detail = "文件里没有内容。";
+            return false;
+        }
+        catch (CoreException.TooLarge)
+        {
+            title = "这本书太大了";
+            detail = "这本书太大了，读不进来";
+            return false;
+        }
+        catch (CoreException.PasswordProtected)
+        {
+            title = "读不到这个文件";
+            detail = "此压缩包受密码保护，无法打开";
+            return false;
+        }
+        catch (CoreException.PermissionDenied)
+        {
+            title = "读不到这个文件";
+            detail = "没有权限读这个文件。";
+            return false;
+        }
+        catch (CoreException.OutOfSpace)
+        {
+            title = "读不到这个文件";
+            detail = "磁盘空间不足，请清理空间后重新导入";
+            return false;
+        }
         catch (CoreException.BadBook bad)
         {
-            bool tooBig = bad.detail.Contains("too large", StringComparison.OrdinalIgnoreCase);
-            title = tooBig ? "这本书太大了" : "读不到这个文件";
+            title = "读不到这个文件";
             detail = string.IsNullOrWhiteSpace(bad.detail) ? "文件可能已损坏或结构不完整。" : bad.detail;
             return false;
         }

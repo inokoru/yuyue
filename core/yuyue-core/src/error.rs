@@ -14,6 +14,18 @@ pub enum CoreError {
     NotFound { what: String },
     #[error("invalid input: {detail}")]
     Invalid { detail: String },
+    /// The file has no bytes, or no text after decoding.
+    #[error("the file is empty")]
+    Empty,
+    /// An entry or the whole book exceeds the reader's size limit.
+    #[error("the book is too large")]
+    TooLarge,
+    #[error("the archive is password-protected")]
+    PasswordProtected,
+    #[error("permission denied")]
+    PermissionDenied,
+    #[error("no space left on device")]
+    OutOfSpace,
 }
 
 impl CoreError {
@@ -28,7 +40,11 @@ impl CoreError {
 
 impl From<std::io::Error> for CoreError {
     fn from(e: std::io::Error) -> Self {
-        CoreError::Io { detail: e.to_string() }
+        match e.kind() {
+            std::io::ErrorKind::StorageFull => CoreError::OutOfSpace,
+            std::io::ErrorKind::PermissionDenied => CoreError::PermissionDenied,
+            _ => CoreError::Io { detail: e.to_string() },
+        }
     }
 }
 
@@ -46,8 +62,55 @@ impl From<serde_json::Error> for CoreError {
 
 impl From<zip::result::ZipError> for CoreError {
     fn from(e: zip::result::ZipError) -> Self {
-        CoreError::BadBook { detail: e.to_string() }
+        match e {
+            zip::result::ZipError::InvalidPassword => CoreError::PasswordProtected,
+            zip::result::ZipError::UnsupportedArchive(zip::result::ZipError::PASSWORD_REQUIRED) => {
+                CoreError::PasswordProtected
+            }
+            zip::result::ZipError::Io(err) => CoreError::from(err),
+            other => CoreError::BadBook { detail: other.to_string() },
+        }
     }
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn io_kind_selects_the_variant() {
+        let full = std::io::Error::from_raw_os_error(28);
+        assert!(matches!(CoreError::from(full), CoreError::OutOfSpace));
+        let denied = std::io::Error::from_raw_os_error(13);
+        assert!(matches!(CoreError::from(denied), CoreError::PermissionDenied));
+        let missing = std::io::Error::from_raw_os_error(2);
+        assert!(matches!(CoreError::from(missing), CoreError::Io { .. }));
+    }
+
+    #[test]
+    fn zip_password_is_a_variant_not_a_phrase() {
+        use zip::result::ZipError;
+        assert!(matches!(
+            CoreError::from(ZipError::InvalidPassword),
+            CoreError::PasswordProtected
+        ));
+        assert!(matches!(
+            CoreError::from(ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED)),
+            CoreError::PasswordProtected
+        ));
+        assert!(matches!(
+            CoreError::from(ZipError::FileNotFound),
+            CoreError::BadBook { .. }
+        ));
+    }
+
+    #[test]
+    fn a_detail_that_mentions_the_words_is_still_just_a_detail() {
+        assert!(matches!(
+            CoreError::bad_book("the book is too large"),
+            CoreError::BadBook { .. }
+        ));
+    }
+}

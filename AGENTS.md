@@ -1,10 +1,16 @@
 # Project Rules
 
+## Enforcement
+
+| Mistake | What stops it |
+|---|---|
+| 用错误文案里的子串决定失败类型 | `CoreError` 的 `Empty`、`TooLarge`、`PasswordProtected`、`PermissionDenied`、`OutOfSpace`（`core/yuyue-core/src/error.rs`）；`node scripts/check-error-kinds.mjs` |
+
 ## 禁止靠猜文案与堆砌硬编码词表做控制流
 
 1. **不猜外部服务端返回文案**
    - 第三方接口（LLM、TTS、笔记导出、网盘/OPDS 等）的错误分流，只依据 **HTTP 状态码** 或 **官方文档明确定义的结构化错误码字段**（如 `error.code`、`detail.status`、`base_resp.status_code`）。
-   - 未覆盖的错误一律把服务端原始 `message` 透传给用户，禁止用 `contains("token" / "次" / "频繁" / "余额" / "上限" ...)` 臆测服务端会返回什么文案，也禁止在“清理”时用一个更长的猜词表替换原来的短词表。
+   - 未覆盖的错误把服务端原始 `message` 透传给用户。
 
 2. **不用本地化 UI 文案做程序分支**
    - 跨模块传递错误或状态必须使用**类型化枚举 / 错误码**（如 `CompanionError.Kind`、`BlockedBook`、`HttpStatusException.Kind`、`Failure.httpCode`），禁止对面向用户的中文或本地化提示文本做字符串匹配。
