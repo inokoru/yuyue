@@ -1472,7 +1472,15 @@ private struct ReadingSettings: View {
                         }
                     }
                     ForEach(Papers.shared.list, id: \.id) { mine in
-                        SettingsPaperTile(paper: YYPaper(custom: mine), texture: mine.texture, name: mine.name, selected: resolved.choiceID == mine.id) {
+                        SettingsPaperTile(
+                            paper: YYPaper(custom: mine),
+                            texture: mine.texture,
+                            bgImage: mine.bgImage,
+                            bgImageMode: mine.bgImageMode ?? .cover,
+                            bgImageOpacity: mine.bgImageOpacity ?? 1.0,
+                            name: mine.name,
+                            selected: resolved.choiceID == mine.id
+                        ) {
                             choosePaper(mine)
                         }
                         .contextMenu {

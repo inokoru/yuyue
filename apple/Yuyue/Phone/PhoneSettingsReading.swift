@@ -473,8 +473,15 @@ struct PhoneReading: View {
                             }
                         }
                         ForEach(Papers.shared.list, id: \.id) { mine in
-                            SettingsPaperTile(paper: YYPaper(custom: mine), texture: mine.texture, name: mine.name,
-                                              selected: resolved.choiceID == mine.id) {
+                            SettingsPaperTile(
+                                paper: YYPaper(custom: mine),
+                                texture: mine.texture,
+                                bgImage: mine.bgImage,
+                                bgImageMode: mine.bgImageMode ?? .cover,
+                                bgImageOpacity: mine.bgImageOpacity ?? 1.0,
+                                name: mine.name,
+                                selected: resolved.choiceID == mine.id
+                            ) {
                                 choosePaper(mine)
                             }
                             .contextMenu {
@@ -789,6 +796,7 @@ struct PhoneReading: View {
     private var sample: some View {
         let paper = einkOn ? EInk.paper : (previewPaper.map { YYPaper(custom: $0) } ?? ReaderPaperOf.paper(settings))
         let texture: PaperTexture = einkOn ? .none : (previewPaper?.texture ?? ReaderPaperOf.texture(settings))
+        let custom = einkOn ? nil : (previewPaper ?? PaperAppearance.shared.resolve(settings).custom)
         let size = (settings.fontSize * 0.8).rounded()
         let id = FontShelf.id(of: settings)
         let name = FontShelf.shared.family(id)
@@ -815,7 +823,18 @@ struct PhoneReading: View {
         }
         .padding(.horizontal, YYUI.s(14)).padding(.vertical, YYUI.s(12))
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background { paper.bg.overlay { PaperTextureView(texture: texture, dark: paper.isDark) } }
+        .background {
+            paper.bg
+                .overlay { PaperTextureView(texture: texture, dark: paper.isDark) }
+                .overlay {
+                    PaperBackgroundImageView(
+                        file: custom?.bgImage,
+                        mode: custom?.bgImageMode ?? .cover,
+                        opacity: custom?.bgImageOpacity ?? 1.0,
+                        maxPixel: 480
+                    )
+                }
+        }
         .clipShape(.rect(cornerRadius: YYUI.s(12)))
         .overlay(RoundedRectangle(cornerRadius: YYUI.s(12)).strokeBorder(scheme == .dark ? Color.white.opacity(0.14) : YYColor.line, lineWidth: 0.5))
         .onAppear { if !FontShelf.shared.isReady(id) { FontPreview.shared.load(id, text: line) } }

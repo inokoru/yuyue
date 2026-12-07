@@ -1101,6 +1101,30 @@ public sealed class ReaderWebViewHost : IDisposable
             return;
         }
 
+        // 2b. Custom paper background images (/papers/<file>)
+        if (path.StartsWith("/papers/", StringComparison.Ordinal))
+        {
+            var deferral = args.GetDeferral();
+            try
+            {
+                var geometry = _geometryProvider();
+                var served = await Task.Run(() => _library.Serve(path, geometry));
+                if (served is Served.File file && File.Exists(file.Path))
+                {
+                    byte[] bytes = await File.ReadAllBytesAsync(file.Path);
+                    args.Response = await FromBytesAsync(env, bytes, file.Mime, cacheable: true);
+                    return;
+                }
+                args.Response = NotFound(env);
+            }
+            catch
+            {
+                args.Response = NotFound(env);
+            }
+            finally { deferral.Complete(); }
+            return;
+        }
+
         // 3. Book section HTML & embedded resources (/book/<id>/s/<n>.html, /book/<id>/r/<path>)
         if (path.StartsWith("/book/", StringComparison.Ordinal))
         {
@@ -1175,7 +1199,7 @@ public sealed class ReaderWebViewHost : IDisposable
                     ?? _library.GetReaderSettings();
                 var resolved = PaperAppearance.Resolve(_library, rs);
                 if (resolved != PaperAppearance.Raw(_library, rs))
-                    body = PaperAppearance.ApplyToHtml(body, resolved);
+                    body = PaperAppearance.ApplyToHtml(body, resolved, _library);
             }
             catch { }
         }

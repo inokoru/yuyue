@@ -847,6 +847,14 @@ public sealed class LibraryService : IDisposable
     public void RestoreCollection(string collectionId) => Core.RestoreCollection(collectionId);
     public void SetInCollection(string collectionId, string bookId, bool inside) => Core.SetInCollection(collectionId, bookId, inside);
     public void RestoreCustomPaper(string paperId) => Core.RestoreCustomPaper(paperId);
+    public string ImportPaperImage(byte[] imageBytes) => Core.ImportPaperImage(imageBytes);
+    public string? PaperImagePath(string? file) => string.IsNullOrEmpty(file) ? null : Core.PaperImagePath(file);
+    public string? PaperImageUrl(CustomPaper? custom)
+    {
+        string? file = custom?.BgImage;
+        if (string.IsNullOrEmpty(file) || PaperImagePath(file) is null) return null;
+        return YuyueCoreMethods.PaperImageUrl(file);
+    }
 
     // Reader settings & progress
     public ReaderSettings GetReaderSettings() => Core.ReaderSettings();

@@ -616,6 +616,7 @@ function boot(): void {
   classify(content);
   window.yy = api;
   if (continuous.isPreview) {
+    root.setAttribute('data-yy-preview', '1');
     applyToRoot({ mode: 'scrolled' });
     fitCompression(content);
     fontsReady().then(() => {

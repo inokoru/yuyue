@@ -1,6 +1,9 @@
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 import YuyueCore
 #if canImport(UIKit)
+import PhotosUI
 import UIKit
 #else
 import AppKit
@@ -18,6 +21,7 @@ final class Papers {
 
     private(set) var list: [CustomPaper] = []
     @ObservationIgnored private var tokens: [String: YYPaper] = [:]
+    @ObservationIgnored private var imagePaths: [String: String] = [:]
     @ObservationIgnored private weak var core: YuyueCore?
 
     func load(_ core: YuyueCore) {
@@ -26,7 +30,30 @@ final class Papers {
         guard fresh != list else { return }
         list = fresh
         tokens = [:]
+        imagePaths = [:]
         NotificationCenter.default.post(name: Self.changed, object: nil)
+    }
+
+    func importImage(data: Data) throws -> String {
+        guard let core else { throw CocoaError(.fileNoSuchFile) }
+        let file = try core.importPaperImage(data: data)
+        if let path = core.paperImagePath(file: file) {
+            imagePaths[file] = path
+        }
+        return file
+    }
+
+    func imagePath(for file: String?) -> String? {
+        guard let file, !file.isEmpty else { return nil }
+        if let cached = imagePaths[file] { return cached }
+        guard let path = core?.paperImagePath(file: file) else { return nil }
+        imagePaths[file] = path
+        return path
+    }
+
+    func imageURL(for custom: CustomPaper?) -> String? {
+        guard let file = custom?.bgImage, imagePath(for: file) != nil else { return nil }
+        return paperImageUrl(file: file)
     }
 
     func tokens(for id: String) -> YYPaper? {
@@ -77,7 +104,10 @@ final class Papers {
 
     func newDraft(from resolved: PaperAppearance.Resolved) -> CustomPaper {
         if let mine = resolved.custom {
-            return CustomPaper(id: "", name: "", bg: mine.bg, ink: mine.ink, layout: mine.layout, texture: mine.texture)
+            return CustomPaper(
+                id: "", name: "", bg: mine.bg, ink: mine.ink, layout: mine.layout, texture: mine.texture,
+                bgImage: mine.bgImage, bgImageMode: mine.bgImageMode, bgImageOpacity: mine.bgImageOpacity
+            )
         }
         let preset = resolved.preset
         let night = preset == .dark || preset == .kamiNight
@@ -407,15 +437,27 @@ final class PaperAppearance {
     /// Rewrites the opening `<html ...>` attributes before the WebView paints its first frame
     /// so opening a book at night never flashes white.
     func applyToHTML(_ body: String, resolved: Resolved) -> String {
-        Self.applyToHTML(
+        let bgURL = Papers.shared.imageURL(for: resolved.custom)
+        return Self.applyToHTML(
             body,
             presetID: resolved.preset.tokens.id,
             customStyle: resolved.custom.map { paperStyle(paper: $0) },
-            customTexture: resolved.custom?.texture.css
+            customTexture: resolved.custom?.texture.css,
+            bgImageURL: bgURL,
+            bgImageMode: bgURL != nil ? (resolved.custom?.bgImageMode ?? .cover).css : nil,
+            bgImageOpacity: bgURL != nil ? resolved.custom?.bgImageOpacity : nil
         )
     }
 
-    nonisolated static func applyToHTML(_ body: String, presetID: String, customStyle: String?, customTexture: String?) -> String {
+    nonisolated static func applyToHTML(
+        _ body: String,
+        presetID: String,
+        customStyle: String?,
+        customTexture: String?,
+        bgImageURL: String? = nil,
+        bgImageMode: String? = nil,
+        bgImageOpacity: Double? = nil
+    ) -> String {
         guard let htmlStart = body.range(of: "<html "),
               let htmlEnd = body[htmlStart.lowerBound...].firstIndex(of: ">") else {
             return body
@@ -433,17 +475,61 @@ final class PaperAppearance {
             with: "",
             options: .regularExpression
         )
+        tag = tag.replacingOccurrences(
+            of: #" data-yy-bg-img="[^"]*""#,
+            with: "",
+            options: .regularExpression
+        )
+        tag = tag.replacingOccurrences(
+            of: #" data-yy-bg-mode="[^"]*""#,
+            with: "",
+            options: .regularExpression
+        )
         if let customTexture, !customTexture.isEmpty, let styleRange = tag.range(of: " style=\"") {
             tag.insert(contentsOf: #" data-yy-texture="\#(customTexture)""#, at: styleRange.lowerBound)
         }
+        if let bgImageURL, !bgImageURL.isEmpty, let styleRange = tag.range(of: " style=\"") {
+            let mode = (bgImageMode?.isEmpty == false ? bgImageMode! : "cover")
+            tag.insert(contentsOf: #" data-yy-bg-img="1" data-yy-bg-mode="\#(mode)""#, at: styleRange.lowerBound)
+        }
         if let styleRange = tag.range(of: #"style="[^"]*""#, options: .regularExpression) {
             var styleAttr = String(tag[styleRange])
+            var readTail = ""
+            if let readRange = styleAttr.range(of: ";--yy-read-l:") {
+                let closeQuote = styleAttr.index(before: styleAttr.endIndex)
+                readTail = String(styleAttr[readRange.lowerBound ..< closeQuote])
+                styleAttr.replaceSubrange(readRange.lowerBound ..< closeQuote, with: "")
+            }
             if let customRange = styleAttr.range(of: ";--yy-p-bg:") {
                 styleAttr.replaceSubrange(customRange.lowerBound ..< styleAttr.index(before: styleAttr.endIndex), with: "")
             }
+            styleAttr = styleAttr.replacingOccurrences(
+                of: #";--yy-p-bg-img:[^;"]*"#,
+                with: "",
+                options: .regularExpression
+            )
+            styleAttr = styleAttr.replacingOccurrences(
+                of: #";--yy-p-bg-alpha:[^;"]*"#,
+                with: "",
+                options: .regularExpression
+            )
             if let customStyle, !customStyle.isEmpty {
                 let closeQuote = styleAttr.index(before: styleAttr.endIndex)
                 styleAttr.insert(contentsOf: ";" + customStyle, at: closeQuote)
+            }
+            if let bgImageURL, !bgImageURL.isEmpty {
+                let closeQuote = styleAttr.index(before: styleAttr.endIndex)
+                var imgCSS = ";--yy-p-bg-img:url(\(bgImageURL))"
+                if let bgImageOpacity, bgImageOpacity.isFinite {
+                    let clamped = (min(max(bgImageOpacity, 0.05), 1.0) * 100.0).rounded() / 100.0
+                    let formatted = clamped == clamped.rounded() ? String(Int(clamped)) : String(clamped)
+                    imgCSS += ";--yy-p-bg-alpha:\(formatted)"
+                }
+                styleAttr.insert(contentsOf: imgCSS, at: closeQuote)
+            }
+            if !readTail.isEmpty {
+                let closeQuote = styleAttr.index(before: styleAttr.endIndex)
+                styleAttr.insert(contentsOf: readTail, at: closeQuote)
             }
             tag.replaceSubrange(styleRange, with: styleAttr)
         }
@@ -496,6 +582,12 @@ struct PaperEditor: View {
     @State private var doneHover = false
     @State private var failure: String?
     @State private var previewTask: Task<Void, Never>?
+    @State private var importingImage = false
+    @State private var loadingImage = false
+    #if os(iOS)
+    @State private var showingPhotoPicker = false
+    @State private var pickedPhoto: PhotosPickerItem?
+    #endif
 
     init(model: ReaderModel, draft: CustomPaper, finish: @escaping (CustomPaper?) -> Void) {
         self.init(draft: draft, backTitle: String(localized: "排版"), onPreview: { model.previewPaper($0) }, finish: finish)
@@ -607,6 +699,66 @@ struct PaperEditor: View {
                         }
                     }
                 }
+                row(String(localized: "背景图片")) {
+                    imageRowControls
+                }
+                if draft.bgImage != nil {
+                    VStack(spacing: 6) {
+                        HStack(spacing: 8) {
+                            Text("显示方式")
+                                .font(.yy(size: 11))
+                                .foregroundStyle(YYColor.t2)
+                                .fixedSize()
+                            Spacer(minLength: 4)
+                            Segments(
+                                items: [
+                                    (PaperImageMode.cover, PaperImageMode.cover.title),
+                                    (PaperImageMode.stretch, PaperImageMode.stretch.title),
+                                    (PaperImageMode.tile, PaperImageMode.tile.title),
+                                ],
+                                selection: Binding(
+                                    get: { draft.bgImageMode ?? .cover },
+                                    set: { mode in set { $0.bgImageMode = mode } }
+                                ),
+                                small: true
+                            ) { _, title in Text(title) }
+                            .frame(maxWidth: 168)
+                        }
+                        let alpha = draft.bgImageOpacity ?? 1.0
+                        HStack(spacing: 10) {
+                            Text("图片浓度")
+                                .font(.yy(size: 11))
+                                .foregroundStyle(YYColor.t2)
+                                .fixedSize()
+                            TrackSlider(
+                                value: Binding(
+                                    get: { draft.bgImageOpacity ?? 1.0 },
+                                    set: { v in
+                                        let rounded = (min(max(v, 0.1), 1.0) * 100.0).rounded() / 100.0
+                                        draft.bgImageOpacity = rounded
+                                        schedulePreview()
+                                    }
+                                ),
+                                range: 0.1 ... 1.0,
+                                track: [Color(hex: colors.bg), Color(hex: colors.ink).opacity(0.55)],
+                                thumb: Color(hex: colors.bg),
+                                label: String(localized: "图片浓度")
+                            )
+                            Text("\(Int((alpha * 100).rounded()))%")
+                                .font(.yy(size: 10.5))
+                                .monospacedDigit()
+                                .foregroundStyle(YYColor.t3)
+                                .frame(width: 34, alignment: .trailing)
+                        }
+                        #if os(macOS)
+                        .frame(height: 28)
+                        #else
+                        .frame(minHeight: 40)
+                        #endif
+                    }
+                    .padding(.bottom, 8)
+                    .transition(.opacity)
+                }
                 row(String(localized: "字色")) {
                     HStack(spacing: 8) {
                         Button { set { $0.ink = nil } } label: {
@@ -648,6 +800,157 @@ struct PaperEditor: View {
         .onAppear { preview() }
         // Closed without 完成 (a click outside the card, the sheet pulled down): as 取消.
         .onDisappear { onPreview(nil) }
+        .fileImporter(isPresented: $importingImage, allowedContentTypes: [.image]) { result in
+            switch result {
+            case .success(let url):
+                importImage(from: url)
+            case .failure:
+                break
+            }
+        }
+        #if os(iOS)
+        .photosPicker(isPresented: $showingPhotoPicker, selection: $pickedPhoto, matching: .images)
+        .onChange(of: pickedPhoto) { _, item in
+            guard let item else { return }
+            pickedPhoto = nil
+            importPhoto(item)
+        }
+        #endif
+    }
+
+    @ViewBuilder private var imageRowControls: some View {
+        if loadingImage {
+            ProgressView()
+                .controlSize(.small)
+        } else if let file = draft.bgImage {
+            HStack(spacing: 6) {
+                Color(hex: colors.bg)
+                    .overlay {
+                        PaperBackgroundImageView(
+                            file: file,
+                            mode: draft.bgImageMode ?? .cover,
+                            opacity: draft.bgImageOpacity ?? 1.0,
+                            maxPixel: 120
+                        )
+                    }
+                    .frame(width: 34, height: 24)
+                    .clipShape(.rect(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(scheme == .dark ? Color.white.opacity(0.16) : .black.opacity(0.14), lineWidth: 0.5))
+                pickImageTrigger(title: String(localized: "更换"), icon: nil)
+                Button {
+                    withAnimation(YYMotion.layout) {
+                        set {
+                            $0.bgImage = nil
+                            $0.bgImageMode = nil
+                            $0.bgImageOpacity = nil
+                        }
+                    }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.yy(size: 13))
+                        .foregroundStyle(YYColor.t3)
+                        .frame(width: 22, height: 22)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help(Text("移除图片"))
+                .accessibilityLabel(Text("移除图片"))
+            }
+        } else {
+            pickImageTrigger(title: String(localized: "选择图片"), icon: "photo")
+        }
+    }
+
+    @ViewBuilder private func pickImageTrigger(title: String, icon: String?) -> some View {
+        let label = HStack(spacing: 4) {
+            if let icon {
+                Image(systemName: icon).font(.yy(size: 10.5))
+            }
+            Text(title).font(.yy(size: 11, weight: .medium))
+        }
+        .foregroundStyle(YYColor.t1)
+        .padding(.horizontal, 9)
+        .frame(height: 24)
+        .background(YYColor.inset, in: .capsule)
+        .overlay(Capsule().strokeBorder(YYColor.line, lineWidth: 0.5))
+        .contentShape(.capsule)
+
+        #if os(iOS)
+        Menu {
+            Button(String(localized: "从相册选择"), systemImage: "photo.on.rectangle") {
+                showingPhotoPicker = true
+            }
+            Button(String(localized: "从文件选择"), systemImage: "folder") {
+                importingImage = true
+            }
+        } label: {
+            label
+        }
+        .buttonStyle(.plain)
+        #else
+        Button { importingImage = true } label: { label }
+            .buttonStyle(.plain)
+        #endif
+    }
+
+    private func importImage(from url: URL) {
+        failure = nil
+        loadingImage = true
+        Task {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let raw = try Data(contentsOf: url)
+                await applyImportedImageData(raw)
+            } catch {
+                loadingImage = false
+                failure = Library.message(for: error)
+            }
+        }
+    }
+
+    #if os(iOS)
+    private func importPhoto(_ item: PhotosPickerItem) {
+        failure = nil
+        loadingImage = true
+        Task {
+            do {
+                guard let raw = try await item.loadTransferable(type: Data.self) else {
+                    loadingImage = false
+                    return
+                }
+                await applyImportedImageData(raw)
+            } catch {
+                loadingImage = false
+                failure = Library.message(for: error)
+            }
+        }
+    }
+    #endif
+
+    private func applyImportedImageData(_ raw: Data) async {
+        let prepared = await PaperImageProcessor.prepare(raw)
+        do {
+            let file = try Papers.shared.importImage(data: prepared.data)
+            loadingImage = false
+            withAnimation(YYMotion.layout) {
+                if let avg = prepared.averageHex {
+                    let suggested = paperBgFromImageColor(color: avg)
+                    let probe = CustomPaper(id: "", name: "", bg: suggested, ink: nil, layout: draft.layout, texture: draft.texture)
+                    night = paperColors(paper: probe).dark
+                    hsl = paperHsl(color: suggested)
+                    draft.bg = suggested
+                    draft.ink = nil
+                }
+                draft.bgImage = file
+                draft.bgImageMode = draft.bgImageMode ?? .cover
+                draft.bgImageOpacity = draft.bgImageOpacity ?? 1.0
+                preview()
+            }
+        } catch {
+            loadingImage = false
+            failure = Library.message(for: error)
+        }
     }
 
     private func row(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
@@ -745,10 +1048,180 @@ extension PaperTexture {
     }
 }
 
-/// A paper as a small tile with 文 in its ink, its texture on it.
+extension PaperImageMode {
+    /// `data-yy-bg-mode` (reader contract §2).
+    var css: String {
+        switch self {
+        case .cover: "cover"
+        case .stretch: "stretch"
+        case .tile: "tile"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .cover: String(localized: "铺满")
+        case .stretch: String(localized: "拉伸")
+        case .tile: String(localized: "平铺")
+        }
+    }
+}
+
+/// Decodes, optionally downscales/converts, and samples the representative colour of a picked
+/// custom background image off the main actor.
+nonisolated enum PaperImageProcessor {
+    struct Prepared: Sendable {
+        let data: Data
+        let averageHex: String?
+    }
+
+    private static let maxEdge = 2400
+    private static let passthroughLimit = 8 * 1024 * 1024
+    private static let webSafeUTIs: Set<String> = [
+        UTType.png.identifier,
+        UTType.jpeg.identifier,
+        UTType.webP.identifier,
+        UTType.gif.identifier,
+    ]
+
+    @concurrent static func prepare(_ rawData: Data) async -> Prepared {
+        guard let source = CGImageSourceCreateWithData(rawData as CFData, nil) else {
+            return Prepared(data: rawData, averageHex: nil)
+        }
+        let uti = CGImageSourceGetType(source) as String?
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let width = (props?[kCGImagePropertyPixelWidth] as? Int) ?? 0
+        let height = (props?[kCGImagePropertyPixelHeight] as? Int) ?? 0
+        let avgHex = sampleAverageHex(source: source)
+
+        if let uti, webSafeUTIs.contains(uti),
+           max(width, height) > 0, max(width, height) <= maxEdge,
+           rawData.count <= passthroughLimit {
+            return Prepared(data: rawData, averageHex: avgHex)
+        }
+
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxEdge,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary) else {
+            return Prepared(data: rawData, averageHex: avgHex)
+        }
+        let alpha = cgImage.alphaInfo
+        let hasAlpha = alpha == .first || alpha == .last || alpha == .premultipliedFirst || alpha == .premultipliedLast
+        let destUTI = (hasAlpha ? UTType.png.identifier : UTType.jpeg.identifier) as CFString
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, destUTI, 1, nil) else {
+            return Prepared(data: rawData, averageHex: avgHex)
+        }
+        let encOpts: [CFString: Any] = hasAlpha ? [:] : [kCGImageDestinationLossyCompressionQuality: 0.88]
+        CGImageDestinationAddImage(dest, cgImage, encOpts as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else {
+            return Prepared(data: rawData, averageHex: avgHex)
+        }
+        return Prepared(data: out as Data, averageHex: avgHex)
+    }
+
+    private static func sampleAverageHex(source: CGImageSource) -> String? {
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 32,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary) else { return nil }
+        let side = 16
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: side * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.setFillColor(CGColor(srgbRed: 0.96, green: 0.95, blue: 0.92, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+        var r = 0, g = 0, b = 0
+        let count = side * side
+        for i in 0 ..< count {
+            r += Int(pixels[i * 4])
+            g += Int(pixels[i * 4 + 1])
+            b += Int(pixels[i * 4 + 2])
+        }
+        return String(format: "#%02X%02X%02X", r / count, g / count, b / count)
+    }
+}
+
+/// Renders a custom paper background image for native tiles, thumbnails, and reading samples.
+struct PaperBackgroundImageView: View {
+    let file: String?
+    var mode: PaperImageMode = .cover
+    var opacity: Double = 1.0
+    var maxPixel: Int = 360
+
+    var body: some View {
+        if let file, let path = Papers.shared.imagePath(for: file),
+           let cg = Self.image(path: path, maxPixel: maxPixel) {
+            Group {
+                switch mode {
+                case .cover:
+                    Image(decorative: cg, scale: 2)
+                        .resizable()
+                        .scaledToFill()
+                case .stretch:
+                    Image(decorative: cg, scale: 2)
+                        .resizable()
+                case .tile:
+                    Image(decorative: cg, scale: 2)
+                        .resizable(resizingMode: .tile)
+                }
+            }
+            .opacity(min(max(opacity, 0.05), 1.0))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private final class Box {
+        let image: CGImage
+        init(_ image: CGImage) { self.image = image }
+    }
+
+    private static let cache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.countLimit = 48
+        return c
+    }()
+
+    private static func image(path: String, maxPixel: Int) -> CGImage? {
+        let key = "\(path)|\(maxPixel)" as NSString
+        if let hit = cache.object(forKey: key) { return hit.image }
+        let url = URL(filePath: path)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else { return nil }
+        cache.setObject(Box(cg), forKey: key)
+        return cg
+    }
+}
+
+/// A paper as a small tile with 文 in its ink, its texture and optional background image on it.
 struct PaperTile: View {
     let paper: YYPaper
     var texture: PaperTexture = .none
+    var bgImage: String? = nil
+    var bgImageMode: PaperImageMode = .cover
+    var bgImageOpacity: Double = 1.0
     let name: String
     let selected: Bool
     var small = false
@@ -764,7 +1237,18 @@ struct PaperTile: View {
                     // 调纸's six to a row share the card's width; a fixed 44 made them touch.
                     .frame(width: small ? nil : 46, height: small ? 34 : 38)
                     .frame(maxWidth: small ? .infinity : nil)
-                    .background { paper.bg.overlay { PaperTextureView(texture: texture, dark: paper.isDark) } }
+                    .background {
+                        paper.bg
+                            .overlay { PaperTextureView(texture: texture, dark: paper.isDark) }
+                            .overlay {
+                                PaperBackgroundImageView(
+                                    file: bgImage,
+                                    mode: bgImageMode,
+                                    opacity: bgImageOpacity,
+                                    maxPixel: 140
+                                )
+                            }
+                    }
                     .clipShape(.rect(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(scheme == .dark ? Color.white.opacity(0.14) : YYColor.line, lineWidth: 0.5))
                     .padding(2)

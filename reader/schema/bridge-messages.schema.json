@@ -815,6 +815,25 @@
             "null"
           ]
         },
+        "bgImage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bgImageMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bgImageOpacity": {
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
         "mode": {
           "type": [
             "string",

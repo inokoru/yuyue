@@ -7,12 +7,13 @@
 //! on every device. Each paper reads like a preset (素白 or 纸本: face, spacing, indents) and the
 //! page takes that preset's typography, with this paper's colours over it.
 //!
-//! Registers: `settings/paper/<id>` · `name` / `bg` / `ink` / `layout` / `texture` / `order` /
-//! `deleted`. Under `settings/`, so they
+//! Registers: `settings/paper/<id>` · `name` / `bg` / `ink` / `layout` / `texture` / `bgImage` /
+//! `bgImageMode` / `bgImageOpacity` / `order` / `deleted`. Under `settings/`, so they
 //! sync and back up with the other settings.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -35,6 +36,114 @@ pub struct CustomPaper {
     /// (纸本: serif, first-line indents). Their night sides count as the same.
     pub layout: Paper,
     pub texture: PaperTexture,
+    /// Optional custom background image filename stored in `<library>/papers/<file>` (served at `/papers/<file>`).
+    #[uniffi(default = None)]
+    pub bg_image: Option<String>,
+    /// How the background image fills the page (`None` = `Cover`).
+    #[uniffi(default = None)]
+    pub bg_image_mode: Option<PaperImageMode>,
+    /// Background image opacity over `bg`, `0.05..=1.0` (`None` = `1.0`).
+    #[uniffi(default = None)]
+    pub bg_image_opacity: Option<f64>,
+}
+
+/// How a custom background image is fitted onto the reading page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum PaperImageMode {
+    /// 铺满: fills the page keeping aspect ratio (`background-size: cover`).
+    #[default]
+    Cover,
+    /// 拉伸: stretches to exact page bounds (`100% 100%`), ideal for AlReader-style book frames.
+    Stretch,
+    /// 平铺: repeats seamlessly across the page (`background-repeat: repeat`).
+    Tile,
+}
+
+impl PaperImageMode {
+    /// `data-yy-bg-mode` (reader contract §2).
+    pub(crate) fn css(self) -> &'static str {
+        match self {
+            PaperImageMode::Cover => "cover",
+            PaperImageMode::Stretch => "stretch",
+            PaperImageMode::Tile => "tile",
+        }
+    }
+}
+
+/// Upper limit for an imported custom paper background image (20 MiB).
+pub const MAX_PAPER_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+
+/// Detects a supported web image format from magic bytes and returns `(ext, mime)`.
+pub(crate) fn sniff_paper_image(data: &[u8]) -> Option<(&'static str, &'static str)> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some(("png", "image/png"));
+    }
+    if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some(("jpg", "image/jpeg"));
+    }
+    if data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        return Some(("webp", "image/webp"));
+    }
+    if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+        return Some(("gif", "image/gif"));
+    }
+    None
+}
+
+/// A safe bare filename in `<library>/papers/` with a supported image extension.
+pub fn safe_image_file(name: &str) -> bool {
+    if name.is_empty()
+        || name.len() > 128
+        || name.starts_with('.')
+        || name.contains("..")
+        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".png")
+        || lower.ends_with(".jpg")
+        || lower.ends_with(".jpeg")
+        || lower.ends_with(".webp")
+        || lower.ends_with(".gif")
+}
+
+/// MIME type for a validated paper background image file.
+pub fn image_mime(name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+/// The reader URL (`/papers/<file>`) for a custom background image filename, or `None` if absent/invalid.
+#[uniffi::export]
+pub fn paper_image_url(file: Option<String>) -> Option<String> {
+    file.filter(|f| safe_image_file(f)).map(|f| format!("/papers/{f}"))
+}
+
+/// Maps an image's sampled average `#RRGGBB` colour into a harmonious paper base colour whose
+/// day/night polarity ensures crisp auto-ink readability and matching UI chrome.
+#[uniffi::export]
+pub fn paper_bg_from_image_color(color: String) -> String {
+    let Some(rgb) = Rgb::parse(&color) else {
+        return "#F5F4ED".to_string();
+    };
+    let hsl = rgb.hsl();
+    if rgb.luminance() < 0.22 {
+        Rgb::from_hsl(hsl.h, hsl.s.clamp(0.0, 35.0), hsl.l.clamp(6.0, 18.0)).hex()
+    } else {
+        Rgb::from_hsl(hsl.h, hsl.s.clamp(0.0, 45.0), hsl.l.clamp(78.0, 97.0)).hex()
+    }
 }
 
 /// 纹理, drawn over the background: nothing to download, no pictures of anyone's.
@@ -356,6 +465,23 @@ fn read(id: &str, f: &BTreeMap<String, Value>) -> Option<(f64, CustomPaper)> {
         return None;
     }
     let bg = f.get("bg")?.as_str().and_then(Rgb::parse)?.hex();
+    let bg_image = f
+        .get("bgImage")
+        .and_then(Value::as_str)
+        .filter(|s| safe_image_file(s))
+        .map(str::to_string);
+    let bg_image_mode = bg_image.as_ref().and_then(|_| {
+        f.get("bgImageMode")
+            .cloned()
+            .and_then(|v| serde_json::from_value::<PaperImageMode>(v).ok())
+            .or(Some(PaperImageMode::Cover))
+    });
+    let bg_image_opacity = bg_image.as_ref().map(|_| {
+        f.get("bgImageOpacity")
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite())
+            .map_or(1.0, |v| (v.clamp(0.05, 1.0) * 100.0).round() / 100.0)
+    });
     Some((
         f.get("order").and_then(Value::as_f64).unwrap_or(0.0),
         CustomPaper {
@@ -365,8 +491,21 @@ fn read(id: &str, f: &BTreeMap<String, Value>) -> Option<(f64, CustomPaper)> {
             ink: f.get("ink").and_then(Value::as_str).and_then(Rgb::parse).map(Rgb::hex),
             layout: f.get("layout").cloned().and_then(|v| serde_json::from_value(v).ok()).map_or(Paper::Plain, layout_of),
             texture: f.get("texture").and_then(|t| serde_json::from_value(t.clone()).ok()).unwrap_or(PaperTexture::None),
+            bg_image,
+            bg_image_mode,
+            bg_image_opacity,
         },
     ))
+}
+
+pub(crate) fn referenced_paper_images(store: &Store) -> Result<Vec<String>> {
+    let mut set = BTreeSet::new();
+    for p in live_papers(store)? {
+        if let Some(file) = p.bg_image.filter(|f| safe_image_file(f)) {
+            set.insert(file);
+        }
+    }
+    Ok(set.into_iter().collect())
 }
 
 pub(crate) fn live_papers(store: &Store) -> Result<Vec<CustomPaper>> {
@@ -390,6 +529,15 @@ pub(crate) fn find_paper(store: &Store, id: &str) -> Result<Option<CustomPaper>>
     Ok(read(id, &f).map(|(_, p)| p))
 }
 
+impl YuyueCore {
+    pub(crate) fn papers_path(&self) -> PathBuf {
+        self.books_dir
+            .parent()
+            .map(|p| p.join("papers"))
+            .unwrap_or_else(|| self.books_dir.join("../papers"))
+    }
+}
+
 #[uniffi::export]
 impl YuyueCore {
     /// 我的纸, in the order they were made.
@@ -397,16 +545,86 @@ impl YuyueCore {
         live_papers(&lock(&self.store))
     }
 
+    /// Imports raw image bytes (PNG / JPEG / WebP / GIF, up to 20 MiB) into `<library>/papers/`
+    /// under a content-addressed filename and returns the filename (to store in `CustomPaper.bg_image`).
+    pub fn import_paper_image(&self, data: Vec<u8>) -> Result<String> {
+        if data.is_empty() {
+            return Err(CoreError::Invalid {
+                detail: crate::i18n::tr("图片文件为空", "Image file is empty"),
+            });
+        }
+        if data.len() > MAX_PAPER_IMAGE_BYTES {
+            return Err(CoreError::Invalid {
+                detail: crate::i18n::tr("图片不能超过 20 MB", "Image must be 20 MB or smaller"),
+            });
+        }
+        let Some((ext, _mime)) = sniff_paper_image(&data) else {
+            return Err(CoreError::Invalid {
+                detail: crate::i18n::tr(
+                    "不支持的图片格式（支持 PNG、JPEG、WebP、GIF）",
+                    "Unsupported image format (PNG, JPEG, WebP, or GIF required)",
+                ),
+            });
+        };
+        let hash = blake3::hash(&data);
+        let mut hex = String::with_capacity(16);
+        for b in &hash.as_bytes()[..8] {
+            let _ = write!(hex, "{b:02x}");
+        }
+        let file = format!("{hex}.{ext}");
+        let dir = self.papers_path();
+        std::fs::create_dir_all(&dir)?;
+        let target = dir.join(&file);
+        if std::fs::metadata(&target).ok().map(|m| m.len()) != Some(data.len() as u64) {
+            let nonce = crate::sections::unique_nonce();
+            let tmp = dir.join(format!(".tmp-{file}-{nonce:016x}"));
+            if let Err(e) = std::fs::write(&tmp, &data) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e.into());
+            }
+            if let Err(e) = std::fs::rename(&tmp, &target) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e.into());
+            }
+        }
+        Ok(file)
+    }
+
+    /// Full local disk path for a custom paper background image file, or `None` if invalid/missing.
+    pub fn paper_image_path(&self, file: String) -> Option<String> {
+        if !safe_image_file(&file) {
+            return None;
+        }
+        let path = self.papers_path().join(&file);
+        path.is_file().then(|| path.to_string_lossy().into_owned())
+    }
+
     /// Saves a paper: a new one (empty `id`) goes last. Without a name it is named after the made
-    /// colour it is closest to (豆沙绿, 豆沙绿 2…), or 我的纸. Returns it as stored.
+    /// colour it is closest to (豆沙绿, 豆沙绿 2…), or 图片纸 / 我的纸. Returns it as stored.
     pub fn save_custom_paper(&self, paper: CustomPaper) -> Result<CustomPaper> {
         let bg = colour(&paper.bg)?;
         let ink = paper.ink.as_deref().map(colour).transpose()?;
         let layout = layout_of(paper.layout);
+        let bg_image = match paper.bg_image.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(f) if safe_image_file(f) => Some(f.to_string()),
+            Some(f) => return Err(CoreError::Invalid { detail: format!("invalid paper image: {f}") }),
+            None => None,
+        };
+        let bg_image_mode = bg_image.as_ref().map(|_| paper.bg_image_mode.unwrap_or_default());
+        let bg_image_opacity = bg_image.as_ref().map(|_| {
+            paper
+                .bg_image_opacity
+                .filter(|v| v.is_finite())
+                .map_or(1.0, |v| (v.clamp(0.05, 1.0) * 100.0).round() / 100.0)
+        });
         let mut store = lock(&self.store);
         let name = paper.name.split_whitespace().collect::<Vec<_>>().join(" ");
         let name = if name.is_empty() {
-            let base = suggested_name(Rgb::parse(&bg).unwrap_or(Rgb::WHITE));
+            let base = if bg_image.is_some() {
+                crate::i18n::tr("图片纸", "Image paper")
+            } else {
+                suggested_name(Rgb::parse(&bg).unwrap_or(Rgb::WHITE))
+            };
             let taken: Vec<String> = live_papers(&store)?.into_iter().filter(|p| p.id != paper.id).map(|p| p.name).collect();
             (1..).map(|i| if i == 1 { base.clone() } else { format!("{base} {i}") }).find(|n| !taken.contains(n)).unwrap_or(base)
         } else {
@@ -424,6 +642,9 @@ impl YuyueCore {
             ("ink", ink.as_ref().map_or(Value::Null, |i| json!(i))),
             ("layout", json!(layout)),
             ("texture", json!(paper.texture)),
+            ("bgImage", bg_image.as_ref().map_or(Value::Null, |f| json!(f))),
+            ("bgImageMode", bg_image_mode.map_or(Value::Null, |m| json!(m))),
+            ("bgImageOpacity", bg_image_opacity.map_or(Value::Null, |o| json!(o))),
             ("deleted", json!(false)),
         ];
         if paper.id.is_empty() {
@@ -458,7 +679,17 @@ mod tests {
     use super::*;
 
     fn paper(bg: &str, ink: Option<&str>, layout: Paper) -> CustomPaper {
-        CustomPaper { id: String::new(), name: String::new(), bg: bg.into(), ink: ink.map(str::to_string), layout, texture: PaperTexture::None }
+        CustomPaper {
+            id: String::new(),
+            name: String::new(),
+            bg: bg.into(),
+            ink: ink.map(str::to_string),
+            layout,
+            texture: PaperTexture::None,
+            bg_image: None,
+            bg_image_mode: None,
+            bg_image_opacity: None,
+        }
     }
 
     #[test]
@@ -555,6 +786,105 @@ mod tests {
         core.restore_custom_paper(b.id.clone()).unwrap();
         assert_eq!(core.custom_papers().unwrap().len(), 2);
         assert!(core.delete_custom_paper("../x".into()).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn paper_images_import_validate_serve_and_persist() {
+        let dir = std::env::temp_dir().join(format!("yuyue-paper-img-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let core = YuyueCore::open(dir.to_string_lossy().into_owned(), "Mac".into(), "macos".into()).unwrap();
+
+        // Reject empty and non-image bytes.
+        assert!(core.import_paper_image(vec![]).is_err());
+        assert!(core.import_paper_image(b"not an image".to_vec()).is_err());
+
+        // Minimal valid PNG header + data, JPEG, WebP, GIF.
+        let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDRfake".to_vec();
+        let jpg = b"\xFF\xD8\xFF\xE0\x00\x10JFIFfake".to_vec();
+        let webp = b"RIFF\x10\x00\x00\x00WEBPfake".to_vec();
+        let gif = b"GIF89afake".to_vec();
+
+        let png_file = core.import_paper_image(png.clone()).unwrap();
+        assert!(png_file.ends_with(".png") && safe_image_file(&png_file));
+        assert_eq!(core.import_paper_image(png).unwrap(), png_file, "content-addressed deduplication");
+        assert!(core.paper_image_path(png_file.clone()).is_some());
+        assert_eq!(paper_image_url(Some(png_file.clone())).as_deref(), Some(format!("/papers/{png_file}").as_str()));
+
+        let jpg_file = core.import_paper_image(jpg).unwrap();
+        assert!(jpg_file.ends_with(".jpg"));
+        assert!(core.import_paper_image(webp).unwrap().ends_with(".webp"));
+        assert!(core.import_paper_image(gif).unwrap().ends_with(".gif"));
+
+        // Path traversal rejected everywhere.
+        assert!(!safe_image_file("../secret.png"));
+        assert!(!safe_image_file(".hidden.png"));
+        assert!(!safe_image_file("a/b.png"));
+        assert!(!safe_image_file("evil.svg"));
+        assert!(core.paper_image_path("../secret.png".into()).is_none());
+        assert!(paper_image_url(Some("../secret.png".into())).is_none());
+
+        // Invalid bg_image rejected on save.
+        assert!(core.save_custom_paper(CustomPaper { bg_image: Some("../x.png".into()), ..paper("#F5F4ED", None, Paper::Kami) }).is_err());
+
+        // Save with custom image, mode, opacity; auto-named 图片纸 / 图片纸 2.
+        let saved = core.save_custom_paper(CustomPaper {
+            bg_image: Some(png_file.clone()),
+            bg_image_mode: Some(PaperImageMode::Stretch),
+            bg_image_opacity: Some(0.753),
+            ..paper("#F5F0E1", None, Paper::Kami)
+        }).unwrap();
+        assert_eq!(saved.name, "图片纸");
+        assert_eq!(saved.bg_image.as_deref(), Some(png_file.as_str()));
+        assert_eq!(saved.bg_image_mode, Some(PaperImageMode::Stretch));
+        assert_eq!(saved.bg_image_opacity, Some(0.75));
+
+        let saved2 = core.save_custom_paper(CustomPaper {
+            bg_image: Some(jpg_file.clone()),
+            bg_image_mode: None,
+            bg_image_opacity: Some(2.5),
+            ..paper("#161A20", None, Paper::Plain)
+        }).unwrap();
+        assert_eq!(saved2.name, "图片纸 2");
+        assert_eq!(saved2.bg_image_mode, Some(PaperImageMode::Cover));
+        assert_eq!(saved2.bg_image_opacity, Some(1.0));
+
+        // Clearing bg_image clears mode & opacity.
+        let cleared = core.save_custom_paper(CustomPaper {
+            bg_image: None,
+            ..saved.clone()
+        }).unwrap();
+        assert_eq!((cleared.bg_image, cleared.bg_image_mode, cleared.bg_image_opacity), (None, None, None));
+
+        // Core serves `/papers/<file>` and rejects traversal / missing.
+        let geom = crate::api::PageGeometry {
+            paging: crate::document::Paging::Snap,
+            margin: 24.0,
+            top: 56.0,
+            bottom: 88.0,
+            columns: 1,
+            reduced_motion: false,
+        };
+        let served = core.serve(format!("/papers/{png_file}"), geom.clone());
+        assert!(matches!(served, crate::api::Served::File { ref mime, .. } if mime == "image/png"), "{served:?}");
+        assert!(matches!(core.serve("/papers/../evil.png".into(), geom.clone()), crate::api::Served::NotFound));
+        assert!(matches!(core.serve("/papers/missing.png".into(), geom), crate::api::Served::NotFound));
+
+        // Sampled image color preserves polarity and guarantees readable auto-ink across all hues.
+        for h in [0.0, 45.0, 120.0, 180.0, 240.0, 300.0] {
+            let light_sample = Rgb::from_hsl(h, 60.0, 68.0).hex();
+            let mapped_light = paper_bg_from_image_color(light_sample);
+            let cols = paper_colors(paper(&mapped_light, None, Paper::Kami));
+            assert!(!cols.dark, "light hue {h} -> {mapped_light}");
+            assert!(cols.contrast >= 9.0, "light contrast hue {h} -> {cols:?}");
+
+            let dark_sample = Rgb::from_hsl(h, 50.0, 20.0).hex();
+            let mapped_dark = paper_bg_from_image_color(dark_sample);
+            let cols = paper_colors(paper(&mapped_dark, None, Paper::Kami));
+            assert!(cols.dark, "dark hue {h} -> {mapped_dark}");
+            assert!(cols.contrast >= 9.0, "dark contrast hue {h} -> {cols:?}");
+        }
+
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

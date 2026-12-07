@@ -145,7 +145,7 @@ features:
           - midscene:02-reading-and-typography.yaml
 
   - id: reading.typography
-    title: 纸张主题、字体字号行距（含精排原书字体）、单双栏与我的纸
+    title: 纸张主题、字体字号行距（含精排原书字体）、单双栏与我的纸（含自定义背景图片）
     owner_layer: core+reader+native
     testing_ref: 一.6
     platforms:
@@ -156,6 +156,8 @@ features:
           - reader:visual.spec.ts
           - conformance:02-progress-and-settings
           - rust:yuyue-core/src/document.rs::publisher_font_sets_attribute_without_forcing_reader_font_vars
+          - rust:yuyue-core/src/paper.rs::paper_images_import_validate_serve_and_persist
+          - rust:yuyue-core/src/snapshot.rs::custom_paper_background_images_round_trip_in_snapshot
           - rust:yuyue-core/src/normalize.rs::preserves_safe_inline_font_family_and_legacy_font_face
           - rust:yuyue-core/src/api.rs::serve_sniffs_embedded_fonts_and_publisher_font_mode_persists
           - rust:yuyue-core/tests/snapshots.rs::snapshot_section_document_html_contract_headers
@@ -167,6 +169,7 @@ features:
           - reader:settings.spec.ts
           - conformance:02-progress-and-settings
           - rust:yuyue-core/src/document.rs::publisher_font_sets_attribute_without_forcing_reader_font_vars
+          - rust:yuyue-core/src/paper.rs::paper_images_import_validate_serve_and_persist
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::paper appearance rewrites initial section HTML
       android:
         status: done
@@ -174,6 +177,7 @@ features:
           - reader:settings.spec.ts
           - conformance:02-progress-and-settings
           - rust:yuyue-core/src/document.rs::publisher_font_sets_attribute_without_forcing_reader_font_vars
+          - rust:yuyue-core/src/paper.rs::paper_images_import_validate_serve_and_persist
           - android:app/src/test/java/app/yuyue/reader/PaperAppearanceTest.kt::PaperAppearanceTest
           - android:app/src/test/java/app/yuyue/reader/FontShelfTest.kt::FontShelfTest
       windows:
@@ -183,7 +187,9 @@ features:
           - reader:visual.spec.ts
           - conformance:02-progress-and-settings
           - rust:yuyue-core/src/document.rs::publisher_font_sets_attribute_without_forcing_reader_font_vars
+          - rust:yuyue-core/src/paper.rs::paper_images_import_validate_serve_and_persist
           - windows:Yuyue.Tests/UpstreamParityTests.cs::PaperAppearance_AutoMatchesLightAndDarkPapers
+          - windows:Yuyue.Tests/UpstreamParityTests.cs::PaperAppearance_ApplyToHtml_RewritesCustomBackgroundImage
           - windows:Yuyue.Tests/WaveDParityTests.cs::FontShelfService_ImportsDeletesCustomFontsAndDiscoversSystemCjkFonts
           - midscene:02-reading-and-typography.yaml
 

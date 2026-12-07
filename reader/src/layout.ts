@@ -34,6 +34,9 @@ export function initLayout(c: HTMLElement): void {
   root = document.documentElement;
   content = c;
   reindex();
+  const bgEl = document.createElement('yy-bg');
+  bgEl.setAttribute('aria-hidden', 'true');
+  root.appendChild(bgEl);
   pagesEl = document.createElement('yy-pages');
   pagesEl.setAttribute('aria-hidden', 'true');
   root.appendChild(pagesEl);

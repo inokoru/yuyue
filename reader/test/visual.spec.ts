@@ -102,3 +102,88 @@ test.describe('two-column desktop spread', () => {
     await maybeAssertScreenshot(page, 'desktop-2col-kami', testInfo.project.name);
   });
 });
+
+test('visual parity: custom paper background image modes, opacity, e-ink override, and scrolled backdrop', async ({ page }) => {
+  await open(page, 'beiying/s/0.html');
+  const before = await checkPaginated(page);
+  expect(before.problems).toEqual([]);
+
+  // 1x1 warm parchment PNG as base64 data URI (validated by safeBgImageUrl).
+  const samplePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+
+  await page.evaluate((img) => {
+    (window as any).yy.applySettings({
+      paper: 'kami',
+      bgImage: img,
+      bgImageMode: 'stretch',
+      bgImageOpacity: 0.72,
+    });
+  }, samplePng);
+
+  const paginatedState = await page.evaluate(() => {
+    const root = document.documentElement;
+    const pages = document.querySelector('yy-pages') as HTMLElement | null;
+    const firstPage = document.querySelector('yy-page') as HTMLElement | null;
+    const ps = firstPage ? getComputedStyle(firstPage) : null;
+    return {
+      attrImg: root.getAttribute('data-yy-bg-img'),
+      attrMode: root.getAttribute('data-yy-bg-mode'),
+      pagesZ: pages ? getComputedStyle(pages).zIndex : null,
+      bgImg: ps?.backgroundImage ?? null,
+      bgSize: ps?.backgroundSize ?? null,
+      bgRepeat: ps?.backgroundRepeat ?? null,
+      opacity: ps ? parseFloat(ps.opacity) : null,
+    };
+  });
+  expect(paginatedState.attrImg).toBe('1');
+  expect(paginatedState.attrMode).toBe('stretch');
+  expect(paginatedState.pagesZ).toBe('-10');
+  expect(paginatedState.bgImg).toContain('data:image/png');
+  expect(paginatedState.bgSize).toBe('100% 100%');
+  expect(paginatedState.bgRepeat).toBe('no-repeat');
+  expect(paginatedState.opacity).toBeCloseTo(0.72, 2);
+
+  // Tile mode repeats seamlessly.
+  await page.evaluate(() => (window as any).yy.applySettings({ bgImageMode: 'tile' }));
+  const tileStyle = await page.evaluate(() => {
+    const firstPage = document.querySelector('yy-page') as HTMLElement;
+    const ps = getComputedStyle(firstPage);
+    return { size: ps.backgroundSize, repeat: ps.backgroundRepeat };
+  });
+  expect(tileStyle.repeat).toBe('repeat');
+  expect(tileStyle.size).toBe('auto');
+
+  // E-ink mode suppresses custom paper image cleanly.
+  await page.evaluate(() => (window as any).yy.applySettings({ eink: 1 }));
+  const einkImg = await page.evaluate(() => getComputedStyle(document.querySelector('yy-page') as HTMLElement).backgroundImage);
+  expect(einkImg).toBe('none');
+
+  // Restore non-eink and verify scrolled mode renders fixed <yy-bg>.
+  await page.evaluate(() => (window as any).yy.applySettings({ eink: 0, mode: 'scrolled', bgImageMode: 'cover' }));
+  const scrolledState = await page.evaluate(() => {
+    const bg = document.querySelector('yy-bg') as HTMLElement | null;
+    const bs = bg ? getComputedStyle(bg) : null;
+    return {
+      display: bs?.display,
+      position: bs?.position,
+      zIndex: bs?.zIndex,
+      bgImg: bs?.backgroundImage,
+      bgSize: bs?.backgroundSize,
+      opacity: bs ? parseFloat(bs.opacity) : null,
+    };
+  });
+  expect(scrolledState.display).toBe('block');
+  expect(scrolledState.position).toBe('fixed');
+  expect(scrolledState.zIndex).toBe('-10');
+  expect(scrolledState.bgImg).toContain('data:image/png');
+  expect(scrolledState.bgSize).toBe('cover');
+  expect(scrolledState.opacity).toBeCloseTo(0.72, 2);
+
+  // Reject unsafe URLs and clear cleanly with null.
+  await page.evaluate(() => (window as any).yy.applySettings({ bgImage: 'javascript:alert(1)' }));
+  expect(await page.evaluate(() => document.documentElement.getAttribute('data-yy-bg-img'))).toBeNull();
+  await page.evaluate(() => (window as any).yy.applySettings({ mode: 'paginated', bgImage: null, bgImageMode: null, bgImageOpacity: null }));
+  const after = await checkPaginated(page);
+  expect(after.problems).toEqual([]);
+  expect(after.pageCount).toBe(before.pageCount);
+});

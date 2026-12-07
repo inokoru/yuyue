@@ -1,11 +1,18 @@
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text.RegularExpressions;
 using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
+using Windows.Graphics.Imaging;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+using Windows.Storage.Streams;
 using Windows.UI;
 using Yuyue.Core;
 using Yuyue.Design;
@@ -21,6 +28,165 @@ namespace Yuyue.Reader;
 /// </summary>
 public static class CustomPaperDialog
 {
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetActiveWindow();
+
+    private const int MaxPaperImageEdge = 2400;
+    private const int PaperImagePassthroughLimit = 8 * 1024 * 1024;
+
+    private static bool IsWebSafeMagic(byte[] raw)
+    {
+        if (raw.Length >= 8 && raw[0] == 0x89 && raw[1] == 0x50 && raw[2] == 0x4E && raw[3] == 0x47) return true;
+        if (raw.Length >= 3 && raw[0] == 0xFF && raw[1] == 0xD8 && raw[2] == 0xFF) return true;
+        if (raw.Length >= 12 && raw[0] == 'R' && raw[1] == 'I' && raw[2] == 'F' && raw[3] == 'F'
+            && raw[8] == 'W' && raw[9] == 'E' && raw[10] == 'B' && raw[11] == 'P') return true;
+        if (raw.Length >= 6 && raw[0] == 'G' && raw[1] == 'I' && raw[2] == 'F') return true;
+        return false;
+    }
+
+    /// <summary>
+    /// Reads a user-picked image, samples its average colour, and converts/downscales only when
+    /// needed (non-web format or oversized photo &gt; 2400px).
+    /// </summary>
+    private static async Task<(byte[] Data, string? AverageHex)?> PreparePaperImageAsync(string filePath)
+    {
+        try
+        {
+            byte[] raw = await File.ReadAllBytesAsync(filePath);
+            if (raw.Length == 0) return null;
+
+            string? avgHex = null;
+            uint w = 0, h = 0;
+            bool swapped = false;
+            BitmapDecoder? decoder = null;
+            using var inStream = new InMemoryRandomAccessStream();
+            await inStream.WriteAsync(raw.AsBuffer());
+            inStream.Seek(0);
+            try
+            {
+                decoder = await BitmapDecoder.CreateAsync(inStream);
+                w = decoder.PixelWidth;
+                h = decoder.PixelHeight;
+                swapped = decoder.OrientedPixelWidth != decoder.PixelWidth;
+
+                var sampleData = await decoder.GetPixelDataAsync(
+                    BitmapPixelFormat.Bgra8,
+                    BitmapAlphaMode.Premultiplied,
+                    new BitmapTransform { ScaledWidth = 16, ScaledHeight = 16, InterpolationMode = BitmapInterpolationMode.Linear },
+                    ExifOrientationMode.RespectExifOrientation,
+                    ColorManagementMode.DoNotColorManage);
+                var px = sampleData.DetachPixelData();
+                long sr = 0, sg = 0, sb = 0, sn = 0;
+                for (int i = 0; i + 3 < px.Length; i += 4)
+                {
+                    byte a = px[i + 3];
+                    int inv = 255 - a;
+                    int b = px[i] + (237 * inv) / 255;
+                    int g = px[i + 1] + (244 * inv) / 255;
+                    int r = px[i + 2] + (245 * inv) / 255;
+                    sb += Math.Clamp(b, 0, 255);
+                    sg += Math.Clamp(g, 0, 255);
+                    sr += Math.Clamp(r, 0, 255);
+                    sn++;
+                }
+                if (sn > 0)
+                    avgHex = $"#{(int)(sr / sn):X2}{(int)(sg / sn):X2}{(int)(sb / sn):X2}";
+            }
+            catch
+            {
+                decoder = null;
+            }
+
+            if (IsWebSafeMagic(raw) && w > 0 && h > 0 && Math.Max(w, h) <= MaxPaperImageEdge && raw.Length <= PaperImagePassthroughLimit)
+                return (raw, avgHex);
+
+            if (decoder is null || w == 0 || h == 0)
+                return IsWebSafeMagic(raw) ? (raw, avgHex) : null;
+
+            double scale = Math.Min(1.0, (double)MaxPaperImageEdge / Math.Max(w, h));
+            uint tw = Math.Max(1, (uint)Math.Round(w * scale));
+            uint th = Math.Max(1, (uint)Math.Round(h * scale));
+            uint outW = swapped ? th : tw;
+            uint outH = swapped ? tw : th;
+
+            var pixelData = await decoder.GetPixelDataAsync(
+                BitmapPixelFormat.Bgra8,
+                BitmapAlphaMode.Straight,
+                new BitmapTransform { ScaledWidth = tw, ScaledHeight = th, InterpolationMode = BitmapInterpolationMode.Linear },
+                ExifOrientationMode.RespectExifOrientation,
+                ColorManagementMode.DoNotColorManage);
+            var bytes = pixelData.DetachPixelData();
+            bool hasAlpha = false;
+            for (int i = 3; i < bytes.Length; i += 4)
+            {
+                if (bytes[i] < 255) { hasAlpha = true; break; }
+            }
+
+            using var outStream = new InMemoryRandomAccessStream();
+            BitmapEncoder encoder;
+            if (hasAlpha)
+            {
+                encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, outStream);
+                encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, outW, outH, 96, 96, bytes);
+            }
+            else
+            {
+                var props = new BitmapPropertySet { { "ImageQuality", new BitmapTypedValue(0.88f, Windows.Foundation.PropertyType.Single) } };
+                encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, outStream, props);
+                encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, outW, outH, 96, 96, bytes);
+            }
+            await encoder.FlushAsync();
+            outStream.Seek(0);
+            var encoded = new byte[outStream.Size];
+            await outStream.ReadAsync(encoded.AsBuffer(), (uint)encoded.Length, InputStreamOptions.None);
+            return (encoded, avgHex);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Builds a lightweight WinUI image backdrop for custom paper swatches, thumbnails, and reading previews.
+    /// </summary>
+    public static FrameworkElement? BuildPaperImageBackdrop(
+        LibraryService library,
+        string? file,
+        PaperImageMode? mode,
+        double? opacity,
+        int decodeWidth = 360)
+    {
+        string? path = library.PaperImagePath(file);
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+        try
+        {
+            var bmp = new BitmapImage(new Uri(path)) { DecodePixelWidth = decodeWidth };
+            var brush = new ImageBrush
+            {
+                ImageSource = bmp,
+                Stretch = mode switch
+                {
+                    PaperImageMode.Stretch => Stretch.Fill,
+                    PaperImageMode.Tile => Stretch.None,
+                    _ => Stretch.UniformToFill,
+                },
+                AlignmentX = mode == PaperImageMode.Tile ? AlignmentX.Left : AlignmentX.Center,
+                AlignmentY = mode == PaperImageMode.Tile ? AlignmentY.Top : AlignmentY.Center,
+            };
+            return new Border
+            {
+                Background = brush,
+                Opacity = Math.Clamp(opacity ?? 1.0, 0.05, 1.0),
+                IsHitTestVisible = false,
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static Color ParseHexColor(string hex, Color fallback)
     {
         if (string.IsNullOrWhiteSpace(hex)) return fallback;
@@ -155,7 +321,16 @@ public static class CustomPaperDialog
         var resolved = PaperAppearance.Resolve(library, settings);
         if (resolved.Custom is { } mine)
         {
-            return new CustomPaper("", "", mine.Bg, mine.Ink, mine.Layout, mine.Texture);
+            return new CustomPaper(
+                Id: "",
+                Name: "",
+                Bg: mine.Bg,
+                Ink: mine.Ink,
+                Layout: mine.Layout,
+                Texture: mine.Texture,
+                BgImage: mine.BgImage,
+                BgImageMode: mine.BgImageMode,
+                BgImageOpacity: mine.BgImageOpacity);
         }
 
         var preset = resolved.Preset;
@@ -174,7 +349,10 @@ public static class CustomPaperDialog
             Bg: made.Length > 0 ? made[Math.Max(0, idx)].Color : (night ? "#1C1B19" : "#F6F1E6"),
             Ink: null,
             Layout: preset is Paper.Plain or Paper.Dark ? Paper.Plain : Paper.Kami,
-            Texture: preset == Paper.Eink ? PaperTexture.Grain : PaperTexture.None);
+            Texture: preset == Paper.Eink ? PaperTexture.Grain : PaperTexture.None,
+            BgImage: null,
+            BgImageMode: null,
+            BgImageOpacity: null);
     }
 
     public sealed class PaperEditorHandle
@@ -212,6 +390,7 @@ public static class CustomPaperDialog
         TextBlock? previewTitle = null;
         TextBlock? previewSub = null;
         Border? previewBox = null;
+        Grid? previewBgLayer = null;
         if (showReadingSample)
         {
             previewTitle = new TextBlock
@@ -223,12 +402,21 @@ public static class CustomPaperDialog
                 TextWrapping = TextWrapping.Wrap,
             };
             previewSub = new TextBlock { FontSize = 10.5 };
+            previewBgLayer = new Grid { IsHitTestVisible = false };
+            var sampleContent = new StackPanel
+            {
+                Spacing = 5,
+                Padding = new Thickness(14, 11, 14, 11),
+                Children = { previewTitle, previewSub },
+            };
+            var sampleWrap = new Grid();
+            sampleWrap.Children.Add(previewBgLayer);
+            sampleWrap.Children.Add(sampleContent);
             previewBox = new Border
             {
                 CornerRadius = new CornerRadius(12),
                 BorderThickness = new Thickness(0.75),
-                Padding = new Thickness(14, 11, 14, 11),
-                Child = new StackPanel { Spacing = 5, Children = { previewTitle, previewSub } },
+                Child = sampleWrap,
             };
             root.Children.Add(previewBox);
         }
@@ -312,6 +500,34 @@ public static class CustomPaperDialog
         var texHost = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         texRow.Children.Add(texHost);
         groupStack.Children.Add(texRow);
+
+        groupStack.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line) });
+        var imgRow = new Grid { MinHeight = 40 };
+        imgRow.Children.Add(new TextBlock { Text = L10n.T("背景图片"), FontSize = 12, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center });
+        var imgHost = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        imgRow.Children.Add(imgHost);
+        groupStack.Children.Add(imgRow);
+
+        var imgOptsPanel = new StackPanel { Spacing = 6, Padding = new Thickness(0, 0, 0, 10), Visibility = Visibility.Collapsed };
+        var imgModeRow = new Grid { MinHeight = 30 };
+        imgModeRow.Children.Add(new TextBlock { Text = L10n.T("显示方式"), FontSize = 11, Foreground = ThemeHelper.Brush(p.T2), VerticalAlignment = VerticalAlignment.Center });
+        var imgModeHost = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        imgModeRow.Children.Add(imgModeHost);
+        imgOptsPanel.Children.Add(imgModeRow);
+
+        var imgOpacityValTb = new TextBlock { FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
+        var imgOpacitySlider = new Slider { Minimum = 10, Maximum = 100, StepFrequency = 1, Value = 100 };
+        var imgOpacityRow = new Grid { ColumnSpacing = 8, Height = 30 };
+        imgOpacityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        imgOpacityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        imgOpacityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
+        imgOpacityRow.Children.Add(new TextBlock { Text = L10n.T("图片浓度"), FontSize = 11, Foreground = ThemeHelper.Brush(p.T2), VerticalAlignment = VerticalAlignment.Center });
+        Grid.SetColumn(imgOpacitySlider, 1);
+        imgOpacityRow.Children.Add(imgOpacitySlider);
+        Grid.SetColumn(imgOpacityValTb, 2);
+        imgOpacityRow.Children.Add(imgOpacityValTb);
+        imgOptsPanel.Children.Add(imgOpacityRow);
+        groupStack.Children.Add(imgOptsPanel);
 
         groupStack.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line) });
         var inkRow = new Grid { MinHeight = 40 };
@@ -469,6 +685,12 @@ public static class CustomPaperDialog
                 previewBox.BorderBrush = ThemeHelper.Brush(lineCol);
                 previewTitle.Foreground = ThemeHelper.Brush(inkCol);
                 previewSub.Foreground = ThemeHelper.Brush(ink2Col);
+                if (previewBgLayer is not null)
+                {
+                    previewBgLayer.Children.Clear();
+                    var backdrop = BuildPaperImageBackdrop(library, draft.BgImage, draft.BgImageMode, draft.BgImageOpacity, decodeWidth: 420);
+                    if (backdrop is not null) previewBgLayer.Children.Add(backdrop);
+                }
                 string texLabel = draft.Texture switch
                 {
                     PaperTexture.Grain => L10n.T("细颗粒"),
@@ -476,7 +698,10 @@ public static class CustomPaperDialog
                     PaperTexture.Linen => L10n.T("亚麻"),
                     _ => L10n.T("无纹理"),
                 };
-                previewSub.Text = $"{colors.Bg.ToUpperInvariant()} · {texLabel} · {L10n.T("对比度")} {colors.Contrast:0.0}:1";
+                string surfaceDesc = !string.IsNullOrEmpty(draft.BgImage)
+                    ? $"{L10n.T("背景图片")} {(int)Math.Round((draft.BgImageOpacity ?? 1.0) * 100)}%"
+                    : texLabel;
+                previewSub.Text = $"{colors.Bg.ToUpperInvariant()} · {surfaceDesc} · {L10n.T("对比度")} {colors.Contrast:0.0}:1";
             }
 
             swatchGrid.Children.Clear();
@@ -576,6 +801,126 @@ public static class CustomPaperDialog
                 var targetTex = tx;
                 b.Click += (_, _) => { draft = draft with { Texture = targetTex }; RebuildControlsAndPreview(); };
                 texHost.Children.Add(b);
+            }
+
+            imgHost.Children.Clear();
+            bool hasImage = !string.IsNullOrEmpty(draft.BgImage);
+            if (hasImage)
+            {
+                var thumbGrid = new Grid();
+                var thumbBg = BuildPaperImageBackdrop(library, draft.BgImage, draft.BgImageMode, draft.BgImageOpacity, decodeWidth: 96);
+                if (thumbBg is not null) thumbGrid.Children.Add(thumbBg);
+                imgHost.Children.Add(new Border
+                {
+                    Width = 34,
+                    Height = 24,
+                    CornerRadius = new CornerRadius(6),
+                    Background = ThemeHelper.Brush(bgCol),
+                    BorderBrush = ThemeHelper.Brush(p.Line),
+                    BorderThickness = new Thickness(0.75),
+                    Child = thumbGrid,
+                });
+            }
+            var pickImgBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                Content = L10n.T(hasImage ? "更换" : "选择图片"),
+                Height = 24,
+                MinHeight = 24,
+                FontSize = 10.5,
+            };
+            pickImgBtn.Click += async (_, _) =>
+            {
+                pickImgBtn.IsEnabled = false;
+                try
+                {
+                    string? picked = await NativePickerHelper.PickSingleFileAsync(
+                        GetActiveWindow(),
+                        [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"],
+                        PickerLocationId.PicturesLibrary,
+                        PickerViewMode.Thumbnail);
+                    if (string.IsNullOrEmpty(picked)) return;
+                    var prepared = await PreparePaperImageAsync(picked);
+                    if (prepared is null) return;
+                    string file = library.ImportPaperImage(prepared.Value.Data);
+                    draft = draft with
+                    {
+                        BgImage = file,
+                        BgImageMode = draft.BgImageMode ?? PaperImageMode.Cover,
+                        BgImageOpacity = draft.BgImageOpacity ?? 1.0,
+                    };
+                    if (!string.IsNullOrEmpty(prepared.Value.AverageHex))
+                    {
+                        string suggested = YuyueCoreMethods.PaperBgFromImageColor(prepared.Value.AverageHex);
+                        var probe = draft with { Bg = suggested, Ink = null };
+                        night = YuyueCoreMethods.PaperColors(probe).Dark;
+                        hsl = YuyueCoreMethods.PaperHsl(suggested);
+                        draft = probe;
+                        SyncSlidersFromHsl();
+                    }
+                    RebuildControlsAndPreview();
+                }
+                catch { }
+                finally
+                {
+                    pickImgBtn.IsEnabled = true;
+                }
+            };
+            imgHost.Children.Add(pickImgBtn);
+
+            if (hasImage)
+            {
+                var clearImgBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                    Content = L10n.T("移除"),
+                    Height = 24,
+                    MinHeight = 24,
+                    FontSize = 10.5,
+                    Foreground = ThemeHelper.Brush(p.T2),
+                };
+                clearImgBtn.Click += (_, _) =>
+                {
+                    draft = draft with { BgImage = null, BgImageMode = null, BgImageOpacity = null };
+                    RebuildControlsAndPreview();
+                };
+                imgHost.Children.Add(clearImgBtn);
+            }
+
+            imgOptsPanel.Visibility = hasImage ? Visibility.Visible : Visibility.Collapsed;
+            if (hasImage)
+            {
+                imgModeHost.Children.Clear();
+                var curMode = draft.BgImageMode ?? PaperImageMode.Cover;
+                foreach (var (im, lbl) in new[]
+                {
+                    (PaperImageMode.Cover, "铺满"),
+                    (PaperImageMode.Stretch, "拉伸"),
+                    (PaperImageMode.Tile, "平铺"),
+                })
+                {
+                    bool on = curMode == im;
+                    var mb = new Button
+                    {
+                        Style = (Style)Application.Current.Resources[on ? "YYFluentSoftAccentButtonStyle" : "YYFluentButtonStyle"],
+                        Content = L10n.T(lbl),
+                        Height = 24,
+                        MinHeight = 24,
+                        FontSize = 10.5,
+                    };
+                    var targetMode = im;
+                    mb.Click += (_, _) =>
+                    {
+                        draft = draft with { BgImageMode = targetMode };
+                        RebuildControlsAndPreview();
+                    };
+                    imgModeHost.Children.Add(mb);
+                }
+                double opPct = Math.Round(Math.Clamp(draft.BgImageOpacity ?? 1.0, 0.1, 1.0) * 100.0);
+                updatingSliders = true;
+                imgOpacitySlider.Value = opPct;
+                updatingSliders = false;
+                imgOpacityValTb.Text = $"{(int)opPct}%";
             }
 
             inkHost.Children.Clear();
@@ -692,6 +1037,13 @@ public static class CustomPaperDialog
         hueSlider.ValueChanged += (_, _) => OnHslSliderChanged();
         satSlider.ValueChanged += (_, _) => OnHslSliderChanged();
         lightSlider.ValueChanged += (_, _) => OnHslSliderChanged();
+        imgOpacitySlider.ValueChanged += (_, _) =>
+        {
+            if (updatingSliders || string.IsNullOrEmpty(draft.BgImage)) return;
+            double op = Math.Round(Math.Clamp(imgOpacitySlider.Value, 10, 100)) / 100.0;
+            draft = draft with { BgImageOpacity = op };
+            RebuildControlsAndPreview();
+        };
 
         SyncSlidersFromHsl();
         RebuildControlsAndPreview();

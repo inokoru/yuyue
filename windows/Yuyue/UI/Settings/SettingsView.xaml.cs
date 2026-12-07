@@ -557,7 +557,6 @@ public sealed partial class SettingsView : UserControl, ITabContent
             Background = ThemeHelper.Brush(paperBg),
             BorderBrush = ThemeHelper.Brush(paperLine),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(18, 18, 18, 20),
         };
         string fallbackFam = (rs.Font == Font.Sans ? YYFontFamily.Sans : rs.Font == Font.Kai ? YYFontFamily.Kai : YYFontFamily.Serif).WindowsFamily();
         string? faceSpec = !string.IsNullOrWhiteSpace(rs.FontFace)
@@ -618,7 +617,20 @@ public sealed partial class SettingsView : UserControl, ITabContent
             Foreground = ThemeHelper.Brush(paperInk2),
             TextWrapping = TextWrapping.Wrap,
         });
-        sampleCard.Child = s;
+        s.Padding = new Thickness(18, 18, 18, 20);
+        var sampleWrap = new Grid();
+        if (resolved.Custom is { } customPaper)
+        {
+            var sampleImg = global::Yuyue.Reader.CustomPaperDialog.BuildPaperImageBackdrop(
+                _library,
+                customPaper.BgImage,
+                customPaper.BgImageMode,
+                customPaper.BgImageOpacity,
+                decodeWidth: 480);
+            if (sampleImg is not null) sampleWrap.Children.Add(sampleImg);
+        }
+        sampleWrap.Children.Add(s);
+        sampleCard.Child = sampleWrap;
         UiTypography.PreserveAll(sampleCard);
         InspectorStack.Children.Add(sampleCard);
 

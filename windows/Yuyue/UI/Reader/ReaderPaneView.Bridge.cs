@@ -274,6 +274,9 @@ public sealed partial class ReaderPaneView
         Paper effectivePreset = resolved.Preset;
         string? paperStyle = null;
         string? texture = null;
+        string? bgImage = null;
+        string? bgImageMode = null;
+        double? bgImageOpacity = null;
         if (resolved.Custom is { } cp)
         {
             try
@@ -281,6 +284,12 @@ public sealed partial class ReaderPaneView
                 effectivePreset = YuyueCoreMethods.PaperColors(cp).Preset;
                 paperStyle = YuyueCoreMethods.PaperStyle(cp);
                 texture = cp.Texture == PaperTexture.None ? null : cp.Texture.ToString().ToLowerInvariant();
+                bgImage = _library.PaperImageUrl(cp);
+                if (!string.IsNullOrEmpty(bgImage))
+                {
+                    bgImageMode = PaperAppearance.PaperImageModeCss(cp.BgImageMode);
+                    bgImageOpacity = cp.BgImageOpacity ?? 1.0;
+                }
             }
             catch { }
         }
@@ -291,6 +300,9 @@ public sealed partial class ReaderPaneView
             paper = PaperAppearance.PaperCssId(effectivePreset),
             paperStyle,
             texture,
+            bgImage,
+            bgImageMode,
+            bgImageOpacity,
             tint = _library.Prefs.Tint.Id,
             eink = _library.Prefs.GlobalEinkMode,
             einkGray = _library.Prefs.GlobalEinkMode && _library.Prefs.GlobalEinkGray,
@@ -312,6 +324,31 @@ public sealed partial class ReaderPaneView
             bottom = g.Bottom,
             cols = g.Columns,
         });
+    }
+
+    private void PreviewCustomPaper(CustomPaper? draft)
+    {
+        if (!_pager.IsInitialized) return;
+        if (draft is null)
+        {
+            PushSettingsToReader(save: false);
+            return;
+        }
+        try
+        {
+            var cols = YuyueCoreMethods.PaperColors(draft);
+            string? bgImage = _library.PaperImageUrl(draft);
+            _ = _pager.ApplySettingsAllAsync(new
+            {
+                paper = PaperAppearance.PaperCssId(cols.Preset),
+                paperStyle = YuyueCoreMethods.PaperStyle(draft),
+                texture = draft.Texture == PaperTexture.None ? null : draft.Texture.ToString().ToLowerInvariant(),
+                bgImage,
+                bgImageMode = !string.IsNullOrEmpty(bgImage) ? PaperAppearance.PaperImageModeCss(draft.BgImageMode) : null,
+                bgImageOpacity = !string.IsNullOrEmpty(bgImage) ? (draft.BgImageOpacity ?? 1.0) : (double?)null,
+            });
+        }
+        catch { }
     }
 
     private static string QuoteCssFontFamily(string raw)

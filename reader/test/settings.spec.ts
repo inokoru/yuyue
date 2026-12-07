@@ -207,6 +207,26 @@ test('我的纸: its colours and texture over the preset, and gone again with nu
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--yy-x'))).toBe('');
   await apply(page, { paper: 'plain', paperStyle: null, texture: null });
   expect(await look()).toMatchObject({ bg: 'rgb(255, 255, 255)', texture: 'none' });
+
+  // Custom background image changes are visual-only (zero relayout) and reject unsafe URLs.
+  await clearMessages(page);
+  await apply(page, { bgImage: '/papers/a1b2c3d4e5f67890.jpg', bgImageMode: 'stretch', bgImageOpacity: 0.8 });
+  expect((await messages(page, 'layout')).length).toBe(0);
+  expect(await page.evaluate(() => ({
+    img: document.documentElement.getAttribute('data-yy-bg-img'),
+    mode: document.documentElement.getAttribute('data-yy-bg-mode'),
+    varImg: document.documentElement.style.getPropertyValue('--yy-p-bg-img').trim(),
+    alpha: document.documentElement.style.getPropertyValue('--yy-p-bg-alpha').trim(),
+  }))).toEqual({
+    img: '1',
+    mode: 'stretch',
+    varImg: 'url(/papers/a1b2c3d4e5f67890.jpg)',
+    alpha: '0.8',
+  });
+  await apply(page, { bgImage: '/papers/../escape.png' });
+  expect(await page.evaluate(() => document.documentElement.getAttribute('data-yy-bg-img'))).toBeNull();
+  await apply(page, { bgImage: null, bgImageMode: null, bgImageOpacity: null });
+  expect((await messages(page, 'layout')).length).toBe(0);
 });
 
 test('font keywords choose the CJK face and a matching Latin face', async ({ page }) => {

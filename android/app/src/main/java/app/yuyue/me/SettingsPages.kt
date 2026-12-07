@@ -90,6 +90,7 @@ import app.yuyue.reader.EInk
 import app.yuyue.reader.ForeignPrefs
 import app.yuyue.reader.ImmersivePrefs
 import app.yuyue.reader.PaperEditor
+import app.yuyue.reader.PaperImageLayer
 import app.yuyue.reader.Papers
 import app.yuyue.reader.TextureLayer
 import app.yuyue.reader.WenKai
@@ -633,6 +634,9 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
                                             custom.name,
                                             resolvedPaper.choiceID == id,
                                             Modifier.fillMaxWidth(),
+                                            bgImage = custom.bgImage,
+                                            bgImageMode = custom.bgImageMode ?: uniffi.yuyue_core.PaperImageMode.COVER,
+                                            bgImageOpacity = custom.bgImageOpacity ?: 1.0,
                                             onLongClick = if (eink) null else ({ menu = true }),
                                         ) { if (!eink) choosePaper(custom) }
                                         DropdownMenu(menu, { menu = false }, containerColor = YY.c.card) {
@@ -900,6 +904,7 @@ private fun Sample(s: ReaderSettings, preview: CustomPaper?, eink: Boolean, modi
     val lineHeight = (s.lineHeight?.toFloat() ?: paper.text.lineHeight).coerceAtLeast(1.3f)
     val indent = if ((s.indent ?: true) && app.yuyue.L10n.chinese) "　　" else ""
     val texture = if (eink) PaperTexture.NONE else (preview?.texture ?: resolved.texture)
+    val custom = if (eink) null else (preview ?: resolved.custom)
     val sampleBorder = if (paper.isDark) {
         if (YY.dark) Color.White.copy(alpha = 0.14f) else Color.Transparent
     } else YY.c.line
@@ -910,6 +915,13 @@ private fun Sample(s: ReaderSettings, preview: CustomPaper?, eink: Boolean, modi
             .border(0.5.dp, sampleBorder, RoundedCornerShape(YY.s(12))),
     ) {
         TextureLayer(texture, paper.isDark, Modifier.matchParentSize())
+        PaperImageLayer(
+            custom?.bgImage,
+            custom?.bgImageMode ?: uniffi.yuyue_core.PaperImageMode.COVER,
+            custom?.bgImageOpacity ?: 1.0,
+            Modifier.matchParentSize(),
+            maxPixel = 480,
+        )
         Column(Modifier.padding(horizontal = YY.s(14), vertical = YY.s(12)), verticalArrangement = Arrangement.spacedBy(YY.s(8))) {
             Row {
                 Text(t("故乡"), style = YY.font(8.5f), color = paper.ink.copy(alpha = 0.45f), modifier = Modifier.weight(1f))
@@ -934,6 +946,9 @@ private fun PaperChoice(
     name: String,
     on: Boolean,
     modifier: Modifier,
+    bgImage: String? = null,
+    bgImageMode: uniffi.yuyue_core.PaperImageMode = uniffi.yuyue_core.PaperImageMode.COVER,
+    bgImageOpacity: Double = 1.0,
     onLongClick: (() -> Unit)? = null,
     pick: () -> Unit,
 ) {
@@ -950,6 +965,7 @@ private fun PaperChoice(
                 .border(0.5.dp, swatchBorder, RoundedCornerShape(5.dp)),
         ) {
             TextureLayer(texture, paper.isDark, Modifier.matchParentSize())
+            PaperImageLayer(bgImage, bgImageMode, bgImageOpacity, Modifier.matchParentSize(), maxPixel = 140)
             Column(Modifier.align(Alignment.CenterStart).padding(start = YY.s(9)), verticalArrangement = Arrangement.spacedBy(YY.s(4))) {
                 Box(Modifier.width(YY.s(28)).height(2.dp).background(paper.ink.copy(alpha = 0.5f), RoundedCornerShape(1.dp)))
                 Box(Modifier.width(YY.s(20)).height(2.dp).background(paper.ink.copy(alpha = 0.5f), RoundedCornerShape(1.dp)))

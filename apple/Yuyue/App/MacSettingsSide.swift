@@ -423,8 +423,14 @@ struct ReadingSample: View {
                                   attributes: [.font: font, .foregroundColor: NSColor(paper.ink), .paragraphStyle: style])
     }
 
+    private static func customPaper(_ s: ReaderSettings, preview: CustomPaper? = nil) -> CustomPaper? {
+        if let preview { return preview }
+        return PaperAppearance.shared.resolve(s).custom
+    }
+
     var body: some View {
         let paper = Self.paper(settings, preview: preview)
+        let custom = Self.customPaper(settings, preview: preview)
         VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Text("故乡")
@@ -438,7 +444,18 @@ struct ReadingSample: View {
         .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .frame(height: compact ? nil : 236, alignment: .top)
-        .background { paper.bg.overlay { PaperTextureView(texture: Self.texture(settings, preview: preview), dark: paper.isDark) } }
+        .background {
+            paper.bg
+                .overlay { PaperTextureView(texture: Self.texture(settings, preview: preview), dark: paper.isDark) }
+                .overlay {
+                    PaperBackgroundImageView(
+                        file: custom?.bgImage,
+                        mode: custom?.bgImageMode ?? .cover,
+                        opacity: custom?.bgImageOpacity ?? 1.0,
+                        maxPixel: 480
+                    )
+                }
+        }
         .clipShape(.rect(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(scheme == .dark ? Color.white.opacity(0.14) : YYColor.line, lineWidth: 0.5))
         .animation(preview == nil ? .easeOut(duration: 0.2) : nil, value: settings)
@@ -1077,6 +1094,9 @@ enum ReaderPaperOf {
 struct SettingsPaperTile: View {
     let paper: YYPaper
     var texture: PaperTexture = .none
+    var bgImage: String? = nil
+    var bgImageMode: PaperImageMode = .cover
+    var bgImageOpacity: Double = 1.0
     let name: String
     let selected: Bool
     let pick: () -> Void
@@ -1091,7 +1111,18 @@ struct SettingsPaperTile: View {
                 }
                 .padding(.horizontal, 9)
                 .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-                .background { paper.bg.overlay { PaperTextureView(texture: texture, dark: paper.isDark) } }
+                .background {
+                    paper.bg
+                        .overlay { PaperTextureView(texture: texture, dark: paper.isDark) }
+                        .overlay {
+                            PaperBackgroundImageView(
+                                file: bgImage,
+                                mode: bgImageMode,
+                                opacity: bgImageOpacity,
+                                maxPixel: 140
+                            )
+                        }
+                }
                 .clipShape(.rect(cornerRadius: 5))
                 .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(scheme == .dark ? Color.white.opacity(0.14) : .black.opacity(0.12), lineWidth: 0.5))
                 Text(name)

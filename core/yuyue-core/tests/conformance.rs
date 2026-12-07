@@ -615,6 +615,9 @@ fn run_scenario(path: &Path) {
                         ink: None,
                         layout: Paper::Kami,
                         texture: PaperTexture::None,
+                        bg_image: None,
+                        bg_image_mode: None,
+                        bg_image_opacity: None,
                     })
                     .unwrap();
                 core.delete_custom_paper(paper.id.clone()).unwrap();

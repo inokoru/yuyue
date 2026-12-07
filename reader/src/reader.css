@@ -50,6 +50,7 @@ html[data-yy-eink="1"] {
   --yy-p-on-main: #FFFFFF !important;
   --yy-p-pa: #000000 !important;
   --yy-p-texture: none !important;
+  --yy-p-bg-img: none !important;
   color-scheme: light !important;
 }
 
@@ -258,6 +259,54 @@ yy-page {
   pointer-events: none !important;
   scroll-snap-align: start;
   scroll-snap-stop: always;
+}
+yy-bg {
+  display: none !important;
+}
+/* Custom paper background image: in paginated mode each <yy-page> carries its own page-framed
+   backdrop so page turns / curl / spread match book pages cleanly; in scrolled mode <yy-bg> stays
+   fixed behind the reading flow and continuous neighbor previews stay transparent over it. */
+html[data-yy-bg-img="1"]:not([data-yy-eink="1"]) yy-pages {
+  z-index: -10 !important;
+}
+html[data-yy-bg-img="1"]:not([data-yy-eink="1"]) yy-page {
+  background-image: var(--yy-p-bg-img) !important;
+  background-position: center center !important;
+  background-repeat: no-repeat !important;
+  background-size: cover !important;
+  opacity: var(--yy-p-bg-alpha, 1) !important;
+}
+html[data-yy-bg-img="1"][data-yy-bg-mode="stretch"]:not([data-yy-eink="1"]) yy-page {
+  background-size: 100% 100% !important;
+}
+html[data-yy-bg-img="1"][data-yy-bg-mode="tile"]:not([data-yy-eink="1"]) yy-page {
+  background-position: 0 0 !important;
+  background-repeat: repeat !important;
+  background-size: auto !important;
+}
+html[data-yy-mode="scrolled"][data-yy-bg-img="1"]:not([data-yy-eink="1"]):not([data-yy-preview="1"]) yy-bg {
+  display: block !important;
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: -10 !important;
+  pointer-events: none !important;
+  background-image: var(--yy-p-bg-img) !important;
+  background-position: center center !important;
+  background-repeat: no-repeat !important;
+  background-size: cover !important;
+  opacity: var(--yy-p-bg-alpha, 1) !important;
+}
+html[data-yy-mode="scrolled"][data-yy-bg-img="1"][data-yy-bg-mode="stretch"]:not([data-yy-eink="1"]):not([data-yy-preview="1"]) yy-bg {
+  background-size: 100% 100% !important;
+}
+html[data-yy-mode="scrolled"][data-yy-bg-img="1"][data-yy-bg-mode="tile"]:not([data-yy-eink="1"]):not([data-yy-preview="1"]) yy-bg {
+  background-position: 0 0 !important;
+  background-repeat: repeat !important;
+  background-size: auto !important;
+}
+html[data-yy-preview="1"][data-yy-bg-img="1"]:not([data-yy-eink="1"]) {
+  background-color: transparent !important;
+  background-image: none !important;
 }
 @supports (height: 100dvh) {
   html { --yy-colh: calc(var(--yy-ph, 100dvh) - var(--yy-top) - var(--yy-bottom)); }

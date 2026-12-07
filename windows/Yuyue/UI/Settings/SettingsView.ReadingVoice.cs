@@ -99,6 +99,7 @@ public sealed partial class SettingsView
         {
             var cpCap = cp;
             var acts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            var swatchBg = global::Yuyue.Reader.CustomPaperDialog.BuildPaperImageBackdrop(_library, cpCap.BgImage, cpCap.BgImageMode, cpCap.BgImageOpacity, decodeWidth: 64);
             var swatch = new Border
             {
                 Width = 22,
@@ -108,6 +109,7 @@ public sealed partial class SettingsView
                 BorderBrush = ThemeHelper.Brush(p.Line),
                 BorderThickness = new Thickness(1),
                 VerticalAlignment = VerticalAlignment.Center,
+                Child = swatchBg,
             };
             var applyBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Height = 28, MinHeight = 28, Content = L10n.T("选用") };
             applyBtn.Click += (_, _) =>
@@ -150,7 +152,10 @@ public sealed partial class SettingsView
             acts.Children.Add(editBtn);
             acts.Children.Add(dupBtn);
             acts.Children.Add(delBtn);
-            PageBodyStack.Children.Add(new FluentSettingsCard(cpCap.Name, cpCap.Bg, "book-open", acts, dark: dark));
+            string cardDesc = !string.IsNullOrEmpty(cpCap.BgImage)
+                ? $"{L10n.T("背景图片")} · {cpCap.Bg}"
+                : cpCap.Bg;
+            PageBodyStack.Children.Add(new FluentSettingsCard(cpCap.Name, cardDesc, "book-open", acts, dark: dark));
         }
 
         string activeReadingFont = FontShelfService.ResolveReaderFontId(rs, activeRes.Preset);

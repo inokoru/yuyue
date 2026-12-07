@@ -1368,9 +1368,13 @@ final class ReaderModel {
         pager.ink = tokens.platformInk
         pager.accent = tokens.platformAccent
         var script = settings.script()
+        let bgURL = Papers.shared.imageURL(for: draft)
         script["paper"] = paperColors(paper: draft).preset.tokens.id
         script["paperStyle"] = paperStyle(paper: draft)
         script["texture"] = draft.texture.css ?? NSNull()
+        script["bgImage"] = bgURL ?? NSNull()
+        script["bgImageMode"] = bgURL != nil ? (draft.bgImageMode ?? .cover).css : NSNull()
+        script["bgImageOpacity"] = bgURL != nil ? (draft.bgImageOpacity ?? 1.0) : NSNull()
         pager.apply(settings: script)
     }
     /// The paper 调纸 shows, over the one in the settings.
@@ -1837,10 +1841,14 @@ extension ReaderSettings {
     func script(resolved: PaperAppearance.Resolved? = nil) -> [String: Any] {
         func js(_ value: Any?) -> Any { value ?? NSNull() }
         let r = resolved ?? PaperAppearance.shared.resolve(self)
+        let bgURL = Papers.shared.imageURL(for: r.custom)
         return [
             "paper": r.preset.tokens.id,
             "paperStyle": js(r.custom.map { paperStyle(paper: $0) }),
             "texture": js(r.custom?.texture.css),
+            "bgImage": js(bgURL),
+            "bgImageMode": js(bgURL != nil ? (r.custom?.bgImageMode ?? .cover).css : nil),
+            "bgImageOpacity": js(bgURL != nil ? (r.custom?.bgImageOpacity ?? 1.0) : nil),
             "tint": YYTint.standard.id,
             "mode": mode == .paginated ? "paginated" : "scrolled",
             "font": js(cssFont),

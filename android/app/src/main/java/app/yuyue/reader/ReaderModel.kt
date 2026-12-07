@@ -1352,10 +1352,14 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             return
         }
         previewing = customTokens(draft)
+        val bgURL = Papers.imageURL(draft)
         pager.apply(settings.script(pager.geometry()).apply {
             put("paper", uniffi.yuyue_core.paperColors(draft).preset.tokens.id)
             put("paperStyle", uniffi.yuyue_core.paperStyle(draft))
             put("texture", draft.texture.css ?: JSONObject.NULL)
+            put("bgImage", bgURL ?: JSONObject.NULL)
+            put("bgImageMode", if (bgURL != null) (draft.bgImageMode ?: uniffi.yuyue_core.PaperImageMode.COVER).css else JSONObject.NULL)
+            put("bgImageOpacity", if (bgURL != null) (draft.bgImageOpacity ?: 1.0) else JSONObject.NULL)
         })
     }
 
@@ -2167,8 +2171,12 @@ fun ReaderSettings.script(g: uniffi.yuyue_core.PageGeometry): JSONObject = JSONO
     val resolved = PaperAppearance.resolve(this@script)
     put("paper", when (resolved.preset) { Paper.PLAIN -> "plain"; Paper.DARK -> "dark"; Paper.KAMI -> "kami"; Paper.KAMI_NIGHT -> "kaminight"; Paper.SAGE -> "sage"; Paper.EINK -> "eink" })
     val mine = resolved.custom
+    val bgURL = Papers.imageURL(mine)
     put("paperStyle", mine?.let { uniffi.yuyue_core.paperStyle(it) } ?: JSONObject.NULL)
     put("texture", mine?.texture?.css ?: JSONObject.NULL)
+    put("bgImage", bgURL ?: JSONObject.NULL)
+    put("bgImageMode", if (bgURL != null) (mine?.bgImageMode ?: uniffi.yuyue_core.PaperImageMode.COVER).css else JSONObject.NULL)
+    put("bgImageOpacity", if (bgURL != null) (mine?.bgImageOpacity ?: 1.0) else JSONObject.NULL)
     put("tint", if (Prefs.isReady) Prefs.string("appearance.tint", app.yuyue.design.YYTints.Default.id) else app.yuyue.design.YYTints.Default.id)
     put("mode", if (mode == LayoutMode.SCROLLED) "scrolled" else "paginated")
     put("fontSize", fontSize)

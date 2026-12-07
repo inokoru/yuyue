@@ -2312,7 +2312,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             {
                 flyoutRef?.Hide();
                 if (RootGrid.XamlRoot is not { } xr) return;
-                var cp = await CustomPaperDialog.ShowEditorAsync(xr, _library, existing: null, currentSettings: _settings);
+                var cp = await CustomPaperDialog.ShowEditorAsync(xr, _library, existing: null, onPreview: PreviewCustomPaper, currentSettings: _settings);
                 if (cp is not null)
                 {
                     if (PaperAppearance.PickCustom(_library, cp, _settings, out var updated, perBookOverride: _ownSettings))
@@ -2384,16 +2384,31 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                         inkCol = ParseHexColor(cols.Ink, inkCol);
                     }
                     catch { }
+                    var chipGrid = new Grid();
+                    var chipImg = CustomPaperDialog.BuildPaperImageBackdrop(_library, cpCap.BgImage, cpCap.BgImageMode, cpCap.BgImageOpacity, decodeWidth: 128);
+                    if (chipImg is not null) chipGrid.Children.Add(chipImg);
+                    chipGrid.Children.Add(new TextBlock
+                    {
+                        Text = cpCap.Name,
+                        FontSize = 11,
+                        Foreground = ThemeHelper.Brush(inkCol),
+                        MaxWidth = 64,
+                        MaxLines = 1,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        Margin = new Thickness(8, 0, 8, 0),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    });
                     var cBtn = new Button
                     {
                         Height = 28,
                         MinHeight = 28,
-                        Padding = new Thickness(8, 0, 8, 0),
+                        Padding = new Thickness(0),
                         CornerRadius = new CornerRadius(6),
                         Background = ThemeHelper.Brush(bgCol),
                         BorderBrush = ThemeHelper.Brush(isSel ? tc.Accent : p.Line),
                         BorderThickness = new Thickness(isSel ? 2 : 1),
-                        Content = new TextBlock { Text = cpCap.Name, FontSize = 11, Foreground = ThemeHelper.Brush(inkCol), MaxWidth = 64, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis },
+                        Content = chipGrid,
                         UseSystemFocusVisuals = false,
                     };
                     cBtn.Click += (_, _) =>
@@ -2413,6 +2428,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                             xr,
                             _library,
                             existing: cpCap,
+                            onPreview: PreviewCustomPaper,
                             currentSettings: _settings,
                             onDeleted: deleted =>
                             {

@@ -1,7 +1,16 @@
 package app.yuyue.reader
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.LruCache
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +37,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -43,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,9 +68,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -82,18 +100,27 @@ import app.yuyue.design.YYSegments
 import app.yuyue.design.rememberPref
 import app.yuyue.library.Library
 import app.yuyue.t
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.yuyue_core.CustomPaper
 import uniffi.yuyue_core.Paper
 import uniffi.yuyue_core.PaperHsl
+import uniffi.yuyue_core.PaperImageMode
 import uniffi.yuyue_core.PaperTexture
 import uniffi.yuyue_core.ReaderSettings
 import uniffi.yuyue_core.YuyueCore
+import uniffi.yuyue_core.paperBgFromImageColor
 import uniffi.yuyue_core.paperColor
 import uniffi.yuyue_core.paperColors
 import uniffi.yuyue_core.paperHsl
+import uniffi.yuyue_core.paperImageUrl
 import uniffi.yuyue_core.paperPalette
 import uniffi.yuyue_core.paperStyle
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /** 我的纸, as on Apple: the papers the reader made, after the six presets. Their colours come
@@ -105,7 +132,8 @@ object Papers {
     var version by mutableIntStateOf(0)
         private set
     private var tokens = mapOf<String, YYPaper>()
-    private var core: YuyueCore? = null
+    private val imagePaths = ConcurrentHashMap<String, String>()
+    @Volatile private var core: YuyueCore? = null
 
     fun load(core: YuyueCore) {
         this.core = core
@@ -113,7 +141,29 @@ object Papers {
         if (fresh == list) return
         list = fresh
         tokens = emptyMap()
+        imagePaths.clear()
         version++
+    }
+
+    fun importImage(data: ByteArray): String? {
+        val core = core ?: return null
+        val file = core.importPaperImage(data)
+        core.paperImagePath(file)?.let { imagePaths[file] = it }
+        return file
+    }
+
+    fun imagePath(file: String?): String? {
+        if (file.isNullOrEmpty()) return null
+        imagePaths[file]?.let { return it }
+        val path = core?.paperImagePath(file) ?: return null
+        imagePaths[file] = path
+        return path
+    }
+
+    fun imageURL(custom: CustomPaper?): String? {
+        val file = custom?.bgImage ?: return null
+        if (imagePath(file) == null) return null
+        return paperImageUrl(file)
     }
 
     fun tokens(id: String): YYPaper? = tokens[id] ?: list.firstOrNull { it.id == id }?.let { customTokens(it) }?.also { tokens = tokens + (id to it) }
@@ -421,10 +471,28 @@ object PaperAppearance {
         version++
     }
 
-    fun applyToHTML(body: String, resolved: Resolved): String =
-        applyToHTML(body, resolved.preset.tokens.id, resolved.custom?.let { paperStyle(it) }, resolved.custom?.texture?.css)
+    fun applyToHTML(body: String, resolved: Resolved): String {
+        val bgURL = Papers.imageURL(resolved.custom)
+        return applyToHTML(
+            body,
+            resolved.preset.tokens.id,
+            resolved.custom?.let { paperStyle(it) },
+            resolved.custom?.texture?.css,
+            bgURL,
+            if (bgURL != null) (resolved.custom?.bgImageMode ?: PaperImageMode.COVER).css else null,
+            if (bgURL != null) resolved.custom?.bgImageOpacity else null,
+        )
+    }
 
-    fun applyToHTML(body: String, presetID: String, customStyle: String?, customTexture: String?): String {
+    fun applyToHTML(
+        body: String,
+        presetID: String,
+        customStyle: String?,
+        customTexture: String?,
+        bgImageURL: String? = null,
+        bgImageMode: String? = null,
+        bgImageOpacity: Double? = null,
+    ): String {
         val start = body.indexOf("<html ")
         if (start < 0) return body
         val end = body.indexOf('>', start)
@@ -434,21 +502,52 @@ object PaperAppearance {
 
         tag = tag.replace(Regex("""data-yy-paper="[^"]*""""), """data-yy-paper="$presetID"""")
         tag = tag.replace(Regex(""" data-yy-texture="[^"]*""""), "")
+        tag = tag.replace(Regex(""" data-yy-bg-img="[^"]*""""), "")
+        tag = tag.replace(Regex(""" data-yy-bg-mode="[^"]*""""), "")
         if (!customTexture.isNullOrEmpty()) {
             val styleIdx = tag.indexOf(" style=\"")
             if (styleIdx >= 0) {
                 tag = tag.substring(0, styleIdx) + """ data-yy-texture="$customTexture"""" + tag.substring(styleIdx)
             }
         }
+        if (!bgImageURL.isNullOrEmpty()) {
+            val styleIdx = tag.indexOf(" style=\"")
+            if (styleIdx >= 0) {
+                val mode = bgImageMode?.takeIf { it.isNotEmpty() } ?: "cover"
+                tag = tag.substring(0, styleIdx) + """ data-yy-bg-img="1" data-yy-bg-mode="$mode"""" + tag.substring(styleIdx)
+            }
+        }
         val styleMatch = Regex("""style="[^"]*"""").find(tag)
         if (styleMatch != null) {
             var styleAttr = styleMatch.value
+            var readTail = ""
+            val readIdx = styleAttr.indexOf(";--yy-read-l:")
+            if (readIdx >= 0) {
+                readTail = styleAttr.substring(readIdx, styleAttr.length - 1)
+                styleAttr = styleAttr.substring(0, readIdx) + "\""
+            }
             val customIdx = styleAttr.indexOf(";--yy-p-bg:")
             if (customIdx >= 0) {
                 styleAttr = styleAttr.substring(0, customIdx) + "\""
             }
+            styleAttr = styleAttr.replace(Regex(""";--yy-p-bg-img:[^;"]*"""), "")
+            styleAttr = styleAttr.replace(Regex(""";--yy-p-bg-alpha:[^;"]*"""), "")
             if (!customStyle.isNullOrEmpty()) {
                 styleAttr = styleAttr.dropLast(1) + ";" + customStyle + "\""
+            }
+            if (!bgImageURL.isNullOrEmpty()) {
+                val imgCSS = buildString {
+                    append(";--yy-p-bg-img:url(").append(bgImageURL).append(')')
+                    if (bgImageOpacity != null && bgImageOpacity.isFinite()) {
+                        val clamped = (bgImageOpacity.coerceIn(0.05, 1.0) * 100.0).roundToInt() / 100.0
+                        val formatted = if (clamped == clamped.toInt().toDouble()) clamped.toInt().toString() else clamped.toString()
+                        append(";--yy-p-bg-alpha:").append(formatted)
+                    }
+                }
+                styleAttr = styleAttr.dropLast(1) + imgCSS + "\""
+            }
+            if (readTail.isNotEmpty()) {
+                styleAttr = styleAttr.dropLast(1) + readTail + "\""
             }
             tag = tag.replaceRange(styleMatch.range, styleAttr)
         }
@@ -472,6 +571,129 @@ private val PaperTexture.title: String
         PaperTexture.XUAN -> t("宣纸")
         PaperTexture.LINEN -> t("亚麻")
     }
+
+val PaperImageMode.css: String
+    get() = when (this) {
+        PaperImageMode.COVER -> "cover"
+        PaperImageMode.STRETCH -> "stretch"
+        PaperImageMode.TILE -> "tile"
+    }
+
+private val PaperImageMode.title: String
+    get() = when (this) {
+        PaperImageMode.COVER -> t("铺满")
+        PaperImageMode.STRETCH -> t("拉伸")
+        PaperImageMode.TILE -> t("平铺")
+    }
+
+internal object PaperImageProcessor {
+    data class Prepared(val data: ByteArray, val averageHex: String?)
+
+    private const val MAX_EDGE = 2400
+    private const val PASSTHROUGH_LIMIT = 8 * 1024 * 1024
+
+    private fun isWebSafeMagic(raw: ByteArray): Boolean {
+        if (raw.size >= 8 && raw[0] == 0x89.toByte() && raw[1] == 0x50.toByte() && raw[2] == 0x4E.toByte() && raw[3] == 0x47.toByte()) return true
+        if (raw.size >= 3 && raw[0] == 0xFF.toByte() && raw[1] == 0xD8.toByte() && raw[2] == 0xFF.toByte()) return true
+        if (raw.size >= 12 && raw[0] == 'R'.code.toByte() && raw[1] == 'I'.code.toByte() && raw[2] == 'F'.code.toByte() && raw[3] == 'F'.code.toByte()
+            && raw[8] == 'W'.code.toByte() && raw[9] == 'E'.code.toByte() && raw[10] == 'B'.code.toByte() && raw[11] == 'P'.code.toByte()) return true
+        if (raw.size >= 6 && raw[0] == 'G'.code.toByte() && raw[1] == 'I'.code.toByte() && raw[2] == 'F'.code.toByte()) return true
+        return false
+    }
+
+    fun prepare(context: Context, uri: Uri): Prepared? {
+        val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+        if (raw.isEmpty()) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+        val w = bounds.outWidth
+        val h = bounds.outHeight
+        val avgHex = if (w > 0 && h > 0) sampleAverageHex(raw, w, h) else null
+
+        if (isWebSafeMagic(raw) && maxOf(w, h) in 1..MAX_EDGE && raw.size <= PASSTHROUGH_LIMIT) {
+            return Prepared(raw, avgHex)
+        }
+        if (w <= 0 || h <= 0) return Prepared(raw, avgHex)
+
+        var sample = 1
+        while (maxOf(w / sample, h / sample) > MAX_EDGE * 2) sample *= 2
+        val decoded = BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return Prepared(raw, avgHex)
+        val longest = maxOf(decoded.width, decoded.height)
+        val scaled = if (longest > MAX_EDGE) {
+            val ratio = MAX_EDGE.toFloat() / longest.toFloat()
+            Bitmap.createScaledBitmap(decoded, maxOf(1, (decoded.width * ratio).roundToInt()), maxOf(1, (decoded.height * ratio).roundToInt()), true)
+                .also { if (it !== decoded) decoded.recycle() }
+        } else decoded
+        val out = ByteArrayOutputStream()
+        val format = if (scaled.hasAlpha()) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+        scaled.compress(format, 88, out)
+        scaled.recycle()
+        return Prepared(out.toByteArray(), avgHex)
+    }
+
+    private fun sampleAverageHex(raw: ByteArray, w: Int, h: Int): String? {
+        var sample = 1
+        while (maxOf(w / sample, h / sample) > 64) sample *= 2
+        val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+        val tiny = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(tiny)
+        canvas.drawColor(0xFFF5F4ED.toInt())
+        canvas.drawBitmap(bmp, null, android.graphics.Rect(0, 0, 16, 16), null)
+        bmp.recycle()
+        val pixels = IntArray(256)
+        tiny.getPixels(pixels, 0, 16, 0, 0, 16, 16)
+        tiny.recycle()
+        var r = 0L; var g = 0L; var b = 0L
+        for (px in pixels) {
+            r += (px shr 16) and 0xFF
+            g += (px shr 8) and 0xFF
+            b += px and 0xFF
+        }
+        return String.format("#%02X%02X%02X", (r / 256).toInt(), (g / 256).toInt(), (b / 256).toInt())
+    }
+}
+
+private val paperImageCache = LruCache<String, ImageBitmap>(48)
+
+private fun loadPaperBitmap(path: String, maxPixel: Int): ImageBitmap? {
+    val key = "$path|$maxPixel"
+    paperImageCache.get(key)?.let { return it }
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    val w = bounds.outWidth
+    val h = bounds.outHeight
+    if (w <= 0 || h <= 0) return null
+    var sample = 1
+    while (maxOf(w / sample, h / sample) > maxPixel * 2) sample *= 2
+    val bmp = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+    val img = bmp.asImageBitmap()
+    paperImageCache.put(key, img)
+    return img
+}
+
+/** Renders a custom paper background image for native tiles, thumbnails, and reading samples. */
+@Composable
+internal fun PaperImageLayer(
+    file: String?,
+    mode: PaperImageMode,
+    opacity: Double,
+    modifier: Modifier,
+    maxPixel: Int = 360,
+) {
+    if (file.isNullOrEmpty()) return
+    val path = remember(file, Papers.version) { Papers.imagePath(file) } ?: return
+    val bitmap = remember(path, maxPixel) { loadPaperBitmap(path, maxPixel) } ?: return
+    val alpha = opacity.toFloat().coerceIn(0.05f, 1f)
+    when (mode) {
+        PaperImageMode.COVER -> Image(bitmap, null, modifier.alpha(alpha), contentScale = ContentScale.Crop)
+        PaperImageMode.STRETCH -> Image(bitmap, null, modifier.alpha(alpha), contentScale = ContentScale.FillBounds)
+        PaperImageMode.TILE -> {
+            val brush = remember(bitmap) { ShaderBrush(ImageShader(bitmap, TileMode.Repeated, TileMode.Repeated)) }
+            Canvas(modifier.alpha(alpha)) { drawRect(brush) }
+        }
+    }
+}
 
 /** `#RRGGBB` or `#RRGGBBAA`. */
 fun hexColor(hex: String): Color {
@@ -533,8 +755,16 @@ fun PaperRow(model: ReaderModel, edit: (CustomPaper) -> Unit) {
                 for (mine in Papers.list) {
                     var menu by remember { mutableStateOf(false) }
                     Box {
-                        PaperTile(customTokens(mine), mine.texture, mine.name, choice == mine.id,
-                            Modifier.combinedClickable(enabled = !einkOn, onLongClick = { menu = true }) { model.choose(mine) })
+                        PaperTile(
+                            customTokens(mine),
+                            mine.texture,
+                            mine.name,
+                            choice == mine.id,
+                            Modifier.combinedClickable(enabled = !einkOn, onLongClick = { menu = true }) { model.choose(mine) },
+                            bgImage = mine.bgImage,
+                            bgImageMode = mine.bgImageMode ?: PaperImageMode.COVER,
+                            bgImageOpacity = mine.bgImageOpacity ?: 1.0,
+                        )
                         DropdownMenu(menu, { menu = false }, containerColor = YY.c.card) {
                             DropdownMenuItem({ Text(t("调整颜色")) }, { menu = false; edit(mine) })
                             DropdownMenuItem({ Text(t("重命名")) }, { menu = false; renaming = mine })
@@ -574,7 +804,17 @@ fun PaperRow(model: ReaderModel, edit: (CustomPaper) -> Unit) {
 
 /** A paper as a small tile with 文 in its ink, its texture on it. */
 @Composable
-internal fun PaperTile(tokens: YYPaper, texture: PaperTexture, name: String, on: Boolean, modifier: Modifier, height: Int = 44) {
+internal fun PaperTile(
+    tokens: YYPaper,
+    texture: PaperTexture,
+    name: String,
+    on: Boolean,
+    modifier: Modifier,
+    height: Int = 44,
+    bgImage: String? = null,
+    bgImageMode: PaperImageMode = PaperImageMode.COVER,
+    bgImageOpacity: Double = 1.0,
+) {
     Column(
         modifier.width(60.dp).semantics { selected = on },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -590,6 +830,7 @@ internal fun PaperTile(tokens: YYPaper, texture: PaperTexture, name: String, on:
             contentAlignment = Alignment.Center,
         ) {
             TextureLayer(texture, tokens.isDark, Modifier.fillMaxSize())
+            PaperImageLayer(bgImage, bgImageMode, bgImageOpacity, Modifier.fillMaxSize(), maxPixel = 140)
             Text(t("文"), fontFamily = FontFamily.Serif, fontSize = 16.sp, color = tokens.ink, maxLines = 1, softWrap = false)
         }
         // 52 wide: a longer English name (Letterpress) gets smaller, and only then …
@@ -654,10 +895,49 @@ fun PaperEditor(
     var hsl by remember(start) { mutableStateOf(paperHsl(start.bg)) }
     var tuning by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
+    var loadingImage by remember { mutableStateOf(false) }
+    var pickImageMenu by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val palette = paperPalette(night)
     val colors = paperColors(draft)
     fun set(p: CustomPaper) { draft = p; preview(p) }
     fun swatch(h: Double = hsl.h, s: Double = hsl.s, l: Double = hsl.l) = hexColor(paperColor(PaperHsl(h, s, l), night))
+    fun handlePickedUri(uri: Uri?) {
+        if (uri == null) return
+        failure = null
+        loadingImage = true
+        scope.launch {
+            try {
+                val prepared = withContext(Dispatchers.IO) { PaperImageProcessor.prepare(context, uri) }
+                if (prepared == null) {
+                    loadingImage = false
+                    return@launch
+                }
+                val file = withContext(Dispatchers.IO) { Papers.importImage(prepared.data) }
+                loadingImage = false
+                if (file == null) return@launch
+                var next = draft.copy(
+                    bgImage = file,
+                    bgImageMode = draft.bgImageMode ?: PaperImageMode.COVER,
+                    bgImageOpacity = draft.bgImageOpacity ?: 1.0,
+                )
+                prepared.averageHex?.let { avg ->
+                    val suggested = paperBgFromImageColor(avg)
+                    val probe = next.copy(bg = suggested, ink = null)
+                    night = paperColors(probe).dark
+                    hsl = paperHsl(suggested)
+                    next = probe
+                }
+                set(next)
+            } catch (e: Exception) {
+                loadingImage = false
+                failure = Library.message(e)
+            }
+        }
+    }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { handlePickedUri(it) }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { handlePickedUri(it) }
     LaunchedEffect(start) { preview(start) }
     // Closed without 完成 (the sheet pulled down): as 取消.
     DisposableEffect(Unit) { onDispose { preview(null) } }
@@ -743,6 +1023,103 @@ fun PaperEditor(
                         .clickable { set(draft.copy(texture = tx)) }
                         .semantics { contentDescription = tx.title; selected = on },
                 ) { TextureLayer(tx, colors.dark, Modifier.fillMaxSize()) }
+            }
+        }
+        Line()
+        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(t("背景图片"), fontSize = 13.sp, color = YY.c.t1, modifier = Modifier.weight(1f))
+            if (loadingImage) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = YY.c.t2)
+            } else {
+                val imgFile = draft.bgImage
+                if (imgFile != null) {
+                    Box(
+                        Modifier.padding(end = 6.dp).size(36.dp, 26.dp)
+                            .clip(RoundedCornerShape(6.dp)).background(hexColor(colors.bg))
+                            .border(0.5.dp, if (colors.dark && YY.dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.14f), RoundedCornerShape(6.dp)),
+                    ) {
+                        PaperImageLayer(imgFile, draft.bgImageMode ?: PaperImageMode.COVER, draft.bgImageOpacity ?: 1.0, Modifier.fillMaxSize(), maxPixel = 120)
+                    }
+                }
+                Box {
+                    Row(
+                        Modifier.clip(CircleShape).background(YY.c.inset)
+                            .border(0.5.dp, YY.c.line, CircleShape)
+                            .clickable { pickImageMenu = true }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (imgFile == null) {
+                            Icon(Icons.photo, null, tint = YY.c.t2, modifier = Modifier.size(13.dp))
+                        }
+                        Text(if (imgFile == null) t("选择图片") else t("更换"), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t1)
+                    }
+                    DropdownMenu(pickImageMenu, { pickImageMenu = false }, containerColor = YY.c.card) {
+                        DropdownMenuItem({ Text(t("从相册选择")) }, {
+                            pickImageMenu = false
+                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        })
+                        DropdownMenuItem({ Text(t("从文件选择")) }, {
+                            pickImageMenu = false
+                            filePicker.launch(arrayOf("image/*"))
+                        })
+                    }
+                }
+                if (imgFile != null) {
+                    Box(
+                        Modifier.padding(start = 6.dp).size(26.dp).clip(CircleShape)
+                            .clickable { set(draft.copy(bgImage = null, bgImageMode = null, bgImageOpacity = null)) }
+                            .semantics { contentDescription = t("移除图片") },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.xmarkCircleFill, t("移除图片"), tint = YY.c.t3, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+        if (draft.bgImage != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(t("显示方式"), fontSize = 12.sp, color = YY.c.t2)
+                Spacer(Modifier.weight(1f))
+                YYSegments(
+                    listOf(
+                        PaperImageMode.COVER to PaperImageMode.COVER.title,
+                        PaperImageMode.STRETCH to PaperImageMode.STRETCH.title,
+                        PaperImageMode.TILE to PaperImageMode.TILE.title,
+                    ),
+                    draft.bgImageMode ?: PaperImageMode.COVER,
+                    { set(draft.copy(bgImageMode = it)) },
+                    small = true,
+                    modifier = Modifier.width(184.dp),
+                )
+            }
+            val op = draft.bgImageOpacity ?: 1.0
+            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    Tune(
+                        t("图片浓度"),
+                        op,
+                        0.1,
+                        1.0,
+                        listOf(hexColor(colors.bg), hexColor(colors.ink).copy(alpha = 0.55f)),
+                        hexColor(colors.bg),
+                    ) { v ->
+                        val rounded = (v.coerceIn(0.1, 1.0) * 100.0).roundToInt() / 100.0
+                        set(draft.copy(bgImageOpacity = rounded))
+                    }
+                }
+                Text(
+                    "${(op * 100).roundToInt()}%",
+                    fontSize = 11.sp,
+                    color = YY.c.t3,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(36.dp),
+                )
             }
         }
         Line()

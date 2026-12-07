@@ -707,6 +707,26 @@ struct WalkthroughRegressionTests {
         #expect(nightCustom.contains(#"data-yy-paper="dark""#))
         #expect(nightCustom.contains(#"data-yy-texture="linen""#))
         #expect(nightCustom.contains(#"style="--yy-fs:18px;--yy-p-bg:#18202B;--yy-p-ink:#C9D3DE;color-scheme:dark""#))
+
+        let withImage = PaperAppearance.applyToHTML(
+            raw,
+            presetID: "kami",
+            customStyle: "--yy-p-bg:#F5F0E1;--yy-p-ink:#2B261E;color-scheme:light",
+            customTexture: nil,
+            bgImageURL: "/papers/a1b2c3d4e5f67890.jpg",
+            bgImageMode: "stretch",
+            bgImageOpacity: 0.75
+        )
+        #expect(withImage.contains(#"data-yy-bg-img="1""#))
+        #expect(withImage.contains(#"data-yy-bg-mode="stretch""#))
+        #expect(withImage.contains("--yy-p-bg-img:url(/papers/a1b2c3d4e5f67890.jpg)"))
+        #expect(withImage.contains("--yy-p-bg-alpha:0.75"))
+
+        let clearedImage = PaperAppearance.applyToHTML(withImage, presetID: "dark", customStyle: nil, customTexture: nil)
+        #expect(!clearedImage.contains("data-yy-bg-img="))
+        #expect(!clearedImage.contains("data-yy-bg-mode="))
+        #expect(!clearedImage.contains("--yy-p-bg-img:"))
+        #expect(!clearedImage.contains("--yy-p-bg-alpha:"))
     }
 
     @MainActor @Test func `font settings forward fontFace and system sans to reader script`() {

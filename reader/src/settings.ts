@@ -8,6 +8,12 @@ export interface Settings {
   paperStyle?: string | null;
   /** 纹理 on 我的纸: 'grain' | 'xuan' | 'linen' (null: none). */
   texture?: string | null;
+  /** Custom paper background image URL (`/papers/<file>` or safe `data:image/…`, null: none). */
+  bgImage?: string | null;
+  /** Background image fit mode: 'cover' | 'stretch' | 'tile' (null: 'cover'). */
+  bgImageMode?: string | null;
+  /** Background image opacity over paper colour, 0.05–1 (null: 1). */
+  bgImageOpacity?: number | string | null;
   mode?: string | null;
   paging?: string | null;
   justify?: string | number | boolean | null;
@@ -44,6 +50,7 @@ const ATTRS: { [k: string]: { attr: string; kind: Kind; values?: string[]; def: 
   indent: { attr: 'data-yy-indent', kind: 'tri', def: 'auto' },
   compress: { attr: 'data-yy-compress', kind: 'bool', def: '1' },
   texture: { attr: 'data-yy-texture', kind: 'enum', values: ['grain', 'xuan', 'linen'], def: null },
+  bgImageMode: { attr: 'data-yy-bg-mode', kind: 'enum', values: ['cover', 'stretch', 'tile'], def: null },
   motion: { attr: 'data-yy-motion', kind: 'enum', values: ['full', 'reduced'], def: 'full' },
   eink: { attr: 'data-yy-eink', kind: 'bool', def: '0' },
   einkGray: { attr: 'data-yy-eink-gray', kind: 'bool', def: '0' },
@@ -112,6 +119,7 @@ export interface ApplyResult {
 
 const VISUAL_ONLY_ATTRS: ReadonlySet<string> = new Set([
   'texture',
+  'bgImageMode',
   'motion',
   'eink',
   'einkGray',
@@ -181,6 +189,27 @@ export function applyToRootDetailed(s: Settings): ApplyResult {
     for (const name of PAPER_PROPS) setVar(name, own[name] || null, false, false);
   }
 
+  if ('bgImage' in src) {
+    const url = safeBgImageUrl(src.bgImage);
+    setVar('--yy-p-bg-img', url ? `url(${url})` : null, false, false);
+    setAttr('data-yy-bg-img', url ? '1' : null, false, false);
+  }
+
+  if ('bgImageOpacity' in src) {
+    const op = src.bgImageOpacity;
+    if (isAuto(op)) {
+      setVar('--yy-p-bg-alpha', null, false, false);
+    } else {
+      const n = Number(op);
+      if (isFinite(n)) {
+        const clamped = Math.round(Math.max(0.05, Math.min(1, n)) * 100) / 100;
+        setVar('--yy-p-bg-alpha', String(clamped), false, false);
+      } else {
+        setVar('--yy-p-bg-alpha', null, false, false);
+      }
+    }
+  }
+
   if ('inkColors' in src) {
     const own: { [name: string]: string } = {};
     for (const part of String(src.inkColors || '').split(';')) {
@@ -234,6 +263,15 @@ export function applyToRoot(s: Settings): boolean {
   return applyToRootDetailed(s).changed;
 }
 
+function safeBgImageUrl(raw: unknown): string | null {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  if (!s || /["'()\r\n\\]/.test(s)) return null;
+  if (/^\/papers\/[A-Za-z0-9._-]+\.(?:png|jpe?g|webp|gif)$/i.test(s) && !s.includes('..')) return s;
+  if (/^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(s)) return s;
+  return null;
+}
+
 function keywordOf(stack: string): string | null {
   const t = stack.replace(/\s+/g, '');
   for (const k in FONTS) if (FONTS[k][0] === t) return k;
@@ -275,5 +313,7 @@ export function currentSettings(): { [k: string]: string | null } {
   const f = root.style.getPropertyValue('--yy-font').trim();
   out.font = f ? keywordOf(f) || f : root.getAttribute('data-yy-font') === 'publisher' ? 'publisher' : null;
   out.fontWeight = root.style.getPropertyValue('--yy-fw').trim() || null;
+  out.bgImage = root.style.getPropertyValue('--yy-p-bg-img').trim() || null;
+  out.bgImageOpacity = root.style.getPropertyValue('--yy-p-bg-alpha').trim() || null;
   return out;
 }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Yuyue.Design;
 
@@ -227,13 +228,23 @@ public static class PaperAppearance
         else library.Prefs.PaperLightId = id;
     }
 
+    public static string PaperImageModeCss(PaperImageMode? mode) => mode switch
+    {
+        PaperImageMode.Stretch => "stretch",
+        PaperImageMode.Tile => "tile",
+        _ => "cover",
+    };
+
     /// <summary>
     /// Rewrites the opening &lt;html ...&gt; attributes before WebView2 paints its first frame so opening a book at night never flashes white.
     /// </summary>
-    public static string ApplyToHtml(string body, Resolved resolved)
+    public static string ApplyToHtml(string body, Resolved resolved, LibraryService? library = null)
     {
         string? customStyle = null;
         string? customTexture = null;
+        string? bgImageUrl = null;
+        string? bgImageMode = null;
+        double? bgImageOpacity = null;
         if (resolved.Custom is not null)
         {
             try
@@ -242,13 +253,28 @@ public static class PaperAppearance
                 customTexture = resolved.Custom.Texture == PaperTexture.None
                     ? null
                     : resolved.Custom.Texture.ToString().ToLowerInvariant();
+                bgImageUrl = library is not null
+                    ? library.PaperImageUrl(resolved.Custom)
+                    : YuyueCoreMethods.PaperImageUrl(resolved.Custom.BgImage);
+                if (!string.IsNullOrEmpty(bgImageUrl))
+                {
+                    bgImageMode = PaperImageModeCss(resolved.Custom.BgImageMode);
+                    bgImageOpacity = resolved.Custom.BgImageOpacity;
+                }
             }
             catch { }
         }
-        return ApplyToHtml(body, PaperCssId(resolved.Preset), customStyle, customTexture);
+        return ApplyToHtml(body, PaperCssId(resolved.Preset), customStyle, customTexture, bgImageUrl, bgImageMode, bgImageOpacity);
     }
 
-    public static string ApplyToHtml(string body, string presetId, string? customStyle, string? customTexture)
+    public static string ApplyToHtml(
+        string body,
+        string presetId,
+        string? customStyle,
+        string? customTexture,
+        string? bgImageUrl = null,
+        string? bgImageMode = null,
+        double? bgImageOpacity = null)
     {
         int start = body.IndexOf("<html ", StringComparison.Ordinal);
         if (start < 0) return body;
@@ -260,22 +286,57 @@ public static class PaperAppearance
 
         tag = Regex.Replace(tag, @"data-yy-paper=""[^""]*""", $@"data-yy-paper=""{presetId}""");
         tag = Regex.Replace(tag, @" data-yy-texture=""[^""]*""", "");
+        tag = Regex.Replace(tag, @" data-yy-bg-img=""[^""]*""", "");
+        tag = Regex.Replace(tag, @" data-yy-bg-mode=""[^""]*""", "");
         if (!string.IsNullOrEmpty(customTexture))
         {
             int styleIdx = tag.IndexOf(" style=\"", StringComparison.Ordinal);
             if (styleIdx >= 0)
                 tag = tag[..styleIdx] + $@" data-yy-texture=""{customTexture}""" + tag[styleIdx..];
         }
+        if (!string.IsNullOrEmpty(bgImageUrl))
+        {
+            int styleIdx = tag.IndexOf(" style=\"", StringComparison.Ordinal);
+            if (styleIdx >= 0)
+            {
+                string mode = string.IsNullOrEmpty(bgImageMode) ? "cover" : bgImageMode;
+                tag = tag[..styleIdx] + $@" data-yy-bg-img=""1"" data-yy-bg-mode=""{mode}""" + tag[styleIdx..];
+            }
+        }
 
         var styleMatch = Regex.Match(tag, @"style=""[^""]*""");
         if (styleMatch.Success)
         {
             string styleAttr = styleMatch.Value;
+            string readTail = "";
+            int readIdx = styleAttr.IndexOf(";--yy-read-l:", StringComparison.Ordinal);
+            if (readIdx >= 0)
+            {
+                readTail = styleAttr[readIdx..^1];
+                styleAttr = styleAttr[..readIdx] + "\"";
+            }
             int customIdx = styleAttr.IndexOf(";--yy-p-bg:", StringComparison.Ordinal);
             if (customIdx >= 0)
                 styleAttr = styleAttr[..customIdx] + "\"";
+            styleAttr = Regex.Replace(styleAttr, @";--yy-p-bg-img:[^;""]*", "");
+            styleAttr = Regex.Replace(styleAttr, @";--yy-p-bg-alpha:[^;""]*", "");
             if (!string.IsNullOrEmpty(customStyle))
                 styleAttr = styleAttr[..^1] + ";" + customStyle + "\"";
+            if (!string.IsNullOrEmpty(bgImageUrl))
+            {
+                string imgCss = $";--yy-p-bg-img:url({bgImageUrl})";
+                if (bgImageOpacity is { } op && double.IsFinite(op))
+                {
+                    double clamped = Math.Round(Math.Clamp(op, 0.05, 1.0) * 100.0) / 100.0;
+                    string formatted = Math.Abs(clamped - Math.Truncate(clamped)) < 1e-9
+                        ? ((int)clamped).ToString(CultureInfo.InvariantCulture)
+                        : clamped.ToString("0.##", CultureInfo.InvariantCulture);
+                    imgCss += $";--yy-p-bg-alpha:{formatted}";
+                }
+                styleAttr = styleAttr[..^1] + imgCss + "\"";
+            }
+            if (!string.IsNullOrEmpty(readTail))
+                styleAttr = styleAttr[..^1] + readTail + "\"";
             tag = tag[..styleMatch.Index] + styleAttr + tag[(styleMatch.Index + styleMatch.Length)..];
         }
 

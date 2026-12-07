@@ -507,7 +507,7 @@ public sealed class ConformanceTests
                     case "custom_paper_undo_roundtrip":
                     {
                         var core = cores[step.GetProperty("device").GetString()!];
-                        var paper = core.SaveCustomPaper(new CustomPaper("", step.GetProperty("name").GetString()!, step.GetProperty("bg").GetString()!, null, Paper.Kami, PaperTexture.None));
+                        var paper = core.SaveCustomPaper(new CustomPaper("", step.GetProperty("name").GetString()!, step.GetProperty("bg").GetString()!, null, Paper.Kami, PaperTexture.None, null, null, null));
                         core.DeleteCustomPaper(paper.Id);
                         Assert.DoesNotContain(core.CustomPapers(), p => p.Id == paper.Id);
                         core.RestoreCustomPaper(paper.Id);

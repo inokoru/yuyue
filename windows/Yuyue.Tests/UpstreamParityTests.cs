@@ -199,6 +199,31 @@ public sealed class UpstreamParityTests : IDisposable
     }
 
     [Fact]
+    public void PaperAppearance_ApplyToHtml_RewritesCustomBackgroundImage()
+    {
+        const string raw = "<!DOCTYPE html>\n<html lang=\"zh-CN\" data-yy-paper=\"kami\" data-yy-mode=\"paginated\" data-yy-texture=\"xuan\" style=\"--yy-fs:18px;--yy-p-bg:#F5F4ED;color-scheme:light\">\n<body><p>Hello</p></body></html>";
+
+        string withImg = PaperAppearance.ApplyToHtml(
+            raw,
+            "kami",
+            "--yy-p-bg:#F5F0E1;--yy-p-ink:#2B261E;color-scheme:light",
+            null,
+            "/papers/a1b2c3d4e5f67890.jpg",
+            "stretch",
+            0.75);
+        Assert.Contains("data-yy-bg-img=\"1\"", withImg);
+        Assert.Contains("data-yy-bg-mode=\"stretch\"", withImg);
+        Assert.Contains("--yy-p-bg-img:url(/papers/a1b2c3d4e5f67890.jpg)", withImg);
+        Assert.Contains("--yy-p-bg-alpha:0.75", withImg);
+
+        string cleared = PaperAppearance.ApplyToHtml(withImg, "dark", null, null);
+        Assert.DoesNotContain("data-yy-bg-img=", cleared);
+        Assert.DoesNotContain("data-yy-bg-mode=", cleared);
+        Assert.DoesNotContain("--yy-p-bg-img:", cleared);
+        Assert.DoesNotContain("--yy-p-bg-alpha:", cleared);
+    }
+
+    [Fact]
     public void RecentlyDeleted_ListsDeletedBooksAndRestoresAndPurges()
     {
         var book1 = _library.ImportBook(TestPaths.Fixture("companion", "novel-sample.txt"));

@@ -1582,10 +1582,24 @@ impl YuyueCore {
             None => None,
         };
         let colors = custom.clone().map(crate::paper::paper_colors);
+        let bg_image = custom
+            .as_ref()
+            .and_then(|p| p.bg_image.as_deref())
+            .filter(|f| crate::paper::safe_image_file(f) && self.papers_path().join(f).is_file())
+            .map(|f| format!("/papers/{f}"));
+        let bg_image_mode = bg_image
+            .as_ref()
+            .and_then(|_| custom.as_ref().map(|p| p.bg_image_mode.unwrap_or_default().css()));
+        let bg_image_opacity = bg_image
+            .as_ref()
+            .and_then(|_| custom.as_ref().and_then(|p| p.bg_image_opacity));
         Ok(PageSettings {
             paper: colors.as_ref().map_or(r.paper, |c| c.preset),
             paper_style: colors.as_ref().map(crate::paper::page_style),
             texture: custom.and_then(|p| p.texture.css()),
+            bg_image,
+            bg_image_mode,
+            bg_image_opacity,
             mode: r.mode,
             paging: g.paging,
             justify: r.justify,
@@ -1650,6 +1664,18 @@ impl YuyueCore {
             }
             let file = self.fonts_path().join(name.as_ref());
             return Ok(if file.is_file() { Served::File { path: file.to_string_lossy().into_owned(), mime: crate::fonts::mime(&name).into() } } else { Served::NotFound });
+        }
+        if let Some(raw) = path.strip_prefix("/papers/") {
+            let name = percent_decode_str(raw).decode_utf8_lossy();
+            if !crate::paper::safe_image_file(&name) {
+                return Ok(Served::NotFound);
+            }
+            let file = self.papers_path().join(name.as_ref());
+            return Ok(if file.is_file() {
+                Served::File { path: file.to_string_lossy().into_owned(), mime: crate::paper::image_mime(&name).into() }
+            } else {
+                Served::NotFound
+            });
         }
         let Some(rest) = path.strip_prefix("/book/") else { return Ok(Served::NotFound) };
         let Some((id, rest)) = rest.split_once('/') else { return Ok(Served::NotFound) };

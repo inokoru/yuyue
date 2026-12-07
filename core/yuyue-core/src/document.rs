@@ -116,6 +116,12 @@ pub struct PageSettings {
     pub paper_style: Option<String>,
     /// 纹理 on 我的纸 (`data-yy-texture`).
     pub texture: Option<&'static str>,
+    /// Custom background image URL (`/papers/<file>`) when a 我的纸 has one on disk.
+    pub bg_image: Option<String>,
+    /// Custom background image fit mode (`cover`, `stretch`, `tile`).
+    pub bg_image_mode: Option<&'static str>,
+    /// Custom background image opacity over `--yy-p-bg` (`0.05..=1.0`).
+    pub bg_image_opacity: Option<f64>,
     pub mode: LayoutMode,
     pub paging: Paging,
     /// `None`: the paper's default.
@@ -152,6 +158,9 @@ impl Default for PageSettings {
             paper: Paper::Plain,
             paper_style: None,
             texture: None,
+            bg_image: None,
+            bg_image_mode: None,
+            bg_image_opacity: None,
             mode: LayoutMode::Paginated,
             paging: Paging::Snap,
             justify: None,
@@ -182,7 +191,7 @@ pub fn section_document(manifest: &Manifest, n: u32, content: &str, settings: &P
     html.push_str("<!DOCTYPE html>\n");
     let _ = write!(
         html,
-        r#"<html lang="{}" data-yy-paper="{}" data-yy-mode="{}" data-yy-paging="{}" data-yy-justify="{}" data-yy-indent="{}" data-yy-compress="{}" data-yy-motion="{}"{}{}{}{} style="{}">"#,
+        r#"<html lang="{}" data-yy-paper="{}" data-yy-mode="{}" data-yy-paging="{}" data-yy-justify="{}" data-yy-indent="{}" data-yy-compress="{}" data-yy-motion="{}"{}{}{}{}{} style="{}">"#,
         escape(&html_lang(manifest.section_lang(n))),
         s.paper.css(),
         match s.mode {
@@ -208,6 +217,11 @@ pub fn section_document(manifest: &Manifest, n: u32, content: &str, settings: &P
         },
         if s.font_weight.is_some() { r#" data-yy-fw="1""# } else { "" },
         s.texture.map(|t| format!(r#" data-yy-texture="{t}""#)).unwrap_or_default(),
+        if s.bg_image.is_some() {
+            format!(r#" data-yy-bg-img="1" data-yy-bg-mode="{}""#, s.bg_image_mode.unwrap_or("cover"))
+        } else {
+            String::new()
+        },
         if s.read_highlight == ReadHighlightStyle::Text {
             String::new()
         } else {
@@ -290,6 +304,12 @@ fn custom_properties(s: &PageSettings) -> String {
     if let Some(style) = &s.paper_style {
         let _ = write!(css, ";{style}");
     }
+    if let Some(url) = &s.bg_image {
+        let _ = write!(css, ";--yy-p-bg-img:url({url})");
+        if let Some(op) = s.bg_image_opacity.filter(|v| v.is_finite()) {
+            let _ = write!(css, ";--yy-p-bg-alpha:{}", round(op.clamp(0.05, 1.0)));
+        }
+    }
     if let Some((lf, df, lb, db)) = &s.read_highlight_colors {
         let _ = write!(css, ";--yy-read-l:{lf};--yy-read-d:{df};--yy-read-bg-l:{lb};--yy-read-bg-d:{db}");
     }
@@ -371,6 +391,9 @@ mod tests {
             paper: Paper::KamiNight,
             paper_style: None,
             texture: None,
+            bg_image: None,
+            bg_image_mode: None,
+            bg_image_opacity: None,
             mode: LayoutMode::Scrolled,
             paging: Paging::Native,
             justify: Some(false),
@@ -402,6 +425,18 @@ mod tests {
         let html = section_document(&m, 0, "", &mine);
         assert!(html.contains(r#"data-yy-paper="plain""#) && html.contains(r#"data-yy-motion="full" data-yy-texture="xuan" style="#), "{html}");
         assert!(html.contains(";--yy-p-bg:#CCE3CB;color-scheme:light\""), "{html}");
+
+        // 我的纸 with custom background image.
+        let img = PageSettings {
+            paper_style: Some("--yy-p-bg:#F5F0E1;color-scheme:light".into()),
+            bg_image: Some("/papers/a1b2c3d4e5f67890.jpg".into()),
+            bg_image_mode: Some("stretch"),
+            bg_image_opacity: Some(0.8),
+            ..PageSettings::default()
+        };
+        let html = section_document(&m, 0, "", &img);
+        assert!(html.contains(r#"data-yy-bg-img="1" data-yy-bg-mode="stretch""#), "{html}");
+        assert!(html.contains(";--yy-p-bg-img:url(/papers/a1b2c3d4e5f67890.jpg);--yy-p-bg-alpha:0.8\""), "{html}");
     }
 
     #[test]

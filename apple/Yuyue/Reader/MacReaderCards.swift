@@ -480,7 +480,15 @@ struct TypesetCard: View {
                                 .id(paper.id)
                             }
                             ForEach(Papers.shared.list, id: \.id) { mine in
-                                PaperTile(paper: YYPaper(custom: mine), texture: mine.texture, name: mine.name, selected: choice == mine.id) { choose(mine) }
+                                PaperTile(
+                                    paper: YYPaper(custom: mine),
+                                    texture: mine.texture,
+                                    bgImage: mine.bgImage,
+                                    bgImageMode: mine.bgImageMode ?? .cover,
+                                    bgImageOpacity: mine.bgImageOpacity ?? 1.0,
+                                    name: mine.name,
+                                    selected: choice == mine.id
+                                ) { choose(mine) }
                                     .id(mine.id)
                                     // 长按 / 右键: a menu card, 删除 in red in a group of its own.
                                     .contextMenu {
@@ -675,7 +683,15 @@ struct TypesetCard: View {
     }
 
     private func mineTile(_ mine: CustomPaper) -> some View {
-        PaperTile(paper: YYPaper(custom: mine), texture: mine.texture, name: mine.name, selected: resolvedPaper.choiceID == mine.id) { choose(mine) }
+        PaperTile(
+            paper: YYPaper(custom: mine),
+            texture: mine.texture,
+            bgImage: mine.bgImage,
+            bgImageMode: mine.bgImageMode ?? .cover,
+            bgImageOpacity: mine.bgImageOpacity ?? 1.0,
+            name: mine.name,
+            selected: resolvedPaper.choiceID == mine.id
+        ) { choose(mine) }
             .id(mine.id)
             // 长按 / 右键: a menu card, 删除 in red in a group of its own.
             .contextMenu {

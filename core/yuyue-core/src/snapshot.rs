@@ -348,6 +348,20 @@ fn podcast_entry(name: &Path) -> Option<(&'static str, String)> {
     Some((kind, file.to_string()))
 }
 
+/// `papers/<file>` inside the zip, validated against traversal and supported image extensions.
+fn paper_entry(name: &Path) -> Option<String> {
+    let mut parts = name.components();
+    if parts.next() != Some(Component::Normal("papers".as_ref())) {
+        return None;
+    }
+    let Some(Component::Normal(file)) = parts.next() else { return None };
+    if parts.next().is_some() {
+        return None;
+    }
+    let file = file.to_str()?;
+    crate::paper::safe_image_file(file).then(|| file.to_string())
+}
+
 impl YuyueCore {
     fn snapshot_ops(&self, parts: &SnapshotParts) -> Result<Vec<Op>> {
         let ops = lock(&self.store).export(&Version::new())?.ops;
@@ -486,6 +500,17 @@ impl YuyueCore {
                     }
                 }
             }
+            if parts.settings {
+                let paper_files = crate::paper::referenced_paper_images(&lock(&self.store))?;
+                let papers_dir = self.papers_path();
+                for file in paper_files {
+                    let p = papers_dir.join(&file);
+                    if p.is_file() {
+                        zip.start_file(format!("papers/{file}"), stored)?;
+                        std::io::copy(&mut File::open(&p)?, &mut zip)?;
+                    }
+                }
+            }
             zip.finish()?.sync_all()?;
             Ok(())
         })();
@@ -593,6 +618,32 @@ impl YuyueCore {
                 let partial = out_dir.join(format!(".incoming-{file}"));
                 std::io::copy(&mut zip.by_index(i)?, &mut File::create(&partial)?)?;
                 std::fs::rename(&partial, &out)?;
+            }
+        }
+        if header.parts.settings {
+            let mut paper_entries: Vec<(usize, String)> = Vec::new();
+            for i in 0..zip.len() {
+                let entry = zip.by_index(i)?;
+                if entry.is_dir() || entry.size() > crate::paper::MAX_PAPER_IMAGE_BYTES as u64 {
+                    continue;
+                }
+                let Some(name) = entry.enclosed_name() else { continue };
+                if let Some(file) = paper_entry(&name) {
+                    paper_entries.push((i, file));
+                }
+            }
+            if !paper_entries.is_empty() {
+                let out_dir = self.papers_path();
+                std::fs::create_dir_all(&out_dir)?;
+                for (i, file) in paper_entries {
+                    let out = out_dir.join(&file);
+                    if !replace && out.is_file() {
+                        continue;
+                    }
+                    let partial = out_dir.join(format!(".incoming-{file}"));
+                    std::io::copy(&mut zip.by_index(i)?, &mut File::create(&partial)?)?;
+                    std::fs::rename(&partial, &out)?;
+                }
             }
         }
         let local = lock(&self.store).export(&Version::new())?.ops;
@@ -820,5 +871,40 @@ mod tests {
         assert!(!b.podcast_transcript(issue.id.clone()).is_empty());
         assert_eq!(b.podcast_clips(Some(issue.id.clone())).unwrap().len(), 1);
         assert_eq!(b.podcast_interrupts(issue.id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn custom_paper_background_images_round_trip_in_snapshot() {
+        let dir = temp("paper-img");
+        let a = core(&dir, "a");
+        let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDRsnapshot-paper".to_vec();
+        let img = a.import_paper_image(png.clone()).unwrap();
+        let saved = a
+            .save_custom_paper(crate::paper::CustomPaper {
+                id: String::new(),
+                name: "古籍纸页".into(),
+                bg: "#F5F0E1".into(),
+                ink: None,
+                layout: crate::document::Paper::Kami,
+                texture: crate::paper::PaperTexture::None,
+                bg_image: Some(img.clone()),
+                bg_image_mode: Some(crate::paper::PaperImageMode::Stretch),
+                bg_image_opacity: Some(0.85),
+            })
+            .unwrap();
+
+        let file = dir.join("paper.yuyue").to_string_lossy().into_owned();
+        a.make_snapshot(file.clone(), ALL).unwrap();
+
+        let b = core(&dir, "b");
+        b.restore_snapshot(file, false).unwrap();
+        let list = b.custom_papers().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0], saved);
+        let restored_path = b.paper_image_path(img.clone()).expect("paper image restored");
+        assert_eq!(std::fs::read(restored_path).unwrap(), png);
+        assert!(paper_entry(Path::new("papers/a1b2c3d4.png")).is_some());
+        assert!(paper_entry(Path::new("papers/../escape.png")).is_none());
+        assert!(paper_entry(Path::new("papers/nested/a.png")).is_none());
     }
 }

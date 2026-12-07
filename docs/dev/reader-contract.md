@@ -30,6 +30,8 @@ Everything is served from one origin so relative URLs and fonts work without COR
 | `/app/reader.js`, `/app/reader.css` | the reader bundle (`reader/dist/`) |
 | `/book/<bookId>/s/<n>.html` | the document for section `n` (assembled by core on request) |
 | `/book/<bookId>/r/<path>` | book resources (images, CSS, fonts), original paths from the EPUB |
+| `/fonts/<file>` | downloaded or user-imported font files from `<library>/fonts/` |
+| `/papers/<file>` | user-imported custom paper background images from `<library>/papers/` |
 
 Inside a section document, resources are referenced relatively (`../r/OEBPS/images/x.jpg`).
 
@@ -68,6 +70,10 @@ paper default in the reader CSS: `auto` or an absent variable means "use the pap
 |---|---|---|
 | `data-yy-paper` | `plain` `dark` `kami` `kaminight` `sage` `eink` | paper theme (素白、暗黑、纸本、纸本·夜、芦苇、铅纸) |
 | `data-yy-texture` | `grain` `xuan` `linen` or absent | 纹理 on 我的纸 (细颗粒、宣纸、亚麻) |
+| `data-yy-bg-img` | `1` or absent | custom background image active on 我的纸 (rendered per `<yy-page>` in paginated mode and on fixed `<yy-bg>` in scrolled mode; suppressed in e-ink mode) |
+| `data-yy-bg-mode` | `cover` `stretch` `tile` or absent | background image fit mode (铺满 / 拉伸 / 平铺; absent = `cover`) |
+| `--yy-p-bg-img` | `url(/papers/<file>)` | custom background image URL (validated safe `/papers/` or `data:image/` URL) |
+| `--yy-p-bg-alpha` | `0.05`–`1` | custom background image opacity blended over `--yy-p-bg` |
 | `data-yy-eink` | `0` `1` or absent | device-local 墨水屏模式: pure white/black high-contrast surface without grain, black mark lines, no animation; overrides synced paper & 我的纸 |
 | `data-yy-eink-gray` | `0` `1` or absent | grayscale images/videos while `data-yy-eink="1"` (off on colour e-ink screens) |
 | `data-yy-mode` | `paginated` `scrolled` | 翻页 or 滚动 |
@@ -119,7 +125,7 @@ paper default in the reader CSS: `auto` or an absent variable means "use the pap
 
 | Call | Effect |
 |---|---|
-| `applySettings(s)` | `s` has the keys of §2 in camelCase (`paper`, `paperStyle`, `texture`, `eink`, `einkGray`, `tint`, `inkStyle`, `inkColors`, `mode`, `paging`, `justify`, `indent`, `compress`, `motion`, `fontSize`, `fontWeight`, `lineHeight`, `paragraphSpacing`, `font`, `margin`, `top`, `bottom`, `cols`); missing keys keep their current value, `null` means paper default. Re-lays out when geometry changes, keeps the first visible sentence in view, posts `layout` |
+| `applySettings(s)` | `s` has the keys of §2 in camelCase (`paper`, `paperStyle`, `texture`, `bgImage`, `bgImageMode`, `bgImageOpacity`, `eink`, `einkGray`, `tint`, `inkStyle`, `inkColors`, `mode`, `paging`, `justify`, `indent`, `compress`, `motion`, `fontSize`, `fontWeight`, `lineHeight`, `paragraphSpacing`, `font`, `margin`, `top`, `bottom`, `cols`); missing keys keep their current value, `null` means paper default. Re-lays out when geometry changes, keeps the first visible sentence in view, posts `layout` |
 | `scrollToPage(p, animated)` | go to page `p`. In `native` paging always instant (native animates by itself) |
 | `nextPage(animated)` / `prevPage(animated)` | returns `false` (and does nothing) at the last/first page, so native can move to the next/previous section |
 | `scrollToSentence(s, animated, opts?)` | go to the page where sentence `s` starts (scrolled mode: `opts.align === 'top'` aligns to top, default `'third'` brings it to the top third); returns the page |

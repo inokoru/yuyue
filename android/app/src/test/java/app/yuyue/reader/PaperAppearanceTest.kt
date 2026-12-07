@@ -117,6 +117,26 @@ class PaperAppearanceTest {
         assertTrue(nightCustom.contains("""data-yy-paper="dark""""))
         assertTrue(nightCustom.contains("""data-yy-texture="linen""""))
         assertTrue(nightCustom.contains("""style="--yy-fs:18px;--yy-p-bg:#18202B;--yy-p-ink:#C9D3DE;color-scheme:dark""""))
+
+        val withImage = PaperAppearance.applyToHTML(
+            raw,
+            "kami",
+            "--yy-p-bg:#F5F0E1;--yy-p-ink:#2B261E;color-scheme:light",
+            null,
+            "/papers/a1b2c3d4e5f67890.jpg",
+            "stretch",
+            0.75,
+        )
+        assertTrue(withImage.contains("""data-yy-bg-img="1""""))
+        assertTrue(withImage.contains("""data-yy-bg-mode="stretch""""))
+        assertTrue(withImage.contains("--yy-p-bg-img:url(/papers/a1b2c3d4e5f67890.jpg)"))
+        assertTrue(withImage.contains("--yy-p-bg-alpha:0.75"))
+
+        val clearedImage = PaperAppearance.applyToHTML(withImage, "dark", null, null)
+        assertFalse(clearedImage.contains("data-yy-bg-img="))
+        assertFalse(clearedImage.contains("data-yy-bg-mode="))
+        assertFalse(clearedImage.contains("--yy-p-bg-img:"))
+        assertFalse(clearedImage.contains("--yy-p-bg-alpha:"))
     }
 
     @Test
