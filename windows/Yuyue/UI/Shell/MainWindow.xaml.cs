@@ -99,6 +99,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
     private ITabContent? _draggingTab;
     private bool _isFullScreen;
     private bool _closingInternally;
+    private bool _suppressGeometryEvents;
 
     private DispatcherTimer? _toastTimer;
     private Action? _toastAction;
@@ -177,7 +178,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
     public event Action<MainWindow, ITabContent>? TabTearOutRequested;
     public event Action<MainWindow>? ShellWindowClosingToTray;
 
-    public MainWindow(LibraryService library, bool isPrimaryShell = true)
+    public MainWindow(LibraryService library, bool isPrimaryShell = true, MainWindow? cascadeAnchor = null)
     {
         Library = library;
         IsPrimaryShell = isPrimaryShell;
@@ -188,20 +189,84 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TabDragRegion);
 
-        int initW = Math.Max(980, library.Prefs.MainWindowWidth);
-        int initH = Math.Max(660, library.Prefs.MainWindowHeight);
-        ThemeHelper.ResizeWindow(this, initW, initH, minWidthDip: 900, minHeightDip: 600);
-        if (isPrimaryShell && library.Prefs.MainWindowMaximized && AppWindow.Presenter is OverlappedPresenter op)
-        {
-            try { op.Maximize(); } catch { }
-        }
+        RestoreInitialWindowPlacement(cascadeAnchor);
 
         AttachWin32Hooks();
         ApplyAppearance();
 
+        if (isPrimaryShell)
+            AppWindow.Changed += OnAppWindowChanged;
         AppWindow.Closing += OnAppWindowClosing;
         Closed += OnWindowClosed;
         Library.SystemIntegration.PlaybackStateChanged += OnPlaybackStateChanged;
+    }
+
+    private void RestoreInitialWindowPlacement(MainWindow? cascadeAnchor)
+    {
+        _suppressGeometryEvents = true;
+        try
+        {
+            var monitors = ThemeHelper.QueryMonitorWorkAreas(this);
+            var saved = WindowPlacementMath.ReadMainWindowPlacement(Library.Prefs);
+            ResolvedWindowBounds resolved;
+
+            if (IsPrimaryShell)
+            {
+                resolved = WindowPlacementMath.ResolveMainWindowBounds(
+                    saved,
+                    WindowPlacementMath.MinMainWidthDip,
+                    WindowPlacementMath.MinMainHeightDip,
+                    monitors);
+            }
+            else
+            {
+                ScreenRect? anchorRestored = null;
+                MonitorWorkArea? anchorMonitor = null;
+                if (cascadeAnchor is not null)
+                {
+                    if (!cascadeAnchor._isFullScreen
+                        && ThemeHelper.TryGetRestoredWindowSnapshot(cascadeAnchor, out var anchorRect, out _, out _, out _))
+                    {
+                        anchorRestored = anchorRect;
+                    }
+                    if (ThemeHelper.TryGetWindowMonitorWorkArea(cascadeAnchor, out var mon))
+                        anchorMonitor = mon;
+                }
+
+                resolved = WindowPlacementMath.ResolveCascadedBounds(
+                    anchorRestored,
+                    anchorMonitor,
+                    saved,
+                    WindowPlacementMath.MinMainWidthDip,
+                    WindowPlacementMath.MinMainHeightDip,
+                    monitors);
+            }
+
+            ThemeHelper.ApplyResolvedWindowBounds(
+                this,
+                resolved,
+                WindowPlacementMath.MinMainWidthDip,
+                WindowPlacementMath.MinMainHeightDip);
+        }
+        catch
+        {
+            int fallbackW = Math.Max(WindowPlacementMath.MinMainWidthDip, Library.Prefs.MainWindowWidth);
+            int fallbackH = Math.Max(WindowPlacementMath.MinMainHeightDip, Library.Prefs.MainWindowHeight);
+            ThemeHelper.ResizeWindow(
+                this,
+                fallbackW,
+                fallbackH,
+                minWidthDip: WindowPlacementMath.MinMainWidthDip,
+                minHeightDip: WindowPlacementMath.MinMainHeightDip);
+            if (IsPrimaryShell && Library.Prefs.MainWindowMaximized && AppWindow.Presenter is OverlappedPresenter op)
+            {
+                try { op.Maximize(); } catch { }
+            }
+        }
+        finally
+        {
+            _suppressGeometryEvents = false;
+        }
     }
 
     private void AttachWin32Hooks()
@@ -1052,7 +1117,11 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
     public void SetFullScreen(bool fullScreen)
     {
         if (_isFullScreen == fullScreen) return;
+        if (fullScreen && IsPrimaryShell)
+            SaveWindowGeometry(flush: false);
+
         _isFullScreen = fullScreen;
+        _suppressGeometryEvents = true;
         try
         {
             AppWindow.SetPresenter(fullScreen
@@ -1060,6 +1129,10 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
                 : AppWindowPresenterKind.Overlapped);
         }
         catch { }
+        finally
+        {
+            _suppressGeometryEvents = false;
+        }
 
         TitleBarRow.Height = fullScreen ? new GridLength(0) : new GridLength(40);
         TitleBarChrome.Visibility = fullScreen ? Visibility.Collapsed : Visibility.Visible;
@@ -1318,10 +1391,22 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         _toastAction?.Invoke();
     }
 
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (!IsPrimaryShell || _suppressGeometryEvents || _closingInternally || _isFullScreen)
+            return;
+        if (!args.DidPositionChange && !args.DidSizeChange && !args.DidPresenterChange)
+            return;
+        if (!sender.IsVisible || ThemeHelper.IsWindowMinimized(this))
+            return;
+
+        SaveWindowGeometry(flush: false);
+    }
+
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         if (IsPrimaryShell)
-            SaveWindowGeometry();
+            SaveWindowGeometry(flush: true);
 
         if (!IsPrimaryShell || _closingInternally || App.CurrentApp.IsExitingApp)
             return;
@@ -1347,24 +1432,76 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         }
     }
 
-    private void SaveWindowGeometry()
+    public void SaveWindowGeometry(bool flush = true)
     {
+        if (!IsPrimaryShell) return;
         try
         {
-            if (AppWindow.Presenter is OverlappedPresenter op)
-                Library.Prefs.MainWindowMaximized = op.State == OverlappedPresenterState.Maximized;
-            if (ThemeHelper.TryGetRestoredDipSize(this, out int w, out int h))
+            var appWindow = AppWindow;
+            bool skipCapture = appWindow is null
+                || !appWindow.IsVisible
+                || _isFullScreen
+                || appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen
+                || ThemeHelper.IsWindowMinimized(this);
+
+            if (skipCapture)
             {
-                Library.Prefs.MainWindowWidth = w;
-                Library.Prefs.MainWindowHeight = h;
+                if (flush) Library.FlushPendingPrefs();
+                return;
             }
-            Library.SavePrefs();
+
+            bool changed = false;
+            if (appWindow!.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Maximized)
+            {
+                var current = WindowPlacementMath.ReadMainWindowPlacement(Library.Prefs);
+                SavedWindowPlacement updated = ThemeHelper.TryGetWindowMonitorWorkArea(this, out var curMonitor)
+                    ? WindowPlacementMath.UpdatePlacementForMaximizedMonitor(
+                        current,
+                        curMonitor,
+                        ThemeHelper.QueryMonitorWorkAreas(this),
+                        WindowPlacementMath.MinMainWidthDip,
+                        WindowPlacementMath.MinMainHeightDip)
+                    : current with { IsMaximized = true };
+                changed = WindowPlacementMath.ApplyMainWindowPlacement(Library.Prefs, updated);
+            }
+            else if (ThemeHelper.TryGetRestoredWindowSnapshot(this, out var rect, out int wDip, out int hDip, out uint dpi))
+            {
+                var next = new SavedWindowPlacement(
+                    X: rect.X,
+                    Y: rect.Y,
+                    WidthDip: wDip,
+                    HeightDip: hDip,
+                    PhysicalWidth: rect.Width,
+                    PhysicalHeight: rect.Height,
+                    SavedDpi: dpi,
+                    IsMaximized: false);
+                changed = WindowPlacementMath.ApplyMainWindowPlacement(Library.Prefs, next);
+            }
+
+            if (flush)
+            {
+                if (changed) Library.SavePrefs();
+                else Library.FlushPendingPrefs();
+            }
+            else if (changed)
+            {
+                Library.SavePrefsDebounced(400);
+            }
         }
         catch { }
     }
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
+        try
+        {
+            if (IsPrimaryShell)
+                AppWindow.Changed -= OnAppWindowChanged;
+            AppWindow.Closing -= OnAppWindowClosing;
+        }
+        catch { }
+        if (IsPrimaryShell)
+            try { Library.FlushPendingPrefs(); } catch { }
         Library.SystemIntegration.PlaybackStateChanged -= OnPlaybackStateChanged;
         _toastTimer?.Stop();
         _thumbToolbar?.Dispose();

@@ -25,6 +25,8 @@ public sealed partial class MiniPlayerWindow : Window
     private IMiniPlayerSource? _source;
     private string? _loadedCoverPath;
     private bool _alwaysOnTop = true;
+    private bool _suppressGeometryEvents;
+    private PointInt32? _initialAppliedOrigin;
 
     [DllImport("user32.dll")]
     private static extern bool ReleaseCapture();
@@ -49,9 +51,12 @@ public sealed partial class MiniPlayerWindow : Window
 
         ConfigurePresenter();
         ApplyAppearance();
-        PositionBottomRight();
+        RestoreOrPositionBottomRight();
 
-        Closed += (_, _) => DetachSource();
+        if (AppWindow is { } appWin)
+            appWin.Changed += OnAppWindowChanged;
+
+        Closed += OnWindowClosed;
     }
 
     private void ConfigurePresenter()
@@ -99,21 +104,91 @@ public sealed partial class MiniPlayerWindow : Window
         catch { }
     }
 
-    private void PositionBottomRight()
+    private void RestoreOrPositionBottomRight()
     {
+        _suppressGeometryEvents = true;
         try
         {
             var appWindow = AppWindow;
             if (appWindow is null) return;
-            var area = DisplayArea.GetFromWindowId(appWindow.Id, DisplayAreaFallback.Primary);
-            if (area is null) return;
-            double scale = ThemeHelper.GetWindowScale(this);
-            int margin = (int)Math.Round(20 * scale);
-            int x = area.WorkArea.X + area.WorkArea.Width - appWindow.Size.Width - margin;
-            int y = area.WorkArea.Y + area.WorkArea.Height - appWindow.Size.Height - margin;
-            appWindow.Move(new PointInt32(Math.Max(area.WorkArea.X, x), Math.Max(area.WorkArea.Y, y)));
+            var monitors = ThemeHelper.QueryMonitorWorkAreas(this);
+            double initialScale = ThemeHelper.GetWindowScale(this);
+            var placement = WindowPlacementMath.ResolveMiniPlayerPosition(
+                _library.Prefs.MiniPlayerX,
+                _library.Prefs.MiniPlayerY,
+                appWindow.Size.Width,
+                appWindow.Size.Height,
+                initialScale,
+                monitors);
+
+            appWindow.Move(new PointInt32(placement.X, placement.Y));
+            _initialAppliedOrigin = new PointInt32(placement.X, placement.Y);
+
+            // If restoring onto a secondary monitor with a different DPI changed window scale,
+            // resize client to the new monitor's DIP scale and re-apply exact clamped position.
+            double afterScale = ThemeHelper.GetWindowScale(this);
+            if (Math.Abs(afterScale - initialScale) > 0.01)
+            {
+                appWindow.ResizeClient(new SizeInt32(
+                    (int)Math.Round(388 * afterScale),
+                    (int)Math.Round(152 * afterScale)));
+                var adjusted = WindowPlacementMath.ResolveMiniPlayerPosition(
+                    _library.Prefs.MiniPlayerX,
+                    _library.Prefs.MiniPlayerY,
+                    appWindow.Size.Width,
+                    appWindow.Size.Height,
+                    afterScale,
+                    monitors);
+                appWindow.Move(new PointInt32(adjusted.X, adjusted.Y));
+                _initialAppliedOrigin = new PointInt32(adjusted.X, adjusted.Y);
+            }
         }
         catch { }
+        finally
+        {
+            _suppressGeometryEvents = false;
+        }
+    }
+
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (_suppressGeometryEvents || !args.DidPositionChange || !sender.IsVisible)
+            return;
+        if (ThemeHelper.IsWindowMinimized(this))
+            return;
+
+        var pos = sender.Position;
+        if (!WindowPlacementMath.IsValidScreenOrigin(pos.X, pos.Y))
+            return;
+
+        // Avoid persisting the default bottom-right anchor until the user actually drags the window.
+        if (_library.Prefs.MiniPlayerX is null
+            && _library.Prefs.MiniPlayerY is null
+            && _initialAppliedOrigin is PointInt32 initPos
+            && pos.X == initPos.X
+            && pos.Y == initPos.Y)
+        {
+            return;
+        }
+
+        if (_library.Prefs.MiniPlayerX != pos.X || _library.Prefs.MiniPlayerY != pos.Y)
+        {
+            _library.Prefs.MiniPlayerX = pos.X;
+            _library.Prefs.MiniPlayerY = pos.Y;
+            _library.SavePrefsDebounced(400);
+        }
+    }
+
+    private void OnWindowClosed(object sender, WindowEventArgs args)
+    {
+        try
+        {
+            if (AppWindow is { } appWin)
+                appWin.Changed -= OnAppWindowChanged;
+        }
+        catch { }
+        try { _library.FlushPendingPrefs(); } catch { }
+        DetachSource();
     }
 
     public void BindSource(IMiniPlayerSource? source)

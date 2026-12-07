@@ -241,9 +241,16 @@ public sealed class DevicePrefs
     public double ReaderScrollWidth { get; set; } = 0;
     public bool ReaderLeftPaneOpen { get; set; } = false;
     public string ReaderLeftPaneTab { get; set; } = "toc"; // toc | bookmarks | search
-    public int MainWindowWidth { get; set; } = 1240;
-    public int MainWindowHeight { get; set; } = 780;
+    public int MainWindowWidth { get; set; } = WindowPlacementMath.DefaultMainWidthDip;
+    public int MainWindowHeight { get; set; } = WindowPlacementMath.DefaultMainHeightDip;
+    public int? MainWindowX { get; set; }
+    public int? MainWindowY { get; set; }
+    public int? MainWindowPhysicalWidth { get; set; }
+    public int? MainWindowPhysicalHeight { get; set; }
+    public uint? MainWindowDpi { get; set; }
     public bool MainWindowMaximized { get; set; } = false;
+    public int? MiniPlayerX { get; set; }
+    public int? MiniPlayerY { get; set; }
 
     public ElementTheme ToElementTheme() => ThemeMode switch
     {

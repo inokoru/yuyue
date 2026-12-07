@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.UI;
 using WinRT.Interop;
+using Yuyue.Core;
 
 namespace Yuyue.Design;
 
@@ -594,6 +595,28 @@ public static class ThemeHelper
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromRect(ref RECT_WIN32 lprc, uint dwFlags);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT_WIN32
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
+    private const int MDT_EFFECTIVE_DPI = 0;
+
     [DllImport("comctl32.dll", SetLastError = true)]
     private static extern bool SetWindowSubclass(IntPtr hWnd, SubclassProc pfnSubclass, nuint uIdSubclass, nuint dwRefData);
 
@@ -677,15 +700,123 @@ public static class ThemeHelper
         catch { }
     }
 
-    public static double GetWindowScale(Window window)
+    public static uint GetWindowDpi(Window window)
     {
         try
         {
             uint dpi = GetDpiForWindow(WindowNative.GetWindowHandle(window));
-            if (dpi >= 96) return dpi / 96.0;
+            if (dpi >= 96) return dpi;
         }
         catch { }
-        return 1.0;
+        return 96;
+    }
+
+    public static double GetWindowScale(Window window) => GetWindowDpi(window) / 96.0;
+
+    public static uint GetDpiForWorkArea(Windows.Graphics.RectInt32 workArea, uint fallbackDpi = 96)
+    {
+        uint safeFallback = fallbackDpi >= 96 ? fallbackDpi : 96;
+        try
+        {
+            var rect = new RECT_WIN32
+            {
+                Left = workArea.X,
+                Top = workArea.Y,
+                Right = workArea.X + Math.Max(1, workArea.Width),
+                Bottom = workArea.Y + Math.Max(1, workArea.Height),
+            };
+            IntPtr hMonitor = MonitorFromRect(ref rect, MONITOR_DEFAULTTONEAREST);
+            if (hMonitor != IntPtr.Zero
+                && GetDpiForMonitor(hMonitor, MDT_EFFECTIVE_DPI, out uint dpiX, out _) == 0
+                && dpiX >= 96)
+            {
+                return dpiX;
+            }
+        }
+        catch { }
+        return safeFallback;
+    }
+
+    public static IReadOnlyList<MonitorWorkArea> QueryMonitorWorkAreas(Window? preferredWindow = null)
+    {
+        uint fallbackDpi = preferredWindow is not null ? GetWindowDpi(preferredWindow) : 96;
+        var list = new List<MonitorWorkArea>();
+        try
+        {
+            var all = DisplayArea.FindAll();
+            int count = all.Count;
+            for (int i = 0; i < count; i++)
+            {
+                var d = all[i];
+                if (d is null || d.WorkArea.Width <= 0 || d.WorkArea.Height <= 0) continue;
+                uint dpi = GetDpiForWorkArea(d.WorkArea, fallbackDpi);
+                list.Add(new MonitorWorkArea(
+                    new ScreenRect(d.WorkArea.X, d.WorkArea.Y, d.WorkArea.Width, d.WorkArea.Height),
+                    dpi,
+                    d.IsPrimary));
+            }
+        }
+        catch { }
+
+        if (list.Count == 0)
+        {
+            try
+            {
+                var fallback = preferredWindow?.AppWindow is { } appWin
+                    ? DisplayArea.GetFromWindowId(appWin.Id, DisplayAreaFallback.Primary)
+                    : DisplayArea.Primary;
+                if (fallback is not null && fallback.WorkArea.Width > 0 && fallback.WorkArea.Height > 0)
+                {
+                    uint dpi = GetDpiForWorkArea(fallback.WorkArea, fallbackDpi);
+                    list.Add(new MonitorWorkArea(
+                        new ScreenRect(fallback.WorkArea.X, fallback.WorkArea.Y, fallback.WorkArea.Width, fallback.WorkArea.Height),
+                        dpi,
+                        fallback.IsPrimary));
+                }
+            }
+            catch { }
+        }
+
+        return list;
+    }
+
+    public static bool TryGetWindowMonitorWorkArea(Window window, out MonitorWorkArea monitor)
+    {
+        monitor = default;
+        var appWindow = window.AppWindow;
+        if (appWindow is null) return false;
+        try
+        {
+            var area = DisplayArea.GetFromWindowId(appWindow.Id, DisplayAreaFallback.Nearest)
+                ?? DisplayArea.GetFromWindowId(appWindow.Id, DisplayAreaFallback.Primary);
+            if (area is null || area.WorkArea.Width <= 0 || area.WorkArea.Height <= 0)
+                return false;
+            uint dpi = GetDpiForWorkArea(area.WorkArea, GetWindowDpi(window));
+            monitor = new MonitorWorkArea(
+                new ScreenRect(area.WorkArea.X, area.WorkArea.Y, area.WorkArea.Width, area.WorkArea.Height),
+                dpi,
+                area.IsPrimary);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool IsWindowMinimized(Window window)
+    {
+        var appWindow = window.AppWindow;
+        if (appWindow?.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Minimized)
+            return true;
+        try
+        {
+            IntPtr hwnd = WindowNative.GetWindowHandle(window);
+            if (hwnd != IntPtr.Zero && IsIconic(hwnd))
+                return true;
+        }
+        catch { }
+        return false;
     }
 
     internal static (int WidthDip, int HeightDip) PhysicalSizeToDip(int physicalWidth, int physicalHeight, uint dpi)
@@ -696,6 +827,38 @@ public static class ThemeHelper
             Math.Max(240, (int)Math.Round(physicalHeight / scale)));
     }
 
+    public static bool TryGetRestoredWindowSnapshot(
+        Window window,
+        out ScreenRect physicalRect,
+        out int widthDip,
+        out int heightDip,
+        out uint dpi)
+    {
+        physicalRect = default;
+        widthDip = 0;
+        heightDip = 0;
+        dpi = 96;
+
+        var appWindow = window.AppWindow;
+        if (appWindow is null || !appWindow.IsVisible) return false;
+        if (IsWindowMinimized(window)) return false;
+        if (appWindow.Presenter is OverlappedPresenter op && op.State != OverlappedPresenterState.Restored)
+            return false;
+        if (appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen)
+            return false;
+
+        var pos = appWindow.Position;
+        var sz = appWindow.Size;
+        var rect = new ScreenRect(pos.X, pos.Y, sz.Width, sz.Height);
+        if (!WindowPlacementMath.IsValidLiveWindowRect(rect))
+            return false;
+
+        dpi = GetWindowDpi(window);
+        (widthDip, heightDip) = PhysicalSizeToDip(sz.Width, sz.Height, dpi);
+        physicalRect = rect;
+        return true;
+    }
+
     public static bool TryGetRestoredDipSize(Window window, out int widthDip, out int heightDip)
     {
         widthDip = 0;
@@ -703,23 +866,68 @@ public static class ThemeHelper
         var appWindow = window.AppWindow;
         if (appWindow is null) return false;
 
+        if (IsWindowMinimized(window)) return false;
         if (appWindow.Presenter is OverlappedPresenter op && op.State != OverlappedPresenterState.Restored)
             return false;
         if (appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen)
             return false;
 
-        uint dpi = 96;
-        try
-        {
-            uint raw = GetDpiForWindow(WindowNative.GetWindowHandle(window));
-            if (raw >= 96) dpi = raw;
-        }
-        catch { }
-
+        uint dpi = GetWindowDpi(window);
         var sz = appWindow.Size;
         if (sz.Width <= 200 || sz.Height <= 200) return false;
         (widthDip, heightDip) = PhysicalSizeToDip(sz.Width, sz.Height, dpi);
         return true;
+    }
+
+    public static void MoveAndResizeExact(AppWindow appWindow, ScreenRect bounds)
+    {
+        if (!bounds.IsValid) return;
+        var target = new Windows.Graphics.RectInt32(bounds.X, bounds.Y, bounds.Width, bounds.Height);
+        appWindow.MoveAndResize(target);
+
+        // Moving across mixed-DPI monitors can trigger a synchronous WM_DPICHANGED rescale inside WinUI 3;
+        // re-applying once after the window has landed on the target monitor restores exact target pixels.
+        var afterPos = appWindow.Position;
+        var afterSz = appWindow.Size;
+        if (afterPos.X != target.X
+            || afterPos.Y != target.Y
+            || afterSz.Width != target.Width
+            || afterSz.Height != target.Height)
+        {
+            appWindow.MoveAndResize(target);
+        }
+    }
+
+    public static void ApplyResolvedWindowBounds(
+        Window window,
+        ResolvedWindowBounds resolved,
+        int minWidthDip = 0,
+        int minHeightDip = 0)
+    {
+        var appWindow = window.AppWindow;
+        if (appWindow is null) return;
+
+        if (minWidthDip > 0 && minHeightDip > 0)
+        {
+            double scale = resolved.TargetMonitor.Scale;
+            int effMinW = WindowPlacementMath.ComputeEffectiveMinDip(minWidthDip, scale, resolved.TargetMonitor.WorkArea.Width, floorDip: 320);
+            int effMinH = WindowPlacementMath.ComputeEffectiveMinDip(minHeightDip, scale, resolved.TargetMonitor.WorkArea.Height, floorDip: 240);
+            SetWindowMinimumSize(window, effMinW, effMinH);
+        }
+
+        try
+        {
+            MoveAndResizeExact(appWindow, resolved.Bounds);
+        }
+        catch
+        {
+            try { appWindow.Resize(new Windows.Graphics.SizeInt32(resolved.Bounds.Width, resolved.Bounds.Height)); } catch { }
+        }
+
+        if (resolved.ShouldMaximize && appWindow.Presenter is OverlappedPresenter op)
+        {
+            try { op.Maximize(); } catch { }
+        }
     }
 
     public static void ResizeWindow(Window window, int widthDip, int heightDip, int minWidthDip = 0, int minHeightDip = 0)

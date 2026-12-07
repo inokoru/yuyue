@@ -699,6 +699,7 @@ public partial class App : Application
         _exitingApp = true;
         try { _syncTimer?.Stop(); } catch { }
         try { _pauseActiveAudio?.Invoke(); } catch { }
+        try { _mainWindow?.SaveWindowGeometry(flush: true); } catch { }
         if (_mainWindow is not null && Library.Prefs.RestoreLastTabs)
         {
             Library.Prefs.LastOpenTabs = _mainWindow.CaptureOpenTabsState();
@@ -841,7 +842,7 @@ public partial class App : Application
         if (transferFactory is not null)
         {
             if (!source.CloseTabForTransfer(tab)) return;
-            var win = CreateSecondaryWindow();
+            var win = CreateSecondaryWindow(cascadeAnchor: source);
             ITabContent recreated;
             try
             {
@@ -861,7 +862,7 @@ public partial class App : Application
 
         var detached = source.DetachTabForTransfer(tab);
         if (detached is null) return;
-        var fallbackWin = CreateSecondaryWindow();
+        var fallbackWin = CreateSecondaryWindow(cascadeAnchor: source);
         detached.SetOwnerWindow(fallbackWin);
         fallbackWin.AddTab(detached, select: true);
         try { fallbackWin.AppWindow.Show(); } catch { }
@@ -869,9 +870,9 @@ public partial class App : Application
         BringWindowToFront(fallbackWin);
     }
 
-    private MainWindow CreateSecondaryWindow()
+    private MainWindow CreateSecondaryWindow(MainWindow? cascadeAnchor = null)
     {
-        var win = new MainWindow(Library, isPrimaryShell: false);
+        var win = new MainWindow(Library, isPrimaryShell: false, cascadeAnchor: cascadeAnchor);
         win.SettingsTabFactory = page => new SettingsView(win, Library, page, win.CloseSettings);
         win.FilesDroppedHandler = async paths =>
         {
@@ -1007,7 +1008,7 @@ public partial class App : Application
         // 3. Choose target window (single-window TabView by default, or standalone window if configured)
         MainWindow targetWin = (!forceNewWindow && Library.Prefs.OpenBookInTab)
             ? EnsureMainWindow()
-            : CreateSecondaryWindow();
+            : CreateSecondaryWindow(cascadeAnchor: _secondaryWindows.LastOrDefault() ?? _mainWindow);
 
         ITabContent tab = fmt switch
         {
