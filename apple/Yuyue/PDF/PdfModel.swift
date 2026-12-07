@@ -69,6 +69,15 @@ final class PdfModel {
     var night: Bool {
         didSet { UserDefaults.standard.set(night, forKey: "pdf.night.\(bookID)") }
     }
+    /// 自动切白边: trim outer paper margins so content fills the viewport.
+    var cropMargins: Bool {
+        didSet {
+            UserDefaults.standard.set(cropMargins, forKey: "pdf.crop.\(bookID)")
+            applyCropPreference()
+        }
+    }
+    /// Incremented whenever pages' crop boxes change so the PDF view refreshes layout and scale.
+    private(set) var cropRevision = 0
     var failure: String?
     let openBlocked: BlockedBook?
     var query = ""
@@ -105,6 +114,11 @@ final class PdfModel {
     @ObservationIgnored private let url: URL?
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var finding: Task<Void, Never>?
+    @ObservationIgnored private var cropTask: Task<Void, Never>?
+    @ObservationIgnored private var pageVerifyTask: Task<Void, Never>?
+    @ObservationIgnored private var originalCropBoxes: [Int: CGRect] = [:]
+    @ObservationIgnored private var cropPlan: PdfCropPlan?
+    @ObservationIgnored private var verifiedCropPages: Set<Int> = []
     @ObservationIgnored private var since = Date()
     @ObservationIgnored private var lastTurn = Date()
     @ObservationIgnored private var abandoned = false
@@ -135,6 +149,7 @@ final class PdfModel {
         let d = UserDefaults.standard
         layout = d.string(forKey: "pdf.layout.\(bookID)").flatMap(Layout.init) ?? .scroll
         night = d.bool(forKey: "pdf.night.\(bookID)")
+        cropMargins = d.bool(forKey: "pdf.crop.\(bookID)")
         lastStyle = d.string(forKey: "reader.markStyle").flatMap(MarkStyle.init(css:)) ?? .yellow
         language = summary?.language ?? ""
         if url == nil {
@@ -191,6 +206,7 @@ final class PdfModel {
         terminationObserver = NotificationCenter.default.addObserver(forName: willTerminate, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.flushOnTerminate() }
         }
+        if cropMargins, opened { applyCropPreference() }
     }
 
     /// A PDF already opened while checking, handed to the window so it is not read twice.
@@ -256,6 +272,106 @@ final class PdfModel {
         lastTurn = Date()
         page = p
         save()
+        if cropMargins { verifyCrop(around: p) }
+    }
+
+    // MARK: 自动切白边
+
+    private func captureOriginalCropBoxes() {
+        guard originalCropBoxes.isEmpty, let document else { return }
+        for i in 0..<document.pageCount {
+            if let page = document.page(at: i) {
+                originalCropBoxes[i] = page.bounds(for: .cropBox)
+            }
+        }
+    }
+
+    private func applyCropPreference() {
+        cropTask?.cancel()
+        cropTask = nil
+        pageVerifyTask?.cancel()
+        pageVerifyTask = nil
+        guard let document, opened else { return }
+        if !cropMargins {
+            guard !originalCropBoxes.isEmpty else { return }
+            var changed = false
+            for (index, box) in originalCropBoxes {
+                guard let page = document.page(at: index) else { continue }
+                if page.bounds(for: .cropBox) != box {
+                    page.setBounds(box, for: .cropBox)
+                    changed = true
+                }
+            }
+            if changed { cropRevision += 1 }
+            return
+        }
+        captureOriginalCropBoxes()
+        if let plan = cropPlan {
+            applyCropPlan(plan)
+            return
+        }
+        guard let url else { return }
+        let focus = page
+        cropTask = Task { [weak self] in
+            let plan = await PdfCrop.analyze(url: url, focusPage: focus)
+            guard !Task.isCancelled, let self, self.cropMargins else { return }
+            self.cropPlan = plan
+            self.verifiedCropPages = Set(plan.perPage.keys)
+            self.applyCropPlan(plan)
+        }
+    }
+
+    private func applyCropPlan(_ plan: PdfCropPlan) {
+        guard let document else { return }
+        captureOriginalCropBoxes()
+        var changed = false
+        for i in 0..<document.pageCount {
+            guard let page = document.page(at: i), let orig = originalCropBoxes[i] else { continue }
+            let target = plan.rect(for: i).pdfCropBox(in: orig)
+            if page.bounds(for: .cropBox) != target {
+                page.setBounds(target, for: .cropBox)
+                changed = true
+            }
+        }
+        if changed { cropRevision += 1 }
+    }
+
+    /// Lazily verifies un-sampled pages as the reader navigates so a wide diagram or full-bleed
+    /// plate never gets clipped by the sampled parity crop box.
+    private func verifyCrop(around pageIndex: Int) {
+        guard cropMargins, let url, let plan = cropPlan else { return }
+        let candidates = [pageIndex, pageIndex + 1, pageIndex - 1].filter {
+            $0 >= 0 && $0 < pageCount && !verifiedCropPages.contains($0)
+        }
+        guard !candidates.isEmpty else { return }
+        pageVerifyTask?.cancel()
+        pageVerifyTask = Task { [weak self] in
+            var updates: [(Int, PdfCropRect)] = []
+            for idx in candidates {
+                if Task.isCancelled { return }
+                let detected = await PdfCrop.detectSinglePage(url: url, pageIndex: idx)
+                let ref = plan.rect(for: idx)
+                let resolved: PdfCropRect
+                if let own = detected {
+                    resolved = own.isFull ? .full : own.union(ref).clampedMinimum()
+                } else {
+                    resolved = ref
+                }
+                updates.append((idx, resolved))
+            }
+            guard !Task.isCancelled, let self, self.cropMargins, let document = self.document else { return }
+            var changed = false
+            for (idx, rect) in updates {
+                self.verifiedCropPages.insert(idx)
+                guard let page = document.page(at: idx), let orig = self.originalCropBoxes[idx] else { continue }
+                let box = rect.pdfCropBox(in: orig)
+                if page.bounds(for: .cropBox) != box {
+                    page.setBounds(box, for: .cropBox)
+                    changed = true
+                }
+            }
+            if changed { self.cropRevision += 1 }
+        }
     }
 
     // MARK: 书内搜索
@@ -361,6 +477,10 @@ final class PdfModel {
         player?.close()
         listened(playing: false)
         finding?.cancel()
+        cropTask?.cancel()
+        cropTask = nil
+        pageVerifyTask?.cancel()
+        pageVerifyTask = nil
         terminationObserver.map(NotificationCenter.default.removeObserver)
         terminationObserver = nil
         if let documentKey { MarkedPage.clearNight(for: documentKey) }
@@ -380,6 +500,10 @@ final class PdfModel {
         saving = nil
         jumps?.cancel()
         finding?.cancel()
+        cropTask?.cancel()
+        cropTask = nil
+        pageVerifyTask?.cancel()
+        pageVerifyTask = nil
         player?.close()
         listened(playing: false)
         terminationObserver.map(NotificationCenter.default.removeObserver)

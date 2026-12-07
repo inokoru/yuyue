@@ -11,6 +11,7 @@ struct PhonePdfView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var chrome = true
     @State private var tocShown = false
+    @State private var searchShown = false
     @State private var selection: PDFSelection?
     @State private var tappedMark: Mark?
     @State private var clear = 0
@@ -67,6 +68,11 @@ struct PhonePdfView: View {
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
+            .sheet(isPresented: $searchShown) {
+                PhonePdfSearch(model: model) { searchShown = false }
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
             .bookFailure($model.failure, opened: model.opened)
     }
 
@@ -79,6 +85,8 @@ struct PhonePdfView: View {
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity)
+                Button("书内搜索", systemImage: "magnifyingglass") { searchShown = true }
+                    .frame(width: 44, height: 44)
                 Button("目录", systemImage: "list.bullet") { tocShown = true }
                     .frame(width: 44, height: 44)
             }
@@ -120,6 +128,7 @@ struct PhonePdfView: View {
                             Label(l.name, systemImage: l.symbol).tag(l)
                         }
                     }
+                    Toggle("自动切白边", systemImage: "crop", isOn: $model.cropMargins)
                     Toggle("夜间", systemImage: "moon", isOn: $model.night)
                 } label: {
                     Image(systemName: "textformat.size").frame(width: 44, height: 44)
@@ -186,6 +195,7 @@ private struct PdfPhonePages: UIViewRepresentable {
         var placed = false
         var layout: PdfModel.Layout?
         var night: Bool?
+        var cropRevision = 0
         var clear = 0
         var reading: PdfModel.Reading?
         var model: PdfModel?
@@ -302,25 +312,48 @@ private struct PdfPhonePages: UIViewRepresentable {
                 view.go(to: page)
             }
         }
+        if c.cropRevision != model.cropRevision {
+            c.cropRevision = model.cropRevision
+            let curPage = view.currentPage ?? model.document?.page(at: model.page)
+            if model.layout == .single, let doc = view.document {
+                view.document = nil
+                view.document = doc
+            } else {
+                view.layoutDocumentView()
+            }
+            view.autoScales = true
+            if let curPage { view.go(to: curPage) }
+        }
         if !c.placed, let page = model.document?.page(at: model.page) {
             c.placed = true
             Task { view.go(to: page) }
         }
         if let target = model.target, let page = model.document?.page(at: target.page) {
+            let range = target.range
             let model = model
             Task {
                 model.target = nil
-                view.go(to: page)
+                if let range, range.length > 0, let selection = page.selection(for: range) {
+                    selection.color = UIColor.systemYellow.withAlphaComponent(0.45)
+                    view.highlightedSelections = [selection]
+                    view.go(to: selection)
+                } else {
+                    if model.reading == nil { view.highlightedSelections = nil }
+                    view.go(to: page)
+                }
             }
         }
     }
 }
-/// 目录 for a PDF, as the book's: the title and where you are on top, then the outline in one
-/// white card with the page each starts on; the one you're in is in the accent, the ones before faded.
+/// 目录 & 笔记 for a PDF on iOS: title and page position on top, segmented switch between outline
+/// and reading-order highlights/thoughts.
 private struct PhonePdfToc: View {
     let model: PdfModel
     let close: () -> Void
     private let tint = YYTint.standard
+    @State private var tab: Tab = .toc
+
+    private enum Tab { case toc, notes }
 
     var body: some View {
         let current = model.chapter?.id
@@ -343,35 +376,114 @@ private struct PhonePdfToc: View {
                 .accessibilityLabel("关闭")
             }
             .padding(.horizontal, YYUI.s(16))
-            if model.chapters.isEmpty {
-                VStack(spacing: YYUI.s(5)) {
-                    Text("这个 PDF 没有目录").font(YYUI.font(12.5, .semibold)).foregroundStyle(YYColor.t2)
-                    Text("用底下的滑杆翻到想看的页").font(YYUI.font(10.5)).foregroundStyle(YYColor.t3)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(model.chapters) { c in
-                                if c.id != model.chapters.first?.id { Rectangle().fill(YYColor.line).frame(height: 0.5) }
-                                row(c, now: c.id == current, done: (current ?? -1) > c.id).id(c.id)
-                            }
-                        }
-                        .padding(.horizontal, YYUI.s(12))
-                        .background(YYColor.card, in: .rect(cornerRadius: YYUI.s(14)))
-                        .overlay(RoundedRectangle(cornerRadius: YYUI.s(14)).strokeBorder(YYColor.line, lineWidth: 0.5))
-                        .padding(.horizontal, YYUI.s(16))
-                        .padding(.bottom, YYUI.s(20))
+
+            Picker("", selection: $tab) {
+                Text("目录").tag(Tab.toc)
+                Text("笔记").tag(Tab.notes)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, YYUI.s(16))
+
+            if tab == .toc {
+                if model.chapters.isEmpty {
+                    VStack(spacing: YYUI.s(5)) {
+                        Text("这个 PDF 没有目录").font(YYUI.font(12.5, .semibold)).foregroundStyle(YYColor.t2)
+                        Text("可以用书内搜索找内容").font(YYUI.font(10.5)).foregroundStyle(YYColor.t3)
                     }
-                    .scrollIndicators(.never)
-                    .onAppear { if let current { proxy.scrollTo(current, anchor: .center) } }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(spacing: 0) {
+                                ForEach(model.chapters) { c in
+                                    if c.id != model.chapters.first?.id { Rectangle().fill(YYColor.line).frame(height: 0.5) }
+                                    row(c, now: c.id == current, done: (current ?? -1) > c.id).id(c.id)
+                                }
+                            }
+                            .padding(.horizontal, YYUI.s(12))
+                            .background(YYColor.card, in: .rect(cornerRadius: YYUI.s(14)))
+                            .overlay(RoundedRectangle(cornerRadius: YYUI.s(14)).strokeBorder(YYColor.line, lineWidth: 0.5))
+                            .padding(.horizontal, YYUI.s(16))
+                            .padding(.bottom, YYUI.s(20))
+                        }
+                        .scrollIndicators(.never)
+                        .onAppear { if let current { proxy.scrollTo(current, anchor: .center) } }
+                    }
                 }
+            } else {
+                notesBody
             }
         }
         .padding(.top, YYUI.sheetGrabberTop)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(YYColor.bg)
+    }
+
+    @ViewBuilder
+    private var notesBody: some View {
+        if model.marks.isEmpty {
+            VStack(spacing: YYUI.s(5)) {
+                Text("还没有划线").font(YYUI.font(12.5, .semibold)).foregroundStyle(YYColor.t2)
+                Text("选中文字即可划线或写想法").font(YYUI.font(10.5)).foregroundStyle(YYColor.t3)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                LazyVStack(spacing: YYUI.s(10)) {
+                    ForEach(model.marks, id: \.id) { mark in
+                        noteCard(mark)
+                    }
+                }
+                .padding(.horizontal, YYUI.s(16))
+                .padding(.bottom, YYUI.s(20))
+            }
+            .scrollIndicators(.never)
+        }
+    }
+
+    private func noteCard(_ mark: Mark) -> some View {
+        let p = Int(mark.start.sentence)
+        let here = p == model.page
+        return Button {
+            model.go(to: mark)
+            close()
+        } label: {
+            VStack(alignment: .leading, spacing: YYUI.s(7)) {
+                HStack {
+                    Text(here ? String(localized: "第 \(model.label(of: p)) 页 · 这一页") : String(localized: "第 \(model.label(of: p)) 页"))
+                        .font(YYUI.font(10.5, here ? .semibold : .regular)).monospacedDigit()
+                        .foregroundStyle(here ? tint.accent : YYColor.t3)
+                    Spacer(minLength: 0)
+                }
+                MarkText(mark: mark)
+                    .font(YYUI.serif(13))
+                    .foregroundStyle(YYColor.t1)
+                    .lineSpacing(4)
+                    .multilineTextAlignment(.leading)
+                if let note = mark.note, !note.isEmpty {
+                    Text(note)
+                        .font(.custom("Kaiti SC", size: 12.5).italic())
+                        .foregroundStyle(tint.accent)
+                        .padding(.leading, 10)
+                        .overlay(alignment: .leading) { Rectangle().fill(tint.accent).frame(width: 1.5) }
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            .padding(YYUI.s(12))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(YYColor.card, in: .rect(cornerRadius: YYUI.s(12)))
+            .overlay(RoundedRectangle(cornerRadius: YYUI.s(12)).strokeBorder(YYColor.line, lineWidth: 0.5))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(mark.note == nil ? String(localized: "写想法") : String(localized: "改想法")) {
+                close()
+                model.writing = mark
+            }
+            Button("删除划线", role: .destructive) { model.deleteMark(mark) }
+        }
     }
 
     private func row(_ c: PdfModel.Chapter, now: Bool, done: Bool) -> some View {
@@ -395,6 +507,100 @@ private struct PhonePdfToc: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// 书内搜索 for a PDF on iOS: debounced background search across pages with snippet previews
+/// and highlighted jump-to-match.
+private struct PhonePdfSearch: View {
+    @Bindable var model: PdfModel
+    let close: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: YYUI.s(10)) {
+            HStack(spacing: YYUI.s(8)) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").font(YYUI.font(12)).foregroundStyle(YYColor.t3)
+                    TextField("在这个 PDF 里找", text: $model.query)
+                        .font(YYUI.font(13.5))
+                        .submitLabel(.search)
+                        .focused($focused)
+                        .onSubmit { model.search() }
+                    if !model.query.isEmpty {
+                        Button { model.query = ""; model.search() } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(YYColor.t3)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("清空"))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 38)
+                .background(YYColor.inset, in: .rect(cornerRadius: 11))
+
+                Button(action: close) {
+                    Image(systemName: "xmark").font(YYUI.font(10, .semibold)).foregroundStyle(YYColor.t1)
+                        .frame(width: YYUI.s(28), height: YYUI.s(28))
+                        .background(YYColor.inset, in: .circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭")
+            }
+            .padding(.horizontal, YYUI.s(16))
+            .task(id: model.query) {
+                if model.query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    model.search()
+                    return
+                }
+                do {
+                    try await Task.sleep(for: .milliseconds(280))
+                    model.search()
+                } catch {}
+            }
+
+            if model.searching {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 36)
+            } else if !model.query.trimmingCharacters(in: .whitespaces).isEmpty {
+                Text(model.hits.isEmpty ? String(localized: "没找到") : model.hits.count >= 300 ? String(localized: "300 多处") : String(localized: "\(model.hits.count) 处"))
+                    .font(YYUI.font(11)).monospacedDigit().foregroundStyle(YYColor.t3)
+                    .padding(.horizontal, YYUI.s(18))
+                ScrollView {
+                    LazyVStack(spacing: YYUI.s(8)) {
+                        ForEach(model.hits) { hit in
+                            Button {
+                                model.go(to: hit.page, range: hit.range)
+                                close()
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("第 \(model.label(of: hit.page)) 页")
+                                        .font(YYUI.font(10.5)).monospacedDigit().foregroundStyle(YYColor.t3)
+                                    (Text(hit.before) + Text(hit.match).foregroundStyle(YYColor.t1).bold() + Text(hit.after))
+                                        .font(YYUI.font(13)).foregroundStyle(YYColor.t2).lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, YYUI.s(12)).padding(.vertical, YYUI.s(10))
+                                .background(YYColor.card, in: .rect(cornerRadius: YYUI.s(10)))
+                                .overlay(RoundedRectangle(cornerRadius: YYUI.s(10)).strokeBorder(YYColor.line, lineWidth: 0.5))
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, YYUI.s(16))
+                    .padding(.bottom, YYUI.s(20))
+                }
+                .scrollIndicators(.never)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, YYUI.sheetGrabberTop)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(YYColor.bg)
+        .onAppear { focused = true }
     }
 }
 #endif

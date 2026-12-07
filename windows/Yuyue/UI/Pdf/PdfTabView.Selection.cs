@@ -130,6 +130,18 @@ public sealed partial class PdfTabView
         bool dark = IsEffectiveDark;
         var palette = ThemeHelper.Palette(dark);
         var tint = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        var crop = GetActiveCropRect(pageIndex);
+
+        static List<PdfLineRect> MapRects(List<PdfLineRect> raw, PdfCropRect c)
+        {
+            if (c.IsFull) return raw;
+            var mapped = new List<PdfLineRect>(raw.Count);
+            foreach (var r in raw)
+            {
+                if (c.MapLineRectToView(r) is { } mr) mapped.Add(mr);
+            }
+            return mapped;
+        }
 
         // 1. Saved marks
         if (hasSavedMarks)
@@ -142,7 +154,7 @@ public sealed partial class PdfTabView
 
                 var (c0, c1) = ResolveMarkCharRangeOnPage(layout, mk, pageIndex);
                 if (c1 <= c0) continue;
-                var rects = PdfInfoReader.MergeLineRects(layout, c0, c1);
+                var rects = MapRects(PdfInfoReader.MergeLineRects(layout, c0, c1), crop);
                 DrawMarkRects(canvas, rects, w, h, mk.Style, palette);
             }
         }
@@ -166,7 +178,7 @@ public sealed partial class PdfTabView
             if (spanStart >= 0 && spanEnd > spanStart)
             {
                 var hitBrush = ThemeHelper.Brush(Color.FromArgb(128, 255, 196, 36));
-                foreach (var r in PdfInfoReader.MergeLineRects(layout, spanStart, spanEnd))
+                foreach (var r in MapRects(PdfInfoReader.MergeLineRects(layout, spanStart, spanEnd), crop))
                 {
                     var box = new Rectangle
                     {
@@ -212,7 +224,7 @@ public sealed partial class PdfTabView
                 if (rs.ReadHighlight == ReadHighlightStyle.Line)
                 {
                     var lineBrush = ThemeHelper.Brush(hlColor);
-                    foreach (var r in PdfInfoReader.MergeLineRects(layout, s0, spokenEnd))
+                    foreach (var r in MapRects(PdfInfoReader.MergeLineRects(layout, s0, spokenEnd), crop))
                     {
                         var bar = new Rectangle
                         {
@@ -231,7 +243,7 @@ public sealed partial class PdfTabView
                 else
                 {
                     var speechBrush = ThemeHelper.Brush(Color.FromArgb(_nightMode ? (byte)72 : (byte)54, hlColor.R, hlColor.G, hlColor.B));
-                    foreach (var r in PdfInfoReader.MergeLineRects(layout, s0, spokenEnd))
+                    foreach (var r in MapRects(PdfInfoReader.MergeLineRects(layout, s0, spokenEnd), crop))
                     {
                         var box = new Rectangle
                         {
@@ -260,7 +272,7 @@ public sealed partial class PdfTabView
             if (r1 > r0)
             {
                 var selBrush = ThemeHelper.Brush(Color.FromArgb(_nightMode ? (byte)84 : (byte)62, tint.Accent.R, tint.Accent.G, tint.Accent.B));
-                foreach (var r in PdfInfoReader.MergeLineRects(layout, r0, r1))
+                foreach (var r in MapRects(PdfInfoReader.MergeLineRects(layout, r0, r1), crop))
                 {
                     var box = new Rectangle
                     {
@@ -418,8 +430,7 @@ public sealed partial class PdfTabView
                 return;
             }
 
-            double nx = Math.Clamp(pt.Position.X / w, 0, 1);
-            double ny = Math.Clamp(pt.Position.Y / h, 0, 1);
+            var (nx, ny) = GetActiveCropRect(pageIdx).MapViewToPage(pt.Position.X / w, pt.Position.Y / h);
             int glyphIdx = PdfInfoReader.HitTestGlyph(layout, nx, ny);
             if (glyphIdx < 0)
             {
@@ -471,7 +482,8 @@ public sealed partial class PdfTabView
             if (w <= 1 || h <= 1) return;
 
             var pt = e.GetCurrentPoint(overlay).Position;
-            int curGlyph = PdfInfoReader.HitTestGlyph(layout, Math.Clamp(pt.X / w, 0, 1), Math.Clamp(pt.Y / h, 0, 1));
+            var (nx, ny) = GetActiveCropRect(pageIdx).MapViewToPage(pt.X / w, pt.Y / h);
+            int curGlyph = PdfInfoReader.HitTestGlyph(layout, nx, ny);
             if (curGlyph < 0 || _selAnchorGlyph < 0) return;
 
             int g0 = Math.Min(_selAnchorGlyph, curGlyph);
@@ -502,7 +514,8 @@ public sealed partial class PdfTabView
 
             if (_selEnd - _selStart <= 1)
             {
-                var hitMark = FindMarkAtPoint(pageIdx, layout, pt.X / Math.Max(1, w), pt.Y / Math.Max(1, h));
+                var (px, py) = GetActiveCropRect(pageIdx).MapViewToPage(pt.X / Math.Max(1, w), pt.Y / Math.Max(1, h));
+                var hitMark = FindMarkAtPoint(pageIdx, layout, px, py);
                 if (hitMark is not null)
                 {
                     _editingMark = hitMark;
@@ -606,7 +619,11 @@ public sealed partial class PdfTabView
     private void ShowPdfSelectionCard(Canvas overlay, int pageIndex, PdfPageLayout layout)
     {
         int r0 = (_selEndPage > _selPage && pageIndex == _selEndPage) ? 0 : _selStart;
-        var rects = PdfInfoReader.MergeLineRects(layout, r0, _selEnd);
+        var crop = GetActiveCropRect(pageIndex);
+        var rawRects = PdfInfoReader.MergeLineRects(layout, r0, _selEnd);
+        var rects = crop.IsFull
+            ? rawRects
+            : rawRects.Select(r => crop.MapLineRectToView(r)).OfType<PdfLineRect>().ToList();
         if (rects.Count == 0) { HidePdfSelectionCard(); return; }
 
         bool dark = IsEffectiveDark;

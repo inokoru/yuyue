@@ -295,6 +295,7 @@ private struct ShowCard: View {
                 }
             }
             SettingsCard {
+                SettingsRow(String(localized: "自动切白边"), detail: String(localized: "裁去页边空白，放大正文")) { SettingsSwitch(isOn: $model.cropMargins) }
                 SettingsRow(String(localized: "夜间"), detail: String(localized: "白纸变黑，字变浅")) { SettingsSwitch(isOn: $model.night) }
             }
         }
@@ -529,6 +530,7 @@ private struct PdfPages: NSViewRepresentable {
         var placed = false
         var layout: PdfModel.Layout?
         var night: Bool?
+        var cropRevision = 0
         var reading: PdfModel.Reading?
         var observer: NSObjectProtocol?
         #if DEBUG
@@ -613,6 +615,13 @@ private struct PdfPages: NSViewRepresentable {
             view.backgroundColor = model.night ? NSColor(white: 0.989, alpha: 1) : NSColor(PdfDesk.color)
             view.layerUsesCoreImageFilters = model.night
             view.contentFilters = model.night ? Self.nightFilters : []
+        }
+        if c.cropRevision != model.cropRevision {
+            c.cropRevision = model.cropRevision
+            let curPage = view.currentPage ?? model.document?.page(at: model.page)
+            view.layoutDocumentView()
+            view.fitted = true
+            if let curPage { view.go(to: curPage) }
         }
         if !c.placed, let page = model.document?.page(at: model.page) {
             c.placed = true

@@ -1,11 +1,12 @@
 package app.yuyue.pdf
 
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
+import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
@@ -22,7 +23,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -71,9 +72,13 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,27 +86,39 @@ import app.yuyue.design.Icons
 import app.yuyue.design.Prefs
 import app.yuyue.design.YY
 import app.yuyue.library.Library
+import app.yuyue.reader.ThoughtDialog
 import app.yuyue.reader.VolumeKeys
+import app.yuyue.shelf.UndoToast
 import app.yuyue.speech.Player
 import app.yuyue.t
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import uniffi.yuyue_core.Mark
+import uniffi.yuyue_core.MarkStyle
+import uniffi.yuyue_core.PageSentence
 import uniffi.yuyue_core.Position
+import uniffi.yuyue_core.TextPoint
 import uniffi.yuyue_core.pageSentences
 import java.io.File
 import java.time.LocalDate
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** A PDF open for reading, as on Apple: shown as it is printed; where the reader
- *  is, is a page (section 0, the page standing where a book has its sentence). Its words, where
- *  the system can read them (Android 15 on), are cut into sentences by the core and read aloud
- *  page by page. */
+/**
+ * A PDF open for reading on Android, aligned with Apple & Windows:
+ * - Renders pages with system [PdfRenderer] (supporting optional automatic white-margin crop)
+ * - Extracts bookmarks/outline, full-text search, text selection & persistent 6-style marks + thoughts
+ *   via [PdfDocumentIndex] across all Android versions (API 26+)
+ * - Reads pages aloud sentence-by-sentence via core's [pageSentences]
+ */
 class PdfModel(private val library: Library, val bookID: String, private val context: Context) {
     enum class Layout(val key: String) {
         Scroll("scroll"), Single("single");
@@ -113,25 +130,83 @@ class PdfModel(private val library: Library, val bookID: String, private val con
     val title: String = detail?.summary?.title ?: ""
     private var fd: ParcelFileDescriptor? = null
     private var renderer: PdfRenderer? = null
+    private var pdfFile: File? = null
+    private var pdfUri: Uri? = null
     private val lock = Mutex()
+    @Volatile private var docIndex: PdfDocumentIndex? = null
+    private val docIndexDeferred = CompletableDeferred<PdfDocumentIndex?>()
+
     var pageCount = 0
         private set
-    /** Each page's width over height. */
+
+    /** Each page's raw width over height. */
     private var aspects = DoubleArray(0)
+
     var page by mutableIntStateOf(0)
         private set
     var layout by mutableStateOf(Layout.entries.firstOrNull { it.key == Prefs.string("pdf.layout.$bookID") } ?: Layout.Scroll)
         private set
     var night by mutableStateOf(Prefs.bool("pdf.night.$bookID", false))
         private set
+    var cropMargins by mutableStateOf(Prefs.bool("pdf.crop.$bookID", false))
+        private set
+    var cropRevision by mutableIntStateOf(0)
+        private set
+    var layoutVersion by mutableIntStateOf(0)
+        private set
+
     var failure by mutableStateOf<String?>(null)
-    /** Pages turned to in view by the voice or the slider; the view moves there. */
+
+    /** Pages turned to in view by the voice, slider, TOC, or search; the view moves there. */
     var target by mutableStateOf<Int?>(null)
-    private val sentenceCache = mutableMapOf<Int, List<String>>()
+
+    /** Document bookmarks/outline extracted asynchronously. */
+    var chapters by mutableStateOf<List<PdfChapter>>(emptyList())
+        private set
+    val currentChapter: PdfChapter?
+        get() = chapters.lastOrNull { it.page <= page }
+
+    /** Persistent highlights & thoughts on this PDF. */
+    var marks by mutableStateOf<List<Mark>>(emptyList())
+        private set
+    var lastStyle: MarkStyle = Prefs.string(STYLE_KEY).let { saved ->
+        MarkStyle.entries.firstOrNull { it.name == saved } ?: MarkStyle.YELLOW
+    }
+        private set
+
+    /** Active selection / highlight editing state. */
+    var selection by mutableStateOf<PdfSelection?>(null)
+        private set
+    var editingMark by mutableStateOf<Mark?>(null)
+        private set
+    var writingMark by mutableStateOf<Mark?>(null)
+    var isDraggingHandle by mutableStateOf(false)
+
+    /** In-PDF search state. */
+    var searchQuery by mutableStateOf("")
+        private set
+    var searchHits by mutableStateOf<List<PdfSearchHit>>(emptyList())
+        private set
+    var searching by mutableStateOf(false)
+        private set
+    var activeSearchHit by mutableStateOf<PdfSearchHit?>(null)
+        private set
+
+    /** Undo / info toast banner at top of PDF view. */
+    var toast by mutableStateOf<Library.Toast?>(null)
+        private set
+
+    private var cropPlan: PdfCropPlan? = null
+    private var cropJob: Job? = null
+    private var indexJob: Job? = null
+    private var searchJob: Job? = null
+    private var toastJob: Job? = null
+    private val sentenceCache = mutableMapOf<Int, List<PageSentence>>()
     private var saving: Job? = null
     private var dirty = false
     private var since = System.currentTimeMillis()
     private var lastTurn = System.currentTimeMillis()
+
     /** 进度冲突: another device holds a newer page in this PDF (跳过去 / 留在这里). */
     var elsewhere by mutableStateOf<uniffi.yuyue_core.Progress?>(null)
         private set
@@ -142,6 +217,7 @@ class PdfModel(private val library: Library, val bookID: String, private val con
             if (rev != seenSyncRevision) {
                 seenSyncRevision = rev
                 checkElsewhere()
+                reloadMarks()
             }
         }
     }
@@ -160,16 +236,20 @@ class PdfModel(private val library: Library, val bookID: String, private val con
         private set
 
     private var guessed: String? = null
-    /** The page text the system can give: from Android 15. */
-    val canListen = Build.VERSION.SDK_INT >= 35
-    val player: Player? = detail?.takeIf { canListen }?.let {
-        Player(context, core, it, Player.Script(
-            sentences = { p -> sentences(p) },
-            next = { p -> if (p + 1 < pageCount) p + 1 else null },
-            previous = { p -> if (p > 0) p - 1 else null },
-            language = { p -> language(p) },
-            title = { p -> t("第 %lld 页", p + 1) },
-        ))
+    val canListen = true
+    val player: Player? = detail?.let {
+        Player(
+            context,
+            core,
+            it,
+            Player.Script(
+                sentences = { p -> pageSentenceSpans(p).map { s -> s.text } },
+                next = { p -> if (p + 1 < pageCount) p + 1 else null },
+                previous = { p -> if (p > 0) p - 1 else null },
+                language = { p -> language(p) },
+                title = { p -> chapters.lastOrNull { c -> c.page <= p }?.title ?: t("第 %lld 页", p + 1) },
+            ),
+        )
     }
 
     init {
@@ -179,11 +259,14 @@ class PdfModel(private val library: Library, val bookID: String, private val con
             ext != null -> library.prepareExternalBook(bookID)
             else -> runCatching { core.originalFile(bookID) }.getOrNull()?.let(::File)
         }
+        pdfFile = file
+        pdfUri = if (ext != null && ext.entry == null) Uri.parse(ext.uri) else null
+
         var safPermissionDenied = false
         try {
             fd = if (ext != null && ext.entry == null) {
                 try {
-                    context.contentResolver.openFileDescriptor(android.net.Uri.parse(ext.uri), "r")
+                    context.contentResolver.openFileDescriptor(Uri.parse(ext.uri), "r")
                         ?: throw java.io.FileNotFoundException(ext.uri)
                 } catch (e: SecurityException) {
                     safPermissionDenied = true
@@ -199,7 +282,9 @@ class PdfModel(private val library: Library, val bookID: String, private val con
             }
             renderer = PdfRenderer(fd!!).also { r ->
                 pageCount = r.pageCount
-                aspects = DoubleArray(r.pageCount) { i -> r.openPage(i).use { p -> p.width.toDouble() / maxOf(1, p.height) } }
+                aspects = DoubleArray(r.pageCount) { i ->
+                    r.openPage(i).use { p -> p.width.toDouble() / maxOf(1, p.height) }
+                }
             }
         } catch (e: Exception) {
             runCatching { fd?.close() }
@@ -212,14 +297,44 @@ class PdfModel(private val library: Library, val bookID: String, private val con
                 else -> t("无法读取此 PDF，文件可能已损坏")
             }
         }
+
         val intent = library.takeIntent(bookID)
-        var position = runCatching { core.progress(bookID) }.getOrNull()?.position ?: runCatching { core.latestProgress(bookID) }.getOrNull()?.position
+        var position = runCatching { core.progress(bookID) }.getOrNull()?.position
+            ?: runCatching { core.latestProgress(bookID) }.getOrNull()?.position
         (intent as? Library.OpenIntent.At)?.let { position = it.position }
         page = (position?.sentence?.toInt() ?: 0).coerceIn(0, maxOf(0, pageCount - 1))
+        marks = runCatching { core.marks(bookID) }.getOrDefault(emptyList())
         if (intent == null && pageCount > 0) checkElsewhere()
+
+        // Load PDFBox index asynchronously (outline, text, glyph boxes) without blocking opening.
+        if (failure == null && pageCount > 0) {
+            indexJob = library.scope.launch(Dispatchers.IO) {
+                val opened = PdfDocumentIndex.open(context, pdfFile, pdfUri)
+                docIndex = opened
+                docIndexDeferred.complete(opened)
+                if (opened != null) {
+                    val outline = opened.extractOutline()
+                    withContext(Dispatchers.Main) {
+                        chapters = outline
+                        layoutVersion++
+                    }
+                }
+            }
+            if (cropMargins) {
+                startCropAnalysis()
+            }
+        } else {
+            docIndexDeferred.complete(null)
+        }
+
         player?.onSentence = { spot, durMs, elapsedMs, playing ->
-            if (spot.section != page) { page = spot.section; target = spot.section; dirty = true; save() }
-            val lineText = sentences(spot.section).getOrNull(spot.sentence).orEmpty().trim()
+            if (spot.section != page) {
+                page = spot.section
+                target = spot.section
+                dirty = true
+                save()
+            }
+            val lineText = pageSentenceSpans(spot.section).getOrNull(spot.sentence)?.text.orEmpty().trim()
             readingLine = if (lineText.isEmpty()) null else ReadingLine(
                 page = spot.section,
                 sentence = spot.sentence,
@@ -234,6 +349,7 @@ class PdfModel(private val library: Library, val bookID: String, private val con
             readingLine = null
             if (library.listening == bookID) library.listening = null
         }
+
         if (failure == null && pageCount > 0) {
             val paperThemeRaw = when {
                 app.yuyue.reader.EInk.on -> "eink"
@@ -243,49 +359,386 @@ class PdfModel(private val library: Library, val bookID: String, private val con
             app.yuyue.analytics.AirTraffic.trackReadingOpened("pdf", paperThemeRaw)
         }
     }
-    private val initCompleted = true
 
-    fun aspect(i: Int): Double = aspects.getOrElse(i) { 0.7 }
+    fun activeCropRect(i: Int): PdfCropRect =
+        if (cropMargins) cropPlan?.rectFor(i) ?: PdfCropRect.Full else PdfCropRect.Full
 
-    fun changeLayout(l: Layout) { layout = l; Prefs.set("pdf.layout.$bookID", l.key) }
-    fun changeNight(on: Boolean) { night = on; Prefs.set("pdf.night.$bookID", on) }
+    /** Displayed width/height aspect ratio of page [i] accounting for active margin cropping. */
+    fun aspect(i: Int): Double {
+        val raw = aspects.getOrElse(i) { 0.7 }
+        val c = activeCropRect(i)
+        if (c.isFull) return raw
+        return (raw * (c.w.toDouble() / max(0.01, c.h.toDouble()))).coerceIn(0.25, 4.0)
+    }
 
-    /** A page drawn `width` pixels wide, on white. */
-    suspend fun render(i: Int, width: Int): Bitmap? = withContext(Dispatchers.IO) {
-        val key = "$bookID#$i#$width"
-        cache.get(key)?.let { return@withContext it }
-        lock.withLock {
-            val r = renderer ?: return@withContext null
-            r.openPage(i).use { p ->
-                val h = (width / aspect(i)).roundToInt().coerceIn(1, 8000)
-                val b = Bitmap.createBitmap(width, h, Bitmap.Config.ARGB_8888)
-                b.eraseColor(android.graphics.Color.WHITE)
-                p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                cache.put(key, b)
-                b
+    fun changeLayout(l: Layout) {
+        layout = l
+        Prefs.set("pdf.layout.$bookID", l.key)
+    }
+
+    fun changeNight(on: Boolean) {
+        night = on
+        Prefs.set("pdf.night.$bookID", on)
+    }
+
+    fun changeCropMargins(on: Boolean) {
+        if (cropMargins == on) return
+        cropMargins = on
+        Prefs.set("pdf.crop.$bookID", on)
+        if (!on) {
+            cropJob?.cancel()
+            cropRevision++
+            return
+        }
+        if (cropPlan != null) {
+            cropRevision++
+        } else {
+            startCropAnalysis()
+        }
+    }
+
+    private fun startCropAnalysis() {
+        cropJob?.cancel()
+        val focus = page
+        cropJob = library.scope.launch(Dispatchers.IO) {
+            val indices = PdfCropDetector.sampleIndices(pageCount, focusPage = focus, limit = 12)
+            val sampled = LinkedHashMap<Int, PdfCropRect?>(indices.size)
+            for (idx in indices) {
+                if (!isActive) return@launch
+                sampled[idx] = detectPageCrop(idx)
+            }
+            val plan = PdfCropDetector.buildPlan(pageCount, sampled)
+            withContext(Dispatchers.Main) {
+                cropPlan = plan
+                if (cropMargins) cropRevision++
             }
         }
     }
 
-    private fun sentences(p: Int): List<String> = sentenceCache.getOrPut(p) {
-        if (Build.VERSION.SDK_INT < 35) return@getOrPut emptyList()
-        val text = kotlinx.coroutines.runBlocking {
-            lock.withLock { renderer?.openPage(p)?.use { page -> page.textContents.joinToString("\n") { it.text } } ?: "" }
+    private suspend fun detectPageCrop(pageIndex: Int): PdfCropRect? = lock.withLock {
+        val r = renderer ?: return@withLock PdfCropRect.Full
+        if (pageIndex !in 0 until r.pageCount) return@withLock PdfCropRect.Full
+        r.openPage(pageIndex).use { p ->
+            if (p.width <= 1 || p.height <= 1) return@withLock PdfCropRect.Full
+            val w = 220
+            val h = (w * p.height.toDouble() / p.width).roundToInt().coerceIn(32, 520)
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            try {
+                bmp.eraseColor(android.graphics.Color.WHITE)
+                p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                val pixels = IntArray(w * h)
+                bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+                PdfCropDetector.detectBoundsArgb(pixels, w, h)
+            } finally {
+                bmp.recycle()
+            }
         }
-        val out = if (text.isBlank()) emptyList() else runCatching { pageSentences(text).map { it.text } }.getOrDefault(emptyList())
-        if (app.yuyue.BuildConfig.DEBUG) android.util.Log.d("yuyue-pdf", "page $p: ${text.length} chars, ${out.size} sentences")
-        out
     }
 
-    /** The book's language, or else the one its words are in: Chinese when they are mostly Han characters. */
+    private suspend fun resolveRenderCrop(i: Int): PdfCropRect {
+        if (!cropMargins) return PdfCropRect.Full
+        val plan = cropPlan ?: return PdfCropRect.Full
+        plan.getVerified(i)?.let { return it }
+        val ref = plan.rectFor(i)
+        val own = detectPageCrop(i)
+        val resolved = when {
+            own == null -> ref
+            own.isFull -> PdfCropRect.Full
+            else -> own.union(ref).clampedMinimum()
+        }
+        plan.setVerified(i, resolved)
+        if (resolved != ref) {
+            withContext(Dispatchers.Main) { if (cropMargins) cropRevision++ }
+        }
+        return resolved
+    }
+
+    /** Renders page [i] at [width] pixels wide (cropped directly into the target bitmap when auto-crop is on). */
+    suspend fun render(i: Int, width: Int): Pair<Bitmap, PdfCropRect>? = withContext(Dispatchers.IO) {
+        val crop = resolveRenderCrop(i)
+        val cropTag = if (crop.isFull) "full" else {
+            "${(crop.x * 1000).roundToInt()}_${(crop.y * 1000).roundToInt()}_${(crop.w * 1000).roundToInt()}_${(crop.h * 1000).roundToInt()}"
+        }
+        val key = "$bookID#$i#$width#$cropTag"
+        cache.get(key)?.let { return@withContext it to crop }
+        lock.withLock {
+            val r = renderer ?: return@withContext null
+            if (i !in 0 until r.pageCount) return@withContext null
+            r.openPage(i).use { p ->
+                val rawAspect = p.width.toDouble() / maxOf(1, p.height)
+                val effAspect = if (crop.isFull) rawAspect else (rawAspect * (crop.w.toDouble() / max(0.01, crop.h.toDouble()))).coerceIn(0.25, 4.0)
+                val h = (width / effAspect).roundToInt().coerceIn(1, 8000)
+                val b = Bitmap.createBitmap(width, h, Bitmap.Config.ARGB_8888)
+                b.eraseColor(android.graphics.Color.WHITE)
+                if (crop.isFull) {
+                    p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                } else {
+                    val cropW = max(1f, p.width * crop.w)
+                    val cropH = max(1f, p.height * crop.h)
+                    val matrix = Matrix().apply {
+                        postTranslate(-p.width * crop.x, -p.height * crop.y)
+                        postScale(width.toFloat() / cropW, h.toFloat() / cropH)
+                    }
+                    p.render(b, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                }
+                cache.put(key, b)
+                b to crop
+            }
+        }
+    }
+
+    /** Loads glyph layout for page [p] on IO; returns null if unavailable or empty. */
+    suspend fun loadPageLayout(p: Int): PdfPageLayout? = withContext(Dispatchers.IO) {
+        docIndexDeferred.await()?.extractPageLayout(p)
+    }
+
+    private fun pageSentenceSpans(p: Int): List<PageSentence> = sentenceCache.getOrPut(p) {
+        val text = kotlinx.coroutines.runBlocking {
+            val fromPdfBox = docIndexDeferred.await()?.extractPageText(p).orEmpty()
+            if (fromPdfBox.isNotBlank()) {
+                fromPdfBox
+            } else if (Build.VERSION.SDK_INT >= 35) {
+                lock.withLock {
+                    renderer?.openPage(p)?.use { pg -> pg.textContents.joinToString("\n") { it.text } } ?: ""
+                }
+            } else {
+                ""
+            }
+        }
+        if (text.isBlank()) emptyList() else runCatching { pageSentences(text) }.getOrDefault(emptyList())
+    }
+
     private fun language(p: Int): String {
         detail?.summary?.language?.takeIf { it.isNotEmpty() && it != "und" }?.let { return it }
         guessed?.let { return it }
-        val sample = (p until minOf(pageCount, p + 3)).flatMap { sentences(it) }.joinToString(" ")
+        val sample = (p until minOf(pageCount, p + 3)).flatMap { pageSentenceSpans(it) }.joinToString(" ") { it.text }
         val han = sample.count { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
         val letters = sample.count { it.isLetter() }
         return (if (letters > 0 && han * 3 >= letters) "zh-Hans" else "en").also { guessed = it }
     }
+
+    // MARK: Search
+
+    fun updateSearchQuery(q: String) {
+        searchQuery = q
+        if (q.isBlank()) {
+            searchJob?.cancel()
+            searchHits = emptyList()
+            searching = false
+            activeSearchHit = null
+        }
+    }
+
+    fun runSearch() {
+        searchJob?.cancel()
+        val q = searchQuery.trim()
+        if (q.isEmpty()) {
+            searchHits = emptyList()
+            searching = false
+            return
+        }
+        searching = true
+        searchJob = library.scope.launch(Dispatchers.IO) {
+            val idx = docIndexDeferred.await()
+            val found = idx?.search(q, limit = 300, isCancelled = { !isActive }) ?: emptyList()
+            if (!isActive) return@launch
+            withContext(Dispatchers.Main) {
+                searchHits = found
+                searching = false
+            }
+        }
+    }
+
+    fun jumpToSearchHit(hit: PdfSearchHit) {
+        activeSearchHit = hit
+        go(hit.page)
+    }
+
+    // MARK: Selection & Marks
+
+    fun clearSelection() {
+        selection = null
+        editingMark = null
+    }
+
+    fun selectAt(pageIndex: Int, normX: Float, normY: Float) {
+        library.scope.launch {
+            val l = loadPageLayout(pageIndex) ?: return@launch
+            if (l.glyphs.isEmpty()) {
+                showToast(Library.Toast(Library.Toast.Icon.Error, t("本页无可提取文字"), t("扫描版 PDF 暂不支持划词")))
+                return@launch
+            }
+            val gIdx = PdfLayoutMath.hitTestGlyph(l, normX, normY)
+            if (gIdx !in l.glyphs.indices) return@launch
+            val (s, e) = PdfLayoutMath.initialSelectionRange(l, gIdx)
+            if (e <= s) return@launch
+            val text = PdfLayoutMath.joinLines(l.text.substring(s, e)).trim()
+            if (text.isEmpty()) return@launch
+            editingMark = null
+            selection = PdfSelection(pageIndex, s, e, text)
+        }
+    }
+
+    fun updateSelectionRange(pageIndex: Int, startChar: Int, endChar: Int) {
+        library.scope.launch {
+            val l = loadPageLayout(pageIndex) ?: return@launch
+            val s = startChar.coerceIn(0, l.text.length)
+            val e = endChar.coerceIn(s, l.text.length)
+            if (e <= s) return@launch
+            val text = PdfLayoutMath.joinLines(l.text.substring(s, e)).trim()
+            if (text.isEmpty()) return@launch
+            selection = PdfSelection(pageIndex, s, e, text)
+        }
+    }
+
+    fun openMarkForEdit(mark: Mark) {
+        selection = null
+        editingMark = mark
+    }
+
+    fun pickStyle(style: MarkStyle) {
+        rememberStyle(style)
+        val existing = editingMark
+        if (existing != null) {
+            runMarkAction { core.setMarkStyle(bookID, existing.id, style) }
+            editingMark = marks.firstOrNull { it.id == existing.id }
+            return
+        }
+        val sel = selection ?: return
+        addMarkFromSelection(sel, style)
+        selection = null
+    }
+
+    fun writeThoughtOnActive() {
+        val existing = editingMark
+        if (existing != null) {
+            writingMark = existing
+            editingMark = null
+            return
+        }
+        val sel = selection ?: return
+        val created = addMarkFromSelection(sel, lastStyle)
+        selection = null
+        if (created != null) {
+            writingMark = created
+        }
+    }
+
+    fun setMarkNote(mark: Mark, note: String?) {
+        val cleaned = note?.trim()?.takeIf { it.isNotEmpty() }
+        runMarkAction { core.setMarkNote(bookID, mark.id, cleaned) }
+    }
+
+    fun setMarkStyle(mark: Mark, style: MarkStyle) {
+        rememberStyle(style)
+        runMarkAction { core.setMarkStyle(bookID, mark.id, style) }
+    }
+
+    fun deleteMark(mark: Mark) {
+        if (editingMark?.id == mark.id) editingMark = null
+        runMarkAction { core.deleteMark(bookID, mark.id) }
+        showToast(
+            Library.Toast(
+                icon = Library.Toast.Icon.Highlight,
+                title = t("已删除划线"),
+                detail = if (mark.note == null) "“${mark.text.take(16)}”" else t("想法也一起删了"),
+                danger = true,
+                undo = { runMarkAction { core.restoreMark(bookID, mark.id) } },
+            ),
+        )
+    }
+
+    fun copyActiveText() {
+        val text = editingMark?.text ?: selection?.text ?: return
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("yuyue-pdf", text))
+        clearSelection()
+        showToast(Library.Toast(Library.Toast.Icon.Check, t("已复制"), "“${text.take(16)}”"))
+    }
+
+    fun readFromActiveSelection() {
+        val p: Int
+        val offset: Int
+        val existing = editingMark
+        val sel = selection
+        when {
+            existing != null -> {
+                p = existing.start.sentence.toInt()
+                offset = existing.start.offset.toInt()
+            }
+            sel != null -> {
+                p = sel.page
+                offset = sel.startChar
+            }
+            else -> return
+        }
+        clearSelection()
+        val spans = pageSentenceSpans(p)
+        val sentIdx = spans.indexOfLast { it.start.toInt() <= offset }.coerceAtLeast(0)
+        readFrom(p, sentIdx)
+    }
+
+    fun goToMark(mark: Mark) {
+        val p = mark.start.sentence.toInt()
+        go(p)
+    }
+
+    private fun addMarkFromSelection(sel: PdfSelection, style: MarkStyle): Mark? {
+        rememberStyle(style)
+        return try {
+            val created = core.addMark(
+                book = bookID,
+                section = 0u,
+                start = TextPoint(sel.page.toUInt(), sel.startChar.toUInt()),
+                end = TextPoint(sel.page.toUInt(), sel.endChar.toUInt()),
+                text = sel.text,
+                style = style,
+                note = null,
+            )
+            reloadMarks()
+            created
+        } catch (e: Exception) {
+            failure = Library.message(e)
+            null
+        }
+    }
+
+    private fun rememberStyle(style: MarkStyle) {
+        lastStyle = style
+        Prefs.set(STYLE_KEY, style.name)
+    }
+
+    private fun reloadMarks() {
+        marks = runCatching { core.marks(bookID) }.getOrDefault(emptyList())
+        library.reload()
+    }
+
+    private fun runMarkAction(work: () -> Unit) {
+        try {
+            work()
+        } catch (e: Exception) {
+            failure = Library.message(e)
+        }
+        reloadMarks()
+    }
+
+    fun showToast(t: Library.Toast) {
+        toast = t
+        toastJob?.cancel()
+        toastJob = library.scope.launch {
+            delay(t.lifetime)
+            if (toast?.id == t.id) toast = null
+        }
+    }
+
+    fun undoToast() {
+        val cur = toast ?: return
+        toast = null
+        toastJob?.cancel()
+        cur.undo?.invoke()
+    }
+
+    // MARK: Navigation & Playback
 
     fun seen(p: Int) {
         if (p == page) return
@@ -330,10 +783,19 @@ class PdfModel(private val library: Library, val bookID: String, private val con
         val p = player ?: return
         when (p.state) {
             Player.State.Playing, Player.State.Loading -> p.pause()
-            Player.State.Paused -> if (p.spot?.section == page) p.resume() else p.play(Position(page.toUInt(), 0u))
-            Player.State.Stopped -> { library.listening = bookID; p.play(Position(page.toUInt(), 0u)) }
+            Player.State.Paused -> if (p.spot?.section == page) p.resume() else readFrom(page, 0)
+            Player.State.Stopped -> readFrom(page, 0)
         }
         if (isPlaying) library.listening = bookID
+    }
+
+    fun readFrom(pageIdx: Int, sentenceIdx: Int) {
+        val p = player ?: return
+        library.listening = bookID
+        p.play(Position(pageIdx.toUInt(), sentenceIdx.toUInt()))
+        if (p.state == Player.State.Stopped) {
+            failure = t("此后无可提取文本，暂不支持朗读纯图片扫描版 PDF。")
+        }
     }
 
     private fun save() {
@@ -366,35 +828,51 @@ class PdfModel(private val library: Library, val bookID: String, private val con
         if (seconds <= 0 || seconds >= 3600) return
         val listening = isPlaying
         if (!listening && now - lastTurn >= 300_000) return
-        runCatching { core.addTime(bookID, 0u, if (listening) 0u else seconds.toUInt(), if (listening) seconds.toUInt() else 0u, LocalDate.now().toString()) }
+        runCatching {
+            core.addTime(bookID, 0u, if (listening) 0u else seconds.toUInt(), if (listening) seconds.toUInt() else 0u, LocalDate.now().toString())
+        }
     }
 
     fun close() {
         syncWatch.cancel()
+        cropJob?.cancel()
+        indexJob?.cancel()
+        searchJob?.cancel()
+        toastJob?.cancel()
         flush()
         library.sync.pushIfDirty()
         player?.close()
         if (library.listening == bookID) library.listening = null
+        docIndexDeferred.cancel()
+        runCatching { docIndex?.close() }
+        docIndex = null
         runCatching { renderer?.close(); fd?.close() }
     }
 
     companion object {
+        private const val STYLE_KEY = "reader.markStyle"
         private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 6).toInt()) {
             override fun sizeOf(key: String, value: Bitmap) = value.byteCount
         }
     }
 }
 
-/** A PDF on the phone, as on iPhone: the pages edge to edge, scrolled down or turned one at a
- *  time; a tap brings the bars — 关闭, the title, the page and its slider, 朗读, 显示. */
-@OptIn(ExperimentalFoundationApi::class)
+/** A PDF on Android: continuous scroll or single page, auto-crop white margins, TOC, search, marks & thoughts. */
 @Composable
 fun PdfScreen(library: Library, bookID: String, close: () -> Unit) {
     val context = LocalContext.current
     val model = remember(bookID) { PdfModel(library, bookID, context) }
     var chrome by remember { mutableStateOf(true) }
+    var tocTab by remember { mutableStateOf<Int?>(null) }
+    var searchShown by remember { mutableStateOf(false) }
+
     DisposableEffect(model) {
-        VolumeKeys.handler = { forward -> if (!model.isPlaying) { model.go(model.page + if (forward) 1 else -1); true } else false }
+        VolumeKeys.handler = { forward ->
+            if (!model.isPlaying) {
+                model.go(model.page + if (forward) 1 else -1)
+                true
+            } else false
+        }
         onDispose { VolumeKeys.handler = null; model.close() }
     }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -408,7 +886,13 @@ fun PdfScreen(library: Library, bookID: String, close: () -> Unit) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    BackHandler { close() }
+    BackHandler {
+        when {
+            model.selection != null || model.editingMark != null -> model.clearSelection()
+            else -> close()
+        }
+    }
+
     val width = context.resources.displayMetrics.widthPixels
     val bg = if (model.night) Color(0xFF1F1F1F) else Color(0xFFEBEBEB)
     var zoom by remember(model, model.layout) { mutableStateOf(1f) }
@@ -426,78 +910,65 @@ fun PdfScreen(library: Library, bookID: String, close: () -> Unit) {
     val renderWidth = (width * renderZoom).roundToInt().coerceAtMost(3000)
 
     Box(Modifier.fillMaxSize().background(bg).clipToBounds()) {
-        Box(Modifier.fillMaxSize()
-            .pointerInput(model, model.layout) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    var pinching = false
-                    var drag = Offset.Zero
-                    var panGesture: Boolean? = null
-                    do {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val fingers = event.changes.count { it.pressed && it.previousPressed }
-                        val delta = event.calculatePan()
-                        val multiTouch = event.changes.count { it.pressed } >= 2
-                        val singlePage = model.layout == PdfModel.Layout.Single
-                        if (multiTouch) pinching = true
-                        if (!pinching && panGesture == null && fingers == 1 && zoom > 1f) {
-                            drag += delta
-                            if (drag.getDistance() >= viewConfiguration.touchSlop) {
-                                panGesture = singlePage || abs(drag.x) > abs(drag.y)
-                            }
-                        }
-                        val atVerticalEdge = panGesture == false && scroll != null &&
-                            ((delta.y < 0 && !scroll.canScrollForward) || (delta.y > 0 && !scroll.canScrollBackward))
-                        val dragging = fingers == 1 && (panGesture == true || atVerticalEdge)
-                        if ((pinching || dragging) && fingers > 0) {
-                            val nextZoom = (zoom * event.calculateZoom()).coerceIn(1f, 4f)
-                            val centroid = event.calculateCentroid(useCurrent = false)
-                            val move = when {
-                                pinching || singlePage -> delta
-                                atVerticalEdge -> Offset(0f, delta.y)
-                                else -> Offset(delta.x, 0f)
-                            }
-                            val next = centroid - (centroid - pan) * (nextZoom / zoom) + move
-                            pan = Offset(
-                                next.x.coerceIn(size.width * (1f - nextZoom), 0f),
-                                next.y.coerceIn(size.height * (1f - nextZoom), 0f),
-                            )
-                            zoom = nextZoom
-                            event.changes.forEach { if (it.position != it.previousPosition) it.consume() }
-                        }
-                    } while (event.changes.any { it.pressed })
+        PdfPagesHost(
+            model = model,
+            scroll = scroll,
+            zoom = zoom,
+            pan = pan,
+            renderWidth = renderWidth,
+            onZoomPan = { nextZoom, nextPan -> zoom = nextZoom; pan = nextPan },
+            onToggleChrome = {
+                if (model.selection != null || model.editingMark != null) {
+                    model.clearSelection()
+                } else {
+                    chrome = !chrome
                 }
-            }
-            .pointerInput(Unit) { detectTapGestures(onTap = { chrome = !chrome }) }) {
-            val pageLayer = Modifier.fillMaxSize().graphicsLayer {
-                transformOrigin = TransformOrigin(0f, 0f)
-                scaleX = zoom
-                scaleY = zoom
-                translationX = pan.x.coerceIn(size.width * (1f - zoom), 0f)
-                translationY = pan.y.coerceIn(size.height * (1f - zoom), 0f)
-            }
-            when (model.layout) {
-                PdfModel.Layout.Scroll -> {
-                    val state = checkNotNull(scroll)
-                    LaunchedEffect(state) { snapshotFlow { state.firstVisibleItemIndex }.collect { model.seen(it) } }
-                    LaunchedEffect(model.target) { model.target?.let { state.animateScrollToItem(it); model.target = null } }
-                    LazyColumn(state = state, modifier = pageLayer, contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(model.pageCount) { i -> Page(model, i, renderWidth) }
-                    }
-                }
-                PdfModel.Layout.Single -> {
-                    val state = rememberPagerState(initialPage = model.page) { model.pageCount }
-                    LaunchedEffect(state) { snapshotFlow { state.currentPage }.collect { model.seen(it) } }
-                    LaunchedEffect(model.target) { model.target?.let { state.animateScrollToPage(it); model.target = null } }
-                    HorizontalPager(state, pageLayer, userScrollEnabled = zoom <= 1f) { i ->
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Page(model, i, renderWidth) }
-                    }
-                }
-            }
+            },
+        )
+
+        AnimatedVisibility(chrome, enter = fadeIn(app.yuyue.design.YYMotion.quick()), exit = fadeOut(app.yuyue.design.YYMotion.exit())) {
+            Bars(
+                model = model,
+                close = close,
+                openToc = { tocTab = 0 },
+                openSearch = { searchShown = true },
+            )
         }
-        AnimatedVisibility(chrome, enter = fadeIn(app.yuyue.design.YYMotion.quick()), exit = fadeOut(app.yuyue.design.YYMotion.exit())) { Bars(model, close) }
+
+        // Floating selection / mark-edit bar
+        if (model.selection != null || model.editingMark != null) {
+            PdfSelectionBar(
+                selection = model.selection,
+                editingMark = model.editingMark,
+                activeStyle = model.lastStyle,
+                onPickStyle = { model.pickStyle(it) },
+                onWriteThought = { model.writeThoughtOnActive() },
+                onReadFromHere = { model.readFromActiveSelection() },
+                onCopy = { model.copyActiveText() },
+                onDeleteMark = model.editingMark?.let { mk -> { model.deleteMark(mk) } },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = 14.dp)
+                    .padding(bottom = if (chrome) 106.dp else 20.dp),
+            )
+        }
+
+        // Top Undo / info toast
+        model.toast?.let {
+            UndoToast(
+                toast = it,
+                undo = { model.undoToast() },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(start = 16.dp, end = 16.dp, top = if (chrome) 54.dp else 8.dp),
+            )
+        }
+
+        // Cross-device progress banner
         val elsewhere = model.elsewhere
-        if (elsewhere != null) {
+        if (elsewhere != null && model.selection == null && model.editingMark == null) {
             PdfElsewhereCard(
                 progress = elsewhere,
                 herePage = model.page,
@@ -512,35 +983,212 @@ fun PdfScreen(library: Library, bookID: String, close: () -> Unit) {
             )
         }
     }
+
+    // Sheets & dialogs
+    tocTab?.let { initialTab ->
+        PdfTocAndNotesSheet(model = model, initialTab = initialTab, onDismiss = { tocTab = null })
+    }
+    if (searchShown) {
+        PdfSearchSheet(model = model, onDismiss = { searchShown = false })
+    }
+    model.writingMark?.let { mark ->
+        ThoughtDialog(
+            initial = mark.note ?: "",
+            quote = mark.text,
+            subtitle = "${model.title} · ${t("第 %lld 页", mark.start.sentence.toInt() + 1)}",
+            currentStyle = mark.style,
+            onStyleChange = { model.setMarkStyle(mark, it) },
+            done = { edited ->
+                if (edited != null) model.setMarkNote(mark, edited)
+                model.writingMark = null
+            },
+        )
+    }
     model.player?.let { app.yuyue.reader.PlayerFailure(it) }
     if (model.pageCount == 0) app.yuyue.shelf.BookFailure(model.failure, close)
     else model.failure?.let { app.yuyue.shelf.FailureDialog(it) { model.failure = null } }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PdfPagesHost(
+    model: PdfModel,
+    scroll: LazyListState?,
+    zoom: Float,
+    pan: Offset,
+    renderWidth: Int,
+    onZoomPan: (Float, Offset) -> Unit,
+    onToggleChrome: () -> Unit,
+) {
+    var curZoom by remember(model, model.layout) { mutableStateOf(zoom) }
+    var curPan by remember(model, model.layout) { mutableStateOf(pan) }
+    curZoom = zoom
+    curPan = pan
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(model, model.layout) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    var pinching = false
+                    var drag = Offset.Zero
+                    var panGesture: Boolean? = null
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (model.isDraggingHandle) continue
+                        val fingers = event.changes.count { it.pressed && it.previousPressed }
+                        val delta = event.calculatePan()
+                        val multiTouch = event.changes.count { it.pressed } >= 2
+                        val singlePage = model.layout == PdfModel.Layout.Single
+                        if (multiTouch) pinching = true
+                        if (!pinching && panGesture == null && fingers == 1 && curZoom > 1f) {
+                            drag += delta
+                            if (drag.getDistance() >= viewConfiguration.touchSlop) {
+                                panGesture = singlePage || abs(drag.x) > abs(drag.y)
+                            }
+                        }
+                        val atVerticalEdge = panGesture == false && scroll != null &&
+                            ((delta.y < 0 && !scroll.canScrollForward) || (delta.y > 0 && !scroll.canScrollBackward))
+                        val dragging = fingers == 1 && (panGesture == true || atVerticalEdge)
+                        if ((pinching || dragging) && fingers > 0) {
+                            val nextZoom = (curZoom * event.calculateZoom()).coerceIn(1f, 4f)
+                            val centroid = event.calculateCentroid(useCurrent = false)
+                            val move = when {
+                                pinching || singlePage -> delta
+                                atVerticalEdge -> Offset(0f, delta.y)
+                                else -> Offset(delta.x, 0f)
+                            }
+                            val next = centroid - (centroid - curPan) * (nextZoom / curZoom) + move
+                            val clamped = Offset(
+                                next.x.coerceIn(size.width * (1f - nextZoom), 0f),
+                                next.y.coerceIn(size.height * (1f - nextZoom), 0f),
+                            )
+                            curZoom = nextZoom
+                            curPan = clamped
+                            onZoomPan(nextZoom, clamped)
+                            event.changes.forEach { if (it.position != it.previousPosition) it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            },
+    ) {
+        val pageLayer = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = zoom
+                scaleY = zoom
+                translationX = pan.x.coerceIn(size.width * (1f - zoom), 0f)
+                translationY = pan.y.coerceIn(size.height * (1f - zoom), 0f)
+            }
+        when (model.layout) {
+            PdfModel.Layout.Scroll -> {
+                val state = checkNotNull(scroll)
+                LaunchedEffect(state) { snapshotFlow { state.firstVisibleItemIndex }.collect { model.seen(it) } }
+                LaunchedEffect(model.target) { model.target?.let { state.animateScrollToItem(it); model.target = null } }
+                LazyColumn(
+                    state = state,
+                    modifier = pageLayer,
+                    contentPadding = PaddingValues(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(model.pageCount) { i -> Page(model, i, renderWidth, onToggleChrome) }
+                }
+            }
+            PdfModel.Layout.Single -> {
+                val state = rememberPagerState(initialPage = model.page) { model.pageCount }
+                LaunchedEffect(state) { snapshotFlow { state.currentPage }.collect { model.seen(it) } }
+                LaunchedEffect(model.target) { model.target?.let { state.animateScrollToPage(it); model.target = null } }
+                HorizontalPager(state, pageLayer, userScrollEnabled = zoom <= 1f && !model.isDraggingHandle) { i ->
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Page(model, i, renderWidth, onToggleChrome)
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** 夜间: the page's colours turned round, so white paper reads dark. */
 private val invert = ColorMatrix(floatArrayOf(-1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f))
 
 @Composable
-private fun Page(model: PdfModel, i: Int, width: Int) {
-    var bitmap by remember(model, i) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(i, width) { bitmap = model.render(i, width) }
-    val b = bitmap
-    val m = Modifier.fillMaxWidth().aspectRatio(model.aspect(i).toFloat())
-    if (b != null) Image(b.asImageBitmap(), t("第 %lld 页", i + 1), m.background(Color.White), contentScale = ContentScale.FillWidth, colorFilter = if (model.night) ColorFilter.colorMatrix(invert) else null)
-    else Box(m.background(if (model.night) Color(0xFF2A2A2A) else Color.White))
+private fun Page(model: PdfModel, i: Int, width: Int, onToggleChrome: () -> Unit) {
+    var rendered by remember(model, i) { mutableStateOf<Pair<Bitmap, PdfCropRect>?>(null) }
+    var pageLayout by remember(model, i) { mutableStateOf<PdfPageLayout?>(null) }
+
+    LaunchedEffect(i, width, model.cropMargins, model.cropRevision) {
+        rendered = model.render(i, width)
+    }
+    LaunchedEffect(i, model.layoutVersion) {
+        pageLayout = model.loadPageLayout(i)
+    }
+
+    val b = rendered?.first
+    val crop = rendered?.second ?: model.activeCropRect(i)
+    val ratio = model.aspect(i).toFloat().coerceIn(0.25f, 4f)
+    Box(Modifier.fillMaxWidth().aspectRatio(ratio)) {
+        if (b != null) {
+            Image(
+                bitmap = b.asImageBitmap(),
+                contentDescription = t("第 %lld 页", i + 1),
+                modifier = Modifier.fillMaxSize().background(Color.White),
+                contentScale = ContentScale.FillBounds,
+                colorFilter = if (model.night) ColorFilter.colorMatrix(invert) else null,
+            )
+        } else {
+            Box(Modifier.fillMaxSize().background(if (model.night) Color(0xFF2A2A2A) else Color.White))
+        }
+        PdfPageOverlay(
+            pageIndex = i,
+            layout = pageLayout,
+            crop = crop,
+            marks = model.marks,
+            activeSearchHit = model.activeSearchHit,
+            selection = model.selection,
+            editingMarkId = model.editingMark?.id,
+            night = model.night,
+            onToggleChrome = onToggleChrome,
+            onTapMark = { model.openMarkForEdit(it) },
+            onLongPressSelect = { nx, ny -> model.selectAt(i, nx, ny) },
+            onUpdateSelection = { s, e -> model.updateSelectionRange(i, s, e) },
+            onDraggingHandleChange = { model.isDraggingHandle = it },
+        )
+    }
 }
 
 @Composable
-private fun Bars(model: PdfModel, close: () -> Unit) {
+private fun Bars(
+    model: PdfModel,
+    close: () -> Unit,
+    openToc: () -> Unit,
+    openSearch: () -> Unit,
+) {
     var showMenu by remember { mutableStateOf(false) }
     var sliding by remember { mutableStateOf<Float?>(null) }
     Box(Modifier.fillMaxSize()) {
         Row(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth().background(YY.c.card.copy(alpha = 0.96f)).windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 4.dp, vertical = 4.dp),
+            Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .background(YY.c.card.copy(alpha = 0.96f))
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.close, t("关闭"), tint = YY.c.t1, modifier = Modifier.size(44.dp).clickable(onClick = close).padding(12.dp))
-            Text(model.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text(
+                model.title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = YY.c.t1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(Icons.search, t("书内搜索"), tint = YY.c.t1, modifier = Modifier.size(44.dp).clickable(onClick = openSearch).padding(12.dp))
+            Icon(Icons.list, t("目录"), tint = YY.c.t1, modifier = Modifier.size(44.dp).clickable(onClick = openToc).padding(12.dp))
             Box {
                 Icon(Icons.textSize, t("显示"), tint = YY.c.t1, modifier = Modifier.size(44.dp).clickable { showMenu = true }.padding(12.dp))
                 DropdownMenu(showMenu, { showMenu = false }, containerColor = YY.c.card) {
@@ -548,6 +1196,12 @@ private fun Bars(model: PdfModel, close: () -> Unit) {
                         text = { Text(l.title, color = YY.c.t1) },
                         trailingIcon = { if (l == model.layout) Icon(Icons.check, null, tint = YY.tint.accent) },
                         onClick = { model.changeLayout(l); showMenu = false },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(t("自动切白边"), color = YY.c.t1) },
+                        leadingIcon = { Icon(Icons.crop, null, tint = if (model.cropMargins) YY.tint.accent else YY.c.t2, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = { if (model.cropMargins) Icon(Icons.check, null, tint = YY.tint.accent) },
+                        onClick = { model.changeCropMargins(!model.cropMargins); showMenu = false },
                     )
                     DropdownMenuItem(
                         text = { Text(t("夜间"), color = YY.c.t1) },
@@ -558,7 +1212,12 @@ private fun Bars(model: PdfModel, close: () -> Unit) {
             }
         }
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(YY.c.card.copy(alpha = 0.96f)).windowInsetsPadding(WindowInsets.navigationBars).padding(vertical = 6.dp),
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(YY.c.card.copy(alpha = 0.96f))
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(vertical = 6.dp),
         ) {
             model.readingLine?.let { rl ->
                 var nowMs by remember(rl) { mutableStateOf(rl.atMs) }
@@ -592,15 +1251,23 @@ private fun Bars(model: PdfModel, close: () -> Unit) {
                     },
                     fontSize = 12.5.sp,
                     maxLines = 2,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
             Row(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = if (model.player != null) 5.dp else 16.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(t("第 %lld / %lld 页", ((sliding?.roundToInt() ?: model.page) + 1), model.pageCount), fontSize = 13.sp, style = YY.tnum, color = YY.c.t1, modifier = Modifier.weight(1f))
+                val chapterLabel = model.currentChapter?.title
+                val pageSummary = t("第 %lld / %lld 页", ((sliding?.roundToInt() ?: model.page) + 1), model.pageCount)
+                Column(Modifier.weight(1f)) {
+                    if (!chapterLabel.isNullOrBlank()) {
+                        Text(chapterLabel, fontSize = 11.5.sp, color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(pageSummary, fontSize = 13.sp, style = YY.tnum, color = YY.c.t1)
+                }
                 if (model.player != null) {
                     Tool(if (model.isPlaying) Icons.pause else Icons.play, if (model.isPlaying) t("暂停") else t("朗读")) { model.togglePlay() }
                     if (model.player.spot != null) {
@@ -610,12 +1277,15 @@ private fun Bars(model: PdfModel, close: () -> Unit) {
                 }
             }
             if (model.pageCount > 1) Slider(
-                sliding ?: model.page.toFloat(), { sliding = it }, valueRange = 0f..(model.pageCount - 1).toFloat(),
+                sliding ?: model.page.toFloat(),
+                { sliding = it },
+                valueRange = 0f..(model.pageCount - 1).toFloat(),
                 onValueChangeFinished = { sliding?.let { model.go(it.roundToInt()) }; sliding = null },
-                modifier = Modifier.padding(horizontal = 16.dp).semantics { contentDescription = t("翻页"); stateDescription = t("第 %lld 页", model.page + 1) },
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .semantics { contentDescription = t("翻页"); stateDescription = t("第 %lld 页", model.page + 1) },
                 colors = SliderDefaults.colors(thumbColor = YY.tint.fill, activeTrackColor = YY.tint.fill, inactiveTrackColor = YY.c.line),
             )
-            if (!model.canListen) Text(t("当前系统暂不支持提取 PDF 文本，Android 15 及以上版本支持朗读 PDF"), fontSize = 11.sp, color = YY.c.t3, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp))
         }
     }
 }
@@ -641,7 +1311,7 @@ private fun PdfElsewhereCard(
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(heading, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(heading, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text(app.yuyue.me.ago(progress.at), fontSize = 10.5.sp, color = YY.c.t3, style = YY.tnum)
         }
         Row(
@@ -655,7 +1325,7 @@ private fun PdfElsewhereCard(
                 color = YY.c.t3,
                 style = YY.tnum,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             app.yuyue.design.YYButton(t("保持当前位置"), size = app.yuyue.design.ButtonSize.Small, onClick = stay)

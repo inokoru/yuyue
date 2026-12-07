@@ -216,6 +216,28 @@ features:
           - rust:yuyue-core/src/notes.rs::marks_bookmarks_search_and_time
           - windows:Yuyue.Tests/WaveDParityTests.cs::NameMatcher_MatchesMandarinPinyinInitialsAndEnglishWords
 
+  - id: reading.pdf_reading
+    title: PDF 原生阅读（自动切白边、目录、书内搜索、划线与朗读）
+    owner_layer: native
+    testing_ref: README.安静地读
+    platforms:
+      mac:
+        status: done
+        tests:
+          - apple:YuyueSnapshotTests/PdfCropTests.swift::PdfCropTests
+      ios:
+        status: done
+        tests:
+          - apple:YuyueSnapshotTests/PdfCropTests.swift::PdfCropTests
+      android:
+        status: done
+        tests:
+          - android:app/src/test/java/app/yuyue/pdf/PdfLayoutMathTest.kt::PdfLayoutMathTest
+      windows:
+        status: done
+        tests:
+          - windows:Yuyue.Tests/PdfInfoReaderTests.cs::PdfInfoReaderTests
+
   - id: reading.replace_rules_script
     title: 正则替换规则、规则排序、TXT 排版诊断与简繁转换
     owner_layer: core+native

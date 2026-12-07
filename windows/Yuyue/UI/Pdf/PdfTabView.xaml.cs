@@ -47,6 +47,8 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     private double _zoom = 1.0;
     private string _layoutMode; // scroll | single | double
     private bool _nightMode;
+    private bool _cropMargins;
+    private PdfCropPlan? _cropPlan;
     private bool _leftOpen;
     private double _leftPaneWidth = 240;
     private bool _isFullScreen;
@@ -150,6 +152,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         string rawLayout = _library.Prefs.PdfBookLayouts.TryGetValue(bookId, out var savedLay) ? savedLay : "scroll";
         _layoutMode = NormalizeLayoutMode(rawLayout);
         _nightMode = _library.Prefs.PdfNightBooks.Contains(bookId);
+        _cropMargins = _library.Prefs.PdfCropBooks.Contains(bookId);
         if (transferState is not null)
         {
             _zoom = Math.Clamp(transferState.Zoom, 0.5, 3.0);
@@ -334,6 +337,11 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
             _pageCount = (int)_pdfDoc.PageCount;
             _currentPage = Math.Clamp(_currentPage, 0, Math.Max(0, _pageCount - 1));
             _pageAspects = PdfInfoReader.GetPageAspectRatios(_pdfDoc, _pdfPath);
+            if (_cropMargins)
+            {
+                _cropPlan = await PdfCropHelper.AnalyzeAsync(_pdfDoc, _currentPage);
+                if (_disposed) return;
+            }
             await RenderVisiblePagesAsync();
             if (_disposed) return;
             UpdateHeaderLabels();
@@ -347,10 +355,32 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         }
     }
 
-    private double GetPageAspect(int pageIdx) =>
-        (pageIdx >= 0 && pageIdx < _pageAspects.Length && _pageAspects[pageIdx] > 0)
+    private PdfCropRect GetActiveCropRect(int pageIdx) =>
+        _cropMargins && _cropPlan is not null ? _cropPlan.RectFor(pageIdx) : PdfCropRect.Full;
+
+    private async Task<PdfCropRect> ResolveRenderCropRectAsync(int pageIdx)
+    {
+        if (!_cropMargins || _pdfDoc is null || _cropPlan is null) return PdfCropRect.Full;
+        if (_cropPlan.TryGetVerified(pageIdx, out var verified)) return verified;
+        var reference = _cropPlan.RectFor(pageIdx);
+        var detected = await PdfCropHelper.DetectPageAsync(_pdfDoc, pageIdx);
+        var resolved = detected is null
+            ? reference
+            : detected.IsFull
+                ? PdfCropRect.Full
+                : detected.Union(reference).ClampedMinimum();
+        _cropPlan.SetVerified(pageIdx, resolved);
+        return resolved;
+    }
+
+    private double GetPageAspect(int pageIdx)
+    {
+        double raw = (pageIdx >= 0 && pageIdx < _pageAspects.Length && _pageAspects[pageIdx] > 0)
             ? _pageAspects[pageIdx]
             : 1.414;
+        var crop = GetActiveCropRect(pageIdx);
+        return crop.IsFull ? raw : Math.Clamp(raw * (crop.H / Math.Max(0.01, crop.W)), 0.25, 4.0);
+    }
 
     private TextBlock MakeScrollPlaceholder(int pageIdx, SolidColorBrush fgBrush) =>
         new()
@@ -611,17 +641,30 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         try
         {
             double displayW = _scrollDisplayWidth;
+            var crop = await ResolveRenderCropRectAsync(pageIdx);
+            if (_disposed || seq != _renderSeq) return;
             using var page = _pdfDoc.GetPage((uint)pageIdx);
-            double aspect = page.Size.Width > 0 && page.Size.Height > 0
+            double rawAspect = page.Size.Width > 0 && page.Size.Height > 0
                 ? Math.Clamp(page.Size.Height / page.Size.Width, 0.25, 4.0)
-                : GetPageAspect(pageIdx);
+                : ((pageIdx >= 0 && pageIdx < _pageAspects.Length && _pageAspects[pageIdx] > 0) ? _pageAspects[pageIdx] : 1.414);
+            double aspect = crop.IsFull ? rawAspect : Math.Clamp(rawAspect * (crop.H / Math.Max(0.01, crop.W)), 0.25, 4.0);
             double displayH = Math.Round(displayW * aspect);
+            uint destW = (uint)Math.Clamp(Math.Round(displayW * 1.5), 400, 2400);
             using var stream = new InMemoryRandomAccessStream();
             var opts = new PdfPageRenderOptions
             {
-                DestinationWidth = (uint)Math.Clamp(Math.Round(displayW * 1.5), 400, 2400),
+                DestinationWidth = destW,
                 BackgroundColor = _nightMode ? Color.FromArgb(255, 232, 228, 218) : Colors.White,
             };
+            if (!crop.IsFull && page.Size.Width > 1 && page.Size.Height > 1)
+            {
+                opts.SourceRect = new Windows.Foundation.Rect(
+                    crop.X * page.Size.Width,
+                    crop.Y * page.Size.Height,
+                    Math.Max(1.0, crop.W * page.Size.Width),
+                    Math.Max(1.0, crop.H * page.Size.Height));
+                opts.DestinationHeight = (uint)Math.Clamp(Math.Round(destW * aspect), 100, 4800);
+            }
             await page.RenderToStreamAsync(stream, opts);
             if (_disposed || seq != _renderSeq) return;
 
@@ -659,15 +702,27 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         };
         try
         {
+            var crop = await ResolveRenderCropRectAsync(pageIdx);
             using var page = _pdfDoc!.GetPage((uint)pageIdx);
-            double aspect = page.Size.Height / Math.Max(1, page.Size.Width);
+            double rawAspect = page.Size.Height / Math.Max(1, page.Size.Width);
+            double aspect = crop.IsFull ? rawAspect : Math.Clamp(rawAspect * (crop.H / Math.Max(0.01, crop.W)), 0.25, 4.0);
             double displayH = Math.Round(displayW * aspect);
+            uint destW = (uint)Math.Clamp(Math.Round(displayW * 1.5), 400, 2400);
             using var stream = new InMemoryRandomAccessStream();
             var opts = new PdfPageRenderOptions
             {
-                DestinationWidth = (uint)Math.Clamp(Math.Round(displayW * 1.5), 400, 2400),
+                DestinationWidth = destW,
                 BackgroundColor = _nightMode ? Color.FromArgb(255, 232, 228, 218) : Colors.White,
             };
+            if (!crop.IsFull && page.Size.Width > 1 && page.Size.Height > 1)
+            {
+                opts.SourceRect = new Windows.Foundation.Rect(
+                    crop.X * page.Size.Width,
+                    crop.Y * page.Size.Height,
+                    Math.Max(1.0, crop.W * page.Size.Width),
+                    Math.Max(1.0, crop.H * page.Size.Height));
+                opts.DestinationHeight = (uint)Math.Clamp(Math.Round(destW * aspect), 100, 4800);
+            }
             await page.RenderToStreamAsync(stream, opts);
             stream.Seek(0);
             var bmp = new BitmapImage();
@@ -813,6 +868,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         LeftPaneBtn.Content = YYIcons.Make("panel-left", 14, ThemeHelper.Brush(_leftOpen ? tc.Accent : p.T2));
         PrevPageBtn.Content = YYIcons.Make("chevron-left", 14, ThemeHelper.Brush(p.T1));
         NextPageBtn.Content = YYIcons.Make("chevron-right", 14, ThemeHelper.Brush(p.T1));
+        CropBtn.Content = YYIcons.Make("crop", 14, ThemeHelper.Brush(_cropMargins ? tc.Accent : p.T2));
         NightBtn.Content = YYIcons.Make("moon", 14, ThemeHelper.Brush(_nightMode ? tc.Accent : p.T2));
         ListenBtn.Content = YYIcons.Make("headphones", 14, ThemeHelper.Brush(_audio.IsPlaying ? tc.Accent : p.T2));
         NotesPaneBtn.Content = YYIcons.Make("square.and.pencil", 14, ThemeHelper.Brush(_rightOpen ? tc.Accent : p.T2));
@@ -1234,6 +1290,21 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         _library.Prefs.PdfBookLayouts[_bookId] = _layoutMode;
         _library.SavePrefs();
         _ = RenderVisiblePagesAsync();
+    }
+
+    private async void ToggleCrop_Click(object sender, RoutedEventArgs e)
+    {
+        _cropMargins = !_cropMargins;
+        if (_cropMargins) _library.Prefs.PdfCropBooks.Add(_bookId);
+        else _library.Prefs.PdfCropBooks.Remove(_bookId);
+        _library.SavePrefs();
+        ApplyAppearance();
+        if (_cropMargins && _cropPlan is null && _pdfDoc is not null)
+        {
+            _cropPlan = await PdfCropHelper.AnalyzeAsync(_pdfDoc, _currentPage);
+            if (_disposed) return;
+        }
+        await RenderVisiblePagesAsync();
     }
 
     private void ToggleNight_Click(object sender, RoutedEventArgs e)

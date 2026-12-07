@@ -96571,6 +96571,38 @@
         }
       }
     },
+    "自动切白边" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-crop margins"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動切白邊"
+          }
+        }
+      }
+    },
+    "裁去页边空白，放大正文" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trim page margins to enlarge content"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "裁去頁邊空白，放大正文"
+          }
+        }
+      }
+    },
     "从文件选择" : {
       "localizations" : {
         "en" : {
@@ -96711,6 +96743,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "鋪滿"
+          }
+        }
+      }
+    },
+    "选中文字即可划线或写想法" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select text to highlight or add a note"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選中文字即可劃線或寫想法"
           }
         }
       }

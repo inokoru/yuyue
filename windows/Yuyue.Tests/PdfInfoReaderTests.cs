@@ -79,4 +79,70 @@ public sealed class PdfInfoReaderTests
         Assert.Single(enHits);
         Assert.Equal("inter-\nnational reading", enHyphenWrapped.Substring(enHits[0].Start, enHits[0].Length));
     }
+
+    [Fact]
+    public void PdfCropHelper_DetectsMarginsIgnoresSpecklesAndMapsCoordinatesRoundTrip()
+    {
+        const int w = 200, h = 300;
+        var bgra = new byte[w * h * 4];
+        for (int i = 0; i < w * h; i++)
+        {
+            bgra[i * 4 + 0] = 224; // B (warm cream paper)
+            bgra[i * 4 + 1] = 240; // G
+            bgra[i * 4 + 2] = 246; // R
+            bgra[i * 4 + 3] = 255;
+        }
+        for (int y = 45; y < 255; y++)
+        {
+            for (int x = 40; x < 160; x++)
+            {
+                int off = (y * w + x) * 4;
+                bgra[off] = 25;
+                bgra[off + 1] = 25;
+                bgra[off + 2] = 25;
+            }
+        }
+        // Single speckle inside margin must not prevent cropping
+        int dust = (10 * w + 10) * 4;
+        bgra[dust] = 10; bgra[dust + 1] = 10; bgra[dust + 2] = 10;
+
+        var crop = PdfCropHelper.DetectBoundsBgra(bgra, w, h);
+        Assert.NotNull(crop);
+        Assert.False(crop!.IsFull);
+        Assert.InRange(crop.X, 0.16, 0.20);
+        Assert.InRange(crop.Y, 0.12, 0.16);
+        Assert.InRange(crop.W, 0.60, 0.68);
+        Assert.InRange(crop.H, 0.70, 0.78);
+
+        // Coordinate mapping round-trip between full-page and cropped view
+        var fullRect = new PdfLineRect(0.30, 0.25, 0.40, 0.05);
+        var mapped = crop.MapLineRectToView(fullRect);
+        Assert.NotNull(mapped);
+        var (backX, backY) = crop.MapViewToPage(mapped!.X, mapped.Y);
+        Assert.InRange(Math.Abs(backX - fullRect.X), 0.0, 0.001);
+        Assert.InRange(Math.Abs(backY - fullRect.Y), 0.0, 0.001);
+
+        // Dark cover returns Full; blank page returns null
+        var dark = new byte[w * h * 4];
+        for (int i = 0; i < w * h; i++) { dark[i * 4] = 30; dark[i * 4 + 1] = 30; dark[i * 4 + 2] = 30; dark[i * 4 + 3] = 255; }
+        Assert.Equal(PdfCropRect.Full, PdfCropHelper.DetectBoundsBgra(dark, w, h));
+
+        var blank = new byte[w * h * 4];
+        Array.Fill(blank, (byte)255);
+        Assert.Null(PdfCropHelper.DetectBoundsBgra(blank, w, h));
+
+        // Parity plan preserves cover and odd/even gutters
+        var even = new PdfCropRect(0.16, 0.10, 0.70, 0.80);
+        var odd = new PdfCropRect(0.10, 0.10, 0.70, 0.80);
+        var plan = PdfCropHelper.BuildPlan(10, new Dictionary<int, PdfCropRect?>
+        {
+            [0] = PdfCropRect.Full,
+            [1] = odd,
+            [2] = even,
+            [4] = null,
+        });
+        Assert.Equal(PdfCropRect.Full, plan.RectFor(0));
+        Assert.Equal(even, plan.RectFor(4));
+        Assert.Equal(odd, plan.RectFor(7));
+    }
 }

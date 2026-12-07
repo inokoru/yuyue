@@ -73,6 +73,7 @@ public sealed class DevicePrefs
     // PDF 阅读偏好（按书保存对齐 PdfModel.swift）
     public Dictionary<string, string> PdfBookLayouts { get; set; } = new();
     public HashSet<string> PdfNightBooks { get; set; } = new();
+    public HashSet<string> PdfCropBooks { get; set; } = new();
 
     // 系统偏好
     public bool AutoLaunchOnLogin { get; set; } = false;

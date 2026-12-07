@@ -369,6 +369,11 @@ object Icons {
         )
     }
 
+    /** crop (自动切白边) */
+    val crop = sf("crop") {
+        line("M6.5 2.5V17.5H21.5M2.5 6.5H17.5V21.5")
+    }
+
     /** textformat.size (aA) */
     val textSize = sf("textformat.size") {
         line("M10.5 18L15 6L19.5 18M11.9 14.25H18.1M3.5 18L6.5 10.5L9.5 18M4.45 15.75H8.55")
