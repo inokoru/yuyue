@@ -1808,19 +1808,20 @@ fn cut(docs: &[Doc], toc: &[RawToc]) -> Vec<Piece> {
 fn cut_document(d: usize, doc: &Doc, toc: &[RawToc]) -> Vec<Piece> {
     let body = &doc.body;
     let entries: Vec<(usize, &RawToc)> = toc.iter().enumerate().filter(|(_, e)| e.path == doc.path).collect();
-    let lead_entry = entries.iter().find(|(_, e)| e.fragment.is_none()).map(|(i, _)| *i);
 
     let mut points: Vec<(Vec<usize>, Option<usize>)> = Vec::new();
     if doc.linear && doc.chars >= SPLIT_FILE_CHARS {
         // Single-pass `id -> DOM path` index replaces O(T × N) `body.find_path` traversals.
+        // Index only strict descendants of `body` (matching `body.find_path`) so an id on `<body>`
+        // itself never produces an empty split path.
         let mut id_paths: HashMap<&str, Vec<usize>> = HashMap::new();
         fn index_ids<'a>(el: &'a Element, prefix: &mut Vec<usize>, out: &mut HashMap<&'a str, Vec<usize>>) {
-            if let Some(id) = el.attr("id") {
-                out.entry(id).or_insert_with(|| prefix.clone());
-            }
             for (i, child) in el.children.iter().enumerate() {
                 if let Node::Element(c) = child {
                     prefix.push(i);
+                    if let Some(id) = c.attr("id") {
+                        out.entry(id).or_insert_with(|| prefix.clone());
+                    }
                     index_ids(c, prefix, out);
                     prefix.pop();
                 }
@@ -1862,6 +1863,17 @@ fn cut_document(d: usize, doc: &Doc, toc: &[RawToc]) -> Vec<Piece> {
     }
     points.sort_by(|a, b| a.0.cmp(&b.0));
     points.dedup_by(|later, earlier| later.0 == earlier.0);
+
+    let lead_entry = entries
+        .iter()
+        .find(|(_, e)| e.fragment.is_none())
+        .or_else(|| {
+            let bid = body.attr("id")?;
+            entries
+                .iter()
+                .find(|(i, e)| e.fragment.as_deref() == Some(bid) && !points.iter().any(|(_, pe)| *pe == Some(*i)))
+        })
+        .map(|(i, _)| *i);
 
     let paths: Vec<Vec<usize>> = points.iter().map(|(p, _)| p.clone()).collect();
     let mut out = Vec::new();
@@ -1996,12 +2008,16 @@ fn split_one(mut el: Element, path: &[usize]) -> (Element, Element) {
     let mut right = el.shallow_clone();
     right.remove_attr("id");
     right.remove_attr(SRC_ATTR);
-    let i = path[0].min(el.children.len());
+    let Some((&first, rest)) = path.split_first() else {
+        right.children = std::mem::take(&mut el.children);
+        return (el, right);
+    };
+    let i = first.min(el.children.len());
     let mut tail = el.children.split_off(i).into_iter();
-    if path.len() > 1 {
+    if !rest.is_empty() {
         match tail.next() {
             Some(Node::Element(child)) => {
-                let (l, r) = split_one(child, &path[1..]);
+                let (l, r) = split_one(child, rest);
                 el.children.push(Node::Element(l));
                 right.children.push(Node::Element(r));
             }
@@ -2627,6 +2643,10 @@ mod tests {
                 r#"<div class="ch"><h2 id="b">Two</h2><p>3</p></div>"#.into(),
             ]
         );
+        // Defensively ensure an empty path never panics in `split_one`.
+        let (left, right) = split_one(body.clone(), &[]);
+        assert!(left.children.is_empty());
+        assert_eq!(right.children.len(), body.children.len());
     }
 
     #[test]
@@ -3037,6 +3057,90 @@ code line 4</pre>
                 Some("../r/OEBPS/Images/unique_only.png".into()),
             ]
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn toc_fragment_targeting_body_id_does_not_panic() {
+        let container = br#"<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>"#;
+        let opf = r#"<?xml version="1.0" encoding="UTF-8"?>
+<package version="2.0" unique-identifier="BookId" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <metadata>
+    <dc:title>正文锚点测试</dc:title>
+    <dc:language>zh-CN</dc:language>
+    <dc:identifier id="BookId">urn:uuid:11111111-2222-3333-4444-555555555555</dc:identifier>
+  </metadata>
+  <manifest>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <item id="p1" href="Text/part0001.xhtml" media-type="application/xhtml+xml"/>
+    <item id="p2" href="Text/part0002.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine toc="ncx">
+    <itemref idref="p1"/>
+    <itemref idref="p2"/>
+  </spine>
+</package>"#.as_bytes();
+        let ncx = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <navMap>
+    <navPoint id="np1" playOrder="1">
+      <navLabel><text>第一章 开端</text></navLabel>
+      <content src="Text/part0001.xhtml#UGL10-ch1"/>
+    </navPoint>
+    <navPoint id="np2" playOrder="2">
+      <navLabel><text>第二章 发展</text></navLabel>
+      <content src="Text/part0002.xhtml#UGL10-ch2"/>
+    </navPoint>
+    <navPoint id="np3" playOrder="3">
+      <navLabel><text>第三章 转折</text></navLabel>
+      <content src="Text/part0002.xhtml#sec-ch3"/>
+    </navPoint>
+  </navMap>
+</ncx>"#.as_bytes();
+
+        // Both files exceed SPLIT_FILE_CHARS (8_000) so `cut_document` builds `id_paths`.
+        let mut p1 = String::from(
+            r#"<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body id="UGL10-ch1" class="calibre"><p class="title">第一章 开端</p>"#,
+        );
+        for _ in 0..220 {
+            p1.push_str("<p>这是一段用于触发长文件目录锚点切分的测试正文内容，确保该章节超过八千字门槛。</p>");
+        }
+        p1.push_str("</body></html>");
+
+        let mut p2 = String::from(
+            r#"<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body id="UGL10-ch2" class="calibre"><p class="title">第二章 发展</p>"#,
+        );
+        for _ in 0..120 {
+            p2.push_str("<p>第二章前半部分内容，位于同一文件开头，由 body 元素自身的 id 标识。</p>");
+        }
+        p2.push_str(r#"<h2 id="sec-ch3">第三章 转折</h2>"#);
+        for _ in 0..120 {
+            p2.push_str("<p>第三章后半部分内容，位于同一文件中段，由子元素的 id 标识并切分为独立章节。</p>");
+        }
+        p2.push_str("</body></html>");
+
+        let path = write_test_epub(
+            "body-id-toc",
+            &[
+                ("META-INF/container.xml", container),
+                ("OEBPS/content.opf", opf),
+                ("OEBPS/toc.ncx", ncx),
+                ("OEBPS/Text/part0001.xhtml", p1.as_bytes()),
+                ("OEBPS/Text/part0002.xhtml", p2.as_bytes()),
+            ],
+        );
+        let book = read(&path).unwrap();
+        assert_eq!(book.sections.len(), 3);
+        assert_eq!(book.sections[0].title.as_deref(), Some("第一章 开端"));
+        assert_eq!(book.sections[1].title.as_deref(), Some("第二章 发展"));
+        assert_eq!(book.sections[2].title.as_deref(), Some("第三章 转折"));
+        assert_eq!(titles(&book), vec!["第一章 开端", "第二章 发展", "第三章 转折"]);
+        assert_eq!(book.toc[0].section, 0);
+        assert_eq!(book.toc[1].section, 1);
+        assert_eq!(book.toc[2].section, 2);
         let _ = std::fs::remove_file(&path);
     }
 

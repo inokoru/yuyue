@@ -23,6 +23,7 @@
 //! - `5ec9bb23` (#53): MOBI/PalmDOC/KF8 fuzzing & large-section splitting (`joinable` sync)
 //! - `b7c71561`: EPUB archive reader panic-freedom on malformed/partial/encrypted archives
 //! - `0a68ca27`: Bogus non-CJK `lang` stripping on CJK elements & percent-encoded `/fonts/<name>` serving
+//! - `ea15082f` follow-up: EPUB TOC fragments targeting `<body id="...">` on long files never panic in `split_one`
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -367,4 +368,91 @@ fn reg_90eb2cff_rich_media_and_lazy_image_normalization() {
     let n = normalize(body, &Context { lang: "en", resource: &resource, link: &link });
     let html = to_html(&n.content);
     assert!(html.contains(r#"src="../r/images/hero.png""#), "{html}");
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    // EPUB files whose TOC points to `<body id="...">` (common in Calibre / z-library EPUBs),
+    // with optional duplicate descendant ids and extra section cuts, never panic on split.
+    #[test]
+    fn reg_epub_body_id_toc_fragments_never_panic(
+        body_id in "[A-Za-z][A-Za-z0-9_-]{1,12}",
+        dup_descendant_id in any::<bool>(),
+        extra_cut in any::<bool>(),
+        long_file in any::<bool>(),
+    ) {
+        use std::io::Write as _;
+
+        let dir = temp_dir("epub-body-id");
+        let epub_path = dir.join("book.epub");
+        let container = br#"<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>"#;
+        let opf = r#"<?xml version="1.0" encoding="UTF-8"?>
+<package version="2.0" unique-identifier="id" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <metadata><dc:identifier id="id">test</dc:identifier><dc:title>测试</dc:title><dc:language>zh-CN</dc:language></metadata>
+  <manifest>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <item id="ch1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine toc="ncx"><itemref idref="ch1"/></spine>
+</package>"#;
+        let extra_nav = if extra_cut {
+            r#"<navPoint id="np2" playOrder="2"><navLabel><text>第二节</text></navLabel><content src="Text/ch1.xhtml#inner-cut"/></navPoint>"#
+        } else {
+            ""
+        };
+        let ncx = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <navMap>
+    <navPoint id="np1" playOrder="1"><navLabel><text>第一节</text></navLabel><content src="Text/ch1.xhtml#{body_id}"/></navPoint>
+    {extra_nav}
+  </navMap>
+</ncx>"#
+        );
+        let repeat = if long_file { 240 } else { 3 };
+        let mut ch1 = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body id="{body_id}"><p>序言。</p>"#
+        );
+        if dup_descendant_id {
+            ch1.push_str(&format!(r#"<h2 id="{body_id}">重名锚点</h2>"#));
+        }
+        for _ in 0..repeat {
+            ch1.push_str("<p>这是一段足够长的正文内容，用来覆盖长短文件两种切分路径。</p>");
+        }
+        if extra_cut {
+            ch1.push_str(r#"<h2 id="inner-cut">第二节</h2>"#);
+            for _ in 0..repeat {
+                ch1.push_str("<p>第二节的正文内容继续展开。</p>");
+            }
+        }
+        ch1.push_str("</body></html>");
+
+        {
+            let file = std::fs::File::create(&epub_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            for (name, data) in [
+                ("META-INF/container.xml", container.as_slice()),
+                ("OEBPS/content.opf", opf.as_bytes()),
+                ("OEBPS/toc.ncx", ncx.as_bytes()),
+                ("OEBPS/Text/ch1.xhtml", ch1.as_bytes()),
+            ] {
+                zip.start_file(name, opts).unwrap();
+                zip.write_all(data).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+
+        let book = epub::read(&epub_path).expect("valid EPUB with body id TOC anchor must import");
+        prop_assert!(!book.sections.is_empty());
+        prop_assert!(!book.toc.is_empty());
+        for entry in &book.toc {
+            prop_assert!((entry.section as usize) < book.sections.len());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
