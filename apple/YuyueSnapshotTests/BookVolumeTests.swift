@@ -118,4 +118,49 @@ struct BookVolumeTests {
         #expect(!reopened1.followSystemVolume)
         #expect(abs(reopened1.bookVolume - 1.35) < 0.001)
     }
+
+    @MainActor @Test func podcastHubAppliesAndIsolatesPerEpisodeVolumeUpTo150Percent() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "podcast-vol-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let core = try YuyueCore.open(dataDir: root.path, deviceName: "Test", platform: "macos")
+
+        let ep1 = "podcast-ep-a-\(UUID().uuidString)"
+        let ep2 = "podcast-ep-b-\(UUID().uuidString)"
+        defer {
+            UserDefaults.standard.removeObject(forKey: BookVolumeStore.followKey(ep1))
+            UserDefaults.standard.removeObject(forKey: BookVolumeStore.levelKey(ep1))
+            UserDefaults.standard.removeObject(forKey: BookVolumeStore.followKey(ep2))
+            UserDefaults.standard.removeObject(forKey: BookVolumeStore.levelKey(ep2))
+        }
+
+        let hub = PodcastHub(core: core, dataDir: root)
+        #expect(hub.volumeState(for: ep1).followSystem)
+        #expect(hub.volumeState(for: ep2).followSystem)
+
+        hub.setIssueVolume(1.4, for: ep1)
+        let ep1Boosted = hub.volumeState(for: ep1)
+        #expect(!ep1Boosted.followSystem)
+        #expect(abs(ep1Boosted.clampedVolume - 1.4) < 0.001)
+        #expect(hub.volumeState(for: ep2).followSystem)
+
+        let fullGain = hub.resolvedPlaybackGain(for: ep1)
+        #expect(fullGain.linearVolume == 1.0)
+        #expect(abs(fullGain.boostGain - 1.4) < 0.001)
+
+        hub.setDucking(true)
+        let duckedGain = hub.resolvedPlaybackGain(for: ep1)
+        #expect(abs(duckedGain.linearVolume - (1.4 * 0.065)) < 0.001)
+        #expect(duckedGain.boostGain == 1.0)
+        hub.setDucking(false)
+
+        hub.toggleMute(for: ep1)
+        #expect(hub.volumeState(for: ep1).clampedVolume == 0)
+
+        hub.toggleMute(for: ep1)
+        #expect(abs(hub.volumeState(for: ep1).clampedVolume - 1.4) < 0.001)
+
+        hub.setFollowSystemVolume(true, for: ep1)
+        #expect(hub.volumeState(for: ep1).followSystem)
+        #expect(abs(hub.volumeState(for: ep1).clampedVolume - 1.4) < 0.001)
+    }
 }

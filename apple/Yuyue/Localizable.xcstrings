@@ -39783,6 +39783,23 @@
         }
       }
     },
+    "已开启逐句模式 · 请先在「字幕」中导入或本机生成字幕，字幕就绪后自动生效" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Step mode on · import or generate subtitles in Subtitles first; activates automatically once ready"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已開啟逐句模式 · 請先在「字幕」中匯入或本機產生字幕，字幕就緒後自動生效"
+          }
+        }
+      }
+    },
     "已录 · %@ 秒" : {
       "localizations" : {
         "en" : {
@@ -44290,6 +44307,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "待複習 %lld 個生詞將自然編入對話"
+          }
+        }
+      }
+    },
+    "待字幕就绪" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for subtitles"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待字幕就緒"
           }
         }
       }
@@ -50242,6 +50276,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "播客：速度、朗讀高亮、逐句模式、盲聽"
+          }
+        }
+      }
+    },
+    "播客：速度、音量、朗读高亮、逐句模式、盲听" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podcast: speed, volume, reading highlight, step mode, blind listen"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播客：速度、音量、朗讀高亮、逐句模式、盲聽"
           }
         }
       }
@@ -94653,6 +94704,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "需先開啟書架"
+          }
+        }
+      }
+    },
+    "需先有字幕" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subtitles needed"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需先有字幕"
           }
         }
       }

@@ -61,7 +61,7 @@ struct PodcastReaderView: View {
     @State private var importingSubtitle = false
     @State private var readHighlightStyle: ReadHighlightStyle = .text
     @State private var readHighlightColor: String?
-    @AppStorage("listen.stepGuideSeen") private var stepGuideSeen = false
+    @AppStorage("podcast.stepGuideSeen") private var stepGuideSeen = false
     @State private var stepGuideOpen = false
     @State private var listenCardOpen = false
     @State private var expandedSkipIndices: Set<Int> = []
@@ -334,6 +334,9 @@ struct PodcastReaderView: View {
                         onUpdateHighlight: { applyReadHighlight($0) },
                         onToggleStepMode: { on in
                             hub.setStepMode(on, for: issue.id)
+                            if on && shownSentences.isEmpty {
+                                showToast(String(localized: "已开启逐句模式 · 请先在「字幕」中导入或本机生成字幕，字幕就绪后自动生效"))
+                            }
                         },
                         onToggleBlind: { toggleBlindListen() }
                     )
@@ -776,7 +779,7 @@ struct PodcastReaderView: View {
         #if os(macOS)
         .onHover { over in hoveredControl = over ? "listenCard" : (hoveredControl == "listenCard" ? nil : hoveredControl) }
         .animation(YYMotion.quick, value: isHovered)
-        .help(String(localized: "播客：速度、朗读高亮、逐句模式、盲听"))
+        .help(String(localized: "播客：速度、音量、朗读高亮、逐句模式、盲听"))
         .popover(isPresented: $listenCardOpen, arrowEdge: .top) {
             PodcastListenCard(
                 hub: hub,
@@ -789,6 +792,9 @@ struct PodcastReaderView: View {
                 onUpdateHighlight: { applyReadHighlight($0) },
                 onToggleStepMode: { on in
                     hub.setStepMode(on, for: issue.id)
+                    if on && shownSentences.isEmpty {
+                        showToast(String(localized: "已开启逐句模式 · 请先在「字幕」中导入或本机生成字幕，字幕就绪后自动生效"))
+                    }
                 },
                 onToggleBlind: { toggleBlindListen() }
             )
@@ -3363,8 +3369,8 @@ private struct VoiceLevelBars: View {
 }
 
 /// Book-Reader-identical Listen popover card (`ListenCard` 1:1) for Podcast playback:
-/// speed slider (`0.8× .. 3×` · 不变调), in-card sliding `朗读高亮` visual picker subpage,
-/// and `逐句模式` / `盲听` toggle tiles.
+/// speed slider (`0.8× .. 3×` · 不变调), per-episode independent volume (`0%–150%` · 跟随系统),
+/// in-card sliding `朗读高亮` visual picker subpage, and `逐句模式` / `盲听` toggle tiles.
 private struct PodcastListenCard: View {
     let hub: PodcastHub
     let issue: PodcastIssue
@@ -3477,12 +3483,25 @@ private struct PodcastListenCard: View {
 
             speedSection
 
+            volumeSection
+
             if hasSentences {
                 highlightRow
             }
 
             tilesSection
         }
+    }
+
+    private var volumeSection: some View {
+        let vol = hub.volumeState(for: issue.id)
+        return BookVolumeControl(
+            followSystem: vol.followSystem,
+            volume: vol.clampedVolume,
+            onFollowSystemChange: { hub.setFollowSystemVolume($0, for: issue.id) },
+            onVolumeChange: { hub.setIssueVolume($0, for: issue.id) },
+            onToggleMute: { hub.toggleMute(for: issue.id) }
+        )
     }
 
     private var speedSection: some View {
@@ -3580,18 +3599,21 @@ private struct PodcastListenCard: View {
 
     @ViewBuilder
     private var tilesSection: some View {
+        let stepDetail: String = if hasSentences {
+            hub.stepMode ? String(localized: "每句停下") : String(localized: "关")
+        } else {
+            hub.stepMode ? String(localized: "待字幕就绪") : String(localized: "需先有字幕")
+        }
         let items = Group {
-            if hasSentences {
-                modeTile(
-                    icon: "arrow.down.to.line",
-                    title: String(localized: "逐句模式"),
-                    detail: hub.stepMode ? String(localized: "每句停下") : String(localized: "关"),
-                    on: hub.stepMode
-                ) {
-                    onToggleStepMode(!hub.stepMode)
-                }
-                .help(String(localized: "每句朗读完毕自动暂停，按下一句继续"))
+            modeTile(
+                icon: "arrow.down.to.line",
+                title: String(localized: "逐句模式"),
+                detail: stepDetail,
+                on: hub.stepMode
+            ) {
+                onToggleStepMode(!hub.stepMode)
             }
+            .help(String(localized: "每句朗读完毕自动暂停，按下一句继续"))
 
             modeTile(
                 icon: "eye.slash",
@@ -3604,13 +3626,12 @@ private struct PodcastListenCard: View {
             .help(String(localized: "隐藏正文，悬停或轻点句子可偷看"))
         }
 
-        let cols = hasSentences ? 2 : 1
         #if os(iOS)
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: cols), spacing: 8) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
             items
         }
         #else
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: cols), spacing: 6) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 2), spacing: 6) {
             items
         }
         #endif

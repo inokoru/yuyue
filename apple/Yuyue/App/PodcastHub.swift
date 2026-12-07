@@ -130,11 +130,15 @@ final class PodcastHub {
     }
     /// Persistent per-voice-card toggle in the Voices drawer (`voiceID -> Bool`).
     private(set) var rememberedVoices: [String: Bool]
+    /// Per-episode independent listening volume (defaults to following system volume; 0%–150%).
+    private(set) var volumeCache: [String: BookVolumeState] = [:]
+    @ObservationIgnored private var lastNonZeroVolumes: [String: Float] = [:]
     /// External presentation request on iOS when tapping the floating Podcast mini-player bar.
     var requestedOpenIssueID: String?
 
     // MARK: Private audio engines
     @ObservationIgnored private var avPlayer: AVPlayer?
+    @ObservationIgnored private let audioTap = VoiceTap(gain: 1, clearer: false)
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var itemEndObserver: NSObjectProtocol?
     @ObservationIgnored private var clipPlayer: AVAudioPlayer?
@@ -326,6 +330,7 @@ final class PodcastHub {
     private func resumeOrStart(_ issue: PodcastIssue) {
         if activeIssueID == issue.id, avPlayer != nil, !shouldPlayTranslatedScript(for: issue) {
             claimRemote()
+            applyPlaybackVolume()
             avPlayer?.playImmediately(atRate: rate)
             isPlaying = true
             sentencePlayState = .playing
@@ -333,6 +338,69 @@ final class PodcastHub {
         } else {
             start(issue, from: activeIssueID == issue.id ? currentTime : issue.positionSec)
         }
+    }
+
+    // MARK: Per-Episode Independent Volume (0%–150%)
+
+    func volumeState(for issueID: String) -> BookVolumeState {
+        if let cached = volumeCache[issueID] { return cached }
+        return BookVolumeStore.load(bookID: issueID)
+    }
+
+    func setFollowSystemVolume(_ follow: Bool, for issueID: String) {
+        let current = volumeState(for: issueID)
+        guard current.followSystem != follow else { return }
+        let next = BookVolumeState(followSystem: follow, volume: current.clampedVolume)
+        volumeCache[issueID] = next
+        BookVolumeStore.save(bookID: issueID, state: next)
+        if activeIssueID == issueID {
+            applyPlaybackVolume()
+        }
+    }
+
+    func setIssueVolume(_ value: Float, for issueID: String) {
+        let clamped = BookVolumeStore.clamp(value)
+        if clamped >= BookVolumeStore.minRestoreVolume {
+            lastNonZeroVolumes[issueID] = clamped
+        }
+        let next = BookVolumeState(followSystem: false, volume: clamped)
+        volumeCache[issueID] = next
+        BookVolumeStore.save(bookID: issueID, state: next)
+        if activeIssueID == issueID {
+            applyPlaybackVolume()
+        }
+    }
+
+    func toggleMute(for issueID: String) {
+        let current = volumeState(for: issueID)
+        let last = lastNonZeroVolumes[issueID] ?? (
+            current.clampedVolume >= BookVolumeStore.minRestoreVolume
+                ? current.clampedVolume
+                : BookVolumeStore.defaultRestoreVolume
+        )
+        let result = BookVolumeStore.toggleMute(current: current, lastNonZero: last)
+        lastNonZeroVolumes[issueID] = result.remembered
+        volumeCache[issueID] = result.state
+        BookVolumeStore.save(bookID: issueID, state: result.state)
+        if activeIssueID == issueID {
+            applyPlaybackVolume()
+        }
+    }
+
+    func resolvedPlaybackGain(for issueID: String?) -> BookPlaybackGain {
+        let state = issueID.map { volumeState(for: $0) } ?? BookVolumeState()
+        return BookVolumeStore.resolvePlaybackGain(
+            baseGain: 1,
+            state: state,
+            fadeFactor: isDucked ? 0.065 : 1.0
+        )
+    }
+
+    private func applyPlaybackVolume() {
+        let resolved = resolvedPlaybackGain(for: activeIssueID)
+        avPlayer?.volume = resolved.linearVolume
+        audioTap.gain = resolved.boostGain
+        _pcmPlayer?.setVolume(resolved)
     }
 
     func isVoiceRemembered(_ id: String) -> Bool {
@@ -1075,6 +1143,7 @@ final class PodcastHub {
         stopAudioOnly()
         claimRemote()
         activeIssueID = issue.id
+        volumeCache[issue.id] = volumeState(for: issue.id)
         sentencePlayState = .playing
         AirTraffic.trackAudioFeatureUsed(kind: "podcast_play")
         let startAt = seconds ?? issue.positionSec
@@ -1163,9 +1232,8 @@ final class PodcastHub {
 
     func setDucking(_ duck: Bool) {
         isDucked = duck
-        // -24 dB ≈ 0.063 linear gain.
-        avPlayer?.volume = duck ? 0.065 : 1.0
-        _pcmPlayer?.setDucked(duck)
+        // -24 dB ≈ 0.065 linear gain scaled against the episode's independent volume.
+        applyPlaybackVolume()
         if duck && studioSynth?.isSpeaking == true {
             studioSynth?.pauseSpeaking(at: .word)
         }
@@ -1630,8 +1698,17 @@ final class PodcastHub {
         try? AVAudioSession.sharedInstance().setActive(true)
         #endif
         let item = AVPlayerItem(url: url)
+        item.audioTimePitchAlgorithm = .timeDomain
+        let tap = audioTap
+        Task { @MainActor in
+            if let track = try? await item.asset.loadTracks(withMediaType: .audio).first {
+                item.audioMix = VoiceTap.mix(track, tap)
+            }
+        }
         let player = AVPlayer(playerItem: item)
-        player.volume = isDucked ? 0.065 : 1.0
+        let resolved = resolvedPlaybackGain(for: issue.id)
+        player.volume = resolved.linearVolume
+        audioTap.gain = resolved.boostGain
         avPlayer = player
 
         if startAt > 0.5 {
@@ -1816,7 +1893,7 @@ final class PodcastHub {
                         trackedTts = true
                         AirTraffic.trackTtsStarted(engine: currentRender.engine, surface: "podcast")
                     }
-                    await self.pcmPlayer.play(rendered, rate: self.rate, ducked: self.isDucked)
+                    await self.pcmPlayer.play(rendered, rate: self.rate, volume: self.resolvedPlaybackGain(for: issueID))
                 } else if !Task.isCancelled {
                     if !trackedTts {
                         trackedTts = true
@@ -1824,7 +1901,14 @@ final class PodcastHub {
                     }
                     let chosenSys = (info.secondSpeaker && self.studioVoiceStyle != "studio-solo-zh") ? sysVoices.secondary : sysVoices.primary
                     let fallbackPitch: Float = (info.secondSpeaker && chosenSys?.identifier == sysVoices.primary?.identifier && self.studioVoiceStyle != "studio-solo-zh") ? 1.06 : 1.0
-                    await delegate.speak(synthesizer: synth, text: info.text, voice: chosenSys, rate: self.rate, pitch: fallbackPitch)
+                    await delegate.speak(
+                        synthesizer: synth,
+                        text: info.text,
+                        voice: chosenSys,
+                        rate: self.rate,
+                        pitch: fallbackPitch,
+                        volume: self.resolvedPlaybackGain(for: issueID).linearVolume
+                    )
                 }
                 wordTicker.cancel()
                 if Task.isCancelled { break }
@@ -1873,6 +1957,7 @@ final class PodcastHub {
         studioSynth?.stopSpeaking(at: .immediate)
         isPlaying = false
         isDucked = false
+        audioTap.gain = 1
     }
 
     private func applyRate() {
@@ -1949,33 +2034,40 @@ final class PodcastHub {
     }
 }
 
-/// Plays rendered `Speech` (`AVAudioPCMBuffer` in `Speech.format`) with live rate and ducking control.
+/// Plays rendered `Speech` (`AVAudioPCMBuffer` in `Speech.format`) with live rate, independent volume boost, and ducking control.
 private final class PodcastPCMPlayer {
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
     private let speed = AVAudioUnitTimePitch()
+    private let boostEQ = AVAudioUnitEQ(numberOfBands: 0)
     private var continuation: CheckedContinuation<Void, Never>?
     private var generation = 0
 
     init() {
+        boostEQ.bypass = true
         engine.attach(node)
         engine.attach(speed)
+        engine.attach(boostEQ)
         engine.connect(node, to: speed, format: Speech.format)
-        engine.connect(speed, to: engine.mainMixerNode, format: Speech.format)
+        engine.connect(speed, to: boostEQ, format: Speech.format)
+        engine.connect(boostEQ, to: engine.mainMixerNode, format: Speech.format)
     }
 
     func setRate(_ rate: Float) {
         speed.rate = max(0.5, min(3.0, rate))
     }
 
-    func setDucked(_ ducked: Bool) {
-        node.volume = ducked ? 0.065 : 1.0
+    func setVolume(_ gain: BookPlaybackGain) {
+        node.volume = gain.linearVolume
+        let db = gain.boostDb
+        boostEQ.globalGain = db
+        boostEQ.bypass = db <= 0.01
     }
 
-    func play(_ speech: Speech, rate: Float, ducked: Bool) async {
+    func play(_ speech: Speech, rate: Float, volume: BookPlaybackGain) async {
         stop()
         speed.rate = max(0.5, min(3.0, rate))
-        node.volume = ducked ? 0.065 : 1.0
+        setVolume(volume)
         if !engine.isRunning {
             engine.prepare()
             do {
@@ -2034,7 +2126,7 @@ private final class StudioSpeechDelegate: NSObject, AVSpeechSynthesizerDelegate,
         continuation?.resume()
     }
 
-    func speak(synthesizer: AVSpeechSynthesizer, text: String, voice: AVSpeechSynthesisVoice?, rate: Float, pitch: Float) async {
+    func speak(synthesizer: AVSpeechSynthesizer, text: String, voice: AVSpeechSynthesisVoice?, rate: Float, pitch: Float, volume: Float = 1.0) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         resumeIfNeeded()
@@ -2043,6 +2135,7 @@ private final class StudioSpeechDelegate: NSObject, AVSpeechSynthesizerDelegate,
         utterance.voice = voice
         utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * rate))
         utterance.pitchMultiplier = pitch
+        utterance.volume = min(1, max(0, volume))
         await withTaskCancellationHandler {
             await self.awaitUtterance(utterance)
         } onCancel: {
