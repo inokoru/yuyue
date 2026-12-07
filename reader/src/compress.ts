@@ -97,11 +97,10 @@ if (fonts && fonts.addEventListener) {
   });
 }
 
-/** First non-blank character after `el` in document order. */
-function nextChar(el: Element, root: Element): string {
-  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
-  w.currentNode = el;
-  for (let t = w.nextNode(); t; t = w.nextNode()) {
+/** First non-blank character after `el` in document order, reusing a single TreeWalker. */
+function nextChar(el: Element, walker: TreeWalker): string {
+  walker.currentNode = el;
+  for (let t = walker.nextNode(); t; t = walker.nextNode()) {
     if (el.contains(t)) continue;
     const m = /\S/.exec((t as Text).data);
     if (m) return m[0];
@@ -118,20 +117,35 @@ export function fitCompression(content: HTMLElement): void {
     const k = font + '|' + ch;
     return k in memo ? memo[k] : (memo[k] = measure(font, ch));
   };
+  const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, null);
+  const parentFont = new Map<Element, string>();
+  const fontOf = (el: HTMLElement): string => {
+    // `.pz-r`/`.pz-l` never override font-style/weight/family unless inline-styled.
+    const parent = !el.getAttribute('style') ? el.parentElement : null;
+    if (parent) {
+      const hit = parentFont.get(parent);
+      if (hit !== undefined) return hit;
+      const cs = getComputedStyle(parent);
+      const f = cs.fontStyle + ' ' + cs.fontWeight + ' 100px ' + cs.fontFamily;
+      parentFont.set(parent, f);
+      return f;
+    }
+    const cs = getComputedStyle(el);
+    return cs.fontStyle + ' ' + cs.fontWeight + ' 100px ' + cs.fontFamily;
+  };
   const changes: HTMLElement[] = [];
   for (let i = 0; i < els.length; i++) {
     const el = els[i] as HTMLElement;
     const ch = (el.textContent || '').trim();
     if (!ch) continue;
-    const cs = getComputedStyle(el);
-    const font = cs.fontStyle + ' ' + cs.fontWeight + ' 100px ' + cs.fontFamily;
+    const font = fontOf(el);
     const g = inkOf(font, ch);
     let keep = false;
     if (g) {
       // 0.02em tolerance for anti-aliasing and side bearings.
       if (el.classList.contains('pz-r')) {
         keep = g.w - g.r < 0.48;
-        const next = keep ? '' : nextChar(el, content);
+        const next = keep ? '' : nextChar(el, walker);
         if (next && OPENING.test(next)) {
           const n = inkOf(font, next);
           keep = !!n && n.l < 0.3;

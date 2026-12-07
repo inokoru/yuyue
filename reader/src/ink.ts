@@ -53,6 +53,10 @@ let readTextRuns: TextRun[] = [];
 let readTextTotal = 0;
 let readTextShown = -1;
 let readTextTimer = 0;
+let readTextSegs: { c0: number; c1: number; t0: number; t1: number }[] | null = null;
+let readTextSegsWords: number[] | null = null;
+let readTextSegsTotal = -1;
+let readTextSegsDur = -1;
 
 const now = (): number => (typeof window.performance?.now === 'function' ? window.performance.now() : Date.now());
 const reducedMotion =
@@ -147,7 +151,36 @@ function stopReadText(): void {
   readTextRuns = [];
   readTextTotal = 0;
   readTextShown = -1;
+  readTextSegs = null;
+  readTextSegsWords = null;
+  readTextSegsTotal = -1;
+  readTextSegsDur = -1;
   registry()?.delete('yy-read-text');
+}
+
+function getReadTextSegs(n: number, vTotal: number): { c0: number; c1: number; t0: number; t1: number }[] | null {
+  if (spanScale !== 1 || !lastWords || lastWords.length < 2) return null;
+  if (readTextSegs && readTextSegsWords === lastWords && readTextSegsTotal === n && readTextSegsDur === vTotal) {
+    return readTextSegs;
+  }
+  const segs: { c0: number; c1: number; t0: number; t1: number }[] = [];
+  const firstC = Math.max(0, Math.min(n, Math.floor(lastWords[0])));
+  const firstT = Math.max(0, lastWords[1]);
+  if (firstT > 0 && firstC > 0) {
+    segs.push({ c0: 0, c1: firstC, t0: 0, t1: firstT });
+  }
+  for (let k = 0; k + 1 < lastWords.length; k += 2) {
+    const c0 = Math.max(0, Math.min(n, Math.floor(lastWords[k])));
+    const c1 = Math.max(c0, Math.min(n, k + 2 < lastWords.length ? Math.floor(lastWords[k + 2]) : n));
+    const t0 = Math.max(0, lastWords[k + 1]);
+    const t1 = Math.max(t0 + 1, k + 3 < lastWords.length ? lastWords[k + 3] : vTotal);
+    segs.push({ c0, c1, t0, t1 });
+  }
+  readTextSegs = segs;
+  readTextSegsWords = lastWords;
+  readTextSegsTotal = n;
+  readTextSegsDur = vTotal;
+  return segs;
 }
 
 function computeSpokenChars(ve: number, vTotal: number): { chars: number; nextInMs: number } {
@@ -156,33 +189,21 @@ function computeSpokenChars(ve: number, vTotal: number): { chars: number; nextIn
   if (full || ve >= vTotal) return { chars: n, nextInMs: -1 };
   if (ve <= 0 && !playing) return { chars: 0, nextInMs: -1 };
 
-  if (spanScale === 1 && lastWords && lastWords.length >= 2) {
-    const segs: { c0: number; c1: number; t0: number; t1: number }[] = [];
-    const firstC = Math.max(0, Math.min(n, Math.floor(lastWords[0])));
-    const firstT = Math.max(0, lastWords[1]);
-    if (firstT > 0 && firstC > 0) {
-      segs.push({ c0: 0, c1: firstC, t0: 0, t1: firstT });
-    }
-    for (let k = 0; k + 1 < lastWords.length; k += 2) {
-      const c0 = Math.max(0, Math.min(n, Math.floor(lastWords[k])));
-      const c1 = Math.max(c0, Math.min(n, k + 2 < lastWords.length ? Math.floor(lastWords[k + 2]) : n));
-      const t0 = Math.max(0, lastWords[k + 1]);
-      const t1 = Math.max(t0 + 1, k + 3 < lastWords.length ? lastWords[k + 3] : vTotal);
-      segs.push({ c0, c1, t0, t1 });
-    }
+  const segs = getReadTextSegs(n, vTotal);
+  if (segs) {
     for (const seg of segs) {
       if (ve < seg.t0) {
-        return { chars: seg.c0, nextInMs: Math.max(16, seg.t0 - ve) };
+        return { chars: seg.c0, nextInMs: Math.max(24, seg.t0 - ve) };
       }
       if (ve < seg.t1) {
         const spanC = seg.c1 - seg.c0;
         const spanT = Math.max(1, seg.t1 - seg.t0);
-        if (spanC <= 0) return { chars: seg.c1, nextInMs: Math.max(16, seg.t1 - ve) };
+        if (spanC <= 0) return { chars: seg.c1, nextInMs: Math.max(24, seg.t1 - ve) };
         const frac = Math.min(1, Math.max(0, (ve - seg.t0) / spanT));
         const local = ve <= seg.t0 ? 1 : Math.min(spanC, Math.max(1, Math.ceil(frac * spanC)));
         const chars = Math.min(n, seg.c0 + local);
         const nextAt = seg.t0 + (local / spanC) * spanT;
-        return { chars, nextInMs: chars < n ? Math.max(16, nextAt - ve) : -1 };
+        return { chars, nextInMs: chars < n ? Math.max(24, nextAt - ve) : -1 };
       }
     }
     return { chars: n, nextInMs: -1 };
@@ -192,7 +213,7 @@ function computeSpokenChars(ve: number, vTotal: number): { chars: number; nextIn
   const frac = Math.min(1, Math.max(0, ve / dur));
   const chars = ve <= 0 ? 1 : Math.min(n, Math.max(1, Math.ceil(frac * n)));
   const nextAt = (chars / n) * dur;
-  return { chars, nextInMs: chars < n ? Math.max(16, nextAt - ve) : -1 };
+  return { chars, nextInMs: chars < n ? Math.max(24, nextAt - ve) : -1 };
 }
 
 function showReadText(): void {
@@ -242,11 +263,11 @@ function startReadText(nodes: Text[]): void {
   showReadText();
 }
 
-function teardown(): void {
+function teardown(keepReading = false): void {
   clearTimers();
   stopWords();
   stopReadText();
-  document.documentElement.removeAttribute('data-yy-reading');
+  if (!keepReading) document.documentElement.removeAttribute('data-yy-reading');
   for (const b of bars) if (b.anim) b.anim.cancel();
   bars = [];
   if (inkLayer) {
@@ -405,10 +426,11 @@ function sameTiming(a: number[] | null, b: number[] | null): boolean {
 function startWords(frags: HTMLElement[], list: number[] | null): void {
   stopWords();
   lastWords = list?.slice() ?? null;
+  readTextSegs = null;
   if (!full && list && list.length >= 4) words = timedWords(frags, list);
   for (const f of frags) f.classList.toggle('yy-ink-lite', words.length > 0);
   inkLayer?.classList.toggle('yy-ink-lite', words.length > 0);
-  showWord();
+  if (words.length) showWord();
 }
 
 function ensureInkLayer(): HTMLElement {
@@ -500,10 +522,27 @@ function textNodesIn(el: Element): Text[] {
 }
 
 function build(s: number, dur: number, e: number, play: boolean, list: number[] | null, announce = true, pend = false): void {
-  teardown();
+  // Read geometry before DOM class mutations so transitioning between sentences avoids a forced layout.
   const rawFrags = fragmentsOf(s);
+  const nextStyle = inkStyle();
   const tr = rawFrags.every((f) => f.getClientRects().length === 0) ? translationBlockOf(s) : null;
   const frags = tr ? [tr.el] : rawFrags;
+  const useBoxes = nextStyle === 'fill' || nextStyle === 'sweep' || nextStyle === 'focus';
+  const h = inkHeightPx();
+  const dx = window.pageXOffset;
+  const dy = window.pageYOffset;
+  const measuredBoxes = frags.map((el) => {
+    if (useBoxes) return fragmentBoxes(el);
+    const rs = el.getClientRects();
+    const out: { left: number; top: number; right: number; bottom: number; page: number }[] = [];
+    for (let k = 0; k < rs.length; k++) {
+      if (rs[k].width <= 0) continue;
+      out.push({ left: rs[k].left, top: rs[k].top, right: rs[k].right, bottom: rs[k].bottom, page: pageOfRect(rs[k]) });
+    }
+    return out;
+  });
+
+  teardown(true);
   spanScale = tr ? Math.max(1, tr.last - tr.first + 1) : 1;
   spanIndex = tr ? Math.max(0, Math.min(spanScale - 1, s - tr.first)) : 0;
 
@@ -517,9 +556,11 @@ function build(s: number, dur: number, e: number, play: boolean, list: number[] 
   playing = play;
   pending = pend;
   full = useFull();
-  currentStyle = inkStyle();
+  currentStyle = nextStyle;
   const hasHighlightApi = !!(HighlightCtor && registry());
-  document.documentElement.setAttribute('data-yy-reading', '1');
+  if (document.documentElement.getAttribute('data-yy-reading') !== '1') {
+    document.documentElement.setAttribute('data-yy-reading', '1');
+  }
   if (tr) {
     tr.el.classList.add('yy-tr-ink');
     if (pend && !full) tr.el.classList.add('yy-ink-pending');
@@ -538,20 +579,16 @@ function build(s: number, dur: number, e: number, play: boolean, list: number[] 
   let acc = 0;
   const vDur = visualTotal();
   const sentenceOffsetMs = dur * spanIndex;
-  const h = inkHeightPx();
-  const dx = window.pageXOffset;
-  const dy = window.pageYOffset;
   const out = document.createDocumentFragment();
-  const useBoxes = currentStyle === 'fill' || currentStyle === 'sweep' || currentStyle === 'focus';
 
-  frags.forEach((el, i) => {
+  frags.forEach((_el, i) => {
     const share = chars > 0 ? lens[i] / chars : 1 / frags.length;
     const segStart = vDur * acc;
     const segDur = Math.max(1, vDur * share);
     acc += share;
+    const boxes = measuredBoxes[i];
 
     if (useBoxes) {
-      const boxes = fragmentBoxes(el);
       let sum = 0;
       for (const b of boxes) sum += b.right - b.left;
       let before = 0;
@@ -587,27 +624,22 @@ function build(s: number, dur: number, e: number, play: boolean, list: number[] 
         }
       }
     } else {
-      const rs = el.getClientRects();
-      const boxes: { left: number; bottom: number; w: number; page: number }[] = [];
       let sum = 0;
-      for (let k = 0; k < rs.length; k++) {
-        if (rs[k].width <= 0) continue;
-        boxes.push({ left: rs[k].left, bottom: rs[k].bottom, w: rs[k].width, page: pageOfRect(rs[k]) });
-        sum += rs[k].width;
-      }
+      for (const b of boxes) sum += b.right - b.left;
       let before = 0;
       for (const b of boxes) {
+        const w = b.right - b.left;
         const boxStart = segStart + (sum > 0 ? (segDur * before) / sum : 0);
-        const boxDur = Math.max(1, sum > 0 ? (segDur * b.w) / sum : segDur);
+        const boxDur = Math.max(1, sum > 0 ? (segDur * w) / sum : segDur);
         if (boxStart + boxDur >= sentenceOffsetMs && boxStart <= sentenceOffsetMs + dur) {
           const localStart = Math.max(0, boxStart - sentenceOffsetMs);
           const last = events[events.length - 1];
           if (!last || last.page !== b.page) events.push({ t: localStart, page: b.page });
         }
-        before += b.w;
+        before += w;
         if (currentStyle === 'line' && !full) {
           const bar = document.createElement('i');
-          bar.style.cssText = `left:${b.left + dx}px;top:${b.bottom + dy - h}px;width:${b.w}px;height:${h}px`;
+          bar.style.cssText = `left:${b.left + dx}px;top:${b.bottom + dy - h}px;width:${w}px;height:${h}px`;
           out.appendChild(bar);
           bars.push({ el: bar, start: boxStart, dur: boxDur, anim: null });
         }

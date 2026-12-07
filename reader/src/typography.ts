@@ -254,6 +254,8 @@ export function classify(content: HTMLElement): void {
   const blocks: Block[] = [];
   const styled: HTMLElement[] = [];
   const wrappers: HTMLElement[] = [];
+  const picContainers: HTMLElement[] = [];
+  const lh1Runs: HTMLElement[] = [];
   const all = content.getElementsByTagName('*');
   for (let i = 0; i < all.length; i++) {
     const el = all[i] as HTMLElement;
@@ -265,19 +267,21 @@ export function classify(content: HTMLElement): void {
     if (tag === 'YY-PAGES' || el.classList.contains('yy-meta') || el.classList.contains('yy-ch-summary')) continue;
     if (el.closest('.yy-meta, .yy-ch-summary, .yy-footnote, .yy-md-img-fallback, .yy-md-net-img, .yy-md-task')) continue;
     if (PARA.test(tag) && isStandalonePictureContainer(el)) {
-      el.classList.add('yy-pic');
+      picContainers.push(el);
     }
+    const isWrapperCandidate = WRAPPER.test(tag);
+    const len = hasDirectText(el);
+    if (!len && !isWrapperCandidate) continue;
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.display.indexOf('inline') === 0) continue;
     if (
-      WRAPPER.test(tag)
+      isWrapperCandidate
       && !el.closest('pre, table')
       && !hasBoxDecoration(cs)
       && (px(cs.marginLeft) > 0.5 || px(cs.marginRight) > 0.5 || px(cs.paddingLeft) > 0.5 || px(cs.paddingRight) > 0.5)
     ) {
       wrappers.push(el);
     }
-    const len = hasDirectText(el);
     if (!len) continue;
     const size = px(cs.fontSize) || 16;
     const align = alignOf(cs.textAlign, cs.direction === 'rtl');
@@ -323,10 +327,13 @@ export function classify(content: HTMLElement): void {
     if (!b) continue;
     const cs = getComputedStyle(el);
     if (px(cs.fontSize) > b.size * 1.3 && cs.cssFloat === 'none' && cs.display.indexOf('inline') === 0) {
-      el.classList.add('yy-lh1');
+      lh1Runs.push(el);
     }
     inlineRuns.push({ el, b, family: cs.fontFamily, weight: parseWeight(cs.fontWeight) });
   }
+  // Apply deferred class writes only after all `getComputedStyle()` reads finish.
+  for (let i = 0; i < picContainers.length; i++) picContainers[i].classList.add('yy-pic');
+  for (let i = 0; i < lh1Runs.length; i++) lh1Runs[i].classList.add('yy-lh1');
   root.removeAttribute('data-yy-raw');
   if (!blocks.length) return;
 

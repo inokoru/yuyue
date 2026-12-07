@@ -14,7 +14,7 @@ const target = ['es2017', 'chrome58', 'safari18'];
 const common = {
   absWorkingDir: root,
   bundle: true,
-  minify: false,
+  minify: !watch,
   target,
   logLevel: 'info',
   legalComments: 'none',

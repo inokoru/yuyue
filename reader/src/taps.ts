@@ -42,8 +42,21 @@ let down: Down | null = null;
 let pending: PendingTap | null = null;
 let lastStepTap: { sentence: number; x: number; y: number; at: number } | null = null;
 let isScrollAnimating: () => boolean = () => false;
+const wiredTables = new WeakSet<HTMLElement>();
 
 const now = (): number => (window.performance && performance.now ? performance.now() : Date.now());
+
+/** Attaches non-passive wheel handlers ONLY to actually-scrollable Markdown table wrappers so
+ *  normal books (and non-table areas) keep full compositor-thread scrolling. */
+export function syncTableWheelListeners(rootEl: HTMLElement): void {
+  const wraps = rootEl.querySelectorAll('.yy-md-table-x, .yy-md-table-scroll');
+  for (let i = 0; i < wraps.length; i++) {
+    const wrap = wraps[i] as HTMLElement;
+    if (wiredTables.has(wrap)) continue;
+    wiredTables.add(wrap);
+    wrap.addEventListener('wheel', onWheel, { passive: false });
+  }
+}
 
 function scrollableTableOf(el: EventTarget | null): HTMLElement | null {
   if (!el || !(el instanceof Element)) return null;
@@ -319,7 +332,6 @@ export function initTaps(c: HTMLElement, animating: () => boolean): void {
   document.addEventListener('pointermove', onMove, true);
   document.addEventListener('pointerup', onUp, true);
   document.addEventListener('pointercancel', onCancel, true);
-  document.addEventListener('wheel', onWheel, { passive: false, capture: true });
   document.addEventListener('click', stopLink, true);
   document.addEventListener('auxclick', stopLink, true);
   // A drag (of a link, a picture or selected text) is never a tap.

@@ -33,6 +33,22 @@ let touchGlide = false;
 let lastScrollAt = 0;
 let touchCheckTimer = 0;
 let bridgeSettings: Settings = {};
+let boundsDirty = true;
+let cachedStart = 0;
+let cachedEnd = 0;
+let cachedScrollH = 0;
+
+export function invalidateBounds(): void {
+  boundsDirty = true;
+}
+
+function ensureBounds(): void {
+  if (!boundsDirty) return;
+  cachedStart = chapter ? chapter.offsetTop : 0;
+  cachedScrollH = document.scrollingElement?.scrollHeight ?? 0;
+  cachedEnd = chapter ? cachedStart + chapter.offsetHeight : cachedScrollH;
+  boundsDirty = false;
+}
 
 export const isPreview = window.parent !== window && new URLSearchParams(location.search).has('yy-preview');
 
@@ -242,14 +258,15 @@ function layoutStrip(strip: Strip | null): void {
   if (!waiting && used < H - 1 && strip.slices.length < strip.paths.length) {
     mountSlice(strip, strip.slices.length, H - used);
   }
+  boundsDirty = true;
 }
 
-export function applySettings(settings: Settings): void {
+export function applySettings(settings: Settings, relayoutFollows = false): void {
   bridgeSettings = { ...bridgeSettings, ...settings };
   for (const strip of [previous, next]) {
     if (!strip) continue;
     for (const slice of strip.slices) syncSlice(slice);
-    layoutStrip(strip);
+    if (!relayoutFollows) layoutStrip(strip);
   }
 }
 
@@ -292,23 +309,28 @@ export function configure(content: HTMLElement, prevSpec: NeighborSpec, nextSpec
     chapter = null;
     document.documentElement.removeAttribute('data-yy-continuous');
   }
+  boundsDirty = true;
   window.scrollTo(0, start() + offset);
   layoutStrip(previous);
   layoutStrip(next);
+  boundsDirty = true;
   return true;
 }
 
 export function onResize(): void {
   layoutStrip(previous);
   layoutStrip(next);
+  boundsDirty = true;
 }
 
 export function start(): number {
-  return chapter ? chapter.offsetTop : 0;
+  ensureBounds();
+  return cachedStart;
 }
 
 export function end(): number {
-  return chapter ? start() + chapter.offsetHeight : document.scrollingElement?.scrollHeight ?? 0;
+  ensureBounds();
+  return cachedEnd;
 }
 
 export function join(edge: 'start' | 'end', offset: number, allowOverflow = false): number {
@@ -362,13 +384,16 @@ export function onSettle(): void {
 export function onScroll(): void {
   if (!chapter || crossing) return;
   lastScrollAt = performance.now();
+  ensureBounds();
   const y = window.scrollY;
-  const maxY = (document.scrollingElement?.scrollHeight ?? 0) - window.innerHeight;
-  const forwardEdge = next && maxY > start() ? Math.min(end(), maxY) : end();
+  const maxY = cachedScrollH - window.innerHeight;
+  const s = cachedStart;
+  const e = cachedEnd;
+  const forwardEdge = next && maxY > s ? Math.min(e, maxY) : e;
   const forward = !!next && y >= forwardEdge - 1;
   // On touch screens, keep dragging/gliding smoothly into the previous preview while the finger
   // or momentum is active, and hand off seamlessly once settled or at the top of the preview.
-  const backward = !!previous && y < start() - 1 && (!(touching || touchGlide) || y <= 1);
+  const backward = !!previous && y < s - 1 && (!(touching || touchGlide) || y <= 1);
   if (!forward && !backward) return;
   crossing = true;
   if (crossingReset) clearTimeout(crossingReset);
@@ -379,6 +404,6 @@ export function onScroll(): void {
   post({
     type: 'continuousEdge',
     deltaY: forward ? 1 : -1,
-    offset: Math.max(0, Math.round(forward ? y - forwardEdge : start() - y)),
+    offset: Math.max(0, Math.round(forward ? y - forwardEdge : s - y)),
   });
 }

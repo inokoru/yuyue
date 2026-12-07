@@ -22,9 +22,21 @@ interface ViewportBox {
   bottom: number;
 }
 
-function isHiddenElement(el: Element | null, content: HTMLElement): boolean {
+function isHiddenElement(el: Element | null, content: HTMLElement, cache: Map<Element, boolean>): boolean {
+  if (!el || el === content.parentElement) return false;
+  const cached = cache.get(el);
+  if (cached !== undefined) return cached;
+
+  const chain: Element[] = [];
   let cur: Element | null = el;
+  let hidden = false;
   while (cur && cur !== content.parentElement) {
+    const hit = cache.get(cur);
+    if (hit !== undefined) {
+      hidden = hit;
+      break;
+    }
+    chain.push(cur);
     if (
       cur.nodeName === 'RT' ||
       cur.nodeName === 'RP' ||
@@ -40,16 +52,19 @@ function isHiddenElement(el: Element | null, content: HTMLElement): boolean {
           cur.classList.contains('yy-md-net-img') ||
           cur.classList.contains('yy-continuous-preview')))
     ) {
-      return true;
+      hidden = true;
+      break;
     }
     const cs = getComputedStyle(cur);
     if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') <= 0.05) {
-      return true;
+      hidden = true;
+      break;
     }
     if (cur === content) break;
     cur = cur.parentElement;
   }
-  return false;
+  for (let i = 0; i < chain.length; i++) cache.set(chain[i], hidden);
+  return hidden;
 }
 
 function activeViewport(content: HTMLElement): ViewportBox | null {
@@ -164,8 +179,8 @@ function visibleRunsInTextNode(t: Text, vp: ViewportBox, occluded: DOMRect[], pr
   }
 
   function scan(lo: number, hi: number): void {
-    // A single text node can span dozens of pages. Discard offscreen halves with one
-    // range read each. This also works with RTL runs and multicolumn fragments.
+    // A single text node can span dozens of pages. Discard offscreen halves and accept fully
+    // onscreen halves with one range read each (avoids O(N_chars) Range.getClientRects probing).
     if (hi - lo > 32) {
       probe.setStart(t, lo);
       probe.setEnd(t, hi);
@@ -174,13 +189,30 @@ function visibleRunsInTextNode(t: Text, vp: ViewportBox, occluded: DOMRect[], pr
         if (runStart >= 0 && /\S/.test(data.slice(lo, hi))) finishRun();
         return;
       }
-      if (box.left < vp.left || box.right > vp.right || box.top < vp.top || box.bottom > vp.bottom) {
-        let mid = lo + Math.floor((hi - lo) / 2);
-        if (utf16Step(data, mid - 1) === 2) mid++;
-        scan(lo, mid);
-        scan(mid, hi);
+      if (
+        box.width > 0.25 &&
+        box.height > 0.25 &&
+        box.left >= vp.left &&
+        box.right <= vp.right &&
+        box.top >= vp.top &&
+        box.bottom <= vp.bottom &&
+        (occluded.length === 0 || !occluded.some((o) => rectIntersects(box, o)))
+      ) {
+        let s = lo;
+        while (s < hi && /\s/.test(data[s])) s++;
+        if (s < hi) {
+          let e = hi;
+          while (e > s && /\s/.test(data[e - 1])) e--;
+          if (runStart < 0) runStart = s;
+          runEnd = e;
+        }
         return;
       }
+      let mid = lo + Math.floor((hi - lo) / 2);
+      if (utf16Step(data, mid - 1) === 2) mid++;
+      scan(lo, mid);
+      scan(mid, hi);
+      return;
     }
 
     for (let i = lo; i < hi;) {
@@ -220,6 +252,7 @@ export function computeVisibleSpans(content: HTMLElement): VisibleSpan[] {
   if (last < first) return [];
 
   const occluded = getOccludedRects();
+  const hiddenCache = new Map<Element, boolean>();
   const probe = document.createRange();
   const raw: VisibleSpan[] = [];
   const sentenceLengths: number[] = [];
@@ -245,7 +278,7 @@ export function computeVisibleSpans(content: HTMLElement): VisibleSpan[] {
     let baseOff = 0;
     for (const t of marks.textNodes(s)) {
       const nodeLen = t.data.length;
-      if (nodeLen > 0 && content.contains(t) && !isHiddenElement(t.parentElement, content)) {
+      if (nodeLen > 0 && content.contains(t) && !isHiddenElement(t.parentElement, content, hiddenCache)) {
         const runs = visibleRunsInTextNode(t, vp, occluded, probe);
         for (const [lo, hi] of runs) {
           if (hi > lo) {

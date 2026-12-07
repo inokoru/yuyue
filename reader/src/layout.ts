@@ -8,6 +8,7 @@
 
 import { log } from './bridge';
 import * as continuous from './continuous';
+import { syncTableWheelListeners } from './taps';
 
 type Mode = 'paginated' | 'scrolled';
 
@@ -189,12 +190,20 @@ function fitTables(): void {
   const colW = paginated ? Math.max(1, state.W / cols - 2 * m) : Math.max(1, state.W - 2 * m);
   const colH = Math.max(120, state.H - topInset() - cssPx('--yy-bottom', 88));
 
+  // Batch write pass 1: reset classes on all wraps before measuring any table so layout runs once.
+  const entries: { wrap: HTMLElement; table: HTMLElement }[] = [];
   for (let i = 0; i < wraps.length; i++) {
     const wrap = wraps[i] as HTMLElement;
     wrap.classList.remove('yy-md-table-x', 'yy-md-table-scroll');
     const table = wrap.querySelector('table') as HTMLElement | null;
-    if (!table) continue;
+    if (table) entries.push({ wrap, table });
+  }
+  if (!entries.length) return;
 
+  // Batch read pass: measure all tables with zero interleaved DOM mutations.
+  const actions: { wrap: HTMLElement; addX: boolean; addScroll: boolean }[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const { wrap, table } = entries[i];
     // Measure per-row intrinsic width without multicolumn fragmentation skewing table.scrollWidth.
     const availableW = Math.min(colW, wrap.clientWidth || colW);
     const rows = table.querySelectorAll('tr');
@@ -217,18 +226,22 @@ function fitTables(): void {
       if (cellMaxH > colH - 2) hasGiantRow = true;
     }
     if (!paginated) {
-      if (needsX) wrap.classList.add('yy-md-table-x');
-      continue;
-    }
-
-    if (hasGiantRow) {
-      if (needsX) wrap.classList.add('yy-md-table-x', 'yy-md-table-scroll');
-      else wrap.classList.add('yy-md-table-scroll');
+      if (needsX) actions.push({ wrap, addX: true, addScroll: false });
+    } else if (hasGiantRow) {
+      actions.push({ wrap, addX: needsX, addScroll: true });
     } else if (needsX) {
-      if (totalRowH > colH - 2) wrap.classList.add('yy-md-table-x', 'yy-md-table-scroll');
-      else wrap.classList.add('yy-md-table-x');
+      actions.push({ wrap, addX: true, addScroll: totalRowH > colH - 2 });
     }
   }
+
+  // Batch write pass 2: apply classes and wire scoped wheel listeners only on scrollable tables.
+  for (let i = 0; i < actions.length; i++) {
+    const a = actions[i];
+    if (a.addX && a.addScroll) a.wrap.classList.add('yy-md-table-x', 'yy-md-table-scroll');
+    else if (a.addX) a.wrap.classList.add('yy-md-table-x');
+    else if (a.addScroll) a.wrap.classList.add('yy-md-table-scroll');
+  }
+  if (actions.length) syncTableWheelListeners(content);
 }
 
 /** Measures the page box, counts pages, places the markers and computes the geometry. */
@@ -267,6 +280,7 @@ export function measure(): void {
   } else {
     fitTables();
     setMarkers(0, W);
+    continuous.invalidateBounds();
     const sh = continuous.end() - continuous.start();
     state.pageCount = Math.max(1, Math.ceil((sh - 1) / H));
   }
@@ -679,10 +693,10 @@ function charAt(q: Chars, i: number): { node: Text; offset: number } {
   return { node: q.nodes[lo], offset: i - q.starts[lo] };
 }
 
-const range = (): Range => document.createRange();
+let probeRange: Range | null = null;
 
 function charRect(node: Text, off: number): ClientRect | null {
-  const r = range();
+  const r = probeRange || (probeRange = document.createRange());
   r.setStart(node, off);
   r.setEnd(node, Math.min(node.data.length, off + 1));
   const rs = r.getClientRects();
@@ -849,18 +863,30 @@ export function restoreAnchor(a: Anchor | null): number {
  *  except when that sentence began above the band and the next one begins on the same line: then
  *  the next one. Restoring it with align 'top' shows the same line at the top, whereas the earlier
  *  sentence would move each save-and-restore back by a line or more. */
+function visibleSentenceFromBand(c: { node: Text; offset: number; r: ClientRect; s: number } | null): number | null {
+  if (!c || c.s < 0) return null;
+  const st = startOf(c.s);
+  if (st && st.r.top + st.r.height / 2 < band().top && c.s + 1 < state.sentenceCount) {
+    const n = startOf(c.s + 1);
+    if (n && n.r.top < c.r.bottom && n.r.bottom > c.r.top) return c.s + 1;
+  }
+  return c.s;
+}
+
+/** Captures both the scrolled anchor and visible sentence from a single `firstInBand()` binary search. */
+export function captureScrolledState(): { anchor: Anchor | null; sentence: number | null } {
+  const c = firstInBand();
+  if (!c) {
+    const s = state.pageFirstSentence[currentPage()];
+    return { anchor: null, sentence: s != null && s >= 0 ? s : null };
+  }
+  return { anchor: anchorOfChar(c), sentence: visibleSentenceFromBand(c) };
+}
+
 export function firstVisibleSentence(): number | null {
   if (mode() === 'scrolled') {
     const c = firstInBand();
-    if (c) {
-      if (c.s < 0) return null;
-      const st = startOf(c.s);
-      if (st && st.r.top + st.r.height / 2 < band().top && c.s + 1 < state.sentenceCount) {
-        const n = startOf(c.s + 1);
-        if (n && n.r.top < c.r.bottom && n.r.bottom > c.r.top) return c.s + 1;
-      }
-      return c.s;
-    }
+    if (c) return visibleSentenceFromBand(c);
   }
   const s = state.pageFirstSentence[currentPage()];
   return s != null && s >= 0 ? s : null;

@@ -90,21 +90,58 @@ function withUnit(v: number | string, unit: string): string | null {
   return t || null;
 }
 
-/** Applies the settings to <html>. Returns true when anything changed. */
-export function applyToRoot(s: Settings): boolean {
+function paperMetricsGroup(paper: string | null): number {
+  switch (paper || 'plain') {
+    case 'plain':
+    case 'dark':
+      return 0;
+    case 'kami':
+    case 'kaminight':
+    case 'sage':
+      return 1;
+    default:
+      return 2;
+  }
+}
+
+export interface ApplyResult {
+  changed: boolean;
+  layoutChanged: boolean;
+  inkChanged: boolean;
+}
+
+const VISUAL_ONLY_ATTRS: ReadonlySet<string> = new Set([
+  'texture',
+  'motion',
+  'eink',
+  'einkGray',
+  'tint',
+  'inkStyle',
+]);
+const INK_ATTRS: ReadonlySet<string> = new Set(['motion', 'eink', 'inkStyle']);
+
+/** Applies the settings to <html> and classifies whether layout geometry or read-aloud ink changed. */
+export function applyToRootDetailed(s: Settings): ApplyResult {
   const root = document.documentElement;
   let changed = false;
-  const setAttr = (name: string, value: string | null): void => {
-    if (root.getAttribute(name) === value) return;
+  let layoutChanged = false;
+  let inkChanged = false;
+  const setAttr = (name: string, value: string | null, affectsLayout: boolean, affectsInk = false): void => {
+    const prev = root.getAttribute(name);
+    if (prev === value) return;
     if (value == null) root.removeAttribute(name);
     else root.setAttribute(name, value);
     changed = true;
+    if (affectsLayout) layoutChanged = true;
+    if (affectsInk) inkChanged = true;
   };
-  const setVar = (name: string, value: string | null): void => {
+  const setVar = (name: string, value: string | null, affectsLayout: boolean, affectsInk = false): void => {
     if ((root.style.getPropertyValue(name).trim() || null) === value) return;
     if (value == null) root.style.removeProperty(name);
     else root.style.setProperty(name, value);
     changed = true;
+    if (affectsLayout) layoutChanged = true;
+    if (affectsInk) inkChanged = true;
   };
   const src = s as { [k: string]: unknown };
 
@@ -116,7 +153,13 @@ export function applyToRoot(s: Settings): boolean {
     if (a.kind === 'tri') value = isAuto(v) ? 'auto' : flag(v);
     else if (a.kind === 'bool') value = v == null ? a.def : flag(v);
     else value = v != null && a.values!.indexOf(String(v)) >= 0 ? String(v) : a.def;
-    setAttr(a.attr, value);
+    if (key === 'paper') {
+      const prevPaper = root.getAttribute(a.attr);
+      const metricsChanged = paperMetricsGroup(prevPaper) !== paperMetricsGroup(value);
+      setAttr(a.attr, value, metricsChanged, true);
+    } else {
+      setAttr(a.attr, value, !VISUAL_ONLY_ATTRS.has(key), INK_ATTRS.has(key));
+    }
   }
 
   for (const key in VARS) {
@@ -125,7 +168,7 @@ export function applyToRoot(s: Settings): boolean {
     const v = src[key] as number | string | null;
     let value = isAuto(v) ? def : withUnit(v as number | string, unit);
     if (key === 'cols' && value != null) value = String(Math.max(1, Math.min(2, parseInt(value, 10) || 1)));
-    setVar(name, value);
+    setVar(name, value, true);
   }
 
   if ('paperStyle' in src) {
@@ -135,7 +178,7 @@ export function applyToRoot(s: Settings): boolean {
       const name = part.slice(0, i).trim();
       if (i > 0 && PAPER_PROPS.indexOf(name) >= 0) own[name] = part.slice(i + 1).trim();
     }
-    for (const name of PAPER_PROPS) setVar(name, own[name] || null);
+    for (const name of PAPER_PROPS) setVar(name, own[name] || null, false, false);
   }
 
   if ('inkColors' in src) {
@@ -145,22 +188,22 @@ export function applyToRoot(s: Settings): boolean {
       const name = part.slice(0, i).trim();
       if (i > 0 && INK_PROPS.indexOf(name) >= 0) own[name] = part.slice(i + 1).trim();
     }
-    for (const name of INK_PROPS) setVar(name, own[name] || null);
+    for (const name of INK_PROPS) setVar(name, own[name] || null, false, true);
   }
 
   if ('fontWeight' in src) {
     const fw = src.fontWeight;
     if (isAuto(fw)) {
-      setVar('--yy-fw', null);
-      setAttr('data-yy-fw', null);
+      setVar('--yy-fw', null, true);
+      setAttr('data-yy-fw', null, true);
     } else {
       const n = Math.round(Number(fw));
       if (isFinite(n) && n >= 100 && n <= 900) {
-        setVar('--yy-fw', String(n));
-        setAttr('data-yy-fw', '1');
+        setVar('--yy-fw', String(n), true);
+        setAttr('data-yy-fw', '1', true);
       } else {
-        setVar('--yy-fw', null);
-        setAttr('data-yy-fw', null);
+        setVar('--yy-fw', null, true);
+        setAttr('data-yy-fw', null, true);
       }
     }
   }
@@ -168,22 +211,27 @@ export function applyToRoot(s: Settings): boolean {
   if ('font' in src) {
     const f = src.font as string | null;
     if (isAuto(f)) {
-      setVar('--yy-font', null);
-      setVar('--yy-font-en', null);
-      setAttr('data-yy-font', null);
+      setVar('--yy-font', null, true);
+      setVar('--yy-font-en', null, true);
+      setAttr('data-yy-font', null, true);
     } else if (String(f) === 'publisher') {
-      setVar('--yy-font', null);
-      setVar('--yy-font-en', null);
-      setAttr('data-yy-font', 'publisher');
+      setVar('--yy-font', null, true);
+      setVar('--yy-font-en', null, true);
+      setAttr('data-yy-font', 'publisher', true);
     } else {
       const str = String(f);
       const k = FONTS[str] ? str : keywordOf(str);
-      setVar('--yy-font', k ? FONTS[k][0] : str);
-      setVar('--yy-font-en', k ? FONTS[k][1] : latinStackOf(str));
-      setAttr('data-yy-font', '1');
+      setVar('--yy-font', k ? FONTS[k][0] : str, true);
+      setVar('--yy-font-en', k ? FONTS[k][1] : latinStackOf(str), true);
+      setAttr('data-yy-font', '1', true);
     }
   }
-  return changed;
+  return { changed, layoutChanged, inkChanged };
+}
+
+/** Applies the settings to <html>. Returns true when anything changed. */
+export function applyToRoot(s: Settings): boolean {
+  return applyToRootDetailed(s).changed;
 }
 
 function keywordOf(stack: string): string | null {

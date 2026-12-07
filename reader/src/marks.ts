@@ -58,10 +58,21 @@ function skipped(t: Node, frag: Element): boolean {
   return false;
 }
 
-/** The sentence's text nodes in order. */
+/** The sentence's text nodes in order. Fast-paths the common single-Text-child `.s` span. */
 export function textNodes(s: number): Text[] {
+  const frags = fragmentsOf(s);
+  if (frags.length === 1) {
+    const f = frags[0];
+    if (f.childNodes.length === 1 && f.firstChild && f.firstChild.nodeType === 3) {
+      return [f.firstChild as Text];
+    }
+  }
   const out: Text[] = [];
-  for (const f of fragmentsOf(s)) {
+  for (const f of frags) {
+    if (f.childNodes.length === 1 && f.firstChild && f.firstChild.nodeType === 3) {
+      out.push(f.firstChild as Text);
+      continue;
+    }
     const w = document.createTreeWalker(f, NodeFilter.SHOW_TEXT, null);
     for (let t = w.nextNode(); t; t = w.nextNode()) if (!skipped(t, f)) out.push(t as Text);
   }
@@ -212,8 +223,8 @@ function textBetween(start: Point, end: Point): string {
 let marks: MarkSpec[] = [];
 const FILLS: Style[] = ['yellow', 'blue', 'pink'];
 
-function draw(): void {
-  placeFills();
+function draw(place = true): void {
+  if (place) placeFills();
   const reg = registry();
   if (reg && Highlight) {
     const noteRanges: Range[] = [];
@@ -226,7 +237,7 @@ function draw(): void {
     if (noteRanges.length) reg.set('yy-note', new Highlight(...noteRanges));
     else reg.delete('yy-note');
   }
-  placeHandles();
+  if (place) placeHandles();
 }
 
 let fillsEl: HTMLElement | null = null;
@@ -241,9 +252,8 @@ export function placeFills(): void {
   const dx = window.pageXOffset;
   const dy = window.pageYOffset;
   for (const m of marks) {
-    const r = rangeOf(m.start, m.end);
-    if (!r) continue;
-    const boxes = lineBoxes(r);
+    const boxes = lineBoxesForPoints(m.start, m.end);
+    if (!boxes.length) continue;
     if (FILLS.indexOf(m.style) >= 0) {
       for (const b of boxes) {
         const i = document.createElement('i');
@@ -298,6 +308,66 @@ interface Box {
   bottom: number;
 }
 
+function mergeLineRects(rects: Box[]): Box[] {
+  const lines: Box[] = [];
+  for (let i = 0; i < rects.length; i++) {
+    const b = rects[i];
+    const mid = (b.top + b.bottom) / 2;
+    let same: Box | undefined;
+    for (let j = lines.length - 1; j >= 0; j--) {
+      const l = lines[j];
+      if (mid > l.top && mid < l.bottom && b.left <= l.right + 2 && b.right >= l.left - 2) {
+        same = l;
+        break;
+      }
+    }
+    if (same) {
+      same.left = Math.min(same.left, b.left);
+      same.right = Math.max(same.right, b.right);
+      same.top = Math.min(same.top, b.top);
+      same.bottom = Math.max(same.bottom, b.bottom);
+    } else {
+      lines.push({ left: b.left, top: b.top, right: b.right, bottom: b.bottom });
+    }
+  }
+  return lines;
+}
+
+/** Fast scoped `lineBoxes` for sentence-point spans: walks ONLY sentences `[start.s .. end.s]`
+ *  instead of walking `#yy-content` via `r.commonAncestorContainer` on multi-paragraph marks. */
+export function lineBoxesForPoints(start: Point, end: Point): Box[] {
+  if (!before(start, end)) return [];
+  const rects: Box[] = [];
+  const part = document.createRange();
+  for (let s = start.s; s <= end.s; s++) {
+    const nodes = textNodes(s);
+    if (!nodes.length) continue;
+    let off = 0;
+    const loS = s === start.s ? Math.max(0, start.o) : 0;
+    const hiS = s === end.s ? Math.max(0, end.o) : Infinity;
+    for (let i = 0; i < nodes.length; i++) {
+      const t = nodes[i];
+      const len = t.data.length;
+      const nodeStart = off;
+      const nodeEnd = off + len;
+      off = nodeEnd;
+      if (nodeEnd <= loS) continue;
+      if (nodeStart >= hiS) break;
+      const a = Math.max(0, loS - nodeStart);
+      const b = Math.min(len, hiS - nodeStart);
+      if (a >= b) continue;
+      part.setStart(t, a);
+      part.setEnd(t, b);
+      const rs = part.getClientRects();
+      for (let k = 0; k < rs.length; k++) {
+        const box = rs[k];
+        if (box.width > 0 && box.height > 0) rects.push({ left: box.left, top: box.top, right: box.right, bottom: box.bottom });
+      }
+    }
+  }
+  return mergeLineRects(rects);
+}
+
 /** The letters a range covers, one box per line: each text node's own boxes (not the elements
  *  around them, nor ruby readings), joined where they sit side by side on the same line. */
 export function lineBoxes(r: Range): Box[] {
@@ -318,23 +388,12 @@ export function lineBoxes(r: Range): Box[] {
       if (b.width > 0 && b.height > 0) rects.push({ left: b.left, top: b.top, right: b.right, bottom: b.bottom });
     }
   }
-  const lines: Box[] = [];
-  for (const b of rects) {
-    const mid = (b.top + b.bottom) / 2;
-    const same = lines.filter((l) => mid > l.top && mid < l.bottom && b.left <= l.right + 2 && b.right >= l.left - 2)[0];
-    if (same) {
-      same.left = Math.min(same.left, b.left);
-      same.right = Math.max(same.right, b.right);
-      same.top = Math.min(same.top, b.top);
-      same.bottom = Math.max(same.bottom, b.bottom);
-    } else lines.push({ left: b.left, top: b.top, right: b.right, bottom: b.bottom });
-  }
-  return lines;
+  return mergeLineRects(rects);
 }
 
 /** Draws the marks again from their places, after the content was rebuilt (气泡). */
-export function redraw(): void {
-  draw();
+export function redraw(place = true): void {
+  draw(place);
   if (hits) {
     const { query, current } = hits;
     hits = null;
@@ -496,14 +555,27 @@ function onHandleDown(e: PointerEvent, edge: 'start' | 'end'): void {
   el.addEventListener('lostpointercapture', onHandleUp);
 }
 
+let handleMoveRaf = 0;
+let pendingHandlePos: { x: number; y: number } | null = null;
+
+function flushHandleMove(): void {
+  handleMoveRaf = 0;
+  const pos = pendingHandlePos;
+  pendingHandlePos = null;
+  const d = activeDrag;
+  if (!d || !pos) return;
+  const pt = pointAtViewport(pos.x, pos.y);
+  if (pt) moveHandle(d, pt);
+}
+
 function onHandleMove(e: PointerEvent): void {
   const d = activeDrag;
   if (!d || e.pointerId !== d.pointerId) return;
   e.preventDefault();
   if (e.pointerType === 'touch' && mode() === 'paginated' && paging() === 'native' && trackPageEdge(d, e.clientX)) return;
 
-  const pt = pointAtViewport(e.clientX, e.clientY);
-  if (pt) moveHandle(d, pt);
+  pendingHandlePos = { x: e.clientX, y: e.clientY };
+  if (!handleMoveRaf) handleMoveRaf = requestAnimationFrame(flushHandleMove);
 }
 
 /** Holds at the page entry until the finger moves back into the newly visible text. */
@@ -554,6 +626,10 @@ function onHandleUp(e: PointerEvent): void {
 }
 
 function finishHandleDrag(): void {
+  if (handleMoveRaf) {
+    cancelAnimationFrame(handleMoveRaf);
+    flushHandleMove();
+  }
   const d = activeDrag;
   if (!d) return;
   activeDrag = null;
@@ -602,8 +678,7 @@ function finishHandleDrag(): void {
 /** Positions the start/end handles without touching book DOM. */
 export function placeHandles(pulse = false): void {
   const range = touchSelection || marks.find((m) => m.id === activeMarkId);
-  const r = range ? rangeOf(range.start, range.end) : null;
-  const boxes = r ? lineBoxes(r) : [];
+  const boxes = range ? lineBoxesForPoints(range.start, range.end) : [];
   placeTouchSelection(touchSelection ? boxes : []);
   if (!boxes.length) {
     if (handlesEl) handlesEl.style.display = 'none';
@@ -700,20 +775,44 @@ function findHits(query: string): SearchHits {
   const regular = Highlight ? new Highlight() : null;
   let count = 0;
   for (let s = 0; s < state.sentenceCount; s++) {
-    const text = sentenceText(s).toLowerCase();
+    const nodes = textNodes(s);
+    if (!nodes.length) continue;
+    const text = (nodes.length === 1 ? nodes[0].data : nodes.map((t) => t.data).join('')).toLowerCase();
     let nth = 0;
     for (let k = text.indexOf(query); k >= 0; k = text.indexOf(query, k + query.length)) {
-      const r = rangeOf({ s, o: k }, { s, o: k + query.length });
-      if (r) {
-        if (!bySentence[s]) bySentence[s] = [];
-        bySentence[s][nth] = r;
-        regular?.add(r);
-        count++;
+      const a = domPointInNodes(nodes, k);
+      const b = domPointInNodes(nodes, k + query.length);
+      if (a && b) {
+        const r = document.createRange();
+        try {
+          r.setStart(a.node, a.offset);
+          r.setEnd(b.node, b.offset);
+          if (!r.collapsed) {
+            if (!bySentence[s]) bySentence[s] = [];
+            bySentence[s][nth] = r;
+            regular?.add(r);
+            count++;
+          }
+        } catch {
+          // Ignore invalid offsets.
+        }
       }
       nth++;
     }
   }
   return { query, bySentence, regular, count, current: null };
+}
+
+function domPointInNodes(nodes: Text[], offset: number): { node: Text; offset: number } | null {
+  if (!nodes.length) return null;
+  let left = Math.max(0, offset);
+  for (let i = 0; i < nodes.length; i++) {
+    const t = nodes[i];
+    if (left <= t.data.length) return { node: t, offset: left };
+    left -= t.data.length;
+  }
+  const last = nodes[nodes.length - 1];
+  return { node: last, offset: last.data.length };
 }
 
 /** Marks every place `query` turns up in this section; `current` ({s, nth}) gets the solid

@@ -5,7 +5,7 @@ import { post, log, Geometry, VisibleSpan } from './bridge';
 import * as L from './layout';
 import { classify } from './typography';
 import * as ink from './ink';
-import { applyToRoot, currentSettings, normalizeRoot, Settings } from './settings';
+import { applyToRoot, applyToRootDetailed, currentSettings, normalizeRoot, Settings } from './settings';
 import { initTaps, canScrollTableAt } from './taps';
 import { fitCompression } from './compress';
 import * as marks from './marks';
@@ -27,6 +27,7 @@ let lastGeometry = '';
 let layoutGeneration = 0;
 let lastVisibleKey = '';
 let lastConfirmedVisibleKey = '';
+let cachedVisible: { gen: number; x: number; y: number; spans: VisibleSpan[] } | null = null;
 let dwellTimer = 0;
 
 function dwellThresholdMs(): number {
@@ -48,7 +49,15 @@ function scheduleDwellConfirm(gen: number): void {
     dwellTimer = 0;
     if (!ready || continuous.isPreview || document.visibilityState === 'hidden') return;
     if (gen !== layoutGeneration) return;
-    const spans = computeVisibleSpans(content);
+    const x = window.pageXOffset;
+    const y = window.pageYOffset;
+    const canReuse =
+      cachedVisible != null &&
+      cachedVisible.gen === gen &&
+      Math.abs(cachedVisible.x - x) < 0.5 &&
+      Math.abs(cachedVisible.y - y) < 0.5 &&
+      !document.querySelector('[data-yy-occluded="1"]');
+    const spans = canReuse ? cachedVisible!.spans : computeVisibleSpans(content);
     if (!spans.length) return;
     const key = layoutGeneration + '|' + JSON.stringify(spans);
     if (key === lastConfirmedVisibleKey) return;
@@ -87,6 +96,7 @@ function geometry(): Geometry {
 function postVisibleTextRanges(force = false): void {
   if (!ready || continuous.isPreview) return;
   const spans = computeVisibleSpans(content);
+  cachedVisible = { gen: layoutGeneration, x: window.pageXOffset, y: window.pageYOffset, spans };
   const key = layoutGeneration + '|' + JSON.stringify(spans);
   if (!force && key === lastVisibleKey) return;
   lastVisibleKey = key;
@@ -157,13 +167,17 @@ function cancelPending(): void {
   pendingKeepStart = false;
 }
 
-function requestRelayout(delay: number, keepAtStart = false): void {
+function requestRelayout(delay: number, keepAtStart = false, trailing = false): void {
   if (!ready) return;
   L.invalidateViewportSentences();
   if (keepAtStart && pinnedToStart && isAtStart()) pendingKeepStart = true;
   // Decide the anchor now: in scrolled mode a resize has already reflowed the text.
   if (pendingAnchor === undefined) pendingAnchor = anchorNow();
-  if (pendingTimer) return;
+  if (pendingTimer) {
+    if (!trailing) return;
+    clearTimeout(pendingTimer);
+    pendingTimer = 0;
+  }
   pendingTimer = window.setTimeout(() => {
     const a = pendingAnchor === undefined ? anchorNow() : pendingAnchor;
     const keepStart = pendingKeepStart;
@@ -197,9 +211,9 @@ function scrollProgress(): number {
   return max > 0 ? Math.max(0, Math.min(1, (window.pageYOffset - start) / max)) : 0;
 }
 
-function postScroll(final: boolean): void {
+function postScroll(final: boolean, precomputedSentence?: number | null): void {
   lastScrollPost = performance.now();
-  const sentence = L.firstVisibleSentence();
+  const sentence = precomputedSentence !== undefined ? precomputedSentence : L.firstVisibleSentence();
   const progress = Math.round(scrollProgress() * 10000) / 10000;
   const prev = lastScrollMsg;
   const moved = Math.abs(progress - prev.progress) >= (final ? 0.0001 : 0.01);
@@ -213,18 +227,26 @@ function onSettle(): void {
   L.clearTarget();
   const x = window.pageXOffset;
   const y = window.pageYOffset;
+  const scrolled = L.mode() === 'scrolled';
+  let scrolledSentence: number | null | undefined;
   if (Math.abs(x - settled.x) > 0.5 || Math.abs(y - settled.y) > 0.5) {
     settled = { x, y };
     pinnedToStart = isAtStart();
-    lastAnchor = pinnedToStart ? null : L.captureAnchor();
+    if (scrolled && !pinnedToStart) {
+      const cap = L.captureScrolledState();
+      lastAnchor = cap.anchor;
+      scrolledSentence = cap.sentence;
+    } else {
+      lastAnchor = pinnedToStart ? null : L.captureAnchor();
+    }
     if (pendingTimer) {
       pendingAnchor = lastAnchor || undefined;
       if (!pinnedToStart) pendingKeepStart = false;
     }
   }
-  if (L.mode() === 'scrolled') {
+  if (scrolled) {
     continuous.onSettle();
-    postScroll(true);
+    postScroll(true, scrolledSentence);
   }
   else postPageIfChanged();
   postVisibleTextRanges(false);
@@ -296,17 +318,22 @@ const api = {
     const anchor = changingMode
       ? (before === 'paginated' ? L.pageTopAnchor() : L.captureAnchor())
       : anchorNow();
-    const changed = applyToRoot(s);
+    const res = applyToRootDetailed(s);
     const mode = L.mode();
     // Already paginated but still showing a continuous neighbour strip: take it down.
     // configure() is a no-op when the strip is already gone.
     let toreDownContinuous = false;
     if (mode === 'paginated' && document.documentElement.hasAttribute('data-yy-continuous'))
       toreDownContinuous = !!continuous.configure(content, null, null);
-    if (changed) continuous.applySettings(s);
+    const needsRelayout = res.layoutChanged || toreDownContinuous;
+    if (res.changed) continuous.applySettings(s, needsRelayout);
     // Section HTML already carries typography from core. Native often re-applies the same
-    // payload on ready; skip the forced relayout when nothing actually changed.
-    if (!changed && !toreDownContinuous) return;
+    // payload on ready; skip the forced relayout when nothing actually changed, or when only
+    // visual/color/ink attributes changed (geometry is identical).
+    if (!needsRelayout) {
+      if (res.inkChanged) ink.refresh();
+      return;
+    }
     relayout(anchor, true);
     // Into paginated mode: from here on the position is the page's (its first sentence start), as
     // after a page turn, so it names the sentence native will save for this page.
@@ -430,7 +457,11 @@ const api = {
     const stayStart = pinnedToStart && isAtStart();
     const changed = summary.setChapterSummary(state);
     if (changed) {
-      relayout(stayStart ? null : anchorNow(), true, stayStart);
+      if (state?.loading && state?.text) {
+        requestRelayout(90, stayStart, true);
+      } else {
+        relayout(stayStart ? null : anchorNow(), true, stayStart);
+      }
     }
   },
   setLookup(on: boolean, translate?: boolean): void {
@@ -476,8 +507,8 @@ const api = {
     summary.remountChapterSummary();
     L.reindex();
     lastAnchor = null;
-    marks.redraw();
-    colors.redraw();
+    marks.redraw(false);
+    colors.redraw(false);
     foreign.drawVocab();
     relayout(!atTop && at != null ? L.sentenceAnchor(at) : null, true);
   },
@@ -597,7 +628,7 @@ function boot(): void {
   // Lay out once now: it starts the web-font loads and lets early API calls work.
   measure();
 
-  window.addEventListener('resize', () => requestRelayout(0));
+  window.addEventListener('resize', () => requestRelayout(60, false, true));
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('scrollend', onScrollEnd);
   document.addEventListener(

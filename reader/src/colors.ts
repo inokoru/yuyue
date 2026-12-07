@@ -6,7 +6,7 @@
 // Soft background tints (`style: 'tint'`) are placed as letter-hugging rounded boxes behind text
 // in `<yy-cr-fills>` (z-index: -2, behind user mark fills at -1).
 
-import { Highlight, lineBoxes, Point, rangeOf, registry } from './marks';
+import { Highlight, lineBoxesForPoints, Point, rangeOf, registry } from './marks';
 
 interface ColorSpanSpec {
   start: Point;
@@ -84,10 +84,10 @@ function updateStyleSheet(): void {
   styleEl.textContent = rules.join('\n');
 }
 
-function draw(): void {
+function draw(place = true): void {
   clearHighlights();
   updateStyleSheet();
-  placeFills();
+  if (place) placeFills();
   const reg = registry();
   const H = Highlight;
   if (!reg || !H || !layers.length) return;
@@ -120,9 +120,7 @@ export function placeFills(): void {
   layers.forEach((layer, idx) => {
     if (layer.style !== 'tint') return;
     for (const sp of layer.spans) {
-      const r = rangeOf(sp.start, sp.end);
-      if (!r) continue;
-      for (const b of lineBoxes(r)) {
+      for (const b of lineBoxesForPoints(sp.start, sp.end)) {
         const i = document.createElement('i');
         i.style.cssText = `left:${b.left + dx - 1.5}px;top:${b.top + dy - 1}px;width:${b.right - b.left + 3}px;height:${b.bottom - b.top + 2}px;background-color:var(--yy-cr-bg-${idx})`;
         out.appendChild(i);
@@ -144,6 +142,6 @@ export function setColorLayers(list: ColorLayerSpec[] | null): void {
   draw();
 }
 
-export function redraw(): void {
-  if (layers.length || activeNames.length) draw();
+export function redraw(place = true): void {
+  if (layers.length || activeNames.length) draw(place);
 }

@@ -296,10 +296,12 @@ export function setTranslations(list: { last: number; text: string; lang?: strin
     return;
   }
   document.documentElement.dataset.yyTrMode = only ? 'only' : 'bilingual';
+  // Resolve all paragraph blocks first so `getComputedStyle` inside `blockOf` never interleaves
+  // with DOM class writes and `<yy-tr>` insertions.
+  const resolved: { block: Element; item: { last: number; text: string; lang?: string }; first: number; last: number }[] = [];
   for (const item of list) {
     const b = blockOf(item.last);
     if (!b || !b.parentNode) continue;
-    b.classList.add('yy-tr-src');
     const spans = b.querySelectorAll('.s[data-s]');
     let first = item.last;
     let last = item.last;
@@ -310,12 +312,16 @@ export function setTranslations(list: { last: number; text: string; lang?: strin
         if (idx > last) last = idx;
       }
     }
+    resolved.push({ block: b, item, first, last });
+  }
+  for (const { block: b, item, first, last } of resolved) {
+    b.classList.add('yy-tr-src');
     const el = document.createElement('yy-tr');
     el.setAttribute('lang', item.lang || 'zh-Hans');
     el.setAttribute('data-yy-first', String(first));
     el.setAttribute('data-yy-last', String(last));
     el.textContent = item.text;
-    b.parentNode.insertBefore(el, b.nextSibling);
+    b.parentNode!.insertBefore(el, b.nextSibling);
   }
 }
 
