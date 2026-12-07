@@ -87,10 +87,20 @@ struct MacReaderView: View {
     }
 
     var body: some View {
+        applyLifecycle(
+            to: applyMediaSheets(
+                to: applyEditorSheets(
+                    to: applyChromeAndOverlays(to: readerWorkspace)
+                )
+            )
+        )
+    }
+
+    private var readerWorkspace: some View {
         let maxPanel = max(272.0, min(540.0, Double(windowWidth) * 0.50))
         let sideWidth = min(max(panelWidth, 272.0), maxPanel)
         let companionDockedInset = companionLayout.dockedPageInset
-        ZStack(alignment: .topLeading) {
+        return ZStack(alignment: .topLeading) {
             HStack(spacing: 0) {
                 page
                     .padding(.trailing, companionDockedInset)
@@ -132,383 +142,421 @@ struct MacReaderView: View {
             windowWidth = size.width
             companionLayout.updateContainerSize(size)
         }
-        .sheet(isPresented: $model.askingFinished) {
-            if let library = model.library {
-                FinishedSheet(library: library, bookID: model.bookID) { model.askingFinished = false }
-                    .frame(width: 400)
-            }
-        }
-        .overlay {
-            YYInlineMenuOverlay(
-                isPresented: model.progressJumpShown,
-                cardWidth: 332,
-                alignment: .centered,
-                gap: 8,
-                edgeMargin: 12,
-                fallbackOrigin: CGPoint(x: max(12, (windowWidth - 332) / 2), y: 54),
-                respectTitlebar: true,
-                triggerBox: progressTriggerBox,
-                overlayBox: progressOverlayBox,
-                triggerRect: $progressTriggerRect,
-                onDismiss: {
-                    withAnimation(YYMotion.quick) {
-                        model.progressJumpShown = false
-                        model.progressJumpEditing = false
-                    }
-                }
-            ) { width in
-                ProgressJumpCard(
-                    model: model,
-                    paper: paper,
-                    tint: tint,
-                    initialEditing: model.progressJumpEditing
-                ) {
-                    withAnimation(YYMotion.quick) {
-                        model.progressJumpShown = false
-                        model.progressJumpEditing = false
-                    }
-                }
-                .frame(width: width)
-            }
-            .ignoresSafeArea(.container, edges: .top)
-        }
-        .overlay {
-            YYInlineMenuOverlay(
-                isPresented: translateShown,
-                cardWidth: 212,
-                alignment: .centered,
-                gap: 9,
-                edgeMargin: 12,
-                fallbackOrigin: CGPoint(x: max(12, windowWidth - 212 - 110), y: 52),
-                respectTitlebar: true,
-                triggerBox: translateTriggerBox,
-                overlayBox: translateOverlayBox,
-                triggerRect: $translateTriggerRect,
-                onDismiss: {
-                    withAnimation(YYMotion.quick) { translateShown = false }
-                }
-            ) { width in
-                MacReaderTranslatePopover(model: model, width: width) {
-                    withAnimation(YYMotion.quick) { translateShown = false }
+    }
+
+    private var progressJumpOverlay: some View {
+        YYInlineMenuOverlay(
+            isPresented: model.progressJumpShown,
+            cardWidth: 332,
+            alignment: .centered,
+            gap: 8,
+            edgeMargin: 12,
+            fallbackOrigin: CGPoint(x: max(12, (windowWidth - 332) / 2), y: 54),
+            respectTitlebar: true,
+            triggerBox: progressTriggerBox,
+            overlayBox: progressOverlayBox,
+            triggerRect: $progressTriggerRect,
+            onDismiss: {
+                withAnimation(YYMotion.quick) {
+                    model.progressJumpShown = false
+                    model.progressJumpEditing = false
                 }
             }
-            .ignoresSafeArea(.container, edges: .top)
-        }
-        .overlay {
-            ZStack {
-                if eyeCare, !paper.isEink {
-                    Color(hex: "#F5A63B")
-                        .opacity(paper.isDark ? 0.08 : 0.12)
-                        .ignoresSafeArea()
-                        .transition(.opacity)
-                }
-                if !brightnessFollow, !paper.isEink {
-                    let dim = max(0.0, (1.0 - min(max(readerBrightness, 0.35), 1.0)) * 0.62)
-                    Color.black.opacity(dim)
-                        .ignoresSafeArea()
+        ) { width in
+            ProgressJumpCard(
+                model: model,
+                paper: paper,
+                tint: tint,
+                initialEditing: model.progressJumpEditing
+            ) {
+                withAnimation(YYMotion.quick) {
+                    model.progressJumpShown = false
+                    model.progressJumpEditing = false
                 }
             }
-            .allowsHitTesting(false)
-            .animation(.easeInOut(duration: 0.2), value: eyeCare)
+            .frame(width: width)
         }
-        .overlay {
-            if model.quickSearchShown, let library = model.library {
-                QuickSearchPanel(library: library) { model.quickSearchShown = false } ask: { model.ask($0) }
-                    .preferredColorScheme(nil)
+        .ignoresSafeArea(.container, edges: .top)
+    }
+
+    private var translateOverlay: some View {
+        YYInlineMenuOverlay(
+            isPresented: translateShown,
+            cardWidth: 212,
+            alignment: .centered,
+            gap: 9,
+            edgeMargin: 12,
+            fallbackOrigin: CGPoint(x: max(12, windowWidth - 212 - 110), y: 52),
+            respectTitlebar: true,
+            triggerBox: translateTriggerBox,
+            overlayBox: translateOverlayBox,
+            triggerRect: $translateTriggerRect,
+            onDismiss: {
+                withAnimation(YYMotion.quick) { translateShown = false }
+            }
+        ) { width in
+            MacReaderTranslatePopover(model: model, width: width) {
+                withAnimation(YYMotion.quick) { translateShown = false }
             }
         }
-        .background(paper.bg.ignoresSafeArea())
-        .preferredColorScheme(paper.isDark ? .dark : .light)
-        .tint(tint.accent)
-        .toolbar { toolbar }
-        .toolbar(model.immersive ? .hidden : .visible, for: .windowToolbar)
-        .yyHideWindowToolbarChrome()
-        // 18 in, in the middle of the 58-high bar.
-        .trafficLights(CGPoint(x: 24, y: 29))
-        .navigationTitle(model.detail?.summary.title ?? String(localized: "读书"))
-        .focusedSceneValue(\.reader, model)
-        .onChange(of: model.searchFieldWanted) { focusSearch() }
-        .onChange(of: model.searchShown) { _, shown in
-            if shown {
-                if panel != .search { panel = .search }
-                focusSearch()
-            } else if panel == .search {
-                panel = ReaderPanel(rawValue: savedPanel)
+        .ignoresSafeArea(.container, edges: .top)
+    }
+
+    private var eyeCareAndBrightnessOverlay: some View {
+        ZStack {
+            if eyeCare, !paper.isEink {
+                Color(hex: "#F5A63B")
+                    .opacity(paper.isDark ? 0.08 : 0.12)
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+            }
+            if !brightnessFollow, !paper.isEink {
+                let dim = max(0.0, (1.0 - min(max(readerBrightness, 0.35), 1.0)) * 0.62)
+                Color.black.opacity(dim)
+                    .ignoresSafeArea()
             }
         }
-        .modifier(SpeakerOthersSheet(model: model))
-        .sheet(isPresented: $model.rulesShown) {
-            ReplaceRulesView(core: model.core, bookID: model.bookID, bookTitle: model.detail?.summary.title ?? "", back: model.rulesFromSettings ? {
-                model.rulesShown = false
-                model.settingsShown = true
-            } : nil) {
-                model.rulesShown = false
-            }
-        }
-        .sheet(item: $model.quickColorSelection, onDismiss: {
-            if model.pendingColorRuleDraft != nil {
-                model.colorRulesShown = true
-            }
-        }) { picked in
-            SelectionColorRuleSheet(
-                core: model.core,
-                bookID: model.bookID,
-                bookTitle: model.detail?.summary.title ?? "",
-                rawText: picked.text,
-                onApplied: { toast in model.show(toast) },
-                onOpenFullEditor: { draft in
-                    model.pendingColorRuleDraft = draft
-                    model.quickColorSelection = nil
-                },
-                done: { model.quickColorSelection = nil }
-            )
-        }
-        .sheet(isPresented: $model.colorRulesShown, onDismiss: {
-            model.pendingColorRuleDraft = nil
-        }) {
-            ColorRulesView(
-                core: model.core,
-                bookID: model.bookID,
-                bookTitle: model.detail?.summary.title ?? "",
-                initialDraft: model.pendingColorRuleDraft,
-                done: {
-                    model.colorRulesShown = false
-                }
-            )
-        }
-        .sheet(isPresented: $infoShown) {
-            if let library = model.library, let book = library.books.first(where: { $0.id == model.bookID }) {
-                EditInfoSheet(library: library, book: book)
-                    .frame(width: 380)
-                    .paperWindow()
-            }
-        }
-        .sheet(isPresented: $model.fontBookShown) {
-            FontBook(choose: { id in
-                FontRow.add(id)
-                model.update { FontShelf.shared.apply(id, to: &$0) }
-                FontShelf.shared.ensure(id)
-            }, current: FontShelf.id(of: model.settings))
-            .paperWindow()
-        }
-        .sheet(isPresented: $model.txtShown) {
-            if let library = model.library {
-                TxtLayoutView(library: library, bookID: model.bookID, bookTitle: model.detail?.summary.title ?? "",
-                              go: { section in
-                                  model.txtShown = false
-                                  model.jump(section: section, sentence: 0)
-                              }) {
-                    model.txtShown = false
-                }
-            }
-        }
-        .sheet(item: $sharing) { quote in
-            QuoteShareSheet(quote: quote) { sharing = nil }
+        .allowsHitTesting(false)
+        .animation(.easeInOut(duration: 0.2), value: eyeCare)
+    }
+
+    @ViewBuilder
+    private var quickSearchOverlay: some View {
+        if model.quickSearchShown, let library = model.library {
+            QuickSearchPanel(library: library) { model.quickSearchShown = false } ask: { model.ask($0) }
                 .preferredColorScheme(nil)
         }
-        .sheet(item: $thought) { mark in
-            ThoughtSheet(
-                mark: mark,
-                subtitle: thoughtLine(mark),
-                onCopy: { model.copyText($0) },
-                onStyleChange: { model.setStyle($0, of: mark) }
-            ) { text in
-                model.setNote(text, of: mark)
-                thought = nil
-            } cancel: {
-                thought = nil
-            }
-        }
-        .sheet(isPresented: $readyVoicePickerShown, onDismiss: {
-            pickedReadyVoiceID = nil
-            model.player?.dismissReadyOfflineVoice()
-        }) {
-            readyVoicePickerSheet
-        }
-        .sheet(item: $listenSheet) { sheet in
-            switch sheet {
-            case .voicePicker:
-                if let player = model.player {
-                    let castBook = (player.spot?.section ?? model.section).map {
-                        (core: model.core, bookID: model.bookID, section: $0)
-                    }
-                    ListenCard.voicePickerSheet(player: player, castBook: castBook) {
-                        listenSheet = nil
-                    }
-                }
-            case .cast:
-                if let section = model.player?.spot?.section ?? model.section {
-                    CastSheet(
-                        core: model.core,
-                        bookID: model.bookID,
-                        section: section,
-                        player: model.player,
-                        language: model.player?.language ?? "zh"
-                    ) {
-                        listenSheet = nil
-                    }
-                    .presentationBackground(YYColor.bg)
+    }
+
+    private func applyChromeAndOverlays<V: View>(to content: V) -> some View {
+        content
+            .sheet(isPresented: $model.askingFinished) {
+                if let library = model.library {
+                    FinishedSheet(library: library, bookID: model.bookID) { model.askingFinished = false }
+                        .frame(width: 400)
                 }
             }
+            .overlay { progressJumpOverlay }
+            .overlay { translateOverlay }
+            .overlay { eyeCareAndBrightnessOverlay }
+            .overlay { quickSearchOverlay }
+            .background(paper.bg.ignoresSafeArea())
+            .preferredColorScheme(paper.isDark ? .dark : .light)
+            .tint(tint.accent)
+            .toolbar { toolbar }
+            .toolbar(model.immersive ? .hidden : .visible, for: .windowToolbar)
+            .yyHideWindowToolbarChrome()
+            // 18 in, in the middle of the 58-high bar.
+            .trafficLights(CGPoint(x: 24, y: 29))
+            .navigationTitle(model.detail?.summary.title ?? String(localized: "读书"))
+            .focusedSceneValue(\.reader, model)
+            .onChange(of: model.searchFieldWanted) { focusSearch() }
+            .onChange(of: model.searchShown) { _, shown in
+                if shown {
+                    if panel != .search { panel = .search }
+                    focusSearch()
+                } else if panel == .search {
+                    panel = ReaderPanel(rawValue: savedPanel)
+                }
+            }
+    }
+
+    private func applyEditorSheets<V: View>(to content: V) -> some View {
+        content
+            .modifier(SpeakerOthersSheet(model: model))
+            .sheet(isPresented: $model.rulesShown) {
+                ReplaceRulesView(core: model.core, bookID: model.bookID, bookTitle: model.detail?.summary.title ?? "", back: model.rulesFromSettings ? {
+                    model.rulesShown = false
+                    model.settingsShown = true
+                } : nil) {
+                    model.rulesShown = false
+                }
+            }
+            .sheet(item: $model.quickColorSelection, onDismiss: {
+                if model.pendingColorRuleDraft != nil {
+                    model.colorRulesShown = true
+                }
+            }) { picked in
+                SelectionColorRuleSheet(
+                    core: model.core,
+                    bookID: model.bookID,
+                    bookTitle: model.detail?.summary.title ?? "",
+                    rawText: picked.text,
+                    onApplied: { toast in model.show(toast) },
+                    onOpenFullEditor: { draft in
+                        model.pendingColorRuleDraft = draft
+                        model.quickColorSelection = nil
+                    },
+                    done: { model.quickColorSelection = nil }
+                )
+            }
+            .sheet(isPresented: $model.colorRulesShown, onDismiss: {
+                model.pendingColorRuleDraft = nil
+            }) {
+                ColorRulesView(
+                    core: model.core,
+                    bookID: model.bookID,
+                    bookTitle: model.detail?.summary.title ?? "",
+                    initialDraft: model.pendingColorRuleDraft,
+                    done: {
+                        model.colorRulesShown = false
+                    }
+                )
+            }
+            .sheet(isPresented: $infoShown) {
+                if let library = model.library, let book = library.books.first(where: { $0.id == model.bookID }) {
+                    EditInfoSheet(library: library, book: book)
+                        .frame(width: 380)
+                        .paperWindow()
+                }
+            }
+            .sheet(isPresented: $model.fontBookShown) {
+                FontBook(choose: { id in
+                    FontRow.add(id)
+                    model.update { FontShelf.shared.apply(id, to: &$0) }
+                    FontShelf.shared.ensure(id)
+                }, current: FontShelf.id(of: model.settings))
+                .paperWindow()
+            }
+    }
+
+    private func applyMediaSheets<V: View>(to content: V) -> some View {
+        content
+            .sheet(isPresented: $model.txtShown) {
+                if let library = model.library {
+                    TxtLayoutView(library: library, bookID: model.bookID, bookTitle: model.detail?.summary.title ?? "",
+                                  go: { section in
+                                      model.txtShown = false
+                                      model.jump(section: section, sentence: 0)
+                                  }) {
+                        model.txtShown = false
+                    }
+                }
+            }
+            .sheet(item: $sharing) { quote in
+                QuoteShareSheet(quote: quote) { sharing = nil }
+                    .preferredColorScheme(nil)
+            }
+            .sheet(item: $thought) { mark in
+                ThoughtSheet(
+                    mark: mark,
+                    subtitle: thoughtLine(mark),
+                    onCopy: { model.copyText($0) },
+                    onStyleChange: { model.setStyle($0, of: mark) }
+                ) { text in
+                    model.setNote(text, of: mark)
+                    thought = nil
+                } cancel: {
+                    thought = nil
+                }
+            }
+            .sheet(isPresented: $readyVoicePickerShown, onDismiss: {
+                pickedReadyVoiceID = nil
+                model.player?.dismissReadyOfflineVoice()
+            }) {
+                readyVoicePickerSheet
+            }
+            .sheet(item: $listenSheet) { sheet in
+                listenSheetContent(sheet)
+            }
+            .yySystemTranslation(presented: $translating, translator: model.translator)
+    }
+
+    @ViewBuilder
+    private func listenSheetContent(_ sheet: ListenSheet) -> some View {
+        switch sheet {
+        case .voicePicker:
+            if let player = model.player {
+                let castBook = (player.spot?.section ?? model.section).map {
+                    (core: model.core, bookID: model.bookID, section: $0)
+                }
+                ListenCard.voicePickerSheet(player: player, castBook: castBook) {
+                    listenSheet = nil
+                }
+            }
+        case .cast:
+            if let section = model.player?.spot?.section ?? model.section {
+                CastSheet(
+                    core: model.core,
+                    bookID: model.bookID,
+                    section: section,
+                    player: model.player,
+                    language: model.player?.language ?? "zh"
+                ) {
+                    listenSheet = nil
+                }
+                .presentationBackground(YYColor.bg)
+            }
         }
-        .yySystemTranslation(presented: $translating, translator: model.translator)
-        .onAppear {
-            // A question from 搜索 · 问 opened this window on 书伴.
-            if model.companion.turns.isEmpty {
-                panel = ReaderPanel(rawValue: savedPanel).flatMap { $0 == .search ? nil : $0 }
+    }
+
+    private func applyLifecycle<V: View>(to content: V) -> some View {
+        applyPanelObservers(
+            to: content
+                .onAppear { handleAppear() }
+                .onChange(of: model.immersive) { _, on in
+                    if on { translateShown = false; model.progressJumpShown = false }
+                    immerse(on)
+                }
+                .onChange(of: model.quickSearchShown) { _, shown in
+                    if shown { translateShown = false; model.progressJumpShown = false }
+                }
+                .onChange(of: model.progressJumpShown) { _, shown in
+                    if shown {
+                        let rect = progressTriggerBox.frameInContainer(progressOverlayBox.view)
+                        if rect.width > 0 { progressTriggerRect = rect }
+                        typesetShown = false
+                        translateShown = false
+                        moreShown = false
+                    }
+                }
+                .onChange(of: model.rulesShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false; model.progressJumpShown = false } }
+                .onChange(of: model.colorRulesShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false; model.progressJumpShown = false } }
+        )
+    }
+
+    private func applyPanelObservers<V: View>(to content: V) -> some View {
+        content
+            .onChange(of: model.readHighlightShown) { _, shown in
+                if shown {
+                    typesetShown = false; translateShown = false
+                    moreShown = true
+                    model.readHighlightShown = false
+                }
             }
-            model.pager.prefersTwoColumns = UserDefaults.standard.object(forKey: "reader.twoColumns") as? Bool ?? true
-            #if DEBUG
-            // `-debugPanel toc|notes|companion` · `-debugQuery 宝玉` · `-debugListen 1` · `-debugTypeset 1`
-            let d = UserDefaults.standard
-            if let p = d.string(forKey: "debugPanel") { panel = ReaderPanel(rawValue: p) }
-            if let q = d.string(forKey: "debugQuery") {
-                model.searchShown = true
-                panel = .search
-                model.query = q
-                model.search()
+            .onChange(of: model.txtShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false } }
+            .onChange(of: model.fontBookShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false } }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
+                // Leaving full screen by the green button or the menu leaves 沉浸 too.
+                guard model.immersive, let window = note.object as? NSWindow, window === fullScreened else { return }
+                fullScreened = nil
+                model.immersive = false
             }
-            if d.bool(forKey: "debugSpeakerPick") { Task { try? await Task.sleep(for: .seconds(3)); model.debugSpeakerPick() } }
-            if d.bool(forKey: "debugListen") { Task { try? await Task.sleep(for: .seconds(1.5)); listenShown = true } }
-            // `-debugSeed 1`: a few highlights to look at (use with -debugLibrary).
-            if d.bool(forKey: "debugSeed"), model.marks.isEmpty, let section = model.section ?? model.detail?.start {
-                let p = { (s: UInt32, o: UInt32) in TextPoint(sentence: s, offset: o) }
-                _ = try? model.core.addMark(book: model.bookID, section: section, start: p(1, 0), end: p(1, 12), text: String(localized: "那年冬天，祖母死了，父亲的差使"), style: .yellow, note: nil)
-                _ = try? model.core.addMark(book: model.bookID, section: section, start: p(4, 0), end: p(4, 10), text: String(localized: "父亲说，“事已如此，不必难过"), style: .wave, note: String(localized: "父亲的话，是安慰我，也是安慰他自己。"))
-                _ = try? model.core.addMark(book: model.bookID, section: section, start: p(6, 2), end: p(6, 12), text: String(localized: "家中光景很是惨淡"), style: .pink, note: nil)
-                model.reloadNotes()
+            .onDisappear {
+                cancelCapsuleHoverTasks()
             }
-            // `-debugWord fortune`: clicks the word where it first shows on the page (quietly);
-            // `-debugDouble 3`: double-clicks sentence 3; `-debugTranslate 1`: turns 译 on.
-            if d.bool(forKey: "debugTranslate") { model.setTranslateShown(true) }
-            if let w = d.string(forKey: "debugWord") {
+            .onChange(of: panel) { _, new in
+                if new != .search { savedPanel = new?.rawValue ?? "" }
+                if new != .search, model.searchShown { model.endSearch() }
+                companionLayout.setOpen(new == .companion)
+            }
+            .task {
+                // Time spent in each chapter, written every half minute.
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(30))
+                    model.tick()
+                }
+            }
+    }
+
+    private func handleAppear() {
+        // A question from 搜索 · 问 opened this window on 书伴.
+        if model.companion.turns.isEmpty {
+            panel = ReaderPanel(rawValue: savedPanel).flatMap { $0 == .search ? nil : $0 }
+        }
+        model.pager.prefersTwoColumns = UserDefaults.standard.object(forKey: "reader.twoColumns") as? Bool ?? true
+        #if DEBUG
+        // `-debugPanel toc|notes|companion` · `-debugQuery 宝玉` · `-debugListen 1` · `-debugTypeset 1`
+        let d = UserDefaults.standard
+        if let p = d.string(forKey: "debugPanel") { panel = ReaderPanel(rawValue: p) }
+        if let q = d.string(forKey: "debugQuery") {
+            model.searchShown = true
+            panel = .search
+            model.query = q
+            model.search()
+        }
+        if d.bool(forKey: "debugSpeakerPick") { Task { try? await Task.sleep(for: .seconds(3)); model.debugSpeakerPick() } }
+        if d.bool(forKey: "debugListen") { Task { try? await Task.sleep(for: .seconds(1.5)); listenShown = true } }
+        // `-debugSeed 1`: a few highlights to look at (use with -debugLibrary).
+        if d.bool(forKey: "debugSeed"), model.marks.isEmpty, let section = model.section ?? model.detail?.start {
+            let p = { (s: UInt32, o: UInt32) in TextPoint(sentence: s, offset: o) }
+            _ = try? model.core.addMark(book: model.bookID, section: section, start: p(1, 0), end: p(1, 12), text: String(localized: "那年冬天，祖母死了，父亲的差使"), style: .yellow, note: nil)
+            _ = try? model.core.addMark(book: model.bookID, section: section, start: p(4, 0), end: p(4, 10), text: String(localized: "父亲说，“事已如此，不必难过"), style: .wave, note: String(localized: "父亲的话，是安慰我，也是安慰他自己。"))
+            _ = try? model.core.addMark(book: model.bookID, section: section, start: p(6, 2), end: p(6, 12), text: String(localized: "家中光景很是惨淡"), style: .pink, note: nil)
+            model.reloadNotes()
+        }
+        // `-debugWord fortune`: clicks the word where it first shows on the page (quietly);
+        // `-debugDouble 3`: double-clicks sentence 3; `-debugTranslate 1`: turns 译 on.
+        if d.bool(forKey: "debugTranslate") { model.setTranslateShown(true) }
+        if let w = d.string(forKey: "debugWord") {
+            Task {
+                try? await Task.sleep(for: .seconds(2.5))
+                if let r = await model.pager.current?.ask("yy.wordAt(w)", ["w": w]),
+                   let data = try? JSONSerialization.data(withJSONObject: r),
+                   let word = try? JSONDecoder().decode(ReaderMessage.Word.self, from: data) {
+                    model.look(up: word, quiet: true)
+                }
+            }
+        }
+        if d.object(forKey: "debugDouble") != nil {
+            Task {
+                try? await Task.sleep(for: .seconds(2.5))
+                if let m = ReaderMessage(body: ["type": "doubleTap", "sentence": d.integer(forKey: "debugDouble"), "x": 120, "y": 300]) {
+                    model.pager(model.pager, doubleTapped: m)
+                }
+            }
+        }
+        // `-debugSelect "2,0,2,9"`: selects that much of the page, as a drag would.
+        if let spec = d.string(forKey: "debugSelect") {
+            let n = spec.split(separator: ",").compactMap { Int($0) }
+            if n.count == 4 {
                 Task {
                     try? await Task.sleep(for: .seconds(2.5))
-                    if let r = await model.pager.current?.ask("yy.wordAt(w)", ["w": w]),
-                       let data = try? JSONSerialization.data(withJSONObject: r),
-                       let word = try? JSONDecoder().decode(ReaderMessage.Word.self, from: data) {
-                        model.look(up: word, quiet: true)
-                    }
+                    model.pager.current?.call("yy.select(a, b)", ["a": ["s": n[0], "o": n[1]], "b": ["s": n[2], "o": n[3]]])
                 }
             }
-            if d.object(forKey: "debugDouble") != nil {
-                Task {
-                    try? await Task.sleep(for: .seconds(2.5))
-                    if let m = ReaderMessage(body: ["type": "doubleTap", "sentence": d.integer(forKey: "debugDouble"), "x": 120, "y": 300]) {
-                        model.pager(model.pager, doubleTapped: m)
-                    }
-                }
+        }
+        // `-debugAsk 问题`: asks 书伴 once the page is up.
+        // `-debugScope whole` asks the whole book; `-debugCite n` then taps the answer's [n].
+        if let q = d.string(forKey: "debugAsk") {
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                if d.string(forKey: "debugScope") == "whole" { model.companion.scope = .whole }
+                model.ask(q)
+                let n = d.integer(forKey: "debugCite")
+                guard n > 0 else { return }
+                for _ in 0 ..< 40 where model.companion.busy { try? await Task.sleep(for: .milliseconds(250)) }
+                if let source = model.companion.turns.last?.answer?.sources[n] { model.companion.show(source) }
             }
-            // `-debugSelect "2,0,2,9"`: selects that much of the page, as a drag would.
-            if let spec = d.string(forKey: "debugSelect") {
-                let n = spec.split(separator: ",").compactMap { Int($0) }
-                if n.count == 4 {
-                    Task {
-                        try? await Task.sleep(for: .seconds(2.5))
-                        model.pager.current?.call("yy.select(a, b)", ["a": ["s": n[0], "o": n[1]], "b": ["s": n[2], "o": n[3]]])
-                    }
-                }
-            }
-            // `-debugAsk 问题`: asks 书伴 once the page is up.
-            // `-debugScope whole` asks the whole book; `-debugCite n` then taps the answer's [n].
-            if let q = d.string(forKey: "debugAsk") {
-                Task {
-                    try? await Task.sleep(for: .seconds(2))
-                    if d.string(forKey: "debugScope") == "whole" { model.companion.scope = .whole }
-                    model.ask(q)
-                    let n = d.integer(forKey: "debugCite")
-                    guard n > 0 else { return }
-                    for _ in 0 ..< 40 where model.companion.busy { try? await Task.sleep(for: .milliseconds(250)) }
-                    if let source = model.companion.turns.last?.answer?.sources[n] { model.companion.show(source) }
-                }
-            }
-            if d.bool(forKey: "debugImmersive") { Task { try? await Task.sleep(for: .seconds(1)); model.immersive = true } }
-            if d.bool(forKey: "debugTypeset") { Task { try? await Task.sleep(for: .seconds(1.5)); typesetShown = true } }
-            if d.bool(forKey: "debugRules") { Task { try? await Task.sleep(for: .seconds(1.5)); model.rulesShown = true } }
-            if d.bool(forKey: "debugTxt") { Task { try? await Task.sleep(for: .seconds(1.5)); model.txtShown = true } }
-            // `-debugReaderQuick 1`: the book window's ⌘K. `-debugListenOnly 1`: listen only, hide the original text.
-            if d.bool(forKey: "debugReaderQuick") { Task { try? await Task.sleep(for: .seconds(1)); model.quickSearchShown = true } }
-            if d.bool(forKey: "debugListenOnly") { Task { try? await Task.sleep(for: .seconds(1.5)); model.listenOnly = true } }
-            // `-debugThought 1`: the thought sheet for the first note (use with -debugSeed).
-            if d.bool(forKey: "debugThought") { Task { try? await Task.sleep(for: .seconds(2)); thought = model.marks.first } }
-            // `-debugSpeechFail 1`: 朗读停下了, the paper card with 关上 / 换成系统声音.
-            if d.bool(forKey: "debugSpeechFail") || d.string(forKey: "debugSpeechFail") == "close" {
-                Task {
+        }
+        if d.bool(forKey: "debugImmersive") { Task { try? await Task.sleep(for: .seconds(1)); model.immersive = true } }
+        if d.bool(forKey: "debugTypeset") { Task { try? await Task.sleep(for: .seconds(1.5)); typesetShown = true } }
+        if d.bool(forKey: "debugRules") { Task { try? await Task.sleep(for: .seconds(1.5)); model.rulesShown = true } }
+        if d.bool(forKey: "debugTxt") { Task { try? await Task.sleep(for: .seconds(1.5)); model.txtShown = true } }
+        // `-debugReaderQuick 1`: the book window's ⌘K. `-debugListenOnly 1`: listen only, hide the original text.
+        if d.bool(forKey: "debugReaderQuick") { Task { try? await Task.sleep(for: .seconds(1)); model.quickSearchShown = true } }
+        if d.bool(forKey: "debugListenOnly") { Task { try? await Task.sleep(for: .seconds(1.5)); model.listenOnly = true } }
+        // `-debugThought 1`: the thought sheet for the first note (use with -debugSeed).
+        if d.bool(forKey: "debugThought") { Task { try? await Task.sleep(for: .seconds(2)); thought = model.marks.first } }
+        // `-debugSpeechFail 1`: 朗读停下了, the paper card with 关上 / 换成系统声音.
+        if d.bool(forKey: "debugSpeechFail") || d.string(forKey: "debugSpeechFail") == "close" {
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                model.player?.failure = String(localized: "云端声音没连上，检查一下网络；也可以先换成系统声音接着听。")
+                // `-debugSpeechFail close`: and then 关上, as a click would.
+                if d.string(forKey: "debugSpeechFail") == "close" {
                     try? await Task.sleep(for: .seconds(1.5))
-                    model.player?.failure = String(localized: "云端声音没连上，检查一下网络；也可以先换成系统声音接着听。")
-                    // `-debugSpeechFail close`: and then 关上, as a click would.
-                    if d.string(forKey: "debugSpeechFail") == "close" {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        model.player?.failure = nil
-                    }
+                    model.player?.failure = nil
                 }
             }
-            if d.object(forKey: "debugSection") != nil { Task { try? await Task.sleep(for: .seconds(1)); model.jump(section: UInt32(d.integer(forKey: "debugSection")), sentence: 0) } }
-            // `-debugPlay 1`: reads aloud from the page a moment after opening. `-debugSleepReturn 1`:
-            // as if the timer stopped it last night, twelve sentences into the chapter.
-            if d.bool(forKey: "debugPlay") { Task { try? await Task.sleep(for: .seconds(2.5)); model.togglePlay() } }
-            if d.bool(forKey: "debugSleepReturn") {
-                Task {
-                    try? await Task.sleep(for: .seconds(2))
-                    guard let s = model.section else { return }
-                    UserDefaults.standard.set([Int(s), 12, Int(Date().timeIntervalSince1970) - 10 * 3600], forKey: ReaderModel.sleepKey(model.bookID))
-                    model.offerSleepReturn()
-                }
-            }
-            #endif
-            model.pager.menuItems = { menuItems() }
-            let box = model
-            model.pager.keyHandler = { [weak box] event in box.map { Self.key(event, model: $0) } ?? false }
-            companionLayout.setOpen(panel == .companion)
         }
-        .onChange(of: model.immersive) { _, on in
-            if on { translateShown = false; model.progressJumpShown = false }
-            immerse(on)
-        }
-        .onChange(of: model.quickSearchShown) { _, shown in
-            if shown { translateShown = false; model.progressJumpShown = false }
-        }
-        .onChange(of: model.progressJumpShown) { _, shown in
-            if shown {
-                let rect = progressTriggerBox.frameInContainer(progressOverlayBox.view)
-                if rect.width > 0 { progressTriggerRect = rect }
-                typesetShown = false
-                translateShown = false
-                moreShown = false
+        if d.object(forKey: "debugSection") != nil { Task { try? await Task.sleep(for: .seconds(1)); model.jump(section: UInt32(d.integer(forKey: "debugSection")), sentence: 0) } }
+        // `-debugPlay 1`: reads aloud from the page a moment after opening. `-debugSleepReturn 1`:
+        // as if the timer stopped it last night, twelve sentences into the chapter.
+        if d.bool(forKey: "debugPlay") { Task { try? await Task.sleep(for: .seconds(2.5)); model.togglePlay() } }
+        if d.bool(forKey: "debugSleepReturn") {
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                guard let s = model.section else { return }
+                UserDefaults.standard.set([Int(s), 12, Int(Date().timeIntervalSince1970) - 10 * 3600], forKey: ReaderModel.sleepKey(model.bookID))
+                model.offerSleepReturn()
             }
         }
-        .onChange(of: model.rulesShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false; model.progressJumpShown = false } }
-        .onChange(of: model.colorRulesShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false; model.progressJumpShown = false } }
-        .onChange(of: model.readHighlightShown) { _, shown in
-            if shown {
-                typesetShown = false; translateShown = false
-                moreShown = true
-                model.readHighlightShown = false
-            }
-        }
-        .onChange(of: model.txtShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false } }
-        .onChange(of: model.fontBookShown) { _, shown in if shown { typesetShown = false; translateShown = false; moreShown = false } }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
-            // Leaving full screen by the green button or the menu leaves 沉浸 too.
-            guard model.immersive, let window = note.object as? NSWindow, window === fullScreened else { return }
-            fullScreened = nil
-            model.immersive = false
-        }
-        .onDisappear {
-            cancelCapsuleHoverTasks()
-        }
-        .onChange(of: panel) { _, new in
-            if new != .search { savedPanel = new?.rawValue ?? "" }
-            if new != .search, model.searchShown { model.endSearch() }
-            companionLayout.setOpen(new == .companion)
-        }
-        .task {
-            // Time spent in each chapter, written every half minute.
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
-                model.tick()
-            }
-        }
+        #endif
+        model.pager.menuItems = { menuItems() }
+        let box = model
+        model.pager.keyHandler = { [weak box] event in box.map { Self.key(event, model: $0) } ?? false }
+        companionLayout.setOpen(panel == .companion)
     }
 
     // MARK: The page
@@ -3589,23 +3637,6 @@ struct StepOrbGlass: ViewModifier {
     }
 }
 
-/// Shared preference and visibility rules for the macOS reader's floating bottom capsule.
-enum MacReaderCapsulePrefs {
-    nonisolated static let pinnedKey = "reader.capsulePinned"
-
-    nonisolated static func shouldHide(
-        pinned: Bool,
-        peeking: Bool,
-        listenPopoverOpen: Bool,
-        listenOnly: Bool,
-        capsuleModeActive: Bool,
-        hasAlert: Bool,
-        stepGuideOpen: Bool
-    ) -> Bool {
-        !(pinned || peeking || listenPopoverOpen || listenOnly || capsuleModeActive || hasAlert || stepGuideOpen)
-    }
-}
-
 /// Click-through AppKit tracking strip along the bottom edge of the macOS reader page.
 /// Reliably detects pointer entry/exit even directly over `WKWebView`, never intercepts clicks or
 /// text selection (`hitTest` returns `nil`), and ignores drag-to-select passes (`pressedMouseButtons != 0`).
@@ -3672,6 +3703,23 @@ private struct MacReaderBottomHoverSensor: NSViewRepresentable {
 }
 
 #endif
+
+/// Shared preference and visibility rules for the macOS reader's floating bottom capsule.
+enum MacReaderCapsulePrefs {
+    nonisolated static let pinnedKey = "reader.capsulePinned"
+
+    nonisolated static func shouldHide(
+        pinned: Bool,
+        peeking: Bool,
+        listenPopoverOpen: Bool,
+        listenOnly: Bool,
+        capsuleModeActive: Bool,
+        hasAlert: Bool,
+        stepGuideOpen: Bool
+    ) -> Bool {
+        !(pinned || peeking || listenPopoverOpen || listenOnly || capsuleModeActive || hasAlert || stepGuideOpen)
+    }
+}
 
 #if os(macOS)
 extension ToolbarContent {
