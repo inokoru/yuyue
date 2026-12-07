@@ -177,6 +177,9 @@ struct PhoneRoot: View {
             if now == .active {
                 PaperAppearance.shared.syncFromRoot(scheme: scheme, mode: mode)
                 Task { await library.watched.scan(into: library) }
+                library.sync.onForeground()
+            } else if now == .background {
+                library.sync.pushIfDirtyInBackground()
             }
         }
         .onChange(of: scheme, initial: true) { _, now in
@@ -204,6 +207,9 @@ struct PhoneRoot: View {
                 ReaderPager.prewarmWebKitIfNeeded()
             }
             UpdateCenter.shared.boot()
+        }
+        .task(id: phase == .active) {
+            guard phase == .active else { return }
             await library.sync.keepUp()
         }
         .sheet(isPresented: Binding(get: { UpdateCenter.shared.signatureWarn && !signClosed }, set: { if !$0 { signClosed = true } })) {

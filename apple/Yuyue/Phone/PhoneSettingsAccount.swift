@@ -130,7 +130,7 @@ struct PhoneSync: View {
                         NavigationLink { PhoneS3(sync: sync, checkNow: true) } label: { Text("立即检查") }
                             .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
                     } else {
-                        Button("立即同步") { sync.now() }
+                        Button("立即同步") { sync.now(force: true) }
                             .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
                             .disabled(sync.state == .syncing)
                     }

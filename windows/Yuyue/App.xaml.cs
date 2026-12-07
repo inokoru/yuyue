@@ -317,8 +317,12 @@ public partial class App : Application
 
         if (Library.Sync.IsEnabled) _ = Library.Sync.SyncNowAsync();
         _ = Library.Updates.CheckForUpdatesAsync(manual: false);
-        _syncTimer = new DispatcherTimer { Interval = System.TimeSpan.FromMinutes(5) };
-        _syncTimer.Tick += (_, _) => { if (Library.Sync.IsEnabled) _ = Library.Sync.SyncNowAsync(); };
+        _syncTimer = new DispatcherTimer { Interval = SyncService.KeepUpInterval };
+        _syncTimer.Tick += (_, _) =>
+        {
+            if (Library.Sync.IsEnabled && HasForegroundShellWindow())
+                Library.Sync.OnForeground();
+        };
         _syncTimer.Start();
 
         var files = new List<string>();
@@ -704,6 +708,7 @@ public partial class App : Application
         foreach (var w in _secondaryWindows.ToArray())
             try { w.ForceCloseWindow(); } catch { }
         try { _mainWindow?.ForceCloseWindow(); } catch { }
+        try { Library?.Sync.FlushBeforeExit(SyncService.ExitFlushTimeout); } catch { }
         try { Library?.Dispose(); } catch { }
 
         if (relaunch)
@@ -759,7 +764,9 @@ public partial class App : Application
             _isHiddenInTray = true;
             Library.SystemIntegration.RefreshTrayState();
             Library.Analytics.TrackAppBackgrounded();
+            Library.Sync.PushIfDirty();
         };
+        HookSyncLifecycle(win);
         win.Closed += (_, _) =>
         {
             _mainWindow = null;
@@ -873,6 +880,7 @@ public partial class App : Application
                 await _libraryView.ImportPathsAsync(paths, openFirst: false, source: "drag_drop");
         };
         win.TabTearOutRequested += TearOutTabToNewWindow;
+        HookSyncLifecycle(win);
         win.Closed += (_, _) =>
         {
             _secondaryWindows.Remove(win);
@@ -880,6 +888,37 @@ public partial class App : Application
         };
         _secondaryWindows.Add(win);
         return win;
+    }
+
+    private bool HasForegroundShellWindow()
+    {
+        if (_isHiddenInTray) return false;
+        foreach (var w in EnumerateAllShellWindows())
+        {
+            if (w.IsForegroundWindow()) return true;
+        }
+        return false;
+    }
+
+    private void HookSyncLifecycle(MainWindow win)
+    {
+        win.Activated += (_, args) =>
+        {
+            if (_exitingApp || Library?.Sync is not { IsEnabled: true } sync) return;
+            if (args.WindowActivationState != WindowActivationState.Deactivated)
+            {
+                sync.OnForeground();
+            }
+            else
+            {
+                // Defer slightly so switching between primary/secondary Yuyue windows settles first.
+                win.DispatcherQueue?.TryEnqueue(() =>
+                {
+                    if (!_exitingApp && !HasForegroundShellWindow())
+                        sync.PushIfDirty();
+                });
+            }
+        };
     }
 
     public void OpenBook(

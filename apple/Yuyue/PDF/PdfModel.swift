@@ -332,6 +332,10 @@ final class PdfModel {
         }
     }
 
+    func flush() {
+        flushOnTerminate()
+    }
+
     private func flushOnTerminate() {
         guard !abandoned else { return }
         if Date().timeIntervalSince(lastTurn) < 180 { tick() }

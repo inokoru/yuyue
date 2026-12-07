@@ -107,6 +107,18 @@ struct S3SyncTests {
         #expect(defaultS3.prefix == "yuyue")
     }
 
+    @Test func `Sync foreground cooldown and keepUp interval are conservative`() {
+        #expect(Sync.foregroundMinInterval == 2 * 60)
+        #expect(Sync.keepUpInterval == .seconds(30 * 60))
+        #expect(Sync.exitFlushTimeout == .seconds(3))
+
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        #expect(Sync.shouldRunForegroundSync(now: now, lastSynced: nil, dirty: false))
+        #expect(!Sync.shouldRunForegroundSync(now: now, lastSynced: now.addingTimeInterval(-60), dirty: false))
+        #expect(Sync.shouldRunForegroundSync(now: now, lastSynced: now.addingTimeInterval(-60), dirty: true))
+        #expect(Sync.shouldRunForegroundSync(now: now, lastSynced: now.addingTimeInterval(-120), dirty: false))
+    }
+
     @Test func `PinnedTLS normalizes fingerprints, host-ports, and sanitizes HTML error bodies`() throws {
         let raw = "AB:CD:" + String(repeating: "01", count: 30)
         let norm = try #require(PinnedTLS.normalizeSha256(raw))

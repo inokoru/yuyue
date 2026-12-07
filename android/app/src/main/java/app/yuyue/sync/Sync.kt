@@ -140,6 +140,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     private val bookDownloadJobs = mutableMapOf<String, Job>()
     private var pendingSync = false
     private var pendingForce = false
+    @Volatile private var preparedTargetKey: String? = null
     private val _revision = MutableStateFlow(0L)
     /** Incremented whenever a sync applies remote changes so open readers can react immediately. */
     val revision: StateFlow<Long> = _revision.asStateFlow()
@@ -357,11 +358,19 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     }
 
     private fun resetRemoteCache() {
+        preparedTargetKey = null
         Prefs.set(SEEN, "{}")
         Prefs.set(WRITTEN, "")
         Prefs.set(LEFT_OUT_DONE, "\u0000")
         Prefs.set("sync.companion.seen", "{}")
         Prefs.set("sync.companion.sent", "{}")
+    }
+
+    private fun targetKey(): String = when (method) {
+        "webdav" -> webdav?.let { "webdav|${it.url}|${it.user}|${it.folder}" } ?: ""
+        "s3" -> s3?.let { "s3|${it.endpoint}|${it.bucket}|${it.prefix}|${it.region}|${it.addressing}" } ?: ""
+        "drive" -> "drive|${driveEmail.orEmpty()}"
+        else -> ""
     }
 
     private fun folder(): SyncFolder? = when (method) {
@@ -377,6 +386,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         cancelBookDownloads()
         pendingSync = false
         pendingForce = false
+        preparedTargetKey = null
         Prefs.set(METHOD, "none")
         method = "none"
         state = State.Idle
@@ -396,8 +406,8 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         if (!on) return
         library.scope.launch {
             if (running != null) return@launch
-            val last = lastSynced ?: 0L
-            if (System.currentTimeMillis() - last >= FOREGROUND_MIN_INTERVAL_MS) {
+            val nowMs = System.currentTimeMillis()
+            if (shouldRunForegroundSync(nowMs, lastSynced, dirty = false)) {
                 startSync(force = false)
             } else {
                 val dirty = withContext(Dispatchers.IO) { hasPendingLocalChanges() }
@@ -422,7 +432,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             return
         }
         running = library.scope.launch {
-            val folder = withContext(Dispatchers.IO) { folder() }
+            val (folder, key) = withContext(Dispatchers.IO) { folder() to targetKey() }
             if (folder == null) {
                 running = null
                 return@launch
@@ -430,14 +440,23 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             state = State.Syncing
             try {
                 val canSyncFiles = shouldSyncBookFiles(syncsFiles, syncsFilesOnCellular, onWifi())
-                var applied = withContext(Dispatchers.IO) {
-                    var n = exchange(folder, force = force)
-                    n += exchangePodcastFiles(folder, includeClips = canSyncFiles)
-                    n += exchangeCompanionCaches(folder)
-                    n
+                val needsPrepare = force || preparedTargetKey != key
+                val (exchangeApplied, remoteFiles) = withContext(Dispatchers.IO) {
+                    val (n, files) = exchange(folder, force = force, prepare = needsPrepare)
+                    if (key.isNotEmpty()) preparedTargetKey = key
+                    var total = n
+                    total += exchangePodcastFiles(folder, files, includeClips = canSyncFiles)
+                    total += exchangeCompanionCaches(folder, files)
+                    total to files
                 }
+                var applied = exchangeApplied
                 var missed = 0
-                if (canSyncFiles) withContext(Dispatchers.IO) { exchangeFiles(folder) }.let { (took, notGot) -> applied += took; missed = notGot }
+                if (canSyncFiles) {
+                    withContext(Dispatchers.IO) { exchangeFiles(folder, remoteFiles) }.let { (took, notGot) ->
+                        applied += took
+                        missed = notGot
+                    }
+                }
                 lastSynced = System.currentTimeMillis()
                 Prefs.set(LAST, lastSynced!!)
                 // Notes and progress went across; a book file that didn't come down isn't 已同步.
@@ -450,6 +469,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             } catch (e: CancellationException) {
                 state = State.Idle
             } catch (e: Exception) {
+                preparedTargetKey = null
                 state = State.Failed(message(e))
             }
             loadDevices()
@@ -473,10 +493,10 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     private fun hasPendingLocalChanges(): Boolean =
         runCatching { Prefs.string(WRITTEN) != currentVersionKey() }.getOrDefault(false)
 
-    /** Syncs every few minutes while the app is open (the initial sync runs via [onForeground]). */
+    /** Low-frequency foreground safety-net sync (caller cancels this coroutine when backgrounded). */
     suspend fun keepUp() {
         while (true) {
-            delay(5 * 60 * 1000L)
+            delay(KEEP_UP_INTERVAL_MS)
             onForeground()
         }
     }
@@ -532,9 +552,10 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     }
 
     /** Reads every other device's file that changed since last time, then writes this device's
-     *  own when it knows something new. Returns how many values changed here. */
-    private suspend fun exchange(folder: SyncFolder, force: Boolean = false): Int {
-        folder.prepare()
+     *  own when it knows something new. Returns applied count and the single remote listing snapshot
+     *  reused by book/podcast/companion exchanges in the same sync round. */
+    private suspend fun exchange(folder: SyncFolder, force: Boolean = false, prepare: Boolean = true): Pair<Int, Map<String, String>> {
+        if (prepare) folder.prepare()
         val mine = core.deviceId() + SUFFIX
         val files = folder.list()
         val parts = SyncPart.entries.filter { it.name in leftOut }
@@ -565,13 +586,12 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             Prefs.set(WRITTEN, version)
         }
         Prefs.set(LEFT_OUT_DONE, leftOut.sorted().joinToString(","))
-        return applied
+        return applied to files
     }
 
     /** 书文件: a book's file is `<id>.book.<ext>`; ids are the file's hash, so the same file
      *  imported anywhere is the same book. One failing doesn't stop the rest. */
-    private suspend fun exchangeFiles(folder: SyncFolder): Pair<Int, Int> {
-        val files = runCatching { folder.list() }.getOrNull() ?: return 0 to 0
+    private suspend fun exchangeFiles(folder: SyncFolder, files: Map<String, String>): Pair<Int, Int> {
         val books = runCatching { core.books() }.getOrDefault(emptyList())
         var took = 0
         var missed = 0
@@ -609,8 +629,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     }
 
     /** 播客逐字稿 / 书房电台剧本 (`*.pod-issue.json`) 与原声书摘切片 (`*.pod-clip`)，与 Apple 端目录协议一致. */
-    private suspend fun exchangePodcastFiles(folder: SyncFolder, includeClips: Boolean): Int {
-        val files = runCatching { folder.list() }.getOrNull() ?: return 0
+    private suspend fun exchangePodcastFiles(folder: SyncFolder, files: Map<String, String>, includeClips: Boolean): Int {
         val clipsPath = runCatching { core.podcastClipsDir() }.getOrNull() ?: return 0
         val hubDir = File(clipsPath).parentFile ?: return 0
         var took = 0
@@ -667,9 +686,8 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     }
 
     /** 书伴问答与前情提要纯文本缓存 (`companion/<id>.json` / `<id>.recap.json`)，与 Apple 端协议一致，一处付费多端复用. */
-    private suspend fun exchangeCompanionCaches(folder: SyncFolder): Int {
+    private suspend fun exchangeCompanionCaches(folder: SyncFolder, files: Map<String, String>): Int {
         if (SyncPart.READING.name in leftOut) return 0
-        val files = runCatching { folder.list() }.getOrNull() ?: return 0
         val compDir = File(library.dataDir, "companion").apply { mkdirs() }
         val seen = runCatching { org.json.JSONObject(Prefs.string("sync.companion.seen", "{}")) }.getOrDefault(org.json.JSONObject())
         val sent = runCatching { org.json.JSONObject(Prefs.string("sync.companion.sent", "{}")) }.getOrDefault(org.json.JSONObject())
@@ -753,7 +771,8 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
 
     companion object {
         private const val SUFFIX = ".yuyue-sync.json"
-        private const val FOREGROUND_MIN_INTERVAL_MS = 10_000L
+        internal const val FOREGROUND_MIN_INTERVAL_MS = 2 * 60 * 1000L
+        internal const val KEEP_UP_INTERVAL_MS = 30 * 60 * 1000L
         private const val METHOD = "sync.method"
         private const val LAST = "sync.last.ms"
         private const val URL_KEY = "sync.webdav.url"
@@ -776,6 +795,12 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         private const val LEFT_OUT_DONE = "sync.leftOut.done"
         private const val SEEN = "sync.seen"
         private const val WRITTEN = "sync.written"
+
+        internal fun shouldRunForegroundSync(nowMs: Long, lastSyncedMs: Long?, dirty: Boolean): Boolean {
+            if (dirty) return true
+            val last = lastSyncedMs ?: return true
+            return nowMs - last >= FOREGROUND_MIN_INTERVAL_MS
+        }
 
         internal fun shouldSyncBookFiles(syncsFiles: Boolean, allowCellular: Boolean, onWifi: Boolean): Boolean =
             syncsFiles && (onWifi || allowCellular)

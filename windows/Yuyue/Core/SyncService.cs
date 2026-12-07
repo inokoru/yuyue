@@ -29,10 +29,16 @@ public sealed class SyncService
     private const string Suffix = ".yuyue-sync.json";
     public const string GoogleRefreshSecretKey = "sync.google.refresh";
     public const string S3SecretKey = "sync.s3.secretAccessKey";
+    public static readonly System.TimeSpan ForegroundMinInterval = System.TimeSpan.FromMinutes(2);
+    public static readonly System.TimeSpan KeepUpInterval = System.TimeSpan.FromMinutes(30);
+    public static readonly System.TimeSpan ExitFlushTimeout = System.TimeSpan.FromSeconds(3);
 
     private readonly LibraryService _library;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private CancellationTokenSource? _keepUpCts;
+    private readonly object _pendingLock = new();
+    private bool _pendingSync;
+    private bool _pendingForce;
+    private volatile string? _preparedTargetKey;
 
     public SyncStateKind State { get; private set; } = SyncStateKind.Idle;
     public string? LastError { get; private set; }
@@ -90,24 +96,95 @@ public sealed class SyncService
         return $"{place} · {ago}";
     }
 
-    public void StartKeepUpLoop()
+    internal static bool ShouldRunForegroundSync(
+        DateTimeOffset now,
+        DateTimeOffset? lastSynced,
+        bool hasPendingLocalChanges)
     {
-        if (_keepUpCts is not null) return;
-        _keepUpCts = new CancellationTokenSource();
-        var ct = _keepUpCts.Token;
+        if (hasPendingLocalChanges) return true;
+        if (lastSynced is null) return true;
+        return now - lastSynced.Value >= ForegroundMinInterval;
+    }
+
+    private string BuildCurrentVersionKey()
+    {
+        var leftOut = BuildLeftOut();
+        var curLeftOutNames = leftOut.Select(PartName).OrderBy(x => x, StringComparer.Ordinal);
+        return _library.Core.SyncVersion() + "|" + string.Join(",", curLeftOutNames);
+    }
+
+    private string BuildTargetKey() => _library.Prefs.SyncMethod switch
+    {
+        "webdav" => $"webdav|{_library.Prefs.WebDavUrl}|{_library.Prefs.WebDavUser}|{_library.Prefs.WebDavFolder}",
+        "s3" => $"s3|{_library.Prefs.S3Endpoint}|{_library.Prefs.S3Bucket}|{_library.Prefs.S3Prefix}|{_library.Prefs.S3Region}|{_library.Prefs.S3Addressing}",
+        "folder" => $"folder|{_library.Prefs.SyncLocalFolder}",
+        "gdrive" => $"gdrive|{_library.Prefs.GoogleEmail}",
+        _ => "",
+    };
+
+    public bool HasPendingLocalChanges()
+    {
+        if (!IsEnabled) return false;
+        try
+        {
+            return !string.Equals(_library.Prefs.SyncWrittenVersion, BuildCurrentVersionKey(), StringComparison.Ordinal);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Pulls peer changes on foreground return; throttled unless local changes are waiting.</summary>
+    public void OnForeground()
+    {
+        if (!IsEnabled || State == SyncStateKind.Syncing) return;
         _ = Task.Run(async () =>
         {
-            while (!ct.IsCancellationRequested)
+            try
             {
-                try
-                {
-                    if (IsEnabled) await SyncNowAsync();
-                    await Task.Delay(System.TimeSpan.FromMinutes(5), ct);
-                }
-                catch (OperationCanceledException) { break; }
-                catch { }
+                bool shouldRun = ShouldRunForegroundSync(DateTimeOffset.Now, LastSynced, hasPendingLocalChanges: false)
+                    || HasPendingLocalChanges();
+                if (shouldRun) await SyncNowAsync().ConfigureAwait(false);
             }
-        }, ct);
+            catch { }
+        });
+    }
+
+    /// <summary>Uploads local changes immediately when leaving a book, losing focus, or hiding to tray.</summary>
+    public void PushIfDirty()
+    {
+        if (!IsEnabled) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (HasPendingLocalChanges()) await SyncNowAsync().ConfigureAwait(false);
+            }
+            catch { }
+        });
+    }
+
+    /// <summary>Best-effort bounded flush on app shutdown so recent reading progress reaches the sync folder.</summary>
+    public void FlushBeforeExit(System.TimeSpan? timeout = null)
+    {
+        if (!IsEnabled) return;
+        if (State != SyncStateKind.Syncing && !HasPendingLocalChanges()) return;
+
+        var budget = timeout ?? ExitFlushTimeout;
+        try
+        {
+            using var cts = new CancellationTokenSource(budget);
+            var task = Task.Run(async () =>
+            {
+                await _gate.WaitAsync(cts.Token).ConfigureAwait(false);
+                _gate.Release();
+                if (HasPendingLocalChanges())
+                    await SyncNowAsync(force: false, ct: cts.Token).ConfigureAwait(false);
+            }, cts.Token);
+            task.Wait(budget);
+        }
+        catch { }
     }
 
     public void StopSync()
@@ -117,6 +194,7 @@ public sealed class SyncService
             _library.Secrets.Set(GoogleRefreshSecretKey, "");
             _library.Prefs.GoogleEmail = "";
         }
+        _preparedTargetKey = null;
         _library.Prefs.SyncMethod = "none";
         _library.SavePrefs();
         State = SyncStateKind.Idle;
@@ -126,6 +204,7 @@ public sealed class SyncService
 
     public void ResetRemoteCache()
     {
+        _preparedTargetKey = null;
         _library.Prefs.SyncSeenTags.Clear();
         _library.Prefs.SyncWrittenVersion = "";
         _library.Prefs.SyncPreviousLeftOut.Clear();
@@ -323,154 +402,210 @@ public sealed class SyncService
         }
     }
 
-    public async Task SyncNowAsync()
+    public async Task SyncNowAsync(bool force = false, CancellationToken ct = default)
     {
         if (!IsEnabled) return;
-        if (!await _gate.WaitAsync(0)) return;
+        if (!await _gate.WaitAsync(0, ct).ConfigureAwait(false))
+        {
+            lock (_pendingLock)
+            {
+                _pendingSync = true;
+                if (force) _pendingForce = true;
+            }
+            return;
+        }
 
-        State = SyncStateKind.Syncing;
-        LastError = null;
-        StatusChanged?.Invoke();
-
-        ISyncFolder? folder = null;
         try
         {
-            folder = CreateFolder();
-            await folder.PrepareAsync();
-
-            var leftOut = BuildLeftOut();
-            var curLeftOutNames = leftOut.Select(PartName).OrderBy(x => x, StringComparer.Ordinal).ToList();
-            var prevSet = _library.Prefs.SyncPreviousLeftOut.ToHashSet(StringComparer.Ordinal);
-            var curSet = curLeftOutNames.ToHashSet(StringComparer.Ordinal);
-            // 1:1 Sync.swift:298-300 — if a previously excluded part is turned back on, re-read all peer files from the start!
-            if (prevSet.Count > 0 && !prevSet.IsSubsetOf(curSet))
+            while (true)
             {
-                _library.Prefs.SyncSeenTags.Clear();
-            }
+                bool runForce = force;
+                State = SyncStateKind.Syncing;
+                LastError = null;
+                StatusChanged?.Invoke();
 
-            uint applied = 0;
-
-            // 1. Read peers' op logs
-            string myFile = _library.Core.DeviceId() + Suffix;
-            var remoteFiles = await folder.ListAsync();
-            foreach (var (name, tag) in remoteFiles)
-            {
-                if (!name.EndsWith(Suffix, StringComparison.Ordinal) || name == myFile) continue;
-                if (_library.Prefs.SyncSeenTags.TryGetValue(name, out var seenTag) && seenTag == tag) continue;
-
-                var bytes = await folder.ReadAsync(name);
-                var batch = Encoding.UTF8.GetString(bytes);
-                applied += _library.Core.ImportChangesExcept(batch, leftOut);
-                _library.Prefs.SyncSeenTags[name] = tag;
-            }
-
-            // 2. Write our own op log when our version changed
-            string versionKey = _library.Core.SyncVersion() + "|" + string.Join(",", curLeftOutNames);
-            if (!remoteFiles.ContainsKey(myFile) || _library.Prefs.SyncWrittenVersion != versionKey)
-            {
-                string payload = _library.Core.ExportChangesExcept("{}", leftOut);
-                await folder.WriteAsync(myFile, Encoding.UTF8.GetBytes(payload));
-                _library.Prefs.SyncWrittenVersion = versionKey;
-            }
-            _library.Prefs.SyncPreviousLeftOut = curLeftOutNames;
-
-            // 3. Exchange book files (<id>.book.<ext>) — podcast books always sync, other books when SyncFiles is on
-            int missedFiles = 0;
-            var allBooks = _library.Core.Books();
-            var eligibleBooks = allBooks.Where(b => _library.Prefs.SyncFiles || b.Format == BookFormat.Podcast).ToArray();
-
-            foreach (var book in eligibleBooks)
-            {
-                if (!book.Available || book.Record) continue;
-                bool isMd = book.Format == BookFormat.Markdown;
-                string prefix = isMd ? book.Id + ".mdbook." : book.Id + ".book.";
-                if (remoteFiles.Keys.Any(k => k.StartsWith(prefix, StringComparison.Ordinal))) continue;
+                ISyncFolder? folder = null;
                 try
                 {
-                    var orig = _library.Core.OriginalFile(book.Id);
-                    if (File.Exists(orig))
-                    {
-                        var ext = isMd ? "md" : Path.GetExtension(orig).TrimStart('.');
-                        await folder.UploadFileAsync($"{prefix}{ext}", orig);
-                    }
-                }
-                catch { /* try next round */ }
-            }
+                    ct.ThrowIfCancellationRequested();
+                    folder = CreateFolder();
+                    string targetKey = BuildTargetKey();
+                    bool needsPrepare = runForce || !string.Equals(_preparedTargetKey, targetKey, StringComparison.Ordinal);
+                    if (needsPrepare)
+                        await folder.PrepareAsync().ConfigureAwait(false);
 
-            var tempDir = Path.Combine(Path.GetTempPath(), "yuyue-sync-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(tempDir);
-            try
-            {
-                foreach (var book in eligibleBooks)
-                {
-                    if (book.Available || book.Record) continue;
-                    bool isMd = book.Format == BookFormat.Markdown;
-                    string? remoteName = isMd
-                        ? remoteFiles.Keys.FirstOrDefault(k => k.StartsWith(book.Id + ".mdbook.", StringComparison.Ordinal))
-                          ?? remoteFiles.Keys.FirstOrDefault(k => k.StartsWith(book.Id + ".book.", StringComparison.Ordinal))
-                        : remoteFiles.Keys.FirstOrDefault(k => k.StartsWith(book.Id + ".book.", StringComparison.Ordinal));
-                    if (remoteName is null) continue;
+                    ct.ThrowIfCancellationRequested();
+                    var leftOut = BuildLeftOut();
+                    var curLeftOutNames = leftOut.Select(PartName).OrderBy(x => x, StringComparer.Ordinal).ToList();
+                    var prevSet = _library.Prefs.SyncPreviousLeftOut.ToHashSet(StringComparer.Ordinal);
+                    var curSet = curLeftOutNames.ToHashSet(StringComparer.Ordinal);
+                    // 1:1 Sync.swift:298-300 — if a previously excluded part is turned back on, re-read all peer files from the start!
+                    if (prevSet.Count > 0 && !prevSet.IsSubsetOf(curSet))
+                    {
+                        _library.Prefs.SyncSeenTags.Clear();
+                    }
+
+                    uint applied = 0;
+
+                    // 1. Read peers' op logs
+                    string myFile = _library.Core.DeviceId() + Suffix;
+                    var remoteFiles = await folder.ListAsync().ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(targetKey))
+                        _preparedTargetKey = targetKey;
+                    foreach (var (name, tag) in remoteFiles)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (!name.EndsWith(Suffix, StringComparison.Ordinal) || name == myFile) continue;
+                        if (!runForce && _library.Prefs.SyncSeenTags.TryGetValue(name, out var seenTag) && seenTag == tag) continue;
+
+                        var bytes = await folder.ReadAsync(name).ConfigureAwait(false);
+                        var batch = Encoding.UTF8.GetString(bytes);
+                        applied += _library.Core.ImportChangesExcept(batch, leftOut);
+                        _library.Prefs.SyncSeenTags[name] = tag;
+                    }
+
+                    // 2. Write our own op log when our version changed
+                    ct.ThrowIfCancellationRequested();
+                    string versionKey = _library.Core.SyncVersion() + "|" + string.Join(",", curLeftOutNames);
+                    if (!remoteFiles.ContainsKey(myFile) || _library.Prefs.SyncWrittenVersion != versionKey)
+                    {
+                        string payload = _library.Core.ExportChangesExcept("{}", leftOut);
+                        await folder.WriteAsync(myFile, Encoding.UTF8.GetBytes(payload)).ConfigureAwait(false);
+                        _library.Prefs.SyncWrittenVersion = versionKey;
+                    }
+                    _library.Prefs.SyncPreviousLeftOut = curLeftOutNames;
+
+                    // 3. Exchange book files (<id>.book.<ext>) — podcast books always sync, other books when SyncFiles is on
+                    int missedFiles = 0;
+                    var allBooks = _library.Core.Books();
+                    var eligibleBooks = allBooks.Where(b => _library.Prefs.SyncFiles || b.Format == BookFormat.Podcast).ToArray();
+
+                    foreach (var book in eligibleBooks)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (!book.Available || book.Record) continue;
+                        bool isMd = book.Format == BookFormat.Markdown;
+                        string prefix = isMd ? book.Id + ".mdbook." : book.Id + ".book.";
+                        if (remoteFiles.Keys.Any(k => k.StartsWith(prefix, StringComparison.Ordinal))) continue;
+                        try
+                        {
+                            var orig = _library.Core.OriginalFile(book.Id);
+                            if (File.Exists(orig))
+                            {
+                                var ext = isMd ? "md" : Path.GetExtension(orig).TrimStart('.');
+                                await folder.UploadFileAsync($"{prefix}{ext}", orig).ConfigureAwait(false);
+                            }
+                        }
+                        catch { /* try next round */ }
+                    }
+
+                    var tempDir = Path.Combine(Path.GetTempPath(), "yuyue-sync-" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(tempDir);
                     try
                     {
-                        var rawExt = Path.GetExtension(remoteName);
-                        var ext = isMd && !rawExt.Equals(".md", StringComparison.OrdinalIgnoreCase) && !rawExt.Equals(".markdown", StringComparison.OrdinalIgnoreCase)
-                            ? ".md"
-                            : rawExt;
-                        var safeTitle = SanitizeFileName(book.Title);
-                        var dest = Path.Combine(tempDir, safeTitle + ext);
-                        await folder.DownloadFileAsync(remoteName, dest);
-                        _library.ImportBook(dest);
-                        applied++;
+                        foreach (var book in eligibleBooks)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            if (book.Available || book.Record) continue;
+                            bool isMd = book.Format == BookFormat.Markdown;
+                            string? remoteName = isMd
+                                ? remoteFiles.Keys.FirstOrDefault(k => k.StartsWith(book.Id + ".mdbook.", StringComparison.Ordinal))
+                                  ?? remoteFiles.Keys.FirstOrDefault(k => k.StartsWith(book.Id + ".book.", StringComparison.Ordinal))
+                                : remoteFiles.Keys.FirstOrDefault(k => k.StartsWith(book.Id + ".book.", StringComparison.Ordinal));
+                            if (remoteName is null) continue;
+                            try
+                            {
+                                var rawExt = Path.GetExtension(remoteName);
+                                var ext = isMd && !rawExt.Equals(".md", StringComparison.OrdinalIgnoreCase) && !rawExt.Equals(".markdown", StringComparison.OrdinalIgnoreCase)
+                                    ? ".md"
+                                    : rawExt;
+                                var safeTitle = SanitizeFileName(book.Title);
+                                var dest = Path.Combine(tempDir, safeTitle + ext);
+                                await folder.DownloadFileAsync(remoteName, dest).ConfigureAwait(false);
+                                _library.ImportBook(dest);
+                                applied++;
+                            }
+                            catch
+                            {
+                                missedFiles++;
+                            }
+                        }
                     }
-                    catch
+                    finally
                     {
-                        missedFiles++;
+                        try { Directory.Delete(tempDir, recursive: true); } catch { }
+                    }
+
+                    // 4. Exchange Podcast issues & clips (1:1 Sync.swift:359-422)
+                    ct.ThrowIfCancellationRequested();
+                    applied += await ExchangePodcastFilesAsync(folder, remoteFiles, curSet, _library.Prefs.SyncFiles).ConfigureAwait(false);
+
+                    // 5. Exchange Companion Q&A + Recap caches (1:1 Sync.swift:359-443)
+                    ct.ThrowIfCancellationRequested();
+                    applied += await ExchangeCompanionCachesAsync(folder, remoteFiles, curSet).ConfigureAwait(false);
+
+                    // 6. Exchange Audiobook recordings when SyncRecordings is on (1:1 Sync.swift:525-590)
+                    if (_library.Prefs.SyncRecordings)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (await ExchangeAudiobooksAsync(folder, remoteFiles).ConfigureAwait(false))
+                            applied++;
+                    }
+
+                    LastSynced = DateTimeOffset.Now;
+                    _library.Prefs.LastSyncedUnixMs = LastSynced.Value.ToUnixTimeMilliseconds();
+                    _library.SavePrefs();
+
+                    if (missedFiles > 0)
+                    {
+                        State = SyncStateKind.Failed;
+                        LastError = $"有 {missedFiles} 本书的文件未下载完成，将在下次同步时重试";
+                    }
+                    else
+                    {
+                        State = SyncStateKind.Idle;
+                        LastError = null;
+                    }
+
+                    if (applied > 0) LibraryChanged?.Invoke();
+                }
+                catch (OperationCanceledException)
+                {
+                    State = SyncStateKind.Idle;
+                }
+                catch (Exception ex)
+                {
+                    _preparedTargetKey = null;
+                    State = SyncStateKind.Failed;
+                    LastError = ex.Message;
+                }
+                finally
+                {
+                    (folder as IDisposable)?.Dispose();
+                }
+
+                bool runAgain = false;
+                lock (_pendingLock)
+                {
+                    if (_pendingSync && IsEnabled && !ct.IsCancellationRequested)
+                    {
+                        runAgain = true;
+                        force = _pendingForce;
+                        _pendingSync = false;
+                        _pendingForce = false;
+                    }
+                    else
+                    {
+                        _pendingSync = false;
+                        _pendingForce = false;
                     }
                 }
+
+                if (!runAgain) break;
             }
-            finally
-            {
-                try { Directory.Delete(tempDir, recursive: true); } catch { }
-            }
-
-            // 4. Exchange Podcast issues & clips (1:1 Sync.swift:359-422)
-            applied += await ExchangePodcastFilesAsync(folder, remoteFiles, curSet, _library.Prefs.SyncFiles);
-
-            // 5. Exchange Companion Q&A + Recap caches (1:1 Sync.swift:359-443)
-            applied += await ExchangeCompanionCachesAsync(folder, remoteFiles, curSet);
-
-            // 6. Exchange Audiobook recordings when SyncRecordings is on (1:1 Sync.swift:525-590)
-            if (_library.Prefs.SyncRecordings)
-            {
-                if (await ExchangeAudiobooksAsync(folder, remoteFiles))
-                    applied++;
-            }
-
-            LastSynced = DateTimeOffset.Now;
-            _library.Prefs.LastSyncedUnixMs = LastSynced.Value.ToUnixTimeMilliseconds();
-            _library.SavePrefs();
-
-            if (missedFiles > 0)
-            {
-                State = SyncStateKind.Failed;
-                LastError = $"有 {missedFiles} 本书的文件未下载完成，将在下次同步时重试";
-            }
-            else
-            {
-                State = SyncStateKind.Idle;
-                LastError = null;
-            }
-
-            if (applied > 0) LibraryChanged?.Invoke();
-        }
-        catch (Exception ex)
-        {
-            State = SyncStateKind.Failed;
-            LastError = ex.Message;
         }
         finally
         {
-            (folder as IDisposable)?.Dispose();
             _gate.Release();
             StatusChanged?.Invoke();
         }

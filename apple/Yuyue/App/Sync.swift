@@ -2,6 +2,11 @@ import AuthenticationServices
 import Foundation
 import Network
 import Security
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 import YuyueCore
 
 /// 同步, with no server of ours: every device keeps one file in a folder the user owns (a WebDAV
@@ -66,10 +71,23 @@ final class Sync {
     /// Cached sync active flag so SwiftUI view bodies never trigger Keychain/FileManager IPC on every hover or redraw.
     private(set) var isOn = false
 
+    nonisolated static let foregroundMinInterval: TimeInterval = 2 * 60
+    nonisolated static let keepUpInterval: Duration = .seconds(30 * 60)
+    nonisolated static let exitFlushTimeout: Duration = .seconds(3)
+
+    nonisolated static func shouldRunForegroundSync(now: Date, lastSynced: Date?, dirty: Bool) -> Bool {
+        if dirty { return true }
+        guard let lastSynced else { return true }
+        return now.timeIntervalSince(lastSynced) >= foregroundMinInterval
+    }
+
     @ObservationIgnored private let core: YuyueCore
     /// Changes from other devices arrived.
     @ObservationIgnored var changed: (() -> Void)?
     @ObservationIgnored private var running: Task<Void, Never>?
+    @ObservationIgnored private var pendingSync = false
+    @ObservationIgnored private var pendingForce = false
+    @ObservationIgnored private var preparedTargetKey: String?
     @ObservationIgnored private var bookDownloadTasks: [String: Task<BookDownloadResult, Never>] = [:]
     #if os(iOS)
     /// 书文件 only go over Wi-Fi on the phone.
@@ -254,32 +272,158 @@ final class Sync {
         devices = (try? core.devices()) ?? []
     }
 
-    /// Exchanges changes now, unless an exchange is already under way.
-    func now() {
-        guard running == nil, let folder else { return }
-        state = .syncing
-        let core = core
-        let onWifi = bigFilesNow
-        let audio = Self.shouldSyncRecordings(syncsRecordings: syncsRecordings, onWifi: onWifi) ? Audiobooks.shared?.dir : nil
-        let books = Self.shouldSyncBookFiles(syncsFiles: syncsFiles, allowCellular: syncsFilesOnCellular, onWifi: onWifi)
-        running = Task {
-            do {
-                var applied = try await Self.exchange(core: core, folder: folder)
-                // Book files when they're on, and 播客's episodes always.
-                let (gotBooks, notGot, gotAudio) = await Self.exchangeFiles(core: core, folder: folder, books: books, audiobooks: audio)
-                applied += gotBooks
-                let missed = notGot
-                if gotAudio { Audiobooks.shared?.reload() }
-                lastSynced = Date()
-                UserDefaults.standard.set(lastSynced, forKey: Keys.last)
-                // Notes and progress went across; a book file that didn't come down isn't 已同步.
-                state = missed > 0 ? .failed(String(localized: "有 \(missed) 本书的文件未下载完成，将在下次同步时重试")) : .idle
-                if applied > 0 { changed?() }
-            } catch {
-                state = .failed(Self.message(for: error))
+    private var targetKey: String {
+        switch method {
+        case .webdav:
+            guard let a = webdav else { return "" }
+            return "webdav|\(a.url.absoluteString)|\(a.user)|\(a.folder)"
+        case .s3:
+            guard let a = s3 else { return "" }
+            return "s3|\(a.endpoint)|\(a.bucket)|\(a.prefix)|\(a.region)|\(a.addressing)"
+        case .icloud:
+            return "icloud|\(Self.chosenFolder?.standardizedFileURL.path(percentEncoded: false) ?? "")"
+        case .googleDrive:
+            return "gdrive|\(googleEmail ?? "")"
+        case .none:
+            return ""
+        }
+    }
+
+    func hasPendingLocalChanges() -> Bool {
+        guard isOn else { return false }
+        let names = Set(UserDefaults.standard.stringArray(forKey: Keys.leftOut) ?? [])
+        guard let version = try? core.syncVersion() else { return false }
+        let key = version + "|" + names.sorted().joined(separator: ",")
+        return UserDefaults.standard.string(forKey: "sync.written") != key
+    }
+
+    /// Pulls peer changes when returning to the app; throttled unless local changes are waiting.
+    func onForeground() {
+        guard isOn, running == nil else { return }
+        if Self.shouldRunForegroundSync(now: Date(), lastSynced: lastSynced, dirty: false) || hasPendingLocalChanges() {
+            now(force: false)
+        }
+    }
+
+    /// Uploads local changes immediately when leaving a book or losing focus / backgrounding.
+    func pushIfDirty() {
+        guard isOn, hasPendingLocalChanges() else { return }
+        now(force: false)
+    }
+
+    #if os(iOS)
+    @ObservationIgnored private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+
+    private func endBackgroundTask() {
+        guard backgroundTaskID != .invalid else { return }
+        let id = backgroundTaskID
+        backgroundTaskID = .invalid
+        UIApplication.shared.endBackgroundTask(id)
+    }
+
+    /// Uploads local changes when moving to the background, holding a short UIKit background task.
+    func pushIfDirtyInBackground() {
+        guard isOn else { return }
+        guard state == .syncing || hasPendingLocalChanges() else { return }
+        if running == nil {
+            now(force: false)
+        }
+        guard let active = running else { return }
+        endBackgroundTask()
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "YuyueSyncPush") { [weak self] in
+            active.cancel()
+            Task { @MainActor [weak self] in
+                self?.endBackgroundTask()
             }
-            loadDevices()
-            running = nil
+        }
+        guard backgroundTaskID != .invalid else { return }
+        Task { [weak self] in
+            await active.value
+            self?.endBackgroundTask()
+        }
+    }
+    #endif
+
+    #if os(macOS)
+    /// Best-effort bounded flush before macOS termination so recent reading progress reaches the sync folder.
+    func flushBeforeExit(timeout: Duration = Sync.exitFlushTimeout) async {
+        guard isOn else { return }
+        guard running != nil || hasPendingLocalChanges() else { return }
+        if running == nil {
+            now(force: false)
+        }
+        guard let active = running else { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await active.value }
+            group.addTask { try? await Task.sleep(for: timeout) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+    #endif
+
+    /// Exchanges changes now, queueing one follow-up round if an exchange is already under way.
+    func now(force: Bool = false) {
+        if running != nil {
+            pendingSync = true
+            if force { pendingForce = true }
+            return
+        }
+        guard folder != nil else { return }
+        let core = core
+        var nextForce = force
+        running = Task {
+            defer {
+                pendingSync = false
+                pendingForce = false
+                running = nil
+            }
+            while !Task.isCancelled {
+                guard let folder = self.folder else { break }
+                let runForce = nextForce
+                let key = self.targetKey
+                let needsPrepare = runForce || self.preparedTargetKey != key
+                let onWifi = self.bigFilesNow
+                let audio = Self.shouldSyncRecordings(syncsRecordings: self.syncsRecordings, onWifi: onWifi) ? Audiobooks.shared?.dir : nil
+                let books = Self.shouldSyncBookFiles(syncsFiles: self.syncsFiles, allowCellular: self.syncsFilesOnCellular, onWifi: onWifi)
+
+                state = .syncing
+                do {
+                    let (exchangeApplied, files) = try await Self.exchange(core: core, folder: folder, force: runForce, prepare: needsPrepare)
+                    var applied = exchangeApplied
+                    if !key.isEmpty { self.preparedTargetKey = key }
+                    // Book files when they're on, and 播客's episodes always; reuse the single listing snapshot.
+                    let (gotBooks, notGot, gotAudio) = await Self.exchangeFiles(
+                        core: core,
+                        folder: folder,
+                        files: files,
+                        books: books,
+                        audiobooks: audio
+                    )
+                    applied += gotBooks
+                    let missed = notGot
+                    if gotAudio { Audiobooks.shared?.reload() }
+                    lastSynced = Date()
+                    UserDefaults.standard.set(lastSynced, forKey: Keys.last)
+                    // Notes and progress went across; a book file that didn't come down isn't 已同步.
+                    state = missed > 0 ? .failed(String(localized: "有 \(missed) 本书的文件未下载完成，将在下次同步时重试")) : .idle
+                    if applied > 0 { changed?() }
+                } catch is CancellationError {
+                    state = .idle
+                } catch {
+                    self.preparedTargetKey = nil
+                    state = .failed(Self.message(for: error))
+                }
+                loadDevices()
+
+                if pendingSync && isOn && !Task.isCancelled {
+                    nextForce = pendingForce
+                    pendingSync = false
+                    pendingForce = false
+                } else {
+                    break
+                }
+            }
         }
     }
 
@@ -347,11 +491,15 @@ final class Sync {
         return .downloaded
     }
 
-    /// Syncs every few minutes while the app is open.
+    /// Low-frequency foreground safety-net sync (caller runs this only while the app is active).
     func keepUp() async {
         while !Task.isCancelled {
-            now()
-            try? await Task.sleep(for: .seconds(5 * 60))
+            try? await Task.sleep(for: Self.keepUpInterval)
+            guard !Task.isCancelled else { break }
+            #if os(macOS)
+            guard NSApp.isActive else { continue }
+            #endif
+            onForeground()
         }
     }
 
@@ -626,6 +774,9 @@ final class Sync {
     func stop() {
         running?.cancel()
         running = nil
+        pendingSync = false
+        pendingForce = false
+        preparedTargetKey = nil
         cancelBookDownloads()
         if method == .googleDrive {
             // 停止同步 signs out too; the files stay in the Drive for the other devices.
@@ -640,6 +791,7 @@ final class Sync {
 
     /// Clears cached remote file tags and write stamps when switching sync backend or folder.
     private func resetRemoteCache() {
+        preparedTargetKey = nil
         let d = UserDefaults.standard
         for key in ["sync.seen", "sync.written", "sync.leftOut.done",
                     "sync.companion.seen", "sync.companion.sent",
@@ -678,9 +830,17 @@ final class Sync {
     nonisolated private static let suffix = ".yuyue-sync.json"
 
     /// Reads every other device's file that changed since last time, then writes this device's
-    /// own when it knows something new. Returns how many values changed here.
-    @concurrent nonisolated private static func exchange(core: YuyueCore, folder: any SyncFolder) async throws -> UInt32 {
-        try await folder.prepare()
+    /// own when it knows something new. Returns applied count and the single remote listing snapshot
+    /// reused by book/podcast/companion/audiobook exchanges in the same sync round.
+    @concurrent nonisolated private static func exchange(
+        core: YuyueCore,
+        folder: any SyncFolder,
+        force: Bool = false,
+        prepare: Bool = true
+    ) async throws -> (UInt32, [String: String]) {
+        if prepare {
+            try await folder.prepare()
+        }
         let mine = core.deviceId() + suffix
         let files = try await folder.list()
         // 同步这些 as it is now, and as it was the last time round.
@@ -691,7 +851,7 @@ final class Sync {
         let reread = before.map { !$0.isSubset(of: names) } ?? false
         var seen = reread ? [:] : UserDefaults.standard.dictionary(forKey: "sync.seen") as? [String: String] ?? [:]
         var applied: UInt32 = 0
-        for (name, tag) in files where name.hasSuffix(suffix) && name != mine && seen[name] != tag {
+        for (name, tag) in files where name.hasSuffix(suffix) && name != mine && (force || seen[name] != tag) {
             try Task.checkCancellation()
             let data = try await folder.read(name)
             applied += try core.importChangesExcept(batch: String(decoding: data, as: UTF8.self), leftOut: leftOut)
@@ -705,7 +865,7 @@ final class Sync {
             UserDefaults.standard.set(version, forKey: "sync.written")
         }
         UserDefaults.standard.set(names.sorted(), forKey: "sync.leftOut.done")
-        return applied
+        return (applied, files)
     }
 
     /// 书文件和有声书. A book's file is `<id>.book.<ext>`: ids are the file's hash, so the same file
@@ -713,8 +873,13 @@ final class Sync {
     /// with `info.json` written last, so a device takes it only once all of it is there. One file
     /// failing doesn't stop the rest; it's tried again next time. Returns the books taken, and
     /// whether any 听读书 came.
-    @concurrent nonisolated private static func exchangeFiles(core: YuyueCore, folder: any SyncFolder, books all: Bool, audiobooks: URL?) async -> (UInt32, Int, Bool) {
-        guard let files = try? await folder.list() else { return (0, 0, false) }
+    @concurrent nonisolated private static func exchangeFiles(
+        core: YuyueCore,
+        folder: any SyncFolder,
+        files: [String: String],
+        books all: Bool,
+        audiobooks: URL?
+    ) async -> (UInt32, Int, Bool) {
         let fm = FileManager.default
         // 书文件 off (or the phone not on Wi-Fi): only 播客's episodes, a few KB each.
         let books = ((try? core.books()) ?? []).filter { all || $0.format == .podcast }

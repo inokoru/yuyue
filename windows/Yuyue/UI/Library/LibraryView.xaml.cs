@@ -2398,7 +2398,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
     private void SyncFooter_Click(object sender, RoutedEventArgs e)
     {
         if (_library.Sync.IsEnabled && _library.Sync.State != SyncStateKind.Failed)
-            _ = _library.Sync.SyncNowAsync();
+            _ = _library.Sync.SyncNowAsync(force: true);
         else
             _ownerWindow.ShowSettings("sync");
     }

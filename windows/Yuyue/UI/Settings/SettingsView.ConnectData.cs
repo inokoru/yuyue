@@ -1951,7 +1951,7 @@ public sealed partial class SettingsView
                 syncNowBtn.IsEnabled = false;
                 try
                 {
-                    await _library.Sync.SyncNowAsync();
+                    await _library.Sync.SyncNowAsync(force: true);
                     if (!_disposed)
                     {
                         _ownerWindow.ShowToast(_library.Sync.StatusSummary());

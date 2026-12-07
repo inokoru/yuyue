@@ -2,7 +2,7 @@ import SwiftUI
 
 @main
 struct YuyueApp: App {
-    @State private var library = Result { try Library() }
+    @State private var library: Result<Library, Error>
     #if os(macOS)
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     #endif
@@ -10,6 +10,13 @@ struct YuyueApp: App {
     init() {
         AirTraffic.start()
         AirCrashReports.start(apiKey: Feedback.appKey, endpoint: Feedback.crashEndpoint, teamID: Feedback.teamID)
+        let loaded = Result { try Library() }
+        _library = State(initialValue: loaded)
+        #if os(macOS)
+        if case .success(let lib) = loaded {
+            AppDelegate.library = lib
+        }
+        #endif
     }
 
     var body: some Scene {
@@ -102,6 +109,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static var waiting: [URL] = []
     /// True once the app begins terminating (`⌘Q`), so closing reader windows keeps `mac.lastBook`.
     @MainActor static var isTerminating = false
+    /// Shared library reference for flushing dirty sync state before quitting.
+    @MainActor static weak var library: Library?
 
     /// Started by macOS as a login item (开机时打开语阅): no window, only the menu bar.
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -135,15 +144,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Ends any open sheets so `NSApp.terminate` doesn't stall waiting for a modal session.
+    /// Ends any open sheets and flushes dirty sync changes briefly so `NSApp.terminate` neither
+    /// stalls on a modal session nor drops the user's latest reading progress.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        MainActor.assumeIsolated {
+        let shouldWait = MainActor.assumeIsolated { () -> Bool in
             Self.isTerminating = true
             for window in sender.windows {
                 for sheet in window.sheets { window.endSheet(sheet) }
             }
+            guard let library = Self.library else { return false }
+            library.flushOpenReadingProgress()
+            guard library.sync.isOn,
+                  library.sync.state == .syncing || library.sync.hasPendingLocalChanges() else {
+                return false
+            }
+            Task { @MainActor in
+                await library.sync.flushBeforeExit()
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            return true
         }
-        return .terminateNow
+        return shouldWait ? .terminateLater : .terminateNow
     }
 }
 

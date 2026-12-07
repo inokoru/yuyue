@@ -32,6 +32,20 @@ public sealed class SyncAndPodcastTests
     }
 
     [Fact]
+    public void SyncSchedulingPolicy_ThrottlesForegroundAndUsesConservativeKeepUpInterval()
+    {
+        Assert.Equal(System.TimeSpan.FromMinutes(2), SyncService.ForegroundMinInterval);
+        Assert.Equal(System.TimeSpan.FromMinutes(30), SyncService.KeepUpInterval);
+        Assert.Equal(System.TimeSpan.FromSeconds(3), SyncService.ExitFlushTimeout);
+
+        var now = new DateTimeOffset(2026, 12, 8, 12, 0, 0, System.TimeSpan.Zero);
+        Assert.True(SyncService.ShouldRunForegroundSync(now, null, hasPendingLocalChanges: false));
+        Assert.False(SyncService.ShouldRunForegroundSync(now, now.AddSeconds(-60), hasPendingLocalChanges: false));
+        Assert.True(SyncService.ShouldRunForegroundSync(now, now.AddSeconds(-60), hasPendingLocalChanges: true));
+        Assert.True(SyncService.ShouldRunForegroundSync(now, now.AddMinutes(-2), hasPendingLocalChanges: false));
+    }
+
+    [Fact]
     public void WebDavPinnedTlsHelpers_NormalizeFingerprintsAndHostPortsAndStripHtml()
     {
         string raw = "AB:CD:" + string.Concat(Enumerable.Repeat("01", 30));

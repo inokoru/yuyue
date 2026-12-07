@@ -250,7 +250,7 @@ struct SyncSettings: View {
                     }
                     Spacer()
                     if sync.isOn {
-                        Button { sync.now() } label: {
+                        Button { sync.now(force: true) } label: {
                             Label("立即同步", systemImage: "arrow.triangle.2.circlepath")
                                 .font(.yy(size: 12, weight: .semibold))
                         }

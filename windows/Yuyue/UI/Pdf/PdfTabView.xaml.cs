@@ -1468,6 +1468,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         try { _pdfAlertTimer?.Stop(); } catch { }
         try { _speechOverlayTimer.Stop(); } catch { }
         SaveProgress();
+        if (!App.CurrentApp.IsExitingApp) _library.Sync.PushIfDirty();
         _audio.SentenceStarted -= OnAudioSentenceStarted;
         _audio.SentenceProgressSynced -= OnAudioSentenceProgressSynced;
         _audio.PlayStateChanged -= OnAudioPlayStateChanged;

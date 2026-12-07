@@ -167,4 +167,15 @@ class WebDAVFolderTest {
         assertFalse(Sync.isReliableTag("||"))
         assertFalse(Sync.isReliableTag("||2048"))
     }
+
+    @Test
+    fun foregroundSyncCooldownAndKeepUpIntervalAreConservative() {
+        assertEquals(2 * 60 * 1000L, Sync.FOREGROUND_MIN_INTERVAL_MS)
+        assertEquals(30 * 60 * 1000L, Sync.KEEP_UP_INTERVAL_MS)
+        val now = 1_000_000L
+        assertTrue(Sync.shouldRunForegroundSync(now, null, dirty = false))
+        assertFalse(Sync.shouldRunForegroundSync(now, now - 60_000L, dirty = false))
+        assertTrue(Sync.shouldRunForegroundSync(now, now - 60_000L, dirty = true))
+        assertTrue(Sync.shouldRunForegroundSync(now, now - Sync.FOREGROUND_MIN_INTERVAL_MS, dirty = false))
+    }
 }

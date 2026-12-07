@@ -3075,6 +3075,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         FlushReadCoverage();
         FlushReadingTime(includePartial: true);
         SaveCurrentProgress(synchronous: true);
+        if (!App.CurrentApp.IsExitingApp) _library.Sync.PushIfDirty();
         _disposed = true;
         ++_pageTurnToken;
         _pageTurnOverlay.Dispose();

@@ -66,6 +66,7 @@ struct MacShelfView: View {
     @State private var selectedBooks: Set<String> = []
     @State private var selectionAnchor: String?
     @State private var batchPickingSheet = false
+    @State private var isAppActive = NSApp.isActive
     @State private var shelfMarquee = MacMarqueeController()
     @FocusState private var nameFocused: Bool
     @Environment(\.openWindow) private var openWindow
@@ -158,7 +159,14 @@ struct MacShelfView: View {
             }
             .task { await library.watched.scan(into: library) }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                isAppActive = true
                 Task { await library.watched.scan(into: library) }
+                library.sync.onForeground()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+                isAppActive = false
+                library.flushOpenReadingProgress()
+                library.sync.pushIfDirty()
             }
     }
 
@@ -214,7 +222,15 @@ struct MacShelfView: View {
                 openWindow(id: "reader", value: last.id)
             }
         }
-        .task { await library.sync.keepUp() }
+        .task {
+            if !LoginItem.launchedAtLogin, library.sync.isOn {
+                library.sync.now(force: false)
+            }
+        }
+        .task(id: isAppActive) {
+            guard isAppActive else { return }
+            await library.sync.keepUp()
+        }
         .task(id: library.books.map(\.id)) { countNotes() }
         .onReceive(NotificationCenter.default.publisher(for: .notesChanged)) { _ in countNotes() }
         .onReceive(NotificationCenter.default.publisher(for: .vocabChanged)) { _ in countNotes() }

@@ -122,6 +122,9 @@ struct ReaderScreen: View {
             } else if format == .pdf {
                 let openedPdf = PdfModel(library: library, bookID: bookID)
                 pdf = openedPdf
+                #if os(macOS)
+                library.openPdfs.add(openedPdf)
+                #endif
                 if openedPdf.opened {
                     AirTraffic.trackReadingOpened(format: "pdf", paperTheme: openedPdf.night ? "dark" : "plain")
                 }
@@ -155,6 +158,7 @@ struct ReaderScreen: View {
             audio?.abandon()
             #if os(macOS)
             if let model { library.openModels.remove(model) }
+            if let pdf { library.openPdfs.remove(pdf) }
             OneWindowPerBook.closeWindow(bookID)
             #else
             if library.presented == bookID { library.presented = nil }
@@ -177,6 +181,7 @@ struct ReaderScreen: View {
             }
             #else
             if let model { library.openModels.remove(model) }
+            if let pdf { library.openPdfs.remove(pdf) }
             if !AppDelegate.isTerminating {
                 OneWindowPerBook.windowDidDisappear(bookID)
             }
@@ -191,6 +196,11 @@ struct ReaderScreen: View {
             #endif
             // The shelf shows how far each book has been read; this one has just moved on.
             library.reload()
+            #if os(macOS)
+            if !AppDelegate.isTerminating { library.sync.pushIfDirty() }
+            #else
+            library.sync.pushIfDirty()
+            #endif
         }
     }
 }

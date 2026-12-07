@@ -347,6 +347,12 @@ final class Library {
     #if os(macOS)
     /// Each open book window's model.
     @ObservationIgnored let openModels = NSHashTable<ReaderModel>.weakObjects()
+    @ObservationIgnored let openPdfs = NSHashTable<PdfModel>.weakObjects()
+
+    func flushOpenReadingProgress() {
+        for model in openModels.allObjects { model.flush() }
+        for pdf in openPdfs.allObjects { pdf.flush() }
+    }
     #endif
 
     func takeIntent(for bookID: String) -> OpenIntent? {
