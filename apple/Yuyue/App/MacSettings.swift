@@ -1920,16 +1920,49 @@ private struct StorageSettings: View {
                 SettingsRow(String(localized: "最近删除 · \(usage?.deleted.count ?? 0) 本（\(Self.size(usage?.deletedBytes ?? 0))）"),
                             detail: String(localized: "保留 30 天以便恢复，到期自动清理")) {
                     Button("立即清空", role: .destructive) {
-                        let n = usage?.deleted.count ?? 0
+                        let n = max(usage?.deleted.count ?? 0, usage?.unpurgedCount ?? 0)
                         confirming = YYConfirm(title: String(localized: "清空最近删除的 \(n) 本书？"),
                                                message: String(localized: "清空后文件将彻底删除，无法恢复。"),
                                                button: String(localized: "立即清空")) { purge() }
                     }
                     .lineLimit(1).fixedSize()
-                    .disabled((usage?.deleted.isEmpty ?? true) || cleaning)
+                    .disabled(((usage?.deleted.isEmpty ?? true) && (usage?.unpurgedCount ?? 0) == 0) || cleaning)
                 }
                 .monospacedDigit()
                 .settingsAnchor(.storageDeleted)
+                if let deleted = usage?.deleted, !deleted.isEmpty {
+                    ForEach(deleted) { item in
+                        HStack(spacing: 10) {
+                            BookCover(book: item.summary)
+                                .frame(width: 24, height: 34)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.summary.title)
+                                    .font(.yy(size: 12.5, weight: .medium))
+                                    .foregroundStyle(YYColor.t1)
+                                    .lineLimit(1)
+                                if !item.summary.authors.isEmpty {
+                                    Text(item.summary.authors.joined(separator: " / "))
+                                        .font(.yy(size: 10.5))
+                                        .foregroundStyle(YYColor.t3)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 8)
+                            Text(Self.size(item.bytes))
+                                .font(.yy(size: 11.5))
+                                .monospacedDigit()
+                                .foregroundStyle(YYColor.t2)
+                                .lineLimit(1)
+                                .fixedSize()
+                            Button("恢复") { restore(item.summary) }
+                                .lineLimit(1)
+                                .fixedSize()
+                                .disabled(cleaning)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                    }
+                }
                 if let usage, usage.voiceModelBytes > 0 {
                     SettingsRow(String(localized: "朗读模型与声音包"), detail: String(localized: "离线朗读模型、自带声音与音效包；移除后可在听书设置里重新下载")) {
                         HStack(spacing: 10) {
@@ -2063,8 +2096,14 @@ private struct StorageSettings: View {
 
     private func measure() async {
         let dir = library.dataDir
+        let core = library.core
         let active = Dictionary(library.books.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
-        usage = await StorageUsage.measure(dir: dir, active: active)
+        usage = await StorageUsage.measure(dir: dir, active: active, core: core)
+    }
+
+    private func restore(_ book: BookSummary) {
+        library.restoreBook(book)
+        Task { await measure() }
     }
 
     private func purge() {
@@ -2140,10 +2179,17 @@ nonisolated struct StorageUsage: Sendable {
         let bytes: Int64
     }
 
+    struct DeletedBook: Sendable, Identifiable {
+        let summary: BookSummary
+        let bytes: Int64
+        var id: String { summary.id }
+    }
+
     var total: Int64 = 0
     var free: Int64?
     var books: [Book] = []
-    var deleted: [String] = []
+    var deleted: [DeletedBook] = []
+    var unpurgedCount: Int = 0
     var deletedBytes: Int64 = 0
     var audioBytes: Int64 = 0
     var alignerBytes: Int64 = 0
@@ -2152,11 +2198,12 @@ nonisolated struct StorageUsage: Sendable {
     var bookBytes: Int64 { books.reduce(0) { $0 + $1.bytes } }
     var otherBytes: Int64 { max(0, total - bookBytes - deletedBytes - audioBytes - alignerBytes - voiceModelBytes - fontBytes) }
 
-    @concurrent nonisolated static func measure(dir: URL, active: [String: String]) async -> StorageUsage {
-        measureSync(dir: dir, active: active)
+    @concurrent nonisolated static func measure(dir: URL, active: [String: String], core: YuyueCore? = nil) async -> StorageUsage {
+        let deletedBooks = (try? core?.deletedBooks()) ?? []
+        return measureSync(dir: dir, active: active, deletedBooks: deletedBooks)
     }
 
-    nonisolated private static func measureSync(dir: URL, active: [String: String]) -> StorageUsage {
+    nonisolated private static func measureSync(dir: URL, active: [String: String], deletedBooks: [BookSummary]) -> StorageUsage {
         var u = StorageUsage()
         let baseComps = dir.standardizedFileURL.pathComponents
         let baseCount = baseComps.count
@@ -2199,12 +2246,13 @@ nonisolated struct StorageUsage: Sendable {
         // Include empty book folders in books/ so deleted count matches previous behavior.
         let booksDir = dir.appending(path: "books", directoryHint: .isDirectory)
         let ids = (try? FileManager.default.contentsOfDirectory(atPath: booksDir.path(percentEncoded: false))) ?? []
+        u.deleted = deletedBooks.map { DeletedBook(summary: $0, bytes: bookSizes[$0.id] ?? 0) }
         for id in ids where !id.hasPrefix(".") {
             let size = bookSizes[id] ?? 0
             if let title = active[id] {
                 u.books.append(Book(id: id, title: title, bytes: size))
             } else {
-                u.deleted.append(id)
+                u.unpurgedCount += 1
                 u.deletedBytes += size
             }
         }

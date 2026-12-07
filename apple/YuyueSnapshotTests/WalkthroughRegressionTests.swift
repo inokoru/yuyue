@@ -124,6 +124,32 @@ struct WalkthroughRegressionTests {
         #expect(afterVoice.audioBytes == usage.audioBytes)
     }
 
+    @Test func `StorageUsage lists recoverable deleted books and clears after restore`() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "yuyue-storage-deleted-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let core = try YuyueCore(dataDir: root.path(percentEncoded: false), deviceName: "TestMac", platform: "macos")
+        let sampleURL = root.appending(path: "sample.txt")
+        try "第一章 起点\n\n窗外下着小雨，屋里点着一盏暖灯。\n".write(to: sampleURL, atomically: true, encoding: .utf8)
+
+        let imported = try core.importBook(path: sampleURL.path(percentEncoded: false))
+        try core.deleteBook(id: imported.id)
+
+        let deletedUsage = await StorageUsage.measure(dir: root, active: [:], core: core)
+        #expect(deletedUsage.deleted.count == 1)
+        #expect(deletedUsage.deleted.first?.id == imported.id)
+        #expect(deletedUsage.deleted.first?.summary.title == imported.title)
+        #expect((deletedUsage.deleted.first?.bytes ?? 0) > 0)
+        #expect(deletedUsage.deletedBytes > 0)
+
+        _ = try core.restoreBook(id: imported.id)
+        let restoredUsage = await StorageUsage.measure(dir: root, active: [imported.id: imported.title], core: core)
+        #expect(restoredUsage.deleted.isEmpty)
+        #expect(restoredUsage.books.contains { $0.id == imported.id })
+    }
+
     @Test func `OPDS author splitting and fallback metadata apply when ebook lacks embedded metadata`() async throws {
         #expect(Library.splitAuthors("曹雪芹、高鹗") == ["曹雪芹", "高鹗"])
         #expect(Library.splitAuthors("  Jane Austen ; Charlotte Bronte  ") == ["Jane Austen", "Charlotte Bronte"])

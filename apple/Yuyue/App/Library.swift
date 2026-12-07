@@ -1169,6 +1169,11 @@ final class Library {
         })
     }
 
+    /// Puts a book from 最近删除 back on the shelf.
+    func restoreBook(_ book: BookSummary) {
+        run { _ = try core.restoreBook(id: book.id) }
+    }
+
     /// Big books take a moment to import; keep it off the main thread.
     @concurrent nonisolated static func importBook(
         _ core: YuyueCore,

@@ -631,15 +631,31 @@ struct PhoneStorage: View {
                     }
                     Spacer(minLength: 0)
                     Button("立即清空") {
-                        let n = usage?.deleted.count ?? 0
+                        let n = max(usage?.deleted.count ?? 0, usage?.unpurgedCount ?? 0)
                         confirming = YYConfirm(title: String(localized: "清空最近删除的 \(n) 本书？"),
                                                message: String(localized: "清空后文件将彻底删除，无法恢复。"),
                                                button: String(localized: "立即清空")) { purge() }
                     }
                         .buttonStyle(YYButtonStyle(kind: .danger, size: .small))
-                        .disabled((usage?.deleted.isEmpty ?? true) || cleaning)
+                        .disabled(((usage?.deleted.isEmpty ?? true) && (usage?.unpurgedCount ?? 0) == 0) || cleaning)
                 }
                 .padding(.vertical, YYUI.s(9))
+                if let deleted = usage?.deleted, !deleted.isEmpty {
+                    ForEach(deleted) { item in
+                        HStack(spacing: YYUI.s(10)) {
+                            BookCover(book: item.summary).frame(width: YYUI.s(24))
+                            VStack(alignment: .leading, spacing: YYUI.s(1)) {
+                                Text(item.summary.title).font(YYUI.font(11.5, .semibold)).foregroundStyle(YYColor.t1).lineLimit(1)
+                                Text(Self.size(item.bytes)).font(YYUI.font(10)).monospacedDigit().foregroundStyle(YYColor.t3).lineLimit(1)
+                            }
+                            Spacer(minLength: YYUI.s(8))
+                            Button("恢复") { restore(item.summary) }
+                                .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
+                                .disabled(cleaning)
+                        }
+                        .padding(.vertical, YYUI.s(7))
+                    }
+                }
                 if let usage, usage.voiceModelBytes > 0 {
                     HStack(spacing: YYUI.s(10)) {
                         VStack(alignment: .leading, spacing: YYUI.s(1)) {
@@ -835,9 +851,14 @@ struct PhoneStorage: View {
 
     private func measure() async {
         let active = Dictionary(library.books.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
-        let measured = await StorageUsage.measure(dir: library.dataDir, active: active)
+        let measured = await StorageUsage.measure(dir: library.dataDir, active: active, core: library.core)
         // The total rolls to its number and the bar grows into its parts.
         withAnimation(YYMotion.standard) { usage = measured }
+    }
+
+    private func restore(_ book: BookSummary) {
+        library.restoreBook(book)
+        Task { await measure() }
     }
 
     private func purge() {
