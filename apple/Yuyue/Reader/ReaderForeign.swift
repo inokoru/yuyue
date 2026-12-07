@@ -127,6 +127,30 @@ struct WordLookup: Equatable {
         let rest = word.dropFirst()
         return rest == rest.lowercased() ? word.lowercased() : word
     }
+
+    enum TapAction: Equatable {
+        case lookUp
+        case dismiss
+    }
+
+    /// Decides whether a tap while a lookup/translation card is open transitions directly to
+    /// another word in one click or dismisses the current card.
+    static func tapAction(
+        current: WordLookup?,
+        section: UInt32?,
+        tappedWord: ReaderMessage.Word?,
+        isForeign: Bool,
+        hasLink: Bool,
+        hasMark: Bool
+    ) -> TapAction {
+        guard let word = tappedWord, isForeign, !hasLink, !hasMark else {
+            return .dismiss
+        }
+        if let current, current.section == section, current.start == word.start, current.end == word.end {
+            return .dismiss
+        }
+        return .lookUp
+    }
 }
 
 /// The short meaning, as the card shows it: "fortune /ˈfɔːtʃuːn/ n. 财富，大笔的钱；运气".
@@ -740,10 +764,11 @@ extension ReaderModel {
         pager.setLooking(section: section, start: word.start, end: word.end)
         if !quiet, ForeignPrefs.speaks { say(word.text) }
         if definition == nil {
+            let lookupID = l.id
             Task {
                 guard await translator.installed() else { return }
                 let gloss = await translator.translate([word.text]).first ?? nil
-                if lookup?.word == word.text, lookup?.section == section { lookup?.gloss = gloss }
+                if lookup?.id == lookupID { lookup?.gloss = gloss }
             }
         }
     }

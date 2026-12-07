@@ -232,3 +232,47 @@ test('step mode distinguishes rapid sentence changes from a double click on one 
   const taps = (await messages(page)).filter(m => m.type === 'tap' || m.type === 'doubleTap');
   expect(taps.map(m => [m.type, m.sentence])).toEqual([['tap', 1], ['tap', 2], ['doubleTap', 2]]);
 });
+
+test('rapid clicks on two different foreign words emit a tap on the second word instead of a doubleTap', async ({ page }) => {
+  await open(page, 'pride/s/4.html');
+  const words = await page.evaluate(() => {
+    window.yy.setLookup(true, true);
+    const hits: { text: string; x: number; y: number }[] = [];
+    const walker = document.createTreeWalker(document.getElementById('yy-content')!, NodeFilter.SHOW_TEXT);
+    for (let text = walker.nextNode() as Text | null; text; text = walker.nextNode() as Text | null) {
+      if (!text.parentElement?.closest('.s')) continue;
+      const re = /[A-Za-z]{4,}/g;
+      for (let m = re.exec(text.data); m; m = re.exec(text.data)) {
+        const range = document.createRange();
+        range.setStart(text, m.index);
+        range.setEnd(text, m.index + m[0].length);
+        const r = range.getBoundingClientRect();
+        if (r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight || r.width < 10) continue;
+        const x = r.left + r.width / 2;
+        const y = r.top + r.height / 2;
+        if (!hits.length || Math.hypot(x - hits[0].x, y - hits[0].y) > 40) {
+          hits.push({ text: m[0], x, y });
+          if (hits.length === 2) return hits;
+        }
+      }
+    }
+    return hits;
+  });
+  expect(words.length).toBe(2);
+
+  await clearMessages(page);
+  await page.mouse.click(words[0].x, words[0].y);
+  await page.waitForTimeout(80);
+  await page.mouse.click(words[1].x, words[1].y);
+  await page.waitForTimeout(400);
+  const all = (await messages(page)).filter(m => m.type === 'tap' || m.type === 'doubleTap');
+  expect(all.map(m => m.type)).toEqual(['tap']);
+  expect(all[0].word?.text).toBe(words[1].text);
+
+  // Clicking the second word again after the first word's highlight is set still reports the new word in one click.
+  await page.evaluate((w) => window.yy.setLooking(w.start, w.end), all[0].word);
+  await clearMessages(page);
+  await page.mouse.click(words[0].x, words[0].y);
+  const [nextTap] = await waitMessages(page, 'tap');
+  expect(nextTap.word?.text).toBe(words[0].text);
+});

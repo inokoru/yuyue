@@ -423,7 +423,7 @@ private struct ReaderContent: View {
                         .transition(YYMotion.reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .animation(YYMotion.standard, value: model.lookup?.word)
+            .animation(YYMotion.standard, value: model.lookup?.id)
             .animation(YYMotion.standard, value: model.sentenceTranslation?.sentence)
             .overlay(alignment: .top) {
                 if let toast = model.toast {

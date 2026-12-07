@@ -352,6 +352,8 @@
     let pendingSelection = null;
     let editingMarkId = null;
     let selectedDictKey = null;
+    let selectedDictSpan = null;
+    let dictReqSeq = 0;
     let markSeq = 1;
     const savedWords = new Set();
     const marksByBook = { zh: [], hlm: [], en: [] };
@@ -616,11 +618,26 @@
       }
     }
 
+    function isSameDictSpan(hit) {
+      return !!(
+        selectedDictSpan &&
+        hit &&
+        hit.start &&
+        hit.end &&
+        selectedDictSpan.start.s === hit.start.s &&
+        selectedDictSpan.start.o === hit.start.o &&
+        selectedDictSpan.end.s === hit.end.s &&
+        selectedDictSpan.end.o === hit.end.o
+      );
+    }
+
     function closeDict() {
       if (!dictPopover) return;
+      dictReqSeq += 1;
       dictPopover.classList.remove('is-open');
       dictPopover.setAttribute('aria-hidden', 'true');
       selectedDictKey = null;
+      selectedDictSpan = null;
       const r = yy();
       if (r) r.setLooking(null, null);
     }
@@ -653,14 +670,20 @@
 
     async function openDictForWord(hit) {
       if (!dictPopover || !proseArea || !hit) return;
-      closeDict();
+      if (dictPopover.classList.contains('is-open') && isSameDictSpan(hit)) {
+        closeDict();
+        return;
+      }
+      const seq = ++dictReqSeq;
       hideSelBar();
       const cat = await loadCatalog();
+      if (seq !== dictReqSeq) return;
       const raw = hit.text.trim();
       const key = raw.toLowerCase();
       const entry = (cat && cat.dict && cat.dict[key]) || null;
       const lang = getLang();
       selectedDictKey = entry ? entry.word.toLowerCase() : key;
+      selectedDictSpan = hit.start && hit.end ? { start: hit.start, end: hit.end } : null;
       const r = yy();
       if (r) r.setLooking(hit.start, hit.end);
 
@@ -985,11 +1008,16 @@
           }
           break;
         case 'tap':
-          if (m.word && readerState.book === 'en') {
+          if (m.word && !m.mark && readerState.book === 'en') {
             openDictForWord(m.word);
             return;
           }
-          closeDict();
+          if (dictPopover && dictPopover.classList.contains('is-open')) {
+            closeDict();
+            if (!m.mark) return;
+          } else {
+            closeDict();
+          }
           if (m.mark) {
             editingMarkId = m.mark;
             pendingSelection = null;

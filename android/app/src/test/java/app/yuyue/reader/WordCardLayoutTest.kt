@@ -126,4 +126,88 @@ class WordCardLayoutTest {
         assertEquals(0.85f, p.originX, 1e-5f)
         assertEquals(0f, p.originY, 1e-5f)
     }
+
+    @Test
+    fun resolveTapTransitionsDirectlyToNextWordAndTogglesSameWord() {
+        val current = WordLookup(
+            word = "your",
+            section = 1,
+            start = TextPoint(2, 10),
+            end = TextPoint(2, 14),
+            context = "express general properties of your system",
+            rect = TextRect(40.0, 80.0, 42.0, 20.0),
+        )
+        assertEquals(
+            WordLookup.TapAction.LOOK_UP,
+            WordLookup.resolveTap(
+                current = current,
+                section = 1,
+                tappedStart = TextPoint(1, 30),
+                tappedEnd = TextPoint(1, 35),
+                hasWord = true,
+                hasLink = false,
+                hasMark = false,
+            ),
+        )
+        assertEquals(
+            WordLookup.TapAction.LOOK_UP,
+            WordLookup.resolveTap(
+                current = current,
+                section = 1,
+                tappedStart = TextPoint(4, 2),
+                tappedEnd = TextPoint(4, 6),
+                hasWord = true,
+                hasLink = false,
+                hasMark = false,
+            ),
+        )
+        assertEquals(
+            WordLookup.TapAction.DISMISS,
+            WordLookup.resolveTap(
+                current = current,
+                section = 1,
+                tappedStart = TextPoint(2, 10),
+                tappedEnd = TextPoint(2, 14),
+                hasWord = true,
+                hasLink = false,
+                hasMark = false,
+            ),
+        )
+        assertEquals(
+            WordLookup.TapAction.DISMISS,
+            WordLookup.resolveTap(
+                current = current,
+                section = 1,
+                tappedStart = null,
+                tappedEnd = null,
+                hasWord = false,
+                hasLink = false,
+                hasMark = false,
+            ),
+        )
+        assertEquals(
+            WordLookup.TapAction.DISMISS,
+            WordLookup.resolveTap(
+                current = current,
+                section = 1,
+                tappedStart = TextPoint(1, 30),
+                tappedEnd = TextPoint(1, 35),
+                hasWord = true,
+                hasLink = true,
+                hasMark = false,
+            ),
+        )
+        assertEquals(
+            WordLookup.TapAction.DISMISS,
+            WordLookup.resolveTap(
+                current = current,
+                section = 1,
+                tappedStart = TextPoint(1, 30),
+                tappedEnd = TextPoint(1, 35),
+                hasWord = true,
+                hasLink = false,
+                hasMark = true,
+            ),
+        )
+    }
 }

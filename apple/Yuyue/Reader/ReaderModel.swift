@@ -1627,6 +1627,16 @@ extension ReaderModel: ReaderPagerDelegate {
 
     func pager(_ pager: ReaderPager, tapped m: ReaderMessage) {
         if lookup != nil || sentenceTranslation != nil {
+            if case .lookUp = WordLookup.tapAction(
+                current: lookup,
+                section: pager.current?.section,
+                tappedWord: m.word,
+                isForeign: isForeign,
+                hasLink: m.link != nil,
+                hasMark: m.mark != nil
+            ), let word = m.word {
+                return look(up: word)
+            }
             closeLookup()
             sentenceTranslation = nil
             return

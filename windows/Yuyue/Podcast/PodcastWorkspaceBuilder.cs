@@ -144,6 +144,11 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
     private bool _stepGuideOpen;
     private bool _listenCardOpen;
     private Flyout? _activeListenFlyout;
+    private ScrollViewer? _transcriptScroll;
+    private Flyout? _activeVocabFlyout;
+    private (FrameworkElement Anchor, string Word)? _lastClosedVocab;
+    private DateTime _lastClosedVocabUtc = DateTime.MinValue;
+    private int _vocabLookupVersion;
     private string? _followSentenceId;
     private string? _loadedMediaSrc;
     private bool _mediaOpened;
@@ -1022,6 +1027,14 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         _interruptInputBox = null;
         _activeListenFlyout = null;
         _listenCardOpen = false;
+        _transcriptScroll = null;
+        if (_activeVocabFlyout is not null)
+        {
+            try { _activeVocabFlyout.Hide(); } catch { }
+            _activeVocabFlyout = null;
+        }
+        _lastClosedVocab = null;
+        _vocabLookupVersion++;
     }
 
     private void ClearLiveDeskRefs()
@@ -4125,6 +4138,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             Padding = new Thickness(12, 0, 36, 0),
             Content = sheet,
         };
+        _transcriptScroll = transcriptScroll;
         transcriptScroll.Loaded += (_, _) =>
         {
             if (_turnVisualByIndex.TryGetValue(_readerTurnIdx, out var activeVm) && _readerTurnIdx > 0)
@@ -5564,12 +5578,27 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         YYPalette p,
         YYTintColors tint)
     {
+        // Clicking the exact same word whose popover just light-dismissed on pointer-down toggles it off.
+        if (_lastClosedVocab is { } prev
+            && ReferenceEquals(prev.Anchor, anchor)
+            && string.Equals(prev.Word, word, StringComparison.OrdinalIgnoreCase)
+            && (DateTime.UtcNow - _lastClosedVocabUtc).TotalMilliseconds < 250)
+        {
+            _lastClosedVocab = null;
+            return;
+        }
+        int version = ++_vocabLookupVersion;
+        if (_activeVocabFlyout is { } openFlyout)
+        {
+            _activeVocabFlyout = null;
+            try { openFlyout.Hide(); } catch { }
+        }
         var (hit, savedWords) = await Task.Run(() =>
         {
             try { return (_library.LookUpWordRich(word), _library.GetWords()); }
             catch { return ((WordLookupResult?)null, (IReadOnlyList<VocabWord>)Array.Empty<VocabWord>()); }
         });
-        if (_disposed || !anchor.IsLoaded) return;
+        if (_disposed || version != _vocabLookupVersion || !anchor.IsLoaded) return;
 
         string headword = hit?.Headword ?? word.ToLowerInvariant();
         bool alreadySaved = savedWords.Any(x => x.Word.Equals(headword, StringComparison.OrdinalIgnoreCase) && !x.Known);
@@ -5620,7 +5649,18 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             }
         };
 
-        var flyout = new Flyout { Content = pop };
+        var flyout = new Flyout
+        {
+            Content = pop,
+            OverlayInputPassThroughElement = _transcriptScroll,
+        };
+        flyout.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_activeVocabFlyout, flyout))
+                _activeVocabFlyout = null;
+            _lastClosedVocab = (anchor, word);
+            _lastClosedVocabUtc = DateTime.UtcNow;
+        };
         var saveBtn = MakePaperPill(alreadySaved ? L10n.T("✓ 已在生词本") : L10n.T("+ 收进生词本"), accent: !alreadySaved, p, tint);
         saveBtn.Height = 24;
         saveBtn.FontSize = 11;
@@ -5652,6 +5692,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         actions.Children.Add(saveBtn);
         pop.Children.Add(actions);
 
+        _activeVocabFlyout = flyout;
         flyout.ShowAt(anchor);
     }
 

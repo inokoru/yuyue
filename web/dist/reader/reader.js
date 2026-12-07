@@ -3201,6 +3201,10 @@
         setVar2("--yy-font", null);
         setVar2("--yy-font-en", null);
         setAttr("data-yy-font", null);
+      } else if (String(f) === "publisher") {
+        setVar2("--yy-font", null);
+        setVar2("--yy-font-en", null);
+        setAttr("data-yy-font", "publisher");
       } else {
         const str = String(f);
         const k = FONTS[str] ? str : keywordOf(str);
@@ -3226,7 +3230,9 @@
     else root3.removeAttribute("data-yy-fw");
     const f = root3.style.getPropertyValue("--yy-font").trim();
     if (!f) {
-      root3.removeAttribute("data-yy-font");
+      if (root3.getAttribute("data-yy-font") !== "publisher") {
+        root3.removeAttribute("data-yy-font");
+      }
       return;
     }
     root3.setAttribute("data-yy-font", "1");
@@ -3240,7 +3246,7 @@
     for (const key in ATTRS) out[key] = root3.getAttribute(ATTRS[key].attr);
     for (const key in VARS) out[key] = root3.style.getPropertyValue(VARS[key][0]).trim() || null;
     const f = root3.style.getPropertyValue("--yy-font").trim();
-    out.font = f ? keywordOf(f) || f : null;
+    out.font = f ? keywordOf(f) || f : root3.getAttribute("data-yy-font") === "publisher" ? "publisher" : null;
     out.fontWeight = root3.style.getPropertyValue("--yy-fw").trim() || null;
     return out;
   }
@@ -3754,6 +3760,8 @@
   // src/taps.ts
   var LONG_PRESS_MS = 500;
   var DOUBLE_CLICK_MS = 280;
+  var DOUBLE_CLICK_DIST_MOUSE = 12;
+  var DOUBLE_CLICK_DIST_TOUCH = 28;
   var content3;
   var down = null;
   var pending2 = null;
@@ -3861,7 +3869,7 @@
     if (!e.isPrimary) {
       down = null;
       if (pending2 != null) {
-        clearTimeout(pending2);
+        clearTimeout(pending2.timer);
         pending2 = null;
       }
       lastStepTap = null;
@@ -3878,12 +3886,16 @@
       }
     }
     if (pending2 != null) {
-      clearTimeout(pending2);
+      const prev = pending2;
+      clearTimeout(prev.timer);
       pending2 = null;
-      const target = e.target;
-      if (summaryHit(target).inside) return;
-      post({ type: "doubleTap", sentence: sentenceAt(target, e.clientX, e.clientY), x: Math.round(e.clientX), y: Math.round(e.clientY) });
-      return;
+      const maxDist = prev.type === "mouse" ? DOUBLE_CLICK_DIST_MOUSE : DOUBLE_CLICK_DIST_TOUCH;
+      if (e.button === 0 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= maxDist) {
+        const target = e.target;
+        if (summaryHit(target).inside) return;
+        post({ type: "doubleTap", sentence: sentenceAt(target, e.clientX, e.clientY), x: Math.round(e.clientX), y: Math.round(e.clientY) });
+        return;
+      }
     }
     if (e.button > 0 || hasSelection()) return;
     const table = scrollableTableOf(e.target);
@@ -3956,10 +3968,11 @@
       post(msg);
       lastStepTap = { sentence: msg.sentence, x: e.clientX, y: e.clientY, at: now2() };
     } else if (!link && msg.sentence != null && (d.type === "mouse" || translatesOnDoubleTap())) {
-      pending2 = window.setTimeout(() => {
+      const timer2 = window.setTimeout(() => {
         pending2 = null;
         if (!hasSelection()) post(msg);
       }, DOUBLE_CLICK_MS);
+      pending2 = { timer: timer2, x: e.clientX, y: e.clientY, type: d.type };
     } else {
       post(msg);
     }
@@ -4922,6 +4935,7 @@
     });
   }
   function boot() {
+    var _a;
     normalizeRoot();
     const kind = content4.getAttribute("data-kind");
     if (kind) root2.setAttribute("data-yy-kind", kind);
@@ -4943,7 +4957,6 @@
       post({ type: "page", page: p });
     });
     measure3();
-    lastGeometry = JSON.stringify(geometry());
     window.addEventListener("resize", () => requestRelayout(0));
     window.addEventListener("scroll", onScroll2, { passive: true });
     window.addEventListener("scrollend", onScrollEnd);
@@ -4963,18 +4976,8 @@
       },
       true
     );
-    fontsReady().then(() => {
-      const stayStart = pinnedToStart && isAtStart();
-      const anchor = stayStart ? null : anchorNow();
-      measure3();
-      if (stayStart) {
-        if (mode() === "paginated") scrollToPage(0, false);
-        else window.scrollTo(0, start());
-        lastAnchor = null;
-      } else {
-        restoreAnchor(anchor);
-        lastAnchor = anchor;
-      }
+    const finish = () => {
+      var _a2;
       settled = { x: window.pageXOffset, y: window.pageYOffset };
       postedPage2 = currentPage();
       refresh();
@@ -4989,8 +4992,25 @@
         if (document.visibilityState === "hidden") cancelDwellTimer();
         else scheduleDwellConfirm(layoutGeneration);
       });
-      const fonts2 = document.fonts;
-      if (fonts2 && fonts2.addEventListener) fonts2.addEventListener("loadingdone", () => requestRelayout(0, true));
+      (_a2 = document.fonts) == null ? void 0 : _a2.addEventListener("loadingdone", () => requestRelayout(0, true));
+    };
+    if (((_a = document.fonts) == null ? void 0 : _a.status) !== "loading") {
+      finish();
+      return;
+    }
+    fontsReady().then(() => {
+      const stayStart = pinnedToStart && isAtStart();
+      const anchor = stayStart ? null : anchorNow();
+      measure3();
+      if (stayStart) {
+        if (mode() === "paginated") scrollToPage(0, false);
+        else window.scrollTo(0, start());
+        lastAnchor = null;
+      } else {
+        restoreAnchor(anchor);
+        lastAnchor = anchor;
+      }
+      finish();
     });
   }
   try {

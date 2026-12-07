@@ -12,6 +12,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -337,6 +339,36 @@ data class WordLookup(
     /** What goes into the 生词本: the dictionary's headword, or the word as tapped. */
     val headword: String
         get() = definition?.headword ?: if (word.drop(1) == word.drop(1).lowercase()) word.lowercase() else word
+
+    enum class TapAction {
+        LOOK_UP,
+        DISMISS,
+    }
+
+    companion object {
+        /** Decides whether a tap while a word card is open transitions directly to the next word or dismisses it. */
+        fun resolveTap(
+            current: WordLookup?,
+            section: Int,
+            tappedStart: TextPoint?,
+            tappedEnd: TextPoint?,
+            hasWord: Boolean,
+            hasLink: Boolean,
+            hasMark: Boolean,
+        ): TapAction {
+            if (!hasWord || hasLink || hasMark) return TapAction.DISMISS
+            if (current != null &&
+                tappedStart != null &&
+                tappedEnd != null &&
+                current.section == section &&
+                current.start == tappedStart &&
+                current.end == tappedEnd
+            ) {
+                return TapAction.DISMISS
+            }
+            return TapAction.LOOK_UP
+        }
+    }
 }
 
 /** The book's words are read out in the book's language, English in the accent chosen. */
@@ -498,6 +530,7 @@ fun WordCardHost(model: ReaderModel) {
                     lookup = lookup,
                     readerHeight = maxHeight,
                     full = full,
+                    interactive = active != null,
                     onToggleFull = { full = !full },
                     webFallbackHeight = webFallbackHeight,
                     onWebMeasured = { measuredId = lookup.id },
@@ -542,6 +575,7 @@ private fun WordCardBody(
     lookup: WordLookup,
     readerHeight: Dp,
     full: Boolean,
+    interactive: Boolean,
     onToggleFull: () -> Unit,
     webFallbackHeight: Dp,
     onWebMeasured: () -> Unit,
@@ -555,6 +589,7 @@ private fun WordCardBody(
         Modifier.padding(horizontal = 16.dp).widthIn(max = 340.dp).fillMaxWidth()
             .then(modifier)
             .shadow(16.dp, shape).clip(shape).background(YY.c.card).border(0.5.dp, YY.c.line, shape)
+            .then(if (interactive) Modifier.pointerInput(Unit) { detectTapGestures {} } else Modifier)
             .padding(start = 16.dp, end = 16.dp, top = if (full && lookup.html != null) 8.dp else 14.dp, bottom = 12.dp),
     ) {
         if (full && lookup.html != null) {
@@ -621,9 +656,11 @@ private fun WordCardBody(
             }
             phrase(lookup)?.let { Text(it, fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontSize = 11.5.sp, color = YY.c.t1, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
         } else {
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                meaning()
-                phrase(lookup)?.let { Text(it, fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontSize = 11.5.sp, color = YY.c.t1, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
+            key(lookup.id) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    meaning()
+                    phrase(lookup)?.let { Text(it, fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontSize = 11.5.sp, color = YY.c.t1, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
+                }
             }
         }
         Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(0.5.dp).background(YY.c.line))
@@ -698,7 +735,7 @@ suspend fun ReaderModel.look(word: org.json.JSONObject) {
     pager.setLooking(tappedSection, start, end)
     if (ForeignPrefs.speaks) say(text)
     val count = withContext(Dispatchers.IO) { runCatching { core.bookWordCount(bookID, l.headword).toInt() }.getOrNull() }
-    lookup?.takeIf { it.section == tappedSection && it.start == start && it.end == end && it.word == text }?.let {
+    lookup?.takeIf { it.id == l.id }?.let {
         lookup = it.copy(count = count)
     }
 }

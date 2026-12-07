@@ -191,4 +191,55 @@ public sealed class ReaderBridgeContractTests
             cardWidth: 336, cardHeight: 96, stageWidth: 1000, stageHeight: 700);
         Assert.Equal((322.0, 592.0), pastBottom);
     }
+
+    [Fact]
+    public void WordLookupTap_TransitionsDirectlyToNextWordAndTogglesSameWord()
+    {
+        var current = new ReaderWord
+        {
+            Text = "your",
+            Start = new ReaderPoint { S = 2, O = 10 },
+            End = new ReaderPoint { S = 2, O = 14 },
+        };
+        var next = new ReaderWord
+        {
+            Text = "fixed",
+            Start = new ReaderPoint { S = 1, O = 30 },
+            End = new ReaderPoint { S = 1, O = 35 },
+        };
+        var anotherSameSpelling = new ReaderWord
+        {
+            Text = "your",
+            Start = new ReaderPoint { S = 4, O = 2 },
+            End = new ReaderPoint { S = 4, O = 6 },
+        };
+        var sameOccurrence = new ReaderWord
+        {
+            Text = "your",
+            Start = new ReaderPoint { S = 2, O = 10 },
+            End = new ReaderPoint { S = 2, O = 14 },
+        };
+
+        Assert.Equal(
+            ReaderPaneView.WordLookupTapAction.LookUp,
+            ReaderPaneView.ResolveWordLookupTap(true, current, 1, next, 1, hasLink: false, hasMark: false));
+        Assert.Equal(
+            ReaderPaneView.WordLookupTapAction.LookUp,
+            ReaderPaneView.ResolveWordLookupTap(true, current, 1, anotherSameSpelling, 1, hasLink: false, hasMark: false));
+        Assert.Equal(
+            ReaderPaneView.WordLookupTapAction.Dismiss,
+            ReaderPaneView.ResolveWordLookupTap(true, current, 1, sameOccurrence, 1, hasLink: false, hasMark: false));
+        Assert.Equal(
+            ReaderPaneView.WordLookupTapAction.Dismiss,
+            ReaderPaneView.ResolveWordLookupTap(true, current, 1, null, 1, hasLink: false, hasMark: false));
+        Assert.Equal(
+            ReaderPaneView.WordLookupTapAction.Dismiss,
+            ReaderPaneView.ResolveWordLookupTap(true, current, 1, next, 1, hasLink: true, hasMark: false));
+        Assert.Equal(
+            ReaderPaneView.WordLookupTapAction.Dismiss,
+            ReaderPaneView.ResolveWordLookupTap(true, current, 1, next, 1, hasLink: false, hasMark: true));
+        Assert.Equal(
+            ReaderPaneView.WordLookupTapAction.LookUp,
+            ReaderPaneView.ResolveWordLookupTap(false, null, null, next, 1, hasLink: false, hasMark: false));
+    }
 }

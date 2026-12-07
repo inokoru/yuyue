@@ -185,6 +185,8 @@
   let pendingNoteSelection = null;
   let editingMarkId = null;
   let selectedDictKey = null;
+  let selectedDictSpan = null;
+  let dictReqSeq = 0;
   let markSeq = 1;
   const savedWords = new Set();
   const marksByBook = {};
@@ -765,10 +767,25 @@
     requestAnimationFrame(() => noteInput.focus());
   }
 
+  function isSameDictSpan(hit) {
+    return !!(
+      selectedDictSpan &&
+      hit &&
+      hit.start &&
+      hit.end &&
+      selectedDictSpan.start.s === hit.start.s &&
+      selectedDictSpan.start.o === hit.start.o &&
+      selectedDictSpan.end.s === hit.end.s &&
+      selectedDictSpan.end.o === hit.end.o
+    );
+  }
+
   function closeDict() {
+    dictReqSeq += 1;
     dictPop.classList.remove('is-open', 'is-above');
     dictPop.setAttribute('aria-hidden', 'true');
     selectedDictKey = null;
+    selectedDictSpan = null;
     const r = yy();
     if (r) r.setLooking(null, null);
   }
@@ -783,14 +800,20 @@
   }
 
   async function openDict(hit) {
-    closeDict();
+    if (dictPop.classList.contains('is-open') && isSameDictSpan(hit)) {
+      closeDict();
+      return;
+    }
+    const seq = ++dictReqSeq;
     hideSelBar();
     closeNotePop();
     const cat = await loadCatalog();
+    if (seq !== dictReqSeq) return;
     const raw = hit.text.trim();
     const key = raw.toLowerCase();
     const entry = (cat && cat.dict && cat.dict[key]) || null;
     selectedDictKey = entry ? entry.word.toLowerCase() : key;
+    selectedDictSpan = hit.start && hit.end ? { start: hit.start, end: hit.end } : null;
     const r = yy();
     if (r) r.setLooking(hit.start, hit.end);
 
@@ -900,12 +923,18 @@
         }
         break;
       case 'tap':
-        if (m.word && BOOKS[state.book] && BOOKS[state.book].foreign) {
+        if (m.word && !m.mark && BOOKS[state.book] && BOOKS[state.book].foreign) {
           openDict(m.word);
           return;
         }
-        closeDict();
-        closeNotePop();
+        if (dictPop.classList.contains('is-open')) {
+          closeDict();
+          closeNotePop();
+          if (!m.mark) return;
+        } else {
+          closeDict();
+          closeNotePop();
+        }
         if (m.mark) {
           editingMarkId = m.mark;
           pendingSelection = null;

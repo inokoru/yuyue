@@ -27,10 +27,19 @@ interface Down {
 const LONG_PRESS_MS = 500;
 // A mouse tap waits this long so a double click (word selection) does not also count as a tap.
 const DOUBLE_CLICK_MS = 280;
+const DOUBLE_CLICK_DIST_MOUSE = 12;
+const DOUBLE_CLICK_DIST_TOUCH = 28;
+
+interface PendingTap {
+  timer: number;
+  x: number;
+  y: number;
+  type: string;
+}
 
 let content: HTMLElement;
 let down: Down | null = null;
-let pending: number | null = null;
+let pending: PendingTap | null = null;
 let lastStepTap: { sentence: number; x: number; y: number; at: number } | null = null;
 let isScrollAnimating: () => boolean = () => false;
 
@@ -157,7 +166,7 @@ function onDown(e: PointerEvent): void {
     // A second finger: a pinch or two-finger gesture, not a tap.
     down = null;
     if (pending != null) {
-      clearTimeout(pending);
+      clearTimeout(pending.timer);
       pending = null;
     }
     lastStepTap = null;
@@ -178,14 +187,18 @@ function onDown(e: PointerEvent): void {
     }
   }
   if (pending != null) {
-    // Second press of a double click: drop the first tap. In a book read in another language
-    // a double click translates the sentence (双击一句只翻这一句).
-    clearTimeout(pending);
+    const prev = pending;
+    clearTimeout(prev.timer);
     pending = null;
-    const target = e.target as Element | null;
-    if (summaryHit(target).inside) return;
-    post({ type: 'doubleTap', sentence: sentenceAt(target, e.clientX, e.clientY), x: Math.round(e.clientX), y: Math.round(e.clientY) });
-    return;
+    const maxDist = prev.type === 'mouse' ? DOUBLE_CLICK_DIST_MOUSE : DOUBLE_CLICK_DIST_TOUCH;
+    if (e.button === 0 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= maxDist) {
+      // Second press of a double click: drop the first tap. In a book read in another language
+      // a double click translates the sentence (双击一句只翻这一句).
+      const target = e.target as Element | null;
+      if (summaryHit(target).inside) return;
+      post({ type: 'doubleTap', sentence: sentenceAt(target, e.clientX, e.clientY), x: Math.round(e.clientX), y: Math.round(e.clientY) });
+      return;
+    }
   }
   if (e.button > 0 || hasSelection()) return;
   const table = scrollableTableOf(e.target);
@@ -270,10 +283,11 @@ function onUp(e: PointerEvent): void {
     post(msg);
     lastStepTap = { sentence: msg.sentence, x: e.clientX, y: e.clientY, at: now() };
   } else if (!link && msg.sentence != null && (d.type === 'mouse' || translatesOnDoubleTap())) {
-    pending = window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
       pending = null;
       if (!hasSelection()) post(msg);
     }, DOUBLE_CLICK_MS);
+    pending = { timer, x: e.clientX, y: e.clientY, type: d.type };
   } else {
     post(msg);
   }

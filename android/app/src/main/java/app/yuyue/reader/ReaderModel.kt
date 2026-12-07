@@ -1791,7 +1791,25 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         wordLookupJob?.cancel()
         noteLookupJob?.cancel()
         if (selection != null || openMark != null) return dismissCards()
-        if (lookup != null) return closeLookup()
+        if (lookup != null) {
+            val w = m.word
+            val tappedStart = w?.optJSONObject("start")?.let { TextPoint(it.optInt("s"), it.optInt("o")) }
+            val tappedEnd = w?.optJSONObject("end")?.let { TextPoint(it.optInt("s"), it.optInt("o")) }
+            val action = WordLookup.resolveTap(
+                current = lookup,
+                section = section,
+                tappedStart = tappedStart,
+                tappedEnd = tappedEnd,
+                hasWord = w != null && w.optString("text").isNotEmpty(),
+                hasLink = m.link != null,
+                hasMark = m.mark != null,
+            )
+            if (action == WordLookup.TapAction.LOOK_UP && w != null) {
+                wordLookupJob = library.scope.launch { look(w) }
+                return
+            }
+            return closeLookup()
+        }
         if (openNote != null && m.link == null) {
             openNote = null
             return

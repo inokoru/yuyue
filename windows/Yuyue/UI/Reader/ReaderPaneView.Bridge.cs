@@ -31,6 +31,7 @@ public sealed partial class ReaderPaneView
     private Action? _lastMarkUndoAction;
     private WordLookupResult? _activeWordLookup;
     private ReaderWord? _activeWordMsg;
+    private uint? _activeWordSection;
     private Task? _dictEntryInitialization;
     private ulong _dictEntryNavigationId;
     private int _dictEntryVersion;
@@ -803,6 +804,26 @@ public sealed partial class ReaderPaneView
                     ReaderRect? tapRect = msg.Rect ?? (msg.X is double rx && msg.Y is double ry
                         ? new ReaderRect { X = rx - 20, Y = ry - 10, Width = 40, Height = 20 }
                         : null);
+                    if (WordCard.Visibility == Visibility.Visible || SentenceCard.Visibility == Visibility.Visible)
+                    {
+                        if (ResolveWordLookupTap(
+                            WordCard.Visibility == Visibility.Visible,
+                            _activeWordMsg,
+                            _activeWordSection,
+                            msg.Word,
+                            _currentSection,
+                            hasLink: msg.Link is not null,
+                            hasMark: !string.IsNullOrEmpty(msg.Mark)) == WordLookupTapAction.LookUp
+                            && msg.Word is { } nextWord)
+                        {
+                            ShowWordLookupCard(nextWord);
+                        }
+                        else
+                        {
+                            DismissOverlays();
+                        }
+                        break;
+                    }
                     if (msg.Link is { } tapLink)
                     {
                         HandleReaderLink(tapLink, tapRect);
@@ -815,14 +836,14 @@ public sealed partial class ReaderPaneView
                         if (await TryOpenMarkCardAsync(msg.Mark, markRect))
                             break;
                     }
-                    if (msg.Word is { } tapWord && !string.IsNullOrWhiteSpace(tapWord.Text))
-                    {
-                        ShowWordLookupCard(tapWord);
-                        break;
-                    }
                     if (HasOpenOverlay())
                     {
                         DismissOverlays();
+                        break;
+                    }
+                    if (msg.Word is { } tapWord && !string.IsNullOrWhiteSpace(tapWord.Text))
+                    {
+                        ShowWordLookupCard(tapWord);
                         break;
                     }
                     if (_audio is not null && _audio.StepBySentence && msg.Sentence is int stepTapSentence && stepTapSentence >= 0)
@@ -1767,6 +1788,41 @@ public sealed partial class ReaderPaneView
         || SentenceCard.Visibility == Visibility.Visible
         || InfoPopupCard.Visibility == Visibility.Visible;
 
+    internal enum WordLookupTapAction
+    {
+        LookUp,
+        Dismiss,
+    }
+
+    internal static bool IsSameWordLookup(
+        ReaderWord? current,
+        uint? currentSection,
+        ReaderWord? tapped,
+        uint tappedSection)
+    {
+        if (current is null || tapped is null || currentSection != tappedSection) return false;
+        return current.Start.S == tapped.Start.S
+            && current.Start.O == tapped.Start.O
+            && current.End.S == tapped.End.S
+            && current.End.O == tapped.End.O;
+    }
+
+    internal static WordLookupTapAction ResolveWordLookupTap(
+        bool wordCardVisible,
+        ReaderWord? currentWord,
+        uint? currentSection,
+        ReaderWord? tappedWord,
+        uint tappedSection,
+        bool hasLink,
+        bool hasMark)
+    {
+        if (tappedWord is null || string.IsNullOrWhiteSpace(tappedWord.Text) || hasLink || hasMark)
+            return WordLookupTapAction.Dismiss;
+        if (wordCardVisible && IsSameWordLookup(currentWord, currentSection, tappedWord, tappedSection))
+            return WordLookupTapAction.Dismiss;
+        return WordLookupTapAction.LookUp;
+    }
+
     private void DismissOverlays(bool clearReaderSelection = true)
     {
         SelectionCard.Visibility = Visibility.Collapsed;
@@ -1783,10 +1839,14 @@ public sealed partial class ReaderPaneView
         _activeSelection = null;
         _editingMark = null;
         _overlappingSelectionMark = null;
+        _activeWordMsg = null;
+        _activeWordLookup = null;
+        _activeWordSection = null;
         try { _sentenceTransCts?.Cancel(); } catch { }
         if (_pager.IsInitialized)
         {
             _ = _pager.Current.SetActiveMarkAsync(null);
+            _ = _pager.Current.SetLookingAsync(null, null);
             if (clearReaderSelection)
                 _ = _pager.Current.ClearReaderSelectionAsync();
         }
@@ -1943,6 +2003,9 @@ public sealed partial class ReaderPaneView
         WordCard.Visibility = Visibility.Collapsed;
         SentenceCard.Visibility = Visibility.Collapsed;
         InfoPopupCard.Visibility = Visibility.Collapsed;
+        _activeWordMsg = null;
+        _activeWordLookup = null;
+        _activeWordSection = null;
         if (_pager.IsInitialized)
             _ = _pager.Current.SetLookingAsync(null, null);
 
@@ -2069,7 +2132,14 @@ public sealed partial class ReaderPaneView
         _dictFullExpanded = false;
         _dictResizing = false;
         _dictContentHeight = 0;
+        _activeSelection = null;
+        _editingMark = null;
+        _overlappingSelectionMark = null;
+        try { _sentenceTransCts?.Cancel(); } catch { }
+        if (_pager.IsInitialized)
+            _ = _pager.Current.SetActiveMarkAsync(null);
         _activeWordMsg = w;
+        _activeWordSection = _currentSection;
         _activeWordLookup = _library.LookUpWordRich(w.Text);
 
         string headword = _activeWordLookup?.Headword ?? w.Text;
@@ -2354,6 +2424,9 @@ public sealed partial class ReaderPaneView
     {
         SelectionCard.Visibility = Visibility.Collapsed;
         WordCard.Visibility = Visibility.Collapsed;
+        _activeWordMsg = null;
+        _activeWordLookup = null;
+        _activeWordSection = null;
         if (_pager.IsInitialized)
             _ = _pager.Current.SetLookingAsync(null, null);
         InfoPopupTitle.Text = L10n.T(title);
