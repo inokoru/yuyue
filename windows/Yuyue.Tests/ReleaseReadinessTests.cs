@@ -8,6 +8,7 @@ using Yuyue.Speech;
 
 namespace Yuyue.Tests;
 
+[Collection("L10n")]
 public sealed class ReleaseReadinessTests : IDisposable
 {
     private readonly string _tempDir;

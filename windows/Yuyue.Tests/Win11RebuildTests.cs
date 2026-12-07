@@ -5,6 +5,7 @@ using Yuyue.UI.Settings;
 
 namespace Yuyue.Tests;
 
+[Collection("L10n")]
 public sealed class Win11RebuildTests : IDisposable
 {
     private readonly string _tempDir;
@@ -404,9 +405,21 @@ public sealed class Win11RebuildTests : IDisposable
         Assert.Equal((MarkStyle.Dotted, MarkNoteFilter.All), global::Yuyue.Reader.FluentNoteUI.ParseStyleFilter("dotted"));
         Assert.Equal(((MarkStyle?)null, MarkNoteFilter.WithoutNote), global::Yuyue.Reader.FluentNoteUI.ParseStyleFilter("plain"));
         Assert.Equal(((MarkStyle?)null, MarkNoteFilter.WithNote), global::Yuyue.Reader.FluentNoteUI.ParseStyleFilter("thought"));
-        Assert.Equal("第一章", global::Yuyue.Reader.FluentNoteUI.FormatLocationLabel(" 第一章 ", BookFormat.Epub, 2, 0));
-        Assert.Equal("第 6 页", global::Yuyue.Reader.FluentNoteUI.FormatLocationLabel(null, BookFormat.Pdf, 0, 5));
-        Assert.Equal("第 3 节", global::Yuyue.Reader.FluentNoteUI.FormatLocationLabel(null, BookFormat.Epub, 2, 0));
+        bool prevEnglish = L10n.IsEnglish;
+        bool prevTraditional = L10n.IsTraditional;
+        try
+        {
+            L10n.IsEnglish = false;
+            L10n.IsTraditional = false;
+            Assert.Equal("第一章", global::Yuyue.Reader.FluentNoteUI.FormatLocationLabel(" 第一章 ", BookFormat.Epub, 2, 0));
+            Assert.Equal("第 6 页", global::Yuyue.Reader.FluentNoteUI.FormatLocationLabel(null, BookFormat.Pdf, 0, 5));
+            Assert.Equal("第 3 节", global::Yuyue.Reader.FluentNoteUI.FormatLocationLabel(null, BookFormat.Epub, 2, 0));
+        }
+        finally
+        {
+            L10n.IsEnglish = prevEnglish;
+            L10n.IsTraditional = prevTraditional;
+        }
 
         var mask = global::Yuyue.Shelf.QuickSearchDialog.ComputeMatchMask("背影里的橘子真甜", "背影 橘子");
         Assert.NotNull(mask);

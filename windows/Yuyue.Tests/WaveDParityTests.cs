@@ -6,6 +6,7 @@ using Yuyue.Settings;
 
 namespace Yuyue.Tests;
 
+[Collection("L10n")]
 public sealed class WaveDParityTests
 {
     [Fact]

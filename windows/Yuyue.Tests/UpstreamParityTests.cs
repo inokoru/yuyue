@@ -5,6 +5,7 @@ using Yuyue.Speech;
 
 namespace Yuyue.Tests;
 
+[Collection("L10n")]
 public sealed class UpstreamParityTests : IDisposable
 {
     private readonly string _tempDir;
