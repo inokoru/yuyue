@@ -16,9 +16,8 @@ struct TypesetCard: View {
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(PageTurnPrefs.hapticKey) private var pageTurnHaptic = false
     @State private var more = false
-    /// 全部纸张, when 我的纸 are more than two rows.
+    /// 全部纸张, when presets + 我的纸 exceed three rows.
     @State private var all = false
-    @State private var hoverNew = false
     /// 调纸 open on this paper (a new one has no id yet).
     @State private var editing: CustomPaper?
     /// 重命名 asked for this paper.
@@ -537,12 +536,14 @@ struct TypesetCard: View {
         }
     }
     #else
-    /// 纸张选择: the five presets fill a row; 我的纸 go under them five to
-    /// a row, ＋ after the last. Two rows at most, so the card keeps its height: past that the last
-    /// cell is 全部, a page of every paper. The one on the page always shows, standing in for the
-    /// last of the two rows if it's further on.
+    /// 纸张选择: presets, 我的纸, and the standalone ＋ 新建 tile share a five-column grid so
+    /// every preset stays visible on desktop while ＋ 新建 matches mobile's standalone tile style.
+    /// Up to three rows (15 cells): past that the last cell is 全部, opening a scrollable page of
+    /// every paper; the currently active custom paper always stays visible in the grid.
     private var papers: some View {
         let mine = Papers.shared.list
+        let visibleMine = Self.visibleMacCustomPapers(mine, activeID: resolvedPaper.choiceID)
+        let hasOverflow = mine.count > Self.macMaxInlineCustomPapers
         return VStack(alignment: .leading, spacing: 10) {
             if einkOn {
                 HStack(spacing: 6) {
@@ -554,53 +555,13 @@ struct TypesetCard: View {
                 .foregroundStyle(YYColor.t2)
             }
             paperHeader
-            Group {
-                paperGrid { ForEach(YYPaper.all) { presetTile($0) } }
-                if mine.isEmpty {
-                    // The whole row is the button: the words alone were 13 high and easy to miss.
-                    Button { editing = newPaper() } label: {
-                        HStack {
-                            Text("我的纸").font(.yy(size: 10.5, weight: .semibold)).foregroundStyle(YYColor.t2)
-                            Spacer()
-                            Label("自定义纸张", systemImage: "plus").labelStyle(TightLabel())
-                                .font(.yy(size: 10.5)).foregroundStyle(YYColor.t2)
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(height: 30)
-                        .background(hoverNew ? YYColor.inset : .clear, in: .rect(cornerRadius: 8))
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { hoverNew = $0 }
-                    .help(Text("自定义纸张"))
-                    .padding(.horizontal, -6)
-                    .padding(.vertical, -4)
-                } else {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("我的纸").font(.yy(size: 10.5, weight: .semibold)).foregroundStyle(YYColor.t2)
-                        Text("\(mine.count) 张").font(.yy(size: 10.5)).monospacedDigit().foregroundStyle(YYColor.t3)
-                        Spacer()
-                        if mine.count > Self.shown {
-                            Button { all = true } label: {
-                                HStack(spacing: 2) {
-                                    Text("全部")
-                                    Image(systemName: "chevron.right").font(.yy(size: 8.5, weight: .semibold))
-                                }
-                                .font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
-                                .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 2)
-                    .padding(.bottom, -4)
-                    paperGrid {
-                        ForEach(shownMine(mine), id: \.id) { mineTile($0) }
-                        addTile
-                        if mine.count > Self.shown { allTile(mine.count) }
-                    }
-                }
+            paperGrid {
+                ForEach(YYPaper.all) { presetTile($0) }
+                ForEach(visibleMine, id: \.id) { mineTile($0) }
+                addTile
+                if hasOverflow { allTile(mine.count) }
             }
+            .animation(YYMotion.layout, value: mine.map(\.id))
             .opacity(einkOn ? 0.45 : 1)
             .disabled(einkOn)
         }
@@ -608,14 +569,16 @@ struct TypesetCard: View {
 
     #endif
 
-    /// Two rows of five: eight papers, ＋ and 全部. Nine papers and ＋ fit without 全部.
-    private static let shown = 9
+    /// Three rows of five (15 cells) shared by the presets, 我的纸, ＋ 新建, and optional 全部:
+    /// with 6 presets, up to 8 custom papers + 新建 fit directly; 9+ show 7 custom + 新建 + 全部.
+    static let macMaxInlineCustomPapers = max(1, 15 - YYPaper.all.count - 1)
 
-    private func shownMine(_ mine: [CustomPaper]) -> [CustomPaper] {
-        guard mine.count > Self.shown else { return mine }
-        var head = Array(mine.prefix(Self.shown - 1))
-        let choice = resolvedPaper.choiceID
-        if let on = mine.firstIndex(where: { $0.id == choice }), on >= head.count { head[head.count - 1] = mine[on] }
+    static func visibleMacCustomPapers(_ mine: [CustomPaper], activeID: String) -> [CustomPaper] {
+        guard mine.count > macMaxInlineCustomPapers else { return mine }
+        var head = Array(mine.prefix(macMaxInlineCustomPapers - 1))
+        if let on = mine.firstIndex(where: { $0.id == activeID }), on >= head.count, !head.isEmpty {
+            head[head.count - 1] = mine[on]
+        }
         return head
     }
 
@@ -704,32 +667,19 @@ struct TypesetCard: View {
     }
 
     private var addTile: some View {
-        cellButton(String(localized: "新建"), help: String(localized: "自定义纸张")) { editing = newPaper() } face: {
+        PaperCellButton(title: String(localized: "新建"), help: String(localized: "自定义纸张")) {
+            editing = newPaper()
+        } face: {
             Image(systemName: "plus").font(.yy(size: 15, weight: .medium)).foregroundStyle(YYColor.t2)
         }
     }
 
     private func allTile(_ count: Int) -> some View {
-        cellButton(String(localized: "全部"), help: String(localized: "全部纸张")) { all = true } face: {
+        PaperCellButton(title: String(localized: "全部"), help: String(localized: "全部纸张")) {
+            all = true
+        } face: {
             Text("\(count)").font(.yy(size: 11.5, weight: .semibold)).monospacedDigit().foregroundStyle(YYColor.t1)
         }
-    }
-
-    /// A cell the size of a paper, on the inset grey: ＋ 新建 and 全部.
-    private func cellButton(_ title: String, help: String, action: @escaping () -> Void, @ViewBuilder face: () -> some View) -> some View {
-        Button(action: action) {
-            VStack(spacing: 6) {
-                face()
-                    .frame(width: 46, height: 38)
-                    .background(YYColor.inset, in: .rect(cornerRadius: 10))
-                    .padding(2)
-                Text(title).font(.yy(size: 10.5)).foregroundStyle(YYColor.t2).lineLimit(1)
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .help(Text(help))
-        .accessibilityLabel(Text(help))
     }
 
     private func choose(_ mine: CustomPaper) {
@@ -759,6 +709,45 @@ struct TypesetCard: View {
 
     private func binding<T>(_ key: WritableKeyPath<ReaderSettings, T>) -> Binding<T> {
         Binding(get: { model.settings[keyPath: key] }, set: { value in model.update { $0[keyPath: key] = value } })
+    }
+}
+
+/// Standalone paper-sized action tile (＋ 新建 / 全部) matching `PaperTile` and mobile's 新建 button.
+private struct PaperCellButton<Face: View>: View {
+    let title: String
+    let help: String
+    let action: () -> Void
+    @ViewBuilder let face: () -> Face
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                face()
+                    .frame(width: 46, height: 38)
+                    .background(YYColor.inset, in: .rect(cornerRadius: 10))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .strokeBorder(
+                                hovered ? YYColor.t3.opacity(0.5) : (scheme == .dark ? Color.white.opacity(0.12) : YYColor.line),
+                                lineWidth: 0.5
+                            )
+                    )
+                    .brightness(hovered ? (scheme == .dark ? 0.04 : -0.025) : 0)
+                    .padding(2)
+                Text(title)
+                    .font(.yy(size: 10.5))
+                    .foregroundStyle(hovered ? YYColor.t1 : YYColor.t2)
+                    .lineLimit(1)
+                    .frame(maxWidth: 50)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(Text(help))
+        .accessibilityLabel(Text(help))
     }
 }
 

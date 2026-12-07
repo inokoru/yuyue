@@ -1809,7 +1809,119 @@ struct WalkthroughRegressionTests {
         #expect(rule.badgeGlyph == "林黛")
         #expect(rule.patternSummary == "林黛玉、黛玉、宝玉 +1")
     }
+
+    @MainActor @Test func `macOS typeset paper grid keeps all presets, standalone add slot, and active custom paper visible`() {
+        let limit = TypesetCard.macMaxInlineCustomPapers
+        let expectedLimit = max(1, 15 - YYPaper.all.count - 1)
+        #expect(limit == expectedLimit)
+
+        let papers = (1 ... (limit + 3)).map { i in
+            CustomPaper(id: "cp-\(i)", name: "纸\(i)", bg: "#F5F1E6", ink: nil, layout: .kami, texture: .none)
+        }
+        #expect(TypesetCard.visibleMacCustomPapers([], activeID: "plain").isEmpty)
+        #expect(TypesetCard.visibleMacCustomPapers(Array(papers.prefix(limit)), activeID: "plain").count == limit)
+
+        let overflowDefault = TypesetCard.visibleMacCustomPapers(papers, activeID: "plain")
+        #expect(overflowDefault.count == limit - 1)
+        #expect(overflowDefault.map(\.id) == (1 ..< limit).map { "cp-\($0)" })
+
+        let tailID = papers[papers.count - 1].id
+        let overflowActiveTail = TypesetCard.visibleMacCustomPapers(papers, activeID: tailID)
+        #expect(overflowActiveTail.count == limit - 1)
+        #expect(overflowActiveTail.last?.id == tailID)
+    }
+
+    #if os(macOS)
+    @MainActor @Test func `yyGlass preserves child view state when toggling liquid permission across eink paper transitions`() {
+        let savedGlass = UserDefaults.standard.object(forKey: LiquidGlass.key)
+        defer {
+            if let savedGlass {
+                UserDefaults.standard.set(savedGlass, forKey: LiquidGlass.key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: LiquidGlass.key)
+            }
+        }
+
+        for glassOn in [false, true] {
+            UserDefaults.standard.set(glassOn, forKey: LiquidGlass.key)
+            let probe = YYGlassProbeState()
+            let toggle = YYGlassToggleModel()
+            let window = NSWindow(
+                contentRect: NSRect(x: -10_000, y: -10_000, width: 200, height: 80),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.alphaValue = 0
+            defer { window.orderOut(nil) }
+
+            let host = NSHostingView(rootView: YYGlassProbeHostView(model: toggle, probe: probe))
+            host.frame = NSRect(x: 0, y: 0, width: 200, height: 80)
+            window.contentView = host
+            window.orderFront(nil)
+            window.layoutIfNeeded()
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+            #expect(probe.appearCount == 1)
+            #expect(probe.disappearCount == 0)
+
+            toggle.liquid = true
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+            toggle.liquid = false
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+            #expect(probe.appearCount == 1)
+            #expect(probe.disappearCount == 0)
+            #expect(Set(probe.tokens).count == 1)
+        }
+    }
+    #endif
 }
+
+#if os(macOS)
+private final class YYGlassProbeState {
+    var appearCount = 0
+    var disappearCount = 0
+    var tokens: [UUID] = []
+}
+
+@MainActor @Observable
+private final class YYGlassToggleModel {
+    var liquid = false
+}
+
+private struct YYGlassProbeChildView: View {
+    let probe: YYGlassProbeState
+    @State private var token = UUID()
+
+    var body: some View {
+        Text(token.uuidString)
+            .onAppear {
+                probe.appearCount += 1
+                probe.tokens.append(token)
+            }
+            .onDisappear {
+                probe.disappearCount += 1
+            }
+    }
+}
+
+private struct YYGlassProbeHostView: View {
+    let model: YYGlassToggleModel
+    let probe: YYGlassProbeState
+
+    var body: some View {
+        YYGlassProbeChildView(probe: probe)
+            .frame(width: 120, height: 32)
+            .yyGlass(Capsule(), fill: Color.white.opacity(0.8), line: Color.gray.opacity(0.2), liquid: model.liquid)
+    }
+}
+#endif
 
 private struct StubPreviewVoice: Voice {
     let id = "stub.preview.voice"

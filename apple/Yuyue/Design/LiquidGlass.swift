@@ -53,44 +53,47 @@ private struct YYGlass<S: Shape>: ViewModifier {
     @AppStorage(LiquidGlass.key) private var chosen = false
     @AppStorage(EInk.key) private var eink = false
 
+    private var usesLiquidGlass: Bool {
+        if #available(macOS 26, iOS 26, *) {
+            return !eink && chosen && allowed
+        }
+        return false
+    }
+
     func body(content: Content) -> some View {
-        if eink || !allowed && !chosen {
-            if eink {
-                content
-                    .background {
+        // Keep `content` outside all conditionals so toggling `allowed` (e.g. leaving 铅纸 while
+        // previewing a custom paper) or Liquid Glass never resets child `@State` or open popovers.
+        content
+            .background {
+                if eink {
+                    ZStack {
                         shape.fill(YYColor.card)
                         shape.fill(fill)
                     }
-                    .overlay {
-                        shape.stroke(line ?? YYColor.line, lineWidth: 0.75)
+                } else if usesLiquidGlass, #available(macOS 26, iOS 26, *) {
+                    Color.clear.glassEffect(glass, in: shape)
+                } else {
+                    ZStack {
+                        // Like CSS box-shadow: one shadow, drawn only outside the shape. Put on the glass
+                        // itself it would come twice (fill and material) and show through the frost.
+                        shape.fill(.black)
+                            .shadow(color: .black.opacity(shadow), radius: radius, y: y)
+                            .mask {
+                                Rectangle().padding(-(radius * 3 + abs(y)))
+                                    .overlay(shape.blendMode(.destinationOut))
+                                    .compositingGroup()
+                            }
+                        shape.fill(fill)
+                            .background(material, in: shape)
                     }
-            } else {
-                frosted(content)
-            }
-        } else if chosen && allowed, #available(macOS 26, iOS 26, *) {
-            content.glassEffect(glass, in: shape)
-        } else {
-            frosted(content)
-        }
-    }
-
-    private func frosted(_ content: Content) -> some View {
-        content
-            .background {
-                // Like CSS box-shadow: one shadow, drawn only outside the shape. Put on the glass
-                // itself it would come twice (fill and material) and show through the frost.
-                shape.fill(.black)
-                    .shadow(color: .black.opacity(shadow), radius: radius, y: y)
-                    .mask {
-                        Rectangle().padding(-(radius * 3 + abs(y)))
-                            .overlay(shape.blendMode(.destinationOut))
-                            .compositingGroup()
-                    }
-                shape.fill(fill)
-                    .background(material, in: shape)
+                }
             }
             .overlay {
-                if let line { shape.stroke(line, lineWidth: 0.5) }
+                if eink {
+                    shape.stroke(line ?? YYColor.line, lineWidth: 0.75)
+                } else if !usesLiquidGlass, let line {
+                    shape.stroke(line, lineWidth: 0.5)
+                }
             }
     }
 
