@@ -87,10 +87,23 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
     public event Action? StateChanged;
 
     public AudiobookTabView(MainWindow ownerWindow, LibraryService library, string bookId, bool autoPlay = false, bool startFromBeginning = false)
+        : this(ownerWindow, library, bookId, autoPlay, startFromBeginning, initialRightTab: null)
+    {
+    }
+
+    private AudiobookTabView(
+        MainWindow ownerWindow,
+        LibraryService library,
+        string bookId,
+        bool autoPlay,
+        bool startFromBeginning,
+        string? initialRightTab)
     {
         _ownerWindow = ownerWindow;
         _library = library;
         _bookId = bookId;
+        if (!string.IsNullOrWhiteSpace(initialRightTab))
+            _rightTab = initialRightTab;
         TabId = $"audio:{bookId}:{Guid.NewGuid():N}";
         _detail = _library.GetBookDetail(bookId);
         try { _recording = _library.Core.AudioRecording(bookId); } catch { }
@@ -753,6 +766,9 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
 
         TopAudioIcon.Content = YYIcons.Make("headphones", 15, ThemeHelper.Brush(tc.Accent));
         DetachBtn.Content = YYIcons.Make("detach", 13.5, ThemeHelper.Brush(p.T2));
+        DetachBtn.Visibility = (_ownerWindow.IsPrimaryShell || _ownerWindow.CanTearOutTab(this))
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         CoverFallbackIcon.Content = YYIcons.Make("headphones", 54, ThemeHelper.Brush(p.T3));
         RewindBtn.Content = YYIcons.Make("goback-15", 18, ThemeHelper.Brush(p.T1));
         ForwardBtn.Content = YYIcons.Make("goforward-30", 18, ThemeHelper.Brush(p.T1));
@@ -1371,6 +1387,20 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
     public void OnForeignPrefsChanged() { }
     public void OnSnapshotRestored() => ApplyAppearance();
     public void SetOwnerWindow(MainWindow owner) => _ownerWindow = owner;
+    public Func<MainWindow, ITabContent>? PrepareWindowTransfer()
+    {
+        if (_disposed) return null;
+        string bookId = _bookId;
+        bool autoPlay = _playing;
+        string rightTab = _rightTab;
+        return targetWin => new AudiobookTabView(
+            targetWin,
+            _library,
+            bookId,
+            autoPlay: autoPlay,
+            startFromBeginning: false,
+            initialRightTab: rightTab);
+    }
     public void SetFullScreenChrome(bool isFullScreen) { }
 
     public bool HandleWindowKeyDown(VirtualKey key, bool ctrl, bool shift, bool alt)

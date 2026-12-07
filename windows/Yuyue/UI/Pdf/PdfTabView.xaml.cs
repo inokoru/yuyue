@@ -112,7 +112,32 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     double IMiniPlayerSource.PlaybackRate => _audio.Rate;
     public event Action? StateChanged;
 
+    private sealed class PdfTabTransferState
+    {
+        public required string BookId { get; init; }
+        public required uint Page { get; init; }
+        public bool AutoListen { get; init; }
+        public double Zoom { get; init; } = 1.0;
+        public bool LeftOpen { get; init; }
+        public string LeftTab { get; init; } = "outline";
+        public double LeftPaneWidth { get; init; } = 240;
+        public bool RightOpen { get; init; }
+        public string SearchQuery { get; init; } = "";
+        public string OutlineFilterQuery { get; init; } = "";
+    }
+
     public PdfTabView(MainWindow ownerWindow, LibraryService library, string bookId, bool autoListen = false, uint? initialPage = null)
+        : this(ownerWindow, library, bookId, autoListen, initialPage, transferState: null)
+    {
+    }
+
+    private PdfTabView(
+        MainWindow ownerWindow,
+        LibraryService library,
+        string bookId,
+        bool autoListen,
+        uint? initialPage,
+        PdfTabTransferState? transferState)
     {
         _ownerWindow = ownerWindow;
         _library = library;
@@ -125,6 +150,18 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         string rawLayout = _library.Prefs.PdfBookLayouts.TryGetValue(bookId, out var savedLay) ? savedLay : "scroll";
         _layoutMode = NormalizeLayoutMode(rawLayout);
         _nightMode = _library.Prefs.PdfNightBooks.Contains(bookId);
+        if (transferState is not null)
+        {
+            _zoom = Math.Clamp(transferState.Zoom, 0.5, 3.0);
+            _leftOpen = transferState.LeftOpen;
+            _leftTab = string.IsNullOrWhiteSpace(transferState.LeftTab) ? "outline" : transferState.LeftTab;
+            _leftPaneWidth = Math.Clamp(transferState.LeftPaneWidth, 180, 380);
+            _rightOpen = transferState.RightOpen;
+            _searchQuery = transferState.SearchQuery ?? "";
+            _outlineFilterQuery = transferState.OutlineFilterQuery ?? "";
+            autoListen = autoListen || transferState.AutoListen;
+            initialPage ??= transferState.Page;
+        }
         _currentPage = initialPage is uint p0
             ? (int)p0
             : (int)(_library.GetProgress(bookId)?.Position.Sentence ?? 0);
@@ -183,6 +220,19 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         L10n.Skip(TtsLineText);
         L10n.Skip(PdfSelNotePreviewText);
         L10n.Skip(PdfInfoPopupBody);
+        if (_leftOpen)
+        {
+            LeftPaneHost.Visibility = Visibility.Visible;
+            LeftSplitter.Visibility = Visibility.Visible;
+            LeftCol.Width = new GridLength(_leftPaneWidth);
+        }
+        if (_rightOpen)
+        {
+            RightPaneHost.Visibility = Visibility.Visible;
+            RightSplitter.Visibility = Visibility.Visible;
+            RightCol.Width = new GridLength(300);
+            RightSplitCol.Width = new GridLength(6);
+        }
         ApplyAppearance();
         _ = LoadPdfAsync(autoListen);
     }
@@ -767,6 +817,9 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         ListenBtn.Content = YYIcons.Make("headphones", 14, ThemeHelper.Brush(_audio.IsPlaying ? tc.Accent : p.T2));
         NotesPaneBtn.Content = YYIcons.Make("square.and.pencil", 14, ThemeHelper.Brush(_rightOpen ? tc.Accent : p.T2));
         DetachBtn.Content = YYIcons.Make("detach", 13.5, ThemeHelper.Brush(p.T2));
+        DetachBtn.Visibility = (_ownerWindow.IsPrimaryShell || _ownerWindow.CanTearOutTab(this))
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         RefreshPdfDeleteButtonVisual(dark);
 
         L10n.ApplyTree(RootGrid);
@@ -1323,6 +1376,24 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     public void OnForeignPrefsChanged() { }
     public void OnSnapshotRestored() => ApplyAppearance();
     public void SetOwnerWindow(MainWindow owner) => _ownerWindow = owner;
+    public Func<MainWindow, ITabContent>? PrepareWindowTransfer()
+    {
+        if (_disposed) return null;
+        var state = new PdfTabTransferState
+        {
+            BookId = _bookId,
+            Page = (uint)Math.Max(0, _currentPage),
+            AutoListen = IsAudioPlaying,
+            Zoom = _zoom,
+            LeftOpen = _leftOpen,
+            LeftTab = _leftTab,
+            LeftPaneWidth = _leftPaneWidth,
+            RightOpen = _rightOpen,
+            SearchQuery = _searchQuery,
+            OutlineFilterQuery = _outlineFilterQuery,
+        };
+        return targetWin => new PdfTabView(targetWin, _library, state.BookId, state.AutoListen, state.Page, state);
+    }
     public void SetFullScreenChrome(bool isFullScreen)
     {
         _isFullScreen = isFullScreen;

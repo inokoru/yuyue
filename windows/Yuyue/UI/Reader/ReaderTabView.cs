@@ -57,6 +57,35 @@ public sealed class ReaderTabView : UserControl, ITabContent
         string? askQuestion = null,
         string? searchQuery = null,
         string? splitBookId = null)
+        : this(
+            ownerWindow,
+            library,
+            bookId,
+            autoListen,
+            section,
+            sentence,
+            askQuestion,
+            searchQuery,
+            splitBookId,
+            primaryTransfer: null,
+            secondaryTransfer: null,
+            primarySplitRatio: null)
+    {
+    }
+
+    private ReaderTabView(
+        MainWindow ownerWindow,
+        LibraryService library,
+        string bookId,
+        bool autoListen,
+        uint? section,
+        int? sentence,
+        string? askQuestion,
+        string? searchQuery,
+        string? splitBookId,
+        ReaderPaneView.ReaderPaneTransferState? primaryTransfer,
+        ReaderPaneView.ReaderPaneTransferState? secondaryTransfer,
+        double? primarySplitRatio)
     {
         _ownerWindow = ownerWindow;
         _library = library;
@@ -77,7 +106,8 @@ public sealed class ReaderTabView : UserControl, ITabContent
             initialSection: section,
             initialSentence: sentence,
             initialAskQuestion: askQuestion,
-            initialSearchQuery: searchQuery);
+            initialSearchQuery: searchQuery,
+            transferState: primaryTransfer);
         _primaryPane.SetOwnerTab(this);
         _activePane = _primaryPane;
         _primaryPane.GotFocus += (_, _) => _activePane = _primaryPane;
@@ -106,16 +136,33 @@ public sealed class ReaderTabView : UserControl, ITabContent
         _rootGrid.Children.Add(_splitter);
         Content = _rootGrid;
 
-        if (!string.IsNullOrWhiteSpace(splitBookId) && splitBookId != bookId)
+        if (secondaryTransfer is not null && !string.Equals(secondaryTransfer.BookId, bookId, StringComparison.OrdinalIgnoreCase))
+            OpenSplitBookInternal(secondaryTransfer.BookId, secondaryTransfer, primarySplitRatio);
+        else if (!string.IsNullOrWhiteSpace(splitBookId) && splitBookId != bookId)
             OpenSplitBook(splitBookId);
     }
 
-    public void OpenSplitBook(string secondBookId)
+    public void OpenSplitBook(string secondBookId) => OpenSplitBookInternal(secondBookId, transferState: null, primarySplitRatio: null);
+
+    private void OpenSplitBookInternal(
+        string secondBookId,
+        ReaderPaneView.ReaderPaneTransferState? transferState,
+        double? primarySplitRatio)
     {
         CloseSplitBook();
         try
         {
-            var sec = new ReaderPaneView(_ownerWindow, _library, secondBookId, isSecondarySplitPane: true);
+            var sec = new ReaderPaneView(
+                _ownerWindow,
+                _library,
+                secondBookId,
+                isSecondarySplitPane: true,
+                autoListen: false,
+                initialSection: null,
+                initialSentence: null,
+                initialAskQuestion: null,
+                initialSearchQuery: null,
+                transferState: transferState);
             sec.SetOwnerTab(this);
             sec.GotFocus += (_, _) => _activePane = sec;
             sec.PointerEntered += (_, _) => _activePane = sec;
@@ -127,9 +174,17 @@ public sealed class ReaderTabView : UserControl, ITabContent
             Grid.SetColumn(sec, 2);
             _rootGrid.Children.Add(sec);
             _splitter.Visibility = Visibility.Visible;
-            _primaryCol.Width = new GridLength(1, GridUnitType.Star);
+            if (primarySplitRatio is double ratio && double.IsFinite(ratio) && ratio > 0.1 && ratio < 0.9)
+            {
+                _primaryCol.Width = new GridLength(ratio, GridUnitType.Star);
+                _secondaryCol.Width = new GridLength(1.0 - ratio, GridUnitType.Star);
+            }
+            else
+            {
+                _primaryCol.Width = new GridLength(1, GridUnitType.Star);
+                _secondaryCol.Width = new GridLength(1, GridUnitType.Star);
+            }
             _splitterCol.Width = new GridLength(6);
-            _secondaryCol.Width = new GridLength(1, GridUnitType.Star);
             TabMetaChanged?.Invoke();
         }
         catch { }
@@ -208,6 +263,34 @@ public sealed class ReaderTabView : UserControl, ITabContent
         _ownerWindow = owner;
         _primaryPane.SetOwnerWindow(owner);
         _secondaryPane?.SetOwnerWindow(owner);
+    }
+
+    public Func<MainWindow, ITabContent>? PrepareWindowTransfer()
+    {
+        if (_disposed) return null;
+        var primaryState = _primaryPane.CaptureTransferState();
+        var secondaryState = _secondaryPane?.CaptureTransferState();
+        double? splitRatio = null;
+        if (_secondaryPane is not null)
+        {
+            double pw = _primaryPane.ActualWidth > 0 ? _primaryPane.ActualWidth : _primaryCol.Width.Value;
+            double sw = _secondaryPane.ActualWidth > 0 ? _secondaryPane.ActualWidth : _secondaryCol.Width.Value;
+            if (pw > 0 && sw > 0)
+                splitRatio = pw / (pw + sw);
+        }
+        return targetWin => new ReaderTabView(
+            targetWin,
+            _library,
+            primaryState.BookId,
+            autoListen: primaryState.AutoListen,
+            section: primaryState.Section,
+            sentence: primaryState.Sentence,
+            askQuestion: null,
+            searchQuery: null,
+            splitBookId: secondaryState?.BookId,
+            primaryTransfer: primaryState,
+            secondaryTransfer: secondaryState,
+            primarySplitRatio: splitRatio);
     }
 
     public bool ContainsBookId(string bookId) =>

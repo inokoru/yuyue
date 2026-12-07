@@ -35,6 +35,7 @@ public sealed class ReaderPagerHost : IDisposable
     private readonly LibraryService _library;
     private readonly string _bookId;
     private readonly Func<PageGeometry> _geometryProvider;
+    private readonly Func<bool>? _isHostWindowForeground;
 
     private readonly List<Slot> _pool = [];
     private Slot? _current;
@@ -95,12 +96,18 @@ public sealed class ReaderPagerHost : IDisposable
     public event Action<ReaderMessage>? MessageReceived;
     public event Action? CurrentNavigationFailed;
 
-    public ReaderPagerHost(Grid container, LibraryService library, string bookId, Func<PageGeometry> geometryProvider)
+    public ReaderPagerHost(
+        Grid container,
+        LibraryService library,
+        string bookId,
+        Func<PageGeometry> geometryProvider,
+        Func<bool>? isHostWindowForeground = null)
     {
         _container = container;
         _library = library;
         _bookId = bookId;
         _geometryProvider = geometryProvider;
+        _isHostWindowForeground = isHostWindowForeground;
     }
 
     public async Task InitializeAsync()
@@ -175,14 +182,39 @@ public sealed class ReaderPagerHost : IDisposable
         FocusActiveWebViewIfSafe(active.View);
     }
 
+    internal static bool ShouldFocusActiveWebView(
+        bool disposed,
+        bool hasView,
+        bool hasXamlRoot,
+        bool isHostWindowForeground,
+        bool focusedElementIsTextInput,
+        bool hasBlockingModalOrFlyout) =>
+        !disposed
+        && hasView
+        && hasXamlRoot
+        && isHostWindowForeground
+        && !focusedElementIsTextInput
+        && !hasBlockingModalOrFlyout;
+
     private void FocusActiveWebViewIfSafe(WebView2? view)
     {
-        if (_disposed || view is null) return;
         var xamlRoot = _container.XamlRoot;
-        if (xamlRoot is null) return;
-        if (FocusManager.GetFocusedElement(xamlRoot) is TextBox) return;
-        if (YYChrome.HasBlockingModalOrFlyoutOpen(xamlRoot)) return;
-        try { view.Focus(FocusState.Programmatic); } catch { }
+        bool isForeground = _isHostWindowForeground?.Invoke() ?? true;
+        bool inTextInput = xamlRoot is not null
+            && FocusManager.GetFocusedElement(xamlRoot) is TextBox or PasswordBox or RichEditBox;
+        bool hasModalOrFlyout = xamlRoot is not null && YYChrome.HasBlockingModalOrFlyoutOpen(xamlRoot);
+
+        if (!ShouldFocusActiveWebView(
+            _disposed,
+            hasView: view is not null,
+            hasXamlRoot: xamlRoot is not null,
+            isHostWindowForeground: isForeground,
+            focusedElementIsTextInput: inTextInput,
+            hasBlockingModalOrFlyout: hasModalOrFlyout))
+        {
+            return;
+        }
+        try { view!.Focus(FocusState.Programmatic); } catch { }
     }
 
     /// <summary>

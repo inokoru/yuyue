@@ -77,6 +77,12 @@ public sealed partial class SettingsView : UserControl, ITabContent
         _ownerWindow = owner;
         _onClose = () => _ownerWindow.CloseSettings();
     }
+    public Func<MainWindow, ITabContent>? PrepareWindowTransfer()
+    {
+        if (_disposed) return null;
+        string page = _activePage;
+        return targetWin => new SettingsView(targetWin, _library, page, targetWin.CloseSettings);
+    }
     public bool HandleWindowKeyDown(VirtualKey key, bool ctrl, bool shift, bool alt)
     {
         if (ctrl && !alt)

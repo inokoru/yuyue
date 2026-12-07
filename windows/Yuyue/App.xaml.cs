@@ -771,13 +771,56 @@ public partial class App : Application
 
     public void TearOutTabToNewWindow(MainWindow source, ITabContent tab)
     {
+        if (!source.CanTearOutTab(tab)) return;
+
+        // Defer by one UI turn so any open tab MenuFlyout / reader More Flyout / pointer-drag release
+        // on the source window finishes dismissing and restoring focus BEFORE we activate the new window.
+        var queue = source.DispatcherQueue ?? _uiQueue;
+        if (queue is not null)
+            queue.TryEnqueue(() => TearOutTabToNewWindowCore(source, tab));
+        else
+            TearOutTabToNewWindowCore(source, tab);
+    }
+
+    private void TearOutTabToNewWindowCore(MainWindow source, ITabContent tab)
+    {
+        if (!source.CanTearOutTab(tab)) return;
+
+        // Prefer recreating a fresh tab instance directly inside the new MainWindow instead of reparenting
+        // live XAML elements (especially WebView2 and attached Flyouts) across HWND / XamlRoot boundaries.
+        // WinUI 3's WebView2 caches m_xamlHostHwnd on first load and never rebinds it after cross-window
+        // reparenting (microsoft-ui-xaml#7335/#9175), causing clicks on overlapping windows to steal focus
+        // back to the source window.
+        var transferFactory = tab.PrepareWindowTransfer();
+        if (transferFactory is not null)
+        {
+            if (!source.CloseTabForTransfer(tab)) return;
+            var win = CreateSecondaryWindow();
+            ITabContent recreated;
+            try
+            {
+                recreated = transferFactory(win);
+            }
+            catch
+            {
+                try { win.ForceCloseWindow(); } catch { }
+                throw;
+            }
+            win.AddTab(recreated, select: true);
+            try { win.AppWindow.Show(); } catch { }
+            win.Activate();
+            BringWindowToFront(win);
+            return;
+        }
+
         var detached = source.DetachTabForTransfer(tab);
         if (detached is null) return;
-        var win = CreateSecondaryWindow();
-        detached.SetOwnerWindow(win);
-        win.AddTab(detached, select: true);
-        win.Activate();
-        BringWindowToFront(win);
+        var fallbackWin = CreateSecondaryWindow();
+        detached.SetOwnerWindow(fallbackWin);
+        fallbackWin.AddTab(detached, select: true);
+        try { fallbackWin.AppWindow.Show(); } catch { }
+        fallbackWin.Activate();
+        BringWindowToFront(fallbackWin);
     }
 
     private MainWindow CreateSecondaryWindow()

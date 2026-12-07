@@ -380,7 +380,8 @@ public sealed partial class ReaderPaneView
         if (!_isSecondarySplitPane)
         {
             root.Children.Add(Divider());
-            root.Children.Add(ActionRow("detach", "移至独立窗口", null, () => RequestDetachWindow?.Invoke()));
+            if (_ownerTab is not null && _ownerWindow.CanTearOutTab(_ownerTab))
+                root.Children.Add(ActionRow("detach", "移至独立窗口", null, () => RequestDetachWindow?.Invoke()));
             root.Children.Add(ActionRow("gear", "阅读设置…", "Ctrl+,", () => _ownerWindow.ShowSettings("reading")));
         }
 

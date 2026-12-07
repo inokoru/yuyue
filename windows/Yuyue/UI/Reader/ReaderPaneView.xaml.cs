@@ -199,6 +199,75 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         _ownerTab = ownerTab;
     }
 
+    internal sealed class ReaderPaneTransferState
+    {
+        public required string BookId { get; init; }
+        public required uint Section { get; init; }
+        public required int Sentence { get; init; }
+        public bool AutoListen { get; init; }
+        public bool LeftPaneOpen { get; init; }
+        public string LeftPaneTab { get; init; } = "toc";
+        public double LeftPaneWidth { get; init; } = 260;
+        public bool RightPaneOpen { get; init; }
+        public string RightPaneTab { get; init; } = "notes";
+        public double RightPaneWidth { get; init; } = CompanionDeckGeometry.DefaultSidebarWidth;
+        public string InBookSearchQuery { get; init; } = "";
+        public string TocFilterQuery { get; init; } = "";
+        public string NotesPaneQuery { get; init; } = "";
+        public string NotesPaneFilter { get; init; } = "all";
+        public (uint Section, int Sentence)[] BackStack { get; init; } = [];
+        public (uint Section, int Sentence)[] ForwardStack { get; init; } = [];
+        public (uint Section, int Sentence)? ReturnFrom { get; init; }
+        public int ReturnTurnsRemaining { get; init; }
+        public bool ListenOnlyCoverVisible { get; init; }
+        public CompanionChatMsg[] CompanionMessages { get; init; } = [];
+        public string[] CompanionContextBookIds { get; init; } = [];
+        public string CompanionDraft { get; init; } = "";
+        public bool CompanionStrictTextOnly { get; init; }
+        public CompanionClient.CompanionUserScope CompanionScope { get; init; } = CompanionClient.CompanionUserScope.Read;
+    }
+
+    internal static (uint Section, int Sentence)[] CaptureNavigationStack(Stack<(uint Section, int Sentence)> stack) =>
+        stack.ToArray();
+
+    internal static void RestoreNavigationStack(
+        Stack<(uint Section, int Sentence)> target,
+        IReadOnlyList<(uint Section, int Sentence)>? items)
+    {
+        target.Clear();
+        if (items is null) return;
+        for (int i = items.Count - 1; i >= 0; i--)
+            target.Push(items[i]);
+    }
+
+    internal ReaderPaneTransferState CaptureTransferState() => new()
+    {
+        BookId = _bookId,
+        Section = _currentSection,
+        Sentence = CurrentReadingSentence(),
+        AutoListen = IsAudioPlaying,
+        LeftPaneOpen = _leftPaneOpen,
+        LeftPaneTab = _leftPaneTab,
+        LeftPaneWidth = _leftPaneWidth,
+        RightPaneOpen = _rightPaneOpen,
+        RightPaneTab = _rightPaneTab,
+        RightPaneWidth = _rightPaneWidth,
+        InBookSearchQuery = _inBookSearchQuery,
+        TocFilterQuery = _tocFilterQuery,
+        NotesPaneQuery = _notesPaneQuery,
+        NotesPaneFilter = _notesPaneFilter,
+        BackStack = CaptureNavigationStack(_backStack),
+        ForwardStack = CaptureNavigationStack(_forwardStack),
+        ReturnFrom = _returnFrom,
+        ReturnTurnsRemaining = _returnTurnsRemaining,
+        ListenOnlyCoverVisible = ListenOnlyCover.Visibility == Visibility.Visible,
+        CompanionMessages = _companionMessages.ToArray(),
+        CompanionContextBookIds = _companionContextBookIds.ToArray(),
+        CompanionDraft = _companionDraft,
+        CompanionStrictTextOnly = _companionStrictTextOnly,
+        CompanionScope = _companionScope,
+    };
+
     public ReaderPaneView(
         MainWindow ownerWindow,
         LibraryService library,
@@ -209,14 +278,40 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         int? initialSentence = null,
         string? initialAskQuestion = null,
         string? initialSearchQuery = null)
+        : this(
+            ownerWindow,
+            library,
+            bookId,
+            isSecondarySplitPane,
+            autoListen,
+            initialSection,
+            initialSentence,
+            initialAskQuestion,
+            initialSearchQuery,
+            transferState: null)
+    {
+    }
+
+    internal ReaderPaneView(
+        MainWindow ownerWindow,
+        LibraryService library,
+        string bookId,
+        bool isSecondarySplitPane,
+        bool autoListen,
+        uint? initialSection,
+        int? initialSentence,
+        string? initialAskQuestion,
+        string? initialSearchQuery,
+        ReaderPaneTransferState? transferState)
     {
         _ownerWindow = ownerWindow;
         _library = library;
         _bookId = bookId;
         _isSecondarySplitPane = isSecondarySplitPane;
-        _autoListenOnReady = autoListen;
-        _pendingJumpSentence = initialSentence;
+        _autoListenOnReady = autoListen || (transferState?.AutoListen == true);
+        _pendingJumpSentence = initialSentence ?? transferState?.Sentence;
         _pendingSearchHighlight = initialSearchQuery;
+        initialSection ??= transferState?.Section;
 
         InitializeComponent();
 
@@ -290,7 +385,12 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
         // Initialize AudioPlayer & PagerHost
         InitAudioPlayer();
-        _pager = new ReaderPagerHost(WebViewSlotHost, _library, _bookId, BuildGeometry);
+        _pager = new ReaderPagerHost(
+            WebViewSlotHost,
+            _library,
+            _bookId,
+            BuildGeometry,
+            isHostWindowForeground: () => _ownerWindow?.IsForegroundWindow() ?? true);
         _pager.MessageReceived += OnReaderMessage;
         _pager.CurrentNavigationFailed += _bookOpening.Stop;
         _pager.DecorateSectionBeforeReadyAsync = DecorateSectionHostAsync;
@@ -352,6 +452,41 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         _timeTracker.Tick += (_, _) => OnTimeTrackerTick();
         _timeTracker.Start();
 
+        if (transferState is not null)
+        {
+            _leftPaneOpen = transferState.LeftPaneOpen;
+            _leftPaneTab = string.IsNullOrWhiteSpace(transferState.LeftPaneTab) ? "toc" : transferState.LeftPaneTab;
+            _leftPaneWidth = Math.Clamp(transferState.LeftPaneWidth, 200, 420);
+            _rightPaneOpen = transferState.RightPaneOpen;
+            _rightPaneTab = string.IsNullOrWhiteSpace(transferState.RightPaneTab) ? "notes" : transferState.RightPaneTab;
+            _rightPaneWidth = Math.Clamp(transferState.RightPaneWidth, CompanionDeckGeometry.MinSidebarWidth, CompanionDeckGeometry.MaxSidebarWidth);
+            _tocFilterQuery = transferState.TocFilterQuery ?? "";
+            _notesPaneQuery = transferState.NotesPaneQuery ?? "";
+            _notesPaneFilter = string.IsNullOrWhiteSpace(transferState.NotesPaneFilter) ? "all" : transferState.NotesPaneFilter;
+            _inBookSearchQuery = transferState.InBookSearchQuery ?? "";
+            RestoreNavigationStack(_backStack, transferState.BackStack);
+            RestoreNavigationStack(_forwardStack, transferState.ForwardStack);
+            _returnFrom = transferState.ReturnFrom;
+            _returnTurnsRemaining = transferState.ReturnTurnsRemaining;
+            if (transferState.ListenOnlyCoverVisible)
+                ListenOnlyCover.Visibility = Visibility.Visible;
+            if (transferState.CompanionMessages.Length > 0)
+                _companionMessages.AddRange(transferState.CompanionMessages);
+            if (transferState.CompanionContextBookIds.Length > 0)
+            {
+                _companionContextBookIds.Clear();
+                _companionContextBookIds.AddRange(transferState.CompanionContextBookIds);
+            }
+            _companionDraft = transferState.CompanionDraft ?? "";
+            _companionStrictTextOnly = transferState.CompanionStrictTextOnly;
+            _companionScope = transferState.CompanionScope;
+            if (IsCompanionFloatingActive)
+                _suppressNextCompanionActivate = true;
+            if (_rightPaneOpen && _rightPaneTab == "companion")
+                RefreshCompanionCoverageSummary();
+            UpdateHistoryButtons();
+        }
+
         ApplyPaperAndChrome();
         ApplyDockedPanesLayout();
         UpdateHeaderAndStatus();
@@ -362,11 +497,11 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         {
             if (_disposed || _initStarted) return;
             _initStarted = true;
-            _ = InitializeReaderAsync(initialAskQuestion);
+            _ = InitializeReaderAsync(initialAskQuestion, transferState);
         };
     }
 
-    private async Task InitializeReaderAsync(string? initialAskQuestion)
+    private async Task InitializeReaderAsync(string? initialAskQuestion, ReaderPaneTransferState? transferState = null)
     {
         if (_disposed || _initializing || _pager.IsInitialized) return;
         _initializing = true;
@@ -376,7 +511,14 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             await _pager.InitializeAsync();
             if (_disposed) return;
             LoadSection(_currentSection);
-            CheckInitialContextCards();
+            if (transferState is null)
+            {
+                CheckInitialContextCards();
+            }
+            else if (!string.IsNullOrWhiteSpace(transferState.InBookSearchQuery))
+            {
+                _ = RunInBookSearchAsync(transferState.InBookSearchQuery);
+            }
             if (!string.IsNullOrWhiteSpace(initialAskQuestion))
             {
                 OpenRightPane("companion");
@@ -2897,6 +3039,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         ++_pageTurnToken;
         _pageTurnOverlay.Dispose();
         DisposeAudioPlayer();
+        try { DictEntryWebView.Close(); } catch { }
         try { _pager.Dispose(); } catch { }
     }
 }

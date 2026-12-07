@@ -46,7 +46,7 @@ public sealed partial class ReaderPaneView
     private Border? _searchResultsHost;
     private Action<int>? _selectSearchHit;
 
-    private sealed class CompanionAnchor
+    internal sealed class CompanionAnchor
     {
         public string? MarkId { get; init; }
         public uint Section { get; init; }
@@ -55,7 +55,7 @@ public sealed partial class ReaderPaneView
         public string Text { get; init; } = "";
     }
 
-    private sealed class CompanionChatMsg
+    internal sealed class CompanionChatMsg
     {
         public string Id { get; } = Guid.NewGuid().ToString("N");
         public bool IsUser { get; init; }

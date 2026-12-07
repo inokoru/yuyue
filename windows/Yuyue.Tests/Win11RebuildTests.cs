@@ -667,4 +667,55 @@ public sealed class Win11RebuildTests : IDisposable
         Assert.Empty(global::Yuyue.UI.Library.LibraryView.ParseBookDragPayload("other-text"));
         Assert.Empty(global::Yuyue.UI.Library.LibraryView.ParseBookDragPayload(null));
     }
+
+    [Fact]
+    public void MultiWindowFocusAndTabTearOutGuards_PreventCrossWindowFocusStealing()
+    {
+        // Only non-pinned tabs hosted alongside at least one other tab can tear out into a new window.
+        Assert.True(global::Yuyue.UI.Shell.MainWindow.CanTearOutTab(isPinned: false, tabCount: 2, containsTab: true));
+        Assert.False(global::Yuyue.UI.Shell.MainWindow.CanTearOutTab(isPinned: true, tabCount: 2, containsTab: true));
+        Assert.False(global::Yuyue.UI.Shell.MainWindow.CanTearOutTab(isPinned: false, tabCount: 1, containsTab: true));
+        Assert.False(global::Yuyue.UI.Shell.MainWindow.CanTearOutTab(isPinned: false, tabCount: 3, containsTab: false));
+
+        // Foreground window check accepts exact host HWND and hosted descendants (e.g. WebView2 child HWND),
+        // while rejecting sibling/other overlapping windows or zero handles.
+        IntPtr winA = new(0x1001);
+        IntPtr winB = new(0x2002);
+        IntPtr webViewChildOfB = new(0x2099);
+        Assert.True(global::Yuyue.UI.Shell.MainWindow.IsWindowOrDescendantForeground(winB, winB, winB));
+        Assert.True(global::Yuyue.UI.Shell.MainWindow.IsWindowOrDescendantForeground(winB, webViewChildOfB, winB));
+        Assert.False(global::Yuyue.UI.Shell.MainWindow.IsWindowOrDescendantForeground(winB, winA, winA));
+        Assert.False(global::Yuyue.UI.Shell.MainWindow.IsWindowOrDescendantForeground(IntPtr.Zero, winB, winB));
+        Assert.False(global::Yuyue.UI.Shell.MainWindow.IsWindowOrDescendantForeground(winB, IntPtr.Zero, IntPtr.Zero));
+
+        // ReaderPagerHost must never programmatically focus a WebView2 when its host window is in the background.
+        Assert.True(global::Yuyue.Reader.ReaderPagerHost.ShouldFocusActiveWebView(
+            disposed: false, hasView: true, hasXamlRoot: true,
+            isHostWindowForeground: true, focusedElementIsTextInput: false, hasBlockingModalOrFlyout: false));
+        Assert.False(global::Yuyue.Reader.ReaderPagerHost.ShouldFocusActiveWebView(
+            disposed: false, hasView: true, hasXamlRoot: true,
+            isHostWindowForeground: false, focusedElementIsTextInput: false, hasBlockingModalOrFlyout: false));
+        Assert.False(global::Yuyue.Reader.ReaderPagerHost.ShouldFocusActiveWebView(
+            disposed: false, hasView: true, hasXamlRoot: true,
+            isHostWindowForeground: true, focusedElementIsTextInput: true, hasBlockingModalOrFlyout: false));
+        Assert.False(global::Yuyue.Reader.ReaderPagerHost.ShouldFocusActiveWebView(
+            disposed: false, hasView: true, hasXamlRoot: true,
+            isHostWindowForeground: true, focusedElementIsTextInput: false, hasBlockingModalOrFlyout: true));
+        Assert.False(global::Yuyue.Reader.ReaderPagerHost.ShouldFocusActiveWebView(
+            disposed: true, hasView: true, hasXamlRoot: true,
+            isHostWindowForeground: true, focusedElementIsTextInput: false, hasBlockingModalOrFlyout: false));
+
+        // Navigation history stacks preserve exact LIFO order across fresh-window tab recreation.
+        var src = new Stack<(uint Section, int Sentence)>();
+        src.Push((1u, 10));
+        src.Push((3u, 42));
+        src.Push((5u, 7));
+        var snapshot = global::Yuyue.UI.Reader.ReaderPaneView.CaptureNavigationStack(src);
+        var restored = new Stack<(uint Section, int Sentence)>();
+        global::Yuyue.UI.Reader.ReaderPaneView.RestoreNavigationStack(restored, snapshot);
+        Assert.Equal((5u, 7), restored.Pop());
+        Assert.Equal((3u, 42), restored.Pop());
+        Assert.Equal((1u, 10), restored.Pop());
+        Assert.Empty(restored);
+    }
 }

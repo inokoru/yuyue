@@ -121,8 +121,15 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern uint RegisterWindowMessageW(string lpString);
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+
     private delegate IntPtr SubclassProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, nuint uIdSubclass, nuint dwRefData);
 
+    private const uint GA_ROOT = 2;
     private const nuint ShellSubclassId = 0x5959_5348;
     private const uint WM_COMMAND = 0x0111;
     private const uint WM_XBUTTONDOWN = 0x020B;
@@ -139,6 +146,31 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
     public ITabContent? ActiveTab => _activeTab;
     public bool IsSettingsOpen => _activeTab?.TabKind == "settings";
     public XamlRoot? WindowXamlRoot => RootGrid.XamlRoot;
+
+    internal static bool CanTearOutTab(bool isPinned, int tabCount, bool containsTab) =>
+        !isPinned && containsTab && tabCount > 1;
+
+    public bool CanTearOutTab(ITabContent? tab) =>
+        tab is not null && CanTearOutTab(tab.IsPinned, _tabs.Count, _tabs.Contains(tab));
+
+    internal static bool IsWindowOrDescendantForeground(IntPtr windowHwnd, IntPtr foregroundHwnd, IntPtr foregroundRootHwnd) =>
+        windowHwnd != IntPtr.Zero
+        && foregroundHwnd != IntPtr.Zero
+        && (foregroundHwnd == windowHwnd || foregroundRootHwnd == windowHwnd);
+
+    public bool IsForegroundWindow()
+    {
+        IntPtr hwnd = _hwnd;
+        if (hwnd == IntPtr.Zero)
+        {
+            try { hwnd = WindowNative.GetWindowHandle(this); } catch { return false; }
+        }
+        if (hwnd == IntPtr.Zero) return false;
+        IntPtr fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero) return false;
+        IntPtr root = fg == hwnd ? hwnd : GetAncestor(fg, GA_ROOT);
+        return IsWindowOrDescendantForeground(hwnd, fg, root);
+    }
 
     public Func<string, ITabContent>? SettingsTabFactory { get; set; }
     public Func<IReadOnlyList<string>, Task>? FilesDroppedHandler { get; set; }
@@ -358,10 +390,26 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
 
     public ITabContent? DetachTabForTransfer(ITabContent content)
     {
-        if (content.IsPinned) return null;
-        if (!_tabs.Contains(content)) return null;
+        if (!CanTearOutTab(content)) return null;
         DetachTabInternal(content, disposeContent: false);
+        if (!IsPrimaryShell && _tabs.Count == 0)
+        {
+            _closingInternally = true;
+            Close();
+        }
         return content;
+    }
+
+    public bool CloseTabForTransfer(ITabContent content)
+    {
+        if (!CanTearOutTab(content)) return false;
+        DetachTabInternal(content, disposeContent: true);
+        if (!IsPrimaryShell && _tabs.Count == 0)
+        {
+            _closingInternally = true;
+            Close();
+        }
+        return true;
     }
 
     private void DetachTabInternal(ITabContent content, bool disposeContent)
@@ -806,7 +854,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         hitHost.RightTapped += (_, e) =>
         {
             var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
-            if (!tab.IsPinned && _tabs.Count > 1)
+            if (CanTearOutTab(tab))
             {
                 var tearItem = new MenuFlyoutItem { Text = L10n.T("移至独立窗口") };
                 tearItem.Click += (_, _) => TabTearOutRequested?.Invoke(this, tab);

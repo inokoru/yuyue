@@ -2063,7 +2063,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
                 ? (book.Progress > 0.001f ? "接着听" : "开始听")
                 : (book.Progress > 0.001f ? "接着读" : "开始读");
             menu.Items.Add(MakeItem(openVerb, "book-open", () => TryOpenBook(book), "Enter"));
-            menu.Items.Add(MakeItem("在独立窗口打开", "detach", () => App.CurrentApp.OpenBookInNewWindow(book.Id)));
+            menu.Items.Add(MakeItem("在独立窗口打开", "detach", () => DispatcherQueue.TryEnqueue(() => App.CurrentApp.OpenBookInNewWindow(book.Id))));
             menu.Items.Add(MakeItem("从头听", "headphones", () => TryOpenBook(book, autoListen: true)));
             menu.Items.Add(new MenuFlyoutSeparator());
         }

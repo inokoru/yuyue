@@ -50,6 +50,14 @@ public interface ITabContent : IDisposable
     bool HandleMouseBackForward(bool isBack);
     void SetFullScreenChrome(bool isFullScreen);
     void SetOwnerWindow(MainWindow owner) { }
+    /// <summary>
+    /// Captures live reading/playback/UI state and returns a factory that creates a fresh tab instance
+    /// bound to the destination <see cref="MainWindow"/>. Recreating tabs on window transfer avoids
+    /// reparenting live WinUI 3 <c>WebView2</c>/<c>Flyout</c> elements across <c>HWND</c>/<c>XamlRoot</c>
+    /// boundaries, which leaves <c>WebView2</c>'s native host HWND bound to the source window and steals
+    /// focus when overlapping windows are clicked.
+    /// </summary>
+    Func<MainWindow, ITabContent>? PrepareWindowTransfer() => null;
     bool ContainsBookId(string bookId) => string.Equals(BookId, bookId, StringComparison.OrdinalIgnoreCase);
     SavedTabEntry? SerializeTabState();
     Task<bool> PrepareCloseAsync();
