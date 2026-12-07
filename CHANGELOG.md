@@ -4,6 +4,14 @@
 
 Each version has a section, newest first. The app's changelog page and update notices come from here.
 
+## 0.2.5 · 2026-12-07
+
+### zh
+- 修复部分 EPUB 书籍（目录锚点指向章节根元素且单章较长）在导入时报错失败的问题，并保留这类章节的目录标题归属。
+
+### en
+- Fixed an EPUB import crash on long chapters whose table-of-contents anchor points to the chapter body element, preserving chapter titles cleanly.
+
 ## 0.2.4 · 2026-12-07
 
 ### zh
