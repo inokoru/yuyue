@@ -763,3 +763,219 @@ fn counterexample_companion_cjk_search_returns_canonical_span_and_forward_skips_
     let _ = Position { section: 0, sentence: 0 };
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn counterexample_sections_corrupt_crc_self_heals_and_zero_byte_pack_is_clearable() {
+    let dir = temp_dir("ce-sections-crc-zero");
+    let core = YuyueCore::open(dir.to_string_lossy().into(), "T".into(), "macos".into()).unwrap();
+    let txt = dir.join("novel.txt");
+    std::fs::write(&txt, "第一章 起点\n\n第一句测试正文内容。第二句测试正文内容。\n").unwrap();
+    let book = core.import_book(txt.to_string_lossy().into()).unwrap();
+    let book_dir = dir.join("books").join(&book.id);
+    let pack = book_dir.join("sections.pak");
+    let orig_sentences = core.sentences(book.id.clone(), 0).unwrap();
+    assert!(!orig_sentences.is_empty());
+
+    // Flip the last byte inside sections.pak payload (header stays valid, CRC must fail -> self-heal!).
+    let mut raw = std::fs::read(&pack).unwrap();
+    *raw.last_mut().unwrap() ^= 0xFF;
+    std::fs::write(&pack, &raw).unwrap();
+    assert_eq!(core.sentences(book.id.clone(), 0).unwrap(), orig_sentences);
+
+    // Truncate sections.pak to 0 bytes -> must STILL be reported and clearable (never stuck forever).
+    std::fs::write(&pack, b"").unwrap();
+    let stats = core.section_cache_stats().unwrap();
+    assert_eq!(stats.cached_books, 1);
+    assert_eq!(stats.clearable_books, 1);
+    let cleaned = core.prune_section_cache(0, 0).unwrap();
+    assert_eq!(cleaned.cleared_books, 1);
+    assert!(!pack.exists());
+
+    // Self-heals transparently on next read after eviction.
+    assert_eq!(core.sentences(book.id.clone(), 0).unwrap(), orig_sentences);
+    assert!(pack.is_file());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn counterexample_materialize_cache_path_no_deadlock_on_format_version_bump() {
+    let dir = temp_dir("ce-mat-path-deadlock");
+    let core = YuyueCore::open(dir.to_string_lossy().into(), "T".into(), "android".into()).unwrap();
+    let staged = dir.join("ext.txt");
+    std::fs::write(&staged, "第一章 外链\n\n外链正文内容。\n").unwrap();
+    let book = core
+        .link_external_book(
+            staged.to_string_lossy().into(),
+            "content://provider/doc/42".into(),
+            Some("folder/ext.txt".into()),
+            None,
+        )
+        .unwrap();
+    let _ = std::fs::remove_file(&staged);
+    drop(core);
+
+    // Simulate FORMAT_VERSION bump in book.json while materialized cache is empty.
+    let book_json = dir.join("books").join(&book.id).join("book.json");
+    let mut manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&book_json).unwrap()).unwrap();
+    manifest["version"] = serde_json::json!(1);
+    std::fs::write(&book_json, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+
+    let core2 = YuyueCore::open(dir.to_string_lossy().into(), "T".into(), "android".into()).unwrap();
+    // Previously deadlocked by calling `self.manifest(&id)` -> `book::reimport()` -> missing source!
+    let cache_path = core2.materialize_cache_path(book.id.clone()).unwrap();
+    assert!(cache_path.ends_with(&format!("{}.txt", book.id)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn counterexample_textversion_preserved_across_snapshot_and_protected_from_eviction() {
+    let dir_a = temp_dir("ce-tv-snap-a");
+    let dir_b = temp_dir("ce-tv-snap-b");
+    let core_a = YuyueCore::open(dir_a.to_string_lossy().into(), "A".into(), "macos".into()).unwrap();
+
+    // Create a minimal audiobook recording + text version so `textversion/<id>` is registered.
+    let audio_file = dir_a.join("ch1.mp3");
+    std::fs::write(&audio_file, b"ID3\x03\x00\x00\x00\x00\x00\x00fake-audio-bytes").unwrap();
+    let rec = core_a
+        .import_audiobook(yuyue_core::AudioImport {
+            files: vec![yuyue_core::AudioFile {
+                path: audio_file.to_string_lossy().into(),
+                seconds: 10.0,
+            }],
+            title: "有声样本".into(),
+            authors: vec![],
+            marks: vec![],
+            cover: None,
+        })
+        .unwrap();
+    let tv = core_a
+        .audiobook_make_text_version(
+            rec.id.clone(),
+            vec![
+                yuyue_core::audiobook::anchor::HeardWord { text: "今天".into(), t0: 0.0, t1: 0.5 },
+                yuyue_core::audiobook::anchor::HeardWord { text: "天气".into(), t0: 0.5, t1: 1.0 },
+                yuyue_core::audiobook::anchor::HeardWord { text: "真好".into(), t0: 1.0, t1: 1.5 },
+            ],
+            "有声样本".into(),
+        )
+        .unwrap();
+    assert!(core_a.audiobook_is_text_version(tv.id.clone()));
+
+    let snap = dir_a.join("backup.yuyue");
+    core_a
+        .make_snapshot(
+            snap.to_string_lossy().into(),
+            SnapshotParts { progress: true, notes: true, words: true, settings: true, files: true },
+        )
+        .unwrap();
+
+    let core_b = YuyueCore::open(dir_b.to_string_lossy().into(), "B".into(), "macos".into()).unwrap();
+    core_b.restore_snapshot(snap.to_string_lossy().into(), true).unwrap();
+
+    // Restored device MUST still recognize `tv` as a 文字版 and protect its `sections.pak` from eviction!
+    assert!(core_b.audiobook_is_text_version(tv.id.clone()));
+    let cleaned = core_b.prune_section_cache(0, 0).unwrap();
+    assert_eq!(cleaned.cleared_books, 0);
+    assert!(dir_b.join("books").join(&tv.id).join("sections.pak").is_file());
+
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+}
+
+#[test]
+fn counterexample_word_counts_never_wakes_evicted_books() {
+    let dir = temp_dir("ce-word-counts-cold");
+    let core = YuyueCore::open(dir.to_string_lossy().into(), "T".into(), "macos".into()).unwrap();
+    let p = dir.join("en.txt");
+    std::fs::write(&p, "Chapter 1\n\nFortune favors the brave and bold.\n").unwrap();
+    let book = core.import_book(p.to_string_lossy().into()).unwrap();
+    let pack = dir.join("books").join(&book.id).join("sections.pak");
+    assert!(pack.is_file());
+
+    let cleaned = core.prune_section_cache(0, 0).unwrap();
+    assert_eq!(cleaned.cleared_books, 1);
+    assert!(!pack.exists());
+
+    // Calling library-wide word_counts must NOT wake up or rebuild evicted cold books!
+    let _ = core.word_counts(vec!["fortune".into()]).unwrap();
+    assert!(!pack.exists(), "word_counts must not rebuild evicted section caches");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn counterexample_toctou_bom_uppercase_and_managed_no_downgrade() {
+    let dir = temp_dir("ce-book-invariants");
+    let core = YuyueCore::open(dir.to_string_lossy().into(), "T".into(), "macos".into()).unwrap();
+    let src = dir.join("linked.txt");
+    std::fs::write(&src, "第一章 开端\n\n第一句。第二句。\n").unwrap();
+    let linked = core.link_book(src.to_string_lossy().into()).unwrap();
+    let linked_dir = dir.join("books").join(&linked.id);
+
+    // 1. Uppercase hex ID must be rejected for case-sensitivity consistency.
+    assert!(core.book(linked.id.to_uppercase()).is_err());
+
+    // 2. Leading UTF-8 BOM in `.local-source` (e.g. from C# Encoding.UTF8) must still parse.
+    let ls_path = linked_dir.join(".local-source");
+    let orig_ls = std::fs::read(&ls_path).unwrap();
+    let mut with_bom = vec![0xEF, 0xBB, 0xBF];
+    with_bom.extend_from_slice(&orig_ls);
+    std::fs::write(&ls_path, &with_bom).unwrap();
+    assert!(core.is_linked_book(linked.id.clone()));
+    assert!(core.source_file(linked.id.clone()).is_ok());
+
+    // 3. TOCTOU external file edit after eviction: coordinate drift must refuse rebuild instead of corrupting offsets.
+    std::fs::remove_file(linked_dir.join("sections.pak")).unwrap();
+    std::fs::write(&src, "第一章 改写\n\n完全不同的第一句。第二句。第三句。第四句。第五句。\n\n第二章 新增\n\n更多内容。\n").unwrap();
+    assert!(core.sentences(linked.id.clone(), 0).is_err(), "diverged chapter/sentence coords must be refused");
+    assert!(!linked_dir.join("sections.pak").exists());
+
+    // 4. Managed book at older FORMAT_VERSION must NEVER downgrade to linked when `link_book` is called.
+    let managed_src = dir.join("managed.txt");
+    std::fs::write(&managed_src, "第一章 托管\n\n这是托管书正文。\n").unwrap();
+    let managed = core.import_book(managed_src.to_string_lossy().into()).unwrap();
+    let managed_dir = dir.join("books").join(&managed.id);
+    let mj_path = managed_dir.join("book.json");
+    let mut mj: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&mj_path).unwrap()).unwrap();
+    mj["version"] = serde_json::json!(1);
+    std::fs::write(&mj_path, serde_json::to_string_pretty(&mj).unwrap()).unwrap();
+
+    let _ = core.link_book(managed_src.to_string_lossy().into()).unwrap();
+    assert!(managed_dir.join("original.txt").is_file(), "managed original.txt must not be deleted");
+    assert!(!managed_dir.join(".local-source").exists(), "managed book must not downgrade to linked");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 16, .. ProptestConfig::default() })]
+
+    #[test]
+    fn prop_prune_section_cache_strictly_idempotent_for_arbitrary_budgets(
+        max_books in 0u32..5,
+        max_bytes in 0u64..8000,
+    ) {
+        let dir = temp_dir("prop-prune-idem");
+        let core = YuyueCore::open(dir.to_string_lossy().into(), "T".into(), "macos".into()).unwrap();
+        // Mix of managed books + externally modified linked book (non-evictable after hash check).
+        for i in 0..3 {
+            let p = dir.join(format!("m{i}.txt"));
+            std::fs::write(&p, format!("第一章 书{i}\n\n{}", "正文段落测试内容。".repeat(30 + i * 20))).unwrap();
+            let _ = core.import_book(p.to_string_lossy().into()).unwrap();
+        }
+        let ext = dir.join("mod.txt");
+        std::fs::write(&ext, format!("第一章 外链\n\n{}", "外链测试正文。".repeat(40))).unwrap();
+        let mod_book = core.link_book(ext.to_string_lossy().into()).unwrap();
+        // Modify externally so BLAKE3 verify refuses eviction (late non-evictable).
+        std::fs::write(&ext, "已被外部修改的新内容").unwrap();
+
+        let _first = core.prune_section_cache(max_books, max_bytes).unwrap();
+        // Modified linked book MUST NEVER be evicted.
+        prop_assert!(dir.join("books").join(&mod_book.id).join("sections.pak").is_file());
+
+        // Second call with the same budget MUST be a strict no-op (idempotent!).
+        let second = core.prune_section_cache(max_books, max_bytes).unwrap();
+        prop_assert_eq!(second.cleared_books, 0);
+        prop_assert_eq!(second.freed_bytes, 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

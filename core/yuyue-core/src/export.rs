@@ -31,7 +31,8 @@ impl YuyueCore {
         let rules = self.rules_for(&book_id, false)?;
         let marks = if notes { self.marks(book_id.clone())? } else { Vec::new() };
         let tmp = format!("{path}.part");
-        let result = write_epub(&m, &dir, &|n| Ok(rules.apply_html(&book::section_html(&dir, n)?)), &marks, Path::new(&tmp));
+        let mut reader = book::SectionReader::open(&dir)?;
+        let result = write_epub(&m, &dir, &mut |n| Ok(rules.apply_html(&reader.html(n)?)), &marks, Path::new(&tmp));
         match result {
             Ok(()) => Ok(fs::rename(&tmp, &path)?),
             Err(e) => {
@@ -42,7 +43,7 @@ impl YuyueCore {
     }
 }
 
-fn write_epub(m: &Manifest, dir: &Path, section: &dyn Fn(u32) -> Result<String>, marks: &[Mark], out: &Path) -> Result<()> {
+fn write_epub(m: &Manifest, dir: &Path, section: &mut dyn FnMut(u32) -> Result<String>, marks: &[Mark], out: &Path) -> Result<()> {
     let mut zip = ZipWriter::new(File::create(out)?);
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);

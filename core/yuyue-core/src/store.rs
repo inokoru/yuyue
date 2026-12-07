@@ -227,6 +227,17 @@ impl Store {
     pub fn device(&self) -> &str {
         &self.device
     }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        // Flush and truncate WAL on clean shutdown so portable moves and library migrations copy a
+        // self-contained `library.db` without dangling WAL frames.
+        let _ = self.conn.pragma_update(None, "wal_checkpoint", "TRUNCATE");
+    }
+}
+
+impl Store {
 
     pub(crate) fn conn(&self) -> &Connection {
         &self.conn

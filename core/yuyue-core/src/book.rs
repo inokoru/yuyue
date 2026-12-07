@@ -5,8 +5,7 @@
 //!   book.json        the manifest: title, sections, table of contents
 //!   original.epub    the imported file, kept to re-import when the importer improves
 //!   cover.jpg
-//!   s/<n>.html       section n, normalized (docs/dev/reader-contract.md §3)
-//!   s/<n>.json       its sentences, for speech
+//!   sections.pak     per-section compressed HTML + sentence arrays (legacy `s/` still readable)
 //!   layout.json      a TXT's encoding and chapter rule, if the reader chose them
 //!   r/…              images, stylesheets and fonts, at their paths in the EPUB
 //! ```
@@ -15,10 +14,11 @@
 //! A book is built in a temporary folder and renamed into place, so a failed or interrupted
 //! import never leaves half a book behind.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -36,7 +36,21 @@ pub const FORMAT_VERSION: u32 = 4;
 /// Fixed domain prefix separating Markdown book IDs from legacy TXT IDs of identical bytes.
 pub const MARKDOWN_ID_PREFIX: &[u8] = b"yuyue:markdown:v1\0";
 
-static SWAP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static SWAP_LOCK: Mutex<()> = Mutex::new(());
+static MATERIALIZE_PRUNE_LOCK: Mutex<()> = Mutex::new(());
+static MATERIALIZE_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+
+fn materialize_lock(key: &Path) -> Arc<Mutex<()>> {
+    let table = MATERIALIZE_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = table.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.len() > 128 {
+        guard.retain(|_, v| Arc::strong_count(v) > 1);
+    }
+    guard
+        .entry(key.to_path_buf())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -233,6 +247,374 @@ pub fn import(books_dir: &Path, source: &Path) -> Result<Manifest> {
 }
 
 pub(crate) fn import_with_dir(books_dir: &Path, source: &Path, resource_dir: Option<&Path>) -> Result<ImportedBook> {
+    ingest_from_disk(books_dir, source, resource_dir, IngestMode::Copy)
+}
+
+pub(crate) const LOCAL_SOURCE: &str = ".local-source";
+
+const MAX_MATERIALIZED_FILES: usize = 20;
+const MAX_MATERIALIZED_BYTES: u64 = 512 * 1024 * 1024;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(untagged)]
+pub(crate) enum LocalSource {
+    /// Legacy `.local-source` written as a bare JSON path string.
+    LegacyPath(PathBuf),
+    /// Structured source descriptors (`file`, `zip_entry`, `external`).
+    Structured(StructuredSource),
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum StructuredSource {
+    File {
+        path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relative: Option<String>,
+    },
+    ZipEntry {
+        archive: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relative_archive: Option<String>,
+        entry: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry_index: Option<usize>,
+    },
+    External {
+        uri: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry: Option<String>,
+    },
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+struct MaterializedMeta {
+    archive: String,
+    archive_size: u64,
+    archive_mtime_ns: u128,
+    entry: String,
+}
+
+struct TempDirGuard(PathBuf);
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn library_data_dir(books_dir: &Path) -> &Path {
+    if books_dir.file_name().is_some_and(|n| n == "books") {
+        books_dir.parent().unwrap_or(books_dir)
+    } else {
+        books_dir
+    }
+}
+
+pub(crate) fn materialized_dir(books_dir: &Path) -> PathBuf {
+    if books_dir.file_name().is_some_and(|n| n == "books")
+        && let Some(data_dir) = books_dir.parent()
+    {
+        return data_dir.join("cache").join("materialized");
+    }
+    books_dir.join(".materialized")
+}
+
+pub(crate) fn materialized_path(books_dir: &Path, id: &str, format: Format) -> PathBuf {
+    materialized_dir(books_dir).join(format!("{id}.{}", format.extension()))
+}
+
+pub(crate) fn evict_materialized(books_dir: &Path, id: &str) {
+    let dir = materialized_dir(books_dir);
+    let prefix = format!("{id}.");
+    let Ok(entries) = fs::read_dir(&dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name.to_str().is_some_and(|n| n.starts_with(&prefix)) {
+            let path = entry.path();
+            crate::epub::evict_cached_under(&path);
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// Strips Windows verbatim prefixes (`\\?\C:\...` -> `C:\...`, `\\?\UNC\srv\sh` -> `\\srv\sh`)
+/// and resolves `.` and `..` lexically so relative-path arithmetic is immune to `..` / verbatim drift.
+fn normalize_lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let cleaned = if let Some(s) = abs.to_str() {
+        if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+            PathBuf::from(format!(r"\\{unc}"))
+        } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+            PathBuf::from(rest)
+        } else {
+            abs
+        }
+    } else {
+        abs
+    };
+    let mut out = PathBuf::new();
+    for comp in cleaned.components() {
+        match comp {
+            Component::Prefix(p) => out.push(p.as_os_str()),
+            Component::RootDir => out.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                // Never pop past prefix/root.
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                }
+            }
+            Component::Normal(s) => out.push(s),
+        }
+    }
+    out
+}
+
+/// Resolves symlinks on existing directories (e.g. macOS `/var` -> `/private/var`) while falling
+/// back cleanly to lexical normalization when the path does not yet exist.
+fn normalize_for_relative(path: &Path) -> PathBuf {
+    if let Ok(canon) = path.canonicalize() {
+        return normalize_lexical(&canon);
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        && let Ok(canon_parent) = parent.canonicalize()
+    {
+        return normalize_lexical(&canon_parent.join(name));
+    }
+    normalize_lexical(path)
+}
+
+fn components_equal(a: &std::path::Component<'_>, b: &std::path::Component<'_>) -> bool {
+    use std::path::Component;
+    match (a, b) {
+        (Component::Normal(x), Component::Normal(y)) if cfg!(windows) => {
+            x.to_string_lossy().eq_ignore_ascii_case(&y.to_string_lossy())
+        }
+        _ => a == b,
+    }
+}
+
+pub(crate) fn compute_relative_path(base: &Path, target: &Path) -> Option<String> {
+    use std::path::Component;
+    let base = normalize_for_relative(base);
+    let target = normalize_for_relative(target);
+    let base_parts: Vec<_> = base.components().collect();
+    let target_parts: Vec<_> = target.components().collect();
+
+    let mut b_idx = 0usize;
+    let mut t_idx = 0usize;
+
+    match (base_parts.first(), target_parts.first()) {
+        (Some(Component::Prefix(bp)), Some(Component::Prefix(tp))) => {
+            let bs = bp.as_os_str().to_string_lossy();
+            let ts = tp.as_os_str().to_string_lossy();
+            if !bs.eq_ignore_ascii_case(&ts) {
+                return None;
+            }
+            b_idx = 1;
+            t_idx = 1;
+        }
+        (Some(Component::Prefix(_)), _) | (_, Some(Component::Prefix(_))) => return None,
+        _ => {}
+    }
+
+    if base_parts.get(b_idx) != target_parts.get(t_idx) {
+        return None;
+    }
+    if matches!(base_parts.get(b_idx), Some(Component::RootDir)) {
+        b_idx += 1;
+        t_idx += 1;
+    }
+
+    while b_idx < base_parts.len()
+        && t_idx < target_parts.len()
+        && components_equal(&base_parts[b_idx], &target_parts[t_idx])
+    {
+        b_idx += 1;
+        t_idx += 1;
+    }
+
+    let mut rel = Vec::new();
+    for part in &base_parts[b_idx..] {
+        if matches!(part, Component::Normal(_)) {
+            rel.push("..".to_string());
+        }
+    }
+    for part in &target_parts[t_idx..] {
+        match part {
+            Component::Normal(s) => rel.push(s.to_str()?.to_string()),
+            Component::CurDir => {}
+            Component::ParentDir | Component::Prefix(_) | Component::RootDir => return None,
+        }
+    }
+    if rel.is_empty() {
+        return None;
+    }
+    Some(rel.join("/"))
+}
+
+pub(crate) fn resolve_relative_path(base: &Path, rel: &str) -> Option<PathBuf> {
+    resolve_relative_from(normalize_lexical(base), rel)
+}
+
+fn resolve_relative_from(mut out: PathBuf, rel: &str) -> Option<PathBuf> {
+    use std::path::Component;
+    if rel.is_empty() || rel.contains('\0') {
+        return None;
+    }
+    for seg in rel.split(['/', '\\']) {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                if !matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    return None;
+                }
+                out.pop();
+            }
+            other => {
+                // Reject drive prefixes or colon-injected segments (`C:`, ADS) inside relative paths.
+                if other.contains(':') {
+                    return None;
+                }
+                out.push(other);
+            }
+        }
+    }
+    out.is_absolute().then_some(out)
+}
+
+fn resolve_disk_path(books_dir: &Path, path: &Path, relative: Option<&str>) -> Option<PathBuf> {
+    // Prefer the relative sibling copy first so duplicating a portable library onto a USB drive
+    // while the original copy still exists on C:\ reads from the portable drive's own files.
+    if let Some(rel) = relative {
+        let base = library_data_dir(books_dir);
+        if let Some(candidate) = resolve_relative_path(base, rel)
+            && candidate.is_file()
+        {
+            return Some(candidate);
+        }
+        if let Some(candidate) = resolve_relative_from(normalize_for_relative(base), rel)
+            && candidate.is_file()
+        {
+            return Some(candidate);
+        }
+    }
+    if path.is_absolute() && path.is_file() {
+        return Some(path.to_path_buf());
+    }
+    None
+}
+
+pub(crate) fn is_linked(dir: &Path) -> bool {
+    dir.join(LOCAL_SOURCE).is_file()
+}
+
+pub(crate) fn read_local_source(dir: &Path) -> Option<LocalSource> {
+    let raw = fs::read(dir.join(LOCAL_SOURCE)).ok()?;
+    // Tolerate a leading UTF-8 BOM if an external tool rewrote `.local-source`.
+    let bytes = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&raw);
+    serde_json::from_slice::<LocalSource>(bytes).ok()
+}
+
+pub(crate) fn external_source(dir: &Path) -> Option<(String, Option<String>)> {
+    match read_local_source(dir)? {
+        LocalSource::Structured(StructuredSource::External { uri, entry }) => Some((uri, entry)),
+        _ => None,
+    }
+}
+
+fn file_source_record(books_dir: &Path, source: &Path) -> LocalSource {
+    let relative = compute_relative_path(library_data_dir(books_dir), source);
+    LocalSource::Structured(StructuredSource::File {
+        path: source.to_path_buf(),
+        relative,
+    })
+}
+
+fn zip_source_record(books_dir: &Path, archive: &Path, entry: String, entry_index: Option<usize>) -> LocalSource {
+    let relative_archive = compute_relative_path(library_data_dir(books_dir), archive);
+    LocalSource::Structured(StructuredSource::ZipEntry {
+        archive: archive.to_path_buf(),
+        relative_archive,
+        entry,
+        entry_index,
+    })
+}
+
+enum IngestMode {
+    Copy,
+    Link(LocalSource),
+}
+
+enum BuildInput<'a> {
+    Path(&'a Path),
+    Bytes(&'a [u8]),
+}
+
+impl BuildInput<'_> {
+    fn as_bytes(&self) -> Result<std::borrow::Cow<'_, [u8]>> {
+        match self {
+            BuildInput::Path(p) => Ok(std::borrow::Cow::Owned(fs::read(p)?)),
+            BuildInput::Bytes(b) => Ok(std::borrow::Cow::Borrowed(b)),
+        }
+    }
+}
+
+fn check_outside_library(books_dir: &Path, source: &Path) -> Result<PathBuf> {
+    let abs = std::path::absolute(source)?;
+    if abs.canonicalize()?.starts_with(books_dir.canonicalize()?) {
+        return Err(CoreError::bad_book("the source is already inside the library"));
+    }
+    Ok(abs)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_format(
+    tmp: &Path,
+    id: &str,
+    format: Format,
+    input: BuildInput<'_>,
+    title: &str,
+    txt_opts: &TxtOptions,
+    md_path: Option<&Path>,
+    resource_dir: Option<&Path>,
+    prev_dir: Option<&Path>,
+    sections_only: bool,
+) -> Result<Manifest> {
+    match format {
+        Format::Pdf => build_pdf(tmp, id, title),
+        Format::Epub => match input {
+            BuildInput::Path(p) => build_epub(tmp, id, p, title, Format::Epub, sections_only),
+            BuildInput::Bytes(b) => {
+                let staged = tmp.join("staged.epub");
+                fs::write(&staged, b)?;
+                let built = build_epub(tmp, id, &staged, title, Format::Epub, sections_only);
+                let _ = fs::remove_file(&staged);
+                built
+            }
+        },
+        Format::Mobi => build_mobi(tmp, id, &input.as_bytes()?, title, sections_only),
+        Format::Txt => build_txt(tmp, id, &input.as_bytes()?, title, txt_opts, sections_only),
+        Format::Markdown => crate::markdown::build(
+            tmp,
+            id,
+            &input.as_bytes()?,
+            title,
+            md_path,
+            resource_dir,
+            prev_dir,
+        ),
+        Format::Audio | Format::Podcast => Err(CoreError::bad_book("not a book file")),
+    }
+}
+
+fn ingest_from_disk(
+    books_dir: &Path,
+    source: &Path,
+    resource_dir: Option<&Path>,
+    mode: IngestMode,
+) -> Result<ImportedBook> {
     let mut file = std::io::BufReader::new(fs::File::open(source)?);
     let mut header = Vec::new();
     (&mut file).take(8192).read_to_end(&mut header)?;
@@ -243,48 +625,91 @@ pub(crate) fn import_with_dir(books_dir: &Path, source: &Path, resource_dir: Opt
     file.rewind()?;
     let (id, legacy_txt_id) = hash_file_ids(format, &mut file)?;
     drop(file);
-    let dir = books_dir.join(&id);
-    let existing = load(&dir).ok().filter(|m| m.version == FORMAT_VERSION);
-    if let Some(existing_manifest) = &existing {
+    let title = source.file_stem().and_then(|s| s.to_str()).unwrap_or("").trim().to_string();
+    ingest_resolved(books_dir, &id, legacy_txt_id, format, BuildInput::Path(source), Some(source), &title, resource_dir, mode)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ingest_resolved(
+    books_dir: &Path,
+    id: &str,
+    legacy_txt_id: Option<String>,
+    format: Format,
+    input: BuildInput<'_>,
+    source_disk_path: Option<&Path>,
+    title: &str,
+    resource_dir: Option<&Path>,
+    mode: IngestMode,
+) -> Result<ImportedBook> {
+    let dir = books_dir.join(id);
+    let existing_any = load(&dir).ok();
+    let existing = existing_any.as_ref().filter(|m| m.version == FORMAT_VERSION);
+    let already_managed = dir.join(format!("original.{}", format.extension())).is_file();
+
+    if let Some(existing_manifest) = existing {
         let should_enrich = format == Format::Markdown
             && resource_dir.is_some()
-            && crate::markdown::can_enrich_resources(&dir, source, resource_dir);
+            && source_disk_path.is_some_and(|p| crate::markdown::can_enrich_resources(&dir, p, resource_dir));
         if !should_enrich {
+            if let IngestMode::Link(record) = &mode
+                && !already_managed
+                && dir.join(LOCAL_SOURCE).is_file()
+            {
+                write_local_source(&dir, record)?;
+            }
             return Ok(ImportedBook {
                 manifest: existing_manifest.clone(),
                 legacy_txt_id,
             });
         }
     }
-    let fallback_title = source.file_stem().and_then(|s| s.to_str()).unwrap_or("").trim().to_string();
-    let existing_cover = existing
+
+    // Never silently downgrade an existing managed book (`original.*`) to linked across a FORMAT_VERSION bump.
+    let effective_mode = if already_managed && matches!(mode, IngestMode::Link(_)) {
+        IngestMode::Copy
+    } else {
+        mode
+    };
+    let existing_cover = existing_any
         .as_ref()
         .and_then(|m| m.cover.as_deref().filter(|c| c.starts_with("cover-own-")).map(str::to_string));
-    let manifest = build_into(books_dir, &id, |tmp| {
-        let original = tmp.join(format!("original.{}", format.extension()));
-        fs::copy(source, &original)?;
-        let built = match format {
-            Format::Epub => build_epub(tmp, &id, &original, &fallback_title, Format::Epub),
-            Format::Mobi => build_mobi(tmp, &id, &fs::read(&original)?, &fallback_title),
-            Format::Txt => build_txt(tmp, &id, &fs::read(&original)?, &fallback_title, &TxtOptions::default()),
-            Format::Markdown => crate::markdown::build(
-                tmp,
-                &id,
-                &fs::read(&original)?,
-                &fallback_title,
-                Some(source),
-                resource_dir,
-                existing.as_ref().map(|_| dir.as_path()),
-            ),
-            Format::Pdf => build_pdf(tmp, &id, &fallback_title),
-            Format::Audio | Format::Podcast => Err(CoreError::bad_book("not a book file")),
+
+    let manifest = build_into(books_dir, id, |tmp| {
+        let copied_path;
+        let build_input = match &effective_mode {
+            IngestMode::Copy => {
+                copied_path = tmp.join(format!("original.{}", format.extension()));
+                match input {
+                    BuildInput::Path(p) => {
+                        fs::copy(p, &copied_path)?;
+                    }
+                    BuildInput::Bytes(b) => {
+                        fs::write(&copied_path, b)?;
+                    }
+                }
+                BuildInput::Path(&copied_path)
+            }
+            IngestMode::Link(record) => {
+                write_local_source(tmp, record)?;
+                input
+            }
         };
+        let built = build_format(
+            tmp,
+            id,
+            format,
+            build_input,
+            title,
+            &TxtOptions::default(),
+            source_disk_path,
+            resource_dir,
+            existing.map(|_| dir.as_path()),
+            false,
+        );
         preserve_own_cover(built, &dir, tmp, existing_cover.as_deref())
     })?;
     Ok(ImportedBook { manifest, legacy_txt_id })
 }
-
-pub(crate) const LOCAL_SOURCE: &str = ".local-source";
 
 /// Builds the reader cache while leaving the source file in its original location.
 #[cfg(test)]
@@ -294,61 +719,118 @@ pub(crate) fn link(books_dir: &Path, source: &Path) -> Result<Manifest> {
 
 /// Builds the reader cache while leaving the source file in its original location.
 pub(crate) fn link_with_dir(books_dir: &Path, source: &Path, resource_dir: Option<&Path>) -> Result<ImportedBook> {
-    let source = std::path::absolute(source)?;
-    if source.canonicalize()?.starts_with(books_dir.canonicalize()?) {
-        return Err(CoreError::bad_book("the source is already inside the library"));
-    }
-    let mut file = std::io::BufReader::new(fs::File::open(&source)?);
-    let mut header = Vec::new();
-    (&mut file).take(8192).read_to_end(&mut header)?;
-    if header.is_empty() {
+    let source = check_outside_library(books_dir, source)?;
+    let record = file_source_record(books_dir, &source);
+    ingest_from_disk(books_dir, &source, resource_dir, IngestMode::Link(record))
+}
+
+/// Links a single book entry inside a local `.zip` archive without keeping an extracted `original.*` copy.
+/// Reads directly from the cached `ZipArchive` in memory — zero temporary disk staging for TXT/MD/MOBI/PDF.
+pub(crate) fn link_zip_entry(
+    books_dir: &Path,
+    archive: &Path,
+    entry_name: &str,
+    entry_index: Option<usize>,
+) -> Result<ImportedBook> {
+    let archive = check_outside_library(books_dir, archive)?;
+    let (leaf, bytes) = crate::book_archive::read_entry_with_name(&archive, entry_name, entry_index)?;
+    if bytes.is_empty() {
         return Err(CoreError::bad_book("empty"));
     }
-    let format = detect_source(&source, &header)?;
-    file.rewind()?;
-    let (id, legacy_txt_id) = hash_file_ids(format, &mut file)?;
-    drop(file);
-    let dir = books_dir.join(&id);
-    let existing = load(&dir).ok().filter(|m| m.version == FORMAT_VERSION);
-    if let Some(existing_manifest) = &existing {
-        let should_enrich = format == Format::Markdown
-            && resource_dir.is_some()
-            && crate::markdown::can_enrich_resources(&dir, &source, resource_dir);
-        if !should_enrich {
-            if dir.join(LOCAL_SOURCE).is_file() {
-                write_source(&dir, &source)?;
-            }
-            return Ok(ImportedBook {
-                manifest: existing_manifest.clone(),
-                legacy_txt_id,
-            });
-        }
+    let leaf_path = Path::new(&leaf);
+    let format = detect_source(leaf_path, &bytes[..bytes.len().min(8192)])?;
+    let mut cursor = std::io::Cursor::new(&bytes);
+    let (id, legacy_txt_id) = hash_file_ids(format, &mut cursor)?;
+    let title = leaf_path.file_stem().and_then(|s| s.to_str()).unwrap_or("").trim();
+    let record = zip_source_record(books_dir, &archive, entry_name.to_string(), entry_index);
+    ingest_resolved(
+        books_dir,
+        &id,
+        legacy_txt_id,
+        format,
+        BuildInput::Bytes(&bytes),
+        None,
+        title,
+        None,
+        IngestMode::Link(record),
+    )
+}
+
+/// Builds the reader cache from a temporary staged file while recording an external URI (e.g., Android SAF)
+/// in `.local-source`, keeping no `original.*` copy inside the library.
+pub(crate) fn link_external_book(
+    books_dir: &Path,
+    staged_source: &Path,
+    external_uri: &str,
+    external_entry: Option<&str>,
+    resource_dir: Option<&Path>,
+) -> Result<ImportedBook> {
+    if external_uri.trim().is_empty() {
+        return Err(CoreError::Invalid {
+            detail: crate::i18n::tr("外部文件地址无效", "Invalid external source URI."),
+        });
     }
-    let title = source.file_stem().and_then(|s| s.to_str()).unwrap_or("").trim();
-    let existing_cover = existing
+    let record = LocalSource::Structured(StructuredSource::External {
+        uri: external_uri.to_string(),
+        entry: external_entry.map(str::to_string),
+    });
+    ingest_from_disk(books_dir, staged_source, resource_dir, IngestMode::Link(record))
+}
+
+/// Registers an external PDF (e.g., Android SAF) using its streamed BLAKE3 book ID with zero file copy.
+pub(crate) fn link_external_pdf(
+    books_dir: &Path,
+    book_id: &str,
+    title: &str,
+    external_uri: &str,
+    external_entry: Option<&str>,
+) -> Result<ImportedBook> {
+    if book_id.len() != 32 || !book_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(CoreError::Invalid {
+            detail: crate::i18n::tr("书籍标识格式无效", "Invalid book ID."),
+        });
+    }
+    if external_uri.trim().is_empty() {
+        return Err(CoreError::Invalid {
+            detail: crate::i18n::tr("外部文件地址无效", "Invalid external source URI."),
+        });
+    }
+    let id = book_id.to_ascii_lowercase();
+    let dir = books_dir.join(&id);
+    let record = LocalSource::Structured(StructuredSource::External {
+        uri: external_uri.to_string(),
+        entry: external_entry.map(str::to_string),
+    });
+    let existing_any = load(&dir).ok();
+    if let Some(existing_manifest) = existing_any.as_ref().filter(|m| m.version == FORMAT_VERSION) {
+        if existing_manifest.format != Format::Pdf {
+            return Err(CoreError::bad_book("not a pdf"));
+        }
+        if !dir.join("original.pdf").is_file() && dir.join(LOCAL_SOURCE).is_file() {
+            write_local_source(&dir, &record)?;
+        }
+        return Ok(ImportedBook {
+            manifest: existing_manifest.clone(),
+            legacy_txt_id: None,
+        });
+    }
+    if dir.join("original.pdf").is_file() {
+        // Existing managed PDF from an older FORMAT_VERSION: reimport as managed rather than downgrading.
+        let manifest = reimport(books_dir, &id, None)?;
+        return Ok(ImportedBook { manifest, legacy_txt_id: None });
+    }
+    let existing_cover = existing_any
         .as_ref()
         .and_then(|m| m.cover.as_deref().filter(|c| c.starts_with("cover-own-")).map(str::to_string));
     let manifest = build_into(books_dir, &id, |tmp| {
-        write_source(tmp, &source)?;
-        let built = match format {
-            Format::Pdf => build_pdf(tmp, &id, title),
-            Format::Epub => build_epub(tmp, &id, &source, title, Format::Epub),
-            Format::Mobi => build_mobi(tmp, &id, &fs::read(&source)?, title),
-            Format::Txt => build_txt(tmp, &id, &fs::read(&source)?, title, &TxtOptions::default()),
-            Format::Markdown => crate::markdown::build(
-                tmp,
-                &id,
-                &fs::read(&source)?,
-                title,
-                Some(&source),
-                resource_dir,
-                existing.as_ref().map(|_| dir.as_path()),
-            ),
-            Format::Audio | Format::Podcast => Err(CoreError::bad_book("not a book file")),
-        };
+        write_local_source(tmp, &record)?;
+        let built = build_pdf(tmp, &id, title.trim());
         preserve_own_cover(built, &dir, tmp, existing_cover.as_deref())
     })?;
-    Ok(ImportedBook { manifest, legacy_txt_id })
+    Ok(ImportedBook {
+        manifest,
+        legacy_txt_id: None,
+    })
 }
 
 fn preserve_own_cover(built: Result<Manifest>, old_dir: &Path, tmp: &Path, own: Option<&str>) -> Result<Manifest> {
@@ -363,8 +845,8 @@ fn preserve_own_cover(built: Result<Manifest>, old_dir: &Path, tmp: &Path, own: 
     }
 }
 
-fn write_source(dir: &Path, source: &Path) -> Result<()> {
-    let temporary = dir.join(format!("{LOCAL_SOURCE}-{:016x}", getrandom::u64().unwrap_or_else(|_| std::process::id() as u64)));
+fn write_local_source(dir: &Path, source: &LocalSource) -> Result<()> {
+    let temporary = dir.join(format!("{LOCAL_SOURCE}-{:016x}", crate::sections::unique_nonce()));
     fs::write(&temporary, serde_json::to_vec(source)?)?;
     if let Err(e) = fs::rename(&temporary, dir.join(LOCAL_SOURCE)) {
         let _ = fs::remove_file(&temporary);
@@ -373,19 +855,207 @@ fn write_source(dir: &Path, source: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn original_path(dir: &Path, format: Format) -> Result<PathBuf> {
-    let managed = dir.join(format!("original.{}", format.extension()));
-    if managed.is_file() {
-        return Ok(managed);
-    }
-    let linked = fs::read(dir.join(LOCAL_SOURCE))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<PathBuf>(&bytes).ok())
-        .filter(|path| path.is_absolute() && path.is_file());
-    linked.ok_or_else(|| CoreError::not_found(crate::i18n::tr(
+fn not_found_source_error() -> CoreError {
+    CoreError::not_found(crate::i18n::tr(
         "源文件已移走或不可访问。可从原位置重新添加这本书。",
         "The source file moved or is unavailable. Add the book again from its current location.",
-    )))
+    ))
+}
+
+fn book_id_from_dir(dir: &Path) -> Option<&str> {
+    dir.file_name().and_then(|s| s.to_str())
+}
+
+fn materialize_zip_entry(
+    books_dir: &Path,
+    id: &str,
+    format: Format,
+    archive: &Path,
+    entry: &str,
+    entry_index: Option<usize>,
+) -> Result<PathBuf> {
+    let cache_dir = materialized_dir(books_dir);
+    let dest = materialized_path(books_dir, id, format);
+    let book_lock = materialize_lock(&dest);
+    let _book_guard = book_lock.lock().unwrap_or_else(|e| e.into_inner());
+
+    let meta_path = cache_dir.join(format!("{id}.{}.meta", format.extension()));
+    let stat = fs::metadata(archive)?;
+    let mtime_ns = stat
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let expected = MaterializedMeta {
+        archive: archive.to_string_lossy().into_owned(),
+        archive_size: stat.len(),
+        archive_mtime_ns: mtime_ns,
+        entry: entry.to_string(),
+    };
+
+    if dest.is_file()
+        && let Ok(raw) = fs::read(&meta_path)
+        && let Ok(cached) = serde_json::from_slice::<MaterializedMeta>(&raw)
+        && cached == expected
+    {
+        // Touch mtime on hit so `prune_materialized_cache` evicts true LRU instead of FIFO.
+        if let Ok(f) = fs::File::options().write(true).open(&dest) {
+            let _ = f.set_modified(std::time::SystemTime::now());
+        }
+        return Ok(dest);
+    }
+
+    fs::create_dir_all(&cache_dir)?;
+    let tmp = cache_dir.join(format!(".tmp-{id}-{:016x}.{}", crate::sections::unique_nonce(), format.extension()));
+    if let Err(e) = crate::book_archive::extract_entry_to(archive, entry, entry_index, &tmp) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    crate::epub::evict_cached_under(&dest);
+    if let Err(e) = fs::rename(&tmp, &dest) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    let _ = fs::write(&meta_path, serde_json::to_vec(&expected)?);
+    {
+        let _prune_guard = MATERIALIZE_PRUNE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        prune_materialized_cache(&cache_dir, &dest);
+    }
+    Ok(dest)
+}
+
+fn prune_materialized_cache(cache_dir: &Path, keep: &Path) {
+    let Ok(entries) = fs::read_dir(cache_dir) else { return };
+    let mut items: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut total_bytes = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
+        if name.starts_with(".tmp-") || name.ends_with(".meta") || !path.is_file() {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        let len = meta.len();
+        total_bytes = total_bytes.saturating_add(len);
+        let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        items.push((path, len, mtime));
+    }
+    if items.len() <= MAX_MATERIALIZED_FILES && total_bytes <= MAX_MATERIALIZED_BYTES {
+        return;
+    }
+    items.sort_by_key(|(_, _, mtime)| *mtime);
+    let mut remaining = items.len();
+    for (path, len, _) in items {
+        if remaining <= MAX_MATERIALIZED_FILES && total_bytes <= MAX_MATERIALIZED_BYTES {
+            break;
+        }
+        if path == keep {
+            continue;
+        }
+        let candidate_lock = materialize_lock(&path);
+        let Ok(_guard) = candidate_lock.try_lock() else { continue };
+        crate::epub::evict_cached_under(&path);
+        if fs::remove_file(&path).is_ok() {
+            if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                let _ = fs::remove_file(cache_dir.join(format!("{name}.meta")));
+            }
+            remaining = remaining.saturating_sub(1);
+            total_bytes = total_bytes.saturating_sub(len);
+        }
+    }
+}
+
+enum ResolvedSource {
+    Managed(PathBuf),
+    DiskFile(PathBuf),
+    ZipEntry {
+        archive: PathBuf,
+        entry: String,
+        entry_index: Option<usize>,
+    },
+    ExternalMaterialized(PathBuf),
+}
+
+fn resolve_source(dir: &Path, format: Format) -> Result<ResolvedSource> {
+    let managed = dir.join(format!("original.{}", format.extension()));
+    if managed.is_file() {
+        return Ok(ResolvedSource::Managed(managed));
+    }
+    let books_dir = dir.parent().unwrap_or(dir);
+    match read_local_source(dir).ok_or_else(not_found_source_error)? {
+        LocalSource::LegacyPath(p) => (p.is_absolute() && p.is_file())
+            .then_some(ResolvedSource::DiskFile(p))
+            .ok_or_else(not_found_source_error),
+        LocalSource::Structured(StructuredSource::File { path, relative }) => {
+            resolve_disk_path(books_dir, &path, relative.as_deref())
+                .map(ResolvedSource::DiskFile)
+                .ok_or_else(not_found_source_error)
+        }
+        LocalSource::Structured(StructuredSource::ZipEntry {
+            archive,
+            relative_archive,
+            entry,
+            entry_index,
+        }) => {
+            let resolved = resolve_disk_path(books_dir, &archive, relative_archive.as_deref())
+                .ok_or_else(not_found_source_error)?;
+            Ok(ResolvedSource::ZipEntry { archive: resolved, entry, entry_index })
+        }
+        LocalSource::Structured(StructuredSource::External { .. }) => {
+            let id = book_id_from_dir(dir).ok_or_else(not_found_source_error)?;
+            let cached = materialized_path(books_dir, id, format);
+            cached
+                .is_file()
+                .then_some(ResolvedSource::ExternalMaterialized(cached))
+                .ok_or_else(not_found_source_error)
+        }
+    }
+}
+
+/// Returns the user-facing source file path (for Explorer reveal): the `.zip` archive itself for
+/// `ZipEntry` links, the linked file for `File` links, or `original.<ext>` for managed books.
+pub(crate) fn source_path(dir: &Path, format: Format) -> Result<PathBuf> {
+    match resolve_source(dir, format)? {
+        ResolvedSource::Managed(p) | ResolvedSource::DiskFile(p) | ResolvedSource::ZipEntry { archive: p, .. } => Ok(p),
+        ResolvedSource::ExternalMaterialized(_) => Err(not_found_source_error()),
+    }
+}
+
+pub(crate) fn original_path(dir: &Path, format: Format) -> Result<PathBuf> {
+    match resolve_source(dir, format)? {
+        ResolvedSource::Managed(p) | ResolvedSource::DiskFile(p) | ResolvedSource::ExternalMaterialized(p) => Ok(p),
+        ResolvedSource::ZipEntry { archive, entry, entry_index } => {
+            let books_dir = dir.parent().unwrap_or(dir);
+            let id = book_id_from_dir(dir).ok_or_else(not_found_source_error)?;
+            materialize_zip_entry(books_dir, id, format, &archive, &entry, entry_index)
+        }
+    }
+}
+
+/// Reads original book bytes directly (for ZIP entries, streams from the ZIP in memory without
+/// creating a materialized cache file on disk).
+pub(crate) fn read_original_bytes(dir: &Path, format: Format) -> Result<Vec<u8>> {
+    match resolve_source(dir, format)? {
+        ResolvedSource::ZipEntry { archive, entry, entry_index } => {
+            crate::book_archive::read_entry_bytes(&archive, &entry, entry_index)
+        }
+        ResolvedSource::Managed(p) | ResolvedSource::DiskFile(p) | ResolvedSource::ExternalMaterialized(p) => {
+            Ok(fs::read(p)?)
+        }
+    }
+}
+
+/// Returns the uncompressed byte size of the original book without extracting ZIP entries.
+pub(crate) fn original_byte_len(dir: &Path, format: Format) -> Option<u64> {
+    match resolve_source(dir, format).ok()? {
+        ResolvedSource::ZipEntry { archive, entry, entry_index } => {
+            crate::book_archive::entry_uncompressed_size(&archive, &entry, entry_index)
+        }
+        ResolvedSource::Managed(p) | ResolvedSource::DiskFile(p) | ResolvedSource::ExternalMaterialized(p) => {
+            fs::metadata(p).ok().map(|m| m.len())
+        }
+    }
 }
 
 /// Rebuilds a book from its original file, after the importer changed, or to read a TXT in
@@ -394,32 +1064,18 @@ pub fn reimport(books_dir: &Path, id: &str, txt: Option<&TxtOptions>) -> Result<
     let dir = books_dir.join(id);
     let manifest = load(&dir)?;
     let options = txt.cloned().unwrap_or_else(|| txt_options(&dir));
-    let original = original_path(&dir, manifest.format)?;
-    let linked = dir.join(LOCAL_SOURCE).is_file();
+    let managed_path = dir.join(format!("original.{}", manifest.format.extension()));
+    let managed_original = managed_path.is_file().then_some(managed_path);
+    let local_source = if managed_original.is_none() { read_local_source(&dir) } else { None };
     let title = manifest.title.clone();
     build_into(books_dir, id, |tmp| {
-        let copy = if linked {
-            write_source(tmp, &original)?;
-            original.clone()
-        } else {
+        if let Some(orig) = &managed_original {
             let copy = tmp.join(format!("original.{}", manifest.format.extension()));
-            fs::copy(&original, &copy)?;
-            copy
-        };
+            fs::copy(orig, &copy)?;
+        } else if let Some(local) = &local_source {
+            write_local_source(tmp, local)?;
+        }
         let built = match manifest.format {
-            Format::Epub => build_epub(tmp, id, &copy, &title, Format::Epub),
-            Format::Mobi => build_mobi(tmp, id, &fs::read(&copy)?, &title),
-            Format::Txt => build_txt(tmp, id, &fs::read(&copy)?, &title, &options),
-            Format::Markdown => crate::markdown::build(
-                tmp,
-                id,
-                &fs::read(&copy)?,
-                &title,
-                Some(&copy),
-                None,
-                Some(&dir),
-            ),
-            // What the app read from the PDF is kept; there is nothing of ours to rebuild.
             Format::Pdf => {
                 if let Some(cover) = &manifest.cover {
                     fs::copy(dir.join(cover), tmp.join(cover))?;
@@ -428,10 +1084,20 @@ pub fn reimport(books_dir: &Path, id: &str, txt: Option<&TxtOptions>) -> Result<
                 fs::write(tmp.join("book.json"), serde_json::to_string_pretty(&m)?)?;
                 Ok(m)
             }
-            // A recording or an episode isn't rebuilt (see `YuyueCore::manifest`).
+            Format::Epub => {
+                let source = match &managed_original {
+                    Some(_) => tmp.join("original.epub"),
+                    None => original_path(&dir, Format::Epub)?,
+                };
+                build_format(tmp, id, Format::Epub, BuildInput::Path(&source), &title, &options, None, None, Some(&dir), false)
+            }
+            Format::Mobi | Format::Txt | Format::Markdown => {
+                let bytes = read_original_bytes(&dir, manifest.format)?;
+                let md_path = (manifest.format == Format::Markdown).then(|| source_path(&dir, Format::Markdown).ok()).flatten();
+                build_format(tmp, id, manifest.format, BuildInput::Bytes(&bytes), &title, &options, md_path.as_deref(), None, Some(&dir), false)
+            }
             Format::Audio | Format::Podcast => Err(CoreError::bad_book("not a book file")),
         };
-        // A cover the user picked (换封面) outlives the rebuild.
         preserve_own_cover(built, &dir, tmp, manifest.cover.as_deref().filter(|c| c.starts_with("cover-own-")))
     })
 }
@@ -445,13 +1111,339 @@ pub fn load(dir: &Path) -> Result<Manifest> {
     Ok(serde_json::from_str(&text)?)
 }
 
+/// Reusable reader across a book's chapters: opens `sections.pak` once, validates and caches
+/// the index table, and reuses decompression buffers across `0..S`.
+pub(crate) struct SectionReader {
+    dir: PathBuf,
+    allow_rebuild: bool,
+    inner: SectionReaderInner,
+}
+
+enum SectionReaderInner {
+    Pack(crate::sections::PackReader),
+    Legacy(PathBuf),
+}
+
+impl SectionReader {
+    /// Opens an existing section cache without waking up or rebuilding evicted books (used by
+    /// library-wide background scans such as `word_counts`).
+    pub(crate) fn open_cached(dir: &Path) -> Result<Option<Self>> {
+        match crate::sections::PackReader::open(dir) {
+            Ok(Some(pack)) => Ok(Some(Self {
+                dir: dir.to_path_buf(),
+                allow_rebuild: false,
+                inner: SectionReaderInner::Pack(pack),
+            })),
+            Ok(None) => {
+                let legacy = dir.join("s");
+                Ok(legacy.is_dir().then(|| Self {
+                    dir: dir.to_path_buf(),
+                    allow_rebuild: false,
+                    inner: SectionReaderInner::Legacy(legacy),
+                }))
+            }
+            Err(CoreError::Invalid { .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Opens a book's section cache, rebuilding transparently at most once if missing or corrupt.
+    pub(crate) fn open(dir: &Path) -> Result<Self> {
+        match crate::sections::PackReader::open(dir) {
+            Ok(Some(pack)) => {
+                return Ok(Self {
+                    dir: dir.to_path_buf(),
+                    allow_rebuild: true,
+                    inner: SectionReaderInner::Pack(pack),
+                });
+            }
+            Ok(None) => {
+                let legacy = dir.join("s");
+                if legacy.is_dir() {
+                    return Ok(Self {
+                        dir: dir.to_path_buf(),
+                        allow_rebuild: false,
+                        inner: SectionReaderInner::Legacy(legacy),
+                    });
+                }
+                ensure_section_cache(dir, None, false)?;
+            }
+            Err(CoreError::Invalid { .. }) => {
+                ensure_section_cache(dir, None, true)?;
+            }
+            Err(e) => return Err(e),
+        }
+        crate::sections::PackReader::open(dir)?
+            .map(|pack| Self {
+                dir: dir.to_path_buf(),
+                allow_rebuild: false,
+                inner: SectionReaderInner::Pack(pack),
+            })
+            .ok_or_else(|| CoreError::not_found("section"))
+    }
+
+    fn heal_and_reopen(&mut self, n: u32) -> Result<()> {
+        self.allow_rebuild = false;
+        ensure_section_cache(&self.dir, Some(n), true)?;
+        let pack = crate::sections::PackReader::open(&self.dir)?
+            .ok_or_else(|| CoreError::not_found("section"))?;
+        self.inner = SectionReaderInner::Pack(pack);
+        Ok(())
+    }
+
+    pub(crate) fn html(&mut self, n: u32) -> Result<String> {
+        let res = match &mut self.inner {
+            SectionReaderInner::Pack(p) => p.read_html(n),
+            SectionReaderInner::Legacy(s) => {
+                return fs::read_to_string(s.join(format!("{n}.html")))
+                    .map_err(|_| CoreError::not_found("section"));
+            }
+        };
+        match res {
+            Err(CoreError::Invalid { .. }) if self.allow_rebuild => {
+                self.heal_and_reopen(n)?;
+                self.html(n)
+            }
+            other => other,
+        }
+    }
+
+    pub(crate) fn sentences(&mut self, n: u32) -> Result<Vec<String>> {
+        let res = match &mut self.inner {
+            SectionReaderInner::Pack(p) => p.read_sentences(n),
+            SectionReaderInner::Legacy(s) => {
+                let text = fs::read_to_string(s.join(format!("{n}.json")))
+                    .map_err(|_| CoreError::not_found("section"))?;
+                return Ok(serde_json::from_str(&text)?);
+            }
+        };
+        match res {
+            Err(CoreError::Invalid { .. }) if self.allow_rebuild => {
+                self.heal_and_reopen(n)?;
+                self.sentences(n)
+            }
+            other => other,
+        }
+    }
+}
+
 pub fn section_html(dir: &Path, n: u32) -> Result<String> {
-    fs::read_to_string(dir.join("s").join(format!("{n}.html"))).map_err(|_| CoreError::not_found("section"))
+    match crate::sections::read_html(dir, n) {
+        Ok(Some(html)) => return Ok(html),
+        Ok(None) => {
+            if dir.join("s").is_dir() {
+                return fs::read_to_string(dir.join("s").join(format!("{n}.html")))
+                    .map_err(|_| CoreError::not_found("section"));
+            }
+            ensure_section_cache(dir, Some(n), false)?;
+        }
+        Err(CoreError::Invalid { .. }) => {
+            ensure_section_cache(dir, Some(n), true)?;
+        }
+        Err(e) => return Err(e),
+    }
+    crate::sections::read_html(dir, n)?.ok_or_else(|| CoreError::not_found("section"))
 }
 
 pub fn sentences(dir: &Path, n: u32) -> Result<Vec<String>> {
-    let text = fs::read_to_string(dir.join("s").join(format!("{n}.json"))).map_err(|_| CoreError::not_found("section"))?;
-    Ok(serde_json::from_str(&text)?)
+    match crate::sections::read_sentences(dir, n) {
+        Ok(Some(list)) => return Ok(list),
+        Ok(None) => {
+            if dir.join("s").is_dir() {
+                let text = fs::read_to_string(dir.join("s").join(format!("{n}.json")))
+                    .map_err(|_| CoreError::not_found("section"))?;
+                return Ok(serde_json::from_str(&text)?);
+            }
+            ensure_section_cache(dir, Some(n), false)?;
+        }
+        Err(CoreError::Invalid { .. }) => {
+            ensure_section_cache(dir, Some(n), true)?;
+        }
+        Err(e) => return Err(e),
+    }
+    crate::sections::read_sentences(dir, n)?.ok_or_else(|| CoreError::not_found("section"))
+}
+
+/// Reads both normalized HTML and sentence list in one decompression (used by 文字版 polish).
+pub(crate) fn read_section(dir: &Path, n: u32) -> Result<(String, Vec<String>)> {
+    match crate::sections::read_section(dir, n) {
+        Ok(Some(pair)) => return Ok(pair),
+        Ok(None) => {
+            if dir.join("s").is_dir() {
+                let html = fs::read_to_string(dir.join("s").join(format!("{n}.html")))
+                    .map_err(|_| CoreError::not_found("section"))?;
+                let json = fs::read_to_string(dir.join("s").join(format!("{n}.json")))
+                    .map_err(|_| CoreError::not_found("section"))?;
+                return Ok((html, serde_json::from_str(&json)?));
+            }
+            ensure_section_cache(dir, Some(n), false)?;
+        }
+        Err(CoreError::Invalid { .. }) => {
+            ensure_section_cache(dir, Some(n), true)?;
+        }
+        Err(e) => return Err(e),
+    }
+    crate::sections::read_section(dir, n)?.ok_or_else(|| CoreError::not_found("section"))
+}
+
+/// Replaces section `n`'s normalized HTML and sentence array in place (used by 文字版 polish).
+pub(crate) fn update_section(dir: &Path, n: u32, html: &str, sentences: &[String]) -> Result<()> {
+    if !crate::sections::has_cache(dir) {
+        ensure_section_cache(dir, Some(n), false)?;
+    }
+    crate::sections::update_section(dir, n, html, sentences)
+}
+
+/// Rebuilds `sections.pak` transparently when a cold book's section cache was evicted or corrupted.
+/// Does not copy `original.*` or modify `book.json` / `cover.*` / `r/` / `layout.json`.
+fn ensure_section_cache(dir: &Path, requested_section: Option<u32>, force_corrupt_heal: bool) -> Result<()> {
+    let lock = crate::sections::dir_lock(dir);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let manifest = load(dir)?;
+    if !matches!(manifest.format, Format::Epub | Format::Mobi | Format::Txt | Format::Markdown) {
+        return Err(CoreError::not_found("section"));
+    }
+    if let Some(n) = requested_section
+        && n as usize >= manifest.sections.len()
+    {
+        return Err(CoreError::not_found("section"));
+    }
+    if !force_corrupt_heal && crate::sections::has_cache(dir) {
+        return Ok(());
+    }
+    if force_corrupt_heal {
+        let already_healthy = match requested_section {
+            Some(n) => crate::sections::read_section(dir, n).is_ok_and(|p| p.is_some()),
+            None => crate::sections::PackReader::open(dir).is_ok_and(|p| p.is_some()),
+        };
+        if already_healthy {
+            return Ok(());
+        }
+    }
+    let books_dir = dir.parent().ok_or_else(|| CoreError::not_found("book"))?;
+    if manifest.version != FORMAT_VERSION {
+        let _ = reimport(books_dir, &manifest.id, None)?;
+        return Ok(());
+    }
+    rebuild_section_cache_in_place(books_dir, dir, &manifest)
+}
+
+fn rebuild_section_cache_in_place(books_dir: &Path, dir: &Path, manifest: &Manifest) -> Result<()> {
+    let id = &manifest.id;
+    let options = txt_options(dir);
+    let tmp = books_dir.join(format!(".rebuild-{id}-{:016x}", crate::sections::unique_nonce()));
+    let _tmp_guard = TempDirGuard(tmp.clone());
+    fs::create_dir_all(&tmp)?;
+
+    let title = manifest.title.clone();
+    let rebuilt = match manifest.format {
+        Format::Epub => {
+            let source = original_path(dir, Format::Epub)?;
+            build_format(&tmp, id, Format::Epub, BuildInput::Path(&source), &title, &options, None, None, Some(dir), true)?
+        }
+        Format::Mobi | Format::Txt | Format::Markdown => {
+            let bytes = read_original_bytes(dir, manifest.format)?;
+            let md_path = (manifest.format == Format::Markdown).then(|| source_path(dir, Format::Markdown).ok()).flatten();
+            build_format(&tmp, id, manifest.format, BuildInput::Bytes(&bytes), &title, &options, md_path.as_deref(), None, Some(dir), true)?
+        }
+        Format::Pdf | Format::Audio | Format::Podcast => return Err(CoreError::not_found("section")),
+    };
+
+    // Guard against TOCTOU external file edits after eviction: never install a `sections.pak`
+    // whose chapter/sentence coordinates diverge from `book.json`.
+    let coords_match = rebuilt.sections.len() == manifest.sections.len()
+        && rebuilt
+            .sections
+            .iter()
+            .zip(&manifest.sections)
+            .all(|(a, b)| a.sentences == b.sentences);
+    if !coords_match {
+        return Err(not_found_source_error());
+    }
+
+    let built_pack = tmp.join(crate::sections::PACK_FILE);
+    if !built_pack.is_file() {
+        return Err(CoreError::not_found("section"));
+    }
+    let _swap = SWAP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if !dir.is_dir() {
+        return Err(CoreError::not_found("book"));
+    }
+    fs::rename(&built_pack, dir.join(crate::sections::PACK_FILE))?;
+    Ok(())
+}
+
+/// Returns whether a book's section cache (`sections.pak` / legacy `s/`) can be safely evicted and
+/// deterministically rebuilt later from its intact source file.
+/// Pass `verify_hash = false` for fast metadata stats display, and `verify_hash = true` before
+/// actual deletion so modified linked files or ZIP entries are never evicted.
+pub(crate) fn can_evict_section_cache(
+    dir: &Path,
+    format: Format,
+    id: &str,
+    is_text_version: bool,
+    verify_hash: bool,
+) -> bool {
+    if is_text_version || !matches!(format, Format::Epub | Format::Mobi | Format::Txt | Format::Markdown) {
+        return false;
+    }
+    let managed = dir.join(format!("original.{}", format.extension()));
+    if let Ok(meta) = fs::metadata(&managed)
+        && meta.is_file()
+        && meta.len() > 0
+    {
+        return true;
+    }
+    let books_dir = dir.parent().unwrap_or(dir);
+    match read_local_source(dir) {
+        Some(LocalSource::LegacyPath(p)) => {
+            p.is_absolute() && verify_disk_source_intact(format, &p, id, verify_hash)
+        }
+        Some(LocalSource::Structured(StructuredSource::File { path, relative })) => {
+            resolve_disk_path(books_dir, &path, relative.as_deref())
+                .is_some_and(|p| verify_disk_source_intact(format, &p, id, verify_hash))
+        }
+        Some(LocalSource::Structured(StructuredSource::ZipEntry {
+            archive,
+            relative_archive,
+            entry,
+            entry_index,
+        })) => resolve_disk_path(books_dir, &archive, relative_archive.as_deref())
+            .is_some_and(|a| verify_zip_source_intact(format, &a, &entry, entry_index, id, verify_hash)),
+        // Platform-managed external URIs (e.g. Android SAF) cannot be verified for permission or
+        // offline reachability from Rust core, so never evict their section cache.
+        Some(LocalSource::Structured(StructuredSource::External { .. })) | None => false,
+    }
+}
+
+fn verify_disk_source_intact(format: Format, path: &Path, expected_id: &str, verify_hash: bool) -> bool {
+    let Ok(meta) = fs::metadata(path) else { return false };
+    if !meta.is_file() || meta.len() == 0 {
+        return false;
+    }
+    if !verify_hash {
+        return true;
+    }
+    let Ok(file) = fs::File::open(path) else { return false };
+    let mut reader = std::io::BufReader::new(file);
+    hash_file_ids(format, &mut reader).is_ok_and(|(id, _)| id == expected_id)
+}
+
+fn verify_zip_source_intact(
+    format: Format,
+    archive: &Path,
+    entry: &str,
+    entry_index: Option<usize>,
+    expected_id: &str,
+    verify_hash: bool,
+) -> bool {
+    if !verify_hash {
+        return crate::book_archive::entry_uncompressed_size(archive, entry, entry_index)
+            .is_some_and(|size| size > 0);
+    }
+    let prefix = (format == Format::Markdown).then_some(MARKDOWN_ID_PREFIX);
+    crate::book_archive::hash_entry(archive, entry, entry_index, prefix)
+        .is_some_and(|id| id == expected_id)
 }
 
 /// The file for a resource URL path (`OEBPS/images/a.jpg`, already percent-decoded), if it
@@ -493,14 +1485,16 @@ pub(crate) fn read_resource_bytes(dir: &Path, format: Format, path: &str) -> Opt
     read_archive_resource_bytes(dir, format, path)
 }
 
-/// Sweeps crashed `.import-*` / `.old-*` staging folders left behind by interrupted imports.
+/// Sweeps crashed `.import-*` / `.old-*` / `.rebuild-*` staging folders left behind by interrupted builds.
 pub(crate) fn cleanup_and_prune_library(books_dir: &Path) {
     let Ok(entries) = fs::read_dir(books_dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
         let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
-        if name.starts_with(".import-") || name.starts_with(".old-") {
+        if name.starts_with(".import-") || name.starts_with(".old-") || name.starts_with(".rebuild-") {
             let _ = fs::remove_dir_all(&path);
+        } else if path.is_dir() {
+            crate::sections::sweep_temp_files(&path);
         }
     }
 }
@@ -594,9 +1588,9 @@ pub(crate) fn pdf_section(pages: u32) -> SectionInfo {
 
 /// Builds a book folder in a temporary folder next to its final place, then swaps it in.
 pub(crate) fn build_into(books_dir: &Path, id: &str, build: impl FnOnce(&Path) -> Result<Manifest>) -> Result<Manifest> {
-    let nonce = format!("{:016x}", getrandom::u64().unwrap_or_else(|_| std::process::id() as u64));
+    let nonce = format!("{:016x}", crate::sections::unique_nonce());
     let tmp = books_dir.join(format!(".import-{id}-{nonce}"));
-    fs::create_dir_all(tmp.join("s"))?;
+    fs::create_dir_all(&tmp)?;
     let manifest = match build(&tmp) {
         Ok(m) => m,
         Err(e) => {
@@ -608,6 +1602,8 @@ pub(crate) fn build_into(books_dir: &Path, id: &str, build: impl FnOnce(&Path) -
     let old = books_dir.join(format!(".old-{id}-{nonce}"));
     let had_old = {
         let _guard = SWAP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // Release any cached EPUB file handle under `dir` so Windows `rename(&dir, &old)` never hits EACCES.
+        crate::epub::evict_cached_under(&dir);
         let existed = dir.exists();
         if existed {
             fs::rename(&dir, &old)?;
@@ -653,22 +1649,33 @@ fn sniff_image_ext(bytes: &[u8]) -> Option<String> {
     }
 }
 
-fn build_epub(tmp: &Path, id: &str, original: &Path, fallback_title: &str, format: Format) -> Result<Manifest> {
+fn build_epub(
+    tmp: &Path,
+    id: &str,
+    original: &Path,
+    fallback_title: &str,
+    format: Format,
+    sections_only: bool,
+) -> Result<Manifest> {
     let mut book = epub::read(original)?;
-    match format {
-        Format::Mobi => book.extract_mobi_resources(&tmp.join("r"))?,
-        _ => book.extract_override_resources(&tmp.join("r"))?,
-    }
-    let cover = match (book.cover.clone(), book.cover_bytes()) {
-        (Some(path), Some(bytes)) => {
-            let ext = sniff_image_ext(&bytes)
-                .or_else(|| Path::new(&path).extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()))
-                .unwrap_or_else(|| "jpg".into());
-            let name = format!("cover.{ext}");
-            fs::write(tmp.join(&name), bytes)?;
-            Some(name)
+    let cover = if sections_only {
+        None
+    } else {
+        match format {
+            Format::Mobi => book.extract_mobi_resources(&tmp.join("r"))?,
+            _ => book.extract_override_resources(&tmp.join("r"))?,
         }
-        _ => None,
+        match (book.cover.clone(), book.cover_bytes()) {
+            (Some(path), Some(bytes)) => {
+                let ext = sniff_image_ext(&bytes)
+                    .or_else(|| Path::new(&path).extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()))
+                    .unwrap_or_else(|| "jpg".into());
+                let name = format!("cover.{ext}");
+                fs::write(tmp.join(&name), bytes)?;
+                Some(name)
+            }
+            _ => None,
+        }
     };
     let sections = std::mem::take(&mut book.sections);
     let mut built = Vec::with_capacity(sections.len());
@@ -709,28 +1716,50 @@ fn build_epub(tmp: &Path, id: &str, original: &Path, fallback_title: &str, forma
         });
     }
     let title = book.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| fallback_title.to_string());
-    finish(tmp, id, format, title, book.authors.clone(), book.language.clone(), book.isbn.clone(), cover, book.start, built, book.toc.clone())
+    finish_inner(
+        tmp,
+        id,
+        format,
+        title,
+        book.authors.clone(),
+        book.language.clone(),
+        book.isbn.clone(),
+        cover,
+        book.start,
+        built,
+        book.toc.clone(),
+        !sections_only,
+    )
 }
 
 /// A Kindle book, read as the EPUB it turns into; the EPUB isn't kept.
-fn build_mobi(tmp: &Path, id: &str, bytes: &[u8], fallback_title: &str) -> Result<Manifest> {
+fn build_mobi(tmp: &Path, id: &str, bytes: &[u8], fallback_title: &str, sections_only: bool) -> Result<Manifest> {
     let converted = tmp.join("converted.epub");
     fs::write(&converted, crate::mobi::to_epub(bytes)?)?;
-    let built = build_epub(tmp, id, &converted, fallback_title, Format::Mobi);
+    let built = build_epub(tmp, id, &converted, fallback_title, Format::Mobi, sections_only);
     fs::remove_file(&converted)?;
     built
 }
 
-fn build_txt(tmp: &Path, id: &str, bytes: &[u8], fallback_title: &str, options: &TxtOptions) -> Result<Manifest> {
+fn build_txt(
+    tmp: &Path,
+    id: &str,
+    bytes: &[u8],
+    fallback_title: &str,
+    options: &TxtOptions,
+    sections_only: bool,
+) -> Result<Manifest> {
     let encoding = match &options.encoding {
         Some(name) => Some(txt::encoding_for(name).ok_or_else(|| CoreError::Invalid { detail: format!("{}{name}", crate::i18n::tr("不支持的编码：", "Unknown encoding: ")) })?),
         None => None,
     };
     let headings = txt::Headings::rule(options.rule.as_deref()).map_err(|_| CoreError::Invalid { detail: crate::i18n::tr("目录规则格式有误", "The chapter rule isn't valid") })?;
     let analysis = txt::analyze(bytes, encoding, &headings);
-    let layout = TxtOptions { doubt: analysis.doubt.clone(), ..options.clone() };
-    if layout != TxtOptions::default() {
-        fs::write(tmp.join("layout.json"), serde_json::to_string_pretty(&layout)?)?;
+    if !sections_only {
+        let layout = TxtOptions { doubt: analysis.doubt.clone(), ..options.clone() };
+        if layout != TxtOptions::default() {
+            fs::write(tmp.join("layout.json"), serde_json::to_string_pretty(&layout)?)?;
+        }
     }
     let text = analysis.decoded.text;
     let structured = analysis.book;
@@ -790,7 +1819,7 @@ fn build_txt(tmp: &Path, id: &str, bytes: &[u8], fallback_title: &str, options: 
         .or_else(|| parsed_fallback.and_then(|(_, a)| a))
         .into_iter()
         .collect();
-    finish(tmp, id, Format::Txt, title, authors, language, None, None, start, built, toc)
+    finish_inner(tmp, id, Format::Txt, title, authors, language, None, None, start, built, toc, !sections_only)
 }
 
 /// Adds the reading-time line to chapter openings, writes the sections and the manifest.
@@ -805,8 +1834,26 @@ pub(crate) fn finish(
     isbn: Option<String>,
     cover: Option<String>,
     start: u32,
+    built: Vec<Built>,
+    toc: Vec<TocEntry>,
+) -> Result<Manifest> {
+    finish_inner(tmp, id, format, title, authors, language, isbn, cover, start, built, toc, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_inner(
+    tmp: &Path,
+    id: &str,
+    format: Format,
+    title: String,
+    authors: Vec<String>,
+    language: String,
+    isbn: Option<String>,
+    cover: Option<String>,
+    start: u32,
     mut built: Vec<Built>,
     toc: Vec<TocEntry>,
+    write_manifest: bool,
 ) -> Result<Manifest> {
     let mut chapter_starts: HashSet<u32> = toc.iter().filter(|e| e.anchor.is_none()).map(|e| e.section).collect();
     if format == Format::Markdown && !built.is_empty() {
@@ -832,16 +1879,17 @@ pub(crate) fn finish(
     let mut total = Stats::default();
     let mut total_spoken = Stats::default();
     let mut sections = Vec::with_capacity(built.len());
-    for (i, b) in built.into_iter().enumerate() {
+    let mut pack = crate::sections::PackBuilder::with_capacity(built.len());
+    for b in built {
         if b.info.linear && b.info.kind == Kind::Text {
             total.add(b.stats);
             total_spoken.add(b.spoken_stats);
         }
-        let s = tmp.join("s");
-        fs::write(s.join(format!("{i}.html")), dom::to_html(&b.normalized.content))?;
-        fs::write(s.join(format!("{i}.json")), serde_json::to_string(&b.normalized.sentences)?)?;
+        let html = dom::to_html(&b.normalized.content);
+        pack.push(&html, &b.normalized.sentences)?;
         sections.push(b.info);
     }
+    pack.write_to(tmp)?;
     let manifest = Manifest {
         version: FORMAT_VERSION,
         id: id.to_string(),
@@ -858,7 +1906,9 @@ pub(crate) fn finish(
         read_minutes: total.read_minutes(),
         listen_minutes: total_spoken.listen_minutes(),
     };
-    fs::write(tmp.join("book.json"), serde_json::to_string_pretty(&manifest)?)?;
+    if write_manifest {
+        fs::write(tmp.join("book.json"), serde_json::to_string_pretty(&manifest)?)?;
+    }
     Ok(manifest)
 }
 
@@ -1070,5 +2120,29 @@ mod tests {
         assert!(matches!(import(&books, &mislabeled), Err(CoreError::BadBook { .. })));
         assert!(matches!(link(&books, &mislabeled), Err(CoreError::BadBook { .. })));
         fs::remove_dir_all(&books).unwrap();
+    }
+
+    #[test]
+    fn relative_path_roundtrip_and_colon_injection_blocked() {
+        let root = temp_dir("relpath");
+        let base = root.join("portable").join("data");
+        let target = root.join("books").join("科幻").join("三体.epub");
+        fs::create_dir_all(&base).unwrap();
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, b"stub").unwrap();
+
+        let rel = compute_relative_path(&base, &target).expect("same root computes relative path");
+        assert_eq!(rel, "../../books/科幻/三体.epub");
+        let resolved = resolve_relative_path(&base, &rel).expect("resolves back");
+        assert_eq!(resolved, normalize_lexical(&target));
+
+        // Colon/drive injection inside relative paths must always be rejected.
+        assert!(resolve_relative_path(&base, "C:/Windows/win.ini").is_none());
+        assert!(resolve_relative_path(&base, "../C:evil.txt").is_none());
+        assert!(resolve_relative_path(&base, "book.txt:stream").is_none());
+        assert!(resolve_relative_path(&base, "").is_none());
+        assert!(resolve_relative_path(&base, "a\0b").is_none());
+
+        fs::remove_dir_all(&root).unwrap();
     }
 }

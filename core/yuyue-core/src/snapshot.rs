@@ -109,6 +109,7 @@ struct Header {
 /// `book/` and `device/` always come along: the rest refers to them.
 const KINDS: &[(&str, Part)] = &[
     ("book/", Part::Always),
+    ("textversion/", Part::Always),
     ("device/", Part::Always),
     ("progress/", Part::Progress),
     ("bookmark/", Part::Progress),
@@ -298,8 +299,8 @@ fn book_file_bytes(dir: &Path) -> u64 {
         return cache;
     }
     let original = crate::book::load(dir)
-        .and_then(|m| crate::book::original_path(dir, m.format))
-        .and_then(|p| Ok(std::fs::metadata(p)?.len()))
+        .ok()
+        .and_then(|m| crate::book::original_byte_len(dir, m.format))
         .unwrap_or(0);
     cache.saturating_sub(local.metadata().map(|m| m.len()).unwrap_or(0)) + original
 }
@@ -312,7 +313,7 @@ fn book_entry(name: &Path) -> Option<(String, PathBuf)> {
     }
     let Some(Component::Normal(id)) = parts.next() else { return None };
     let id = id.to_str()?;
-    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')) {
         return None;
     }
     let rest: PathBuf = parts.clone().collect();
@@ -357,7 +358,7 @@ impl YuyueCore {
         Ok(lock(&self.store)
             .entities("book/")?
             .into_iter()
-            .filter(|(_, f)| live(f))
+            .filter(|(_, f)| live(f) && !crate::tracking::is_record(f))
             .filter_map(|(e, _)| e.strip_prefix("book/").map(str::to_string))
             .filter(|id| self.books_dir.join(id).join("book.json").is_file())
             .collect())
@@ -440,10 +441,22 @@ impl YuyueCore {
                 }
                 if dir.join(crate::book::LOCAL_SOURCE).is_file() {
                     let manifest = crate::book::load(&dir)?;
-                    let name = format!("books/{id}/original.{}", manifest.format.extension());
-                    let file = crate::book::original_path(&dir, manifest.format)?;
-                    zip.start_file(name, stored)?;
-                    std::io::copy(&mut File::open(file)?, &mut zip)?;
+                    let orig_name = format!("original.{}", manifest.format.extension());
+                    if !dir.join(&orig_name).is_file() {
+                        let name = format!("books/{id}/{orig_name}");
+                        if matches!(
+                            crate::book::read_local_source(&dir),
+                            Some(crate::book::LocalSource::Structured(crate::book::StructuredSource::ZipEntry { .. }))
+                        ) {
+                            let bytes = crate::book::read_original_bytes(&dir, manifest.format)?;
+                            zip.start_file(name, stored)?;
+                            zip.write_all(&bytes)?;
+                        } else {
+                            let file = crate::book::original_path(&dir, manifest.format)?;
+                            zip.start_file(name, stored)?;
+                            std::io::copy(&mut File::open(file)?, &mut zip)?;
+                        }
+                    }
                 }
             }
             if parts.progress {
@@ -590,6 +603,7 @@ impl YuyueCore {
         }
         lock(&self.manifests).clear();
         lock(&self.section_html_cache).clear();
+        lock(&self.touched_section_caches).clear();
         self.forget_all_drama();
         self.companion.clear_caches();
         self.companion.revalidate_active_turns_after_sync(self);

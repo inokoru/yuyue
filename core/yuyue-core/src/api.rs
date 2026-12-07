@@ -39,6 +39,70 @@ pub struct DeviceInfo {
     pub last_at: Option<i64>,
 }
 
+/// Summary of on-disk normalized section caches (`sections.pak` and legacy `s/`).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SectionCacheStats {
+    /// Total bytes used by active books' section caches on disk.
+    pub total_bytes: u64,
+    /// Bytes that can be safely cleared now (intact source file, not a 文字版).
+    pub clearable_bytes: u64,
+    /// Number of active books currently holding a section cache on disk.
+    pub cached_books: u32,
+    /// Number of active books whose section cache can be safely cleared now.
+    pub clearable_books: u32,
+}
+
+/// Outcome of pruning or clearing normalized section caches (`prune_section_cache`).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SectionCacheCleanResult {
+    /// Number of books whose section cache was evicted.
+    pub cleared_books: u32,
+    /// Total bytes reclaimed (evicted caches plus legacy `s/` folders compacted into `sections.pak`).
+    pub freed_bytes: u64,
+}
+
+struct ActiveSectionCache {
+    id: String,
+    dir: PathBuf,
+    format: Format,
+    bytes: u64,
+    last_used_ms: i64,
+    is_text_version: bool,
+    has_legacy: bool,
+}
+
+/// Platform-owned external source pointer (e.g., Android SAF content URI + optional ZIP entry name).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ExternalSourceInfo {
+    pub uri: String,
+    pub entry: Option<String>,
+}
+
+/// Streaming BLAKE3 book ID hasher so mobile hosts (e.g. Android SAF) can hash large PDFs
+/// directly from an InputStream without creating a temporary disk copy.
+#[derive(uniffi::Object)]
+pub struct BookIdHasher {
+    inner: Mutex<blake3::Hasher>,
+}
+
+#[uniffi::export]
+impl BookIdHasher {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            inner: Mutex::new(blake3::Hasher::new()),
+        })
+    }
+
+    pub fn update(&self, chunk: Vec<u8>) {
+        lock(&self.inner).update(&chunk);
+    }
+
+    pub fn finish(&self) -> String {
+        lock(&self.inner).finalize().to_hex()[..32].to_string()
+    }
+}
+
 /// What 同步这些 can leave out. Books, collections and devices always go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum SyncPart {
@@ -293,6 +357,8 @@ pub struct YuyueCore {
     pub(crate) color_rules_cache: Mutex<HashMap<String, (u64, Arc<Vec<crate::color_rules::PreparedColorRule>>)>>,
     /// Small LRU cache of transformed section HTML shared between `section_document` and `section_color_layers`.
     pub(crate) section_html_cache: Mutex<Vec<((String, u32, u64, u64), Arc<String>)>>,
+    /// Books whose `sections.pak` mtime was already touched during this session (for LRU ordering).
+    pub(crate) touched_section_caches: Mutex<std::collections::HashSet<String>>,
     /// Cached `@font-face` CSS keyed by sorted `(filename, len, mtime_nanos)` entries in `fonts/`.
     pub(crate) font_faces_cache: Mutex<Option<(Vec<(String, u64, u128)>, Arc<String>)>>,
     /// 声剧: each book's rules work, this device's abilities, the tasks out.
@@ -350,7 +416,7 @@ impl YuyueCore {
         Ok(Arc::new(YuyueCore {
             books_dir, store: Mutex::new(store), manifests: Default::default(), word_index: Default::default(),
             casts: Default::default(), rules_cache: Default::default(), color_rules_cache: Default::default(),
-            section_html_cache: Default::default(), font_faces_cache: Default::default(),
+            section_html_cache: Default::default(), touched_section_caches: Default::default(), font_faces_cache: Default::default(),
             drama: Default::default(), audiobook: Default::default(),
             companion: Default::default(), import_notices: Default::default(),
         }))
@@ -382,6 +448,88 @@ impl YuyueCore {
     pub fn link_book_in_dir(&self, path: String, resource_dir: String) -> Result<BookSummary> {
         let imported = book::link_with_dir(&self.books_dir, Path::new(&path), Some(Path::new(&resource_dir)))?;
         self.finish_book_import(imported.manifest, imported.legacy_txt_id.as_deref())
+    }
+
+    /// Links a single book entry inside a local `.zip` archive in place (no extracted `original.*` copy kept).
+    pub fn link_zip_entry(&self, archive_path: String, entry_name: String, entry_index: u32) -> Result<BookSummary> {
+        let imported = book::link_zip_entry(
+            &self.books_dir,
+            Path::new(&archive_path),
+            &entry_name,
+            Some(entry_index as usize),
+        )?;
+        self.finish_book_import(imported.manifest, imported.legacy_txt_id.as_deref())
+    }
+
+    /// Builds reader data from a temporary staged file while recording an external platform URI
+    /// (e.g., Android SAF) as the book's source, without keeping `original.*` inside the library.
+    pub fn link_external_book(
+        &self,
+        staged_path: String,
+        external_uri: String,
+        external_entry: Option<String>,
+        resource_dir: Option<String>,
+    ) -> Result<BookSummary> {
+        let imported = book::link_external_book(
+            &self.books_dir,
+            Path::new(&staged_path),
+            &external_uri,
+            external_entry.as_deref(),
+            resource_dir.as_deref().map(Path::new),
+        )?;
+        self.finish_book_import(imported.manifest, imported.legacy_txt_id.as_deref())
+    }
+
+    /// Registers an external PDF (e.g., Android SAF) using its streamed BLAKE3 book ID with zero file copy.
+    pub fn link_external_pdf(
+        &self,
+        book_id: String,
+        title: String,
+        external_uri: String,
+        external_entry: Option<String>,
+    ) -> Result<BookSummary> {
+        let imported = book::link_external_pdf(
+            &self.books_dir,
+            &book_id,
+            &title,
+            &external_uri,
+            external_entry.as_deref(),
+        )?;
+        self.finish_book_import(imported.manifest, imported.legacy_txt_id.as_deref())
+    }
+
+    /// Returns whether `book_id` is linked to an external source rather than copied into `books/<id>/original.*`.
+    pub fn is_linked_book(&self, book_id: String) -> bool {
+        self.book_dir(&book_id).map(|dir| book::is_linked(&dir)).unwrap_or(false)
+    }
+
+    /// Returns the external URI metadata for a platform-managed linked book (e.g. Android SAF), if any.
+    pub fn external_source(&self, book_id: String) -> Option<ExternalSourceInfo> {
+        let dir = self.book_dir(&book_id).ok()?;
+        let (uri, entry) = book::external_source(&dir)?;
+        Some(ExternalSourceInfo { uri, entry })
+    }
+
+    /// Returns the on-disk cache path where a host platform may materialize an external book on demand.
+    /// Reads `book.json` directly (never triggering `reimport`) so Android SAF hosts can materialize
+    /// an external source before a `FORMAT_VERSION` migration runs.
+    pub fn materialize_cache_path(&self, book_id: String) -> Result<String> {
+        let dir = self.book_dir(&book_id)?;
+        let format = if let Some(m) = lock(&self.manifests).get(&book_id) {
+            m.format
+        } else {
+            book::load(&dir)?.format
+        };
+        let path = book::materialized_path(&self.books_dir, &book_id, format);
+        Ok(path.to_string_lossy().into_owned())
+    }
+
+    /// Returns the user-facing source file on disk (for revealing in Explorer/Finder): the `.zip`
+    /// itself for ZIP-linked books, the linked file for file-linked books, or `original.<ext>`.
+    pub fn source_file(&self, book_id: String) -> Result<String> {
+        let manifest = self.manifest_for_shelf(&book_id)?;
+        let path = book::source_path(&self.book_dir(&book_id)?, manifest.format)?;
+        Ok(path.to_string_lossy().into_owned())
     }
 
     /// Returns and clears any one-shot notice recorded when `book_id` was just imported
@@ -646,12 +794,131 @@ impl YuyueCore {
             self.invalidate_section_html_cache(&id);
             let dir = self.book_dir(&id)?;
             crate::epub::evict_cached_under(&dir);
+            book::evict_materialized(&self.books_dir, &id);
             if dir.exists() {
                 std::fs::remove_dir_all(dir)?;
                 n += 1;
             }
         }
         Ok(n)
+    }
+
+    /// Reports on-disk usage of active books' normalized section caches (`sections.pak` and legacy `s/`).
+    pub fn section_cache_stats(&self) -> Result<SectionCacheStats> {
+        let entries = self.collect_active_section_caches()?;
+        let mut stats = SectionCacheStats {
+            total_bytes: 0,
+            clearable_bytes: 0,
+            cached_books: 0,
+            clearable_books: 0,
+        };
+        for entry in entries {
+            stats.total_bytes = stats.total_bytes.saturating_add(entry.bytes);
+            stats.cached_books = stats.cached_books.saturating_add(1);
+            if book::can_evict_section_cache(&entry.dir, entry.format, &entry.id, entry.is_text_version, false) {
+                stats.clearable_bytes = stats.clearable_bytes.saturating_add(entry.bytes);
+                stats.clearable_books = stats.clearable_books.saturating_add(1);
+            }
+        }
+        Ok(stats)
+    }
+
+    /// Prunes active books' normalized section caches to at most `max_books` / `max_bytes` in
+    /// most-recently-used order, compacting any remaining legacy `s/` folders into `sections.pak`.
+    /// Passing `(0, 0)` clears all clearable section caches immediately while protecting 文字版 and
+    /// books whose original file cannot be verified. Cleared books rebuild transparently on reopen.
+    pub fn prune_section_cache(&self, max_books: u32, max_bytes: u64) -> Result<SectionCacheCleanResult> {
+        let mut entries = self.collect_active_section_caches()?;
+        entries.sort_by(|a, b| b.last_used_ms.cmp(&a.last_used_ms).then_with(|| a.id.cmp(&b.id)));
+
+        let mut cleared_books = 0u32;
+        let mut freed_bytes = 0u64;
+
+        let try_evict = |entry: &ActiveSectionCache, cleared: &mut u32, freed: &mut u64| -> bool {
+            if !book::can_evict_section_cache(&entry.dir, entry.format, &entry.id, entry.is_text_version, true) {
+                return false;
+            }
+            let Ok(removed) = crate::sections::remove_cache(&entry.dir) else {
+                return false;
+            };
+            self.invalidate_section_html_cache(&entry.id);
+            lock(&self.touched_section_caches).remove(&entry.id);
+            *cleared = cleared.saturating_add(1);
+            *freed = freed.saturating_add(removed);
+            true
+        };
+
+        let compact_if_legacy = |entry: &mut ActiveSectionCache, freed: &mut u64| {
+            if !entry.has_legacy {
+                return;
+            }
+            let Ok(manifest) = self.manifest_for_shelf(&entry.id) else { return };
+            if let Ok(saved) = crate::sections::compact_legacy_dir(&entry.dir, manifest.sections.len()) {
+                *freed = freed.saturating_add(saved);
+                if let Some(info) = crate::sections::inspect_cache(&entry.dir) {
+                    entry.bytes = info.bytes;
+                    entry.has_legacy = info.has_legacy;
+                }
+            }
+        };
+
+        if max_books == 0 && max_bytes == 0 {
+            for entry in &entries {
+                try_evict(entry, &mut cleared_books, &mut freed_bytes);
+            }
+            return Ok(SectionCacheCleanResult { cleared_books, freed_bytes });
+        }
+
+        // Phase 1: Compact and account for all non-evictable caches first so they never cause
+        // later over-budget drift or non-idempotency.
+        let mut non_evictable_bytes = 0u64;
+        let mut candidates = Vec::with_capacity(entries.len());
+        for mut entry in entries {
+            if book::can_evict_section_cache(&entry.dir, entry.format, &entry.id, entry.is_text_version, false) {
+                candidates.push(entry);
+            } else {
+                compact_if_legacy(&mut entry, &mut freed_bytes);
+                non_evictable_bytes = non_evictable_bytes.saturating_add(entry.bytes);
+            }
+        }
+
+        // Phase 2: Keep MRU candidates that fit `(max_books, max_bytes)` alongside non-evictables.
+        let mut kept: Vec<ActiveSectionCache> = Vec::new();
+        let mut evictable_bytes = 0u64;
+        for mut entry in candidates {
+            let within_book_cap = (kept.len() as u32) < max_books;
+            let always_keep_top = kept.is_empty() && max_books > 0;
+            if within_book_cap {
+                compact_if_legacy(&mut entry, &mut freed_bytes);
+            }
+            let fits = always_keep_top
+                || (within_book_cap
+                    && non_evictable_bytes
+                        .saturating_add(evictable_bytes)
+                        .saturating_add(entry.bytes)
+                        <= max_bytes);
+            if fits {
+                evictable_bytes = evictable_bytes.saturating_add(entry.bytes);
+                kept.push(entry);
+            } else if !try_evict(&entry, &mut cleared_books, &mut freed_bytes) {
+                compact_if_legacy(&mut entry, &mut freed_bytes);
+                non_evictable_bytes = non_evictable_bytes.saturating_add(entry.bytes);
+            }
+        }
+
+        // Phase 3: If an older candidate turned out non-evictable (e.g. externally modified source)
+        // and pushed total usage past `max_bytes`, trim the oldest kept evictable entries until
+        // total bytes fit (always preserving at least 1 MRU entry when `max_books > 0`).
+        let min_kept = usize::from(max_books > 0);
+        while non_evictable_bytes.saturating_add(evictable_bytes) > max_bytes && kept.len() > min_kept {
+            let Some(tail) = kept.pop() else { break };
+            evictable_bytes = evictable_bytes.saturating_sub(tail.bytes);
+            if !try_evict(&tail, &mut cleared_books, &mut freed_bytes) {
+                non_evictable_bytes = non_evictable_bytes.saturating_add(tail.bytes);
+            }
+        }
+
+        Ok(SectionCacheCleanResult { cleared_books, freed_bytes })
     }
 
     /// Answers the WebView's request for `/book/<id>/s/<n>.html` (the section document) or
@@ -683,7 +950,9 @@ impl YuyueCore {
     pub fn sentences(&self, book_id: String, section: u32) -> Result<Vec<String>> {
         let manifest = self.manifest(&book_id)?;
         let rules = self.rules_for(&book_id, false)?;
-        let out = book::sentences(&self.book_dir(&book_id)?, section)?;
+        let dir = self.book_dir(&book_id)?;
+        let out = book::sentences(&dir, section)?;
+        self.touch_section_cache_once(&book_id, &dir);
         if rules.is_empty() {
             return Ok(out);
         }
@@ -994,8 +1263,9 @@ impl YuyueCore {
 
 impl YuyueCore {
     pub(crate) fn book_dir(&self, id: &str) -> Result<PathBuf> {
-        // Ids are hex hashes; anything else could point outside the books folder.
-        if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        // Ids are lowercase hex hashes; anything else could point outside the books folder
+        // or collide across case-sensitive vs case-insensitive filesystems.
+        if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')) {
             return Err(CoreError::not_found("book"));
         }
         Ok(self.books_dir.join(id))
@@ -1029,7 +1299,7 @@ impl YuyueCore {
     /// Lightweight manifest load for shelf listing: never triggers synchronous `book::reimport()`
     /// or TXT rebuilds during cold startup. Full migration runs lazily when `manifest()` is called
     /// upon opening the book.
-    fn manifest_for_shelf(&self, id: &str) -> Result<Arc<Manifest>> {
+    pub(crate) fn manifest_for_shelf(&self, id: &str) -> Result<Arc<Manifest>> {
         if let Some(m) = lock(&self.manifests).get(id) {
             return Ok(m.clone());
         }
@@ -1057,7 +1327,9 @@ impl YuyueCore {
                 return Ok(out);
             }
         }
-        let raw = book::section_html(&self.book_dir(book_id)?, section)?;
+        let dir = self.book_dir(book_id)?;
+        let raw = book::section_html(&dir, section)?;
+        self.touch_section_cache_once(book_id, &dir);
         let rules = self.rules_for(book_id, false)?;
         let transformed = Arc::new(if rules.is_empty() { raw } else { rules.apply_html(&raw) });
         let mut cache = lock(&self.section_html_cache);
@@ -1072,6 +1344,113 @@ impl YuyueCore {
     pub(crate) fn invalidate_section_html_cache(&self, book_id: &str) {
         lock(&self.section_html_cache).retain(|(k, _)| k.0 != book_id);
         self.forget_drama(book_id);
+    }
+
+    fn touch_section_cache_once(&self, book_id: &str, dir: &Path) {
+        let first = lock(&self.touched_section_caches).insert(book_id.to_string());
+        if first {
+            crate::sections::touch_cache(dir);
+        }
+    }
+
+    fn collect_active_section_caches(&self) -> Result<Vec<ActiveSectionCache>> {
+        struct BookMeta {
+            deleted: bool,
+            record: bool,
+            added_at: i64,
+            opened_at: i64,
+            format: Option<Format>,
+        }
+        let (books_meta, progress_at, text_versions) = {
+            let store = lock(&self.store);
+            let mut meta: HashMap<String, BookMeta> = HashMap::new();
+            store.visit_prefix_rows("book/", |entity, field, value, _| {
+                let Some(id) = entity.strip_prefix("book/") else { return };
+                let entry = meta.entry(id.to_string()).or_insert(BookMeta {
+                    deleted: false,
+                    record: false,
+                    added_at: 0,
+                    opened_at: 0,
+                    format: None,
+                });
+                match field {
+                    "deleted" => entry.deleted = value == json!(true),
+                    "record" => entry.record = value == json!(true),
+                    "addedAt" => entry.added_at = value.as_i64().unwrap_or(0),
+                    "openedAt" => entry.opened_at = value.as_i64().unwrap_or(0),
+                    "format" => {
+                        entry.format = value.as_str().and_then(|s| match s {
+                            "epub" => Some(Format::Epub),
+                            "txt" => Some(Format::Txt),
+                            "markdown" => Some(Format::Markdown),
+                            "pdf" => Some(Format::Pdf),
+                            "mobi" => Some(Format::Mobi),
+                            "audio" => Some(Format::Audio),
+                            "podcast" => Some(Format::Podcast),
+                            _ => None,
+                        });
+                    }
+                    _ => {}
+                }
+            })?;
+            let mut prog: HashMap<String, i64> = HashMap::new();
+            store.visit_prefix_rows("progress/", |entity, field, value, _| {
+                if field != "position" {
+                    return;
+                }
+                let Some((book_id, _)) = entity.strip_prefix("progress/").and_then(|r| r.split_once('/')) else {
+                    return;
+                };
+                let at = value.get("at").and_then(Value::as_i64).unwrap_or(0);
+                prog.entry(book_id.to_string())
+                    .and_modify(|cur| *cur = (*cur).max(at))
+                    .or_insert(at);
+            })?;
+            let mut tv = std::collections::HashSet::new();
+            store.visit_prefix_rows("textversion/", |entity, field, _, _| {
+                if field == "from"
+                    && let Some(id) = entity.strip_prefix("textversion/")
+                {
+                    tv.insert(id.to_string());
+                }
+            })?;
+            (meta, prog, tv)
+        };
+
+        let mut out = Vec::new();
+        for (id, meta) in books_meta {
+            if meta.deleted || meta.record {
+                continue;
+            }
+            let Ok(dir) = self.book_dir(&id) else { continue };
+            let Some(info) = crate::sections::inspect_cache(&dir) else {
+                continue;
+            };
+            let format = match meta.format {
+                Some(f) => f,
+                None => match self.manifest_for_shelf(&id) {
+                    Ok(m) => m.format,
+                    Err(_) => continue,
+                },
+            };
+            let last_used_ms = progress_at
+                .get(&id)
+                .copied()
+                .unwrap_or(0)
+                .max(meta.opened_at)
+                .max(info.mtime_ms)
+                .max(meta.added_at);
+            out.push(ActiveSectionCache {
+                is_text_version: text_versions.contains(&id),
+                has_legacy: info.has_legacy,
+                id,
+                dir,
+                format,
+                bytes: info.bytes,
+                last_used_ms,
+            });
+        }
+        Ok(out)
     }
 
     pub(crate) fn summary(&self, id: &str) -> Result<BookSummary> {
@@ -1826,6 +2205,159 @@ mod tests {
         let _ = core.book(book.id.clone()).unwrap();
         let after_open: Value = serde_json::from_str(&std::fs::read_to_string(&book_json).unwrap()).unwrap();
         assert_eq!(after_open["version"].as_u64(), Some(book::FORMAT_VERSION as u64));
+        drop(core);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn section_cache_clear_protects_unsafe_books_and_rebuilds_transparently() {
+        use std::io::Write;
+        let dir = temp("section-cache-clear");
+        let ext_dir = temp("section-cache-ext");
+        std::fs::create_dir_all(&ext_dir).unwrap();
+        let core = YuyueCore::open(dir.clone(), "Test".into(), "windows".into()).unwrap();
+
+        // 1. Managed EPUB
+        let epub = core.import_book(fixture("edge-cases.epub")).unwrap();
+        let epub_dir = core.book_dir(&epub.id).unwrap();
+        assert!(epub_dir.join(crate::sections::PACK_FILE).is_file());
+        assert!(!epub_dir.join("s").exists());
+        let epub_html_before = core.section_document(epub.id.clone(), 0, geometry()).unwrap();
+        let epub_sents_before = core.sentences(epub.id.clone(), 0).unwrap();
+
+        // 2. Linked TXT with intact source
+        let linked_ok_path = Path::new(&ext_dir).join("intact.txt");
+        std::fs::write(&linked_ok_path, "第一章 相逢\n\n春风十里，不如读一页好书。\n\n第二章 别离\n\n秋水共长天一色。\n").unwrap();
+        let linked_ok = core.link_book(linked_ok_path.to_string_lossy().into_owned()).unwrap();
+        let linked_ok_sents = core.sentences(linked_ok.id.clone(), 0).unwrap();
+
+        // 3. Linked TXT that gets modified on disk later (must NOT be evicted!)
+        let linked_mod_path = Path::new(&ext_dir).join("modified.txt");
+        std::fs::write(&linked_mod_path, "第一章 原版\n\n这是修改前的内容。\n").unwrap();
+        let linked_mod = core.link_book(linked_mod_path.to_string_lossy().into_owned()).unwrap();
+        std::fs::write(&linked_mod_path, "第一章 改版\n\n外部原文件已经被用户改写。\n").unwrap();
+
+        // 4. Linked ZIP entry
+        let zip_path = Path::new(&ext_dir).join("novels.zip");
+        {
+            let mut zw = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+            zw.start_file("卷一.txt", zip::write::SimpleFileOptions::default()).unwrap();
+            zw.write_all("第一章 启程\n\n山高水长。\n".as_bytes()).unwrap();
+            zw.finish().unwrap();
+        }
+        let inspected = core.inspect_book_archive(zip_path.to_string_lossy().into_owned()).unwrap();
+        let linked_zip = core
+            .link_zip_entry(
+                zip_path.to_string_lossy().into_owned(),
+                inspected.entries[0].entry.clone(),
+                inspected.entries[0].index,
+            )
+            .unwrap();
+        let linked_zip_sents = core.sentences(linked_zip.id.clone(), 0).unwrap();
+
+        // 5. External SAF-style book (must NOT be evicted!)
+        let staged_ext = Path::new(&ext_dir).join("saf.txt");
+        std::fs::write(&staged_ext, "第一章 云端\n\n来自外部权限的文本。\n").unwrap();
+        let ext_book = core
+            .link_external_book(
+                staged_ext.to_string_lossy().into_owned(),
+                "content://example/doc/1".into(),
+                None,
+                None,
+            )
+            .unwrap();
+        std::fs::remove_file(&staged_ext).unwrap();
+
+        // 6. Managed TXT marked as 文字版 (must NOT be evicted so AI polish edits stay intact!)
+        let tv_path = Path::new(&ext_dir).join("transcript.txt");
+        std::fs::write(&tv_path, "第一章 录音\n\n这是有声书文字版内容。\n").unwrap();
+        let tv_book = core.import_book(tv_path.to_string_lossy().into_owned()).unwrap();
+        lock(&core.store).set(&format!("textversion/{}", tv_book.id), "from", json!("rec-id")).unwrap();
+
+        let stats = core.section_cache_stats().unwrap();
+        assert_eq!(stats.cached_books, 6);
+        assert_eq!(stats.clearable_books, 4); // fast check excludes tv_book and ext_book; modified linked file is caught on hash check during prune
+
+        // Clear all clearable caches.
+        let cleaned = core.prune_section_cache(0, 0).unwrap();
+        assert_eq!(cleaned.cleared_books, 3, "epub + intact linked txt + linked zip cleared; modified/external/textversion protected");
+        assert!(cleaned.freed_bytes > 0);
+        assert!(!epub_dir.join(crate::sections::PACK_FILE).exists());
+        assert!(!core.book_dir(&linked_ok.id).unwrap().join(crate::sections::PACK_FILE).exists());
+        assert!(!core.book_dir(&linked_zip.id).unwrap().join(crate::sections::PACK_FILE).exists());
+        // Protected books still have their caches!
+        assert!(core.book_dir(&linked_mod.id).unwrap().join(crate::sections::PACK_FILE).is_file());
+        assert!(core.book_dir(&ext_book.id).unwrap().join(crate::sections::PACK_FILE).is_file());
+        assert!(core.book_dir(&tv_book.id).unwrap().join(crate::sections::PACK_FILE).is_file());
+
+        // Shelf listing must NOT wake up evicted caches.
+        assert_eq!(core.books().unwrap().len(), 6);
+        assert!(!epub_dir.join(crate::sections::PACK_FILE).exists());
+
+        // Concurrent reopen of cleared EPUB rebuilds cleanly and returns identical HTML & sentences.
+        let core_a = core.clone();
+        let epub_id_a = epub.id.clone();
+        let t1 = std::thread::spawn(move || core_a.sentences(epub_id_a, 0).unwrap());
+        let rebuilt_html = core.section_document(epub.id.clone(), 0, geometry()).unwrap();
+        let rebuilt_sents = t1.join().unwrap();
+        assert_eq!(rebuilt_html, epub_html_before);
+        assert_eq!(rebuilt_sents, epub_sents_before);
+        assert!(epub_dir.join(crate::sections::PACK_FILE).is_file());
+
+        // Cleared linked TXT and ZIP entry also rebuild transparently with exact sentence parity.
+        assert_eq!(core.sentences(linked_ok.id.clone(), 0).unwrap(), linked_ok_sents);
+        assert_eq!(core.sentences(linked_zip.id.clone(), 0).unwrap(), linked_zip_sents);
+
+        drop(core);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&ext_dir);
+    }
+
+    #[test]
+    fn section_cache_lru_prune_keeps_mru_and_compacts_legacy_s_dirs() {
+        let dir = temp("section-cache-lru");
+        let core = YuyueCore::open(dir.clone(), "Test".into(), "macos".into()).unwrap();
+
+        let make_txt = |name: &str, body: &str| {
+            let p = Path::new(&dir).join(name);
+            std::fs::write(&p, body).unwrap();
+            let b = core.import_book(p.to_string_lossy().into_owned()).unwrap();
+            let _ = std::fs::remove_file(&p);
+            b
+        };
+        let old_book = make_txt("old.txt", "第一章 旧书\n\n很久以前读过的一本书。");
+        let mid_book = make_txt("mid.txt", "第一章 中间书\n\n前几天读过的一本书。");
+        let new_book = make_txt("new.txt", "第一章 新书\n\n刚刚打开读的一本书。");
+
+        // Convert `new_book` back to a legacy uncompressed `s/` directory to verify auto-compaction.
+        let new_dir = core.book_dir(&new_book.id).unwrap();
+        let new_html = book::section_html(&new_dir, 0).unwrap();
+        let new_sents = book::sentences(&new_dir, 0).unwrap();
+        std::fs::remove_file(new_dir.join(crate::sections::PACK_FILE)).unwrap();
+        std::fs::create_dir_all(new_dir.join("s")).unwrap();
+        std::fs::write(new_dir.join("s/0.html"), &new_html).unwrap();
+        std::fs::write(new_dir.join("s/0.json"), serde_json::to_string(&new_sents).unwrap()).unwrap();
+        assert!(crate::sections::inspect_cache(&new_dir).is_some_and(|info| info.has_legacy));
+
+        // Establish explicit MRU order via progress timestamps (old < mid < new) far above file mtimes.
+        let base_at = now_ms() + 10_000_000;
+        {
+            let mut store = lock(&core.store);
+            let dev = store.device().to_string();
+            store.set(&format!("progress/{}/{dev}", old_book.id), "position", json!({"section": 0, "sentence": 0, "fraction": 0.1, "at": base_at + 100})).unwrap();
+            store.set(&format!("progress/{}/{dev}", mid_book.id), "position", json!({"section": 0, "sentence": 0, "fraction": 0.2, "at": base_at + 200})).unwrap();
+            store.set(&format!("progress/{}/{dev}", new_book.id), "position", json!({"section": 0, "sentence": 0, "fraction": 0.3, "at": base_at + 300})).unwrap();
+        }
+
+        let res = core.prune_section_cache(2, 100 * 1024 * 1024).unwrap();
+        assert_eq!(res.cleared_books, 1, "only the oldest book should be evicted");
+        assert!(!core.book_dir(&old_book.id).unwrap().join(crate::sections::PACK_FILE).exists());
+        assert!(core.book_dir(&mid_book.id).unwrap().join(crate::sections::PACK_FILE).is_file());
+        assert!(new_dir.join(crate::sections::PACK_FILE).is_file(), "kept legacy book should be compacted into sections.pak");
+        assert!(!new_dir.join("s").exists(), "legacy s/ folder should be removed after compaction");
+        assert_eq!(book::section_html(&new_dir, 0).unwrap(), new_html);
+        assert_eq!(book::sentences(&new_dir, 0).unwrap(), new_sents);
+
         drop(core);
         let _ = std::fs::remove_dir_all(&dir);
     }

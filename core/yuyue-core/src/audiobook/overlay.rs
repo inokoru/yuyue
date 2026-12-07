@@ -217,7 +217,7 @@ mod tests {
         let map = SyncMap::from_graded("rec", &book, MatchKind::Same, vec![total], &g, vec![], vec![], "1");
         let audio = dir.join("a.mp3");
         std::fs::write(&audio, [0u8; 128]).unwrap();
-        let html = std::fs::read_to_string(core.book_dir(&book).unwrap().join("s").join("0.html")).unwrap();
+        let html = crate::book::section_html(&core.book_dir(&book).unwrap(), 0).unwrap();
         let p = crate::audiobook::export::Package { id: &book, title: "背影（朗读）", author: "朱自清", lang: "zh", sections: vec![(0, "背影".into(), html)], audio: vec![("000.mp3".into(), audio, total)], resources: vec![], map: &map };
         let out = dir.join("out.epub");
         crate::audiobook::export::write_epub(&p, &out).unwrap();

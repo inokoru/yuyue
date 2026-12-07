@@ -429,11 +429,14 @@ impl YuyueCore {
             }
         };
         let manifest = self.manifest(&book)?;
+        let Ok(mut reader) = crate::book::SectionReader::open(&dir) else {
+            return Ok(preview);
+        };
         for (i, section) in manifest.sections.iter().enumerate() {
             if section.sentences == 0 {
                 continue;
             }
-            let Ok(sentences) = crate::book::sentences(&dir, i as u32) else { continue };
+            let Ok(sentences) = reader.sentences(i as u32) else { continue };
             for (s, text) in sentences.iter().enumerate() {
                 if section.is_speech_skipped(s as u32) {
                     continue;

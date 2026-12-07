@@ -43,6 +43,7 @@ pub mod rules;
 pub mod s3;
 pub mod script;
 pub mod mdict;
+pub(crate) mod sections;
 pub mod segment;
 pub mod sensevoice;
 pub mod shelf;

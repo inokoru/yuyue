@@ -148,9 +148,12 @@ impl YuyueCore {
                 continue;
             }
             let dir = self.book_dir(&book.id)?;
-            let manifest = self.manifest(&book.id)?;
+            let Ok(manifest) = self.manifest_for_shelf(&book.id) else { continue };
+            let Ok(Some(mut reader)) = crate::book::SectionReader::open_cached(&dir) else {
+                continue;
+            };
             let mut here = vec![0u32; words.len()];
-            visit_words(&dir, &manifest, |word| {
+            visit_words_with_reader(&mut reader, &manifest, |word| {
                 if let Some(indices) = form_of.get(&word) {
                     for &i in indices {
                         here[i] += 1;
@@ -198,13 +201,24 @@ impl YuyueCore {
 }
 
 /// Keep counts from readable chapters, but retry an incomplete book on the next lookup.
-fn visit_words(dir: &Path, manifest: &Manifest, mut visit: impl FnMut(String)) -> bool {
+fn visit_words(dir: &Path, manifest: &Manifest, visit: impl FnMut(String)) -> bool {
+    let Ok(mut reader) = crate::book::SectionReader::open(dir) else {
+        return false;
+    };
+    visit_words_with_reader(&mut reader, manifest, visit)
+}
+
+fn visit_words_with_reader(
+    reader: &mut crate::book::SectionReader,
+    manifest: &Manifest,
+    mut visit: impl FnMut(String),
+) -> bool {
     let mut complete = true;
     for (i, section) in manifest.sections.iter().enumerate() {
         if section.sentences == 0 {
             continue;
         }
-        let Ok(sentences) = crate::book::sentences(dir, i as u32) else {
+        let Ok(sentences) = reader.sentences(i as u32) else {
             complete = false;
             continue;
         };
@@ -342,12 +356,17 @@ mod tests {
         std::fs::write(&file, "A short story\n\nShe was twenty one when she arrived.").unwrap();
         let id = core.import_book(file.to_string_lossy().into_owned()).unwrap().id;
         let hit = core.search_book(id.clone(), "twenty one".into()).unwrap().remove(0);
-        let chapter = core.book_dir(&id).unwrap().join(format!("s/{}.json", hit.section));
-        let missing = chapter.with_extension("missing");
+        let book_dir = core.book_dir(&id).unwrap();
+        let pack = book_dir.join(crate::sections::PACK_FILE);
+        let orig = book_dir.join("original.txt");
+        let missing_pack = book_dir.join("sections.missing");
+        let missing_orig = book_dir.join("original.missing");
         let count = |word: &str| core.book_word_count(id.clone(), word.into()).unwrap();
-        std::fs::rename(&chapter, &missing).unwrap();
+        std::fs::rename(&pack, &missing_pack).unwrap();
+        std::fs::rename(&orig, &missing_orig).unwrap();
         assert_eq!(count("twenty"), 0);
-        std::fs::rename(&missing, &chapter).unwrap();
+        std::fs::rename(&missing_orig, &orig).unwrap();
+        std::fs::rename(&missing_pack, &pack).unwrap();
         assert_eq!(count("twenty"), 1);
 
         let ask = format!("polish:{}:{}:{}", hit.section, hit.sentence, hit.sentence);

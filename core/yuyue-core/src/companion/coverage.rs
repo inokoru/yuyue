@@ -276,7 +276,7 @@ fn text_cache_key(core: &YuyueCore, book_id: &str, manifest: &Manifest) -> Resul
 }
 
 fn load_section_sentences_fast(
-    book_dir: Option<&PathBuf>,
+    reader: &mut Option<book::SectionReader>,
     manifest: &Manifest,
     rules: &crate::rules::Rules,
     idx: usize,
@@ -287,10 +287,10 @@ fn load_section_sentences_fast(
     if matches!(manifest.format, Format::Audio | Format::Podcast | Format::Pdf) || sec.sentences == 0 {
         return Ok(Vec::new());
     }
-    let Some(dir) = book_dir else {
+    let Some(r) = reader.as_mut() else {
         return Ok(Vec::new());
     };
-    let out = book::sentences(dir, idx as u32)?;
+    let out = r.sentences(idx as u32)?;
     if rules.is_empty() {
         return Ok(out);
     }
@@ -377,14 +377,23 @@ pub(crate) fn load_book_revision(core: &YuyueCore, book_id: &str) -> Result<(Tex
     }
 
     let rules = core.rules_for(book_id, false)?;
-    let book_dir = core.book_dir(book_id).ok();
+    let has_text_sections = !matches!(manifest.format, Format::Audio | Format::Podcast | Format::Pdf)
+        && manifest.sections.iter().any(|s| s.sentences > 0);
+    let mut reader = if has_text_sections {
+        match core.book_dir(book_id) {
+            Ok(dir) => Some(book::SectionReader::open(&dir)?),
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
     let mut has_readable_text = false;
     let mut hasher = blake3::Hasher::new();
     hasher.update(book_id.as_bytes());
     hasher.update(&COMPANION_NORM_VERSION.to_le_bytes());
     hasher.update(&[manifest.format as u8]);
     for idx in 0..manifest.sections.len() {
-        let sents = load_section_sentences_fast(book_dir.as_ref(), &manifest, &rules, idx)?;
+        let sents = load_section_sentences_fast(&mut reader, &manifest, &rules, idx)?;
         if !has_readable_text && sents.iter().any(|s| !s.trim().is_empty()) {
             has_readable_text = true;
         }
@@ -423,8 +432,18 @@ pub(crate) fn load_book_text(core: &YuyueCore, book_id: &str) -> Result<Arc<Book
     hasher.update(&[manifest.format as u8]);
 
     let book_dir = core.book_dir(book_id).ok();
+    let has_text_sections = !matches!(manifest.format, Format::Audio | Format::Podcast | Format::Pdf)
+        && manifest.sections.iter().any(|s| s.sentences > 0);
+    let mut reader = if has_text_sections {
+        match &book_dir {
+            Some(dir) => Some(book::SectionReader::open(dir)?),
+            None => None,
+        }
+    } else {
+        None
+    };
     for idx in 0..manifest.sections.len() {
-        let sents = load_section_sentences_fast(book_dir.as_ref(), &manifest, &rules, idx)?;
+        let sents = load_section_sentences_fast(&mut reader, &manifest, &rules, idx)?;
         if !has_readable_text && sents.iter().any(|s| !s.trim().is_empty()) {
             has_readable_text = true;
         }
@@ -703,9 +722,12 @@ pub(crate) fn record_spans_internal(
     let mut section_sents: BTreeMap<u32, Vec<String>> = BTreeMap::new();
     if cached_snap.is_none() {
         let rules = core.rules_for(book_id, false)?;
-        let book_dir = core.book_dir(book_id).ok();
+        let mut reader = match core.book_dir(book_id) {
+            Ok(dir) => Some(book::SectionReader::open(&dir)?),
+            Err(_) => None,
+        };
         for &sec in grouped.keys() {
-            let sents = load_section_sentences_fast(book_dir.as_ref(), &manifest, &rules, sec as usize)?;
+            let sents = load_section_sentences_fast(&mut reader, &manifest, &rules, sec as usize)?;
             if !sents.is_empty() {
                 section_sents.insert(sec, sents);
             }

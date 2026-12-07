@@ -876,11 +876,14 @@ impl YuyueCore {
         let dir = self.book_dir(&book_id)?;
         let detail = self.book(book_id.clone())?;
         let text_rules = self.rules_for(&book_id, false)?;
+        let Ok(mut reader) = crate::book::SectionReader::open(&dir) else {
+            return Ok(preview);
+        };
         for (i, section) in detail.sections.iter().enumerate() {
             if section.sentences == 0 {
                 continue;
             }
-            let Ok(raw_html) = crate::book::section_html(&dir, i as u32) else { continue };
+            let Ok(raw_html) = reader.html(i as u32) else { continue };
             let html = text_rules.apply_html(&raw_html);
             for para in extract_paragraphs_clean(&html) {
                 for (b_start, b_end) in find_matches(&compiled, &para.text) {

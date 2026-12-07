@@ -560,7 +560,10 @@ impl YuyueCore {
     pub(crate) fn audiobook_move_marks(&self, from: &str, to: &str) -> Result<MarksMoved> {
         let to_n = self.manifest(to)?.sections.len() as u32;
         let to_dir = self.book_dir(to)?;
-        let sections: Vec<Vec<String>> = (0..to_n).map(|i| crate::book::sentences(&to_dir, i).unwrap_or_default()).collect();
+        let sections: Vec<Vec<String>> = match crate::book::SectionReader::open(&to_dir) {
+            Ok(mut reader) => (0..to_n).map(|i| reader.sentences(i).unwrap_or_default()).collect(),
+            Err(_) => vec![Vec::new(); to_n as usize],
+        };
         let from_n = self.manifest(from)?.sections.len().max(1) as f64;
         let chinese = self.lang_of_book(to);
         let mut out = MarksMoved { moved: 0, left: 0 };
@@ -618,7 +621,12 @@ impl YuyueCore {
         }
         // Each par on its sentence via a single-pass fragment index (O(HTML + P)).
         let dir = self.book_dir(&book_id)?;
-        let sections: Vec<String> = (0..m.sections.len()).map(|i| std::fs::read_to_string(dir.join("s").join(format!("{i}.html"))).unwrap_or_default()).collect();
+        let sections: Vec<String> = match crate::book::SectionReader::open(&dir) {
+            Ok(mut reader) => (0..m.sections.len())
+                .map(|i| reader.html(i as u32).unwrap_or_default())
+                .collect(),
+            Err(_) => vec![String::new(); m.sections.len()],
+        };
         let frag_index = super::overlay::build_index(&sections);
         let mut placed: Vec<(u32, u32, f64, f64)> = o
             .pars
@@ -1047,22 +1055,24 @@ impl YuyueCore {
         let dir = self.book_dir(&book)?;
         let mut sections = Vec::new();
         let mut resources: Vec<(String, Vec<u8>)> = Vec::new();
-        for (i, info) in m.sections.iter().enumerate() {
-            let Ok(html) = std::fs::read_to_string(dir.join("s").join(format!("{i}.html"))) else { continue };
-            // Pictures and the like the section points at, by their path under r/.
-            let mut rest = html.as_str();
-            while let Some(k) = rest.find("\"../r/") {
-                let tail = &rest[k + 6..];
-                let end = tail.find('"').unwrap_or(0);
-                let raw_name = &tail[..end];
-                let name = percent_encoding::percent_decode_str(raw_name).decode_utf8_lossy().into_owned();
-                if !name.is_empty() && !resources.iter().any(|r| r.0 == name)
-                    && let Some(bytes) = crate::book::read_resource_bytes(&dir, m.format, &name) {
-                        resources.push((name, bytes));
-                    }
-                rest = &tail[end..];
+        if let Ok(mut reader) = crate::book::SectionReader::open(&dir) {
+            for (i, info) in m.sections.iter().enumerate() {
+                let Ok(html) = reader.html(i as u32) else { continue };
+                // Pictures and the like the section points at, by their path under r/.
+                let mut rest = html.as_str();
+                while let Some(k) = rest.find("\"../r/") {
+                    let tail = &rest[k + 6..];
+                    let end = tail.find('"').unwrap_or(0);
+                    let raw_name = &tail[..end];
+                    let name = percent_encoding::percent_decode_str(raw_name).decode_utf8_lossy().into_owned();
+                    if !name.is_empty() && !resources.iter().any(|r| r.0 == name)
+                        && let Some(bytes) = crate::book::read_resource_bytes(&dir, m.format, &name) {
+                            resources.push((name, bytes));
+                        }
+                    rest = &tail[end..];
+                }
+                sections.push((i as u32, info.title.clone().unwrap_or_default(), html));
             }
-            sections.push((i as u32, info.title.clone().unwrap_or_default(), html));
         }
         let rec = self.audio_recording(book_id.clone())?;
         let audio: Vec<(String, std::path::PathBuf, f64)> = rec.files.iter().enumerate().map(|(i, f)| {
@@ -1125,7 +1135,10 @@ impl YuyueCore {
     pub fn audiobook_polish_asks(&self, book: String) -> Result<Vec<PolishAsk>> {
         let n = self.manifest(&book)?.sections.len() as u32;
         let dir = self.book_dir(&book)?;
-        let sections: Vec<Vec<String>> = (0..n).map(|i| crate::book::sentences(&dir, i).unwrap_or_default()).collect();
+        let sections: Vec<Vec<String>> = match crate::book::SectionReader::open(&dir) {
+            Ok(mut reader) => (0..n).map(|i| reader.sentences(i).unwrap_or_default()).collect(),
+            Err(_) => vec![Vec::new(); n as usize],
+        };
         Ok(super::textbook::polish_chunks(&sections)
             .into_iter()
             .map(|c| PolishAsk { id: format!("polish:{}:{}:{}", c.section, c.first, c.last), system: super::textbook::POLISH_PROMPT.into(), user: c.text })
@@ -1138,8 +1151,7 @@ impl YuyueCore {
         let parts: Vec<u32> = ask_id.split(':').skip(1).filter_map(|x| x.parse().ok()).collect();
         let [section, first, last] = parts[..] else { return Err(CoreError::Invalid { detail: "ask id".into() }) };
         let dir = self.book_dir(&book)?;
-        let mut sentences = crate::book::sentences(&dir, section)?;
-        let mut html = crate::book::section_html(&dir, section)?;
+        let (mut html, mut sentences) = crate::book::read_section(&dir, section)?;
         let chinese = self.lang_of_book(&book);
         let chunk = super::textbook::PolishChunk { section, first, last, text: String::new() };
         let mut made = 0;
@@ -1151,11 +1163,8 @@ impl YuyueCore {
             made += 1;
         }
         if made > 0 {
-            let json = serde_json::to_string(&sentences).map_err(|e| CoreError::Invalid { detail: e.to_string() })?;
-            let written = std::fs::write(dir.join("s").join(format!("{section}.json")), json);
+            crate::book::update_section(&dir, section, &html, &sentences)?;
             self.invalidate_word_index(&book);
-            written?;
-            std::fs::write(dir.join("s").join(format!("{section}.html")), html)?;
             crate::companion::coverage::cancel_book_turns(self, &book, false);
             let _ = lock(&self.store).local_delete(&crate::companion::coverage::rev_local_key(&book));
             self.companion.clear_book_caches(&book);

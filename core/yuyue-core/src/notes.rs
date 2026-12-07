@@ -493,12 +493,15 @@ impl YuyueCore {
         }
         let rules = self.rules_for(&book, false)?;
         let manifest = self.manifest(&book)?;
+        let Ok(mut reader) = crate::book::SectionReader::open(&dir) else {
+            return Ok(Vec::new());
+        };
         let mut out = Vec::new();
         for (i, section) in manifest.sections.iter().enumerate() {
             if section.sentences == 0 {
                 continue;
             }
-            let Ok(sentences) = crate::book::sentences(&dir, i as u32) else { continue };
+            let Ok(sentences) = reader.sentences(i as u32) else { continue };
             for (s, text) in sentences.into_iter().enumerate() {
                 let text = if rules.is_empty() { text } else { rules.apply(&text) };
                 let chars: Vec<char> = text.chars().collect();

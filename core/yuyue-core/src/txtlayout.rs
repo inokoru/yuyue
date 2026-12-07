@@ -75,8 +75,8 @@ impl YuyueCore {
 
     /// What a choice would make of the file, without changing the book.
     pub fn txt_layout(&self, book_id: String, choice: TxtChoice) -> Result<TxtLayout> {
-        self.txt_dir(&book_id)?;
-        let bytes = std::fs::read(self.original_file(book_id.clone())?)?;
+        let dir = self.txt_dir(&book_id)?;
+        let bytes = crate::book::read_original_bytes(&dir, crate::book::Format::Txt)?;
         let detected = txt::encoding_name(txt::decode_as(&bytes, None).encoding);
         let encoding = encoding(&choice)?;
         let mut layout = TxtLayout {
@@ -288,9 +288,11 @@ struct Flat {
 impl Flat {
     fn read(dir: &std::path::Path, m: &Manifest) -> Result<Flat> {
         let mut flat = Flat { starts: Vec::new(), offsets: Vec::new(), texts: Vec::new(), total: 0 };
+        let mut reader = book::SectionReader::open(dir).ok();
         for n in 0..m.sections.len() as u32 {
             flat.starts.push(flat.texts.len());
-            for s in book::sentences(dir, n).unwrap_or_default() {
+            let sents = reader.as_mut().and_then(|r| r.sentences(n).ok()).unwrap_or_default();
+            for s in sents {
                 flat.offsets.push(flat.total);
                 flat.total += s.chars().count();
                 flat.texts.push(s);
