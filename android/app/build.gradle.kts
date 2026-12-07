@@ -27,8 +27,8 @@ android {
         applicationId = "app.yuyue"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "0.2.3"
+        versionCode = 17
+        versionName = "0.2.4"
         if (!splitApks) {
             ndk { abiFilters += (customAbis ?: listOf("arm64-v8a", "armeabi-v7a")) }
         }

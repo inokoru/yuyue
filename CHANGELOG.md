@@ -4,6 +4,22 @@
 
 Each version has a section, newest first. The app's changelog page and update notices come from here.
 
+## 0.2.4 · 2026-12-07
+
+### zh
+- 阅读体验与桌面工作区升级：全端阅读器支持 EPUB 出版商内嵌字体、多关键词文字配色规则与划词即刻上色，点词查词可直接切换相邻词条无需关闭卡片；目录新增阅读进度导航与侧边进度拖动；macOS 与 Windows 新增可自动隐藏或钉住的悬浮阅读胶囊条以及可脱离主窗的独立书伴窗口，Windows 另支持 `Shift+Space` 向上翻页与底栏实时进度。
+- 听书、播客与声剧升级：全端新增单书独立朗读音量与最高 150% 响度增益；全端播客支持播放时正文与字幕同步跟随，统一播客控制栏的逐句模式、转录与音量调节；中文广播剧标签统一焕新为「声剧」，免费在线语音明确标注为「百度在线语音」。
+- 书架五态素签与多选批量管理：macOS、iOS 与 Android 书架的五种阅读状态（在读 / 想读 / 读过 / 搁置 / 弃读）升级为无框「素签微标」排版（在读配极细进度条，搁置与弃读封面柔和退色），全端换用新版生词本图标；全端笔记新增多选批量操作、「仅看划线」筛选与持久化全局标记索引；iOS 与 Android 书架支持批量「加入合集」，macOS 与 Windows 书架及笔记支持鼠标框选多选；Android 外观设置新增应用图标切换。
+- 书库存储、原文件关联与跨端同步：核心引擎升级为压缩 `sections.pak` 与 LRU 缓存，全端新增文件夹 / ZIP 压缩包原文件关联（macOS 沙盒授权、Android SAF、Windows 便携书库位置）与存储缓存管理页面，macOS 与 Windows 存储页支持查看和恢复最近删除的书籍；iOS 与 Android 新增蜂窝网络同步开关与按需下载；全端 WebDAV 同步新增自签名证书固定与 `405` 诊断提示。
+- Windows 界面焕新与全端性能优化：Windows 重绘 Win11 风格顶部标签栏、Fluent 2 远程书库弹窗、3×2 划线样式选择器与简/繁/英安装程序界面，并修复独立书窗抢焦点、筛选闪烁与列表全选框问题；全端系统性降低主线程 I/O、优化阅读器 DOM 排版与滚动合成层、隔离界面重绘并加固 SQLite 批处理与内存缓存。
+
+### en
+- Reading & desktop workspace upgrades: added embedded EPUB publisher font support, multi-keyword text color rules, and one-tap selection coloring across all platforms, plus one-tap word lookup switching without dismissing the card; added TOC progress navigation and edge progress scrubbing; added an auto-hiding/pinnable floating reader capsule and detached floating Book Companion window on macOS and Windows, plus `Shift+Space` page-up and live footer progress on Windows.
+- Listening, podcasts & Shengju upgrades: added per-book read-aloud volume with up to 150% loudness boost across all platforms; added live podcast subtitle follow-along and aligned step mode, transcription, and volume controls across platforms; unified Chinese audio drama labels to Shengju and labeled the free online TTS voice as Baidu Online Voice.
+- Refined shelf status tags & batch management: redesigned the five reading status indicators on macOS, iOS, and Android into borderless editorial micro-tags (hairline progress bar for active reading, gentle cover fade/desaturation for paused and dropped books) and updated the vocabulary icon across platforms; added multi-select batch actions, a plain-highlight filter, and a persistent global mark index for Notes; added batch Add to Collection on iOS and Android, marquee box selection on macOS and Windows shelves and notes, and an alternate app icon picker on Android.
+- Library storage, source/ZIP linking & sync: upgraded the core storage engine with compressed `sections.pak` and LRU caching, added folder and ZIP source linking (macOS sandbox bookmarks, Android SAF, Windows portable library locations) with cache management UI, and added recently deleted book restore in macOS and Windows storage settings; added mobile cellular sync controls and on-demand book downloads on iOS and Android; added WebDAV certificate pinning and HTTP 405 diagnostics across platforms.
+- Windows UI refresh & cross-platform performance: restyled the Windows top tab strip to match Windows 11, redesigned the OPDS/WebDAV dialog in Fluent 2 style, unified the 3×2 highlight style picker, localized the installer for zh-Hans/zh-Hant/en, and fixed detached window focus stealing, cover flicker, and list select-all; delivered broad performance improvements across core, reader, Apple, Android, and Windows by offloading main-thread I/O, optimizing DOM layout and compositor scrolling, isolating UI updates, and hardening SQLite batching.
+
 ## 0.2.3 · 2026-12-05
 
 ### zh
