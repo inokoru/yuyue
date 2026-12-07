@@ -361,17 +361,34 @@
                     </Border>
                 </Border>
 
-                <!-- Row 2: 主内容滚动舞台 -->
-                <ScrollViewer
-                    x:Name="MainScroller"
+                <!-- Row 2: 主内容滚动舞台 + 框选浮层 -->
+                <Grid
+                    x:Name="MainStageHost"
                     Grid.Row="2"
-                    VerticalScrollBarVisibility="Auto"
-                    HorizontalScrollBarVisibility="Disabled"
-                    Padding="24,18,24,28"
-                    Tapped="MainScroller_Tapped"
-                    SizeChanged="MainScroller_SizeChanged">
-                    <StackPanel x:Name="MainContentStack" Spacing="20" />
-                </ScrollViewer>
+                    Background="Transparent">
+                    <ScrollViewer
+                        x:Name="MainScroller"
+                        Background="Transparent"
+                        UseSystemFocusVisuals="False"
+                        VerticalScrollBarVisibility="Auto"
+                        HorizontalScrollBarVisibility="Disabled"
+                        Padding="24,18,24,28"
+                        Tapped="MainScroller_Tapped"
+                        ViewChanged="MainScroller_ViewChanged"
+                        SizeChanged="MainScroller_SizeChanged">
+                        <StackPanel x:Name="MainContentStack" Spacing="20" />
+                    </ScrollViewer>
+                    <Canvas
+                        x:Name="MarqueeOverlayCanvas"
+                        IsHitTestVisible="False"
+                        Visibility="Collapsed">
+                        <Border
+                            x:Name="MarqueeSelectionBox"
+                            BorderThickness="1"
+                            CornerRadius="3"
+                            IsHitTestVisible="False" />
+                    </Canvas>
+                </Grid>
 
                 <!-- 悬浮导入进度卡（右下角，逐文件进度、重复书统计与「在书架里显示」） -->
                 <Border

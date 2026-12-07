@@ -2664,12 +2664,15 @@ public sealed partial class LibraryView
                 try
                 {
                     string text = await e.DataView.GetTextAsync();
-                    if (text.StartsWith("yuyue-book:", StringComparison.Ordinal))
+                    var bookIds = ParseBookDragPayload(text);
+                    if (bookIds.Count > 0)
                     {
-                        string bid = text["yuyue-book:".Length..];
-                        _library.SetInCollection(colIdCap, bid, true);
+                        foreach (var bid in bookIds)
+                            _library.SetInCollection(colIdCap, bid, true);
                         RefreshBooks();
-                        ShowToast($"已加入「{colNameCap}」");
+                        ShowToast(bookIds.Count == 1
+                            ? $"已加入「{colNameCap}」"
+                            : L10n.Tr($"已将 {bookIds.Count} 本书加入「{colNameCap}」", $"Added {bookIds.Count} books to \"{colNameCap}\""));
                     }
                 }
                 catch { }

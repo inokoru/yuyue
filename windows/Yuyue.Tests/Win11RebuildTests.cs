@@ -550,4 +550,106 @@ public sealed class Win11RebuildTests : IDisposable
         Assert.Equal(120, global::Yuyue.UI.Shell.MainWindow.ComputeTabStripMaxWidth(320), 3);
         Assert.True(double.IsPositiveInfinity(global::Yuyue.UI.Shell.MainWindow.ComputeTabStripMaxWidth(0)));
     }
+
+    [Fact]
+    public void LibraryView_MarqueeGeometryAndSelectionModes_MatchExplorerSemantics()
+    {
+        Assert.Equal(
+            global::Yuyue.UI.Library.LibraryView.MarqueeSelectionMode.Replace,
+            global::Yuyue.UI.Library.LibraryView.ResolveMarqueeSelectionMode(ctrlPressed: false, shiftPressed: false));
+        Assert.Equal(
+            global::Yuyue.UI.Library.LibraryView.MarqueeSelectionMode.Add,
+            global::Yuyue.UI.Library.LibraryView.ResolveMarqueeSelectionMode(ctrlPressed: false, shiftPressed: true));
+        Assert.Equal(
+            global::Yuyue.UI.Library.LibraryView.MarqueeSelectionMode.Toggle,
+            global::Yuyue.UI.Library.LibraryView.ResolveMarqueeSelectionMode(ctrlPressed: true, shiftPressed: false));
+        Assert.Equal(
+            global::Yuyue.UI.Library.LibraryView.MarqueeSelectionMode.Toggle,
+            global::Yuyue.UI.Library.LibraryView.ResolveMarqueeSelectionMode(ctrlPressed: true, shiftPressed: true));
+
+        // Drag threshold (Euclidean distance >= 5px)
+        Assert.False(global::Yuyue.UI.Library.LibraryView.HasExceededMarqueeThreshold(new(100, 100), new(103, 103))); // ~4.24px
+        Assert.True(global::Yuyue.UI.Library.LibraryView.HasExceededMarqueeThreshold(new(100, 100), new(103, 104)));  // 5px
+        Assert.True(global::Yuyue.UI.Library.LibraryView.HasExceededMarqueeThreshold(new(100, 100), new(95, 100)));   // 5px left
+
+        // Normalized rect from any drag quadrant
+        var norm = global::Yuyue.UI.Library.LibraryView.BuildNormalizedMarqueeRect(new(300, 250), new(120, 80));
+        Assert.Equal(120, norm.X, 3);
+        Assert.Equal(80, norm.Y, 3);
+        Assert.Equal(180, norm.Width, 3);
+        Assert.Equal(170, norm.Height, 3);
+
+        // Intersection checks including exact-edge non-overlap and zero-thickness straight-line drag
+        var tile = new Windows.Foundation.Rect(100, 100, 120, 180);
+        Assert.True(global::Yuyue.UI.Library.LibraryView.MarqueeIntersectsItem(new(90, 90, 20, 20), tile));
+        Assert.False(global::Yuyue.UI.Library.LibraryView.MarqueeIntersectsItem(new(50, 100, 50, 50), tile)); // touches left edge only
+        Assert.True(global::Yuyue.UI.Library.LibraryView.MarqueeIntersectsItem(new(80, 150, 100, 0), tile));  // horizontal line drag
+        Assert.True(global::Yuyue.UI.Library.LibraryView.MarqueeIntersectsItem(new(150, 80, 0, 100), tile));  // vertical line drag
+        Assert.False(global::Yuyue.UI.Library.LibraryView.MarqueeIntersectsItem(new(90, 90, 50, 50), new(100, 100, 0, 50)));
+
+        // Replace / Add / Toggle modes across a 3-book row
+        var items = new List<(string Id, Windows.Foundation.Rect Bounds)>
+        {
+            ("book-a", new(24, 40, 120, 180)),
+            ("book-b", new(160, 40, 120, 180)),
+            ("book-c", new(296, 40, 120, 180)),
+        };
+        var initial = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "book-a", "book-c" };
+        var boxAB = new Windows.Foundation.Rect(50, 60, 150, 100); // hits A and B
+
+        var replaceRes = global::Yuyue.UI.Library.LibraryView.ComputeMarqueeSelection(
+            initial, items, boxAB, global::Yuyue.UI.Library.LibraryView.MarqueeSelectionMode.Replace);
+        Assert.Equal(2, replaceRes.Count);
+        Assert.Contains("book-a", replaceRes);
+        Assert.Contains("book-b", replaceRes);
+
+        var addRes = global::Yuyue.UI.Library.LibraryView.ComputeMarqueeSelection(
+            initial, items, boxAB, global::Yuyue.UI.Library.LibraryView.MarqueeSelectionMode.Add);
+        Assert.Equal(3, addRes.Count);
+        Assert.Contains("book-a", addRes);
+        Assert.Contains("book-b", addRes);
+        Assert.Contains("book-c", addRes);
+
+        var toggleRes = global::Yuyue.UI.Library.LibraryView.ComputeMarqueeSelection(
+            initial, items, boxAB, global::Yuyue.UI.Library.LibraryView.MarqueeSelectionMode.Toggle);
+        Assert.Equal(2, toggleRes.Count);
+        Assert.DoesNotContain("book-a", toggleRes); // toggled off
+        Assert.Contains("book-b", toggleRes);       // toggled on
+        Assert.Contains("book-c", toggleRes);       // untouched outside box
+    }
+
+    [Fact]
+    public void LibraryView_MarqueeAutoScrollRangeAndDragPayload_WorkCleanly()
+    {
+        // Auto-scroll deadzone and edge acceleration
+        Assert.Equal(0.0, global::Yuyue.UI.Library.LibraryView.ComputeMarqueeAutoScrollDelta(300, 600), 3);
+        double topNear = global::Yuyue.UI.Library.LibraryView.ComputeMarqueeAutoScrollDelta(20, 600);
+        double topOutside = global::Yuyue.UI.Library.LibraryView.ComputeMarqueeAutoScrollDelta(-30, 600);
+        Assert.True(topNear < 0);
+        Assert.True(topOutside < topNear);
+
+        double botNear = global::Yuyue.UI.Library.LibraryView.ComputeMarqueeAutoScrollDelta(580, 600);
+        double botOutside = global::Yuyue.UI.Library.LibraryView.ComputeMarqueeAutoScrollDelta(640, 600);
+        Assert.True(botNear > 0);
+        Assert.True(botOutside > botNear);
+        Assert.Equal(0.0, global::Yuyue.UI.Library.LibraryView.ComputeMarqueeAutoScrollDelta(20, 0), 3);
+
+        // Shift+Click range selection (forward, reverse, missing anchor)
+        string[] order = ["b1", "b2", "b3", "b4"];
+        Assert.Equal(["b2", "b3", "b4"], global::Yuyue.UI.Library.LibraryView.ComputeRangeSelectionIds(order, "b2", "b4"));
+        Assert.Equal(["b1", "b2", "b3"], global::Yuyue.UI.Library.LibraryView.ComputeRangeSelectionIds(order, "B3", "b1"));
+        Assert.Equal(["b4"], global::Yuyue.UI.Library.LibraryView.ComputeRangeSelectionIds(order, null, "b4"));
+        Assert.Equal(["b4"], global::Yuyue.UI.Library.LibraryView.ComputeRangeSelectionIds(order, "missing", "b4"));
+
+        // Multi-book vs single-book drag payload encode/decode
+        var single = global::Yuyue.UI.Library.LibraryView.EncodeBookDragPayload("b2", ["b1", "b3"]);
+        Assert.Equal("yuyue-book:b2", single);
+        Assert.Equal(["b2"], global::Yuyue.UI.Library.LibraryView.ParseBookDragPayload(single));
+
+        var multi = global::Yuyue.UI.Library.LibraryView.EncodeBookDragPayload("b2", ["b1", "b2", "b3"]);
+        Assert.StartsWith("yuyue-books:", multi);
+        Assert.Equal(["b1", "b2", "b3"], global::Yuyue.UI.Library.LibraryView.ParseBookDragPayload(multi));
+        Assert.Empty(global::Yuyue.UI.Library.LibraryView.ParseBookDragPayload("other-text"));
+        Assert.Empty(global::Yuyue.UI.Library.LibraryView.ParseBookDragPayload(null));
+    }
 }

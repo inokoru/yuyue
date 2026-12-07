@@ -130,6 +130,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         _ownerWindow = ownerWindow;
         _library = library;
         InitializeComponent();
+        InitializeMarqueeSelection();
         YYChrome.WireClearButton(InlineFilterBox);
 
         _recordBuilder = new BookRecordPageBuilder(this, library);
@@ -176,7 +177,9 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             _library.Prefs.LastShelfSection = section;
             _library.SavePrefs();
         }
+        CancelMarqueeSelection(restoreInitialSelection: false);
         _selectedBookIds.Clear();
+        _selectionAnchorBookId = null;
         UpdateNavSelectionVisuals();
         RenderCurrentSection();
     }
@@ -282,11 +285,18 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             }
         }
 
+        if (_marqueeActive && key == VirtualKey.Escape)
+        {
+            CancelMarqueeSelection(restoreInitialSelection: true);
+            return true;
+        }
+
         if (IsBooksSection() && _selectedBookIds.Count > 0)
         {
             if (key == VirtualKey.Escape)
             {
                 _selectedBookIds.Clear();
+                _selectionAnchorBookId = null;
                 UpdateBatchBarAndSelectionVisuals();
                 return true;
             }
@@ -462,12 +472,15 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
                     try
                     {
                         string text = await e.DataView.GetTextAsync();
-                        if (text.StartsWith("yuyue-book:", StringComparison.Ordinal))
+                        var bookIds = ParseBookDragPayload(text);
+                        if (bookIds.Count > 0)
                         {
-                            string bid = text["yuyue-book:".Length..];
-                            _library.SetInCollection(colId, bid, true);
+                            foreach (var bid in bookIds)
+                                _library.SetInCollection(colId, bid, true);
                             RefreshBooks();
-                            ShowToast($"已加入「{colLabel}」");
+                            ShowToast(bookIds.Count == 1
+                                ? $"已加入「{colLabel}」"
+                                : L10n.Tr($"已将 {bookIds.Count} 本书加入「{colLabel}」", $"Added {bookIds.Count} books to \"{colLabel}\""));
                         }
                     }
                     catch { }
@@ -681,8 +694,11 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             ClearNotesSelection(rerender: false);
         }
 
+        CancelMarqueeSelection(restoreInitialSelection: false);
         _selectionVisualUpdaters.Clear();
         _bookElementsById.Clear();
+        _nonMarqueeOriginElements.Clear();
+        _visibleBookIdsOrder.Clear();
         MainContentStack.Children.Clear();
 
         switch (_activeSection)
@@ -987,6 +1003,12 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
         var filtered = FilterAndSortBooks(source);
+        _visibleBookIdsOrder = filtered.Select(b => b.Id).ToList();
+        if (_selectionAnchorBookId is not null
+            && !_visibleBookIdsOrder.Contains(_selectionAnchorBookId, StringComparer.OrdinalIgnoreCase))
+        {
+            _selectionAnchorBookId = null;
+        }
         if (_selectedBookIds.Count > 0)
         {
             var visibleIds = filtered.Select(b => b.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -1080,6 +1102,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             Padding = new Thickness(14, 12, 14, 12),
             ContextFlyout = BuildBookMenuFlyout(book),
         };
+        _nonMarqueeOriginElements.Add(card);
         if (!string.IsNullOrEmpty(book.CoverPath) && File.Exists(book.CoverPath))
         {
             _ = TintContinueCardAsync(card, book.CoverPath, dark, p.Card);
@@ -1301,11 +1324,13 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             CanDrag = true,
         };
         _bookElementsById[book.Id] = tile;
+        _nonMarqueeOriginElements.Add(tile);
         tile.DragStarting += (_, e) =>
         {
-            e.Data.SetText($"yuyue-book:{book.Id}");
+            e.Data.SetText(EncodeBookDragPayload(book.Id, _selectedBookIds));
             e.Data.RequestedOperation = DataPackageOperation.Copy;
         };
+        tile.ContextRequested += (_, e) => TryShowBatchContextMenu(tile, e, book);
 
         var stack = new StackPanel { Spacing = 7 };
 
@@ -1522,6 +1547,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         };
         headerGrid.Tapped += (_, e) => e.Handled = true;
         headerGrid.DoubleTapped += (_, e) => e.Handled = true;
+        _nonMarqueeOriginElements.Add(headerGrid);
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.6, GridUnitType.Star) });
@@ -1623,11 +1649,13 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
                 CanDrag = true,
             };
             _bookElementsById[book.Id] = rowBorder;
+            _nonMarqueeOriginElements.Add(rowBorder);
             rowBorder.DragStarting += (_, e) =>
             {
-                e.Data.SetText($"yuyue-book:{book.Id}");
+                e.Data.SetText(EncodeBookDragPayload(book.Id, _selectedBookIds));
                 e.Data.RequestedOperation = DataPackageOperation.Copy;
             };
+            rowBorder.ContextRequested += (_, e) => TryShowBatchContextMenu(rowBorder, e, book);
             var rg = new Grid { ColumnSpacing = 12 };
             rg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
             rg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
@@ -1799,9 +1827,23 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
     private void HandleBookTileClick(BookSummary book)
     {
         bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
-        if (_library.Prefs.ShelfSingleClickOpen && !ctrl && _selectedBookIds.Count == 0)
+        bool shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+        if (_library.Prefs.ShelfSingleClickOpen && !ctrl && !shift && _selectedBookIds.Count == 0)
         {
             TryOpenBook(book);
+            return;
+        }
+
+        if (shift)
+        {
+            _lastClickedBookId = null;
+            var range = ComputeRangeSelectionIds(_visibleBookIdsOrder, _selectionAnchorBookId, book.Id);
+            if (!ctrl)
+                _selectedBookIds.Clear();
+            foreach (var id in range)
+                _selectedBookIds.Add(id);
+            _selectionAnchorBookId ??= book.Id;
+            UpdateBatchBarAndSelectionVisuals();
             return;
         }
 
@@ -1822,6 +1864,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
         _lastClickedBookId = book.Id;
         _lastClickTickMs = now;
+        _selectionAnchorBookId = book.Id;
 
         if (_selectedBookIds.Count != 1 || !_selectedBookIds.Contains(book.Id))
         {
@@ -1834,7 +1877,13 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
     private void MainScroller_Tapped(object sender, TappedRoutedEventArgs e)
     {
         if (e.Handled) return;
+        if (_suppressNextScrollerTap)
+        {
+            _suppressNextScrollerTap = false;
+            return;
+        }
         _lastClickedBookId = null;
+        _selectionAnchorBookId = null;
         if (_selectedBookIds.Count > 0)
         {
             _selectedBookIds.Clear();
@@ -1847,6 +1896,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         _lastClickedBookId = null;
         if (!_selectedBookIds.Add(bookId))
             _selectedBookIds.Remove(bookId);
+        _selectionAnchorBookId = bookId;
         UpdateBatchBarAndSelectionVisuals();
     }
 
@@ -2115,31 +2165,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             var sCap = st;
             var lblCap = lbl;
             var mi = new MenuFlyoutItem { Text = L10n.T(lbl) };
-            mi.Click += (_, _) =>
-            {
-                var snapshots = _shelfBooks
-                    .Concat(_keptBooks)
-                    .GroupBy(b => b.Id, StringComparer.OrdinalIgnoreCase)
-                    .Select(g => g.First())
-                    .Where(b => _selectedBookIds.Contains(b.Id) && b.Status != sCap)
-                    .Select(b => (b.Id, Prev: b.Status))
-                    .ToList();
-                if (snapshots.Count == 0) return;
-                foreach (var (id, prev) in snapshots)
-                {
-                    try { ApplyBookStatusRaw(id, prev, sCap); } catch { }
-                }
-                RefreshBooks();
-                ShowToast(
-                    $"已将 {snapshots.Count} 本书标为「{L10n.T(lblCap)}」",
-                    canUndo: true,
-                    undo: () =>
-                    {
-                        foreach (var (id, prev) in snapshots)
-                            try { ApplyBookStatusRaw(id, sCap, prev); } catch { }
-                        RefreshBooks();
-                    });
-            };
+            mi.Click += (_, _) => ApplyBatchStatus(sCap, lblCap);
             flyout.Items.Add(mi);
         }
         BatchStatusBtn.Flyout = flyout;
@@ -2420,6 +2446,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
     private void BatchClearSelection_Click(object sender, RoutedEventArgs e)
     {
         _selectedBookIds.Clear();
+        _selectionAnchorBookId = null;
         UpdateBatchBarAndSelectionVisuals();
     }
 
@@ -2691,6 +2718,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
     {
         if (_disposed) return;
         _disposed = true;
+        CancelMarqueeSelection(restoreInitialSelection: false);
         _highlightTimer?.Stop();
         _importCardAutoHideTimer?.Stop();
         _library.SystemIntegration.PlaybackStateChanged -= OnPlaybackStateChanged;
