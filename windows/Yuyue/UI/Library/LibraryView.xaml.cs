@@ -256,6 +256,12 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
     public bool HandleWindowKeyDown(VirtualKey key, bool ctrl, bool shift, bool alt)
     {
+        if (_marqueeActive && key == VirtualKey.Escape)
+        {
+            CancelMarqueeSelection(restoreInitialSelection: true);
+            return true;
+        }
+
         if (_activeSection == "podcasts" && !ctrl && !alt && _podcastBuilder.HandleKeyDown(key))
             return true;
 
@@ -283,12 +289,6 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
                 SelectAllVisibleBooks();
                 return true;
             }
-        }
-
-        if (_marqueeActive && key == VirtualKey.Escape)
-        {
-            CancelMarqueeSelection(restoreInitialSelection: true);
-            return true;
         }
 
         if (IsBooksSection() && _selectedBookIds.Count > 0)
@@ -697,6 +697,8 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         CancelMarqueeSelection(restoreInitialSelection: false);
         _selectionVisualUpdaters.Clear();
         _bookElementsById.Clear();
+        _noteElementsByKey.Clear();
+        _noteSelectionVisualUpdaters.Clear();
         _nonMarqueeOriginElements.Clear();
         _visibleBookIdsOrder.Clear();
         MainContentStack.Children.Clear();

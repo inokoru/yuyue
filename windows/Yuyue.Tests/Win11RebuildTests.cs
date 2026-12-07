@@ -616,6 +616,21 @@ public sealed class Win11RebuildTests : IDisposable
         Assert.DoesNotContain("book-a", toggleRes); // toggled off
         Assert.Contains("book-b", toggleRes);       // toggled on
         Assert.Contains("book-c", toggleRes);       // untouched outside box
+
+        // Ordinal comparer for case-sensitive note keys ("book/markA" vs "book/marka")
+        var noteItems = new List<(string Id, Windows.Foundation.Rect Bounds)>
+        {
+            ("b1/markA", new(24, 40, 420, 88)),
+            ("b1/marka", new(24, 136, 420, 88)),
+        };
+        var noteInitial = new HashSet<string>(StringComparer.Ordinal) { "b1/markA" };
+        var noteToggle = global::Yuyue.UI.Library.LibraryView.ComputeMarqueeSelection(
+            noteInitial, noteItems, new(10, 140, 200, 40),
+            global::Yuyue.UI.Library.LibraryView.MarqueeSelectionMode.Toggle,
+            StringComparer.Ordinal);
+        Assert.Equal(2, noteToggle.Count);
+        Assert.Contains("b1/markA", noteToggle);
+        Assert.Contains("b1/marka", noteToggle);
     }
 
     [Fact]

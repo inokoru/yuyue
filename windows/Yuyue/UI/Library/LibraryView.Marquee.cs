@@ -22,14 +22,25 @@ public sealed partial class LibraryView
         Toggle,
     }
 
+    internal enum MarqueeTargetKind
+    {
+        None,
+        Books,
+        Notes,
+    }
+
     private const double MarqueeDragThresholdPx = 5.0;
     private const double MarqueeAutoScrollEdgePx = 36.0;
     private const double MarqueeAutoScrollMaxStepPx = 18.0;
 
     private readonly HashSet<DependencyObject> _nonMarqueeOriginElements = new();
+    private readonly Dictionary<string, Border> _noteElementsByKey = new(StringComparer.Ordinal);
+    private readonly List<Action> _noteSelectionVisualUpdaters = [];
     private List<string> _visibleBookIdsOrder = [];
     private string? _selectionAnchorBookId;
 
+    private MarqueeTargetKind _marqueeTargetKind = MarqueeTargetKind.None;
+    private bool _marqueeNotesWasSelecting;
     private bool _marqueePending;
     private bool _marqueeActive;
     private bool _marqueePointerCaptured;
@@ -111,16 +122,18 @@ public sealed partial class LibraryView
         IReadOnlySet<string> initialSelection,
         IReadOnlyList<(string Id, Rect Bounds)> items,
         Rect marqueeRect,
-        MarqueeSelectionMode mode)
+        MarqueeSelectionMode mode,
+        IEqualityComparer<string>? comparer = null)
     {
-        var hits = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var cmp = comparer ?? StringComparer.OrdinalIgnoreCase;
+        var hits = new HashSet<string>(cmp);
         for (int i = 0; i < items.Count; i++)
         {
             if (MarqueeIntersectsItem(marqueeRect, items[i].Bounds))
                 hits.Add(items[i].Id);
         }
 
-        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new HashSet<string>(cmp);
         switch (mode)
         {
             case MarqueeSelectionMode.Add:
@@ -261,12 +274,22 @@ public sealed partial class LibraryView
         return false;
     }
 
+    private MarqueeTargetKind GetActiveMarqueeTargetKind()
+    {
+        if (IsBooksSection() && _bookElementsById.Count > 0)
+            return MarqueeTargetKind.Books;
+        if (_activeSection == "notes" && _noteElementsByKey.Count > 0)
+            return MarqueeTargetKind.Notes;
+        return MarqueeTargetKind.None;
+    }
+
     private void MainStageHost_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
         if (_marqueePending || _marqueeActive) return;
         _suppressNextScrollerTap = false;
 
-        if (!IsBooksSection() || _bookElementsById.Count == 0) return;
+        var targetKind = GetActiveMarqueeTargetKind();
+        if (targetKind == MarqueeTargetKind.None) return;
         if (e.Pointer.PointerDeviceType is not (PointerDeviceType.Mouse or PointerDeviceType.Pen)) return;
 
         var pt = e.GetCurrentPoint(MainScroller);
@@ -283,6 +306,7 @@ public sealed partial class LibraryView
         bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
         bool shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
 
+        _marqueeTargetKind = targetKind;
         _marqueeMode = ResolveMarqueeSelectionMode(ctrl, shift);
         _marqueePointerId = e.Pointer.PointerId;
         _marqueePending = true;
@@ -340,10 +364,11 @@ public sealed partial class LibraryView
 
         // Empty-space click without exceeding drag threshold
         var mode = _marqueeMode;
+        var kind = _marqueeTargetKind;
         ResetMarqueeTrackingState();
         _suppressNextScrollerTap = true;
 
-        if (mode == MarqueeSelectionMode.Replace)
+        if (kind == MarqueeTargetKind.Books && mode == MarqueeSelectionMode.Replace)
         {
             _lastClickedBookId = null;
             _selectionAnchorBookId = null;
@@ -406,8 +431,20 @@ public sealed partial class LibraryView
         {
             MainScroller.Focus(FocusState.Programmatic);
         }
-        _marqueeInitialSelection = new HashSet<string>(_selectedBookIds, StringComparer.OrdinalIgnoreCase);
-        _marqueeItemBounds = CaptureBookContentBounds();
+        if (_marqueeTargetKind == MarqueeTargetKind.Notes)
+        {
+            _marqueeNotesWasSelecting = _notesSelecting;
+            _marqueeInitialSelection = new HashSet<string>(_selectedNoteKeys, StringComparer.Ordinal);
+            ClearNotesDockNotice();
+            _notesSelecting = true;
+            _marqueeItemBounds = CaptureContentBounds(_noteElementsByKey);
+            UpdateNotesSelectionChrome();
+        }
+        else
+        {
+            _marqueeInitialSelection = new HashSet<string>(_selectedBookIds, StringComparer.OrdinalIgnoreCase);
+            _marqueeItemBounds = CaptureContentBounds(_bookElementsById);
+        }
 
         bool dark = ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
@@ -420,19 +457,19 @@ public sealed partial class LibraryView
         StartMarqueeAutoScroll();
     }
 
-    private List<(string Id, Rect Bounds)> CaptureBookContentBounds()
+    private List<(string Id, Rect Bounds)> CaptureContentBounds(IReadOnlyDictionary<string, Border> elements)
     {
-        var list = new List<(string Id, Rect Bounds)>(_bookElementsById.Count);
+        var list = new List<(string Id, Rect Bounds)>(elements.Count);
         double hOff = MainScroller.HorizontalOffset;
         double vOff = MainScroller.VerticalOffset;
 
-        foreach (var (bookId, elem) in _bookElementsById)
+        foreach (var (id, elem) in elements)
         {
             if (elem.ActualWidth <= 0 || elem.ActualHeight <= 0) continue;
             try
             {
                 var topLeft = elem.TransformToVisual(MainScroller).TransformPoint(new Point(0, 0));
-                list.Add((bookId, new Rect(topLeft.X + hOff, topLeft.Y + vOff, elem.ActualWidth, elem.ActualHeight)));
+                list.Add((id, new Rect(topLeft.X + hOff, topLeft.Y + vOff, elem.ActualWidth, elem.ActualHeight)));
             }
             catch
             {
@@ -440,6 +477,13 @@ public sealed partial class LibraryView
             }
         }
         return list;
+    }
+
+    private void UpdateNotesMarqueeVisualsAndChrome()
+    {
+        foreach (var updater in _noteSelectionVisualUpdaters)
+            updater();
+        UpdateNotesSelectionChrome();
     }
 
     private void UpdateMarqueeAtOffset(double horizontalOffset, double verticalOffset)
@@ -467,16 +511,36 @@ public sealed partial class LibraryView
         MarqueeSelectionBox.Width = Math.Max(1.0, marqueeContentRect.Width);
         MarqueeSelectionBox.Height = Math.Max(1.0, marqueeContentRect.Height);
 
-        var nextSelection = ComputeMarqueeSelection(
+        if (_marqueeTargetKind == MarqueeTargetKind.Notes)
+        {
+            var nextSelection = ComputeMarqueeSelection(
+                _marqueeInitialSelection,
+                _marqueeItemBounds,
+                marqueeContentRect,
+                _marqueeMode,
+                StringComparer.Ordinal);
+
+            if (!_selectedNoteKeys.SetEquals(nextSelection))
+            {
+                _selectedNoteKeys.Clear();
+                foreach (var key in nextSelection)
+                    _selectedNoteKeys.Add(key);
+                UpdateNotesMarqueeVisualsAndChrome();
+            }
+            return;
+        }
+
+        var nextBooks = ComputeMarqueeSelection(
             _marqueeInitialSelection,
             _marqueeItemBounds,
             marqueeContentRect,
-            _marqueeMode);
+            _marqueeMode,
+            StringComparer.OrdinalIgnoreCase);
 
-        if (!_selectedBookIds.SetEquals(nextSelection))
+        if (!_selectedBookIds.SetEquals(nextBooks))
         {
             _selectedBookIds.Clear();
-            foreach (var id in nextSelection)
+            foreach (var id in nextBooks)
                 _selectedBookIds.Add(id);
             UpdateBatchBarAndSelectionVisuals();
         }
@@ -525,6 +589,33 @@ public sealed partial class LibraryView
     private void FinishMarqueeSelection()
     {
         _suppressNextScrollerTap = true;
+        var kind = _marqueeTargetKind;
+        bool notesWasSelecting = _marqueeNotesWasSelecting;
+
+        if (kind == MarqueeTargetKind.Notes)
+        {
+            if (_selectedNoteKeys.Count == 0)
+            {
+                _notesSelectAnchorKey = null;
+                if (!notesWasSelecting)
+                    _notesSelecting = false;
+            }
+            else if (_notesSelectAnchorKey is null || !_selectedNoteKeys.Contains(_notesSelectAnchorKey))
+            {
+                _notesSelectAnchorKey = _notesVisibleEntries
+                    .Select(e => NoteKey(e.BookId, e.Mark.Id))
+                    .FirstOrDefault(k => _selectedNoteKeys.Contains(k))
+                    ?? _selectedNoteKeys.First();
+            }
+
+            ResetMarqueeTrackingState();
+            if (_notesSelecting)
+                RerenderNotesIfMounted();
+            else
+                UpdateNotesMarqueeVisualsAndChrome();
+            return;
+        }
+
         if (_selectedBookIds.Count == 0)
         {
             _selectionAnchorBookId = null;
@@ -540,8 +631,10 @@ public sealed partial class LibraryView
     private void CancelMarqueeSelection(bool restoreInitialSelection)
     {
         bool wasActive = _marqueeActive;
+        var kind = _marqueeTargetKind;
+        bool notesWasSelecting = _marqueeNotesWasSelecting;
         HashSet<string>? restore = (wasActive && restoreInitialSelection)
-            ? new HashSet<string>(_marqueeInitialSelection, StringComparer.OrdinalIgnoreCase)
+            ? new HashSet<string>(_marqueeInitialSelection, kind == MarqueeTargetKind.Notes ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase)
             : null;
 
         if (wasActive)
@@ -549,7 +642,20 @@ public sealed partial class LibraryView
 
         ResetMarqueeTrackingState();
 
-        if (restore is not null && !_selectedBookIds.SetEquals(restore))
+        if (restore is null)
+            return;
+
+        if (kind == MarqueeTargetKind.Notes)
+        {
+            _notesSelecting = notesWasSelecting;
+            _selectedNoteKeys.Clear();
+            foreach (var key in restore)
+                _selectedNoteKeys.Add(key);
+            UpdateNotesMarqueeVisualsAndChrome();
+            return;
+        }
+
+        if (!_selectedBookIds.SetEquals(restore))
         {
             _selectedBookIds.Clear();
             foreach (var id in restore)
@@ -564,6 +670,8 @@ public sealed partial class LibraryView
         var capturedPointer = _marqueeCapturedPointer;
         bool wasCaptured = _marqueePointerCaptured;
 
+        _marqueeTargetKind = MarqueeTargetKind.None;
+        _marqueeNotesWasSelecting = false;
         _marqueePending = false;
         _marqueeActive = false;
         _marqueePointerCaptured = false;

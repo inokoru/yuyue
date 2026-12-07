@@ -739,6 +739,12 @@ public sealed partial class LibraryView
     {
         RenderNotesFilterStrip(filterBarHost, resultsHost, dark, searchBox);
 
+        CancelMarqueeSelection(restoreInitialSelection: false);
+        _noteElementsByKey.Clear();
+        _noteSelectionVisualUpdaters.Clear();
+        _nonMarqueeOriginElements.Clear();
+        _nonMarqueeOriginElements.Add(filterBarHost);
+
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
         resultsHost.Children.Clear();
@@ -806,14 +812,23 @@ public sealed partial class LibraryView
             string? displayAuthor = capBook?.Authors.FirstOrDefault() ?? entry.BookAuthors.FirstOrDefault();
             string locLabel = global::Yuyue.Reader.FluentNoteUI.FormatLocationLabel(entry.ChapterTitle, capBook?.Format, capMark.Section, capMark.Start.Sentence);
 
+            var normalBgBrush = ThemeHelper.Brush(p.Card);
+            var selectedBgBrush = ThemeHelper.Brush(tc.AccentSoft);
+            var normalBorderBrush = ThemeHelper.Brush(p.Line);
+            var selectedBorderBrush = ThemeHelper.Brush(tc.Accent);
+            var normalThickness = new Thickness(1);
+            var selectedThickness = new Thickness(1.5);
+
             var card = new Border
             {
                 CornerRadius = new CornerRadius(8),
-                Background = ThemeHelper.Brush(isSelected ? tc.AccentSoft : p.Card),
-                BorderBrush = ThemeHelper.Brush(isSelected ? tc.Accent : p.Line),
-                BorderThickness = new Thickness(isSelected ? 1.5 : 1),
+                Background = isSelected ? selectedBgBrush : normalBgBrush,
+                BorderBrush = isSelected ? selectedBorderBrush : normalBorderBrush,
+                BorderThickness = isSelected ? selectedThickness : normalThickness,
                 Padding = new Thickness(16, 12, 14, 12),
             };
+            _noteElementsByKey[entryKey] = card;
+            _nonMarqueeOriginElements.Add(card);
             var stack = new StackPanel { Spacing = 8 };
 
             var header = new Grid { ColumnSpacing = 12 };
@@ -1133,6 +1148,7 @@ public sealed partial class LibraryView
                     stylePlacement: FlyoutPlacementMode.BottomEdgeAlignedLeft);
             }
 
+            Border? checkBoxHost = null;
             if (_notesSelecting)
             {
                 // Prototype-exact 2-column card: dedicated left checkbox column + indented card content
@@ -1141,11 +1157,15 @@ public sealed partial class LibraryView
                 cardRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
                 var checkBox = global::Yuyue.Reader.FluentNoteUI.BuildSelectionIndicator(isSelected, null, p, tc);
-                checkBox.VerticalAlignment = VerticalAlignment.Top;
-                checkBox.Margin = new Thickness(0, 2, 0, 0);
-                Grid.SetColumn(checkBox, 0);
+                checkBoxHost = new Border
+                {
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, 2, 0, 0),
+                    Child = checkBox,
+                };
+                Grid.SetColumn(checkBoxHost, 0);
                 Grid.SetColumn(stack, 1);
-                cardRow.Children.Add(checkBox);
+                cardRow.Children.Add(checkBoxHost);
                 cardRow.Children.Add(stack);
                 card.Child = cardRow;
             }
@@ -1153,6 +1173,17 @@ public sealed partial class LibraryView
             {
                 card.Child = stack;
             }
+
+            void SyncNoteCardVisual()
+            {
+                bool sel = _notesSelecting && _selectedNoteKeys.Contains(entryKey);
+                card.Background = sel ? selectedBgBrush : normalBgBrush;
+                card.BorderBrush = sel ? selectedBorderBrush : normalBorderBrush;
+                card.BorderThickness = sel ? selectedThickness : normalThickness;
+                if (checkBoxHost is not null)
+                    checkBoxHost.Child = global::Yuyue.Reader.FluentNoteUI.BuildSelectionIndicator(sel, null, p, tc);
+            }
+            _noteSelectionVisualUpdaters.Add(SyncNoteCardVisual);
             return card;
         }
 
@@ -1368,6 +1399,7 @@ public sealed partial class LibraryView
             VerticalAlignment = VerticalAlignment.Top,
             Child = railStack,
         };
+        _nonMarqueeOriginElements.Add(railCard);
         Grid.SetColumn(railCard, 0);
         split.Children.Add(railCard);
 
@@ -1488,7 +1520,7 @@ public sealed partial class LibraryView
         Grid.SetColumn(headActions, 2);
         bookHeadGrid.Children.Add(headActions);
 
-        detailStack.Children.Add(new Border
+        var bookHeadCard = new Border
         {
             CornerRadius = new CornerRadius(10),
             Background = ThemeHelper.Brush(p.Card),
@@ -1496,7 +1528,9 @@ public sealed partial class LibraryView
             BorderThickness = new Thickness(1),
             Padding = new Thickness(16, 12, 16, 12),
             Child = bookHeadGrid,
-        });
+        };
+        _nonMarqueeOriginElements.Add(bookHeadCard);
+        detailStack.Children.Add(bookHeadCard);
 
         // Query selected book's marks in reading order
         MarkIndexPage bookPage;
@@ -1737,6 +1771,7 @@ public sealed partial class LibraryView
                     BorderThickness = new Thickness(1),
                     Padding = new Thickness(18, 12, 14, 12),
                 };
+                _nonMarqueeOriginElements.Add(reviewCard);
                 var row = new Grid { ColumnSpacing = 16 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
