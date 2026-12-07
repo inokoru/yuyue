@@ -2225,11 +2225,44 @@ public sealed partial class SettingsView
             cleanBtn,
             dark: dark));
 
+        var deletedItems = new List<(BookSummary Book, long Bytes)>();
+        long deletedBytes = 0;
+        try
+        {
+            foreach (var book in _library.GetDeletedBooks())
+            {
+                long bytes = ComputeDirectoryBytes(Path.Combine(_library.DataDir, "books", book.Id));
+                deletedItems.Add((book, bytes));
+                deletedBytes += bytes;
+            }
+        }
+        catch { }
+
+        int unpurgedRecordCount = 0;
+        long unpurgedRecordBytes = 0;
+        try
+        {
+            foreach (var book in _library.GetKeptBooks())
+            {
+                if (!book.Record) continue;
+                string recDir = Path.Combine(_library.DataDir, "books", book.Id);
+                if (!Directory.Exists(recDir)) continue;
+                unpurgedRecordCount++;
+                unpurgedRecordBytes += ComputeDirectoryBytes(recDir);
+            }
+        }
+        catch { }
+
+        long totalPurgeableBytes = deletedBytes + unpurgedRecordBytes;
+        bool hasAnythingToPurge = deletedItems.Count > 0 || unpurgedRecordCount > 0;
+        var p = ThemeHelper.Palette(dark);
+
         var purgeBtn = new Button
         {
             Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
             Content = L10n.T("彻底清空…"),
-            Foreground = ThemeHelper.Brush(ThemeHelper.Palette(dark).Danger),
+            Foreground = ThemeHelper.Brush(p.Danger),
+            IsEnabled = hasAnythingToPurge,
         };
         purgeBtn.Click += async (_, _) =>
         {
@@ -2248,29 +2281,143 @@ public sealed partial class SettingsView
             _ownerWindow.ShowToast(purged > 0 ? $"已永久移除 {purged} 本已删书的文件" : "最近删除里没有需要清理的书");
             RenderActivePage();
         };
-        PageBodyStack.Children.Add(new FluentSettingsCard(
-            "最近删除",
-            "永久移除已删书残留的文件以释放空间（不可恢复）",
-            "trash",
-            purgeBtn,
-            dark: dark));
+
+        string deletedHeader = deletedItems.Count > 0
+            ? L10n.Tr(
+                $"最近删除 · {deletedItems.Count} 本（{FormatStorageBytes(totalPurgeableBytes)}）",
+                $"Recently Deleted · {deletedItems.Count} ({FormatStorageBytes(totalPurgeableBytes)})")
+            : unpurgedRecordCount > 0
+                ? L10n.Tr(
+                    $"最近删除 · 0 本（残留文件 {FormatStorageBytes(totalPurgeableBytes)}）",
+                    $"Recently Deleted · 0 ({FormatStorageBytes(totalPurgeableBytes)} residual)")
+                : L10n.Tr("最近删除 · 0 本", "Recently Deleted · 0");
+
+        if (deletedItems.Count > 0)
+        {
+            var deletedExp = new FluentSettingsExpander(
+                deletedHeader,
+                "保留 30 天以便恢复，到期自动清理",
+                "trash",
+                headerAction: purgeBtn,
+                initiallyExpanded: true,
+                dark: dark);
+
+            foreach (var (book, bytes) in deletedItems)
+            {
+                var captured = book;
+                var rowGrid = new Grid { ColumnSpacing = 12 };
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var cover = BookVisuals.CreateCoverView(captured, width: 28, height: 38, dark: dark);
+                cover.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(cover, 0);
+                rowGrid.Children.Add(cover);
+
+                var infoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+                infoStack.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = captured.Title,
+                    FontSize = 13,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeHelper.Brush(p.T1),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxLines = 1,
+                }));
+
+                var metaParts = new List<string>(3);
+                if (captured.Authors.Length > 0)
+                    metaParts.Add(string.Join(" / ", captured.Authors));
+                metaParts.Add(FormatStorageBookKind(captured.Format));
+                metaParts.Add(FormatStorageBytes(bytes));
+                infoStack.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = string.Join(" · ", metaParts),
+                    FontSize = 11.5,
+                    Foreground = ThemeHelper.Brush(p.T2),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxLines = 1,
+                }));
+                Grid.SetColumn(infoStack, 1);
+                rowGrid.Children.Add(infoStack);
+
+                var restoreBookBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                    Content = L10n.T("恢复"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                restoreBookBtn.Click += (_, _) =>
+                {
+                    try
+                    {
+                        _library.RestoreBook(captured.Id);
+                        App.CurrentApp.NotifyShelfRefresh();
+                        _ownerWindow.ShowToast(L10n.Tr($"已恢复《{captured.Title}》", $"Restored \"{captured.Title}\""));
+                        RenderActivePage();
+                    }
+                    catch (Exception ex)
+                    {
+                        _ownerWindow.ShowToast(L10n.Tr($"恢复失败：{ex.Message}", $"Restore failed: {ex.Message}"));
+                    }
+                };
+                Grid.SetColumn(restoreBookBtn, 2);
+                rowGrid.Children.Add(restoreBookBtn);
+
+                deletedExp.AddItem(rowGrid);
+            }
+
+            PageBodyStack.Children.Add(deletedExp);
+        }
+        else
+        {
+            PageBodyStack.Children.Add(new FluentSettingsCard(
+                deletedHeader,
+                "保留 30 天以便恢复，到期自动清理",
+                "trash",
+                purgeBtn,
+                dark: dark));
+        }
     }
 
-    private long ComputeAudioCacheBytes()
+    private static long ComputeDirectoryBytes(string dir)
     {
+        if (!Directory.Exists(dir)) return 0;
         long total = 0;
-        string dir = Path.Combine(_library.DataDir, "cloud-voices");
-        if (Directory.Exists(dir))
+        try
         {
-            try
-            {
-                foreach (var fi in new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories))
-                    total += fi.Length;
-            }
-            catch { }
+            foreach (var fi in new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories))
+                total += fi.Length;
         }
+        catch { }
         return total;
     }
+
+    private static string FormatStorageBytes(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        double kb = bytes / 1024.0;
+        if (kb < 1024.0) return $"{kb:0.0} KB";
+        double mb = kb / 1024.0;
+        if (mb < 1024.0) return $"{mb:0.0} MB";
+        return $"{mb / 1024.0:0.00} GB";
+    }
+
+    private static string FormatStorageBookKind(BookFormat format) => format switch
+    {
+        BookFormat.Pdf => "PDF",
+        BookFormat.Txt => "TXT",
+        BookFormat.Markdown => "Markdown",
+        BookFormat.Mobi => "MOBI",
+        BookFormat.Epub => "EPUB",
+        BookFormat.Audio => L10n.T("有声书"),
+        BookFormat.Podcast => L10n.T("播客"),
+        _ => format.ToString(),
+    };
+
+    private long ComputeAudioCacheBytes() =>
+        ComputeDirectoryBytes(Path.Combine(_library.DataDir, "cloud-voices"));
 
     private void ClearAudioAndTempCaches()
     {

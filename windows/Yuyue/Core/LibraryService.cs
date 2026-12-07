@@ -809,6 +809,7 @@ public sealed class LibraryService : IDisposable
     public BookSummary SetCover(string bookId, byte[] imageBytes) => Core.SetCover(bookId, imageBytes);
     public string? TryOriginalFile(string bookId) { try { return Core.OriginalFile(bookId); } catch { return null; } }
     public void DeleteBook(string bookId) => Core.DeleteBook(bookId);
+    public IReadOnlyList<BookSummary> GetDeletedBooks() => Core.DeletedBooks();
     public BookSummary RestoreBook(string bookId) => Core.RestoreBook(bookId);
     public BookSummary KeepRecordOnly(string bookId) => Core.KeepRecordOnly(bookId);
     public void SetFinished(string bookId, bool finished) => Core.SetFinished(bookId, finished);

@@ -196,4 +196,32 @@ public sealed class UpstreamParityTests : IDisposable
         var fixedDay = PaperAppearance.Resolve(_library, rs, appDarkOverride: true);
         Assert.Equal(Paper.Kami, fixedDay.Preset);
     }
+
+    [Fact]
+    public void RecentlyDeleted_ListsDeletedBooksAndRestoresAndPurges()
+    {
+        var book1 = _library.ImportBook(TestPaths.Fixture("companion", "novel-sample.txt"));
+        var book2 = _library.ImportBook(TestPaths.Fixture("companion", "concept-sample.txt"));
+
+        Assert.Empty(_library.GetDeletedBooks());
+
+        _library.DeleteBook(book1.Id);
+        _library.DeleteBook(book2.Id);
+
+        var deleted = _library.GetDeletedBooks();
+        Assert.Equal(2, deleted.Count);
+        Assert.Contains(deleted, b => b.Id == book1.Id);
+        Assert.Contains(deleted, b => b.Id == book2.Id);
+
+        // Restoring one book removes it from recently deleted and returns it to the shelf
+        _library.RestoreBook(book1.Id);
+        var afterRestore = _library.GetDeletedBooks();
+        Assert.Single(afterRestore);
+        Assert.Equal(book2.Id, afterRestore[0].Id);
+        Assert.Contains(_library.GetShelfBooks(), b => b.Id == book1.Id);
+
+        // Purging clears remaining deleted book files
+        Assert.Equal(1u, _library.PurgeDeleted(0));
+        Assert.Empty(_library.GetDeletedBooks());
+    }
 }
